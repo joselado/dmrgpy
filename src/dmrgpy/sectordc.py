@@ -91,6 +91,10 @@ _TARGET_CACHE_SIZE = 8
 ELASTIC_TOL = 1e-8
 ELASTIC_WINDOW = 1e-3
 ELASTIC_FLOOR = 1e-9
+# The mean energy above E_0, in units of the energy scale of H, below which
+# the weight that no pole holds is counted in the ground level. It is linear
+# in the error of the ground state, so it is looser than ELASTIC_TOL.
+ELASTIC_MEAN = 1e-6
 # An inelastic weight below this part of <B^dag B> is the error of the solves
 # (B a conserved quantity, a field on a product state): nothing is missing.
 INELASTIC_FLOOR = 1e-8
@@ -518,6 +522,7 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
                   "matrix_elements": np.zeros(0, dtype=np.complex128),
                   "elastic": np.zeros(0, dtype=bool),
                   "captured": 1.0, "captured_total": 1.0,
+                  "ground_level_open": False,
                   "sum_rule_total": 0.0, "inelastic_total": 0.0}
         raise
     clone, wf0, wfs, energies, e0 = _sector_states(
@@ -563,15 +568,24 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
         inelastic = max(0.0, total - abs(beta) ** 2
                         - float(np.sum(np.abs(amp[elastic]) ** 2)))
     zero = 1e-12 * sum(abs(c) for c in coefficient_scale(B)) ** 2
-    captured = _share(amp[~elastic], inelastic,
-                      max(zero, INELASTIC_FLOOR * total))
+    floor = max(zero, INELASTIC_FLOOR * total)
+    # every state found is in the ground level and weight is left: the level
+    # can have more members than nex, and their weight is still in
+    # `inelastic`. It is all theirs when its mean energy above E_0 is zero
+    is_open = bool(len(poles) and np.all(elastic) and inelastic > floor)
+    if is_open and hasattr(self.hamiltonian, "op"):  # H as terms
+        above = complex(aMb(wf0, B.get_dagger() * (self.hamiltonian * B),
+                            wf0)).real / norm0 - float(np.real(e0)) * total
+        if above <= ELASTIC_MEAN * energy_scale(self, e0) * inelastic:
+            inelastic = 0.0
+    captured = _share(amp[~elastic], inelastic, floor)
     info = {"reference_sector": reference, "target_sector": target,
             "quantum_numbers": names,
             "charge_A": tuple(-x for x in dqB), "charge_B": dqB,
             "nex": len(poles), "e0": float(np.real(e0)),
             "energies_absolute": [float(np.real(e)) for e in energies],
             "matrix_elements": mel, "elastic": elastic,
-            "captured": captured,
+            "captured": captured, "ground_level_open": is_open,
             "captured_total": _share(mel, total, zero),
             "sum_rule_total": total, "inelastic_total": inelastic}
     return poles, np.array(weights), info
@@ -610,7 +624,10 @@ def sector_poles(self, name=None, i=0, j=0, nex=20, sector=None,
     inelastic weight "inelastic_total" that the poles hold, and
     "captured_total" that of all of <B^dag B>, "sum_rule_total". The two
     differ when B keeps the charges, by the elastic line, whose poles
-    "elastic" marks.
+    "elastic" marks. "ground_level_open" says that all the poles are in the
+    ground level and that weight is left: nex can be smaller than the
+    degeneracy, and "inelastic_total" then holds the weight of the members
+    that were not found, unless they hold all of it.
 
     Both operators must carry a definite charge here, so that a single
     target sector exists and `info` can describe it. `sector_lehmann`
@@ -692,6 +709,8 @@ def sector_lehmann(self, name=None, i=0, j=0, nex=20, sector=None,
             info[key] = (sum(c[key] * c[weight] for c in channels) / total
                          if total > 0.0 else 1.0)
             info[weight] = total
+        info["ground_level_open"] = any(c["ground_level_open"]
+                                        for c in channels)
         info["elastic"] = np.concatenate([c["elastic"] for c in channels])
         info["nex"] = sum(c["nex"] for c in channels)
         info["charge_A"] = [c["charge_A"] for c in channels]
@@ -742,7 +761,17 @@ def dynamical_correlator(self, name=None, i=0, j=0, nex=20, delta=2e-2,
             "to the precision this sum assumes, and some weight is "
             "double-counted. Raise nsweeps/maxm, or lower nex."
             % (most, info["nex"], _sector_str_any(info["target_sector"])))
-    if not quiet and info["captured"] < weight_tol:
+    if (not quiet and info["ground_level_open"]
+            and info["captured_total"] < weight_tol):
+        warnings.warn(
+            "get_dynamical_correlator(submode=\"SECTOR\"): the states found "
+            "(nex=%d, sector %s) are all in the ground level and account for "
+            "%.1f%% of the spectral weight of B|gs>. The rest is in other "
+            "members of that level, at zero energy, or above it. Increase "
+            "nex beyond the degeneracy of the ground level."
+            % (info["nex"], _sector_str_any(info["target_sector"]),
+               100 * info["captured_total"]))
+    elif not quiet and info["captured"] < weight_tol:
         warnings.warn(
             "get_dynamical_correlator(submode=\"SECTOR\"): the %d states "
             "of sector %s account for %.1f%% of the spectral weight of "
@@ -817,7 +846,8 @@ def _warn_truncation(method, captured, nex, weight_tol):
     warnings.warn(
         "%s: the lowest nex=%d states of each target sector account for "
         "%s of the spectral weight (below weight_tol=%g) -- the rest sits "
-        "at higher energies this truncated Lehmann sum does not describe. "
+        "at higher energies, or in members of the ground level beyond nex, "
+        "which this truncated Lehmann sum does not describe. "
         "Increase nex, or use get_dynamical_correlator(submode=\"KPM\") if "
         "the response is a broad continuum."
         % (method, nex, ", ".join("%.1f%% (%s)" % (100 * v, k)
@@ -973,7 +1003,7 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
     Sp = operatornames.name2MO("Sp", self)
     Sm = operatornames.name2MO("Sm", self)
     Sz = operatornames.name2MO("Sz", self)
-    channels, info = {}, {}
+    channels, shares, info = {}, {}, {}
     for label, (A, B) in (("pm", (Sm[i], Sp[j])),
                           ("mp", (Sp[i], Sm[j])),
                           ("zz", (Sz[i], Sz[j]))):
@@ -984,11 +1014,15 @@ def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
         channels[label] = {"energies": e, "weights": w,
                            "captured": ch["captured"],
                            "sector": ch["target_sector"]}
+        # members of the ground level that were not found are missing from
+        # the curve, unless the elastic line is dropped from it
+        shares[label] = (min(ch["captured"], ch["captured_total"])
+                         if ch["ground_level_open"] and not connected
+                         else ch["captured"])
         info.setdefault("reference_sector", ch["reference_sector"])
     if not kwargs.get("quiet", False):
-        _warn_truncation("get_spin_spectral_function",
-                         {k: v["captured"] for k, v in channels.items()},
-                         nex, weight_tol)
+        _warn_truncation("get_spin_spectral_function", shares, nex,
+                         weight_tol)
     es = np.array(es)
     curves = {k: _lorentzian_sum(es, v["energies"], v["weights"], delta)
               for k, v in channels.items()}

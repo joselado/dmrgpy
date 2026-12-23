@@ -1009,14 +1009,15 @@ PYBIND11_MODULE(_dmrgcpp, m)
             [](Chain& self, std::vector<PyTerm> const& terms_h,
                std::vector<PyTerm> const& terms_op, MPS const& wf,
                int nt, double dt, int gse_sweeps, int krylov_order,
-               double gse_cutoff) {
+               double gse_cutoff, int hermitian) {
                 auto out = self.evolve_and_measure_tdvp_gse(terms_from_python(terms_h),
                     terms_from_python(terms_op),wf,nt,dt,gse_sweeps,krylov_order,
-                    gse_cutoff);
+                    gse_cutoff,hermitian);
                 return py::make_tuple(out.correlator,out.final_wf);
             }, py::arg("terms_h"),py::arg("terms_op"),py::arg("wf"),
                py::arg("nt"),py::arg("dt"),py::arg("gse_sweeps"),
                py::arg("krylov_order"),py::arg("gse_cutoff"),
+               py::arg("hermitian")=-1,
                "One-site-TDVP-with-global-subspace-expansion counterpart of "
                "evolve_and_measure_tdvp(). Returns (correlator, final_wf)")
         .def("quench_tdvp_cbe",[](Chain& self, std::vector<PyTerm> const& terms_h,

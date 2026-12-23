@@ -18,7 +18,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, ysr
+from dmrgpy import groundstate, cppext, fermionchain, ysr
 from dmrgpy.pyitensor import sector as sectortk
 
 needs_v3 = pytest.mark.skipif(not cppext.available(3),
@@ -120,10 +120,13 @@ def test_v3_hubbard_chain_in_a_field_at_odd_filling_warns_when_off():
 
 
 @needs_v3
-def test_v3_starts_differ_between_new_chains():
+def test_v3_starts_differ_between_new_chains(monkeypatch):
     """Every v3 session drew the same sector start, from a seed counter that
     started at 1234 in each session: one short sweep from the start of two
-    new chains gave the same energy to the last bit."""
+    new chains gave the same energy to the last bit. The solves that start
+    from a product state are off, since these do not depend on the draw."""
+    monkeypatch.setattr(groundstate, "BLOCK_PROBES", 0)
+    monkeypatch.setattr(groundstate, "PRODUCT_BOUND_STATES", 0)
     es = []
     for _ in range(2):
         fc = hubbard_in_a_field(6, 2.0, 0.5, 3)

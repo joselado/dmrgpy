@@ -274,8 +274,10 @@ def log_grid(tau, tau0, nsteps):
 
 
 def _unit(H):
-    """The largest coefficient of a MultiOperator, its energy unit."""
-    return max([abs(t[0]) for t in H.op]+[0.])
+    """The largest coefficient of a MultiOperator, its energy unit, a
+    constant left out."""
+    return max([abs(t[0]) for t in H.op if any(f[0] != "Id" for f in t[1:])]
+               +[0.])
 
 
 def _plan(self, tau, tau0, nsteps, order):
@@ -541,7 +543,12 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
             if start.stride(k, psi, taus[k]) is None: start = None
             else: psi = start.expand(Kop.cpp_handle, psi, stacklevel=5)
         if k < nexpand:
-            psi = session.global_subspace_expand(Hop.cpp_handle, psi,
+            if k == 0:  # <H> is taken out here too
+                from .timedependent import expansion_operator
+                Kgse = (expansion_operator(self, self.hamiltonian, psi)
+                        if hasattr(self.hamiltonian, "to_terms")
+                        else Hop.cpp_handle)
+            psi = session.global_subspace_expand(Kgse, psi,
                                                  int(gse_order),
                                                  float(GSE_CUTOFF), 0)
         for part in stepper.pieces(dt):

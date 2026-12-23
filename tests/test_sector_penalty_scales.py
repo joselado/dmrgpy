@@ -185,12 +185,12 @@ def test_a_new_hamiltonian_sets_the_default_penalty_strength():
     e1 = sc.gs_energy()
     ses = sc._session
     p1, s1 = ses._penalty_mpo(), ses._penalty_strength
-    assert s1 == sectortk.terms_scale(ses._h_terms)
+    assert s1 == sectortk.terms_scale(ses._h_terms, ses.sites)
     sc.set_hamiltonian(2.0 * h)
     assert sc.gs_energy() == pytest.approx(2.0 * e1, abs=1e-8)
     assert ses._penalty_mpo() is not p1
     assert ses._penalty_strength == pytest.approx(2.0 * s1)
-    assert ses._penalty_strength == sectortk.terms_scale(ses._h_terms)
+    assert ses._penalty_strength == sectortk.terms_scale(ses._h_terms, ses.sites)
     sc.set_sector_penalty(100.0)
     sc.set_hamiltonian(h)
     sc.gs_energy()

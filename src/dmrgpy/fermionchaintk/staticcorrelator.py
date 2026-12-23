@@ -73,12 +73,13 @@ def get_magnetization_spinful(self,**kwargs):
         <Sy_i> = <(-i cdag_up c_dn + i cdag_dn c_up)/2> = Im z
         <Sz_i> = (n_up - n_dn)/2
 
-    (<cdag_dn c_up> is the conjugate of z, the two operators being each
-    other's dagger.) This matches Spinful_Fermionic_Chain's own
+    (<cdag_dn c_up> is the conjugate of z on a state, the two operators
+    being each other's dagger.) This matches Spinful_Fermionic_Chain's own
     Sx/Sy/Sz MultiOperators exactly.
     """
     pairsxc = [(2*i,2*i+1) for i in range(self.ns//2)]
-    if "Sz" in (getattr(self,"conserved_sector",None) or {}):
+    in_sz = "Sz" in (getattr(self,"conserved_sector",None) or {})
+    if in_sz:
         # cdag_up c_dn changes Sz by one, so in an Sz sector (mode="ED"
         # only on this chain) <Sx> and <Sy> are exact zeros; the charge
         # tables of the spinless sites do not carry Sz, so
@@ -89,6 +90,12 @@ def get_magnetization_spinful(self,**kwargs):
                 name="cdc",**kwargs))
     mx = xc.real # get mx
     my = xc.imag # get my
+    if kwargs.get("T",0.) and not in_sz:
+        # e^{-H/T} of a non-Hermitian H is not Hermitian, and the two
+        # averages are then not conjugate
+        xd = np.array(self.get_correlator_spinless(
+                pairs=[(j,i) for (i,j) in pairsxc],name="cdc",**kwargs))
+        mx,my = ((xc+xd)/2.).real,((xd-xc)*0.5j).real
     ds = self.get_density_spinless(**kwargs) # get density
     mz = (np.array([ds[2*i]-ds[2*i+1] for i in range(len(ds)//2)]))/2.
     return np.array([mx,my,mz]).T # return magnetization

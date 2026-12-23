@@ -690,12 +690,28 @@ gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
     auto psis = std::vector<MPS>(krylov_order-1);
     std::mt19937_64 own(0);
     std::mt19937_64& rng = stream ? *stream : own;
+    double h2 = 0.0; // on QN indices the mean of H^2 over the space
+    if (hasQNs(phi))
+        {
+        h2 = cbe::mpo_frobenius2(H);
+        for (int j=1; j<=length(phi); ++j) h2 /= dim(siteIndex(phi,j));
+        }
     for (int i=0; i<krylov_order-1; ++i)
         {
         auto args1 = maxdim>0
             ? Args("Method=","DensityMatrix","MaxDim=",maxdim,"Nsweep=",2)
             : Args("Method=","DensityMatrix","Cutoff=",cutoff,"Nsweep=",2);
         MPS const& last = i==0 ? phi : psis.at(i-1);
+        // a zero vector (phi an eigenstate at eigenvalue 0, or a nilpotent
+        // H) has no block on QN indices, and the apply would throw. Its
+        // density matrix has a rounding of about 1e-16 of <H^2>, so a
+        // vector of less weight is noise there.
+        if (h2>0 && !(std::abs(innerC(H,last,H,last))
+                      > 1E-15*h2*std::abs(innerC(last,last))))
+            {
+            psis.resize(i);
+            break;
+            }
         if (use_sketch) // the same truncation, linear in the bond dimension of H
             psis.at(i) = sketch::compress_sum({{1.0,&H,&last}},
                     maxdim>0 ? maxdim : 1000000, maxdim>0 ? 0.0 : cutoff, rng);
@@ -710,6 +726,7 @@ gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
         double nrm = std::sqrt(std::abs(innerC(psis.at(i),psis.at(i))));
         if (nrm > 0) psis.at(i) *= 1.0/nrm;
         }
+    if (psis.empty()) return 0.0;
     int N = length(phi);
     for (auto& p : psis) p.position(N);
     phi.position(N);
@@ -1368,7 +1385,8 @@ class Chain
         double up = 1.0;
         auto H = mpo_from_terms(terms,&up);
         set_hamiltonian_mpo(H);
-        hscale_up_ = up; // after: the MPO route resets it
+        hscale_up_ = up; // after: the MPO route resets both
+        h_skips_a_site_ = terms_skip_a_site(terms);
         }
 
     // Set the Hamiltonian from an ALREADY-BUILT MPO, bypassing the symbolic
@@ -1418,6 +1436,7 @@ class Chain
                 "setting). Build it again on this chain with toMPO().");
         H_ = H;
         hscale_up_ = 1.0;
+        h_skips_a_site_ = true; // no term list to read it from
         have_H_ = true;
         have_wf0_energy_ = false; // any cached energy is now stale
         have_bandwidth_min_ = false; // ...and so is any cached bandwidth
@@ -1458,7 +1477,7 @@ class Chain
         if (!have_wf0_)
             {
             if (dmrg_method_=="CBE") reject_sector("dmrg_method='CBE'"); // cbe.h is dense-only
-            wf0_ = default_mps(sweeps.maxdim(1));
+            wf0_ = fresh_start(sweeps.maxdim(1));
             have_wf0_ = true;
             }
         double energy;
@@ -1641,7 +1660,7 @@ class Chain
         auto A = mpo_from_terms(terms_a);
         if (!have_wf0_)
             {
-            wf0_ = default_mps();
+            wf0_ = fresh_start(maxm_);
             have_wf0_ = true;
             }
         double lam = lam0;
@@ -1702,7 +1721,7 @@ class Chain
         auto Hs = solver_hamiltonian(H_);
         for (int i=1;i<n;i++)
             {
-            MPS psi1 = default_mps();
+            MPS psi1 = fresh_start(maxm_);
             auto args = dmrg_args();
             args.add("Weight",weight*hscale_up_);
             dmrg(psi1,Hs,wfs,sweeps,args);
@@ -2731,6 +2750,44 @@ class Chain
             }
         }
 
+    // The fresh start of a DMRG solve, of bond dimension m. In a sector the
+    // noise term is what opens the bonds of a term that skips a site; without
+    // it the start takes an expansion, and half of each bond is left free for
+    // the new directions.
+    MPS
+    fresh_start(int m) const
+        {
+        bool expand = has_sector_ && noise_==0.0 && h_skips_a_site_
+                      && maxm_>=2 && sites_.length()>=2;
+        auto psi = default_mps(expand ? maxm_/2 : m);
+        if (expand && bonds_below_full(psi,maxm_)) psi = expand_sector_start(psi);
+        return psi;
+        }
+
+    // The start of a sector solve after such an expansion under H - <H>.
+    // An eigenstate opens nothing and comes back as it is: its Krylov
+    // vectors vanish, and a zero state has no block in a sector. A rejected
+    // expansion leaves the start of an ordinary solve, so it is not counted.
+    MPS
+    expand_sector_start(MPS const& psi) const
+        {
+        double n0 = innerC(psi,psi).real();
+        double e = innerC(psi,H_,psi).real()/n0;
+        double h2 = innerC(H_,psi,H_,psi).real()/n0;
+        if (!(h2-e*e > 1E-12*h2)) return psi;
+        MPO K = H_;
+        if (e!=0.0)
+            {
+            auto ampo = AutoMPO(sites_);
+            ampo += -e,"Id",1;
+            K = sum_mpo(H_,to_mpo_unit(ampo));
+            }
+        int rejections = gse_rejections_;
+        auto out = expand_start(K,psi);
+        gse_rejections_ = rejections;
+        return out;
+        }
+
     // TDVP counterparts of quench()/evolve_and_measure() above: same
     // physics (real-time evolution under H_, same EGS-shift convention in
     // quench_tdvp() so results are directly comparable to the MPO-Taylor
@@ -2795,8 +2852,7 @@ class Chain
         // <q|H|q>, so it needs a number of iterations that grows with the
         // loss of the whole state and stops unconverged at its cap.
         // hermitian is 1 or 0 where the caller knows, -1 to test the MPO.
-        // tdvp_arnoldi_step is dense only, so a sector keeps Lanczos.
-        bool arnoldi = !has_sector_ && hermitian!=1
+        bool arnoldi = hermitian!=1
                        && (hermitian==0 || !cbe::mpo_is_hermitian(H));
         // tdvp_step() passes {"DoNormalize",true}, so without restoring the
         // input norm after every step this silently rescaled the whole
@@ -2888,16 +2944,28 @@ class Chain
                                  std::vector<MOTerm> const& terms_op,
                                  MPS const& wf, int nt, double dt,
                                  int gse_sweeps, int krylov_order,
-                                 double gse_cutoff)
+                                 double gse_cutoff, int hermitian=-1)
         {
         require_sites(wf,"evolve_and_measure_tdvp_gse");
         SketchStream stream(*this); // one generator over the expansions
         auto H = mpo_from_terms(terms_h);
         auto A = mpo_from_terms(terms_op);
         auto psi = wf;
+        // Arnoldi local steps for a non-Hermitian H, as in
+        // evolve_and_measure_tdvp() above
+        bool arnoldi = hermitian!=1
+                       && (hermitian==0 || !cbe::mpo_is_hermitian(H));
         // see evolve_and_measure_tdvp() above for why the input norm has
         // to be restored after every normalizing tdvp_step()
         auto norm0 = std::sqrt(std::real(innerC(psi,psi)));
+        // expanded with H-<H>: a constant in H hides the new directions
+        auto K = H;
+        if (gse_sweeps>0 && norm0>0)
+            {
+            auto ampo = ampo_from_terms(terms_h);
+            ampo += -innerC(psi,H,psi)/(norm0*norm0),"Id",1;
+            K = to_mpo_unit(ampo);
+            }
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -2905,7 +2973,14 @@ class Chain
             // quench() above.
             out.correlator.push_back(innerC(psi,A,psi));
             if (it<gse_sweeps)
-                psi = global_subspace_expand(H,psi,krylov_order,gse_cutoff,0);
+                psi = global_subspace_expand(K,psi,krylov_order,gse_cutoff,0);
+            if (arnoldi)
+                {
+                cbe::tdvp_arnoldi_step_one_site(psi,H,dt,50);
+                auto nrm = std::sqrt(std::abs(innerC(psi,psi)));
+                if (nrm > 0) psi *= norm0/nrm;
+                continue;
+                }
             psi = tdvp_step(H,psi,dt,1);
             psi.normalize();
             psi *= norm0;
@@ -2933,13 +3008,11 @@ class Chain
     // One two-site TDVP step exp(-i*dt*H) whose local exponentials are
     // Arnoldi (cbe.h's tdvp_arnoldi_step), for a non-Hermitian MPO such as
     // a Lindbladian, where tdvp_step()'s Lanczos applyExp does not
-    // converge. dt may be complex; the norm is not restored. Dense
-    // indices only.
+    // converge. dt may be complex; the norm is not restored.
     MPS
     tdvp_arnoldi_step(MPO const& H, MPS psi, Cplx dt, int niter=50) const
         {
         require_sites(H,psi,"tdvp_arnoldi_step");
-        reject_sector("tdvp_arnoldi_step");
         cbe::tdvp_arnoldi_step(psi,H,dt,cutoff_,maxm_,niter);
         return psi;
         }
@@ -4569,7 +4642,7 @@ class Chain
                     Cplx z, int maxdim, int nsweeps, double tol,
                     bool hermitian, bool monitor_imag,
                     MPS const* y0 = nullptr, MPS* y_out = nullptr,
-                    bool skips = false) const
+                    MPO const* Kexpand = nullptr) const
         {
         ResolventRecord rec;
         rec.bnorm = std::sqrt(std::abs(innerC(b,b)));
@@ -4583,7 +4656,7 @@ class Chain
         int n = length(y);
         y.position(n,{"Cutoff",-1.0,"MaxDim",std::max(1000000,maxLinkDim(y))});
         y.position(1,{"Cutoff",cutoff_,"MaxDim",maxdim});
-        if (skips && !y0 && bonds_below_full(y,maxdim)) y = expand_start(H,y);
+        if (Kexpand && !y0 && bonds_below_full(y,maxdim)) y = expand_start(*Kexpand,y);
         bool have_prev = false;
         Cplx prev = 0.0;
         for (int k=0;k<nsweeps;++k)
@@ -4644,7 +4717,18 @@ class Chain
         auto H = mpo_from_terms(terms_h);
         MPS b = exact_apply_mpo(mpo_from_terms(terms_b),wf);
         MPS a = terms_a ? exact_apply_mpo(mpo_from_terms(*terms_a),wf) : b;
+        // the cold starts are expanded with H - <H> on b: a constant in H
+        // hides the new directions below the cutoff
         bool skips = terms_skip_a_site(terms_h);
+        MPO K = H;
+        double nb = innerC(b,b).real();
+        if (skips && nb>0.0)
+            {
+            auto ampo = ampo_from_terms(terms_h);
+            ampo += -innerC(b,H,b)/nb,"Id",1;
+            K = to_mpo_unit(ampo);
+            }
+        MPO const* Kexpand = skips ? &K : nullptr;
         std::vector<ResolventRecord> out;
         MPS y;
         bool have_y = false;
@@ -4658,14 +4742,14 @@ class Chain
             MPS ynew;
             auto rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
                                        nsweeps,tol,hermitian,monitor_imag,
-                                       warm ? &y : nullptr,&ynew,skips);
+                                       warm ? &y : nullptr,&ynew,Kexpand);
             if (warm && !resolvent_certified(rec,tol))
                 {
                 auto dropped = rec;
                 ynew = MPS();
                 rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
                                       nsweeps,tol,hermitian,monitor_imag,
-                                      nullptr,&ynew,skips);
+                                      nullptr,&ynew,Kexpand);
                 // the warm solve was paid for: its cost stays in the record
                 for (auto v : dropped.solves) rec.redo_solves += v;
                 for (auto v : dropped.at_cap) rec.redo_at_cap += v;
@@ -5821,14 +5905,17 @@ class Chain
         // the loop below), starts empty (no warm start available yet).
         std::vector<std::vector<Cplx>> prev_local(n_uc);
 
-        // Capped well short of maxiter so a short run still gets a clean
-        // tail: a caller asking for maxiter=10 must not spend 8 of them
-        // perturbed and then report whatever the last one happened to be.
-        int noise_iters_eff = std::min(noise_iters,std::max(0,maxiter-2));
+        // The last two macro-iterations are always clean, and a run
+        // converges only on the second clean one in a row: the unit cell
+        // sits between the bonds of the iteration before it, and the two
+        // factors of a noisy split can be cut to different dimensions.
         int noise_left = 0, noise_spent = 0;
+        double noise_now = 0.0;
         for (macro_iter=0; macro_iter<maxiter; ++macro_iter)
             {
-            double noise_now = (noise_left>0 && noise_spent<noise_iters_eff) ? noise : 0.0;
+            double noise_before = noise_now;
+            noise_now = (noise_left>0 && noise_spent<noise_iters
+                         && macro_iter<maxiter-2) ? noise : 0.0;
             if (noise_now > 0.0) ++noise_spent;
             bool product_this_iter = true;
             snap_HL=HL; snap_HL_bra=HL_bra; snap_HL_ket=HL_ket; snap_HL_mpo=HL_mpo;
@@ -6004,6 +6091,7 @@ class Chain
             else if (noise_left>0) --noise_left;
 
             if (have_density && have_prev_density && noise_now==0.0 &&
+                noise_before==0.0 &&
                 std::abs(density-prev_density)<etol)
                 converged = true;
             prev_energy = energy; have_prev_energy = true;
@@ -6722,6 +6810,8 @@ class Chain
                         println("vumps D=",D_cur," attempt=",attempt,": failed (",e.what(),")");
                     }
                 }
+            // a smaller rung gives only a start: go on without it
+            if (!have_local && D_cur!=D) continue;
             if (!have_local)
                 throw ITError("Chain::vumps_ground_state: every attempt at D="+
                               std::to_string(D_cur)+" failed (degenerate transfer-matrix "
@@ -6772,7 +6862,7 @@ class Chain
             if (!have_best_e || local_best.e_cell < best_e)
                 { best_e = local_best.e_cell; have_best_e = true; }
             }
-        (void)have_best; // always true here: the D_cur loop runs at least once (D>=1 checked above)
+        (void)have_best; // always true here: the last rung, D itself, throws when it fails
 
         VumpsResult out;
         out.e0 = best.e_cell / n_uc;
@@ -11791,6 +11881,8 @@ class Chain
                                                      prev.AL,prev.AR,rng));
                 try_attempt(D_cur,attempt,warm ? &start : nullptr,rung,local,have_local);
                 }
+            // a smaller rung gives only a start: go on without it
+            if (!have_local && D_cur!=D) continue;
             if (!have_local)
                 throw ITError("Chain::vms_ground_state: every attempt at D="+
                                std::to_string(D_cur)+" failed -- try increasing "
@@ -15990,6 +16082,44 @@ class Chain
         return dd<1e-10*ref;
         }
 
+    // Whether the links of two MPOs run the same way at every bond, what
+    // plussers() needs on QN indices
+    static bool
+    same_link_directions(MPO const& a, MPO const& b)
+        {
+        if (length(a)<2 || length(a)!=length(b)) return false;
+        for (int j=1;j<length(a);++j)
+            if (dir(linkIndex(a,j))!=dir(linkIndex(b,j))) return false;
+        return true;
+        }
+
+    // a + b on QN indices as one direct sum (addAssumeOrth() in mpsalgs.cc
+    // without its closing truncation), its centre on site 1, nothing
+    // truncated.
+    static MPO
+    sector_direct_sum(MPO const& a, MPO const& b)
+        {
+        int N = length(a);
+        std::vector<ITensor> P(N), Q(N); // the links of a and b into the sum's
+        for (int j=1;j<N;++j)
+            {
+            auto r = linkIndex(a,j);
+            plussers(linkIndex(a,j),linkIndex(b,j),r,P[j],Q[j]);
+            }
+        MPO out = a;
+        for (int j=1;j<=N;++j)
+            {
+            ITensor x = a(j), y = b(j);
+            if (j>1) { x *= dag(P[j-1]); y *= dag(Q[j-1]); }
+            if (j<N) { x *= P[j]; y *= Q[j]; }
+            out.ref(j) = x+y;
+            }
+        out.leftLim(0);
+        out.rightLim(N+1);
+        out.position(1);
+        return out;
+        }
+
     // A1 + A2 as one direct sum, made canonical with nothing truncated and
     // truncated once by the sweep of position(N), as "python"'s sum of MPOs.
     // ITensor's sum() truncates by the density matrix, whose squared weights
@@ -15997,17 +16127,19 @@ class Chain
     // difference of 1e-6 of the terms, 3e-2 at 1e-7). The norm of both
     // operands goes to site 1 first: the error of an SVD is absolute, so a
     // norm carried through the sweep would spread over the rows of the other
-    // operand. In a sector the direct sum is not defined and sum() stays.
+    // operand. A sector has the direct sum of sector_direct_sum().
     MPO
     sum_mpo(MPO const& A1, MPO const& A2) const
         {
         auto args = Args("MaxDim",std::max(maxm_,mpomaxm_),"Cutoff",cutoff_);
-        if (has_sector_) return sum(A1,A2,args);
         MPO a = A1, b = A2;
         a.position(1);
         b.position(1);
-        auto out = cbe::direct_sum_right_canonical<MPO>(std::vector<MPO>{a,b});
+        if (has_sector_ && !same_link_directions(a,b)) return sum(A1,A2,args);
+        auto out = has_sector_ ? sector_direct_sum(a,b)
+                 : cbe::direct_sum_right_canonical<MPO>(std::vector<MPO>{a,b});
         int N = length(out);
+        if (has_sector_ && norm(out(1))==0.0) return 0.0*A1;
         args.add("RespectDegenerate",true); // as sum()
         if (N>1) out.position(N,args);
         return out;
@@ -16850,6 +16982,9 @@ class Chain
     // unit_scale_up()) or H_ came in as an MPO; what solver_hamiltonian()
     // multiplies H_ by.
     double hscale_up_ = 1.0;
+    // whether a term of H_ acts on sites further apart than two neighbours
+    // (terms_skip_a_site), true when H_ came in as an MPO
+    bool h_skips_a_site_ = true;
     MPS wf0_; bool have_wf0_ = false;
     double wf0_energy_ = 0.0; bool have_wf0_energy_ = false;
 

@@ -244,6 +244,27 @@ def certificate_scales(H):
     return Hc,Hcd,up,rscale,e_id
 
 
+# Certified pairs drawn from fresh starts, in a sector whose H conserves a
+# further charge, before the one of smallest real part is taken.
+NH_BLOCK_STARTS = 4
+
+
+def _free_charge(self,H):
+    """Whether H conserves a charge that the conserved sector of the chain
+    does not fix (qndmrg.extra_charge, also when it cannot tell)."""
+    sector = getattr(self,"conserved_sector",None)
+    if not sector or self.itensor_version not in (3,"python"): return False
+    from .multioperatortk.charge import chain_sites
+    from .pyitensor import sector as sectortk
+    from .pyitensor.autompo import AutoMPO
+    from .pyitensor.qndmrg import extra_charge
+    sector = sorted((str(k),int(v)) for k,v in sector.items())
+    sites = chain_sites(self)
+    ampo = AutoMPO.from_terms(sites,
+            sectortk.sector_terms(sites,sector,H.to_terms()))
+    return extra_charge(sites,sector,ampo) is not None
+
+
 def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
     """Run non-Hermitian DMRG on a session-backend chain. Returns
     (energy,psil,psir) with energy the (complex) eigenvalue of smallest
@@ -372,7 +393,11 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
                     mps.MPS(self,cpp_handle=hr).copy())
     best = None
     last_error = None
-    for i in range(max(1,int(ntries))):
+    # A pair in a wrong block of a further charge has a residual of zero, so
+    # with such a charge several certified pairs are compared.
+    want = NH_BLOCK_STARTS if _free_charge(self,H) else 1
+    certified = []
+    for i in range(max(1,int(ntries))+want-1):
         # A failed attempt is treated as a bad random draw and redrawn,
         # the same way nhdmrg_generalized()'s own loop below does (see its
         # comment): an unlucky start can leave the two vectors
@@ -393,12 +418,16 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
             continue
         # truncated, see the docstring: it decides the retries only
         resid = _certificate(Hc,Hcd,up,rscale,e_id,energy,psil,psir)
+        if resid<tol:
+            certified.append((resid,energy,psil,psir))
+            if len(certified)>=want: break
+            continue
         if best is None or resid<best[0]:
             best = (resid,energy,psil,psir)
-        if resid<tol: break
         if self.verbose>0:
             print("nhdmrg attempt",i,"did not converge, relative residual",
                   resid)
+    if certified: best = min(certified,key=lambda p: complex(p[1]).real)
     if best is None:
         # Carry the last attempt's own message and traceback through
         # (`from last_error`). Every backend raises RuntimeError for its

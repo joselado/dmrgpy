@@ -106,11 +106,12 @@ REAL_ARITHMETIC = True
 SECTOR_FULL_MAXM = True
 # A fresh sector solve whose H conserves a charge the sector does not fix
 # (qndmrg.extra_charge): the first sweep is Lanczos, as that of a fresh
-# plain solve (dmrg.FRESH_SWEEP_LANCZOS), and the solve is checked against
-# the lowest diagonal energy of product states of the sector,
+# plain solve (dmrg.FRESH_SWEEP_LANCZOS). Every fresh sector solve is checked
+# against the lowest diagonal energy of product states of the sector,
 # EXTRA_CHARGE_STATES draws and the lowest one of the one-site terms, a
 # variational bound (Chain._extra_charge_probe). groundstate.py's
-# check_product_bound does the same for v3.
+# check_product_bound does it for v3, only where there is such a charge: the
+# noise of its sweeps left no miss without one.
 EXTRA_CHARGE_LANCZOS = True
 EXTRA_CHARGE_PROBE = True
 EXTRA_CHARGE_STATES = 512
@@ -1225,7 +1226,7 @@ class Chain:
         if self._penalty is None:
             strength = self.sector_penalty
             if strength is None:
-                strength = sectortk.terms_scale(self._h_terms)
+                strength = sectortk.terms_scale(self._h_terms, self.sites)
             self._penalty = sectortk.charge_penalty_mpo(self.sites,
                                                          self.sector, strength)
             self._penalty_strength = strength
@@ -1381,7 +1382,8 @@ class Chain:
         self.have_H = True
         self._solve_H_cache = None  # the penalized operator is stale too
         if (self.sector_penalty is None and self._penalty is not None
-                and sectortk.terms_scale(h_terms) != self._penalty_strength):
+                and sectortk.terms_scale(h_terms, self.sites)
+                != self._penalty_strength):
             # The default penalty strength is the scale of H. Kept from an
             # earlier H, it was that of the first Hamiltonian solved on the
             # chain: 61.75 from the hopping stage of
@@ -1456,6 +1458,8 @@ class Chain:
                   if self.sector else None)
         if energy is not None:
             self._settle_in_sector(self.wf0, "gs_energy", record)
+            if fresh:
+                self._extra_charge_probe(sweeps, record)
         else:
             Hs = self._solve_H()
             penalty = self._penalty_mpo() if self.sector else None
@@ -1505,13 +1509,14 @@ class Chain:
         self._wf0_energy = energy
         return energy
 
-    def _gs_sweeps(self, Hs, sweeps, fresh, record, penalty=None):
+    def _gs_sweeps(self, Hs, sweeps, fresh, record, penalty=None,
+                   method=None):
         """The sweeps of gs_energy on the solve operator Hs (H, or H plus
         the charge penalty in a sector, which penalty is then), on self.wf0
-        in place."""
+        in place. method replaces the dmrg_method of the chain."""
         # noise only on a fresh start: a warm start is a state the caller
         # chose, and noise would move it inside a degenerate level
-        if self.dmrg_method == "CBE":
+        if (method or self.dmrg_method) == "CBE":
             # one-site route: no padded bonds, which a QR would complete
             # into live directions and which leave no room to expand
             # (see _strip_bond_padding)
@@ -1540,17 +1545,19 @@ class Chain:
         return bool(self.sector) and not _qndmrg._no_extra_charge(self)
 
     def _extra_charge_probe(self, sweeps, record):
-        """The check of a fresh sector solve whose H conserves a charge
-        the sector does not fix. No local solve leaves a block of such a
-        charge, and the first sweep keeps the block its environments
-        represent best, which need not hold the ground state. The lowest
+        """The check of a fresh sector solve. No local solve leaves a block
+        of a charge that H conserves and the sector does not fix, and the
+        first sweep keeps the block its environments represent best, which
+        need not hold the ground state. Without such a charge the sweeps can
+        still stay in a local minimum: an easy-axis ferromagnet at Sz = 0
+        ended in a wrong pattern of domains in 27 of 31 solves. The lowest
         diagonal energy of many product states of the sector is a
         variational bound: when it is below the energy of the solve, the
-        solve is in a wrong block, and it runs again from that product
-        state, in complex arithmetic, which is kept when it ends lower,
-        with a RuntimeWarning. self.wf0 holds the state kept."""
-        if not (EXTRA_CHARGE_PROBE and self._has_extra_charge()
-                and self.dmrg_method != "CBE" and _bk.pad_bonds() is None):
+        solve is wrong, and it runs again from that product state, in complex
+        arithmetic. The lower state is kept, with a RuntimeWarning, in
+        self.wf0."""
+        if not (EXTRA_CHARGE_PROBE and self.sector
+                and _bk.pad_bonds() is None):
             return
         psi = self.wf0.copy()
         psi.normalize()
@@ -1559,14 +1566,16 @@ class Chain:
             self.sites, self.sector, self._ampo(self._h_terms),
             EXTRA_CHARGE_STATES, seed=self._sector_seed())
         # relative to H, with no floor: H may be in small units
-        tol = EXTRA_CHARGE_TOL*sum(abs(c) for c, _ in self._h_terms)
+        tol = sectortk.bound_tolerance(self._h_terms, EXTRA_CHARGE_TOL)
         if not bound < e_main - tol:
             return
         import warnings
         head = ("gs_energy: the solve in the sector ended at %.10g, above "
-                "the product state of the sector at %.10g: H conserves a "
-                "charge that the sector does not fix, and the sweeps stayed "
-                "in a wrong block of it. " % (e_main, bound))
+                "the product state of the sector at %.10g: " % (e_main, bound))
+        extra = self._has_extra_charge()
+        head += ("H conserves a charge that the sector does not fix, and the "
+                 "sweeps stayed in a wrong block of it. " if extra else
+                 "the sweeps stayed in a local minimum. ")
         main, main_record = self.wf0, list(record)
         self.wf0 = complex_copy_inplace(sectortk.sector_product_mps(
             self.sites, [x + 1 for x in plan]))
@@ -1577,8 +1586,9 @@ class Chain:
             self.wf0 = self._expand_start(K, self.wf0, "gs_energy")
         del record[:]
         try:
+            # two-site sweeps also with CBE, whose bonds start at 1 here
             self._gs_sweeps(self._solve_H(), sweeps, True, record,
-                            self._penalty_mpo())
+                            self._penalty_mpo(), method="TWO_SITE")
             self._settle_in_sector(self.wf0, "gs_energy", record)
             psi = self.wf0.copy()
             psi.normalize()
@@ -1595,10 +1605,11 @@ class Chain:
             return
         warnings.warn(
             head + "Solved again from that product state, which gives %.10g, "
-            "and that state is returned%s; set_conserved_sector on the other "
-            "charge too when H has one" % (e_new, "" if e_new <= bound + tol
+            "and that state is returned%s%s" % (e_new, "" if e_new <= bound + tol
                 else ", still above the product state, so it is not the "
-                     "ground state of the sector"),
+                     "ground state of the sector",
+                "; set_conserved_sector on the other charge too when H has one"
+                if extra else ""),
             RuntimeWarning, stacklevel=4)
 
     def gs_sweep_record(self):
@@ -2499,6 +2510,7 @@ class Chain:
         A = self._mpo(terms_op)
         psi = _strip_bond_padding(wf.copy())
         norm0 = np.sqrt(abs(inner(psi, psi)))
+        K = self._minus_energy(terms_h, H, psi) if gse_sweeps > 0 else H
         herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
         envs = {}  # the environments one step hands the next, see tdvp_step
         correlator = []
@@ -2508,7 +2520,7 @@ class Chain:
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi, A, psi))
             if it < gse_sweeps:
-                psi = self.global_subspace_expand(H, psi, krylov_order, gse_cutoff,
+                psi = self.global_subspace_expand(K, psi, krylov_order, gse_cutoff,
                                                   route="TDVP_GSE")
             psi = self._tdvp_onesite_step(psi, H, dt, hermitian=herm,
                                           env_cache=envs)
@@ -2517,6 +2529,16 @@ class Chain:
             # evolve_and_measure_tdvp() and with v3's copy of this loop.
             psi = _renormalized(psi, norm0)
         return correlator, psi
+
+    def _minus_energy(self, terms_h, H, psi):
+        """The MPO of H - <H> on psi, for an expansion of psi: a constant
+        in H hides the new directions of H|psi> below the cutoff. H itself
+        for a zero state."""
+        n2 = inner(psi, psi)
+        if abs(n2) == 0:
+            return H
+        return self._mpo(list(terms_h) + [
+            (-complex(inner(psi, H, psi)/n2), [("Id", 1)])])
 
     def _cbe_step(self, psi, H, dt, hermitian=None):
         """One CBE-TDVP step (cbe.py), mutating psi, with padding
@@ -2594,10 +2616,7 @@ class Chain:
         nexpand = (START_GSE_STEPS if
                    self._start_takes_expansion(terms_h, psi, self.maxm) else 0)
         if nexpand:
-            # <H> taken out: a constant in H hides the new directions
-            n2 = inner(psi, psi)
-            K = H if abs(n2) == 0 else self._mpo(list(terms_h) + [
-                (-complex(inner(psi, H, psi)/n2), [("Id", 1)])])
+            K = self._minus_energy(terms_h, H, psi)
         correlator = []
         for it in range(nt):
             correlator.append(inner(psi, A, psi))
@@ -2814,10 +2833,14 @@ class Chain:
         self._reject_sector("resolvent_correlator")
         H = self._mpo(terms_h)
 
+        K = []  # every cold start is the same state, so one operator
+
         def expand(y):
             if not self._start_takes_expansion(terms_h, y, maxdim):
                 return y
-            return self._expand_start(H, y, "the resolvent sweeps")
+            if not K:
+                K.append(self._minus_energy(terms_h, H, y))
+            return self._expand_start(K[0], y, "the resolvent sweeps")
 
         def exact(terms):
             out = applyMPO(self._mpo(terms), wf, cutoff=0.0, maxdim=10**9,
@@ -3852,18 +3875,40 @@ class Chain:
             sweeps = self._make_sweeps(ns=min(self.nsweeps, 5),
                                        maxdim=min(self.maxm, 20))
             neg_H = self._penalized(self.H * (-1.0))
+            # In a sector the penalty goes along and the local solves are
+            # Davidson, whose preconditioner holds the diagonal of the
+            # penalty. 20 Lanczos steps spend themselves on its large range:
+            # on bosons with 8 levels the edge came out 20% of the bandwidth
+            # short.
+            penalty = self._penalty_mpo() if self.sector else None
             # float64 for a real H, as in gs_energy
             real = False
             if REAL_ARITHMETIC:
                 with _bk.real_arithmetic():
                     neg_Hr = _real_mpo(neg_H)
-                if neg_Hr is not None:
-                    neg_H, real = neg_Hr, True
+                    pen_r = None if penalty is None else _real_mpo(penalty)
+                if neg_Hr is not None and (penalty is None
+                                           or pen_r is not None):
+                    neg_H, penalty, real = neg_Hr, pen_r, True
             with _bk.real_arithmetic(real):
                 psi = self._default_mps(real=real)
                 self._bandwidth_max = -dmrg(psi, neg_H, sweeps,
                                             quiet=not self.verbose,
-                                            niter_floor=_BOUND_NITER)
+                                            penalty=penalty,
+                                            niter_floor=(None if penalty
+                                                is not None else _BOUND_NITER),
+                                            shift=-self._h_constant(),
+                                            fresh_lanczos=(
+                                                EXTRA_CHARGE_LANCZOS and
+                                                self._has_extra_charge()))
+                if self.sector:
+                    # a product state is a lower bound of the edge, also
+                    # where the sweeps stay in a local minimum of -H
+                    self._bandwidth_max = max(
+                        self._bandwidth_max, -sectortk.lowest_product_state(
+                            self.sites, self.sector, self._ampo(
+                                [(-c, f) for c, f in self._h_terms]),
+                            EXTRA_CHARGE_STATES, seed=self._sector_seed())[0])
         return self._bandwidth_max
 
     def _bandwidth(self):

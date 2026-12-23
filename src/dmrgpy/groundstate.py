@@ -299,9 +299,8 @@ def coefficient_scale(MO):
 def energy_scale(self,e0=None):
     """The energy scale the sweep check is relative to: the sum of the
     magnitudes of the coefficients of H, constants left out, which bounds
-    its spectral range (the same scale as the charge penalty of a sector on
-    "python", sector.terms_scale). An H set as an MPO (a StaticOperator)
-    carries the same bound, propagated from the MultiOperators it was
+    its spectral range for spins 1/2 and fermions. An H set as an MPO (a
+    StaticOperator) carries the same bound, propagated from the MultiOperators it was
     built from through its algebra (StaticOperator.coefficient_scale), so
     that toMPO(H) and H get one scale. Only an operator with neither
     falls back to |e0|, floored at 1e-300."""
@@ -544,6 +543,11 @@ PRODUCT_BOUND_STATES = 512
 PRODUCT_BOUND_TOL = 1e-8
 
 
+def _moving_coefficients(terms):
+    """|c| of the terms (c, factors) that are not a constant."""
+    return [abs(complex(c)) for c,fs in terms if any(f[0]!="Id" for f in fs)]
+
+
 def _sector_product_bound(self):
     """(E, plan, tol): the lowest product state found in the conserved
     sector (pyitensor/sector.py's lowest_product_state) and the tolerance
@@ -565,9 +569,37 @@ def _sector_product_bound(self):
     if extra_charge(sites,sector,ampo) is not None:
         e,plan = sectortk.lowest_product_state(sites,sector,ampo,
                                                PRODUCT_BOUND_STATES)
-        out = (e,plan,PRODUCT_BOUND_TOL*sum(abs(complex(x)) for x,_ in terms))
+        out = (e,plan,sectortk.bound_tolerance(terms,PRODUCT_BOUND_TOL))
     self._product_bound_cache = (sector,terms,out)
     return out
+
+
+def _expanded_product(self,state,e):
+    """The session handle of the product state `state` of energy e, as the
+    start of a solve: when a term of H skips a site, after a global subspace
+    expansion, as "python" takes it. A two-site sweep cannot make such a move
+    from a product state, and only the noise term opened it. The operator is
+    H - e + s with s the largest coefficient of H, whose Krylov vectors do
+    not vanish when the product state is an eigenstate."""
+    from .timedependent import START_GSE_CUTOFF,terms_skip_a_site
+    from .vevtk.mettsvev import GSE_ORDER
+    wf = state.cpp_handle
+    terms = list(self.hamiltonian.to_terms())
+    if self.maxm<2 or not terms_skip_a_site(terms): return wf
+    shift = max(_moving_coefficients(terms),default=1.0) - e
+    s = self._session
+    if shift!=0.0: terms = terms + [(shift,[("Id",1)])]
+    try:
+        wf = s.global_subspace_expand(s.build_operator(terms),wf,GSE_ORDER,
+                START_GSE_CUTOFF,self.maxm)
+    except (RuntimeError,ValueError,NotImplementedError) as exc:
+        warnings.warn("gs_energy: a term of H skips a site and the product "
+                "state could not be expanded ("+str(exc)+"), so the second "
+                "solve may stay close to it",RuntimeWarning,stacklevel=6)
+        return wf
+    from .pyitensor.gse import warn_session_rejections
+    warn_session_rejections(s,"gs_energy",stacklevel=7)
+    return wf
 
 
 def check_product_bound(self,out):
@@ -597,7 +629,7 @@ def check_product_bound(self,out):
         arrays.append(a)
     old = self.wf0
     start = mpsinterop.from_arrays(self,arrays)
-    self._session.set_wavefunction(start.cpp_handle)
+    self._session.set_wavefunction(_expanded_product(self,start,e))
     new = self._session.gs_energy(skip_dmrg=False)
     msg = ("gs_energy: the solve in the sector ended at %.10g, above the "
         "product state of the sector at %.10g: H conserves a charge that "
@@ -618,6 +650,150 @@ def check_product_bound(self,out):
         msg += ("A second solve from that product state did not end lower, "
             "and the first one is returned: it is not the ground state of "
             "the sector; raise nsweeps or maxm")
+    # a seed does not warn; stacklevel 5: the caller of gs_energy()
+    if not getattr(self,"_gs_seed",False):
+        warnings.warn(msg,RuntimeWarning,stacklevel=5)
+    return out
+
+
+# The blocks of check_sector_blocks: how many are probed, and the bond
+# dimension and sweeps of a probe. 0 blocks turn the check off.
+BLOCK_PROBES = 6
+BLOCK_PROBE_MAXM = 12
+BLOCK_PROBE_SWEEPS = 4
+
+
+def _sector_block_starts(self):
+    """[(E, plan)]: the lowest product state of each of the BLOCK_PROBES
+    blocks of lowest product energy (sector.lowest_product_states_by_block),
+    or None when H conserves no charge that the sector does not fix, when
+    the blocks cannot be read, or when there is one block only. Cached on
+    the terms."""
+    if _sector_product_bound(self) is None: return None
+    c = self._product_bound_cache # (sector, terms, bound), just checked
+    b = getattr(self,"_block_starts_cache",None)
+    if b is not None and b[0] is c[1] and b[1]==c[0]: return b[2]
+    from .multioperatortk.charge import chain_sites
+    from .pyitensor import sector as sectortk
+    from .pyitensor.autompo import AutoMPO
+    sites = chain_sites(self)
+    ampo = AutoMPO.from_terms(sites,sectortk.sector_terms(sites,c[0],c[1]))
+    out = sectortk.lowest_product_states_by_block(sites,c[0],ampo,
+            PRODUCT_BOUND_STATES,BLOCK_PROBES,low=c[2][:2])
+    if out is not None and len(out)<2: out = None
+    self._block_starts_cache = (c[1],c[0],out)
+    return out
+
+
+def _probe_blocks(self,starts):
+    """(E, state): the lowest energy of short solves at a small bond
+    dimension from the product states of starts, one per block, and its
+    state. They run on a copy of the chain with a session of its own, so
+    the session of the chain keeps its state, its energy and its sweep
+    record."""
+    from copy import copy,deepcopy
+    from . import mpsinterop
+    from .multioperatortk.charge import chain_sites
+    light = copy(self) # the states and caches of the chain are not copied
+    for k in ("wf0","_dcex_excited_cache","_sector_states_cache",
+              "_n_gs_manifold","pychain_object","ed_obj","_ED_obj"):
+        if k in light.__dict__: light.__dict__[k] = None
+    c = deepcopy(light)
+    c._no_block_probe = True
+    c.mpomaxm = max(int(self.maxm),int(self.mpomaxm)) # the H of the chain
+    c.maxm = max(2,min(int(self.maxm),BLOCK_PROBE_MAXM))
+    c.nsweeps = max(1,min(int(self.nsweeps),BLOCK_PROBE_SWEEPS))
+    _session_parameters(c)
+    send_hamiltonian(c)
+    sites = chain_sites(c)
+    best = None
+    for e,plan in starts:
+        arrays = []
+        for i,x in enumerate(plan):
+            a = np.zeros((1,sites.dim(i+1),1),dtype=complex)
+            a[0,x,0] = 1.0
+            arrays.append(a)
+        start = mpsinterop.from_arrays(c,arrays)
+        c._session.set_wavefunction(_expanded_product(c,start,e))
+        en = float(np.real(c._session.gs_energy(skip_dmrg=False)))
+        if best is None or en<best[0]:
+            best = (en,mps.MPS(MBO=c,
+                    cpp_handle=c._session.gs_wavefunction()).copy())
+    return best
+
+
+def check_sector_blocks(self,out):
+    """Check a v3 or "python" solve in a conserved sector whose H conserves
+    a charge the sector does not fix, against the other blocks of that
+    charge. A two-site solve does not leave the block its first sweeps
+    choose, and check_product_bound sees only a solve that ends above a
+    product state. Here the lowest product state of each of the
+    BLOCK_PROBES blocks of lowest product energy is the start of a short
+    solve (BLOCK_PROBE_SWEEPS sweeps at maxm BLOCK_PROBE_MAXM) on a copy of
+    the chain. When one of them ends below the solve, the solve is in a
+    wrong block or in a local minimum: it goes on from that state with the
+    settings of the chain, the lower state is kept, and a RuntimeWarning
+    says so. Returns the energy. Nothing runs when H has no such charge.
+
+    What it does not cover: a block that is not among the BLOCK_PROBES
+    lowest in product energy, or that none of the product states searched
+    is in; a block whose advantage over the solve is smaller than the error
+    of a probe at that small bond dimension, as on a long critical chain or
+    for a small splitting; a local minimum inside the right block that the
+    probes fall into as well; a constraint that is not a charge diagonal in
+    the product states; a solve from a start the caller gave (wf0=, an
+    injected guess); an H given as an MPO; excited states and the band
+    edges of the session, which make their own solves; julia_live and v2.
+    A silent check is not a certificate."""
+    if (self.itensor_version not in (3,"python") or not BLOCK_PROBES
+            or not getattr(self,"conserved_sector",None)
+            or getattr(self,"_no_block_probe",False)): return out
+    starts = _sector_block_starts(self)
+    if starts is None: return out
+    out0 = float(np.real(out))
+    tol = self._product_bound_cache[2][2]
+    if int(self.maxm)<=BLOCK_PROBE_MAXM:
+        # a probe is as good as the solve there, and two solves differ by
+        # their truncation, which the local energies of the last sweep show
+        cert = sweep_certificate(self,_session_record(self),e0=out0)
+        if cert is not None: tol = max(tol,cert["spread"])
+    try: best = _probe_blocks(self,starts)
+    except (RuntimeError,ValueError,NotImplementedError,TypeError,
+            AttributeError) as exc:
+        if not getattr(self,"_gs_seed",False):
+            warnings.warn("gs_energy: H conserves a charge that the sector "
+                "does not fix, and the check of its other blocks could not "
+                "run ("+str(exc)+"), so the solve may be in a wrong block",
+                RuntimeWarning,stacklevel=5)
+        return out
+    if best is None or not best[0]<out0-tol: return out
+    from . import mpsinterop
+    old = self.wf0
+    msg = ("gs_energy: the solve in the sector ended at %.10g, and a short "
+        "solve at maxm %d from the lowest product state of one of the "
+        "blocks of a charge that H conserves and the sector does not fix "
+        "ended lower, at %.10g. " % (out0,max(2,min(int(self.maxm),BLOCK_PROBE_MAXM)),
+        best[0]))
+    try:
+        start = unit_copy(mpsinterop.native(self,best[1]))
+        self._session.set_wavefunction(detached_copy(start).cpp_handle)
+        new = self._session.gs_energy(skip_dmrg=False)
+    except (RuntimeError,ValueError,NotImplementedError) as exc:
+        new = None
+        msg += "That state could not be taken over ("+str(exc)+"). "
+    if new is not None and float(np.real(new))<out0-tol:
+        out = new
+        self.e0 = out
+        self.wf0 = mps.MPS(MBO=self,
+                cpp_handle=self._session.gs_wavefunction()).copy()
+        msg += ("Solved on from that state, which gives %.10g, and that "
+            "state is returned; set_conserved_sector on the other charge "
+            "too when H has one" % float(np.real(new)))
+    else: # the state of the first solve goes back
+        self._session.set_wavefunction(detached_copy(old).cpp_handle)
+        msg += ("The solve from that state with the settings of the chain "
+            "did not end lower, and the first one is returned: it is not "
+            "the ground state of the sector; raise nsweeps or maxm")
     # a seed does not warn; stacklevel 5: the caller of gs_energy()
     if not getattr(self,"_gs_seed",False):
         warnings.warn(msg,RuntimeWarning,stacklevel=5)
@@ -1347,6 +1523,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             # check below then reads the solve whose state is kept
             out = check_frozen_charge(self,out)
             out = check_product_bound(self,out)
+            if mode is None: out = check_sector_blocks(self,out)
             check_sector_solve(self,out)
             if maxde is None: check_gs_convergence(self)
             else:

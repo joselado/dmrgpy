@@ -104,6 +104,8 @@ FIELD_STATE_MAX = 40000
 DESCENT_SWAPS = 512
 # terms evaluated at most, over its steps
 DESCENT_TERMS = 20000
+# largest integer of a reduced block label; above it the blocks are not read
+BLOCK_ENTRY_MAX = 1 << 40
 
 
 # -- term-list normalization (mo_terms.h's expand_xy_terms/combine_terms) --
@@ -496,6 +498,19 @@ def _lowest_field_state(sites, sector, field):
     return plan[::-1]
 
 
+def bound_tolerance(terms, rtol):
+    """How far a solve has to be above a product state to be wrong: rtol
+    times the sum of |c| of the terms that are not constant, with the
+    rounding of the constants as a floor."""
+    s, c = 0.0, 0.0
+    for x, fs in terms:
+        if any(f[0] != "Id" for f in fs):
+            s += abs(complex(x))
+        else:
+            c += abs(complex(x))
+    return rtol*s + 1e-14*(s + c)
+
+
 def lowest_product_state(sites, sector, ampo, k, seed=0):
     """(E, plan): the lowest <p|H|p> found over product states p of the
     sector, H the operator of ampo, and the state (0-based site states). E
@@ -561,6 +576,153 @@ def lowest_product_state(sites, sector, ampo, k, seed=0):
         else:
             still += 1
     return low_e, [int(x) for x in p]
+
+
+def product_state_blocks(sites, ampo, plans):
+    """The block of each product state of plans (0-based site states) under
+    the operator of ampo: two states have the same label exactly when their
+    difference is in the lattice of the moves of H (qndmrg.extra_charge),
+    so that no charge of the form prod_k u_k(n_k) tells them apart. Two
+    states with different labels are in different invariant subspaces of H.
+    Two states with the same label can still be disconnected (a constraint
+    that is not a charge of this form). Returns a list of bytes, or None
+    when the moves cannot be read."""
+    from ..vevtk.mettsvev import _Lattice
+    from .mpobuilder import _resolve_terms
+    from . import qndmrg
+    n = sites.length()
+    dims = [sites.dim(k) for k in range(1, n + 1)]
+    index, dim = [], 0
+    for d in dims:
+        index.append([-1] + list(range(dim, dim + d - 1)))
+        dim += d - 1
+    plans = np.asarray(plans, dtype=int).reshape(-1, n)
+    if dim == 0:
+        return [b""]*len(plans)
+    terms = [t for t in ampo.terms if t.coef != 0]
+    resolved, spans = _resolve_terms(terms, sites)
+    moves = {}
+    for t, mats, (first, last) in zip(terms, resolved, spans):
+        if not qndmrg._term_moves(mats, first, last, t.coef, moves):
+            return None
+        if len(moves) > qndmrg.MAX_MOVES:
+            return None
+    L = _Lattice(dim)
+    for key, parts in moves.items():
+        if not qndmrg._is_move(parts, dims):
+            continue
+        v = {}
+        for k, a, b in key:
+            if index[k][a] >= 0:
+                v[index[k][a]] = v.get(index[k][a], 0) + 1
+            if index[k][b] >= 0:
+                v[index[k][b]] = v.get(index[k][b], 0) - 1
+        L.add(v)
+    # the coordinates of the states, reduced by the rows of the Hermite
+    # form from the lowest pivot up, which is one vector per coset
+    V = np.zeros((len(plans), dim), dtype=np.int64)
+    rows = np.arange(len(plans))
+    for k in range(n):
+        col = np.array(index[k], dtype=int)[plans[:, k]]
+        on = col >= 0
+        V[rows[on], col[on]] = 1
+    for p in sorted(L.rows):
+        r = L.rows[p]
+        if max(abs(c) for c in r.values()) > BLOCK_ENTRY_MAX:
+            return None
+        q = V[:, p] // int(r[p])
+        if not np.any(q):
+            continue
+        for j, c in r.items():
+            V[:, j] -= q*int(c)
+        if np.abs(V).max() > BLOCK_ENTRY_MAX:
+            return None
+    return [row.tobytes() for row in V]
+
+
+# The one-site changes of lowest_product_states_by_block: the states each step
+# goes on from, and those it keeps, per site
+ONE_SITE_FRONT = 4
+ONE_SITE_KEPT = 2
+
+
+def lowest_product_states_by_block(sites, sector, ampo, k, nblocks, seed=0,
+                                   low=None):
+    """[(E, plan)]: the lowest <p|H|p> found in each of the nblocks blocks
+    of lowest such energy (product_state_blocks), lowest first, with the
+    state (0-based site states). The states searched are those of
+    lowest_product_state(), its result (low, when the caller has it), the
+    swaps of two sites of that result, and chains of changes of one site
+    that keep the charges of the sector, each going on from the lowest
+    states of the step before it: a swap keeps the total Sz of electrons at
+    fixed Nf, so it alone never left the polarized block. None when the
+    blocks cannot be read. A block that none of these states is in is not in
+    the list."""
+    from .mpobuilder import _resolve_terms
+    n = sites.length()
+    if low is None:
+        low = lowest_product_state(sites, sector, ampo, k, seed=seed)
+    p0 = low[1]
+    terms = [t for t in ampo.terms if t.coef != 0]
+    resolved, spans = _resolve_terms(terms, sites)
+    diags = [[np.diag(np.asarray(m)) for m in mats[first - 1:last]]
+             for mats, (first, last) in zip(resolved, spans)]
+    kept = [(t.coef, d, first) for t, d, (first, _) in
+            zip(terms, diags, spans) if all(np.any(x) for x in d)]
+
+    def energies(plans):
+        e = np.zeros(len(plans), dtype=complex)
+        for c, d, first in kept:
+            w = np.full(len(plans), c, dtype=complex)
+            for j, x in enumerate(d):
+                w = w*x[plans[:, first - 1 + j]]
+            e += w
+        return e.real
+
+    plans = [[s - 1 for s in plan] for plan in
+             sector_state_arrangements(sites, sector, k, seed=seed)]
+    plans.append(list(p0))
+    names = tuple(name for name, _ in sector)
+    kinds = [tuple(sites.state_charge(i, st, names)
+                   for st in range(1, sites.dim(i) + 1))
+             for i in range(1, n + 1)]
+    swaps = 0
+    for i in range(n):
+        for j in range(i):
+            if (kinds[i] == kinds[j] and p0[i] != p0[j]
+                    and swaps < DESCENT_SWAPS):
+                q = list(p0)
+                q[i], q[j] = p0[j], p0[i]
+                plans.append(q)
+                swaps += 1
+    front, seen = [list(p0)], {tuple(p0)}
+    for _ in range(nblocks):
+        new = set()
+        for p in front:
+            for i in range(n):
+                for st, q in enumerate(kinds[i]):
+                    if st != p[i] and q == kinds[i][p[i]]:
+                        new.add(tuple(p[:i]) + (st,) + tuple(p[i + 1:]))
+        new = sorted(new - seen)
+        if not new:
+            break
+        seen |= set(new)
+        new = np.array(new, dtype=int)
+        new = new[np.argsort(energies(new), kind="stable")[:ONE_SITE_KEPT*n]]
+        plans.extend(new.tolist())
+        front = new[:ONE_SITE_FRONT].tolist()
+    plans = np.unique(np.array(plans, dtype=int), axis=0)
+    e = energies(plans)
+    labels = product_state_blocks(sites, ampo, plans)
+    if labels is None:
+        return None
+    best = {}
+    for i in np.argsort(e, kind="stable"):
+        if labels[i] not in best:
+            best[labels[i]] = (float(e[i]), [int(x) for x in plans[i]])
+            if len(best) >= nblocks:
+                break
+    return list(best.values())
 
 
 def sector_product_mps(sites, states):
@@ -781,15 +943,32 @@ def _single_charge_penalty_mpo(sites, names, k, target, lam):
     return mpo
 
 
-def terms_scale(terms):
+def terms_scale(terms, sites):
     """A charge-penalty strength of the same order as the Hamiltonian's own
-    energy scale: the sum of the magnitudes of its coefficients, which
-    bounds its spectral range. The penalty has to outweigh that range for
+    energy scale: the sum over its terms of |coefficient| times the norms of
+    the site operators, no term counted below its coefficient and constants
+    left out, which bounds its spectral range. The coefficients alone do so
+    for spins 1/2 and fermions, not for bosons or large spins: N^2 is 25 at
+    five bosons, and a sector leaked into the one an attraction favours. The
+    penalty has to outweigh that range for
     the target sector's ground state to be the *global* minimum of
     H + penalty (a wrong sector one unit away costs lambda); much larger
     than that only inflates the effective Hamiltonian's spectral range and
     slows Lanczos down."""
-    return max(1.0, float(sum(abs(complex(c)) for c, _ in terms)))
+    norms, tot = {}, 0.0
+    for c, factors in terms:
+        factors = [(name, site) for name, site in factors if name != "Id"]
+        if not factors:
+            continue
+        size = 1.0
+        for name, site in factors:
+            st = sites.site_type(site)
+            if (st, name) not in norms:
+                norms[st, name] = float(np.linalg.norm(
+                    np.asarray(st.matrix(name)), 2))
+            size *= norms[st, name]
+        tot += abs(complex(c)) * max(1.0, size)
+    return max(1.0, float(tot))
 
 
 # -- leaving the sector --------------------------------------------------

@@ -1226,7 +1226,8 @@ def _bond_projections(penalty_states, left_ov, right_ov, i):
 
 
 def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, weight,
-                                  penalty=None, budget=None, shift=0.0):
+                                  penalty=None, budget=None, shift=0.0,
+                                  noise=0.0):
     """Same as _local_ground_state, but the matvec also adds
     weight*sum_k|proj_k><proj_k| (see this section's module-level note).
     penalty, when given, is (P, PL, PLbra, PR, PRbra) as in
@@ -1234,11 +1235,12 @@ def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, wei
     diagonal is taken out of the Davidson stop scale too. budget is the
     Davidson step budget, floored by niter; None takes
     DAVIDSON_NITER_PENALIZED, and dmrg_excited passes _penalized_budget's
-    value for the sweep."""
+    value for the sweep. noise is that of _local_ground_state."""
     if budget is None:
         budget = DAVIDSON_NITER_PENALIZED
     matvec_H, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
                                                   in_place=True)
+    x0 = _noisy_start(x0, noise)
     proj_flats = [p.transpose_to(order_in).reshape(-1) for p in projs]
 
     def matvec(v):
@@ -1346,7 +1348,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
 
     So: there is no known wrong-energy-stationary-point pathology here.
     What remains true, and is ordinary DMRG practice rather than a defect,
-    is that this search has no noise term (see this module's docstring), so
+    is that this search has noise in its first sweep only (below), so
     a genuinely hard landscape can still need more sweeps or more penalty
     weight than the defaults -- and `excited_states()` returns a
     `fluctuations` entry per state precisely so a caller can tell. An entry
@@ -1365,6 +1367,12 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     (_penalized_budget, see DAVIDSON_NITER_PENALIZED): full on the last
     PENALIZED_FULL_SWEEPS sweeps, DAVIDSON_NITER_PENALIZED_EARLY before.
 
+    The first sweep mixes the noise of the schedule into its local starts
+    (_noisy_start), as that of a fresh ground-state solve. psi has to be a
+    fresh start. Without it a level that the bonds of the start do not
+    hold was missed: on a boson chain in a sector the second level was
+    absent in 5 of 6 solves, with no sign of it.
+
     stop_scale, when given with EXCITED_STOP_TOL set, ends the sweeps
     early once they no longer move the state: every local eigenvalue of a
     sweep within EXCITED_STOP_TOL*stop_scale of the same bond's in the
@@ -1379,6 +1387,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     sweep run: the largest change of a local eigenvalue against the
     previous sweep (None for the first one). shift is the constant of H,
     as in dmrg()."""
+    global _NOISE_RNG
+    _NOISE_RNG = np.random.default_rng(0) # as in dmrg()
     _start_at_site_one(psi, penalty)
     n = psi.length()
     k_states = len(penalty_states)
@@ -1435,7 +1445,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget, shift=shift)
+                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
                                    gram=_DMRG_SPLIT_GRAM)
@@ -1459,7 +1469,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget, shift=shift)
+                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
                                    gram=_DMRG_SPLIT_GRAM)

@@ -657,9 +657,11 @@ direct_sum_right_canonical(std::vector<MPSType> const& terms)
 
 // Whether ||H - H^dagger||_F <= rtol*||H||_F, pyitensor's
 // mpsalgebra.mpo_is_hermitian(): the difference is an exact direct sum, so
-// its norm is not a small difference of two numbers of order ||H||_F^2 (on
-// QN indices, where the direct sum is not defined, it is ITensor's sum()
-// at Cutoff 0). An exact zero operator counts as Hermitian.
+// its norm is not a small difference of two numbers of order ||H||_F^2. On
+// QN indices the links of H^dagger run against those of H and no sum of the
+// two is defined, so there it is 2 (||H||^2 - Re Tr(H^dagger H^dagger)),
+// which resolves a ratio of 1e-6. An exact zero operator counts as
+// Hermitian.
 inline bool
 mpo_is_hermitian(MPO const& H, double rtol=1e-12)
     {
@@ -668,12 +670,18 @@ mpo_is_hermitian(MPO const& H, double rtol=1e-12)
     auto Hd = H;
     for (int j=1;j<=length(Hd);j++)
         Hd.ref(j) = dag(swapPrime(H(j),0,1,TagSet("Site")));
-    Hd *= -1.0;
     if (hasQNs(H(1)))
         {
-        auto D = sum(H,Hd,{"Cutoff",0.0});
-        return std::sqrt(mpo_frobenius2(D)) <= rtol*std::sqrt(scale2);
+        ITensor E;
+        for (int j=1;j<=length(H);j++)
+            {
+            auto D = prime(Hd(j),"Link");
+            E = E ? E*D : D;
+            E *= dag(H(j));
+            }
+        return 2*(scale2-std::real(eltC(E))) <= std::max(rtol*rtol,1e-12)*scale2;
         }
+    Hd *= -1.0;
     auto D = direct_sum_right_canonical<MPO>(std::vector<MPO>{H,Hd});
     return norm(D(1)) <= rtol*std::sqrt(scale2);
     }
@@ -869,6 +877,52 @@ tdvp_arnoldi_step(MPS& psi, MPO const& H, Cplx dt, double cutoff,
         if (b>1)
             arnoldi_exp(OneSiteH(Lenv[b-1],H(b),Renv[b+1],C),C,bwd,niter);
         psi.ref(b) = C;
+        }
+    psi.leftLim(0);
+    psi.rightLim(2);
+    }
+
+// The same step of one-site TDVP: the bonds stay as they are, and the
+// caller expands them (Chain::evolve_and_measure_tdvp_gse). It is the
+// one-site loop of TDVP/tdvp.h with arnoldi_exp() for the local steps.
+inline void
+tdvp_arnoldi_step_one_site(MPS& psi, MPO const& H, Cplx dt, int niter)
+    {
+    int n = length(psi);
+    Cplx tau = dt/2.0;
+    auto args = Args("Truncate",false);
+    psi.position(1);
+    std::vector<ITensor> Lenv, Renv; // Lenv[i], Renv[i] hold site i
+    right_environments(psi,H,Renv);
+    Lenv.assign(n+2,ITensor());
+    for (int i=1;i<=n;i++)
+        {
+        auto phi = psi(i);
+        forward(Lenv[i-1],H(i),Renv[i+1],phi,tau,niter,false);
+        if (i==n) { psi.ref(i) = phi; break; }
+        ITensor U = (i>1) ? ITensor(leftLinkIndex(psi,i),siteIndex(psi,i))
+                          : ITensor(siteIndex(psi,i));
+        ITensor S, V;
+        svd(phi,U,S,V,args);
+        auto C = S*V;
+        psi.ref(i) = U;
+        Lenv[i] = extend(Lenv[i-1],U,H(i));
+        backward(Lenv[i],Renv[i+1],C,tau,niter,false);
+        psi.ref(i+1) = C*psi(i+1);
+        }
+    Renv.assign(n+2,ITensor());
+    for (int i=n;i>=1;i--)
+        {
+        auto phi = psi(i);
+        forward(Lenv[i-1],H(i),Renv[i+1],phi,tau,niter,false);
+        if (i==1) { psi.ref(i) = phi; break; }
+        ITensor U(leftLinkIndex(psi,i)), S, V;
+        svd(phi,U,S,V,args);
+        auto C = U*S;
+        psi.ref(i) = V;
+        Renv[i] = extend(Renv[i+1],V,H(i));
+        backward(Lenv[i-1],Renv[i],C,tau,niter,false);
+        psi.ref(i-1) = psi(i-1)*C;
         }
     psi.leftLim(0);
     psi.rightLim(2);
