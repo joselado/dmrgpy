@@ -6649,7 +6649,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   `get_krylov_spectrum`, `get_dos`, `evolve_and_measure_biorthogonal`,
   `get_distribution`, `is_zero_operator`, `submode="SECTOR"`, and
   the sum of an MPO with a number or with an operator expression
-  (`::test_hamiltonian_as_an_mpo`);
+  (`::test_hamiltonian_as_an_mpo`,
+  `::test_non_hermitian_hamiltonian_as_an_mpo`,
+  `::test_krylov_and_sector_spectra_of_a_hamiltonian_as_an_mpo`);
 - `get_site_entropy`, `get_pair_entropy` and `get_mutual_information` on
   the spinful, native Hubbard, mixed, boson and parafermion chains, for DMRG
   and ED states (`::test_entropy_of_two_sites_is_that_of_the_rest`,

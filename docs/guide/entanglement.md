@@ -68,13 +68,15 @@ s0 = wf.get_site_entropy(0)          # S_i of site 0
 s05 = wf.get_pair_entropy(0, 5)      # S_ij of sites 0 and 5
 ```
 
-They are available for every chain. In a `Spinful_Fermionic_Chain` each
+They are available for every chain on `itensor_version=3` and `"python"`.
+In a `Spinful_Fermionic_Chain` each
 orbital takes two sites, one per spin. The sites $2i$ and $2i+1$ are the up
 and the down mode of the orbital $i$, so the entropy of the orbital is
 `wf.get_pair_entropy(2*i, 2*i+1)`. For fermions $\rho_{ij}$ includes the
 signs of the exchange with the fermions between the two sites.
-With `mode="ED"`, where the spins go up to $S=3/2$, we call them on the
-chain with an ED state:
+With `mode="ED"` the spins go up to $S=3/2$, and the chains of Majorana
+modes and of bosons mixed with spins are not available. There we call them
+on the chain with an ED state:
 
 ```python
 wfe = sc.get_gs(mode="ED")           # exact, small chains only

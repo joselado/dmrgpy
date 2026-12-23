@@ -5,6 +5,7 @@ import warnings
 
 import numpy as np
 import pytest
+import scipy.linalg
 
 from dmrgpy import (bosonchain, cppext, fermionchain, mixedchain,
                     parafermionchain, spinchain)
@@ -314,3 +315,52 @@ def test_correlation_matrix_of_a_hubbard_sector(version):
         if C is not None: assert np.abs(out[0] - C).max() < 1e-6
         assert np.trace(out[0]).real == pytest.approx(
             3. if basis == "electron" else 6., abs=1e-6)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_non_hermitian_hamiltonian_as_an_mpo(version):
+    """The ground state, two levels, a generalized level and the evolution
+    of a non-Hermitian chain whose H is made of MPOs, against dense matrices"""
+    n = 4
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.maxm, fc.nsweeps = 32, 12
+    h = sum(1.3*fc.Cdag[i]*fc.C[i+1] + 0.7*fc.Cdag[i+1]*fc.C[i]
+            + 0.6*fc.N[i]*fc.N[i+1] for i in range(n-1))
+    h = h + sum((0.21*i - 0.9)*fc.N[i] for i in range(n)) + 0.1j*fc.N[0]
+    N, G = sum(fc.N), 1. + 0.3*fc.N[1]
+    T = fc.toMPO(N)
+    fc.set_hamiltonian(fc.toMPO(h) + 0.05*(T*T))
+    dense = lambda op: fc.get_ED_obj().MO2matrix(op).toarray()
+    M = dense(h + 0.05*N*N)
+    e = np.linalg.eigvals(M)
+    e = e[np.argsort(e.real)]
+    g = scipy.linalg.eigvals(M, dense(G))
+    assert fc.gs_energy() == pytest.approx(e[0], abs=1e-6)
+    assert np.abs(np.array(fc.get_excited(n=2)) - e[:2]).max() < 1e-5
+    y = [fc.evolve_and_measure_biorthogonal(
+        fc.N[0], (fc.N[0] + 0.5)*fc.get_gs(mode=m), nt=5, dt=0.1, mode=m)[1]
+        for m in ("ED", "DMRG")]
+    assert np.abs(y[0] - y[1]).max() < 1e-5
+    assert fc.gs_energy_generalized(G) == pytest.approx(
+        g[np.argmin(g.real)], abs=1e-6)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_krylov_and_sector_spectra_of_a_hamiltonian_as_an_mpo(version):
+    """The lowest level by CLIK, the density of states, and S+S- in a sector,
+    which is solved in the band of another one"""
+    sc, h, A, B = _spins(version, n=4)
+    h = _set_as_mpo(sc, h)
+    e = np.linalg.eigvalsh(sc.get_ED_obj().MO2matrix(h).toarray())
+    assert -sc.get_krylov_spectrum(nk=16)[0][0].real == pytest.approx(
+        e[0], abs=1e-5)
+    _check_dos(sc, h)
+    sc.set_conserved_sector(Sz=0)
+    ref = _spins("python", n=4)[0]
+    ref.set_hamiltonian(h)
+    ref.set_conserved_sector(Sz=0)
+    es = np.linspace(-0.5, 3., 9)
+    y = [c.get_dynamical_correlator(
+        name=(c.Sx[1] + 1j*c.Sy[1], c.Sx[1] - 1j*c.Sy[1]), es=es, delta=0.3,
+        mode="DMRG", submode="KPM")[1] for c in (sc, ref)]
+    assert np.abs(y[0] - y[1]).max() < 1e-6*np.abs(y[1]).max()

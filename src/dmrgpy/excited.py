@@ -610,7 +610,8 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
             "and this chain allows %d (dimension of the space %s); use "
             "mode=\"ED\" or ask for fewer states"%(need,n,ncv,dim))
     send_session_parameters(self)
-    H = self.hamiltonian
+    from .multioperatortk.staticoperator import symbolic
+    H = symbolic(self.hamiltonian) # its terms, also when set as an MPO
     from .algebra import arpacktk
     (es,wf) = arpacktk.excited_states(self,H,
                 nwf=nev, # number of states searched

@@ -77,7 +77,9 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     mj = name[0].get_dagger() # applied to the left ground state
     wfa = mi*psir
     wfb = mj*psil
+    from ..multioperatortk.staticoperator import symbolic
     ident = multioperator.identity()
+    h = symbolic(self.hamiltonian) # its terms, also when set as an MPO
     out = np.zeros(len(es),dtype=np.complex128)
     from ..kpmdmrg import kpm_bond_dimension
     if self.itensor_version=="julia_live":
@@ -89,7 +91,7 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         push_compress_method(self)
     for i in range(len(es)):
         z = e0+es[i]+1j*delta
-        hs = (z*ident-self.hamiltonian)*(1./E_max)
+        hs = (z*ident-h)*(1./E_max)
         hs_dag = hs.get_dagger()
         if self.itensor_version=="julia_live":
             # mpsjulialive/nhkpm.jl, the same recursion on the Julia MPOs
