@@ -139,7 +139,9 @@ we use `evolve_and_measure`.
   when the Hamiltonian is nearest-neighbor, and `"TDVP"` otherwise. In a
   conserved sector take `"AUTO"`, which picks the one that works there.
 - `"MPO"`: a second-order Taylor expansion of $e^{-iH\,dt}$ applied as an
-  MPO. It is less accurate than TDVP at the same bond dimension.
+  MPO. It is less accurate than TDVP at the same bond dimension. The
+  exact evolution conserves the norm, and a warning appears when it
+  changes. Take then a smaller `dt`.
 
 The same propagator is used by the `"TD"` and `"TDZ"` dynamical
 correlators ([Choosing a correlator method](correlator-methods.md)), except

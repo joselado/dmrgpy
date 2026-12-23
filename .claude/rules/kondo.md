@@ -50,6 +50,8 @@ paths:
   - "tests/test_audit_2026_12_23_nrgside.py"
   - "tests/test_audit_2026_12_23_hunt5b.py"
   - "tests/test_audit_2026_12_23_small9.py"
+  - "tests/test_audit_2026_12_23_certs11.py"
+  - "tests/test_audit_2026_12_23_nrgspeed11.py"
   - "src/dmrgpy/atom.py"
   - "src/dmrgpy/atomtk/**"
 ---
@@ -125,7 +127,9 @@ below.
   (`test_ysr_parity.py::test_dimer_on_the_free_spin_side`).
 - A cold sector solve of a surrogate chain whose blocks no term joins
   warns above `COLD_SPLIT_TOL` of the exact sector energy, the block
-  energies by ED plus the constant of H; its cure is open
+  energies by ED plus the constant of H; its cure is open, since the
+  comparison with a product state of the sector (`session.md`) does not see
+  a split that lies below every product state
   (`test_ysr_parity.py::test_a_cold_sector_solve_in_a_wrong_split_warns`).
 - On a gapped bath the full density matrix at T > 0 counts every later
   site with its own partition function, the pairing and eps_k together
@@ -290,6 +294,62 @@ below.
   which has a fallback for a LAPACK failure; do NOT call `eigh` there
   directly
   (`test_audit_2026_12_23_hunt5b.py::test_nrg_multiplets_survive_a_failed_eigensolver`).
+- The states of negative time in the two-time term are the conjugates of
+  those of positive time only for an H proven real and a ground state real
+  up to a phase (`dmrgtwotime._conjugation_factors`); do NOT use this for a
+  complex member of a doublet or for an H without terms
+  (`test_audit_2026_12_23_kondo11.py::test_conjugate_times_give_the_exact_rows`,
+  `::test_a_complex_member_of_a_doublet`,
+  `::test_a_complex_hamiltonian_walks_both_ways`).
+- The even part of the kernel `K_F` is evaluated once for all biases, and
+  its cell averages take the variable t = c y^4 next to the log at t = 0; do
+  NOT assume that t = 0 is the centre of a cell, since on a grid without
+  t = 0 it is the end of one
+  (`test_audit_2026_12_23_kondo11.py::test_cell_averages_of_the_kernel`,
+  `::test_two_time_term_at_every_bias_at_once`).
+- At B = 0 the third-order ED sum takes one hub per spin multiplet with
+  weight 2S+1, only where `conductance._multiplet_weights` finds the full
+  spin symmetry; the partners f and m still run over every state
+  (`test_audit_2026_12_23_kondo11.py::test_one_hub_per_multiplet_is_the_sum_over_hubs`,
+  `::test_a_broken_spin_symmetry_keeps_every_hub`).
+- The Krylov route of a state of definite S^z_tot builds one space in each
+  of the sectors m-1, m and m+1, which grow together under one budget, one
+  drop scale and one stop (`krylovkondo._sector_spectrum`); do NOT give each
+  sector its own nkry, and do NOT split a state without a definite S^z_tot
+  (`test_audit_2026_12_23_kondo11.py::test_sectors_span_the_block_space_when_truncated`,
+  `::test_sectors_stop_with_the_block`).
+- The certificates of a T = 0 NRG curve read it with the scale of the last
+  shell and the floor of the result (`nrgclustermps._read_scales`); do NOT
+  take the smallest pole as omega0 there, since a zero mode of the finite
+  chain then becomes the peak
+  (`test_audit_2026_12_23_certs11.py::test_the_certificates_read_the_spectrum_above_the_last_shell`).
+- The subgap level of a twist average is averaged with its sign
+  (`E_parity`), and meshes with ground states of both parities warn
+  (`crossing`); do NOT average |E_odd - E_even|, which hides the crossing
+  (`test_audit_2026_12_23_certs11.py::test_the_subgap_level_of_meshes_on_two_sides_of_the_crossing`).
+- `josephson_current` checks that every chain reaches its stop
+  (`reached`), and only a current at rounding is exempt
+  (`test_audit_2026_12_23_certs11.py::test_a_current_on_chains_above_the_gap_is_not_converged`).
+- The cells of adaptive broadening are summed by a compiled loop
+  (`nrgspectral.CELL_LOOP`, `ysrtk/cellkernel.py`), which takes log10 again
+  next to the edge of a bin, so that its bins are those of `cell_index`; do
+  NOT drop that step
+  (`test_audit_2026_12_23_nrgspeed11.py::test_the_compiled_cells_are_the_numpy_cells`,
+  `::test_cells_of_poles_far_apart`).
+- `channel_thermo` and `channel_critical_coupling` run on spin multiplets
+  only when Hc commutes with the total S^+ and every spin is a vector under
+  it, [S^+, S^-] = 2 S^z included, to rounding
+  (`nrgspectral._impurity_symmetric`); do NOT leave this to the tolerance of
+  `nrgsu2.multiplets`, which accepts a field of 1e-9 D that polarizes a free
+  moment
+  (`test_audit_2026_12_23_nrgspeed11.py::test_a_weak_field_on_a_free_moment_keeps_the_sz_pass`,
+  `::test_a_weak_exchange_anisotropy_keeps_the_sz_pass`,
+  `::test_channel_thermo_on_multiplets_is_the_pass_on_sz`).
+- With one width for all poles, a large sum stops at `KERNEL_CUT` widths
+  through the `_pole_windows` that the sum with one width per pole takes. A
+  change of the crossover h goes into `crossover`, `_half_line_kernel` and
+  `_pole_windows` together
+  (`test_audit_2026_12_23_nrgspeed11.py::test_one_width_within_the_cut_is_the_full_kernel`).
 
 ## The notes in full
 
@@ -355,7 +415,8 @@ route cannot express the new argument along G's t2 axis, so it builds a
 second, sheared function Gx(s,tau) = G(-s,tau+s) =
 <psi_l(-s-tau)|Sk|psi_j(-s)> from checkpoints of the same trajectories, and `kondo_term_from_two_time` takes (t, G, Gx) triples with
 the one-sided kernel `K_F` (K_W is gone; the s->t direction reuses
-conj(K_F), since its cell-averaged quadratures were most of the cost).
+conj(K_F), and since 2026-12-23 the even part of the kernel is evaluated
+once for all biases, `twotime._kernel_table`).
 
 Since the 2026-09-24 audit: `mode="ED"` raises `TypeError` on any keyword
 it does not read (a misspelled `Jrho_s` used to remove the Kondo peak
@@ -721,7 +782,11 @@ each one gets ONE block Krylov space from S_x|i>, S_y|i>, S_z|i> of the
 tip site, orthonormalized as a whole. Do NOT split it into three Lanczos
 spaces: once Sz is not conserved they overlap and double count, 2.7
 relative error on 5 spins in a 120 degree field (pinned by
-`test_three_separate_spaces_double_count_with_a_field`). The space is kept
+`test_three_separate_spaces_double_count_with_a_field`). With S^z_tot
+conserved and an initial state of definite S^z_tot the split into sectors is
+exact, and `_sector_spectrum` builds it since 2026-12-23. On 12 spins it is
+2.5 to 4.5 times faster, and the curve moved by at most 8.0e-9 of its peak.
+The space is kept
 orthogonal to |i>, so [i] + Ritz states is orthonormal, and a
 `StateSpectrum` with p one-hot on i feeds the three sums of
 `conductance.py` UNCHANGED; do not reimplement them (the TaSe2 version had
@@ -799,10 +864,12 @@ its residual, and the stop waits until all of those are converged; a
 window that no interval reaches is still a stop. Counting only
 theta <= top stopped at the first check on the polarized 12-spin chain
 and lost the k=0 magnon step, 14% of the peak. Do NOT go back to it.
-With S^z_tot conserved, `_start_block` puts the initial state and its
-starts on their sectors (finding 15, 301 states to 13), but only when
-that removes at most SECTOR_LEAK = 1e-10 of their norm; do NOT replace it
-by zeroing small entries, which depends on the basis
+With S^z_tot conserved, the initial state and its starts are put on their
+sectors (finding 15, 301 states to 13), but only when that removes at most
+SECTOR_LEAK = 1e-10 of their norm; do NOT replace it by zeroing small
+entries, which depends on the basis. A state of definite S^z_tot goes to
+`_sector_spectrum` first since 2026-12-23, and `_start_block` keeps the same
+step for the one block space, the reference of the tests
 (`tests/test_audit_2026_11_21_kondo_krylov.py`). Do not make the stop
 the default without a measurement at 12 spins or more with nkry 200 to 400.
 

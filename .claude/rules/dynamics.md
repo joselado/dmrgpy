@@ -48,6 +48,9 @@ paths:
   - "tests/test_audit_2026_12_23_cert10.py"
   - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_audit_2026_12_23_lindblad10.py"
+  - "tests/test_audit_2026_12_23_evol12.py"
+  - "tests/test_audit_2026_12_23_task12.py"
+  - "src/dmrgpy/biorthogonalevolution.py"
   - "src/dmrgpy/pyitensor/kpm_energy_truncation.py"
   - "src/dmrgpy/multioperatortk/charge.py"
 ---
@@ -133,6 +136,17 @@ below.
   (`TaskPoleWarning`) when a line that carries the curve has
   sqrt(variance) above `delta`; do NOT compute every variance by default
   (`test_task_pole_variance_warning.py`).
+- TASK on a state the caller set that is not an eigenstate of H, its energy
+  spread above `EIGENSTATE_TOL` = 1e-3 of `delta`, runs in the span of the
+  state and its tangent space (`task.StateAndTangent`), and the poles hold
+  the whole weight; do NOT put <A><B> back as a line at w = 0 there, and do
+  NOT test the variance of a solved ground state
+  (`test_audit_2026_12_23_task12.py::test_task_on_a_state_that_is_not_an_eigenstate`,
+  `::test_task_on_a_supplied_ground_state_is_that_of_the_solve`). With no
+  `delta` (`get_poles`) and in the Kondo TASK the state is still taken as an
+  eigenstate, with a warning when it is far from one
+  (`::test_poles_without_a_width_warn_on_such_a_state`,
+  `::test_a_free_moment_is_no_reason_to_warn`).
 - TASK with `expand_rounds="auto"` feeds every round after the first with
   the two-site residuals of the `RITZ_FEEDS` = 8 Ritz vectors that reach
   highest on `es`, and stops when the curve moves by less than
@@ -225,6 +239,23 @@ below.
   the expansion sweep and never a `truncate!` after it
   (`test_audit_2026_12_23_julia.py::test_end_orbital_spectrum_matches_ed`,
   full suite only).
+- `evolve_and_measure` with TDVP on v3 and `"python"`,
+  `evolve_and_measure_biorthogonal` (each state with its own operator) and
+  `evolve_imaginary_time` go on expanding after the first two steps, while
+  a bond that a skipping term crosses is closed
+  (`timedependent.StartExpansion`, fewer than `START_OPEN_STATES` = 16
+  states), and for a start with a closed bond up to a time of one over the
+  largest coefficient of H while a bond is below full. Do NOT stop at two
+  expansions, since one reaches two applications of H however long the step
+  is, and do NOT lower the 16 to 4
+  (`test_audit_2026_12_23_evol12.py::test_real_time_carries_a_particle_along_the_chain`,
+  `::test_biorthogonal_evolution_with_long_range_couplings`,
+  `::test_imaginary_time_of_a_hubbard_chain_from_a_product_state`).
+- `tevol_method="MPO"` under a Hermitian H warns when <psi|psi> moves by
+  more than `TAYLOR_DRIFT` = 1e-3 over the run. The correlator restores the
+  norm at each step, so it probes one more step and multiplies by nt. Do
+  NOT normalize the drift away silently
+  (`test_audit_2026_12_23_evol12.py::test_taylor_steps_that_lose_the_norm_are_reported`).
 - A route that runs at its own bond dimension takes the ground state once
   before it changes `maxm` and hands it down; do NOT call `get_gs()` inside
   `cvm._cvm_sweep_params`, where `julia_live` solved again and the
@@ -278,7 +309,12 @@ below.
   `Chain::ddmrg_correction_vector`, `ddmrg.jl`), and never on a sweep with a
   local solve at its cap; `cvm_nsweeps` is the largest number of sweeps
   (`test_audit_2026_12_23_cpp10.py::test_correction_vector_stops_at_the_exact_spectrum`,
-  `::test_correction_vector_stop_is_the_full_schedule`).
+  `::test_correction_vector_stop_is_the_full_schedule`). Sweeps that end
+  there with W still moving by more than a tenth of `cvm_weight_tol` warn
+  naming `cvm_nsweeps`, on the three backends, and the info gives the change
+  as `last_change`. On v3 and `"python"` its `converged` is then False. The
+  test covers these two
+  (`test_audit_2026_12_23_task12.py::test_variational_sweeps_that_end_while_moving_warn`).
 - TASK of a real H and a real state runs its Lanczos in float64, whatever
   the phase of the state, and its real MPO refuses a weak channel rather
   than cutting it; a round of `expand_rounds="auto"` that adds nothing
@@ -872,3 +908,27 @@ below.
   canonicalization or the strip, do NOT expand on a nearest-neighbour
   chain, and do NOT fall back to the chain's cutoff
   (`test_audit_2026_12_18b_start.py`).
+- **The public evolutions go on expanding after two steps** (2026-12-23,
+  `timedependent.StartExpansion`: `evolve_and_measure`, both states of the
+  biorthogonal evolution, `evolve_imaginary_time`). One expansion reaches
+  two applications of H, and no two-site step carries one more particle
+  over a bond than the channels of the state allow. With 4 states a bond
+  can still have a closed channel, that of two electrons of one spin. With
+  a rule of 4 states the imaginary time of two product states of a Hubbard
+  chain ended 0.21 and 0.15 off ED on both backends. With 16 states and the
+  early expansions it ends 2e-14 and 1.5e-7 off, the same as expanding
+  before every step. On six long-range chains the biorthogonal evolution
+  was 2.9e-4 to 1.1e-3 off without the expansions, and is at most 4.2e-9
+  off with them, equal on v3 and `"python"`. The bonds are looked at again
+  each time that the time, in units of one over the largest coefficient of
+  H, has grown by 0.2 (`START_REACH_PHASE`), and before every step in
+  imaginary time. Still with two expansions only, which is open: METTS,
+  TDZ, the split evolution, the CBE and quench loops of the sessions and
+  the real-time loops of `julia_live` (`test_audit_2026_12_23_evol12.py`).
+  Two things keep an expansion from doing nothing in silence. It uses
+  H - <H> (`timedependent.expansion_operator`), since with a constant of 1e4
+  in H the new directions of H|psi> fall below its cutoff on `"python"`. And
+  a padded bond counts as closed, since its width does not show its rank. Do
+  NOT expand with the bare H
+  (`test_audit_2026_12_23_last13.py::test_a_constant_does_not_freeze_an_evolution`,
+  `::test_a_particle_travels_along_padded_bonds`).

@@ -204,9 +204,9 @@ continuum, as the ED route of `get_stm_spectrum` does.
 
 - `delta`: the half width of a YSR line at $T=0$, by default 2% of the
   range of `es`, the default of the ED route.
-- `return_poles`: also returns the dict `info`, with for each mesh the
-  YSR lines `subgap` (`omega`, `weight`) and
-  `E_sub` $=|E_{\text{odd}}-E_{\text{even}}|$, and their mean `E_sub_mean`.
+- `return_poles`: also returns `info`, with the YSR lines `subgap` (`omega`, `weight`) and
+  `E_sub` $=|E_{\text{odd}}-E_{\text{even}}|$ of each mesh, and the mean `E_sub_mean`.
+  A warning says when the meshes are on two sides of the parity transition.
 - `stop_gap`: the NRG builds its own Wilson chain on the mesh of `hc`,
   down to the scale `stop_gap*Delta` (1/50 by default), so the length of
   `hc` does not enter; a warning says when a YSR level still moves at the end.

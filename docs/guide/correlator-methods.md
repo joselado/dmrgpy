@@ -138,8 +138,10 @@ The accuracy of every method also depends on the ground state itself, so
   correction vector. By default it follows `sc.maxm`.
 - `sc.cvm_solver` (CVM): `"direct"` (default), the sweeps above, or
   `"cg"`, a conjugate gradient with the relative tolerance `sc.cvm_tol`
-  (default $10^{-5}$). The second is less accurate when `cvm_maxm` is
-  small.
+  (default $10^{-5}$), less accurate when `cvm_maxm` is small. A third
+  one, `"variational"`, minimizes a functional, and is a check for a
+  Hermitian pair $A=B^\dagger$: its weight is a lower bound. A warning
+  names `sc.cvm_nsweeps` when the weight still moves at the last sweep.
 - `sc.cvm_weight_tol` (CVM and CVM_explicit, default $10^{-2}$): the relative
   error accepted on the spectral weight, estimated from the truncation; a
   warning names `cvm_maxm` when the estimate is larger.
@@ -220,7 +222,9 @@ The accuracy of every method also depends on the ground state itself, so
 - `pad_bonds="full"`, or `expand_bonds=k` with `expand_rounds=2` (TASK):
   for a product state or one member of a degenerate pair solved in its
   own sector, which miss part of the weight; the first is exact on a
-  short chain.
+  short chain. A state set with `set_gs()` that is not an eigenstate of
+  $H$, as after a quench, needs one of them too. The curve then holds the
+  whole weight $\langle AB\rangle$, with no separate elastic line.
 
 ## Degenerate ground states
 

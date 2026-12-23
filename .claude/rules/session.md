@@ -53,6 +53,9 @@ paths:
   - "tests/test_audit_2026_12_23_sweeps9.py"
   - "tests/test_audit_2026_12_23_cert10.py"
   - "tests/test_audit_2026_12_23_edge10.py"
+  - "tests/test_audit_2026_12_23_certs11.py"
+  - "tests/test_audit_2026_12_23_sector12.py"
+  - "tests/test_audit_2026_12_23_last13.py"
   - "src/dmrgpy/correlator.py"
   - "src/dmrgpy/multioperatortk/staticoperator.py"
   - "src/dmrgpy/pyboson/boson.py"
@@ -194,6 +197,38 @@ below.
   on the ramp (`test_sector_start.py`,
   `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`,
   `test_audit_2026_12_10_dense_miss.py`).
+- Where H conserves a charge that the sector does not fix, the solve is
+  compared with the lowest product state of the sector, a variational
+  bound (`sector.lowest_product_state`; `groundstate.check_product_bound`
+  on v3, `Chain._extra_charge_probe` on `"python"`). A solve above it runs
+  again from that product state and warns. Do NOT read a silent check as a
+  certificate: it is one-sided and sees only a solve that ends above a
+  product state of the sector
+  (`test_audit_2026_12_23_sector12.py::test_a_solve_that_starts_in_a_wrong_block_reaches_ed`,
+  `::test_fields_only_in_a_sector_against_ed`,
+  `::test_lowest_product_state_of_a_field_is_exact`).
+- `Spinon_Chain` solves P H P, written as a spin Hamiltonian with a penalty
+  on empty and double sites, and hands the state over next to H; do NOT
+  sweep H itself, and do NOT leave the penalty in `chain.hamiltonian`,
+  with which the correlators evolve. The edges of an operator come from a
+  copy with no projector (`_whole_space`)
+  (`test_audit_2026_12_23_certs11.py::test_the_ground_state_of_a_spinon_chain_is_that_of_php`,
+  `::test_every_ed_reader_starts_from_the_projected_state`,
+  `::test_the_lowest_eigenvalue_of_an_operator_is_not_projected`). A fresh
+  solve in the sector Nf = n starts from a state with one particle on each
+  orbital (`_one_per_site_start`), which a random state of the sector misses
+  (`test_audit_2026_12_23_last13.py::test_spinon_chain_in_its_sector`).
+- The fit of effective couplings has no absolute energy in it: the cut of
+  the manifold follows its spread and the accuracy of the levels
+  (`LEVEL_ACCURACY`), and `tol=` follows the largest coupling. Couplings
+  below that accuracy are returned with a warning; do NOT set them to zero,
+  since a large penalty in H makes it a pessimistic one
+  (`test_audit_2026_12_23_certs11.py::test_effective_couplings_scale_with_the_hamiltonian`,
+  `::test_a_small_exchange_next_to_a_large_penalty_is_not_zero`).
+  `method="full"` applies each operator once and takes overlaps, and in a
+  conserved sector it applies the product as one operator, since one factor
+  can leave the sector
+  (`::test_one_application_per_operator_gives_the_matrix_of_the_product`).
 - The Nambu correlation entropy is -Tr G ln G (half the two-term sum),
   `get_correlation_matrix` with wf= refuses a keyword it does not read,
   and a boson maxnb outside 1..99 raises (`test_audit_2026_12_13_entangle.py`).
@@ -418,13 +453,32 @@ below.
   the solve (`surrogate._sector_solve`, `kondo.md`). The cold route
   warns where no term joins the blocks, through the hook
   `fc.sector_check` that `groundstate.check_sector_solve` calls after a
-  DMRG solve in a sector, and its cure is open. The permutations
+  DMRG solve in a sector. Its cure is open, see the next rule. The permutations
   alone left a native Hubbard chain at even Nf in a field 0.02 to 0.75
   above sector ED, silently. A slow case stays open and warns: at n=6,
   Nf=5, U=2, B=1, 2Sz=-5 and 2Sz=-3 are 3.3e-4 apart, and draws more
   than 2e-5 off say the solve did not converge
   (`test_sector_start.py`). The rest is in `cpp-backend.md` and
   `pyitensor.md`.
+- **A solve in a wrong block is repaired only when a product state proves
+  it.** With onsite terms only, every occupation is conserved, and 17 of
+  200 random draws on v3 and 15 of 200 on `"python"` ended in a wrong
+  block, up to 2 in energy too high and silent. The lowest <p|H|p> over 512
+  product states of the sector, and over the exact lowest state of the
+  one-site terms, is a variational bound. A solve above it by 1e-8 of the
+  sum of the coefficients of H is solved again from that product state.
+  Now no draw of the 200 misses, with 19 (v3) and 10 (`"python"`) solves
+  repaired and warned. The bound says nothing about a wrong block that lies
+  below every product state. The split of the uncoupled surrogate dimer is
+  of this kind, 3.4e-3 above ED, and its misses stay open. v3 also checks a
+  warm start. `"python"` checks a fresh start only, and not with CBE or
+  padded bonds. An H given as an MPO is not checked on v3
+  (`test_audit_2026_12_23_sector12.py`). The lowest product state of the
+  draws also goes down by swaps of two sites with the same charges
+  (`sector.DESCENT_SWAPS`), since one electron on each of 14 orbitals has a
+  weight of 4e-4 in the sector and 512 draws miss it: 7 of 10 solves at 14
+  and 16 orbitals ended above the Neel state, silently
+  (`test_audit_2026_12_23_last13.py::test_product_state_bound_with_one_electron_per_orbital`).
 
 ## States of another backend, chain or storage (2026-12-19)
 

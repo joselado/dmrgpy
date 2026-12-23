@@ -21,6 +21,7 @@ paths:
   - "tests/test_audit_2026_12_23_hunt5b.py"
   - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_audit_2026_12_23_edge10.py"
+  - "tests/test_audit_2026_12_23_task12.py"
 ---
 
 # MPS algebra: the linear solves
@@ -75,7 +76,16 @@ below.
   solvers that shift H, as in the KPM rescaling and the conjugate gradient
   (`test_audit_2026_12_23_cpp10.py::test_difference_of_two_close_mpos`,
   and `test_audit_2026_12_23_julia.py::test_difference_of_two_close_mpos`,
-  full suite only).
+  full suite only). On v3 and `"python"` it is cut at the larger of `maxm`
+  and `mpomaxm`; do NOT cut it at `maxm`, the bond dimension of the states.
+  With that cut the step operator of `tevol_method="MPO"` was truncated, and
+  the norm drifted by up to 6e-2 in the random cases that were run again,
+  against at most 8e-4 now. v2 and `julia_live` still cut at `maxm`. No
+  test pins this one.
+- `applyinverse(c, wf)` with a number c is wf/c, exactly, and 0 raises
+  ZeroDivisionError. It is tested on v3, `"python"` and ED, and not yet on
+  `julia_live`
+  (`test_audit_2026_12_23_task12.py::test_inverse_of_a_number`).
 - `random_state(orthogonal=)` is orthogonal to the given states on ED and,
   up to the truncation at `maxm`, on the MPS backends (7e-4 on
   `"python"` and 8.5e-4 on v3 are left on 20 sites at `maxm=20`). The states can have any norm and need not be

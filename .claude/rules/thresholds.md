@@ -28,6 +28,8 @@ paths:
   - "tests/test_excited_variance_bound.py"
   - "tests/test_audit_2026_12_23_ed.py"
   - "tests/test_audit_2026_12_23_scaling.py"
+  - "tests/test_audit_2026_12_23_certs11.py"
+  - "tests/test_audit_2026_12_23_sector12.py"
 ---
 
 # Thresholds are relative to a scale of the problem
@@ -48,7 +50,11 @@ below.
   operator whose largest coefficient is below 1 is brought into [1,2) by a
   power of two and is left byte-identical at 1 or more; do NOT also scale
   inside `Chain::nhdmrg` (`test_audit_2026_09_25_scale.py`,
-  `test_audit_2026_09_25b_{cvm,nh,cpp,ednum,mpobuilder}.py`).
+  `test_audit_2026_09_25b_{cvm,nh,cpp,ednum,mpobuilder}.py`). The fit of
+  effective couplings and the product-state bound of a sector follow it too
+  (`.claude/rules/session.md`,
+  `test_audit_2026_12_23_certs11.py::test_effective_couplings_scale_with_the_hamiltonian`,
+  `test_audit_2026_12_23_sector12.py::test_a_solve_that_starts_in_a_wrong_block_reaches_ed`).
 - The excited-state check floors its reference variance at 1e-12 S^2, S
   from `groundstate.energy_scale`, factor 100, and every state, the ground
   state included, also warns above 1e-10 S^2 naming maxm and nsweeps; do

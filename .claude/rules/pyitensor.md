@@ -12,6 +12,8 @@ paths:
   - "tests/test_audit_2026_12_23_metts9.py"
   - "tests/test_audit_2026_12_23_small9.py"
   - "tests/test_audit_2026_12_23_cpp10.py"
+  - "tests/test_audit_2026_12_23_pychain11.py"
+  - "tests/test_audit_2026_12_23_sector12.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -45,7 +47,25 @@ below.
   (`test_audit_2026_12_23_pyreal.py`, `test_audit_2026_12_23_task.py`,
   `test_audit_2026_12_23_resolvent.py::test_real_conjugate_gradient_equals_the_complex_one`).
 - The KPM recursion and the band edges of a sector take a real H in float64
-  too (`test_audit_2026_12_23_hunt5b.py::test_sector_kpm_in_real_arithmetic`).
+  too (`test_audit_2026_12_23_hunt5b.py::test_sector_kpm_in_real_arithmetic`),
+  and so does its dense ground-state solve, with the penalty MPO real as
+  well. The state is settled in its sector before it is made complex, so
+  that the excited states find it exactly real
+  (`test_audit_2026_12_23_pychain11.py::test_levels_of_a_sector_with_a_free_charge`,
+  `::test_kondo_chain_over_several_starts`). VUMPS has its own check for
+  float64 (`infinite-chain.md`), and METTS its own condition (`thermal.md`).
+- The start of a sector solve is one sweep of block SVDs over the distinct
+  right parts of its product states (`sector._compress_product_states`),
+  never a direct sum of them; do NOT give it one product state twice, since
+  the sweep takes them as orthonormal
+  (`test_audit_2026_12_23_pychain11.py::test_the_start_of_a_sector_is_the_truncated_sum`,
+  `::test_the_start_of_a_sector_with_padded_bonds`).
+- A fresh sector solve whose H conserves a charge the sector does not fix
+  takes a Lanczos first sweep (`chain.EXTRA_CHARGE_LANCZOS`) and is checked
+  against the lowest product state of the sector
+  (`chain.EXTRA_CHARGE_PROBE`); do NOT read the check as a certificate of
+  the block, it is one-sided (`.claude/rules/session.md`,
+  `test_audit_2026_12_23_sector12.py`).
 - The ids of `Index` start at a random number in each process, a forked one
   included, since an Index is pickled with its id; do NOT count from 0,
   where two legs of a loaded chain could be taken as one
@@ -365,13 +385,19 @@ downstream ever sees a float64 array. Two rules keep it safe: only turn
 real arithmetic on where every input of the sweep is real, and allocate a
 store that may receive their values with `backend.zeros_for(shape,
 arrays)`, never with a dtype taken from one input, since NumPy drops the
-imaginary part of a complex value written into a real array. The dense
-ground-state solve of a sector stays complex (its start,
-`sector.sector_mps`, has complex coefficients); the block-sparse one (below)
-and the excited states, the band edges and the KPM recursion of a sector
-run a real H in float64 from a real start. `pyitensor.chain.REAL_ARITHMETIC =
-False` turns both off
-(`tests/test_python_real_arithmetic.py`).
+imaginary part of a complex value written into a real array. In a sector
+the ground-state solve on both routes, dense and block-sparse (below), the
+excited states, the band edges and the KPM recursion run a real H in float64
+from a real start. The dense ground-state solve was complex until
+2026-12-23, since its start had complex coefficients
+(`sector.sector_mps(real=True)` now). Real starts do not miss a block of a
+free charge more often. `kondo_chain(5, J=0.6, Delta=0.1)` at Sz=0 missed in
+0 of 300 draws either way (105 s against 265 s), and the cold surrogate
+dimer in 21 of 100 against 26 of 100 (102 s against 283 s), both before the
+Lanczos first sweep of these solves.
+`pyitensor.chain.REAL_ARITHMETIC = False` turns the real arithmetic off
+(`tests/test_python_real_arithmetic.py`,
+`tests/test_audit_2026_12_23_pychain11.py`).
 
 ## The DMRG sweep
 
@@ -509,12 +535,14 @@ amplitude outside the sector. Five things in it are load-bearing:
   (`tests/test_sector_block_guard.py`, `tests/test_sector_block_dmrg.py`).
 - The fresh start of the block route has bond dimension
   min(maxm, `START_MAXM` = 64) (`qndmrg.start_maxm`), and the sweeps run
-  at maxm from the first one (`SECTOR_FULL_MAXM`). `sector.sector_mps`
-  sums 4m+8 product states and cuts them to m, which costs about m^3:
-  on sector (24, 0) of the 10-orbital head it was 17.4 s of 26.7 s at
-  maxm 128 and 127 s of 152 s at maxm 256, and with the cap the whole
-  solve was 11.2 s and 26.2 s, at the energy of v3. Its split keeps or
-  drops a group of Schmidt weights equal to `DEGENERATE_TOL` = 1e-3 as a
+  at maxm from the first one (`SECTOR_FULL_MAXM`). The cap dates from the
+  direct sum of 4m+8 product states that `sector.sector_mps` made before
+  2026-12-23, which cost about m^3: on sector (24, 0) of the 10-orbital
+  head it was 17.4 s of 26.7 s at maxm 128 and 127 s of 152 s at maxm 256,
+  and with the cap the whole solve was 11.2 s and 26.2 s, at the energy of
+  v3. The start is one sweep of block SVDs now, and whether the cap is
+  still needed was not measured. The split of the sweeps keeps or drops a
+  group of Schmidt weights equal to `DEGENERATE_TOL` = 1e-3 as a
   whole, as v3's RespectDegenerate does (`_respect_degenerate`); the
   right-canonical sweep of the start does not, and neither does the dense
   route.
@@ -576,14 +604,25 @@ came back, one above it grew by 2.5 to 3.3 times per sweep). The
 surrogate tools choose the split before the solve since 2026-12-18 (0 of
 400 at J = 0.671, `kondo.md`); the cold route still misses, and since
 the same day it warns where no term joins the blocks, against the exact
-energy of the sector (`surrogate.check_cold_split`, `kondo.md`). A
-lead, measured by a patch outside the tree on the same 200 draws: with
-the local solves of the first sweep of a fresh sector solve on Lanczos
-(10 steps, as e4cc7a75 does for a fresh plain solve) the cold route
-missed in 2 of 200, and in 3 of 200 with the start also centered on site
-1, at 1.35x the time (403 s against 299 s for the 200 solves). Every miss had
-converged=True and no warning. It costs 1.7x to
-1.9x on a fresh Heisenberg or Hubbard solve of 20 to 100 sites at maxm 64
+energy of the sector (`surrogate.check_cold_split`, `kondo.md`). Since
+2026-12-23 a fresh sector solve whose H conserves a charge the sector does
+not fix (`qndmrg.extra_charge`, also when the guard cannot tell) takes the
+local solves of its first sweep on Lanczos (`chain.EXTRA_CHARGE_LANCZOS`,
+`fresh_lanczos=` of `dmrg()`), as a fresh plain solve does. A patch outside
+the tree, measured before on the same 200 draws, gave 2 misses of the dimer
+for 34, at 1.35x the time, and 3 with the start also centered on site 1.
+The code in the tree did not repeat this gain: on 60 draws of the dimer it
+missed 6, and the code before it 4, all with the warning of the cold split.
+So the dimer stays open. The solve
+is then compared with the lowest product state of the sector
+(`chain.EXTRA_CHARGE_PROBE`, `Chain._extra_charge_probe`), and one above it
+runs again from that state, in complex arithmetic, with a warning. With
+onsite terms only this took 15 silent misses of 200 draws to 0, with 10
+repaired, in 102 s against 77.3 s. The comparison sees only a solve that
+ends above a product state, and the split of the dimer is not of this kind
+(`test_audit_2026_12_23_sector12.py`, `session.md`). The full maxm costs
+1.7x to 1.9x on a fresh Heisenberg or Hubbard solve of 20 to 100 sites at
+maxm 64
 (Kondo scan 1.4x, dimer 2.3x), and on a Hubbard chain of 60 sites,
 where maxm 64 and 15 sweeps are not converged, the energy came out 1.6e-6
 higher than with the ramp. Do NOT put a fresh sector solve back on the
@@ -678,9 +717,10 @@ it, and do NOT restore the norm in it (`test_python_sector_kpm_leak.py`).
 ## The first sweep of a fresh plain solve is Lanczos
 
 Since 2026-12-17 the local solves of the first sweep of a fresh plain
-`dmrg()` (noisy start, no charge penalty, no `niter_floor` of the caller)
-are Lanczos of `FRESH_SWEEP_LANCZOS` = 10 steps, and every later sweep
-keeps the Davidson solve. The first sweep starts from a random state far
+`dmrg()` (noisy start, no `niter_floor` of the caller, and no charge
+penalty unless `fresh_lanczos` is given) are Lanczos of
+`FRESH_SWEEP_LANCZOS` = 10 steps, and every later sweep keeps the Davidson
+solve. The first sweep starts from a random state far
 above the ground state, and the Jacobi correction (D - theta)^-1 r of four
 Davidson steps grows the components whose diagonal is near that energy.
 When H conserves a local charge, the blocks a penalty puts high are such
@@ -721,12 +761,12 @@ isometries: at the first bond of one start the gap of 5 above came out
 as 0.02. The gauge alone does not lower the rate of misses (4 of 1500
 against 1 at 40 sweeps), but it speeds up the first sweeps (three sweeps
 of an 8-site spin chain on a metal ended 3e-7 to 2e-6 above ED with it,
-2e-6 to 2e-5 without). A sector solve (`penalty` given) skips the gauge
-and the Lanczos sweep and is unchanged: its start, `sector.sector_mps`,
-has the same center on the last site, and the gauge there moves the leak
-that `test_audit_2026_12_10_sector_leak.py` reads (1.1e-7 against above
-1e-6 at 80 sites, maxm 4, one sweep). That is left to the work on the
-sector route.
+2e-6 to 2e-5 without). A sector solve (`penalty` given) skips the gauge:
+its start, `sector.sector_mps`, has the same center on the last site, and
+the gauge there moves the leak that `test_audit_2026_12_10_sector_leak.py`
+reads. It also keeps the Davidson solve on the first sweep, except where H
+conserves a charge the sector does not fix (`fresh_lanczos=`, the section
+on the full maxm).
 
 After a plain solve, `groundstate.check_frozen_charge` reads
 sum_p <(N_p - 1)^2> over the sites of `fc.penalized` on which no term of

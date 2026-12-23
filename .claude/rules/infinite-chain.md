@@ -14,6 +14,8 @@ paths:
   - "tests/test_audit_2026_12_23_vumps.py"
   - "tests/test_audit_2026_12_23_small9.py"
   - "tests/test_audit_2026_12_23_cpp10.py"
+  - "tests/test_audit_2026_12_23_inf11.py"
+  - "tests/test_audit_2026_12_23_inf12.py"
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
 ---
@@ -69,6 +71,26 @@ is consulted for the finite algorithms.
   (`idmrg_excitations._h_eff_action_many`), and equals the one built column
   by column
   (`test_audit_2026_12_23_small9.py::test_the_stacked_effective_hamiltonian_is_the_one_by_columns`).
+- A real H runs in float64 on `"python"` when `maxm` is at least 32, on the
+  rungs above D=16, and only after the real and the complex runs agree on
+  the rungs up to D=16 (`vumps._climb_ramp`, both solvers). Do NOT drop this
+  check: a real state cannot carry an order along y or a chirality, it is
+  then the mixture of the state and its conjugate. Do NOT take float64 in
+  the growth of iDMRG, which has no such check
+  (`test_audit_2026_12_23_inf11.py::test_real_route_equals_the_complex_one`,
+  `::test_order_along_y_stays_on_the_complex_route`,
+  `::test_a_field_along_y_keeps_the_complex_route`). An order that sets in
+  only above D=16 is not seen, and comes back with its order parameter zero
+  and no warning.
+- On `"python"` a rung below the last one gives only a start, so only the
+  last one may raise. v3 still raises at any rung
+  (`test_audit_2026_12_23_inf12.py::test_a_failing_smaller_rung_does_not_end_the_run`).
+- The sequential solver of `"python"` takes one automaton size for the whole
+  cell, and `vumps_ms.uniform_automaton` pads the smaller bonds with zero
+  channels; do NOT catch `Exception` in its driver, which hid the shape
+  error as a failed attempt
+  (`test_audit_2026_12_23_inf12.py::test_polarized_cell_with_open_bonds`,
+  `::test_free_fermions_with_bonds_of_different_range`).
 
 ## Subspace expansion on the D-ramp
 
@@ -491,6 +513,35 @@ NOT drop the string of the odd sector
   (`::test_local_gap_of_a_wider_block_does_not_move_with_a_constant`), and
   iDMRG reports the last density it computed, also after two iterations
   (`::test_a_short_growth_reports_its_energy`).
+- **The background of a connected correlator is read at the position in
+  the tiled cell**, never modulo n_uc, on both backends. At n_uc=1 the cell
+  of iDMRG has two sites, and in a Neel state they differ. The false peak
+  at k = pi and zero frequency was 1.357 there. `vev` and `correlator` read
+  the first site and warn when the two differ, and so does
+  `td_dynamical_correlator`. The check also reads the local densities, since
+  Sm and Sp have nearly equal averages on the two sites
+  (`test_audit_2026_12_23_last13.py::test_a_pair_with_equal_averages_in_a_neel_state_warns`).
+  Which site the centre of the window falls on still follows `n_window`
+  (`tests/test_audit_2026_12_23_inf11.py::test_connected_window_correlator_of_a_neel_state`,
+  `::test_a_neel_state_on_a_one_site_cell_warns`).
+
+## The algebra of a VUMPS state (2026-12-23)
+
+- **`apply_operator`, `overlap` and `summps` take the state cut to the bond
+  directions that carry weight** (`vumps.resolved_state`, on both backends).
+  A state solved at a bond dimension above its own, a product state at
+  maxm=4 for example, has directions where AL is an arbitrary isometry. An
+  expectation value does not see them, but the transfer matrix of O.AL
+  does. The stored state keeps them. The cut is at 1e-7 of the largest
+  Schmidt value, or at 10 times the gauge error up to 1e-4; the 1e-7 is
+  reasoned and was not measured
+  (`tests/test_audit_2026_12_23_inf12.py::test_apply_operator_to_a_product_state_at_a_larger_bond`,
+  `::test_apply_operator_to_dimers_across_the_cells`).
+- **The grouped VUMPS tensor is one unit cell**, so the leading eigenvalue
+  of its transfer matrix is already the norm per cell. Only the cell of
+  iDMRG takes the power n_uc/n_cell. With that power at n_uc=2, `eta` came
+  out squared
+  (`::test_norm_of_an_entangling_operator_on_a_two_site_cell`).
 
 ## Open
 
@@ -499,7 +550,10 @@ On v3 the gauge steps of `apply_operator` and `summps`
 functions still form rank-4 tensors: a memory limit, not a wrong number.
 The window refuses the topological phase of the Kitaev chain, the sign of
 its odd channels on v3 is tested only through the Green function, and its
-vacuum branch doubles the cost.
+vacuum branch doubles the cost. By reading only, with no run that shows it:
+a state whose spare bond directions repeat the physical one has no small
+Schmidt value, so `resolved_state` would cut nothing there and
+`apply_operator` would raise.
 
 `pyitensor/idmrg_excitations.py::_deflated_lanczos_run`'s `max(1,|lam|)`
 reference is still absolute (2026-09-25b, left open). `"python"`'s Lanczos

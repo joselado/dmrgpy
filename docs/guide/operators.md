@@ -72,7 +72,8 @@ What to know before using them:
   ([Evolved states](real-time.md#evolved-states)). For a general `A` use
   `mode="ED"` on a small chain.
 - `applyinverse` is solved iteratively, and it warns when the residual
-  stays above the tolerance.
+  stays above the tolerance. With a number in place of `A` it divides the
+  state by it, exactly.
 - `hadamard_product` and `elementwise_map` work in the computational basis
   $s$ of the sites, with `maxm=` the bond dimension of the result. For
   fermions a product of two amplitudes depends on the sign convention of

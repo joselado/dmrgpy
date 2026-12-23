@@ -4,12 +4,18 @@ This audit ran in the night of 2026-12-22 to 23. Hunts 1 to 4 read
 commit `675ea457` from a frozen copy with its compiled v3 extension, and
 together they cover the whole Python layer and the v3 session. Hunt 5
 read `a4eec895` together with the fixes of the night that were tested
-and not yet committed, and looked for what those fixes broke. Every lens
-had one hunter, who read the code and wrote at most five candidate
-claims, each with one repro script that ends in a verdict against a
-bound fixed before the run. The agents read and wrote only. The lead ran
-every script, so a claim is a finding here only when a run stands behind
-it.
+and not yet committed, and looked for what those fixes broke. Hunts 6 to
+8 read later trees of the same night, each with the fixes of the hunts
+before it. Hunt 6 took the modules that no reader had opened, hunt 7 the
+two backends against each other, the certificates and the user guide, and
+hunt 8 the parts that were still left, and speed. Hunt 9 had no claims:
+its scripts draw random models and random calls and compare the results
+with ED, or with exact solutions of an infinite chain. In hunts 1 to 8
+every lens had one hunter, who read the code and wrote at most five
+candidate claims (eight in the lens `guide`), each with one repro script
+that ends in a verdict against a bound fixed before the run. The agents
+read and wrote only. The lead ran every script, so a claim is a finding
+here only when a run stands behind it.
 
 Every group of fixes had an author, and a second agent, called the
 reader below, who read the fix without having written it. The lead ran
@@ -72,6 +78,41 @@ kept.
 | 5 | `fixed` | the fixes of ED: symmetry blocks, averages at T > 0, local operators, sparse solvers near a level at zero |
 | 5 | `units` | H to sH and H + c over the whole package, and absolute numbers used on a quantity with a dimension |
 | 5 | `combos` | combinations of public features on small chains, against ED |
+| 6 | `kondodevice` | the files of the Kondo spectra that no reader had opened: device kernels, step functions, the two-time route, `nrgdevice.py` |
+| 6 | `atomgauss` | single atoms (`atomtk/`), Gaussian circuits and bases, shared baths, Kondo screening and cloud |
+| 6 | `interop` | states and operators that travel: files, copies, pickles, MPO operators, another backend or sector |
+| 6 | `sites` | local Hilbert spaces and their operators, for every spin, boson, parafermion and mixed chain |
+| 6 | `dynrest` | the files of the dynamics not opened before: METTS correlators, KPM windows and energy truncation, maximum entropy |
+| 6 | `esrfloquet` | ESR-STM and its Floquet route, topology, effective Hamiltonians, entropy callers |
+| 6 | `fixinfinite` | the code of the infinite chain that was rewritten in the night |
+| 6 | `larger` | chains of 30 to 100 sites: costs that grow too fast with the length |
+| 7 | `portground` | ground state and static quantities, v3 against `"python"`, function by function |
+| 7 | `portdynamics` | spectra and time evolution, v3 against `"python"`, function by function |
+| 7 | `portinfinite` | the infinite chain, v3 against `"python"`, function by function |
+| 7 | `certificates` | the numbers by which a calculation judges itself: residuals, captured weights, convergence flags |
+| 7 | `guide` | the code blocks of the user guide and of the README, with a check of what each page says |
+| 7 | `edgeinputs` | unusual valid inputs of the public API: numbers as operators, a zero H, states of another sector |
+| 7 | `speedv3` | where the time goes on v3 at 40 to 100 sites |
+| 7 | `fixlast` | the last two fixes before the hunt: the inner solves of VUMPS, the evolution and Krylov spectra |
+| 8 | `fixnine` | the fixes of hunt 6 |
+| 8 | `certnrg` | the certificates and sum rules of the NRG routes |
+| 8 | `speednrg` | where the time goes in the NRG |
+| 8 | `qnmpo` | blocks of charge on `"python"`, the MPO builder, the matrices of every site type |
+| 8 | `windowalg` | the real-time window of the infinite chain and the algebra of its states |
+| 8 | `middlelayer` | modules of the Python layer not read before: effective Hamiltonians, `manybodychain.py`, `Spinon_Chain` |
+| 8 | `speedpy` | where the time goes on `"python"` at 20 to 60 sites |
+| 8 | `kondorest` | the Krylov and TASK routes of the Kondo spectra, and the tunneling modules not read before |
+| 9 | random static cases | energies, sectors, excited states, averages, correlators, entropies and state algebra of finite chains |
+| 9 | random dynamic cases | every submode of the spectra, distributions, real and imaginary time evolution |
+| 9 | random thermal cases | averages at T > 0, purification, METTS, Kondo and ESR spectra, and the non-Hermitian methods |
+| 9 | random infinite cases | energy, averages, correlators and state algebra by VUMPS and iDMRG. The cases for the excitations and the window ran at the end |
+| 9 | random NRG cases | impurities with an exact answer |
+| 9 | random operator cases | the operator algebra and the conversions between backends |
+| 10 | `taskcvm` | TASK on a state that is not an eigenstate, and the stop of the variational correction vector (no claim) |
+| 10 | `evolution` | the start expansion of the evolutions and the cut of the MPO sum |
+| 10 | `sectors` | the repair of a solve in a wrong block, the real starts, large spins, `Spinon_Chain` |
+| 10 | `infinite` | the fixes of VUMPS and of the one-site cell |
+| 10 | `nrgkondo` | the kernels of the NRG and of the two-time Kondo term |
 
 ## Scope
 
@@ -90,7 +131,8 @@ MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 with at most three such processes at once, under a memory cap of 4 GB,
 on one workstation. The line numbers under **Where** are those of
 `675ea457`. The times are wall times of single runs, so a ratio close to
-one says little.
+one says little. Hunts 6 to 9 ran on later copies, which the text of each
+one names.
 
 ## Findings
 
@@ -15620,7 +15662,18 @@ VERDICT: BUG
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `units`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. The default step is now 0.5 over the unit of H
+(`krylovspectrum.generator_unit`), and the unit counts only the terms that move
+the state. A strong diagonal term such as the Hubbard repulsion does not
+shorten the step. The Lindblad `get_spectrum` takes its step in the same way
+(`lindblad.rate_unit`). A `dt` given by the caller is absolute, as before.
+NUMBERS CHANGE when the unit of H is not 1: at s=100 the levels 3 and 4 of v3
+were 5.4e-2 and 6.2e-2 off in units of s, and with 0.5/s they are 6.5e-4 off or
+better. With the committed rule a Hubbard chain at U=8 is 2.1e-5 off on
+"python" and 8.6e-5 on v3, where a step of 0.5/U is off by 0.1 to 0.4
+(`tests/test_audit_2026_12_23_hunt5a.py::test_krylov_levels_follow_the_units_of_h`,
+`::test_krylov_levels_at_a_strong_onsite_repulsion`,
+`::test_lindblad_spectrum_follows_the_units`).
 
 **Where**: `src/dmrgpy/krylovspectrum.py`;
 `src/dmrgpy/pyitensor/clik.py` `krylov_spectrum`; `src/dmrgpy/cliksession.py`.
@@ -15759,7 +15812,14 @@ VERDICT: BUG
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `combos`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. A charge that the site tables do not carry is now
+read from the charge operator of the chain itself (`charge.chain_sites`,
+`_OperatorCharges`), also on the mixed spin-fermion chain. NUMBERS CHANGE: the
+curve was zero, and it is now the one of the native chain, with a peak of 0.854
+and an integral of 0.575. In the sector 2Sz=0 and for the pair (Sx, Sx) the
+call answers, where it raised before
+(`tests/test_audit_2026_12_23_hunt5a.py::test_interleaved_and_native_spinful_chains_agree`,
+`::test_sum_rule_of_the_addition_spectrum_of_a_mixed_chain`).
 
 **Where**: `src/dmrgpy/kpmsector.py` `channels`, `_target`;
 `src/dmrgpy/multioperatortk/charge.py`.
@@ -15873,7 +15933,9 @@ VERDICT: BUG
 
 `bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; lens `combos`
 
-**Status**: PENDING
+**Status**: FIXED in 22a373f8, a commit of the first pass. No number changes, since
+the call raised before
+(`tests/test_audit_2026_12_23_models.py::test_magnetization_of_a_thermal_and_of_an_excited_state_on_ed`).
 
 **Where**: `src/dmrgpy/pyfermion/mbfermion.py` `get_correlator`;
 `src/dmrgpy/fermionchaintk/staticcorrelator.py`.
@@ -15947,7 +16009,11 @@ VERDICT: BUG
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `combos`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. `charged_moments` extrapolates through
+`kpmdmrg.extrapolate` like the other routes, with the product of the norms of
+the two vectors as the scale. NUMBERS CHANGE: the pair of size 1e-3 gave a
+curve that was 0.10 of the peak off, and it is now refused like the pair of
+size 1 (`tests/test_audit_2026_12_23_hunt5a.py::test_extrapolation_in_a_sector_does_not_read_the_norm`).
 
 **Where**: `src/dmrgpy/kpmsector.py` `charged_moments`.
 
@@ -16031,7 +16097,11 @@ VERDICT: BUG
 
 `optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixreal`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. In a sector the recursion of a real problem runs in
+real arithmetic, and `block_svd` of `pyitensor/grading.py` keeps real blocks
+real. The values move by rounding only. The gain below is the one of the
+script, and the committed code was not timed again. The test checks the values
+and not the speed (`tests/test_audit_2026_12_23_hunt5b.py::test_sector_kpm_in_real_arithmetic`).
 
 **Where**: `src/dmrgpy/pyitensor/chain.py` `kpm_dynamical_correlator`,
 `general_kpm`, `_maximum_energy`; `src/dmrgpy/pyitensor/grading.py`.
@@ -16228,7 +16298,15 @@ VERDICT: BUG (a real recursion in complex arithmetic)
 
 `optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixresolvent`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. `rootn._SeedSpace` builds one Krylov space of B|GS>
+for all frequencies and runs the recursion on the coordinates in it. The steps
+on the full vectors stay where this space is above half of the Hilbert space
+or above 1 GB (`SEED_BASIS_BYTES`). With the committed code the call goes from
+8.16 to 4.90 s at 12 spins, from 2.42 to 1.17 s for the general pair at 8
+spins, and from 1.10 to 1.05 s for (Sz, Sz) at 8 spins. The gain is smaller
+than the one of the prototype. The curves of the prototype are within 3.7e-9
+of the peak of the old ones and within 4.3e-9 of the committed ones
+(`tests/test_audit_2026_12_23_hunt5b.py::test_rootn_in_one_krylov_space_is_the_recursion`).
 
 **Where**: `src/dmrgpy/algebra/rootn.py` `lanczos_basis`,
 `apply_fractional_resolvent`, `rootn_correlator`.
@@ -16465,7 +16543,11 @@ VERDICT: BUG
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `fixground`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. The generalized solve marks its eigenvector
+(`groundstate.generalized_state`), and `state_supplied()` is then True. SECTOR
+raises NotImplementedError unless this state is the ground state of its
+sector. NUMBERS CHANGE: a spectrum that was 0.96 of the peak off is now a
+refusal (`tests/test_audit_2026_12_23_hunt5a.py::test_sector_correlator_after_a_generalized_solve`).
 
 **Where**: `src/dmrgpy/groundstate.py` `gs_energy_generalized`;
 `src/dmrgpy/sectordc.py` `_supplied_state_energy`, `_poles_for_pair`.
@@ -16588,7 +16670,10 @@ VERDICT: BUG
 
 `bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixground`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. The solves are ordered by the real part of the energy,
+the certified pairs first, and the best solve is kept as a whole, with its
+right and left states and its certificate. No number changes, since the call
+raised before (`tests/test_audit_2026_12_23_hunt5a.py::test_best_of_n_non_hermitian_solves`).
 
 **Where**: `src/dmrgpy/groundstate.py` `best_gs`.
 
@@ -16676,7 +16761,12 @@ VERDICT: BUG
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixground`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. A plain solve that finds the generalized eigenvector
+on the chain now begins from a fresh start. `reconverge=True` and
+`set_hamiltonian(H, restart=False)` still sweep from it. A change of backend
+does not carry it over either (`_state_to_carry`), and 20 of 20 solves of that
+route are right to 1e-14. NUMBERS CHANGE, in the calls that failed: -2.0020 is
+now -2.4936 (`tests/test_audit_2026_12_23_hunt5a.py::test_plain_solve_after_a_generalized_one`).
 
 **Where**: `src/dmrgpy/groundstate.py` `gs_energy_generalized`,
 `gs_energy_single`.
@@ -16805,7 +16895,10 @@ VERDICT: BUG
 
 `bug` (crash) &middot; severity **LOW** &middot; CONFIRMED with an injected failure &middot; lens `fixnrg`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. `nrgsu2.iterate` uses the `_eigh` of `nrgspectral`,
+which has the second driver. With the same injected failure the default call
+keeps the multiplet route and its error is 3.9e-14. No number changes in a
+normal run (`tests/test_audit_2026_12_23_hunt5b.py::test_nrg_multiplets_survive_a_failed_eigensolver`).
 
 **Where**: `src/dmrgpy/nrgsu2.py` `iterate`; compare `_eigh` of
 `src/dmrgpy/nrgspectral.py`.
@@ -16894,7 +16987,12 @@ VERDICT: BUG
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `fixevolve`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. Once `<H>` has stood still while a ground state would
+have grown by e^14 (`GROUND_GAIN`), the run knows that the state holds no
+ground state, and it keeps this until the end. A step of the grid is divided
+at that point. NUMBERS CHANGE: the final energy of the script was -3.1 and is
+now 0.9, with a largest error of 3.4e-7 in all its cases
+(`tests/test_audit_2026_12_23_hunt5b.py::test_a_late_turn_does_not_bring_back_the_ground_state`).
 
 **Where**: `src/dmrgpy/imaginarytime.py` `_GroundShift`.
 
@@ -17039,7 +17137,12 @@ VERDICT: BUG
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixevolve`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. The test of `nt0` now uses the coefficients times the
+norms of the local operators (`_terms_bound`). When `nt0` can be too small by
+this bound the band is solved, and when it is too small the call takes more
+steps and warns. NUMBERS CHANGE: the norm squared was 1.9e9 at `nt0=3` and is
+now 0.9999998, and the error is 1.8e-7 at `nt0` of 3, 6 and 12
+(`tests/test_audit_2026_12_23_hunt5b.py::test_exponential_with_few_steps_on_large_spins`).
 
 **Where**: `src/dmrgpy/mpsalgebra.py` `exponential_dmrg`.
 
@@ -17124,7 +17227,11 @@ VERDICT: BUG
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixevolve`
 
-**Status**: PENDING
+**Status**: FIXED in e9848ad0. The ED route follows the growth of the norm, and above
+e^23 (`ED_GROWTH`) it evolves again in the eigenvectors of the symmetry blocks
+(`_ed_levels`), without the overlaps below 1e-12. NUMBERS CHANGE: at tau=100
+the energy was -2.4936 and is now 1.25
+(`tests/test_audit_2026_12_23_hunt5b.py::test_ed_imaginary_time_keeps_an_excited_eigenstate`).
 
 **Where**: `src/dmrgpy/imaginarytime.py` `_ed`.
 
@@ -17207,6 +17314,14964 @@ DMRG 3: E(tau=100) = 1.250000, exact 1.250000, warnings 0
 DMRG python: E(tau=100) = 1.250000, exact 1.250000, warnings 0
 silent error of mode=ED: 3.744e+00 (bound 1e-3)
 VERDICT: BUG
+````
+## Findings of hunt 6
+
+Hunt 6 looked at the parts that the five hunts before it did not cover, and at
+the fixes for the infinite chain. The outputs are of the third frozen copy,
+the tree before the fixes of this hunt, so a verdict BUG here is the state
+before the fix. The first finding is the one of the lead, and it is not from
+this hunt.
+
+### 122. The v3 VUMPS solver never reports convergence for a cell of three or more sites: the gauge mismatch stays at 1.3 to 1.4, while the energy is right to 3e-11
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; found by the lead while timing the solver
+
+**Status**: FIXED in 9c6b7a8a. The right gauge of a site is now compared with
+the bond on its left. The energies do not move. `ic.converged` is now True for
+these cells and the warning goes away. A dimerized cell of four sites at
+`maxm=16` takes 0.9 s, and it took 108.3 s. This time includes the faster
+inner solves of the same commit
+(`tests/test_audit_2026_12_23_vumps.py::test_sequential_solver_gives_the_free_fermion_energy`,
+the case of v3).
+
+**Where**: `src/dmrgpy/mpscpp3/chain_session.h` `vumps_gauge_mismatch` and the
+sequential solver that calls it.
+
+The solver stops when the gauge mismatch is small. This is the distance of the
+center tensor AC of a site from C AR, where C is the bond on the left of the
+site. The sequential solver passed the bond on the right. For a cell of one
+site the two are the same bond, but in a larger cell they differ. So the
+mismatch never became small, and the solver ran its 200 iterations and warned.
+There is no script for this finding. The numbers come from the timing runs.
+
+### 123. The real-time part of `metts_dynamical_correlator` keeps a magnon frozen when it hops over a site: |C| stays at 1.0000 for 0.4247, with an error bar of 1e-14 and no warning
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `dynrest`
+
+**Status**: FIXED in 0d7b552e. The two states of a sample are expanded before
+the first two real-time steps, when a term of H skips a site and a bond is
+below its full dimension (`metts._expand_real_time`,
+`Chain::metts_expand_real_time`, and `metts_expand` on julia_live). Bonds
+padded by `set_pad_bonds` hold zero directions, and they count as below full
+now, also in a plain time evolution. NUMBERS CHANGE: the largest error of the
+script was 0.74 and is now 1.2e-5 on v3 and "python". This closes the open
+lead of `docs/audit_2026_12_18b_hole_hunt.md`
+(`tests/test_audit_2026_12_23_metts9.py::test_magnon_hopping_over_a_site`,
+`::test_magnon_hopping_over_a_site_with_padded_bonds`,
+`::test_evolution_of_a_padded_start`).
+
+**Where**: `src/dmrgpy/pyitensor/metts.py` `_metts_dynamical_single_chain`;
+`src/dmrgpy/mpscpp3/chain_session.h` `metts_dynamical_correlator`;
+`src/dmrgpy/mpsjulialive/metts.jl`.
+
+The model has 8 spins with an exchange between second neighbors only, in a
+field above saturation. A flipped spin is a product state, and the term that
+moves it acts over the site in between. A two-site TDVP step projects this
+term to zero, so the magnon does not move. Every sample makes the same error,
+so the error bar does not see it. The same call with an expanded start is
+right.
+
+Repro, `dynrest6/c1.py`:
+
+````python
+"""Real-time leg of metts_dynamical_correlator when a term of H skips a site.
+
+Two chains of 4 spins on the even and the odd sites (legs of a ladder,
+i -- i+2, J=1), rung coupling Jr, in a field h=4 above saturation. At T=0.05
+the gap (>=2) makes every METTS sample the polarized state, so there is no
+sampling noise, and C(t) = <S+_0(t) S-_0>_T is the return amplitude of one
+magnon. The first basis name is Sx, so the chain starts from a random Sx
+product state, which has weight on the polarized state, and every sample is
+polarized without warmup. itime="tdvp" keeps the implicit steps out of the
+test. |C(0)-1| = 0 certifies the samples. Reference: dense thermal trace
+built here with numpy.
+"""
+import os, sys, time, warnings
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain, cppext
+from dmrgpy.pyitensor import metts as pm
+from dmrgpy.pyitensor.gse import global_subspace_expand
+
+N, HF, T, NT, DT = 8, 4.0, 0.05, 31, 0.1
+sx = np.array([[0, .5], [.5, 0]], complex)
+sy = np.array([[0, -.5j], [.5j, 0]])
+sz = np.diag([.5, -.5]).astype(complex)
+
+def at(m, i):
+    return np.kron(np.kron(np.eye(2**i), m), np.eye(2**(N-1-i)))
+
+def exact(Jr):
+    S = [[at(m, i) for i in range(N)] for m in (sx, sy, sz)]
+    H = sum(s[i]@s[i+2] for s in S for i in range(N-2))
+    H = H + Jr*sum(s[i]@s[i+1] for s in S for i in range(N-1)) - HF*sum(S[2])
+    e, u = np.linalg.eigh(H)
+    p = np.exp(-(e-e[0])/T); p /= p.sum()
+    A = u.conj().T@(S[0][0]+1j*S[1][0])@u
+    B = u.conj().T@(S[0][0]-1j*S[1][0])@u
+    W = p[:, None]*A*B.T
+    ts = DT*np.arange(NT)
+    return np.array([np.sum(W*np.exp(1j*(e[:, None]-e[None, :])*t)) for t in ts])
+
+def metts(version, Jr, **kw):
+    sc = spinchain.Spin_Chain(["S=1/2"]*N)
+    if version == "python": sc.setup_python()
+    else: sc.setup_cpp(version=3)
+    h = 0
+    for i in range(N-2):
+        h = h + sc.Sx[i]*sc.Sx[i+2] + sc.Sy[i]*sc.Sy[i+2] + sc.Sz[i]*sc.Sz[i+2]
+    if Jr != 0:
+        for i in range(N-1):
+            h = h + Jr*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
+    for i in range(N): h = h - HF*sc.Sz[i]
+    sc.set_hamiltonian(h)
+    A, B = sc.Sx[0]+1j*sc.Sy[0], sc.Sx[0]-1j*sc.Sy[0]
+    t0 = time.time()
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        _, c, err = sc.metts_dynamical_correlator((A, B), T, nt=NT, dt=DT,
+                nsamples=2, nwarmup=0, basis_ops=("Sx", "Sz"), seed=5,
+                itime="tdvp", dbeta_half_step=0.1, **kw)
+    return c, err, time.time()-t0, sorted(set(w.category.__name__ for w in wl))
+
+def report(name, c, err, dt, wl, ref):
+    d = np.max(np.abs(c-ref))
+    c0 = abs(c[0]-1.0)
+    print("%-34s |C(0)-1| %.1e  max|C-exact| %.3e  max stderr %.1e  |C(t_end)| %.4f (exact %.4f)  %.1f s  warnings %s"
+          % (name, c0, d, np.max(err), abs(c[-1]), abs(ref[-1]), dt, wl), flush=True)
+    return d, np.max(err), c0
+
+old = pm.tdvp_step
+calls = [0]
+def step(psi, H, dt, **kw):
+    """tdvp_step with the start expansion of the other real-time routes
+    before the first two real steps of v and w of every sample."""
+    if not isinstance(dt, complex):
+        if calls[0] % (2*(NT-1)) < 4:
+            psi = global_subspace_expand(H, psi, 3, 1e-8, maxdim=64, bond_maxdim=64, route="METTS")
+        calls[0] += 1
+    return old(psi, H, dt, **kw)
+
+bad = []
+v3 = cppext.available(3)
+r0, r2 = exact(0.0), exact(0.2)
+bad.append(report("python Jr=0", *metts("python", 0.0), r0))
+pm.tdvp_step = step
+fix = report("python Jr=0, start expanded", *metts("python", 0.0), r0)
+pm.tdvp_step = old
+if v3:
+    bad.append(report("v3 Jr=0", *metts(3, 0.0), r0))
+    report("v3 Jr=0.2 (information only)", *metts(3, 0.2), r2)
+# BUG needs all three: a plain run off by more than 0.05 of C(0)=1 and ten
+# error bars, the same samples right (1e-2) once the start is expanded, and
+# samples that are the polarized state (|C(0)-1| < 1e-6)
+isbug = (any(d > 0.05 and d > 10*e and c0 < 1e-6 for d, e, c0 in bad)
+         and fix[0] < 1e-2 and fix[2] < 1e-6)
+print("VERDICT: BUG" if isbug else "VERDICT: OK")
+````
+Observed:
+
+````
+python Jr=0                        |C(0)-1| 2.2e-15  max|C-exact| 7.386e-01  max stderr 1.6e-14  |C(t_end)| 1.0000 (exact 0.4247)  4.7 s  warnings []
+python Jr=0, start expanded        |C(0)-1| 2.2e-15  max|C-exact| 1.211e-05  max stderr 3.8e-15  |C(t_end)| 0.4247 (exact 0.4247)  9.0 s  warnings []
+v3 Jr=0                            |C(0)-1| 2.2e-16  max|C-exact| 7.386e-01  max stderr 7.3e-15  |C(t_end)| 1.0000 (exact 0.4247)  3.7 s  warnings []
+v3 Jr=0.2 (information only)       |C(0)-1| 2.2e-16  max|C-exact| 1.601e-04  max stderr 2.0e-14  |C(t_end)| 0.4479 (exact 0.4480)  3.0 s  warnings []
+VERDICT: BUG
+````
+### 124. `generate_atom` fixes the number of electrons by a penalty of absolute size, so an atom written in meV has another number of electrons
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `atomgauss`
+
+**Status**: FIXED in 0e14ab52. The penalty now follows the energies of the
+atom (`_filling_penalty`, from U, J and the one-body part). A given `lamb_Ne`
+is kept as it is. Entries of `tij` below 1e-6 in the unit of the caller are no
+longer dropped. The old cut did not remove the spin-orbit term. NUMBERS CHANGE
+for an atom in small units. With the fix the script gives 3.000000 electrons
+in meV and the lowest energy of the block of three electrons
+(`tests/test_audit_2026_12_23_small9.py::test_the_atom_has_its_electrons_and_the_hund_energy`,
+`::test_the_crystal_field_of_the_atom_in_a_small_unit`).
+
+**Where**: `src/dmrgpy/atomtk/atomicbasis.py`; `src/dmrgpy/atom.py`.
+
+The default penalty was 200 times the squared error of the number of
+electrons. This is large in eV and small in meV, where the interaction
+energies are thousands. The first output of the script was not kept, so there
+is no measured size of the error here. What was measured is that the tests of
+the fix fail on the old code in small units and pass there in eV. This is the
+second script, which also runs the tests of the Nambu entropy below.
+
+Repro, `atomgauss6/c1.py`:
+
+````python
+# generate_atom: the same d2 atom written in eV and in meV. Every energy of
+# the caller (tij, soc, U, J, and es, delta, dex) is multiplied by s, lamb_Ne
+# is left at its default. H(s) must be s*H(1): <N>=Ne, gap and spectrum equal.
+import os, sys
+os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("MKL_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import warnings
+import numpy as np
+from dmrgpy import atom
+import dmrgpy
+print("dmrgpy", dmrgpy.__file__)
+
+ORBS = ["dxy", "dyz", "dz2", "dxz", "dx2y2"]          # the guide's atom
+TIJ = np.diag([0.0, 0.05, 0.6, 0.05, 0.6])
+ES = np.linspace(0.0, 0.1, 101)
+
+
+def run(s, Ne, **kw):
+    fc = atom.generate_atom(orbs=ORBS, tij=s*TIJ, Ne=Ne, soc=s*0.03, U=s*4.0,
+                            J=s*0.5, **kw)
+    ed = fc.get_ED_obj()
+    h = ed.get_hamiltonian()
+    h = h.toarray() if hasattr(h, "toarray") else np.asarray(h)
+    N = np.asarray(ed.MO2matrix(sum(fc.N)).diagonal()).real.ravel()
+    idx = np.nonzero(np.abs(N - Ne) < 1e-9)[0]
+    # independent reference: the block of Ne electrons, diagonalized alone
+    # (the penalty is zero there)
+    ref = np.linalg.eigvalsh(h[np.ix_(idx, idx)])[0]/s
+    e0 = fc.gs_energy(mode="ED").real/s
+    n = fc.vev(sum(fc.N), mode="ED").real
+    s2 = fc.vev(fc.ST2, mode="ED").real
+    x, y = atom.get_spinflip(fc, es=s*ES, iorb=2, delta=s*2e-3, dex=s*1e-4)
+    return e0, ref, n, s2, np.asarray(y).real*s
+
+
+bad = False
+caught = []
+with warnings.catch_warnings(record=True) as w:
+    warnings.simplefilter("always")
+    for Ne in (2, 3):
+        a = run(1.0, Ne)
+        b = run(1e3, Ne)
+        c = run(1e3, Ne, lamb_Ne=200*1e3)
+        for name, r in (("eV ", a), ("meV", b), ("meV, lamb_Ne*1000", c)):
+            print("Ne=%d %-18s E0/s=%.8f  E0 of the Ne block/s=%.8f  <N>=%.6f"
+                  "  <S^2>=%.6f" % ((Ne, name) + r[:4]))
+        scale = np.max(np.abs(a[4]))
+        db = np.max(np.abs(b[4]-a[4]))/scale
+        dc = np.max(np.abs(c[4]-a[4]))/scale
+        print("Ne=%d spin-flip spectrum, relative to eV: meV default %.3e, "
+              "meV with lamb_Ne*1000 %.3e" % (Ne, db, dc))
+        ok_control = abs(a[2]-Ne) < 1e-6 and abs(c[2]-Ne) < 1e-6 and dc < 1e-5
+        print("Ne=%d control (eV and scaled lamb_Ne agree):" % Ne, ok_control)
+        bad = bad or (ok_control and abs(b[2]-Ne) > 0.5)
+    caught = [str(x.message)[:110] for x in w]
+print("warnings that name the filling or lamb_Ne:",
+      [m for m in caught if "lamb" in m or "electron" in m or "filling" in m])
+# bound: a wrong number of electrons (|<N>-Ne| > 0.5) while the control holds
+print("VERDICT:", "BUG" if bad else "OK")
+````
+Observed:
+
+````
+
+````
+Repro, `review_small9/r3_old_code.py`:
+
+````python
+"""The physics tests of test_audit_2026_12_23_small9.py on the code before the
+fix: DMRGPY_SRC=<old>/src. Every line but the two controls in eV must
+say "fails"."""
+import os, sys, importlib.util, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+warnings.simplefilter("ignore")
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+p = ("<repo>/tests/"
+     "test_audit_2026_12_23_small9.py")
+spec = importlib.util.spec_from_file_location("small9", p)
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+hund = m.test_the_atom_has_its_electrons_and_the_hund_energy
+for name, f in (
+        ("Hund d2 eV (control, passes)", lambda: hund(1., 2, 1., 3.)),
+        ("Hund d3 eV (control, passes)", lambda: hund(1., 3, 1.5, 3.)),
+        ("Hund d2 meV", lambda: hund(1000., 2, 1., 3.)),
+        ("Hund d3 meV", lambda: hund(1000., 3, 1.5, 3.)),
+        ("crystal field, small unit",
+         m.test_the_crystal_field_of_the_atom_in_a_small_unit),
+        ("Nambu block, T=0", m.test_nambu_entropy_of_a_block_of_a_kitaev_chain),
+        ("Nambu block, T>0",
+         m.test_nambu_entropy_of_a_block_at_finite_temperature)):
+    try:
+        f(); print(name, ": passes", flush=True)
+    except Exception as e:
+        print(name, ": fails,", type(e).__name__,
+              str(e).strip().splitlines()[:3], flush=True)
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+Hund d2 eV (control, passes) : passes
+Hund d3 eV (control, passes) : passes
+Hund d2 meV : fails, AssertionError []
+Hund d3 meV : fails, AssertionError []
+crystal field, small unit : fails, AssertionError []
+Nambu block, T=0 : fails, AssertionError []
+Nambu block, T>0 : fails, AssertionError []
+````
+### 125. An MPO Hamiltonian aborts the process on v3 on a copy of the chain, in `lowest_eigenvalue` and in `bandwidth`
+
+`bug` (crash) &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `interop`
+
+**Status**: FIXED in 1a0100a9. An operator made by `toMPO` keeps its recipe,
+and it is built again on the sites of the chain that uses it, at the `maxm`,
+`cutoff` and `mpomaxm` it was made with. As a guard,
+`Chain::set_hamiltonian_mpo` raises ValueError for an MPO of other sites
+(0d7b552e). No number changes
+(`tests/test_audit_2026_12_23_interop9.py::test_an_mpo_hamiltonian_follows_the_site_indices`,
+`::test_product_and_sum_of_operators_of_two_chains`,
+`tests/test_audit_2026_12_23_metts9.py::test_v3_session_refuses_an_mpo_of_other_sites`).
+
+**Where**: `src/dmrgpy/multioperatortk/staticoperator.py`;
+`src/dmrgpy/groundstate.py` `send_hamiltonian`;
+`src/dmrgpy/mpscpp3/chain_session.h` `set_hamiltonian_mpo`.
+
+An MPO holds the site indices of the session where it was built. A copy of the
+chain has other indices, and so has the internal chain of `lowest_eigenvalue`
+and `bandwidth`. ITensor then finds a vector of the wrong size and aborts the
+process, so Python cannot catch it. After a sector is set, or after
+`setup_cpp(3)`, the call raises a ValueError about another object. The same
+Hamiltonian given as terms works in all these cases.
+
+Repro, `interop6/c1.py`:
+
+````python
+"""c1: on itensor_version=3 an operator already built as an MPO (toMPO, a
+StaticOperator) is tied to the site indices of the session that built it, and
+every route that copies the chain hands it unchecked to a new session.
+Expected if real: the child of "copy", "lowest_eigenvalue" and "bandwidth"
+dies by a signal (SIGABRT, -6), or gives an energy off the dense value.
+Each case runs in its own interpreter, 4 sites."""
+import os, sys, subprocess
+for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+import numpy as np
+
+PRE = r'''
+import os, sys, resource, warnings
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+resource.setrlimit(resource.RLIMIT_AS, (6*1024**3, 6*1024**3))
+warnings.simplefilter("ignore")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+n = 4
+sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=3)
+sc.maxm = 20; sc.nsweeps = 10
+h = 0
+for i in range(n-1):
+    h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+def out(x): print("VALUE", repr(float(np.real(x))), flush=True)
+'''
+# (name, code, reference key, counts for the verdict)
+CASES = [
+ ("control, own chain", "sc.set_hamiltonian(sc.toMPO(h)); out(sc.gs_energy())", "e0"),
+ ("control, terms, copy", "sc.set_hamiltonian(h); out(sc.copy().gs_energy())", "e0"),
+ ("control, terms, bandwidth", "out(sc.bandwidth(h))", "bw"),
+ ("copy()", "sc.set_hamiltonian(sc.toMPO(h)); out(sc.copy().gs_energy())", "e0"),
+ ("lowest_eigenvalue(toMPO(h))", "out(sc.lowest_eigenvalue(sc.toMPO(h)))", "e0"),
+ ("bandwidth(toMPO(h))", "out(sc.bandwidth(sc.toMPO(h)))", "bw"),
+ ("sector set after the MPO", "sc.set_hamiltonian(sc.toMPO(h)); sc.set_conserved_sector(Sz=0); out(sc.gs_energy())", "e0"),
+ ("setup_cpp(3) after the MPO", "sc.set_hamiltonian(sc.toMPO(h)); sc.setup_cpp(version=3); out(sc.gs_energy())", "e0"),
+]
+
+def dense(n=4): # independent reference, plain numpy
+    sx = np.array([[0, 1], [1, 0]])/2.; sz = np.diag([1., -1.])/2.
+    sy = np.array([[0, -1j], [1j, 0]])/2.
+    H = np.zeros((2**n, 2**n), dtype=complex)
+    for i in range(n-1):
+        for s in (sx, sy, sz):
+            H += np.kron(np.kron(np.eye(2**i), np.kron(s, s)), np.eye(2**(n-i-2)))
+    e = np.linalg.eigvalsh(H)
+    return {"e0": e[0], "bw": e[-1] - e[0]}
+
+ref = dense()
+print("dense reference: E0 = %.10f, bandwidth = %.10f" % (ref["e0"], ref["bw"]))
+bad = []
+control_ok = True
+for name, code, key in CASES:
+    try:
+        p = subprocess.run([sys.executable, "-c", PRE + code],
+                           capture_output=True, text=True, timeout=30)
+        rc, so, se = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        rc, so, se = "timeout", "", ""
+    val = [float(l.split()[1]) for l in so.splitlines() if l.startswith("VALUE")]
+    err = [l for l in se.splitlines() if l.strip()]
+    if val:
+        d = abs(val[0] - ref[key])
+        what = "value %.10f, off by %.1e" % (val[0], d)
+        wrong = d > 1e-6
+    elif rc == 1: # a Python exception: a refusal, not counted as the bug
+        what = "Python exception: " + (err[-1][:150] if err else "")
+        wrong = False
+    else:
+        what = "no value, stderr: " + (err[-1][:150] if err else "")
+        wrong = True # a signal, or 30 s without an answer
+    print("%-30s rc=%-8s %s" % (name, rc, what), flush=True)
+    if name.startswith("control"):
+        control_ok = control_ok and bool(val) and not wrong
+    elif wrong: bad.append(name)
+print("controls pass:", control_ok, "   cases that died or are wrong:", bad)
+print("VERDICT: " + ("BUG" if (bad and control_ok) else "OK"))
+````
+Observed:
+
+````
+dense reference: E0 = -1.6160254038, bandwidth = 2.3660254038
+control, own chain             rc=0        value -1.6160254038, off by 6.7e-16
+control, terms, copy           rc=0        value -1.6160254038, off by 4.4e-16
+control, terms, bandwidth      rc=0        value 2.3660254038, off by 1.8e-15
+copy()                         rc=-6       no value, stderr: davidson: size of initial vector should match linear matrix size
+lowest_eigenvalue(toMPO(h))    rc=-6       no value, stderr: davidson: size of initial vector should match linear matrix size
+bandwidth(toMPO(h))            rc=-6       no value, stderr: davidson: size of initial vector should match linear matrix size
+sector set after the MPO       rc=1        Python exception: ValueError: Chain::apply_pure_operator: this wavefunction belongs to a different site set than the chain currently has (a state of another chain, of a
+setup_cpp(3) after the MPO     rc=1        Python exception: ValueError: Chain::apply_pure_operator: this wavefunction belongs to a different site set than the chain currently has (a state of another chain, of a
+controls pass: True    cases that died or are wrong: ['copy()', 'lowest_eigenvalue(toMPO(h))', 'bandwidth(toMPO(h))']
+VERDICT: BUG
+````
+### 126. A "python" chain saved in one process and loaded in another can give a wrong `vev`: 0.158 for -0.199, silently
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `interop`
+
+**Status**: FIXED in 1a0100a9. The identities of the indices now start at a
+random number of 60 bits in every process, and again in a forked child
+(`pyitensor/index.py`). NUMBERS CHANGE in the case that failed: 0.158 is now
+-0.199
+(`tests/test_audit_2026_12_23_interop9.py::test_a_python_chain_loaded_in_another_process`).
+
+**Where**: `src/dmrgpy/pyitensor/index.py`.
+
+Two indices are the same when their numbers are the same. The numbers were
+counted from the same start in every process, so an index of the loaded chain
+could carry the number of a new one. The contraction then joins the wrong
+legs. In the script one value of the loaded chain is wrong. The state that
+came back from a pool worker had none wrong.
+
+Repro, `interop6/c2.py`:
+
+````python
+"""c2: a chain or a state of itensor_version="python" pickles without a word,
+but its Index ids are numbers of a counter that starts at 0 in every process
+(pyitensor/index.py), so in the process that loads it new indices take the ids
+of the loaded site and link indices, and compare equal to them.
+A: a solved chain is pickled and loaded in a new interpreter.
+B: two states solved by the worker of a fork Pool are used in the parent.
+Each is compared with ED, and with a control where the id counter is moved past
+the loaded ids first. Expected if real: exceptions or wrong numbers without the
+control, none with it. Counted: |x - ED| > 1e-5 or an exception."""
+import os, sys, subprocess, tempfile, pickle, warnings
+for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+warnings.simplefilter("ignore")
+N = 8
+
+def chain(field):
+    from dmrgpy import spinchain
+    sc = spinchain.Spin_Chain(["S=1/2"]*N, itensor_version="python")
+    sc.maxm = 20; sc.nsweeps = 8
+    h = field*sc.Sz[0] # lifts every degeneracy that matters here
+    for i in range(N-1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    sc.set_hamiltonian(h)
+    return sc
+
+def probes(sc): # (label, operator)
+    H2 = 0
+    for i in range(N-1): H2 = H2 + sc.Sz[i]*sc.Sz[i+1]
+    return [("Sz0", sc.Sz[0]), ("Sz3 Sz4", sc.Sz[3]*sc.Sz[4]),
+            ("Sx1 Sx6", sc.Sx[1]*sc.Sx[6]), ("sum SzSz", H2),
+            ("H", sc.hamiltonian)]
+
+def measure(sc, wf): # callables, each evaluated on its own
+    out = [(k, lambda o=o: complex(sc.vev(o, wf=wf)).real) for k, o in probes(sc)]
+    out.append(("|wf+wf|^2", lambda: abs((wf+wf).dot(wf+wf))))
+    out.append(("|Sx2 wf|^2", lambda: abs((sc.Sx[2]*wf).dot(sc.Sx[2]*wf))))
+    return out
+
+def reference(field): # ED of the same chain
+    sc = chain(field)
+    r = [complex(sc.vev(o, mode="ED")).real for _, o in probes(sc)]
+    return r + [4.0, 0.25]
+
+def compare(tag, calls, ref):
+    nbad = nexc = 0
+    for (k, f), r in zip(calls, ref):
+        try:
+            x = f(); bad = not abs(x - r) < 1e-5
+            nbad += bad
+            print("  %-22s %-11s %14.8f  ED %14.8f %s" % (tag, k, x, r, "WRONG" if bad else ""))
+        except Exception as e:
+            nexc += 1
+            print("  %-22s %-11s raises %s: %s" % (tag, k, type(e).__name__, str(e)[:90]))
+    sys.stdout.flush()
+    return nbad, nexc
+
+def reseed():
+    from dmrgpy.pyitensor.index import reseed_id_counter_past
+    reseed_id_counter_past(10**9)
+
+def solve(field): # a worker
+    warnings.simplefilter("ignore")
+    return chain(field).get_gs()
+
+if len(sys.argv) > 1: # child of A
+    if sys.argv[2] == "control": reseed()
+    with open(sys.argv[1], "rb") as f: sc = pickle.load(f)
+    ref = pickle.loads(bytes.fromhex(sys.argv[3]))
+    nb, ne = compare("A " + sys.argv[2], measure(sc, sc.wf0), ref)
+    # a new solve on the loaded chain
+    sc.nsweeps = 9
+    b, e = compare("A " + sys.argv[2], [("new gs_energy", sc.gs_energy)], [ref[4]])
+    print("COUNT", nb + b, ne + e)
+    sys.exit(0)
+
+FIELD = 0.3
+ref = reference(FIELD)
+res = {}
+# ---- the state in the process that made it
+sc = chain(FIELD); wf = sc.get_gs()
+res["same process"] = compare("same process", measure(sc, wf), ref)
+# ---- A: pickle, load in a new interpreter
+fn = os.path.join(tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(__file__))), "sc.pkl")
+try:
+    with open(fn, "wb") as f: pickle.dump(sc, f)
+except Exception as e:
+    print("the chain does not pickle (%s: %s): part A refuted" % (type(e).__name__, e)); fn = None
+if fn is not None:
+    for what in ("loaded", "control"):
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), fn, what,
+                            pickle.dumps([float(x) for x in ref]).hex()],
+                           capture_output=True, text=True, timeout=120)
+        body = [l for l in p.stdout.splitlines() if not l.startswith("COUNT")]
+        print("\n".join(body))
+        c = [l for l in p.stdout.splitlines() if l.startswith("COUNT")]
+        res["A " + what] = tuple(int(x) for x in c[0].split()[1:]) if c else (0, 99)
+        if not c: print("  child failed:", p.stderr[-400:])
+# ---- B: states from the workers of a Pool, in a parent that only collects them
+import multiprocessing
+CODE_B = "loaded", "control"
+for what in CODE_B:
+    sys.stdout.flush(); pid = os.fork() # so that the control does not touch the other run
+    if pid == 0:
+        try:
+            with multiprocessing.get_context("fork").Pool(1) as pool:
+                wfs = pool.map(solve, [FIELD, FIELD], chunksize=1)
+            if what == "control": reseed()
+            nb, ne = 0, 0
+            for i, w in enumerate(wfs):
+                b, e = compare("B %s wf%d" % (what, i), measure(w.MBO, w), ref)
+                nb += b; ne += e
+            b, e = compare("B " + what, [("|<0|1>|", lambda: abs(wfs[0].dot(wfs[1]))),
+                    ("|0|^2 of 0+0+1-1", lambda: abs((wfs[0]+wfs[0]+wfs[1]-wfs[1]).norm())**2)], [1.0, 4.0])
+            code = min(nb + b, 15)*16 + min(ne + e, 15)
+        except BaseException as err:
+            print("  B %s failed: %s: %s" % (what, type(err).__name__, str(err)[:200])); code = 255
+        sys.stdout.flush(); os._exit(code)
+    _, st = os.waitpid(pid, 0); code = os.WEXITSTATUS(st)
+    res["B " + what] = (code//16, code % 16)
+print("(wrong numbers, exceptions):", res)
+clean = lambda k: res.get(k, (0, 0)) == (0, 0)
+bug = (not clean("A loaded") and clean("A control")) or (not clean("B loaded") and clean("B control"))
+print("VERDICT: " + ("BUG" if bug and clean("same process") else "OK"))
+````
+Observed:
+
+````
+  same process           Sz0            -0.19853251  ED    -0.19853251
+  same process           Sz3 Sz4        -0.10738341  ED    -0.10738341
+  same process           Sx1 Sx6        -0.01455075  ED    -0.01455075
+  same process           sum SzSz       -1.13135441  ED    -1.13135441
+  same process           H              -3.40616313  ED    -3.40616313
+  same process           |wf+wf|^2       4.00000000  ED     4.00000000
+  same process           |Sx2 wf|^2      0.25000000  ED     0.25000000
+  A loaded               Sz0             0.15767012  ED    -0.19853251 WRONG
+  A loaded               Sz3 Sz4        -0.10738341  ED    -0.10738341
+  A loaded               Sx1 Sx6        -0.01455075  ED    -0.01455075
+  A loaded               sum SzSz       -1.13135441  ED    -1.13135441
+  A loaded               H              -3.40616313  ED    -3.40616313
+  A loaded               |wf+wf|^2       4.00000000  ED     4.00000000
+  A loaded               |Sx2 wf|^2      0.25000000  ED     0.25000000
+  A loaded               new gs_energy    -3.40616313  ED    -3.40616313
+  A control              Sz0            -0.19853251  ED    -0.19853251
+  A control              Sz3 Sz4        -0.10738341  ED    -0.10738341
+  A control              Sx1 Sx6        -0.01455075  ED    -0.01455075
+  A control              sum SzSz       -1.13135441  ED    -1.13135441
+  A control              H              -3.40616313  ED    -3.40616313
+  A control              |wf+wf|^2       4.00000000  ED     4.00000000
+  A control              |Sx2 wf|^2      0.25000000  ED     0.25000000
+  A control              new gs_energy    -3.40616313  ED    -3.40616313
+  B loaded wf0           Sz0            -0.19853251  ED    -0.19853251
+  B loaded wf0           Sz3 Sz4        -0.10738341  ED    -0.10738341
+  B loaded wf0           Sx1 Sx6        -0.01455075  ED    -0.01455075
+  B loaded wf0           sum SzSz       -1.13135441  ED    -1.13135441
+  B loaded wf0           H              -3.40616313  ED    -3.40616313
+  B loaded wf0           |wf+wf|^2       4.00000000  ED     4.00000000
+  B loaded wf0           |Sx2 wf|^2      0.25000000  ED     0.25000000
+  B loaded wf1           Sz0            -0.19853251  ED    -0.19853251
+  B loaded wf1           Sz3 Sz4        -0.10738341  ED    -0.10738341
+  B loaded wf1           Sx1 Sx6        -0.01455075  ED    -0.01455075
+  B loaded wf1           sum SzSz       -1.13135441  ED    -1.13135441
+  B loaded wf1           H              -3.40616313  ED    -3.40616313
+  B loaded wf1           |wf+wf|^2       4.00000000  ED     4.00000000
+  B loaded wf1           |Sx2 wf|^2      0.25000000  ED     0.25000000
+  B loaded               |<0|1>|         1.00000000  ED     1.00000000
+  B loaded               |0|^2 of 0+0+1-1     4.00000000  ED     4.00000000
+  B control wf0          Sz0            -0.19853251  ED    -0.19853251
+  B control wf0          Sz3 Sz4        -0.10738341  ED    -0.10738341
+  B control wf0          Sx1 Sx6        -0.01455075  ED    -0.01455075
+  B control wf0          sum SzSz       -1.13135441  ED    -1.13135441
+  B control wf0          H              -3.40616313  ED    -3.40616313
+  B control wf0          |wf+wf|^2       4.00000000  ED     4.00000000
+  B control wf0          |Sx2 wf|^2      0.25000000  ED     0.25000000
+  B control wf1          Sz0            -0.19853251  ED    -0.19853251
+  B control wf1          Sz3 Sz4        -0.10738341  ED    -0.10738341
+  B control wf1          Sx1 Sx6        -0.01455075  ED    -0.01455075
+  B control wf1          sum SzSz       -1.13135441  ED    -1.13135441
+  B control wf1          H              -3.40616313  ED    -3.40616313
+  B control wf1          |wf+wf|^2       4.00000000  ED     4.00000000
+  B control wf1          |Sx2 wf|^2      0.25000000  ED     0.25000000
+  B control              |<0|1>|         1.00000000  ED     1.00000000
+  B control              |0|^2 of 0+0+1-1     4.00000000  ED     4.00000000
+(wrong numbers, exceptions): {'same process': (0, 0), 'A loaded': (1, 0), 'A control': (0, 0), 'B loaded': (0, 0), 'B control': (0, 0)}
+VERDICT: BUG
+````
+### 127. `get_correlation_entropy(basis="Nambu", operators=...)` returns half of the electron-basis entropy: 0.532 for 0.241 on a block of a Kitaev chain
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `esrfloquet`
+
+**Status**: FIXED in 0e14ab52. The list of operators is closed under the
+dagger first (`correlationentropy.nambu_operators`), at T=0 and at finite
+temperature. The entropy density still has one entry for each given operator.
+The correlation matrix of m operators now has the size 2m, and an MPO in the
+list raises TypeError. NUMBERS CHANGE: 0.532 is now 0.241 for the block, and
+1.019 is now 0 for the whole chain
+(`tests/test_audit_2026_12_23_small9.py::test_nambu_entropy_of_a_block_of_a_kitaev_chain`,
+`::test_nambu_entropy_of_a_block_at_finite_temperature`).
+
+**Where**: `src/dmrgpy/entropytk/correlationentropy.py`;
+`src/dmrgpy/entanglement.py`.
+
+The Nambu basis holds the operators and their daggers. Without `operators=`
+the code used both, and with a list it used the list as given. The anomalous
+averages were then missing. The ground state of a quadratic Hamiltonian is a
+Gaussian state, so the entropy of a block is also the entropy of the bond. The
+MPS gives 0.24082717 for it, which is the reference value.
+
+Repro, `esrfloquet6/c1.py`:
+
+````python
+"""c1: get_correlation_entropy(basis="Nambu", operators=...) and its density.
+basis="Nambu" is documented as the option that adds the Cdag (and the
+session rule as S = -Tr G ln G, half of the two-term sum, because the Nambu
+eigenvalues come in pairs nu, 1-nu). get_correlation_matrix_zeroT adds the
+Cdag only when operators= is not given, and entanglement.py halves the sum
+whenever basis is "Nambu". For the C of a block, the natural call for the
+entropy of a part of a superconductor, the result is half of the
+electron-basis entropy: no hole half, no anomalous averages, and a factor
+1/2 for a doubling that is not there. No warning.
+
+Kitaev chain (free fermions, gapped trivial phase, unique ground state).
+References for the block of the first m sites: -Tr G ln G of the 2m x 2m
+block of the exact BdG projector built here, and the bond entropy of the
+MPS, which is the same number for a Gaussian state."""
+import os, sys
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(k, "1")
+sys.path.insert(0, os.environ.get("DMRGPY_SRC",
+    "<src>"))
+import warnings
+import numpy as np
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+from dmrgpy import fermionchain, entanglement
+
+
+def bdg(n, t, mu, D):
+    """<Psi_i^dag Psi_j>, Psi = (c, c^dag), in the BdG ground state of
+    -t sum(c+_i c_i+1 + h.c.) - mu sum n_i + D sum(c_i c_i+1 + h.c.)"""
+    h = -mu*np.eye(n)
+    d = np.zeros((n, n))
+    for i in range(n - 1):
+        h[i, i+1] = h[i+1, i] = -t
+        d[i+1, i], d[i, i+1] = D, -D # D c+_{i+1} c+_i
+    H = np.block([[h, d], [d.T, -h]])
+    e, v = np.linalg.eigh(H)
+    v = v[:, e < 0.]
+    print("smallest quasiparticle energy %.4f" % np.min(np.abs(e)))
+    return (v @ v.conj().T).T
+
+
+def minus_tr_glng(G):
+    x = np.clip(np.linalg.eigvalsh(G), 1e-14, 1.)
+    return -np.sum(x*np.log(x))
+
+
+def two_term(G):
+    x = np.clip(np.linalg.eigvalsh(G), 1e-14, 1. - 1e-14)
+    return -np.sum(x*np.log(x) + (1. - x)*np.log(1. - x))
+
+
+n, m, t, mu, D = 8, 4, 1.0, 2.4, 1.0
+fc = fermionchain.Fermionic_Chain(n, itensor_version="python")
+fc.maxm, fc.nsweeps, fc.cutoff = 40, 14, 1e-14
+h = 0
+for i in range(n - 1):
+    h = h - t*(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i])
+    h = h + D*(fc.C[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.Cdag[i])
+for i in range(n): h = h - mu*fc.N[i]
+fc.set_hamiltonian(h)
+G = bdg(n, t, mu, D)
+wfs = {"ED": fc.get_gs(mode="ED"), "python": fc.get_gs()}
+bad = False
+for name, ops, idx in (("block of %d sites" % m, fc.C[:m],
+                        list(range(m)) + list(range(n, n + m))),
+                       ("the whole C, given explicitly", list(fc.C),
+                        list(range(2*n)))):
+    ref = minus_tr_glng(G[np.ix_(idx, idx)])
+    half = idx[:len(idx)//2]
+    print("%s: reference -Tr G ln G = %.8f; half of the electron-basis "
+          "entropy = %.8f" % (name, ref, 0.5*two_term(G[np.ix_(half, half)])))
+    if len(half) == m:
+        sb = wfs["python"].get_bond_entropy(m - 1, m)
+        print("   MPS bond entropy of the same cut %.8f" % sb)
+        if abs(sb - ref) > 1e-6: sys.exit("the two references disagree")
+    for route, wf in wfs.items():
+        with warnings.catch_warnings(record=True) as rec:
+            warnings.simplefilter("always")
+            try:
+                s = fc.get_correlation_entropy(wf=wf, basis="Nambu",
+                                               operators=list(ops))
+                d = entanglement.get_correlation_entropy_density(
+                    fc, wf=wf, basis="Nambu", operators=list(ops))
+            except (ValueError, TypeError) as err:
+                print("   %-6s raised: %s" % (route, err)); continue
+        full = fc.get_correlation_entropy(wf=wf, basis="Nambu",
+                operators=list(ops) + [o.get_dagger() for o in ops])
+        print("   %-6s operators=C: S = %.8f, sum of the density %.8f, "
+              "%d warnings; operators=C+Cdag by hand: %.8f"
+              % (route, s, np.sum(d), len(rec), full))
+        if abs(s - ref) > 1e-4: bad = True
+    if len(half) == n:
+        print("   without operators=: %.8f"
+              % fc.get_correlation_entropy(wf=wfs["ED"], basis="Nambu"))
+print("bound: |S - reference| < 1e-4, or a raise")
+print("VERDICT:", "BUG" if bad else "OK")
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+smallest quasiparticle energy 0.6893
+block of 4 sites: reference -Tr G ln G = 0.24082717; half of the electron-basis entropy = 0.53200562
+   MPS bond entropy of the same cut 0.24082717
+   ED     operators=C: S = 0.53200562, sum of the density 0.53200562, 0 warnings; operators=C+Cdag by hand: 0.24082717
+   python operators=C: S = 0.53200562, sum of the density 0.53200562, 0 warnings; operators=C+Cdag by hand: 0.24082717
+the whole C, given explicitly: reference -Tr G ln G = 0.00000000; half of the electron-basis entropy = 1.01944486
+   ED     operators=C: S = 1.01944486, sum of the density 1.01944486, 0 warnings; operators=C+Cdag by hand: 0.00000000
+   python operators=C: S = 1.01944486, sum of the density 1.01944486, 0 warnings; operators=C+Cdag by hand: 0.00000000
+   without operators=: 0.00000000
+bound: |S - reference| < 1e-4, or a raise
+VERDICT: BUG
+````
+### 128. A `SpinBoson_Chain` of two sites raises NotImplementedError from `gs_energy()` on the default backend
+
+`bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; lens `sites`
+
+**Status**: FIXED in 1a0100a9. The ED of a spin-boson chain is written
+(`pyboson/boson.py` `SpinBosonChain`), and the script now gives
+-0.373758870204 on the default backend
+(`tests/test_audit_2026_12_23_interop9.py::test_one_spin_and_one_mode`,
+`::test_ed_of_a_spin_boson_chain_against_the_mps`).
+
+**Where**: `src/dmrgpy/bosonchain.py` `SpinBoson_Chain.get_ED_obj`;
+`src/dmrgpy/mode.py`.
+
+One spin and one mode is the smallest case of the Rabi model. The two-site
+DMRG of ITensor v3 needs three sites, so a shorter chain goes to ED. This
+chain had no ED. The "python" backend gives the exact energy.
+
+Repro, `sites6/c1.py`:
+
+````python
+# SpinBoson_Chain with one spin and one boson mode (Rabi model) on the
+# default backend: mode.resolve_mode sends v3 with ns<3 to ED, and the ED of
+# this chain is a stub that raises. Reference: the dense matrix.
+import os, sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import bosonchain
+
+nb, w, dz, g = 6, 1.0, 0.7, 0.4
+a = np.diag(np.sqrt(np.arange(1, nb)), 1)
+sx = np.array([[0, 1], [1, 0]])/2.
+sz = np.diag([1., -1.])/2.
+H = (w*np.kron(np.eye(2), a.T@a) + dz*np.kron(sz, np.eye(nb))
+     + g*np.kron(sx, a + a.T))
+exact = np.linalg.eigvalsh(H)[0]
+print("exact, dense matrix      :", exact)
+
+def solve(**kw):
+    sb = bosonchain.SpinBoson_Chain(["S=1/2", "B%d" % nb], **kw)
+    h = w*sb.N[1] + dz*sb.Sz[0] + g*sb.Sx[0]*sb.X[1]
+    sb.maxm = 20; sb.nsweeps = 20
+    sb.set_hamiltonian(h)
+    return sb.itensor_version, sb.gs_energy()
+
+bug = False
+for label, kw in [("python", dict(itensor_version="python")),
+                  ("default", dict()), ("v3", dict(itensor_version=3))]:
+    try:
+        v, e = solve(**kw)
+        print(label, "(itensor_version=%r)" % (v,), "energy:", e)
+        if abs(e - exact) > 1e-6: bug = True
+    except Exception as err:
+        print(label, "raises", type(err).__name__, ":", str(err)[:160])
+        bug = True
+print("VERDICT: BUG" if bug else "VERDICT: OK")
+````
+Observed:
+
+````
+exact, dense matrix      : -0.37375887020374693
+python (itensor_version='python') energy: -0.37375887020374754
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+default raises NotImplementedError : the ED backend for SpinBoson_Chain is not implemented yet; use mode="DMRG" (itensor_version=3 or "python") on this chain, or Bosonic_Chain for a purely bosonic
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+v3 raises NotImplementedError : the ED backend for SpinBoson_Chain is not implemented yet; use mode="DMRG" (itensor_version=3 or "python") on this chain, or Bosonic_Chain for a purely bosonic
+VERDICT: BUG
+exit 0
+````
+### 129. `pole_eigenvalue_degeneracy` raises AttributeError on bosonic, parafermionic, native spinful and mixed chains
+
+`bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; lens `sites`
+
+**Status**: FIXED in 1a0100a9. `get_logdimension` is now a method of all
+chains and reads the site types. The reader of the fix found one more error:
+in a sector the count used the dimension of the full space. For four spins at
+Sz=0 it was too large by 16/6. NUMBERS CHANGE for this case. The script now
+gives 3, 3, 6, 1 and 8, which are the exact values
+(`tests/test_audit_2026_12_23_interop9.py::test_pole_count_on_every_kind_of_chain`,
+`::test_pole_count_in_a_conserved_sector`).
+
+**Where**: `src/dmrgpy/degeneracy.py` `pole_eigenvalue_degeneracy`;
+`src/dmrgpy/manybodychain.py` `get_logdimension`.
+
+The method counts the levels inside a circle by a contour integral of the
+trace of the resolvent. It needs the dimension of the space for this. Only the
+spin chain and the spinless fermionic chain had a method for the dimension.
+The bosonic, native spinful, parafermionic and mixed chains fail in the
+script.
+
+Repro, `sites6/c2.py`:
+
+````python
+# pole_eigenvalue_degeneracy needs chain.get_logdimension(), which only
+# Spin_Chain and Fermionic_Chain (with its interleaved subclass) define.
+# Reference: levels of H = sum_i N_i counted by hand.
+import os, sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+from dmrgpy import spinchain, fermionchain, bosonchain, parafermionchain
+from dmrgpy import mixedchain
+from dmrgpy.degeneracy import pole_eigenvalue_degeneracy
+
+def total(ops): 
+    h = 0
+    for o in ops: h = h + o
+    return h
+
+cases = []
+sc = spinchain.Spin_Chain(["S=1/2"]*3)       # control: Sz_tot=1/2, 3 states
+cases.append(("Spin_Chain", sc, total(sc.Sz), 0.5, 3))
+fc = fermionchain.Fermionic_Chain(3)         # control: one particle, 3 states
+cases.append(("Fermionic_Chain", fc, total(fc.N), 1., 3))
+bc = bosonchain.Bosonic_Chain(3, maxnb=[3]*3)    # one boson, 3 states
+cases.append(("Bosonic_Chain", bc, total(bc.N), 1., 3))
+nc = fermionchain.Spinful_Fermionic_Chain_Native(3)  # one electron, 6 states
+cases.append(("Spinful native", nc, total(nc.Ntot), 1., 6))
+pc = parafermionchain.Parafermionic_Chain(3, Z=3)    # H = sum Tau + h.c.
+hp = total(pc.Tau); hp = hp + hp.get_dagger()        # 2*3=6 for (0,0,0) only
+cases.append(("Parafermionic_Chain", pc, hp, 6., 1))
+mc = mixedchain.Mixed_Spin_Fermion_Chain(["1/2", "F", "1/2"])
+cases.append(("Mixed_Spin_Fermion_Chain", mc, mc.Ntot[1], 1., 8)) # 2*2*2
+bug = False
+for name, ch, h, e, exact in cases:
+    ch.set_hamiltonian(h)
+    try:
+        d = complex(pole_eigenvalue_degeneracy(ch, h, e, delta=0.2)).real
+        print(name, "degeneracy:", d, " exact:", exact)
+        if abs(d - exact) > 1e-3: bug = True
+    except Exception as err:
+        print(name, "raises", type(err).__name__, ":", str(err)[:120])
+        bug = True
+print("VERDICT: BUG" if bug else "VERDICT: OK")
+````
+Observed:
+
+````
+Spin_Chain degeneracy: 2.999999999999958  exact: 3
+Fermionic_Chain degeneracy: 2.9999999999999583  exact: 3
+Bosonic_Chain raises AttributeError : 'Bosonic_Chain' object has no attribute 'get_logdimension'
+Spinful native raises AttributeError : 'Spinful_Fermionic_Chain_Native' object has no attribute 'get_logdimension'
+Parafermionic_Chain raises AttributeError : 'Parafermionic_Chain' object has no attribute 'get_logdimension'
+Mixed_Spin_Fermion_Chain raises AttributeError : 'Mixed_Spin_Fermion_Chain' object has no attribute 'get_logdimension'
+VERDICT: BUG
+````
+### 130. The one-sweep route for two-point values contracts each pair twice: 2.3 to 12.7 times slower on v3
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `larger`
+
+**Status**: FIXED in 0d7b552e. "python" and v3 share one kernel,
+`sweep_values` of `pyitensor/chain.py`, and it is real for a real state. Timed
+against the old code on the same states, the spin correlators are 5 to 15
+times faster, and the magnetization and the density 2 to 7 times. The values
+equal one `vev` per term to 3e-15
+(`tests/test_audit_2026_12_23_sweeps9.py::test_a_real_state_equals_its_phase_rotated_copy`).
+
+**Where**: `src/dmrgpy/correlator.py` `sweep_vevs`; `src/dmrgpy/v3sweep.py`;
+`src/dmrgpy/pyitensor/chain.py`.
+
+For every pair the left environment was folded with both tensors of a site,
+and v3 did it in complex arithmetic also for a real state. The proposed kernel
+folds once and reads all pairs of a site together. The gain on v3 is 4.2, 2.3
+and 12.7 at 24, 48 and 72 sites with `maxm=64`, and 6.0 at 40 sites with
+`maxm=128`. On "python" it is 4.3 and 5.1. The values differ by 5e-15 or less.
+
+Repro, `larger6/c1.py`:
+
+````python
+"""larger6 c1 (optimization): every two-point value of a long chain
+(get_correlator, get_correlation_matrix, the static structure factor) goes
+through one sweep, on v3 (v3sweep.V3Sweep.sweep_measure), "python"
+(pyitensor Chain.sweep_measure) and, for spinless fermions, v3's C++
+correlation_matrix_sweep. Three costs in it are not needed:
+ (i) each pair (a,b) pays one fold to move the left walk to b-1 AND one more
+     full O(chi^3) fold to close it on b. The closing site does not depend on
+     a, so B_b^O = (site b with O, closed on the right environment) can be
+     built once per (b,O), and the value is an O(chi^2) sum;
+ (ii) v3sweep casts the arrays to complex128 although the state of a real H
+     is real (exactly zero imaginary parts), and with S+, S-, Sz (the ladder
+     form get_correlator uses) or C, Cdag, F the operators are real too;
+ (iii) "python" folds ITensor by ITensor through contract_many.
+PROPOSED: the plan of V3Sweep.sweep_measure unchanged, with (i) and (ii), used
+for "python" too through the site arrays.
+Reference: the per-term vev of the library on a few pairs, and the present
+sweep on all of them. Prints times at several sizes and the shares."""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ.get("DMRGPY_SRC",
+    "<src>"))
+warnings.simplefilter("ignore")
+import numpy as np
+import dmrgpy
+from dmrgpy import correlator as _corr, spinchain, fermionchain, correlator, cppext, v3sweep
+from dmrgpy.pyitensor import chain as pc
+
+def say(*a): print(*a, flush=True)
+say("dmrgpy from", dmrgpy.__file__)
+
+
+class Fast(v3sweep.V3Sweep):
+    """V3Sweep with real arithmetic on a real state and one right block per
+    (site, operator)"""
+    def _real_arrays(self, wf):
+        A = self._arrays(wf)
+        if not any(np.any(a.imag) for a in A):
+            A = [np.ascontiguousarray(a.real) for a in A]
+        return A
+
+    def _op(self, names, site, string=False):
+        M = self._matrix(names, site, string)
+        return M if np.any(M.imag) else M.real
+
+    def sweep_measure(self, wf, ones=(), twos=()):
+        ones = [(pc._op_names(a), [int(s) for s in ss]) for a, ss in ones]
+        twos = [(pc._op_names(a), pc._op_names(b),
+                 [(int(i), int(j)) for i, j in pairs]) for a, b, pairs in twos]
+        odd = pc._odd
+        out1 = [np.zeros(len(ss), dtype=complex) for _, ss in ones]
+        out2 = [np.zeros(len(p), dtype=complex) for _, _, p in twos]
+        local, walks = {}, {}
+        for (names, ss), arr in zip(ones, out1):
+            for k, s in enumerate(ss):
+                local.setdefault(s, []).append((names, (arr, k, 0)))
+        for (na, nb, pairs), arr in zip(twos, out2):   # the present plan
+            low = 1 if odd(na) else 0
+            for k, (a, b) in enumerate(pairs):
+                if a == b:
+                    local.setdefault(a, []).append((na + nb, (arr, k, 0)))
+                    continue
+                if a < b: key, right, how = (a, na), nb, 0
+                elif self._adjoint(na, nb, a) and self._adjoint(na, nb, b):
+                    key, right, how, a, b = (b, na), nb, 2, b, a
+                else: key, right, how, a, b = (b, nb), na, low, b, a
+                walks.setdefault(key, {}).setdefault(b, {}).setdefault(
+                    right, []).append((arr, k, how))
+
+        def put(slot, val):
+            arr, k, how = slot
+            arr[k] = val if how == 0 else (-val if how == 1 else np.conj(val))
+        A = self._real_arrays(wf)
+        n = len(A)
+        # right environments; X[k] = A[k] R[k+1] is kept for the blocks
+        R = [None]*(n+1)
+        R[n] = np.ones((1, 1))
+        X = [None]*n
+        for k in range(n-1, -1, -1):
+            X[k] = np.tensordot(A[k], R[k+1], (2, 0))          # (l, s, rbra)
+            R[k] = np.tensordot(X[k], A[k].conj(), ([1, 2], [1, 2]))
+        self._norm = (wf, complex(R[0][0, 0]))
+        blocks = {}
+        def block(names, b):
+            """site b with the operator, closed on the right: (ket, bra)"""
+            if (names, b) not in blocks:
+                T = np.tensordot(X[b], self._op(names, b), (1, 1))  # l,rbra,s
+                blocks[(names, b)] = np.tensordot(T, A[b].conj(),
+                                                  ([2, 1], [1, 2]))
+            return blocks[(names, b)]
+        fold = v3sweep._fold
+        starts = {}
+        for (a, left), targets in walks.items():
+            starts.setdefault(a, []).append((left, targets))
+        last = max(set(local) | set(starts), default=-1)
+        L = np.ones((1, 1))
+        for a in range(last+1):
+            for names, slot in local.get(a, ()):
+                put(slot, complex(np.vdot(L.conj(), block(names, a))))
+            for left, targets in starts.get(a, ()):
+                string = odd(left)
+                run = fold(L, A[a], self._op(left, a, string))
+                pos = a
+                for b in sorted(targets):
+                    while pos < b-1:
+                        pos += 1
+                        run = fold(run, A[pos], self._op(("F",), pos)
+                                   if string else None)
+                    for right, slots in targets[b].items():
+                        val = complex(np.vdot(run.conj(), block(right, b)))
+                        for slot in slots: put(slot, val)
+            if a < last: L = fold(L, A[a])
+        return out1, out2
+
+
+old_v3, old_py = v3sweep.V3Sweep.sweep_measure, pc.Chain.sweep_measure
+clock = [0.0]
+def timed(f):
+    def g(*a, **k):
+        t0 = time.perf_counter()
+        try: return f(*a, **k)
+        finally: clock[0] += time.perf_counter()-t0
+    return g
+
+def py_fast(self, wf, ones=(), twos=()):
+    """the fast kernel on a "python" state, through its site arrays"""
+    return Fast(self, list(self.sites.site_codes())).sweep_measure(
+        wf, ones=ones, twos=twos)
+
+class patched:
+    def __init__(self, fast): self.fast = fast
+    def __enter__(self):
+        if self.fast:
+            v3sweep.V3Sweep.sweep_measure = Fast.sweep_measure
+            v3sweep.V3Sweep._real_arrays = Fast._real_arrays
+            v3sweep.V3Sweep._op = Fast._op
+            pc.Chain.sweep_measure = py_fast
+        else:
+            v3sweep.V3Sweep.sweep_measure = timed(old_v3)
+            pc.Chain.sweep_measure = timed(old_py)
+    def __exit__(self, *a):
+        v3sweep.V3Sweep.sweep_measure = old_v3
+        pc.Chain.sweep_measure = old_py
+
+def best(f, k):
+    t = []
+    for _ in range(k):
+        t0 = time.perf_counter(); r = f(); t.append(time.perf_counter()-t0)
+    return min(t), r
+
+def heis(n, v, m):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    sc.maxm, sc.nsweeps = m, 6
+    sc.set_hamiltonian(sum(sc.SS(i, i+1) for i in range(n-1)))
+    t0 = time.perf_counter(); sc.gs_energy()
+    return sc, time.perf_counter()-t0
+
+rows, verdict = [], []
+def compare(label, call, reps, extra=""):
+    clock[0] = 0.0
+    with patched(False):
+        t0, r0 = best(call, reps)
+    share = clock[0]/reps/t0
+    with patched(True): t1, r1 = best(call, reps)
+    d = float(np.max(np.abs(np.asarray(r0)-np.asarray(r1))))
+    say("%-34s present %8.3f s  proposed %7.3f s  ratio %5.1f  max diff %.1e"
+        "  sweep share <= %.2f %s" % (label, t0, t1, t0/t1, d, share, extra))
+    verdict.append((t0/t1, d))
+    return r0, r1
+
+cases = []
+if cppext.available(3): cases += [(3, 24, 64, 2), (3, 48, 64, 2), (3, 72, 64, 1),
+                                  (3, 40, 128, 1)]
+cases += [("python", 16, 32, 2), ("python", 32, 32, 1)]
+for v, n, m, reps in cases:
+    sc, tg = heis(n, v, m)
+    pairs = [(i, j) for i in range(n) for j in range(i, n)]
+    if len(verdict) == 0: # warm up, and the per-term vev as the reference
+        some = [(0, 0), (0, 5), (3, 11), (7, n-1), (12, 4)]
+        a = _corr.get_correlator(sc, pairs=some, name="SS")
+        with patched(True): b = _corr.get_correlator(sc, pairs=some, name="SS")
+        c = np.array([sc.vev(sc.SS(i, j)) for i, j in some])
+        ref = float(max(np.max(np.abs(a-c)), np.max(np.abs(b-c))))
+        say("reference, per-term vev on %d pairs: max diff %.1e" % (len(some), ref))
+    r0, r1 = compare("SS all pairs, %s, n=%d, maxm=%d" % (v, n, m),
+        lambda: _corr.get_correlator(sc, pairs=pairs, name="SS"), reps,
+        "(ground state, 6 sweeps: %.1f s)" % tg)
+    # sum rule: sum_ij <S_i.S_j> = S(S+1) = 0 in the singlet
+    full = 2*np.sum(r1)-np.sum([r1[k] for k, (i, j) in enumerate(pairs) if i == j])
+    say("   sum rule sum_ij <S_i.S_j> = %.2e (0 for a converged singlet)" % abs(full))
+
+if cppext.available(3): # spinless fermions: v3's C++ sweep against the kernel
+    for n in (32, 64):
+        fc = fermionchain.Fermionic_Chain(n, itensor_version=3)
+        fc.maxm, fc.nsweeps = 64, 6
+        fc.set_hamiltonian(sum(-fc.Cdag[i]*fc.C[i+1] - fc.Cdag[i+1]*fc.C[i]
+                               + fc.N[i]*fc.N[i+1] - fc.N[i] for i in range(n-1)))
+        wf = fc.get_gs()
+        t0, c0 = best(fc.get_correlation_matrix, 2)
+        pairs = [(i, j) for i in range(n) for j in range(i, n)]
+        def prop():
+            s = Fast(fc._session, list(fc.sites))
+            x = s.sweep_measure(wf.cpp_handle, twos=[("Cdag", "C", pairs)])[1][0]
+            cm = np.zeros((n, n), complex)
+            for (i, j), c in zip(pairs, x): cm[i, j] = c; cm[j, i] = np.conj(c)
+            return cm/s._norm[1]
+        t1, c1 = best(prop, 2)
+        say("<Cdag C> matrix, v3 C++ sweep, n=%d: present %.3f s, proposed %.3f s,"
+            " ratio %.1f, max diff %.1e" % (n, t0, t1, t0/t1, np.max(np.abs(c0-c1))))
+        verdict.append((np.inf, float(np.max(np.abs(c0-c1)))))
+
+same = max(d for _, d in verdict) < 1e-10 and ref < 1e-9
+fast = min(r for r, _ in verdict[1:]) > 1.3  # the smallest chain left out
+say("same numbers (1e-10):", same, "  every SS row but the smallest faster than 1.3x:", fast)
+say("VERDICT:", "BUG" if same and fast else "OK",
+    "(BUG = the speedup of 1.3x or more is there at equal results)")
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+reference, per-term vev on 5 pairs: max diff 4.4e-16
+SS all pairs, 3, n=24, maxm=64     present    0.324 s  proposed   0.076 s  ratio   4.2  max diff 6.7e-16  sweep share <= 0.96 (ground state, 6 sweeps: 1.7 s)
+   sum rule sum_ij <S_i.S_j> = 8.06e-12 (0 for a converged singlet)
+SS all pairs, 3, n=48, maxm=64     present    2.268 s  proposed   0.968 s  ratio   2.3  max diff 6.7e-16  sweep share <= 1.22 (ground state, 6 sweeps: 2.7 s)
+   sum rule sum_ij <S_i.S_j> = 2.19e-10 (0 for a converged singlet)
+SS all pairs, 3, n=72, maxm=64     present   14.438 s  proposed   1.135 s  ratio  12.7  max diff 1.6e-15  sweep share <= 0.99 (ground state, 6 sweeps: 10.1 s)
+   sum rule sum_ij <S_i.S_j> = 2.85e-08 (0 for a converged singlet)
+SS all pairs, 3, n=40, maxm=128    present    2.810 s  proposed   0.469 s  ratio   6.0  max diff 5.6e-16  sweep share <= 0.98 (ground state, 6 sweeps: 3.8 s)
+   sum rule sum_ij <S_i.S_j> = 2.44e-12 (0 for a converged singlet)
+SS all pairs, python, n=16, maxm=32 present    0.093 s  proposed   0.022 s  ratio   4.3  max diff 3.0e-15  sweep share <= 0.92 (ground state, 6 sweeps: 0.3 s)
+   sum rule sum_ij <S_i.S_j> = 8.88e-15 (0 for a converged singlet)
+SS all pairs, python, n=32, maxm=32 present    0.410 s  proposed   0.081 s  ratio   5.1  max diff 5.0e-15  sweep share <= 0.94 (ground state, 6 sweeps: 0.7 s)
+   sum rule sum_ij <S_i.S_j> = 1.02e-11 (0 for a converged singlet)
+<Cdag C> matrix, v3 C++ sweep, n=32: present 0.115 s, proposed 0.078 s, ratio 1.5, max diff 4.7e-15
+<Cdag C> matrix, v3 C++ sweep, n=64: present 1.147 s, proposed 0.391 s, ratio 2.9, max diff 4.9e-15
+same numbers (1e-10): True   every SS row but the smallest faster than 1.3x: True
+VERDICT: BUG (BUG = the speedup of 1.3x or more is there at equal results)
+exit 0
+````
+### 131. S_i.S_j on the interleaved spinful chain costs one MPO and one `vev` per pair: 14.5 s for 0.31 s at 24 orbitals on v3
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `larger`
+
+**Status**: FIXED in 0d7b552e. The sweep now reads the chain orbital by
+orbital (`site_cells`), with two sites per orbital here, and also on the chain
+with f electrons and on the mixed chain. S_i.S_j is 6 to 47 times faster and
+the onsite pairing 8 to 52 times. `get_correlation_matrix` with a list of spin
+operators takes the exact sweep on these chains. NUMBERS CHANGE there by the
+truncation of the old route: 5e-6 to 8e-6 at `maxm=16` and 3.9e-8 at
+`maxm=40`, for 8 orbitals
+(`tests/test_audit_2026_12_23_sweeps9.py::test_spin_correlators_of_the_interleaved_chain`,
+`::test_orbitals_with_an_odd_number_of_fermions`, `::test_onsite_pairing`,
+`::test_cells_of_one_and_two_sites`).
+
+**Where**: `src/dmrgpy/correlator.py` `get_correlator`, `sweep_vevs`;
+`src/dmrgpy/manybodychain.py`.
+
+An orbital of this chain is two spinless sites, so S_i.S_j acts on four sites.
+The sweep served two sites at most, and the call fell back to one MPO per
+pair. The first script stopped with an error of its own: it asks for a keyword
+that this method does not take. Before that it checks the proposed values
+against ED, and they agree to 4.2e-12. The second script times the committed
+code, and its last table is the ratio of the old time to the new one.
+
+Repro, `larger6/c2.py`:
+
+````python
+"""larger6 c2 (optimization): on Spinful_Fermionic_Chain (the interleaved
+chain, orbital i on the spinless sites 2i, 2i+1) the spin correlators
+get_correlator(name="SS"/"XX"/"YY"/"+-") and get_kondo_cloud() have terms on
+four sites, c^dag_{2i} c_{2i+1} c^dag_{2j+1} c_{2j}. correlator._pieces
+returns None there, the whole list falls to one vev() per pair: one MPO of 2n
+sites and two contractions of the whole chain, so all pairs cost O(n^3 chi^3)
+and n^2/2 MPO builds. But S_i lives on two neighbouring sites and has even
+fermion parity: with the two sites of an orbital merged into one tensor
+(d=4) it is a one-site operator without a string, and one sweep gives all
+the pairs, O(n^2 chi^3), as on the native chain.
+get_onsite_pairing(), one vev() per orbital, is a pair the sweep serves
+already (C_{2i} C_{2i+1}, both odd), but it is sent through
+correlator.sector_vevs and not through profile_vevs.
+Reference: exact ED correlators of the same Hubbard chain at 4 orbitals, the
+present numbers at the others, and sum_ij <S_i.S_j> = S(S+1) = 0."""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ.get("DMRGPY_SRC",
+    "<src>"))
+warnings.simplefilter("ignore")
+import numpy as np
+import dmrgpy
+from dmrgpy import fermionchain, correlator, cppext, mpsinterop
+
+def say(*a): print(*a, flush=True)
+say("dmrgpy from", dmrgpy.__file__)
+V = 3 if cppext.available(3) else "python"
+
+# S+, S-, Sz of one orbital on (empty, occupied) x (empty, occupied), up mode
+# first; (out, in) matrices, c_dn carries the string of the up mode
+a = np.array([[0., 1.], [0., 0.]]); F = np.diag([1., -1.]); I = np.eye(2)
+cup, cdn = np.kron(a, I), np.kron(F, a)
+SP = cup.T@cdn; SM = SP.T
+SZ = 0.5*(cup.T@cup - cdn.T@cdn)
+
+def fold(L, A, O=None):
+    T = np.tensordot(L, A, (0, 0))                       # (bra, s, r)
+    if O is not None: T = np.tensordot(T, O, (1, 1)).transpose(0, 2, 1)
+    return np.tensordot(T, A.conj(), ([0, 1], [0, 1]))   # (r, bra r)
+
+def fast_ss(wf):
+    """<S_i.S_j> of every pair of orbitals, normalized, one sweep"""
+    B = mpsinterop.export_arrays(wf)
+    if not any(np.any(x.imag) for x in B): B = [x.real for x in B]
+    A = []
+    for k in range(0, len(B), 2):
+        T = np.tensordot(B[k], B[k+1], (2, 0))
+        A.append(T.reshape(T.shape[0], 4, T.shape[3]))
+    n = len(A)
+    R = [None]*n + [np.ones((1, 1))]
+    X = [None]*n
+    for k in range(n-1, -1, -1):
+        X[k] = np.tensordot(A[k], R[k+1], (2, 0))        # (l, s, bra r)
+        R[k] = np.tensordot(X[k], A[k].conj(), ([1, 2], [1, 2]))
+    def right(O, b):
+        T = np.tensordot(X[b], O, (1, 1))                # (l, bra r, s)
+        return np.tensordot(T, A[b].conj(), ([2, 1], [1, 2]))
+    ops = [(SZ, SZ, 1.0), (SP, SM, 0.5), (SM, SP, 0.5)]
+    RB = [[right(q, b) for _, q, _ in ops] for b in range(n)]
+    S2 = sum(c*(p@q) for p, q, c in ops)
+    out = np.zeros((n, n), complex)
+    L = np.ones((1, 1))
+    for i in range(n):
+        out[i, i] = np.sum(L*right(S2, i))
+        for m, (p, q, c) in enumerate(ops):
+            run = fold(L, A[i], p)
+            for j in range(i+1, n):
+                out[i, j] += c*np.sum(run*RB[j][m])
+                if j < n-1: run = fold(run, A[j])
+        L = fold(L, A[i])
+    out = out/R[0][0, 0]
+    return out + np.triu(out, 1).conj().T
+
+def hubbard(n, m=64, sweeps=8):
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=V)
+    h = 0
+    for i in range(n-1):
+        for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+            h = h - cd[i]*c[i+1] - cd[i+1]*c[i]
+    for i in range(n): h = h + 4.0*(fc.Nup[i]-0.5)*(fc.Ndn[i]-0.5)
+    fc.maxm, fc.nsweeps = m, sweeps
+    fc.set_hamiltonian(h)
+    return fc
+
+def best(f, k):
+    t = []
+    for _ in range(k):
+        t0 = time.perf_counter(); r = f(); t.append(time.perf_counter()-t0)
+    return min(t), r
+
+fc = hubbard(4, m=200, sweeps=15)
+fast4 = fast_ss(fc.get_gs())
+dot = lambda i, j: (fc.Sx[i]*fc.Sx[j]+fc.Sy[i]*fc.Sy[j]+fc.Sz[i]*fc.Sz[j])
+ed = np.array([[fc.vev(dot(i, j), mode="ED") for j in range(4)] for i in range(4)])
+dref = float(np.max(np.abs(ed-fast4)))
+say("4 orbitals, proposed against ED: max diff %.1e" % dref)
+
+res = []
+for n, reps in ((8, 2), (16, 1), (24, 1)):
+    fc = hubbard(n)
+    t0 = time.perf_counter(); wf = fc.get_gs(); tg = time.perf_counter()-t0
+    pairs = [(i, j) for i in range(n) for j in range(i, n)]
+    tp, r0 = best(lambda: fc.get_correlator(pairs=pairs, name="SS"), reps)
+    tf, M = best(lambda: fast_ss(wf), 3)
+    r1 = np.array([M[i, j] for i, j in pairs])
+    d = float(np.max(np.abs(np.asarray(r0)-r1)))
+    say("%s, %d orbitals (%d sites): SS all pairs present %.3f s, proposed %.3f s, "
+        "ratio %.0f, max diff %.1e; ground state (8 sweeps) %.1f s; "
+        "sum_ij %.1e" % (V, n, 2*n, tp, tf, tp/tf, d, tg, abs(np.sum(M))))
+    res.append((tp/tf, d, tp, n))
+    t2, o0 = best(fc.get_onsite_pairing, 2)
+    ops = [fc.C[2*i]*fc.C[2*i+1] for i in range(n)]
+    t3, o1 = best(lambda: correlator.profile_vevs(fc, ops), 2)
+    say("   get_onsite_pairing present %.3f s, through profile_vevs %.3f s, "
+        "ratio %.0f, max diff %.1e" % (t2, t3, t2/t3, np.max(np.abs(o0-o1))))
+p = np.polyfit(np.log([r[3] for r in res]), np.log([r[2] for r in res]), 1)[0]
+say("present time grows as n^%.1f" % p)
+same = max(r[1] for r in res) < 1e-9 and dref < 1e-6
+say("same numbers:", same)
+say("VERDICT:", "BUG" if same and min(r[0] for r in res) > 1.3 else "OK",
+    "(BUG = the speedup of 1.3x or more is there at equal results)")
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+4 orbitals, proposed against ED: max diff 4.2e-12
+Method get_correlator is deprecated, use vev instead
+Traceback (most recent call last):
+  File "<scratch>/hunt/larger6/c2.py", line 104, in <module>
+    tp, r0 = best(lambda: fc.get_correlator(pairs=pairs, name="SS"), reps)
+             ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<scratch>/hunt/larger6/c2.py", line 89, in best
+    t0 = time.perf_counter(); r = f(); t.append(time.perf_counter()-t0)
+                                  ~^^
+  File "<scratch>/hunt/larger6/c2.py", line 104, in <lambda>
+    tp, r0 = best(lambda: fc.get_correlator(pairs=pairs, name="SS"), reps)
+                          ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<src>/dmrgpy/manybodychain.py", line 1996, in get_correlator
+    raise TypeError("get_correlator: name= is not supported, build "
+            "the operator and call vev(), e.g. vev(Sx[i]*Sx[j])")
+TypeError: get_correlator: name= is not supported, build the operator and call vev(), e.g. vev(Sx[i]*Sx[j])
+exit 1
+````
+Repro, `larger6/bench_sweeps9.py`:
+
+````python
+"""Static correlators, before and after. Run once per tree, then compare:
+  DMRGPY_SRC=<snap3>/repo/src python3 bench_sweeps9.py old.npz
+  DMRGPY_SRC=<working tree>/src python3 bench_sweeps9.py new.npz old.npz
+The two runs solve their own ground state, so the values differ by the
+convergence of the solves; the exact check is the test file. Every value is
+also compared with vev() of a few pairs on the same state."""
+import os, sys, time, warnings, resource
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+warnings.simplefilter("ignore")
+import numpy as np
+import dmrgpy
+from dmrgpy import correlator, cppext, fermionchain, spinchain, v3sweep
+print("dmrgpy from", dmrgpy.__file__, flush=True)
+times, vals = {}, {}
+
+
+def bench(label, f, check=None, reps=2):
+    t = []
+    for _ in range(reps):
+        t0 = time.perf_counter(); r = np.asarray(f())
+        t.append(time.perf_counter()-t0)
+    times[label], vals[label] = min(t), r
+    d = check(r) if check is not None else np.nan
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
+    print("%-34s %9.3f s   against vev %.1e   peak %.0f MB"
+          % (label, min(t), d, peak), flush=True)
+
+
+def ss_check(chain, pairs):
+    some = [0, len(pairs)//3, len(pairs)-2]
+    def check(r):
+        ref = [chain.vev(sum(S[i]*S[j] for S in (chain.Sx, chain.Sy, chain.Sz)))
+               for i, j in (pairs[k] for k in some)]
+        return np.max(np.abs(r[some]-ref))
+    return check
+
+
+v3 = cppext.available(3)
+for v, n, m in ([(3, 24, 64), (3, 48, 64), (3, 72, 64)] if v3 else []) + [
+        ("python", 16, 32), ("python", 32, 32)]:
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    sc.maxm, sc.nsweeps = m, 6
+    sc.set_hamiltonian(sum(sc.SS(i, i+1) for i in range(n-1)))
+    wf = sc.get_gs()
+    if v == 3: # a real H from its real start: exactly real arrays
+        A = v3sweep.adapter(sc)._arrays(wf.cpp_handle)
+        print("largest imaginary part of the site arrays %.1e"
+              % max(np.max(np.abs(a.imag)) for a in A), flush=True)
+    pairs = [(i, j) for i in range(n) for j in range(i, n)]
+    bench("spin SS %s n=%d" % (v, n), lambda: correlator.get_correlator(
+        sc, pairs=pairs, name="SS"), ss_check(sc, pairs))
+    bench("magnetization %s n=%d" % (v, n), sc.get_magnetization)
+
+for v, n in ([(3, 8), (3, 16), (3, 24)] if v3 else []) + [("python", 8)]:
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=v)
+    fc.maxm, fc.nsweeps = 64 if v == 3 else 32, 6
+    h = sum(fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1]
+            for i in range(n-1))
+    h = h + h.get_dagger() + 4.0*sum(fc.Nup[i]*fc.Ndn[i] for i in range(n))
+    h = h - 2.0*sum(fc.Nup[i] + fc.Ndn[i] for i in range(n))
+    h = h + sum((0.3*fc.Cup[i]*fc.Cdn[i] + 0.3*fc.Cdagdn[i]*fc.Cdagup[i])
+                for i in range(n))
+    fc.set_hamiltonian(h)
+    fc.get_gs()
+    pairs = [(i, j) for i in range(n) for j in range(i, n)]
+    bench("interleaved SS %s n=%d" % (v, n), lambda: correlator.get_correlator(
+        fc, pairs=pairs, name="SS"), ss_check(fc, pairs), reps=1)
+    bench("onsite pairing %s n=%d" % (v, n), fc.get_onsite_pairing)
+    bench("density %s n=%d" % (v, n), fc.get_density)
+
+np.savez(sys.argv[1], **{"t/"+k: t for k, t in times.items()},
+         **{"v/"+k: x for k, x in vals.items()})
+if len(sys.argv) > 2:
+    old = np.load(sys.argv[2])
+    print("\nold/new time, largest difference of the values")
+    for k in times:
+        print("%-34s %6.1fx   %.1e" % (k, old["t/"+k]/times[k],
+                                       np.max(np.abs(old["v/"+k]-vals[k]))))
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+largest imaginary part of the site arrays 0.0e+00
+spin SS 3 n=24                         0.073 s   against vev 1.6e-15   peak 103 MB
+magnetization 3 n=24                   0.012 s   against vev nan   peak 103 MB
+largest imaginary part of the site arrays 0.0e+00
+spin SS 3 n=48                         0.412 s   against vev 1.3e-15   peak 120 MB
+magnetization 3 n=48                   0.033 s   against vev nan   peak 120 MB
+largest imaginary part of the site arrays 0.0e+00
+spin SS 3 n=72                         0.984 s   against vev 3.0e-15   peak 138 MB
+magnetization 3 n=72                   0.054 s   against vev nan   peak 138 MB
+spin SS python n=16                    0.020 s   against vev 1.2e-15   peak 140 MB
+magnetization python n=16              0.006 s   against vev nan   peak 140 MB
+spin SS python n=32                    0.075 s   against vev 8.9e-16   peak 140 MB
+magnetization python n=32              0.011 s   against vev nan   peak 140 MB
+interleaved SS 3 n=8                   0.027 s   against vev 7.8e-16   peak 140 MB
+onsite pairing 3 n=8                   0.003 s   against vev nan   peak 140 MB
+density 3 n=8                          0.003 s   against vev nan   peak 140 MB
+interleaved SS 3 n=16                  0.133 s   against vev 1.1e-15   peak 140 MB
+onsite pairing 3 n=16                  0.011 s   against vev nan   peak 140 MB
+density 3 n=16                         0.009 s   against vev nan   peak 140 MB
+interleaved SS 3 n=24                  0.308 s   against vev 2.7e-15   peak 140 MB
+onsite pairing 3 n=24                  0.018 s   against vev nan   peak 140 MB
+density 3 n=24                         0.017 s   against vev nan   peak 140 MB
+interleaved SS python n=8              0.032 s   against vev 3.3e-16   peak 140 MB
+onsite pairing python n=8              0.006 s   against vev nan   peak 140 MB
+density python n=8                     0.006 s   against vev nan   peak 140 MB
+
+old/new time, largest difference of the values
+spin SS 3 n=24                       11.3x   4.5e-12
+magnetization 3 n=24                  5.1x   1.8e-10
+spin SS 3 n=48                       14.7x   6.4e-09
+magnetization 3 n=48                  6.4x   1.1e-08
+spin SS 3 n=72                        6.4x   4.0e-07
+magnetization 3 n=72                  2.6x   1.1e-07
+spin SS python n=16                   5.4x   7.4e-10
+magnetization python n=16             2.8x   7.3e-11
+spin SS python n=32                   6.1x   1.1e-08
+magnetization python n=32             3.5x   2.3e-09
+interleaved SS 3 n=8                  6.4x   2.6e-12
+onsite pairing 3 n=8                  8.4x   1.1e-13
+density 3 n=8                         2.5x   1.2e-12
+interleaved SS 3 n=16                15.0x   1.2e-08
+onsite pairing 3 n=16                16.4x   2.1e-10
+density 3 n=16                        3.1x   3.8e-08
+interleaved SS 3 n=24                47.0x   2.5e-07
+onsite pairing 3 n=24                52.3x   3.6e-09
+density 3 n=24                        7.2x   4.8e-08
+interleaved SS python n=8            10.9x   1.1e-07
+onsite pairing python n=8            10.2x   2.0e-08
+density python n=8                    2.1x   5.6e-09
+````
+### 132. `metts_vev` of a list builds and contracts one MPO per operator: 2.1 times slower for 276 operators on "python"
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `larger`
+
+**Status**: FIXED in 0d7b552e. Terms on one and two sites are measured in one
+sweep per sample on "python" and v3 (`metts.LocalSweep`,
+`Chain::metts_measure_local`). The committed code is 1.18, 2.88 and 1.39 times
+faster at 8, 16 and 24 sites on "python", and 1.28, 2.17 and 3.70 times at 16,
+32 and 48 sites on v3. The random samples are the same, so the values move by
+rounding only
+(`tests/test_audit_2026_12_23_metts9.py::test_many_operators_equal_one_at_a_time`).
+
+**Where**: `src/dmrgpy/pyitensor/metts.py`;
+`src/dmrgpy/mpscpp3/chain_session.h` `metts_vev`;
+`src/dmrgpy/vevtk/mettsvev.py`.
+
+All spin correlators of a chain are of the order of n^2 operators. On "python"
+the measurement was 54 percent of the call at 24 sites, and on v3 71 percent
+at 48 sites. The ratios of the script on v3 are estimates, from the time of
+one sweep. The ratios of the status line are measured.
+
+Repro, `larger6/c4.py`:
+
+````python
+"""larger6 c4 (optimization): metts_vev() with a list of operators (its
+docstring asks to measure many on one chain: a profile, a structure factor).
+pyitensor/metts._metts_single_chain and v3's Chain::metts_vev build one MPO per
+operator and contract the whole chain once per operator and per sample, so a
+profile costs O(n^2) and all pairs <Sz_i Sz_j> O(n^3) per sample, plus n^2/2
+MPO builds. The sampled state is an ordinary MPS: sweep_measure gives every
+one- and two-site value of it in one sweep, O(n^2) for all pairs.
+PROPOSED, "python": the same chain with the values from phi.sweep_measure
+(the same seed, so the same samples and the same means and errors).
+On v3 the change would be in C++; here its measuring cost is
+read as t(all operators) - t(one operator) and compared with the NumPy sweep
+of v3sweep.py on an evolved sample of the same T: an ESTIMATE, labelled so."""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ.get("DMRGPY_SRC",
+    "<src>"))
+warnings.simplefilter("ignore")
+import numpy as np
+import dmrgpy
+from dmrgpy import spinchain, cppext, v3sweep
+from dmrgpy.pyitensor import chain as pc, metts as pm
+
+def say(*a): print(*a, flush=True)
+say("dmrgpy from", dmrgpy.__file__)
+T, NS = 0.5, 2
+
+class Marker:
+    """one operator of the list, a sum of c * A_i B_j with i != j"""
+    def __init__(self, terms):
+        self.terms = [(c, f[0][0], f[1][0], f[0][1]-1, f[1][1]-1)
+                      for c, f in terms]
+
+old_vev, old_inner = pc.Chain.metts_vev, pm.inner
+
+def new_vev(self, terms_ops, *a, **k):
+    marks = [Marker(t) for t in terms_ops]
+    keys = {}
+    for m in marks:
+        for c, x, y, i, j in m.terms: keys.setdefault((x, y), {})[(i, j)] = 0
+    memo = {"phi": None, "val": None}
+    def inner(x, A, *rest):
+        if not isinstance(A, Marker): return old_inner(x, A, *rest)
+        if memo["phi"] is not x:
+            twos = [(p, q, list(ps)) for (p, q), ps in keys.items()]
+            vals = self.sweep_measure(x.copy(), twos=twos)[1]
+            memo["val"] = {(p, q, i, j): v for (p, q, ps), vv in zip(twos, vals)
+                           for (i, j), v in zip(ps, vv)}
+            memo["phi"] = x
+        return sum(c*memo["val"][(p, q, i, j)] for c, p, q, i, j in A.terms)
+    it = iter(marks)
+    self._mpo = lambda terms: next(it)      # only the operators are built here
+    pm.inner = inner
+    try: return old_vev(self, terms_ops, *a, **k)
+    finally:
+        pm.inner = old_inner
+        del self._mpo
+
+def chain(n, v, m=40):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    sc.maxm, sc.cutoff = m, 1e-10
+    sc.set_hamiltonian(sum(sc.SS(i, i+1) for i in range(n-1)))
+    return sc
+
+def run(sc, ops):
+    t0 = time.perf_counter()
+    r = sc.metts_vev(ops, T, nsamples=NS, nwarmup=0, seed=7, itime="tdvp")
+    return time.perf_counter()-t0, np.array([x[0] for x in r]), \
+        np.array([x[1] for x in r])
+
+ratios, diffs = [], []
+for n in (8, 16, 24):
+    sc = chain(n, "python")
+    ops = [sc.Sz[i]*sc.Sz[j] for i in range(n) for j in range(i+1, n)]
+    if n == 8:
+        run(sc, ops[:2])                    # warm up
+    one = run(sc, ops[:1])[0]
+    t0, m0, s0 = run(sc, ops)
+    pc.Chain.metts_vev = new_vev
+    try: t1, m1, s1 = run(sc, ops)
+    finally: pc.Chain.metts_vev = old_vev
+    d = float(max(np.max(np.abs(m0-m1)), np.max(np.abs(s0-s1))))
+    say("python n=%d, %d operators, %d samples: one operator %.2f s, all present"
+        " %.2f s (measuring %.0f%%), proposed %.2f s, ratio %.2f, max diff %.1e"
+        % (n, len(ops), NS, one, t0, 100*(t0-one)/t0, t1, t0/t1, d))
+    ratios.append(t0/t1); diffs.append(d)
+
+if cppext.available(3):
+    for n in (16, 32, 48):
+        sc = chain(n, 3)
+        ops = [sc.Sz[i]*sc.Sz[j] for i in range(n) for j in range(i+1, n)]
+        if n == 16: run(sc, ops[:2])
+        one = run(sc, ops[:1])[0]
+        t0, m0, _ = run(sc, ops)
+        s = sc._session
+        # a sample of the same kind: a Neel product state evolved to beta/2
+        phi = s.metts_evolve(s.product_mps([[1.+0j, 0j] if i % 2 else [0j, 1.+0j]
+                                            for i in range(n)]), T, 0.05, 30,
+                             gse_order=0)
+        pairs = [(i, j) for i in range(n) for j in range(i+1, n)]
+        ts = []
+        for _ in range(3):
+            t = time.perf_counter()
+            val = v3sweep.V3Sweep(s, list(sc.sites)).sweep_measure(
+                phi, twos=[("Sz", "Sz", pairs)])[1][0]
+            ts.append(time.perf_counter()-t)
+        ref = max(abs(val[k]-s.overlap_aMb(phi, ops[k].to_terms(), phi))
+                  for k in (0, n-2, len(pairs)-1))
+        say("v3 n=%d, %d operators, %d samples: one operator %.2f s, all present "
+            "%.2f s (measuring %.0f%%), one sweep %.3f s per sample, ESTIMATED "
+            "ratio %.2f, sweep against overlap_aMb %.1e"
+            % (n, len(ops), NS, one, t0, 100*(t0-one)/t0, min(ts),
+               t0/(one+NS*min(ts)), ref))
+same = max(diffs) < 1e-10
+say("same means and errors on python (1e-10):", same)
+say("VERDICT:", "BUG" if same and max(ratios) > 1.3 else "OK",
+    "(BUG = 1.3x or more on python at equal results)")
+````
+Observed:
+
+````
+
+````
+The first output was not kept, only its exit line. A second run of the same
+script on the same tree gave:
+
+````
+python n=8, 28 operators, 2 samples: one operator 0.58 s, all present 0.66 s (measuring 12%), proposed 0.57 s, ratio 1.15, max diff 4.7e-16
+python n=16, 120 operators, 2 samples: one operator 1.50 s, all present 2.35 s (measuring 36%), proposed 1.54 s, ratio 1.52, max diff 8.9e-16
+python n=24, 276 operators, 2 samples: one operator 2.48 s, all present 5.43 s (measuring 54%), proposed 2.60 s, ratio 2.09, max diff 1.8e-15
+v3 n=16, 120 operators, 2 samples: one operator 0.77 s, all present 0.98 s (measuring 22%), one sweep 0.007 s per sample, ESTIMATED ratio 1.25, sweep against overlap_aMb 1.1e-16
+v3 n=32, 496 operators, 2 samples: one operator 1.58 s, all present 3.33 s (measuring 53%), one sweep 0.029 s per sample, ESTIMATED ratio 2.04, sweep against overlap_aMb 1.9e-16
+v3 n=48, 1128 operators, 2 samples: one operator 2.54 s, all present 8.69 s (measuring 71%), one sweep 0.062 s per sample, ESTIMATED ratio 3.27, sweep against overlap_aMb 2.5e-16
+same means and errors on python (1e-10): True
+VERDICT: BUG (BUG = 1.3x or more on python at equal results)
+````
+
+### 133. The anneal of the thermal purification compiles the MPO of each Taylor factor again at every application: 1.04 to 1.41 times slower
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `larger`
+
+**Status**: FIXED in 0d7b552e. `thermal.anneal` builds each factor once with
+`toMPO`. The energies are identical. A second variant of the script, the real
+form of the polynomial, was not taken, since its error is above the bound
+(`tests/test_audit_2026_12_23_metts9.py::test_anneal_is_the_imaginary_time_evolution`).
+
+**Where**: `src/dmrgpy/thermal.py` `anneal`.
+
+The factors are the same at every step of a uniform grid, so their MPOs can be
+kept. The gain is 1.04 to 1.17 on v3, and 1.14 and 1.41 on "python".
+
+Repro, `larger6/c3.py`:
+
+````python
+"""larger6 c3 (optimization): the purification anneal of Thermal_Spin_Chain
+(thermal.anneal). It applies the factors 1 - a_j (H - E_ref), a_j = dtau/r_j
+over the complex roots r_j of the Taylor polynomial, 2*beta*W times in all (W
+is extensive). On the MPS backends
+ A: every factor is a MultiOperator, so each application compiles the AutoMPO
+    of H again. The ED branch of the same function assembles each factor once.
+    PROPOSED A: sc.toMPO(f) once per factor. The same MPO, the same apply, the
+    same random stream, so the same numbers.
+ B: the roots are complex, so the state, the MPOs and every compression are
+    complex although e^{-tau(H-E_ref)} of a real H is real. PROPOSED B: the
+    same polynomial in Horner form, b = v - (dtau/j)(H-E_ref) b for j=k..1,
+    one real MPO, k applies and k sums. The same polynomial, so equal numbers
+    to the truncation error (not bit for bit).
+Reference: thermal ED at 6 physical sites, and at 14 sites a run of A at twice
+maxm. The verdict takes A at 1e-9 and B at 3 times the present error."""
+import os, sys, time, warnings, io, contextlib
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ.get("DMRGPY_SRC",
+    "<src>"))
+warnings.simplefilter("ignore")
+import numpy as np
+import dmrgpy
+from dmrgpy import thermal, spinchain, cppext, mpsinterop
+from dmrgpy.sketchstream import sketch_stream
+
+def say(*a): print(*a, flush=True)
+say("dmrgpy from", dmrgpy.__file__)
+STEP, ORDER = 2.0, 8     # the defaults of thermal.anneal
+
+def plan(erange, T):
+    emin, emax = float(erange[0]), float(erange[1])
+    bh = 1./(2.*T)
+    nst = max(1, int(np.ceil(bh*(emax-emin)/STEP - 1e-9)))
+    return nst, bh/nst, 0.5*(emin+emax)
+
+def anneal_A(sc, h, wf, T, erange):
+    wf = wf.normalize()
+    nst, dtau, eref = plan(erange, T)
+    fs = [sc.toMPO((1.+a*eref) - a*h)
+          for a in [dtau/r for r in thermal.taylor_exp_roots(ORDER)]]
+    with sketch_stream(sc):
+        for _ in range(nst):
+            w = fs[0]*wf
+            wf.dot(w)                 # the energy the present code prints
+            for f in fs[1:]: w = f*w
+            wf = w.normalize()
+    return wf
+
+def anneal_B(sc, h, wf, T, erange):
+    wf = wf.normalize()
+    nst, dtau, eref = plan(erange, T)
+    K = sc.toMPO(h - eref)
+    with sketch_stream(sc):
+        for _ in range(nst):
+            b = wf
+            for j in range(ORDER, 0, -1): b = wf + (-dtau/j)*(K*b)
+            wf = b.normalize()
+    return wf
+
+def present(sc, h, wf, T, erange):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return thermal.anneal(sc, h, wf, T, erange=erange)
+
+def couplings(n, kind):
+    if kind == "nn": return [(i, i+1, 1.0) for i in range(n-1)]
+    return [(i, j, (-1.)**(j-i+1)/(j-i)**2) for i in range(n) for j in range(i+1, n)]
+
+def setup(n, kind, v, m):
+    tc = thermal.Thermal_Spin_Chain(["S=1/2"]*n, T=0.5, itensor_version=v)
+    h = sum(J*(tc.Sx[i]*tc.Sx[j]+tc.Sy[i]*tc.Sy[j]+tc.Sz[i]*tc.Sz[j])
+            for i, j, J in couplings(n, kind))
+    sc = tc.MBChain
+    sc.maxm = m
+    tc.set_hamiltonian(h)
+    h = tc.hamiltonian
+    erange = thermal.band_edges(sc, h)
+    s = sum(tc.all_Sx[2*i]*tc.all_Sx[2*i+1] + tc.all_Sy[2*i]*tc.all_Sy[2*i+1]
+            + tc.all_Sz[2*i]*tc.all_Sz[2*i+1] for i in range(n))
+    sc.set_hamiltonian(s)
+    return sc, h, sc.get_gs().copy(), erange
+
+def ed_energy(n, kind, T):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    H = sum(J*sc.SS(i, j) for i, j, J in couplings(n, kind))
+    sc.set_hamiltonian(H)
+    return float(np.real(sc.vev(H, mode="ED", T=T)))
+
+def energy(sc, h, wf):
+    return float(np.real(wf.aMb(h, wf)/wf.dot(wf)))
+
+def timed(f, *a):
+    t0 = time.perf_counter(); r = f(*a); return time.perf_counter()-t0, r
+
+T = 0.5
+V3 = cppext.available(3)
+cases = [("python", 6, "nn", 64), ("python", 10, "nn", 32)]
+if V3: cases = [(3, 6, "nn", 64), (3, 10, "nn", 40), (3, 14, "nn", 40),
+                (3, 24, "nn", 40), (3, 14, "1/r^2", 40)] + cases
+okA, okB, gA, gB = [], [], [], []
+for v, n, kind, m in cases:
+    sc, h, wf, er = setup(n, kind, v, m)
+    if n == 6: present(sc, h, wf.copy(), 5.0, er)       # warm up
+    reps = 3 if n == 6 or (n == 10 and v == 3) else 1
+    out = {}
+    for name, f in (("present", present), ("A", anneal_A), ("B", anneal_B)):
+        ts = []
+        for _ in range(reps):
+            t, w = timed(f, sc, h, wf.copy(), T, er); ts.append(t)
+        out[name] = (min(ts), w, energy(sc, h, w))
+    f0 = 1. - thermal.taylor_exp_roots(ORDER)[0]*h
+    tb = min(timed(sc.toMPO, f0)[0] for _ in range(3))
+    nst = plan(er, T)[0]
+    t0, w0, e0 = out["present"]; tA, wA, eA = out["A"]; tB, wB, eB = out["B"]
+    im = max(float(np.max(np.abs(a.imag))) for a in mpsinterop.export_arrays(wB))
+    say("%s n=%d (%d sites) %s maxm=%d, %d applies: present %.2f s, A %.2f s "
+        "(%.2fx), B %.2f s (%.2fx); MPO builds %.0f%% of the present time"
+        % (v, n, 2*n, kind, m, nst*ORDER, t0, tA, t0/tA, tB, t0/tB,
+           100*nst*ORDER*tb/t0))
+    say("    E present %.10f  |E_A-E| %.1e  |E_B-E| %.1e  1-|<B|present>| %.1e"
+        "  max imag part of B %.1e" % (e0, abs(eA-e0), abs(eB-e0),
+        1-abs(wB.dot(w0)), im))
+    okA.append(abs(eA-e0) < 1e-9)
+    ref = None
+    if n == 6: ref = ed_energy(n, kind, T)
+    elif n == 14:
+        sc.maxm = 2*m
+        ref = energy(sc, h, anneal_A(sc, h, wf.copy(), T, er)); sc.maxm = m
+    if ref is not None:
+        d0, dB = abs(e0-ref), abs(eB-ref)
+        say("    reference %.10f: error present %.1e, A %.1e, B %.1e"
+            % (ref, d0, abs(eA-ref), dB))
+        okB.append(dB < 3*d0 + 1e-6)
+    if v == 3 and n >= 14: gA.append(t0/tA); gB.append(t0/tB)
+    if v == "python" and n >= 10: gA.append(t0/tA)
+A = all(okA) and max(gA) > 1.3
+B = all(okB) and len(gB) > 0 and min(gB) > 1.3
+say("A (MPOs built once): same numbers %s, speedups %s" % (all(okA), np.round(gA, 2)))
+say("B (real Horner form, v3, n>=14): within the error %s, speedups %s"
+    % (all(okB), np.round(gB, 2)))
+say("VERDICT:", "BUG" if A or B else "OK", "(A holds: %s, B holds: %s)" % (A, B))
+````
+Observed:
+
+````
+
+python n=6 (12 sites) nn maxm=64, 16 applies: present 0.26 s, A 0.23 s (1.14x), B 0.46 s (0.55x); MPO builds 58% of the present time
+    E present -1.8008630962  |E_A-E| 0.0e+00  |E_B-E| 9.6e-08  1-|<B|present>| 3.8e-12  max imag part of B 8.1e-01
+    reference -1.8008638927: error present 8.0e-07, A 8.0e-07, B 7.0e-07
+python n=10 (20 sites) nn maxm=32, 32 applies: present 2.25 s, A 1.60 s (1.41x), B 1.47 s (1.53x); MPO builds 11% of the present time
+    E present -3.1663905743  |E_A-E| 0.0e+00  |E_B-E| 4.8e-06  1-|<B|present>| 2.0e-09  max imag part of B 8.1e-01
+A (MPOs built once): same numbers True, speedups [1.04 1.06 1.17 1.41]
+B (real Horner form, v3, n>=14): within the error False, speedups [1.42 1.44 1.94]
+VERDICT: BUG (A holds: True, B holds: False)
+````
+The first lines of this output were lost. The part that can be read is:
+
+````
+    reference -5.7424726892: error present 5.1e-03, A 5.1e-03, B 4.2e-03
+python n=6 (12 sites) nn maxm=64, 16 applies: present 0.26 s, A 0.23 s (1.14x), B 0.46 s (0.55x); MPO builds 58% of the present time
+    E present -1.8008630962  |E_A-E| 0.0e+00  |E_B-E| 9.6e-08  1-|<B|present>| 3.8e-12  max imag part of B 8.1e-01
+    reference -1.8008638927: error present 8.0e-07, A 8.0e-07, B 7.0e-07
+python n=10 (20 sites) nn maxm=32, 32 applies: present 2.25 s, A 1.60 s (1.41x), B 1.47 s (1.53x); MPO builds 11% of the present time
+    E present -3.1663905743  |E_A-E| 0.0e+00  |E_B-E| 4.8e-06  1-|<B|present>| 2.0e-09  max imag part of B 8.1e-01
+A (MPOs built once): same numbers True, speedups [1.04 1.06 1.17 1.41]
+B (real Horner form, v3, n>=14): within the error False, speedups [1.42 1.44 1.94]
+VERDICT: BUG (A holds: True, B holds: False)
+````
+
+### 134. The third-order Kondo sum evaluates its kernels once for every member of a spin multiplet: about 2 times slower at 10 spins and T up to 1
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `kondodevice`
+
+**Status**: FIXED in ecbf19a4. The coefficients are first summed over the
+states of one level (`conductance._merged_levels`, `_levi_civita_levels`), and
+a numba kernel does this sum. The states are kept one by one when there are
+more levels than 0.8 of the states. The committed code is 1.9 to 3.3 times
+faster at 10 spins and 1.0 to 2.8 times at 6 and 8 spins. With a small
+Dzyaloshinskii-Moriya coupling at 10 spins four timings give 1.02 to 1.13, and
+the one at T=4 with 21 biases gives 0.77. The curves agree to 4e-15 of the
+peak
+(`tests/test_audit_2026_12_23_kondo9.py::test_levels_give_the_sum_over_states`).
+
+**Where**: `src/dmrgpy/kondospectrumtk/conductance.py` `_hub_terms`,
+`_hub_sum`.
+
+The kernels depend on a state only through its energy. At zero field 10 spins
+have 1024 states and 252 levels. The prototype of the script is 2.19 times
+faster at T=0 and 1.93 times at T=1, but at T=4 it is slower, with a ratio of
+0.73. The kernel of the fix does not lose at this point, where its ratio is
+2.64 and 3.32 for 21 and 121 biases.
+
+Repro, `kondodevice6/c1.py`:
+
+````python
+"""c1 (optimization): at B=0 the third-order sums of the ED Kondo route run over
+every member of every multiplet. The F and Theta tables and the matrix products
+of conductance._hub_terms depend on the final and intermediate state through
+the energy only, so equal energies can be summed in the coefficients once.
+Reference: the present code on the same spectrum, and the slow triple sum
+(_triple_product_coefficients) on a 5-spin chain."""
+import os, sys, time
+os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.kondospectrumtk import conductance as C
+from dmrgpy.kondospectrumtk.edkondo import KondoSpectrum
+
+OLD = C._hub_terms
+
+
+def levels(e, tol):
+    """(order, first of each level, energy of each level); order None if sorted"""
+    if not len(e): return None, np.zeros(0, dtype=int), np.zeros(0)
+    o = np.argsort(e, kind="stable")
+    s = e[o]
+    st = np.nonzero(np.concatenate([[True], np.diff(s) > tol]))[0]
+    return (None if np.array_equal(o, np.arange(len(e))) else o), st, s[st]
+
+
+def collapse(R, lev, axis):
+    o, st, _ = lev
+    if R.shape[axis] == 0: return R
+    if o is not None: R = np.take(R, o, axis=axis)
+    return R if len(st) == R.shape[axis] else np.add.reduceat(R, st, axis=axis)
+
+
+def new_hub_terms(ks, e, p, eVs, occ, fo, hub_occ, hub_fin, S, real, Fcall, even, numba):
+    dim, nocc, nf = len(e), len(occ), len(fo)
+    tol = 1e-13*max(np.max(np.abs(e)), 1e-300)
+    lm, lo, lr = levels(e, tol), levels(e[occ], tol), levels(e[fo[nocc:]], tol)
+    if len(lm[1]) > 0.8*dim: # no degeneracy to use
+        return OLD(ks, e, p, eVs, occ, fo, hub_occ, hub_fin, S, real, Fcall, even, numba)
+    em, eo, er = lm[2], lo[2], lr[2]
+    po = p[occ] if lo[0] is None else p[occ][lo[0]]
+    po = po[lo[1]]
+    nb = int(max(1, C.COEFF_BYTES//(16*max(nf, 1)*dim)))
+    blocks = [(hub_occ[b:b+nb], True) for b in range(0, len(hub_occ), nb)]
+    nb = int(max(1, C.COEFF_BYTES//(16*max(nocc, 1)*dim)))
+    blocks += [(hub_fin[b:b+nb], False) for b in range(0, len(hub_fin), nb)]
+    out = np.zeros(len(eVs))
+    for H, occupied in blocks:
+        R = C._levi_civita(S, real, H, fo if occupied else occ, numba=numba)
+        R *= 0.5
+        Ro = collapse(collapse(R[:, :nocc], lo, 1), lm, 2)
+        if occupied:
+            Rd = np.concatenate([Ro, collapse(collapse(R[:, nocc:], lr, 1), lm, 2)
+                                 if nf > nocc else Ro[:, :0]], axis=1)
+            ed = np.concatenate([eo, er])
+        del R
+        e_hm = e[H, None] - em[None, :]
+        chunk = max(1, int(C.CHUNK_ENTRIES)//(2*len(H)*len(em)))
+        for s0 in range(0, len(eVs), chunk):
+            vc = eVs[s0:s0+chunk]
+            nv = len(vc)
+            F = {s: Fcall((s*vc[:, None, None] - e_hm[None]).ravel()
+                          ).reshape(nv, len(H), len(em)) for s in (1., -1.)}
+            for s in (1., -1.):
+                if len(eo):
+                    Th = C._theta_raw(ks, s*vc[:, None, None] - (e[H, None] - eo[None, :])[None])
+                    out[s0:s0+nv] += C._hub_sum(Ro, Th*po[None, None, :], F[s])
+                if not occupied: continue
+                if even: Fd = F[-s]
+                else: Fd = Fcall((s*vc[:, None, None] + e_hm[None]).ravel()
+                                 ).reshape(nv, len(H), len(em))
+                Th = C._theta_raw(ks, s*vc[:, None, None] - (ed[None, :] - e[H, None])[None])
+                out[s0:s0+nv] += C._hub_sum(Rd, Th*p[H][None, :, None], Fd)
+    return out
+
+
+def chain(n, bz=0.):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    h = 0
+    for i in range(n - 1):
+        J = 1e-3*(1. + 0.2*np.cos(1.7*i))
+        h = h + J*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
+    if bz:
+        for i in range(n): h = h + bz*sc.Sz[i]
+    sc.set_hamiltonian(h)
+    return sc
+
+
+def spectrum(sc, T, new, nv):
+    C._hub_terms = new_hub_terms if new else OLD
+    try:
+        t = time.perf_counter()
+        y = sc.get_kondo_spectrum(np.linspace(-4e-3, 4e-3, nv), site=0, Jrho_s=-0.05, U=0.,
+                                  T=T, omega0=20e-3, Gamma0=5e-6, order=3, mode="ED")[1]
+        return time.perf_counter() - t, y
+    finally: C._hub_terms = OLD
+
+
+# 1. small chain against the slow triple sum over every state
+sc = chain(5)
+err_ref = 0.
+for T in (0., 2.):
+    ks = KondoSpectrum(sc, 0, T)
+    ev = np.linspace(-4e-3, 4e-3, 9) + 1.3e-5
+    F = C._get_F(ks, 20e-3, 5e-6, None)
+    R = np.imag(C._triple_product_coefficients(ks))/2.
+    e = ks.e
+    ref = np.zeros(len(ev))
+    for k, v in enumerate(ev):
+        for s in (1., -1.):
+            Th = C._theta_raw(ks, s*v - (e[None, :] - e[:, None])) # [i,f]
+            Fd = F((s*v - (e[None, :] - e[:, None])).ravel()).reshape(len(e), len(e)) # [i,m]
+            Fx = F((s*v - (e[:, None] - e[None, :])).ravel()).reshape(len(e), len(e)) # [f,m]
+            ref[k] += np.einsum('i,ifm,if,im->', ks.p, R, Th, Fd, optimize=True)
+            ref[k] += np.einsum('i,ifm,if,fm->', ks.p, R, Th, Fx, optimize=True)
+    ref *= 4*np.pi*(-0.05)
+    C._hub_terms = new_hub_terms
+    got = C.third_order_kondo_dIdV(ks, ev, -0.05)
+    C._hub_terms = OLD
+    err_ref = max(err_ref, np.max(np.abs(got - ref))/np.max(np.abs(ref)))
+print("proposed sum against the slow triple sum, 5 spins, relative: %.2e" % err_ref)
+
+# 2. timing of the public call, 10 spins, B=0
+speed, diff = [], 0.
+for n, T, nv in ((10, 0., 241), (10, 1., 241), (10, 4., 41)):
+    sc = chain(n)
+    spectrum(sc, T, False, 5); spectrum(sc, T, True, 5) # warm up
+    a = [spectrum(sc, T, False, nv) for _ in range(3)]
+    b = [spectrum(sc, T, True, nv) for _ in range(3)]
+    ta, tb = min(x[0] for x in a), min(x[0] for x in b)
+    d = np.max(np.abs(a[0][1] - b[0][1]))/np.max(np.abs(a[0][1]))
+    ks = KondoSpectrum(sc, 0, T)
+    ev = np.linspace(0., 4e-3, (nv + 1)//2)
+    t0 = time.perf_counter(); C.third_order_kondo_dIdV(ks, ev, -0.05); t3 = time.perf_counter() - t0
+    print("n=%d T=%g: present %.2f s, proposed %.2f s, ratio %.2f, max diff/peak %.1e, "
+          "share of the third-order Kondo sum %.0f%%, levels %d of %d states" % (
+              n, T, ta, tb, ta/tb, d, 100*t3/ta,
+              len(levels(np.sort(ks.e), 1e-13*ks.e.max())[1]), ks.dim))
+    speed.append(ta/tb); diff = max(diff, d)
+
+# 3. a field: nothing to collapse, the old code
+sc = chain(8, bz=1.5e-4)
+d = np.max(np.abs(spectrum(sc, 1., False, 41)[1] - spectrum(sc, 1., True, 41)[1]))
+print("with a field along z, max diff: %.1e" % d)
+ok = err_ref < 1e-9 and diff < 1e-9 and max(speed[1:]) > 1.3
+print("VERDICT: %s (BUG means: the saving is real, ratio above 1.3 at T>0 with the same curve)"
+      % ("BUG" if ok else "OK"))
+````
+Observed:
+
+````
+proposed sum against the slow triple sum, 5 spins, relative: 1.24e-15
+n=10 T=0: present 1.25 s, proposed 0.57 s, ratio 2.19, max diff/peak 3.0e-16, share of the third-order Kondo sum 88%, levels 252 of 1024 states
+n=10 T=1: present 6.68 s, proposed 3.46 s, ratio 1.93, max diff/peak 3.0e-16, share of the third-order Kondo sum 81%, levels 252 of 1024 states
+n=10 T=4: present 7.93 s, proposed 10.88 s, ratio 0.73, max diff/peak 1.6e-16, share of the third-order Kondo sum 71%, levels 252 of 1024 states
+with a field along z, max diff: 0.0e+00
+VERDICT: BUG (BUG means: the saving is real, ratio above 1.3 at T>0 with the same curve)
+````
+### 135. The leading-log flow at finite temperature runs every member of a spin multiplet: 3.3 to 4.0 times slower
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `kondodevice`
+
+**Status**: FIXED in ecbf19a4. The flow takes one state per multiplet with its
+multiplicity as a weight, when H commutes with the total spin
+(`leadinglog._multiplet_columns`; `su2=None` of `leading_log_dIdV`). A field
+or an anisotropy keeps every state. The committed code takes 10.8 s for 36.8 s
+at 6 spins and 24.9 s for 68.1 s at 7 spins
+(`tests/test_audit_2026_12_23_kondo9.py::test_leading_log_on_one_state_per_multiplet`,
+`::test_multiplets_are_counted_once`,
+`::test_a_broken_symmetry_keeps_every_state`).
+
+**Where**: `src/dmrgpy/kondospectrumtk/leadinglog.py` `leading_log_dIdV`.
+
+The leads are not polarized, so an initial state gives the same dI/dV as the
+other members of its multiplet. At 6 spins 64 occupied states are 20
+multiplets, and at 7 spins 128 states are 35. The curves differ by 1.1e-12 and
+4.8e-12 of the peak.
+
+Repro, `kondodevice6/c2.py`:
+
+````python
+"""c2 (optimization): order="LL" at T>0 and B=0 carries one tip vertex column per
+occupied state. With SU(2) and unpolarized leads every member of a multiplet
+gives the same dI/dV, so one member with weight 2S+1 is enough, as the KRYLOV
+route already does. Reference: the present flow with every occupied state."""
+import copy, os, sys, time, warnings
+os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.kondospectrumtk import leadinglog as LL
+from dmrgpy.kondospectrumtk.edkondo import KondoSpectrum
+
+
+def chain(n):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    h = 0
+    for i in range(n - 1):
+        J = 1e-3*(1. + 0.2*np.cos(1.7*i))
+        h = h + J*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
+    sc.set_hamiltonian(h)
+    return sc
+
+
+def reduced(ks):
+    """ks with the weight of each multiplet on its member at M = 0 or 1/2"""
+    ch = ks.chain
+    Mz = np.asarray(ks.eigenbasis_operator(sum(ch.Sz)))
+    M = np.real(np.diag(Mz))
+    assert np.max(np.abs(Mz - np.diag(np.diag(Mz)))) < 1e-9, "eigenbasis not of definite Sz"
+    Sp = np.asarray(ks.eigenbasis_operator(sum(ch.Sx) + 1j*sum(ch.Sy)))
+    # [H, S+] = 0 is the check of the symmetry (with the diagonal Sz above)
+    comm = (ks.e[:, None] - ks.e[None, :])*Sp
+    assert np.max(np.abs(comm)) < 1e-9*np.ptp(ks.e), "H is not SU(2) symmetric"
+    target = 0. if abs(M[0] - round(M[0])) < 1e-6 else 0.5
+    c2 = np.sum(np.abs(Sp)**2, axis=0) + M*(M + 1) # S(S+1)
+    S = 0.5*(np.sqrt(1. + 4*c2) - 1.)
+    mem = np.abs(M - target) < 1e-6
+    assert np.max(np.abs(2*S[mem] - np.round(2*S[mem]))) < 1e-6, "a level mixes two S"
+    out = copy.copy(ks)
+    out.p = np.where(mem, ks.p*np.round(2*S + 1), 0.)
+    assert abs(np.sum(out.p) - 1.) < 1e-9
+    return out
+
+
+ratios, diffs = [], []
+warnings.simplefilter("ignore")
+for n, T, nv, reps in ((6, 2., 61, 2), (7, 2., 21, 1)):
+    sc = chain(n)
+    ev = np.linspace(-3e-3, 3e-3, nv)
+    kw = dict(site=0, Jrho_s=-0.05, U=0.2, T=T, omega0=20e-3, Gamma0=5e-6)
+    sc.get_kondo_spectrum(ev[:3], order="LL", mode="ED", **kw) # warm up
+    told, tnew = [], []
+    for _ in range(reps):
+        t = time.perf_counter()
+        old = sc.get_kondo_spectrum(ev, order="LL", mode="ED", **kw)[1]
+        told.append(time.perf_counter() - t)
+        t = time.perf_counter()
+        ks = KondoSpectrum(sc, 0, T)
+        new, info = LL.leading_log_dIdV(reduced(ks), ev, -0.05, U=0.2, omega0=20e-3,
+                                        Gamma0=5e-6, return_info=True)
+        tnew.append(time.perf_counter() - t)
+    nocc = len(LL._occupied_states(ks))
+    d = np.max(np.abs(new - old))/np.max(np.abs(old))
+    print("n=%d T=%g: present %.2f s with %d occupied columns, one per multiplet %.2f s with %d, "
+          "ratio %.2f, max diff/peak %.1e" % (n, T, min(told), nocc, min(tnew), info["n_occ"],
+                                             min(told)/min(tnew), d))
+    if n == 6:
+        _, o2 = LL.leading_log_dIdV(ks, ev[:3], -0.05, U=0.2, return_info=True)
+        _, i2 = LL.leading_log_dIdV(reduced(ks), ev[:3], -0.05, U=0.2, return_info=True)
+        print("   running tip coupling at 3 biases, all members", o2["coupling"], "one", i2["coupling"])
+    ratios.append(min(told)/min(tnew)); diffs.append(d)
+ok = np.all(np.isfinite(diffs)) and max(diffs) < 1e-8 and min(ratios) > 1.3
+print("VERDICT: %s (BUG means: the saving is real, every ratio above 1.3 with the same curve "
+      "to the rtol of the flow)" % ("BUG" if ok else "OK"))
+````
+Observed:
+
+````
+n=6 T=2: present 43.85 s with 64 occupied columns, one per multiplet 11.01 s with 20, ratio 3.98, max diff/peak 1.1e-12
+   running tip coupling at 3 biases, all members [0.05743305 0.05762975 0.05784094] one [0.05743305 0.05762975 0.05784094]
+n=7 T=2: present 94.67 s with 128 occupied columns, one per multiplet 29.11 s with 35, ratio 3.25, max diff/peak 4.8e-12
+VERDICT: BUG (BUG means: the saving is real, every ratio above 1.3 with the same curve to the rtol of the flow)
+````
+### 136. The two-time Kondo term evolves three trajectories for every row: 1644 TDVP steps where 132 are enough
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `kondodevice`
+
+**Status**: FIXED in ecbf19a4. When the two time steps are commensurate, one
+trajectory per state gives all rows (`dmrgtwotime._one_trajectory_grid`).
+Other steps keep the old route. The committed code takes 2.32 s for 11.08 s.
+The same commit expands a start that needs it (`_needs_expansion`), so a
+magnon that hops over a site is exact to 1e-15 on v3 and "python". This was an
+open item of hunts 3 to 5. The numbers can change for such a Hamiltonian, and
+the old error was not measured
+(`tests/test_audit_2026_12_23_kondo9.py::test_one_trajectory_gives_the_exact_rows`,
+`::test_incommensurate_steps_keep_the_rows`,
+`::test_two_time_term_over_both_signs_of_the_bias`,
+`::test_a_magnon_that_hops_over_a_site`).
+
+**Where**: `src/dmrgpy/kondospectrumtk/dmrgtwotime.py`
+`_levi_civita_coeff_G_batches_dmrg`.
+
+A row holds the overlaps of states evolved over the difference of two times.
+The code evolved again for every row. On a common grid all these states are on
+one trajectory. The two curves agree to 9.8e-15 of the peak, and the time goes
+from 13.06 to 2.34 s in the script.
+
+Repro, `kondodevice6/c3.py`:
+
+````python
+"""c3 (optimization): the two-time Kondo term runs three new TDVP trajectories
+per t2 row for Gx(s,tau) = <psi_l(-s-tau)|S_k|psi_j(-s)>, although psi_l(-s-tau)
+lies on the ONE trajectory of S_l|GS> when the two time steps are commensurate, as
+in both shipped examples (dt2 = dtau = 150). Reference: the same grid in the
+ED eigenbasis (edtwotimeref)."""
+import os, sys, time, warnings
+os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain, cppext
+from dmrgpy.kondospectrumtk import dmrgtwotime as D
+from dmrgpy.kondospectrumtk.edkondo import KondoSpectrum
+from dmrgpy.kondospectrumtk.edtwotimeref import _levi_civita_coeff_G_chunk
+from dmrgpy.kondospectrumtk.twotime import kondo_term_from_two_time
+from dmrgpy.kondospectrumtk.conductance import distinct_energies
+warnings.simplefilter("ignore")
+
+OLD, AX, EPS = D._levi_civita_coeff_G_batches_dmrg, D._AXES, D._EPS3
+steps = [0]
+_traj = D._tdvp_trajectory
+
+
+def counted(chain, Hop, wf, dt, n):
+    steps[0] += 2*n
+    return _traj(chain, Hop, wf, dt, n)
+
+
+D._tdvp_trajectory = counted
+
+
+def new_batches(chain, site, dt2, n2, dtau, nt, t2_batch=1):
+    g = min(dt2, dtau)
+    r2, rt = int(round(dt2/g)), int(round(dtau/g))
+    if abs(r2*g - dt2) > 1e-12*dt2 or abs(rt*g - dtau) > 1e-12*dtau:
+        yield from OLD(chain, site, dt2, n2, dtau, nt); return
+    ops = {a: getattr(chain, a) for a in AX}
+    Hop = chain.toMPO(chain.hamiltonian - chain.gs_energy())
+    gs = chain.get_gs()
+    c = r2*n2 + rt*nt # the entry of t = 0
+    psi = {l: D._tdvp_trajectory(chain, Hop, ops[l][site]*gs, g, c)[1] for l in AX}
+    # S_k psi_j(t) on the t2 grid, used by row t (G) and by row -t (Gx)
+    kets = {}
+
+    def ket(j, k, m):
+        if (j, k, m) not in kets: kets[(j, k, m)] = ops[k][site]*psi[j][c + r2*m]
+        return kets[(j, k, m)]
+    ns = np.arange(-nt, nt + 1)
+    for m in range(-n2, n2 + 1):
+        G, Gx = np.zeros((1, len(ns)), complex), np.zeros((1, len(ns)), complex)
+        for jj, j in enumerate(AX):
+            for kk, k in enumerate(AX):
+                for ll, l in enumerate(AX):
+                    f = EPS[jj, kk, ll]
+                    if f == 0.: continue
+                    a, b = ket(j, k, m), ket(j, k, -m)
+                    G[0] += f*np.array([psi[l][c - rt*t].dot(a) for t in ns])
+                    Gx[0] += f*np.array([psi[l][c - r2*m - rt*t].dot(b) for t in ns])
+        yield np.array([dt2*m]), dtau*ns, G, Gx
+
+
+version = 3 if cppext.available(3) else "python"
+print("backend", version)
+n = 4
+sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+sc.maxm, sc.nsweeps = 30, 15
+h = 2.0*5.7883818066e-5*10.0*sc.Sz[0]
+for i in range(n - 1):
+    h = h + 0.01*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
+sc.set_hamiltonian(h)
+sc.get_gs()
+eV = np.linspace(-2e-3, 2e-3, 21)
+kw = dict(omega0=2e-3, Gamma0=2e-3, dt2=150., n_t2_half=10, dtau=150., n_tau_half=12)
+
+steps[0] = 0; t = time.perf_counter()
+old = D.two_time_kondo_term_dmrg(sc, 0, eV, **kw)
+told, sold = time.perf_counter() - t, steps[0]
+D._levi_civita_coeff_G_batches_dmrg = new_batches
+tnew = []
+for _ in range(3):
+    steps[0] = 0; t = time.perf_counter()
+    v, inv = distinct_energies(np.abs(eV)) # the term is even in eV
+    new = D.two_time_kondo_term_dmrg(sc, 0, v, **kw)[inv]
+    tnew.append(time.perf_counter() - t)
+snew = steps[0]
+
+ks = KondoSpectrum(sc, 0, 0.)
+t2 = 150.*np.arange(-10, 11); tau = 150.*np.arange(-12, 13)
+ed = kondo_term_from_two_time(t2, tau, iter([(t2, _levi_civita_coeff_G_chunk(ks, t2, tau),
+        _levi_civita_coeff_G_chunk(ks, t2, tau, exchange=True))]), eV, 2e-3, 2e-3)
+pk = np.max(np.abs(ed))
+print("present:  %.2f s, %d TDVP steps, off ED on the same grid %.1e of the peak"
+      % (told, sold, np.max(np.abs(old - ed))/pk))
+print("proposed: %.2f s, %d TDVP steps, off ED on the same grid %.1e of the peak"
+      % (min(tnew), snew, np.max(np.abs(new - ed))/pk))
+print("ratio %.2f, max diff/peak %.1e" % (told/min(tnew), np.max(np.abs(old - new))/pk))
+ok = told/min(tnew) > 1.3 and np.max(np.abs(old - new)) < 1e-5*pk
+print("VERDICT: %s (BUG means: the saving is real, ratio above 1.3 with the same curve)"
+      % ("BUG" if ok else "OK"))
+````
+Observed:
+
+````
+backend 3
+present:  13.06 s, 1644 TDVP steps, off ED on the same grid 2.5e-12 of the peak
+proposed: 2.34 s, 132 TDVP steps, off ED on the same grid 2.5e-12 of the peak
+ratio 5.57, max diff/peak 9.8e-15
+VERDICT: BUG (BUG means: the saving is real, ratio above 1.3 with the same curve)
+````
+### 137. The ESR steady state factorizes a full matrix at every frequency: 2.5 and 3.5 times slower per frequency at the two sizes of the script
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `esrfloquet`
+
+**Status**: FIXED in 0e14ab52. From 128 states on (`ITER_FROM`) the steady
+state comes from an iteration on the few driven pairs that are near resonance
+(`Lines.iterate_states`), and the dense solve is the fallback. The solve is
+1.24 to 1.43 times faster at 128 states, 2.0 to 2.6 at 256, 2.1 to 3.2 at 512
+and 1.6 to 4.1 at 1024. At 64 states it would lose, with ratios of 0.75 to
+0.88. The curves differ by about 1e-14 of the peak
+(`tests/test_audit_2026_12_23_small9.py::test_the_iterated_steady_state_is_the_dense_null_vector`).
+
+**Where**: `src/dmrgpy/esrtk/lineshape.py` `solve_states`, `solve`.
+
+The relaxation does not depend on the frequency, so its factors can be kept.
+The drive adds a part that is large only for the pairs of levels that are near
+resonance. At 1024 states there are at most 17 of these pairs. A call with 400
+frequencies would go from 44.08 to 14.83 s, a number that the script
+extrapolates from 16 frequencies.
+
+Repro, `esrfloquet6/c2.py`:
+
+````python
+"""c2 (optimization): the driven rate equation of get_esr_spectrum when most
+states of the cluster are populated (9 and 10 spins 1/2, exchange of the
+order of h f, 1.2 K, mode="ED", defaults). There Lines.steady takes the state
+form at every frequency: it scatters every driven pair into an M x M matrix
+and factorizes it, M^3 per frequency.
+
+G, the inverse of the relaxation part, is already on the Lines object and
+does not depend on the frequency. With a_q = e_u - e_l, y = p_u - p_l and
+delta = p - p0 the same equation is
+
+    delta = G sum_q w_q a_q y_q,   y_q = y0_q + a_q . delta .
+
+Split the pairs into the few close to resonance (saturation parameter above
+NEAR), solved exactly by a small k x k system, and all others, iterated to
+convergence. The iteration contracts by about the summed saturation
+parameters of the others, so nothing is left at first order. Cost per
+frequency: one scatter of the rates, then three products of an M x M matrix
+with a vector per iteration, with no factorization of size M. (h3 esr-2 moved
+the solve from the pairs to the states; this one is about the M^3 that is left.)
+
+References: the null vector of the dense R + W(w), built here from the rates,
+and the present code. The whole public call is timed with both solvers, each
+on a new chain (so that no eigenpairs are shared)."""
+import os, sys, time
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(k, "1")
+sys.path.insert(0, os.environ.get("DMRGPY_SRC",
+    "<src>"))
+import warnings
+warnings.simplefilter("ignore")
+import numpy as np
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+from dmrgpy import spinchain
+from dmrgpy.esrtk import lineshape
+
+HP = 4.135667696e-6 # eV/GHz
+NEAR = 1e-4         # saturation parameter of the pairs solved exactly
+TOL = 1e-12         # relative size of the last correction of delta
+stat = {}
+
+
+def new_signal(self, f, vrf_over_vdc=0., phase=0.):
+    f = np.asarray(f, dtype=float)
+    dc, hom = np.zeros(len(f)), np.zeros(len(f))
+    if self.npairs == 0: return dc, hom
+    u, l, G = self.u, self.l, self.G
+    M = len(self.p0)
+    GT = np.ascontiguousarray(G.T) # GT[s] = G e_s
+    c = 0.5*self.Omega**2*self.v2*self.gam
+    g2 = self.gam**2
+    wmin = np.full(len(u), np.inf) # the rate above which a pair is near
+    pos = self.Kdiag < 0.
+    wmin[pos] = NEAR/(-self.Kdiag[pos])
+    ph = np.exp(1j*phase)
+    T = np.zeros((M, M))
+    Tf, flat = T.reshape(-1), l*M + u # each pair is there once
+    t_rates = t_solve = resid = 0.
+    nit = nnear = 0
+    ys = []
+    for i, fi in enumerate(f):
+        t0 = time.perf_counter()
+        dw = 2.*np.pi*fi - self.w_p
+        w = c/(dw*dw + g2)
+        Tf[flat] = w
+        diag = T.sum(axis=0) + T.sum(axis=1)
+        N = np.flatnonzero(w > wmin)
+        t1 = time.perf_counter()
+        uN, lN = u[N], l[N]
+        if len(N):
+            H = GT[uN] - GT[lN]              # rows G a_q
+            KNN = (H[:, uN] - H[:, lN]).T    # a_p . G a_q
+            S = np.linalg.inv(np.diag(1./w[N]) - KNN)
+        delta = np.zeros(M)
+        last = np.inf
+        for it in range(60):
+            p = self.p0 + delta
+            # sum_q w_q a_q (a_q . p) = diag p - (T + T^t) p
+            r = G @ (diag*p - T @ p - p @ T) - delta
+            if len(N):
+                r = r + (S @ (r[uN] - r[lN])) @ H
+            size = np.max(np.abs(r))/max(np.max(np.abs(delta + r)), 1e-300)
+            if size >= last: break # rounding floor (or no convergence)
+            delta = delta + r
+            last = size
+            if size <= TOL: break
+        t2 = time.perf_counter()
+        t_rates += t1 - t0; t_solve += t2 - t1
+        nit, nnear, resid = max(nit, it + 1), max(nnear, len(N)), max(resid, last)
+        dc[i] = np.dot(self.Ddiag, delta)
+        if vrf_over_vdc != 0.:
+            y = self.y0 + delta[u] - delta[l]
+            rho = -0.5*self.Omega*self.Vul*y/(dw + 1j*self.gam)
+            rho = rho*lineshape.homodyne_taper(dw, self.T2, self.hom_unit)
+            hom[i] = vrf_over_vdc*np.real(ph*np.sum(rho*self.Dlu))
+        ys.append(delta)
+    stat.update(it=nit, near=nnear, resid=resid, rates=t_rates/len(f),
+                solve=t_solve/len(f), delta=np.array(ys))
+    return dc, hom
+
+
+def dense(L, fi, vrf, phase):
+    """(delta, dc, homodyne) from (R + W) p = 0 with sum p = 1 (one
+    relaxation block), built from the rates"""
+    M = L.spec.dim
+    dw = 2.*np.pi*fi - L.w_p
+    w = 0.5*L.Omega**2*L.v2*L.gam/(dw**2 + L.gam**2)
+    A = np.array(L.R)
+    np.add.at(A, (L.u, L.u), -w); np.add.at(A, (L.l, L.l), -w)
+    np.add.at(A, (L.u, L.l), w); np.add.at(A, (L.l, L.u), w)
+    A0 = A.copy()
+    A[0] = np.max(np.abs(np.diag(A)))
+    b = np.zeros(M); b[0] = A[0, 0]
+    p = np.linalg.solve(A, b)
+    r = -(A0 @ p); r[0] = b[0] - A[0] @ p # one step of refinement
+    p = p + np.linalg.solve(A, r)
+    y = p[L.u] - p[L.l]
+    rho = -0.5*L.Omega*L.Vul*y/(dw + 1j*L.gam)
+    rho = rho*lineshape.homodyne_taper(dw, L.T2, L.hom_unit)
+    return (p - L.p0, np.dot(p - L.p0, L.Ddiag),
+            vrf*np.real(np.exp(1j*phase)*np.sum(rho*L.Dlu)))
+
+
+def chain(n):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n)
+    h = 0
+    for i in range(n - 1):
+        h = h + (15. + 1.3*i)*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                               + sc.Sz[i]*sc.Sz[i+1])
+    for i in range(n): h = h + (20. + 0.37*i)*sc.Sz[i]
+    sc.set_hamiltonian(HP*(h + 2.*sc.Sz[0] + 0.5*sc.Sx[0]))
+    return sc
+
+
+old_signal = lineshape.Lines.signal
+old_states = lineshape.Lines.solve_states
+seen = {"states": 0, "t_states": 0.}
+
+
+def counted(self, w):
+    t = time.perf_counter()
+    out = old_states(self, w)
+    seen["states"] += 1; seen["t_states"] += time.perf_counter() - t
+    return out
+
+
+lineshape.Lines.solve_states = counted
+
+
+def timed(fun, reps):
+    """fun, run once to warm up and then reps times"""
+    def wrapped(self, *a, **k):
+        t0 = time.perf_counter()
+        best = 1e99
+        for r in range(reps + 1):
+            seen["states"], seen["t_states"] = 0, 0.
+            t = time.perf_counter()
+            out = fun(self, *a, **k)
+            if r: best = min(best, time.perf_counter() - t)
+        seen["lines"], seen["sig"] = self, best
+        seen["spent"] = time.perf_counter() - t0
+        if fun is old_signal:
+            seen["old_states"] = seen["states"]
+            seen["old_t"] = seen["t_states"]
+        return out
+    return wrapped
+
+
+NTOT = 400 # frequencies of a normal scan; a subset is timed
+VRF, PHASE = 0.3, 0.4
+gain, worst_ref = None, 0.
+for n, nf in ((6, 40), (9, 40), (10, 16)):
+    f = np.linspace(10., 30., nf)
+    kw = dict(tip=[0.6, 0., 0.8], T=1.2, T1=100., T2=50., f_ref=20.,
+              rabi=1e-3, vrf_over_vdc=VRF, phase=PHASE, return_parts=True)
+    # put half of the points on the strongest lines, where pairs saturate
+    lineshape.Lines.signal = new_signal
+    po = chain(n).get_esr_spectrum(f[[0, -1]], return_poles=True, **kw)[3]
+    x = np.asarray(po["frequency"])
+    s = np.abs(np.asarray(po["weight"])*np.asarray(po["form_factor"])
+               * np.asarray(po["population_difference"]))
+    s = s*((x > 10.) & (x < 30.))
+    f = np.sort(np.append(f[::2], x[np.argsort(-s)[:nf//2]]))
+    res, sig, rest = {}, {}, {}
+    for name, fun in (("old", old_signal), ("new", new_signal)):
+        lineshape.Lines.signal = timed(fun, 3)
+        t = time.perf_counter()
+        res[name] = chain(n).get_esr_spectrum(f, **kw)[2]
+        rest[name] = time.perf_counter() - t - seen["spent"]
+        sig[name] = seen["sig"]/len(f)
+    lineshape.Lines.signal = old_signal
+    L = seen["lines"]
+    if len(np.unique(L.labels)) != 1: sys.exit("the reference needs one block")
+    pk = np.max(np.abs(res["old"]["dc"]))
+    phom = np.max(np.abs(res["old"]["homodyne"]))
+    q = np.unique(np.append(np.linspace(0, len(f) - 1, 4).astype(int),
+                            np.argmax(np.abs(res["old"]["dc"]))))
+    ref = [dense(L, f[a], VRF, PHASE) for a in q]
+    rdc, rh = np.array([r[1] for r in ref]), np.array([r[2] for r in ref])
+    err = {k: (np.max(np.abs(res[k]["dc"][q] - rdc))/pk,
+               np.max(np.abs(res[k]["homodyne"][q] - rh))/phom)
+           for k in ("old", "new")}
+    dd = max(np.max(np.abs(stat["delta"][a] - r[0]))/np.max(np.abs(r[0]))
+             for a, r in zip(q, ref))
+    r = min(rest.values())
+    told, tnew = sig["old"]*NTOT + r, sig["new"]*NTOT + r
+    print("n=%d: %d states kept, %d driven pairs, %d frequencies"
+          % (n, L.spec.dim, L.npairs, len(f)))
+    print("   old: state form at %d of them, %.2f ms each there"
+          % (seen["old_states"],
+             1e3*seen["old_t"]/max(seen["old_states"], 1)))
+    print("   new: at most %d near pairs, %d iterations, last correction "
+          "%.1e; rates and scatter %.2f ms, solve %.2f ms"
+          % (stat["near"], stat["it"], stat["resid"], 1e3*stat["rates"],
+             1e3*stat["solve"]))
+    print("   per frequency: old %.2f ms, new %.2f ms, factor %.2f"
+          % (1e3*sig["old"], 1e3*sig["new"], sig["old"]/sig["new"]))
+    print("   rest of the call %.2f s; at %d frequencies the solve is %.0f%% "
+          "of the old call, %.2f s -> %.2f s, factor %.2f"
+          % (r, NTOT, 100*sig["old"]*NTOT/told, told, tnew, told/tnew))
+    print("   off the dense null vector, dc and homodyne over their peaks: "
+          "old %.1e %.1e, new %.1e %.1e; new p - p0 %.1e"
+          % (err["old"] + err["new"] + (dd,)))
+    print("   max|old-new|/peak: dc %.1e, homodyne %.1e"
+          % (np.max(np.abs(res["old"]["dc"] - res["new"]["dc"]))/pk,
+             np.max(np.abs(res["old"]["homodyne"]
+                           - res["new"]["homodyne"]))/phom), flush=True)
+    gain = told/tnew
+    worst_ref = max(worst_ref, *err["new"])
+print("bound: whole call at %d frequencies at least 1.3x faster at the "
+      "largest n, new within 1e-8 of the dense null vector" % NTOT)
+ok = gain >= 1.3 and worst_ref < 1e-8
+print("VERDICT:", "BUG" if ok else "OK", "(BUG = the gain is real)")
+````
+Observed:
+
+````
+
+````
+The first output was not kept, only its exit line. A second run of the same
+script on the same tree gave, without its first lines:
+
+````
+   new: at most 18 near pairs, 5 iterations, last correction 6.0e-13; rates and scatter 1.17 ms, solve 1.48 ms
+   per frequency: old 14.34 ms, new 5.64 ms, factor 2.54
+   rest of the call 0.42 s; at 400 frequencies the solve is 93% of the old call, 6.15 s -> 2.67 s, factor 2.30
+   off the dense null vector, dc and homodyne over their peaks: old 3.1e-11 5.2e-15, new 3.1e-11 4.2e-15; new p - p0 4.8e-09
+   max|old-new|/peak: dc 9.8e-15, homodyne 1.4e-14
+n=10: 1024 states kept, 335935 driven pairs, 16 frequencies
+   old: state form at 16 of them, 84.91 ms each there
+   new: at most 17 near pairs, 4 iterations, last correction 4.6e-13; rates and scatter 5.41 ms, solve 7.46 ms
+   per frequency: old 102.68 ms, new 29.56 ms, factor 3.47
+   rest of the call 3.00 s; at 400 frequencies the solve is 93% of the old call, 44.08 s -> 14.83 s, factor 2.97
+   off the dense null vector, dc and homodyne over their peaks: old 1.8e-10 3.4e-14, new 1.8e-10 5.8e-14; new p - p0 2.3e-08
+   max|old-new|/peak: dc 6.7e-14, homodyne 2.4e-14
+bound: whole call at 400 frequencies at least 1.3x faster at the largest n, new within 1e-8 of the dense null vector
+VERDICT: BUG (BUG = the gain is real)
+````
+
+### 138. `excitation_gap` of the infinite chain builds its dense matrix one column at a time: 2.1 to 2.2 times slower
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixinfinite`
+
+**Status**: FIXED in 0e14ab52. The columns are applied in stacks
+(`_build_H_eff_dense`, `_h_eff_action_many`). The committed `excitation_gap`
+takes 1.35 s for 3.10 s
+(`tests/test_audit_2026_12_23_small9.py::test_the_stacked_effective_hamiltonian_is_the_one_by_columns`).
+
+**Where**: `src/dmrgpy/pyitensor/idmrg_excitations.py`.
+
+The effective Hamiltonian at a momentum is applied to every unit vector, in a
+loop in Python. This is 86 and 96 percent of the gap calculation in the two
+models. Together with the ground state the gain is 1.08 and 1.17. The matrices
+of the two routes differ by 2.1e-13 at most.
+
+Repro, `fixinfinite6/c1.py`:
+
+````python
+"""c1 (optimization): idmrg_excitations._build_H_eff_dense builds H_eff(k)
+one basis vector at a time, env.dim Python calls of _h_eff_action per
+momentum and sector, although the action is linear and every step of it is a
+matmul or a triangular solve that takes all the columns at once.
+
+Times the public excitation_gap() with the present loop and with the batched
+build (warm, best of 3, resolvent caches cleared before each run), profiles
+the share of the column loop, and compares the gaps and the matrices.
+Bound: BUG (= worth changing) if the whole call is at least 1.3x faster on
+every model and gaps and matrices agree to 1e-9.
+"""
+import os, sys, time
+for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(v, "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from scipy.linalg import lu_factor, lu_solve
+from dmrgpy import infinitechain
+from dmrgpy.pyitensor import idmrg_excitations as ie
+
+loop_build = ie._build_H_eff_dense
+
+
+def resolvent(phase_factor, T, r, l, lam):
+    """(I - phase_factor T + P)^-1 on a stack of (D, D) sources, the same
+    matrix as _channel_resolvent's dense_matrix()."""
+    n = T.shape[0]
+    M = np.eye(n, dtype=complex) - phase_factor * T
+    if lam is not None and r is not None and abs(phase_factor*lam - 1) < 1e-10:
+        M = M + np.outer(l.reshape(-1), r.conj().T.reshape(-1))
+    lu = lu_factor(M)
+    D = int(round(np.sqrt(n)))
+
+    def solve(S):
+        m = S.shape[0]
+        return lu_solve(lu, S.reshape(m, n).T).T.reshape(m, D, D)
+    return solve
+
+
+def batched_build(k, env):
+    """The same matrix, every column in one application of the action."""
+    m, D, d = env.dim, env.D, env.d_g
+    if m == 0 or D * D > ie._RESOLVENT_DENSE_MAX:
+        return loop_build(k, env)
+    p = ie._pieces(env)
+    phase = np.exp(1j * k)
+    n = D * D
+    RL = resolvent(1/phase, env.E_RL.reshape(n, n).T, env.r_RL, env.l_RL,
+                   env.lam)
+    RR = resolvent(phase, env.E_LR.reshape(n, n), env.r_LR, env.l_LR, env.lam)
+    Dx = D * (d - 1)
+    if env.mask is None:
+        Xs = np.eye(m, dtype=complex).reshape(m, Dx, D)
+    else:
+        Xs = np.zeros((m, Dx, D), dtype=complex)
+        Xs[:, env.mask] = np.eye(m)
+        Xs = env.Uq @ Xs @ env.Uw.conj().T
+    B = (env.V_L @ Xs).reshape(m, D, d, D)
+
+    def op(M, T):
+        return T if M is None else M.T @ T
+
+    def cap_right(T, R):        # T (m,D,d,D) or (D,d,D), R (D,D) or (m,D,D)
+        head = (m,) if T.ndim == 4 else ()
+        return (T.reshape(head + (D*d, D)) @ R).reshape(m, D, d, D)
+
+    def cap_left(L, T):         # L (D,D) or (m,D,D)
+        head = (m,) if T.ndim == 4 else ()
+        return (np.swapaxes(L, -1, -2) @ T.reshape(head + (D, d*D))
+                ).reshape(m, D, d, D)
+
+    def close_left(T):
+        return np.swapaxes(T.reshape(m, D*d, D), 1, 2) @ p.cAL
+
+    def close_right(T):
+        return T.reshape(m, D, d*D) @ p.cART
+
+    aB = [op(a, B) for a, _b in env.pending]
+    bB = [op(b, B) for _a, b in env.pending]
+    Z = op(env.h1, B) + cap_left(p.GL, B)
+    for L, T in zip(p.Lp, bB):
+        Z = Z + cap_left(L, T)
+    Y = Z + cap_right(B, p.GR)
+    for T, R in zip(aB, p.Rp):
+        Y = Y + cap_right(T, R)
+    T = Z
+    for Ta, bAR in zip(aB, p.bAR):
+        q = cap_left(close_left(Ta) / phase, bAR)
+        Y = Y + q
+        T = T + q
+    Y = Y + cap_left(RL(close_left(T) / phase), env.AR)
+    G = RR(close_right(B) * phase)
+    Y = Y + cap_right(p.WL, G)
+    for aAL, bAL, Tb in zip(p.aAL, p.bAL, bB):
+        Y = Y + cap_right(aAL, close_right(cap_right(bAL, G) + Tb) * phase)
+    out = env.V_L.conj().T @ Y.reshape(m, D*d, D)
+    if env.mask is None:
+        return out.reshape(m, m).T
+    return (env.Uq.conj().T @ out @ env.Uw)[:, env.mask].T
+
+
+def ising(g, maxm):
+    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version="python")
+    ic.set_hamiltonian(-4*ic.SxC[0]*ic.SxR[0] - 2*g*ic.SzC[0])
+    ic.maxm, ic.maxiter = maxm, 500
+    return ic, 2*abs(g - 1)     # exact gap, H = -XX - g Z in Pauli matrices
+
+
+def kitaev(mu, maxm):
+    ic = infinitechain.Infinite_Many_Body_Chain([0], itensor_version="python")
+    g = ic.get_operator
+    c0, d0, c1, d1 = g("C", 0), g("Cdag", 0), g("C", 0, "R"), g("Cdag", 0, "R")
+    ic.set_hamiltonian(-(d0*c1 + d1*c0) + (c0*c1 + d1*d0) - mu*g("N", 0))
+    ic.maxm, ic.maxiter = maxm, 500
+    return ic, abs(mu - 2)      # exact gap, t = Delta = 1
+
+
+spent = [0.0]
+
+
+def timed(fn):
+    def wrapped(k, env):
+        t0 = time.perf_counter()
+        out = fn(k, env)
+        spent[0] += time.perf_counter() - t0
+        return out
+    return wrapped
+
+
+def run(ic, secs, fn, repeat=3):
+    """(gap, best wall time, share of that run spent building H_eff)"""
+    ie._build_H_eff_dense = timed(fn)
+    best = (None, np.inf, 0.0)
+    try:
+        for _ in range(repeat):
+            for s in secs:
+                s.resolvent_cache.clear()
+            spent[0] = 0.0
+            t0 = time.perf_counter()
+            gap = ic.excitation_gap()
+            dt = time.perf_counter() - t0
+            if dt < best[1]:
+                best = (gap, dt, spent[0]/dt)
+    finally:
+        ie._build_H_eff_dense = loop_build
+    return best
+
+
+worth = same = True
+for name, (ic, exact) in (("Ising g=1.5 maxm=12", ising(1.5, 12)),
+                          ("Kitaev mu=3 maxm=12", kitaev(3.0, 12))):
+    t0 = time.perf_counter()
+    ic.gs_energy()
+    ic.excitation_energies(0.3)     # warm up, builds the environment
+    t_gs = time.perf_counter() - t0
+    env = ic._get_excitation_environment()
+    secs = ie._sectors(env, None)
+    print(name, " D", env.D, " dims", [s.dim for s in secs],
+          " ground state + environment %.2f s" % t_gs)
+    if max(s.dim for s in secs) > ie._DENSE_EIG_MAX:
+        print("  not on the dense path, no comparison"); worth = False
+        continue
+    dH = max(float(np.max(np.abs(loop_build(k, s) - batched_build(k, s))))
+             for s in secs if s.dim for k in (0.0, 0.7, -2.1, np.pi))
+    g0, t_old, share0 = run(ic, secs, loop_build)
+    g1, t_new, share1 = run(ic, secs, batched_build)
+    print("  max |H_loop - H_batched| (4 momenta) %.2e" % dH)
+    print("  gap loop %.12f  batched %.12f  exact %.6f" % (g0, g1, exact))
+    print("  excitation_gap(): loop %.3f s (share of the build %.2f), "
+          "batched %.3f s (share %.2f), speedup %.2f"
+          % (t_old, share0, t_new, share1, t_old/t_new))
+    print("  speedup with the ground state included %.2f"
+          % ((t_gs + t_old)/(t_gs + t_new)))
+    worth = worth and t_old/t_new >= 1.3
+    same = same and dH < 1e-9 and abs(g0 - g1) < 1e-9
+print("VERDICT:", "BUG" if (worth and same) else "OK")
+````
+Observed:
+
+````
+Ising g=1.5 maxm=12  D 12  dims [144]  ground state + environment 11.59 s
+  max |H_loop - H_batched| (4 momenta) 1.86e-15
+  gap loop 1.000000000000  batched 1.000000000000  exact 1.000000
+  excitation_gap(): loop 1.956 s (share of the build 0.86), batched 0.894 s (share 0.70), speedup 2.19
+  speedup with the ground state included 1.08
+Kitaev mu=3 maxm=12  D 12  dims [72, 72]  ground state + environment 8.77 s
+  max |H_loop - H_batched| (4 momenta) 2.08e-13
+  gap loop 1.000000000000  batched 1.000000000000  exact 1.000000
+  excitation_gap(): loop 3.328 s (share of the build 0.96), batched 1.575 s (share 0.91), speedup 2.11
+  speedup with the ground state included 1.17
+VERDICT: BUG
+````
+### 139. The energy filter of KPM on "python" applies the local Hamiltonian twice for each Krylov vector: 2.2 times slower for the whole curve
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `dynrest`
+
+**Status**: FIXED in 0e14ab52. The projected matrix comes from the same
+products that build the Krylov space, and a sweep keeps the environments of
+the one before (`_local_krylov_projection`, `_truncate_half_sweep`). The
+committed curve takes 1.02 s for 2.92 s. It differs by 1.1e-7 of the peak from
+the old one
+(`tests/test_audit_2026_12_23_small9.py::test_the_filter_is_the_projector_of_the_krylov_space`,
+`::test_the_filter_sweeps_with_the_environments_of_the_pass_before`).
+
+**Where**: `src/dmrgpy/pyitensor/kpm_energy_truncation.py`.
+
+The filter removes from the KPM vectors the levels above the energy window. It
+is 83 percent of the time of the curve in the script. The curves of the
+prototype and of the old code differ by 3.1e-5 of the peak, more than those of
+the committed code.
+
+Repro, `dynrest6/c2.py`:
+
+````python
+"""Cost of the energy filter of KPM on itensor_version="python"
+(kpm_energy_truncate=True): the present _local_krylov_projection and
+half-sweeps against a version that (1) reads the projected matrix off the
+Gram-Schmidt coefficients instead of applying H a second time to every
+Krylov vector, (2) orthogonalizes by blocks, (3) keeps real data real, and
+(4) reuses the environments of one half-sweep in the next. v3 already does
+(1) and (4)."""
+import os, sys, time, warnings
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+warnings.simplefilter("ignore")
+from dmrgpy import spinchain
+from dmrgpy.pyitensor import chain as pch, kpm_energy_truncation as et
+from dmrgpy.pyitensor.mpsalgebra import inner
+from dmrgpy.pyitensor.tensor import ITensor
+from dmrgpy.pyitensor.dmrg import (_all_right_environments, _extend_left,
+                                   _extend_right, one_site_heff)
+
+def projection(matvec, x0, dK, threshold):
+    nrm = float(np.linalg.norm(x0))
+    if nrm == 0.0: return x0, 0.0
+    m = max(1, min(dK, x0.size))
+    v = x0/nrm
+    w = matvec(v)
+    dt = np.result_type(v, w)
+    V = np.empty((m, x0.size), dtype=dt); V[0] = v
+    Hk = np.zeros((m, m), dtype=dt)
+    k = 1
+    while True:
+        w0 = np.linalg.norm(w)
+        Q = V[:k]; Qc = Q.conj()
+        c = Qc@w; w = w - c@Q
+        c2 = Qc@w; w = w - c2@Q
+        Hk[:k, k-1] = c + c2
+        if k == m: break
+        wn = np.linalg.norm(w)
+        if wn < 1e-12 or wn < 1e-8*w0: break
+        V[k] = w/wn
+        k += 1
+        w = matvec(V[k-1])
+    U = np.triu(Hk[:k, :k], 1)
+    Hs = U + U.conj().T + np.diag(np.diag(Hk[:k, :k]).real)
+    e, S = np.linalg.eigh(Hs)
+    ce = nrm*S[0].conj()
+    keep = np.abs(e) < threshold
+    lost = float(np.sum(np.abs(ce[~keep])**2))
+    return (S@np.where(keep, ce, 0.0))@V[:k], lost
+
+def half_sweep(psi, H, dK, threshold, direction, env):
+    n = psi.length(); tot = 0.0
+    right = direction == "right"
+    side = {0: (None, None)} if right else {n+1: (None, None)}
+    for i in (range(1, n+1) if right else range(n, 0, -1)):
+        (L, Lb), (R, Rb) = (side[i-1], env[i+1]) if right else (env[i-1], side[i+1])
+        mv, order, shape, x0 = one_site_heff(L, Lb, H, psi, i, R, Rb)
+        x, lost = projection(mv, x0, dK, threshold)
+        tot += lost
+        psi.set_A(i, ITensor(order, x.reshape(shape)))
+        if i != (n if right else 1):
+            psi.position(i+1 if right else i-1)
+            side[i] = _extend_left(L, Lb, H, psi, i) if right else _extend_right(R, Rb, H, psi, i)
+    return (tot/n)**0.5, side
+
+def fast(psi, H, dK=30, n_sweeps=10, threshold=1.0):
+    before = psi.copy()
+    psi.position(1)
+    env = _all_right_environments(H, psi)
+    avg, d = 0.0, "right"
+    for _ in range(n_sweeps):
+        avg, env = half_sweep(psi, H, dK, threshold, d, env)
+        d = "left" if d == "right" else "right"
+    ch = inner(before, before).real + inner(psi, psi).real - 2.0*inner(before, psi).real
+    return avg, max(ch, 0.0)
+
+N = 12
+sc = spinchain.Spin_Chain(["S=1/2"]*N)
+sc.setup_python()
+sc.maxm = 32
+h = 0
+for i in range(N-1):
+    h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+sc.set_hamiltonian(h)
+sc.kpm_energy_truncate = True
+es = np.linspace(0.0, 4.0, 201)
+name = (sc.Sz[N//2], sc.Sz[N//2])
+acc = [0.0]
+def timed(f):
+    def g(*a, **k):
+        t = time.time(); r = f(*a, **k); acc[0] += time.time()-t
+        return r
+    return g
+present = pch._kpm_energy_truncate
+def run(f, delta=0.4):
+    pch._kpm_energy_truncate = timed(f)
+    acc[0] = 0.0
+    t = time.time()
+    y = sc.get_dynamical_correlator(submode="KPM", name=name, es=es, delta=delta)[1]
+    t = time.time()-t
+    pch._kpm_energy_truncate = present
+    return t, acc[0], np.real(y)
+run(present, 2.0); run(fast, 2.0)   # ground state, band edges, warm up
+A = [run(present) for _ in range(3)]
+B = [run(fast) for _ in range(3)]
+a, b = min(A, key=lambda r: r[0]), min(B, key=lambda r: r[0])
+pk = np.max(np.abs(a[2]))
+diff = np.max(np.abs(a[2]-b[2]))/pk
+print("present call  %.2f s, of which the filter %.2f s (%.0f%%)" % (a[0], a[1], 100*a[1]/a[0]))
+print("proposed call %.2f s, of which the filter %.2f s" % (b[0], b[1]))
+print("speedup of the whole call %.2f, of the filter %.2f" % (a[0]/b[0], a[1]/b[1]))
+print("max difference of the curves / peak %.2e" % diff)
+# one vector through both filters, in complex and in real arithmetic
+from dmrgpy.pyitensor import backend as bk
+from dmrgpy.pyitensor.mpsalgebra import real_copy
+s = sc._session
+H = s._scaled_hamiltonian_gs_anchored(sc.kpm_scale)[0]
+v = s.apply_operator(sc.Sz[N//2].to_terms(), s.gs_wavefunction())
+v = s.apply_pure_operator(H, v)
+def distance(v, H):
+    p, q = v.copy(), v.copy()
+    present(p, H, dK=10, n_sweeps=3); fast(q, H, dK=10, n_sweeps=3)
+    return abs(inner(p, p)+inner(q, q)-2*complex(inner(p, q)).real)/abs(inner(p, p))
+d1 = distance(v, H)
+print("one filtered vector: ||present-proposed||^2/||present||^2 = %.2e (complex)" % d1)
+with bk.real_arithmetic():
+    vr, Hr = real_copy(v), pch._real_mpo(H)
+    if vr is None or Hr is None:
+        print("real arithmetic: the vector or H is not real, not checked")
+    else:
+        d2 = distance(vr, Hr)
+        print("the same in real arithmetic = %.2e" % d2)
+        d1 = max(d1, d2)
+# the filtered curve moves by about 1e-3 of the peak under rounding alone
+# (docs/audit_2026_12_06b_hole_hunt.md), so 5e-3 is the bound on the curve
+print("VERDICT: BUG" if a[0]/b[0] > 1.3 and diff < 5e-3 and d1 < 1e-8 else "VERDICT: OK")
+````
+Observed:
+
+````
+
+````
+The first output was not kept, only its exit line. A second run of the same
+script on the same tree gave:
+
+````
+present call  2.49 s, of which the filter 2.07 s (83%)
+proposed call 1.11 s, of which the filter 0.85 s
+speedup of the whole call 2.24, of the filter 2.43
+max difference of the curves / peak 3.11e-05
+one filtered vector: ||present-proposed||^2/||present||^2 = 5.98e-16 (complex)
+real arithmetic: the vector or H is not real, not checked
+VERDICT: BUG
+````
+
+## Findings of hunt 7
+
+Hunt 7 asked if a defect that was fixed on one backend is still present on
+another. It also looked at the certificates that a calculation returns, at
+unusual inputs, at the last fixes of the same night, at the speed of v3 and at
+the code blocks of the user guide. The outputs are of the fourth frozen copy,
+the tree before the fixes of this hunt, so a verdict BUG here is the state
+before the fix. The first script of 140 to 155 was run again after the fix and
+ends in `VERDICT: OK`. Where a finding has a second script, its output is of the
+fixed tree.
+
+### 140. The difference of two close MPOs on v3 is wrong by 7.5e-4 when they differ by 1e-6, and by 3.1e-2 at 1e-7
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `portground`
+
+**Status**: FIXED in 8fd8f029. The sum is now an exact direct sum, made
+canonical with every singular value kept and truncated once
+(`cbe::direct_sum_right_canonical`, `Chain::sum_mpo`), as on "python". The
+Hermiticity test of an MPO uses the same sum. A conserved sector keeps the old
+sum. NUMBERS CHANGE for sums and differences of operators made by `toMPO` on
+v3: the error is now 1.4e-9 at 1e-6 and 1.5e-8 at 1e-7. An ordinary sum moves
+by its truncation
+(`tests/test_audit_2026_12_23_cpp10.py::test_difference_of_two_close_mpos`).
+
+**Where**: `src/dmrgpy/mpscpp3/chain_session.h` `sum_mpo`;
+`src/dmrgpy/mpscpp3/cbe.h`.
+
+This is finding 100 on another backend. The sum of ITensor truncates by a
+density matrix, so it works with squared weights. In the difference of two
+close operators these weights cancel down to the rounding. The part that is
+wanted is then mixed with noise or dropped. "python" truncates by an SVD and
+is off by 2.7e-8 at 1e-7.
+
+Repro, `portground7/c1.py`:
+
+````python
+"""c1: the sum of two MPOs on v3 (Chain::sum_mpo, ITensor's sum(), whose
+MPS::orthogonalize is a density-matrix compression) loses the small difference
+of two close operators. "python" compresses the direct sum by SVD, and
+julia_live was changed to that in finding 100 of audit_2026_12_23.
+D = toMPO(H + eps V) - toMPO(H) = eps V, so <D>/eps must be <V>, V = Sz_i for
+every site i. References: <V>, toMPO(eps V) alone on the same state, and the
+same numbers on "python"."""
+import os, sys, time
+for v in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+
+N = 8
+EPS = [1e-2, 1e-4, 1e-5, 1e-6, 1e-7]
+
+
+def run(version):
+    sc = spinchain.Spin_Chain([2]*N, itensor_version=version)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+            for i in range(N-1))
+    h = h + 0.5*sum((-1)**i*sc.Sz[i] for i in range(N))
+    sc.set_hamiltonian(h)
+    sc.maxm, sc.nsweeps = 40, 10
+    wf = sc.get_gs()
+    exact = np.array([complex(sc.vev(sc.Sz[i])).real for i in range(N)])
+    mh = sc.toMPO(h)
+    errs, direct = [], []
+    for eps in EPS:
+        d = [complex(sc.aMb(wf, sc.toMPO(h + eps*sc.Sz[i]) - mh, wf)).real/eps
+             for i in range(N)]
+        errs.append(np.max(np.abs(np.array(d) - exact)))
+        t = complex(sc.aMb(wf, sc.toMPO(eps*sc.Sz[3]), wf)).real/eps
+        direct.append(abs(t - exact[3]))
+    print("%-7s <Sz_i> = %s" % (version, np.round(exact, 4)))
+    return errs, direct
+
+
+t0 = time.time()
+res = {v: run(v) for v in ("python", 3)}
+for v, (e, d) in res.items():
+    for k, eps in enumerate(EPS):
+        print("%-7s eps=%.0e  max_i |<D_i>/eps - <Sz_i>| = %.1e   "
+              "toMPO(eps V) alone: %.1e" % (v, eps, e[k], d[k]))
+print("time %.0f s" % (time.time() - t0))
+bad, good = max(res[3][0][3:]), max(res["python"][0][3:])  # eps 1e-6, 1e-7
+print("eps <= 1e-6: v3 worst %.2e, python worst %.2e" % (bad, good))
+print("VERDICT: BUG" if bad > 1e-2 and good < 1e-4 else "VERDICT: OK")
+````
+Observed:
+
+````
+python  <Sz_i> = [-0.4213  0.3815 -0.4114  0.407  -0.407   0.4114 -0.3815  0.4213]
+3       <Sz_i> = [-0.4213  0.3815 -0.4114  0.407  -0.407   0.4114 -0.3815  0.4213]
+python  eps=1e-02  max_i |<D_i>/eps - <Sz_i>| = 4.6e-13   toMPO(eps V) alone: 6.1e-16
+python  eps=1e-04  max_i |<D_i>/eps - <Sz_i>| = 2.8e-11   toMPO(eps V) alone: 7.2e-16
+python  eps=1e-05  max_i |<D_i>/eps - <Sz_i>| = 2.6e-10   toMPO(eps V) alone: 4.4e-16
+python  eps=1e-06  max_i |<D_i>/eps - <Sz_i>| = 1.8e-09   toMPO(eps V) alone: 6.7e-16
+python  eps=1e-07  max_i |<D_i>/eps - <Sz_i>| = 2.7e-08   toMPO(eps V) alone: 4.4e-16
+3       eps=1e-02  max_i |<D_i>/eps - <Sz_i>| = 3.5e-12   toMPO(eps V) alone: 2.8e-16
+3       eps=1e-04  max_i |<D_i>/eps - <Sz_i>| = 2.3e-08   toMPO(eps V) alone: 2.2e-16
+3       eps=1e-05  max_i |<D_i>/eps - <Sz_i>| = 5.7e-06   toMPO(eps V) alone: 1.7e-16
+3       eps=1e-06  max_i |<D_i>/eps - <Sz_i>| = 7.5e-04   toMPO(eps V) alone: 1.1e-16
+3       eps=1e-07  max_i |<D_i>/eps - <Sz_i>| = 3.1e-02   toMPO(eps V) alone: 5.6e-17
+time 1 s
+eps <= 1e-6: v3 worst 3.07e-02, python worst 2.74e-08
+VERDICT: BUG
+exit 0
+````
+### 141. A constant in H changes the TEBD evolution on v3: `<Sz>` is 0.32 off with a constant of 800 at dt=0.1, silently
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `portdynamics`
+
+**Status**: FIXED in 8fd8f029. The trace of the bond Hamiltonian is taken out
+as an exact phase. The rest is scaled down, exponentiated and squared back
+(`tebd.h` `exact_bond_gate`). NUMBERS CHANGE for `tevol_method="TEBD"` on v3,
+and for `"AUTO"` when H is nearest-neighbor, if H has a large constant or a
+large bond term. The shift of `<Sz>` is now at most 4.6e-15 for constants of
+600 to 2000 at dt=0.1 and for 1e4 at dt=0.01
+(`tests/test_audit_2026_12_23_cpp10.py::test_tebd_does_not_see_a_constant_of_h`,
+`::test_tebd_gates_of_a_lossy_chain`).
+
+**Where**: `src/dmrgpy/mpscpp3/tebd.h` `build_tebd_gates`.
+
+The gate was a plain Taylor series of order 100. The whole constant of H is on
+the first bond, and the series loses its digits when the constant times dt/2
+is about 30. The state is normalized after every step, so nothing shows it. At
+a constant of 100 the evolution is still right to 2e-14, and at 600 it is
+1.3e-4 off. "python" uses the matrix exponential of SciPy, and TDVP does not
+see the constant.
+
+Repro, `portdynamics7/c1.py`:
+
+````python
+"""c1: v3 TEBD builds each gate with a plain Taylor series of order 100
+(ITensor's BondGate), so a constant in H changes <O(t)>, although H+C gives
+the same density matrix at every t. The constant sits on bond 1, whose gate
+takes dt/2: by hand the rounding of the series passes 1e-2 near C*dt/2 = 35.
+
+References: ED (dense expm here) for H, the same v3 TEBD run at C=0 (same
+Trotter error), "python" TEBD at the same C, and v3 TDVP at the same C.
+"""
+import os
+import sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import scipy.linalg as sla
+from dmrgpy import spinchain, timedependent
+
+N, NT, DT, SITE = 6, 31, 0.1, 2
+SZ, SX = np.diag([.5, -.5]), np.array([[0, .5], [.5, 0]])
+SY = np.array([[0, -.5j], [.5j, 0]])
+
+
+def dense():
+    def op(o, i):
+        m = np.eye(1)
+        for k in range(N):
+            m = np.kron(m, o if k == i else np.eye(2))
+        return m
+    h = sum(op(o, i) @ op(o, i + 1) for i in range(N - 1)
+            for o in (SX, SY, SZ))
+    v = np.zeros(2**N, complex)   # Neel, down on the even sites
+    v[int("10" * (N // 2), 2)] = 1.0
+    U, O, out = sla.expm(-1j * DT * h), op(SZ, SITE), []
+    for _ in range(NT):
+        out.append(np.vdot(v, O @ v).real)
+        v = U @ v
+    return np.array(out)
+
+
+def run(version, method, C=0.0):
+    sc = spinchain.Spin_Chain([2] * N, itensor_version=version)
+    sc.maxm, sc.cutoff = 32, 1e-12
+    sc.set_hamiltonian(sum((-1)**i * sc.Sz[i] for i in range(N)))
+    wf = sc.get_gs()              # the Neel product state
+    h = 0
+    for i in range(N - 1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    if C: h = h + C
+    sc.tevol_method = method
+    return np.real(timedependent.evolve_and_measure(
+        sc, operator=sc.Sz[SITE], nt=NT, dt=DT, h=h, wf=wf)[1])
+
+
+ed = dense()
+base = {v: run(v, "TEBD") for v in (3, "python")}
+for v in base:
+    print("TEBD %-8s C=0     max|<Sz>-ED| = %.2e (Trotter error)"
+          % (v, np.max(abs(base[v] - ed))))
+worst = 0.0
+control = 0.0
+for label, kw in [("C=100", dict(C=100.)), ("C=600", dict(C=600.)),
+                  ("C=800", dict(C=800.)), ("C=1000", dict(C=1000.)),
+                  ("C=2000", dict(C=2000.))]:
+    a = np.max(abs(run(3, "TEBD", **kw) - base[3]))
+    u = np.max(abs(run(3, "AUTO", **kw) - base[3]))
+    p = np.max(abs(run("python", "TEBD", **kw) - base["python"]))
+    t = np.max(abs(run(3, "TDVP", **kw) - ed))
+    print("%-7s shift of <Sz>: v3 TEBD %.2e  v3 AUTO %.2e  python TEBD %.2e"
+          "  | v3 TDVP-ED %.2e" % (label, a, u, p, t))
+    worst = max(worst, np.nan_to_num(a, nan=np.inf))
+    control = max(control, p)
+# the default step of evolve_and_measure, dt=1e-2, needs C near 1e4
+DT = 0.01
+b = run(3, "TEBD")
+print("dt=0.01, C=10000: shift on v3 TEBD %.2e"
+      % np.max(abs(run(3, "TEBD", C=1e4) - b)))
+print("largest shift on v3 TEBD %.3e, on python TEBD %.3e" % (worst, control))
+print("VERDICT: BUG" if worst > 1e-2 and control < 1e-4 else "VERDICT: OK")
+````
+Observed:
+
+````
+TEBD 3        C=0     max|<Sz>-ED| = 1.58e-04 (Trotter error)
+TEBD python   C=0     max|<Sz>-ED| = 1.58e-04 (Trotter error)
+C=100   shift of <Sz>: v3 TEBD 1.97e-14  v3 AUTO 1.79e-14  python TEBD 2.23e-15  | v3 TDVP-ED 6.83e-06
+C=600   shift of <Sz>: v3 TEBD 1.33e-04  v3 AUTO 1.33e-04  python TEBD 9.76e-15  | v3 TDVP-ED 6.83e-06
+C=800   shift of <Sz>: v3 TEBD 3.23e-01  v3 AUTO 3.23e-01  python TEBD 2.63e-14  | v3 TDVP-ED 6.83e-06
+C=1000  shift of <Sz>: v3 TEBD 1.84e-01  v3 AUTO 1.84e-01  python TEBD 1.51e-14  | v3 TDVP-ED 6.83e-06
+C=2000  shift of <Sz>: v3 TEBD 2.07e-01  v3 AUTO 2.07e-01  python TEBD 1.03e-13  | v3 TDVP-ED 6.82e-06
+dt=0.01, C=10000: shift on v3 TEBD 4.12e-03
+largest shift on v3 TEBD 3.232e-01, on python TEBD 1.029e-13
+VERDICT: BUG
+exit 0
+````
+### 142. Real time under a non-Hermitian H uses Lanczos steps on v3: `<Sz>` is 0.99 off at a loss of 10 J, and at a loss of 2 J the call takes 1.78 times longer
+
+`bug` and `optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `portdynamics`
+
+**Status**: FIXED in 8fd8f029 outside a conserved sector. `evolve_and_measure`
+with TDVP and the biorthogonal evolution now take Arnoldi steps when H is not
+Hermitian, as "python" does. This is decided before the steps start. A
+conserved sector of v3 and `tevol_method="TDVP_GSE"` keep the Lanczos steps, see
+the open list. NUMBERS CHANGE at strong loss: the error is now 1.26e-4 at a loss of 10 and
+1.63e-4 at 15, equal to "python"
+(`tests/test_audit_2026_12_23_cpp10.py::test_strong_loss_in_real_time`; the
+biorthogonal evolution has `::test_biorthogonal_evolution_with_loss`, which
+also passes with the old steps).
+
+**Where**: `src/dmrgpy/mpscpp3/chain_session.h` `evolve_and_measure_tdvp`;
+`src/dmrgpy/biorthogonalevolution.py`.
+
+The Lanczos exponential keeps only the real part of its diagonal elements. The
+loss of the whole state is imaginary there, so the number of iterations grows
+with the loss, and at 50 iterations the step stops. Only ITensor prints a line
+about it. Python gave no warning. An Arnoldi step takes the loss in its first
+diagonal element. The ratio 1.78 is between the old call and the same loop
+with the Arnoldi step of the session. The committed route was not timed. In
+the biorthogonal evolution at losses of 1, 2 and 4 the two steps give the same
+errors.
+
+Repro, `portdynamics7/c2.py`:
+
+````python
+"""c2 (optimization): on itensor_version=3 the TDVP steps of evolve_and_measure
+use the Lanczos exponential applyExp also for a non-Hermitian H, where
+"python" and v3's own TDVP_CBE take an Arnoldi. The recursion drops the
+imaginary part of <q|A|q>, so the mean loss g of the whole state goes into
+growing off-diagonal elements, and the coefficients of its Krylov vectors
+fall only as tanh(g dt/2)^k (by hand, for A = -i g), while an Arnoldi takes
+the loss in its first diagonal element.
+
+Verdict (cost only): the public call against the same loop with the session's
+own tdvp_arnoldi_step, 14 sites, loss on one sublattice, best of 3, at equal
+numbers. For information, not in the verdict: the error against the dense
+evolution at stronger loss, where applyExp ends at its cap of 50 with a line
+on the C stdout.
+"""
+import os
+import sys
+import time
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import tempfile
+import warnings
+import numpy as np
+from scipy.sparse import identity, kron, csr_matrix
+from scipy.sparse.linalg import expm_multiply
+from dmrgpy import spinchain, timedependent
+
+SX = csr_matrix(np.array([[0, .5], [.5, 0]]))
+SY = csr_matrix(np.array([[0, -.5j], [.5j, 0]]))
+SZ = csr_matrix(np.diag([.5, -.5]))
+
+
+def rates(n, k):
+    return [k if i % 2 else 0.0 for i in range(n)]   # one sublattice
+
+
+def exact(n, k, nt, dt, site):
+    def op(o, i):
+        return kron(kron(identity(2**i), o), identity(2**(n-1-i))).tocsr()
+    h = sum(op(o, i) @ op(o, i+1) for i in range(n-1) for o in (SX, SY, SZ))
+    for i, r in enumerate(rates(n, k)):
+        h = h - 1j * r * (op(SZ, i) + 0.5 * identity(2**n))
+    v = np.zeros(2**n, complex)
+    v[int("10" * (n // 2), 2)] = 1.0      # H_start favours down on even sites
+    O, out = op(SZ, site), []
+    for _ in range(nt):
+        out.append(np.vdot(v, O @ v).real)
+        v = expm_multiply(-1j * dt * h, v)
+        v = v / np.linalg.norm(v)
+    return np.array(out)
+
+
+def chain(version, n, k, maxm):
+    sc = spinchain.Spin_Chain([2] * n, itensor_version=version)
+    sc.maxm, sc.cutoff = maxm, 1e-12
+    sc.set_hamiltonian(sum((-1)**i * sc.Sz[i] for i in range(n)))
+    wf = sc.get_gs()
+    h = 0
+    for i in range(n - 1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    for i, r in enumerate(rates(n, k)):
+        h = h - 1j * r * (sc.Sz[i] + 0.5)
+    return sc, h, wf
+
+
+def public(sc, h, wf, nt, dt, site):
+    """the public call, with the lines the C++ side prints to stdout counted"""
+    sys.stdout.flush()
+    keep = os.dup(1)
+    with tempfile.TemporaryFile() as f:
+        os.dup2(f.fileno(), 1)
+        try:
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                t0 = time.time()
+                c = timedependent.evolve_and_measure(
+                    sc, operator=sc.Sz[site], nt=nt, dt=dt, h=h, wf=wf)[1]
+                t0 = time.time() - t0
+        finally:
+            # the C buffer: only lines already flushed are counted
+            import ctypes
+            ctypes.CDLL(None).fflush(None)
+            os.dup2(keep, 1)
+            os.close(keep)
+        f.seek(0)
+        lines = f.read().count(b"not converged")
+    return np.real(c), t0, lines, len(w)
+
+
+def arnoldi(sc, h, wf, nt, dt, site):
+    """the same loop with Chain::tdvp_arnoldi_step"""
+    s = sc._session
+    s.set_sweep_params(sc.maxm, sc.nsweeps, sc.cutoff, sc.noise)
+    t0 = time.time()
+    H, O = sc.toMPO(h).cpp_handle, sc.toMPO(sc.Sz[site]).cpp_handle
+    psi, out = wf.cpp_handle, []
+    for _ in range(nt):
+        out.append(complex(s.overlap_aMb_operator(psi, O, psi)).real)
+        psi = s.tdvp_arnoldi_step(H, psi, dt, 50)
+        psi = s.scale_mps(psi, 1.0 / np.sqrt(abs(s.overlap(psi, psi))))
+    return np.array(out), time.time() - t0
+
+
+def part1():
+    print("For information: 8 sites, dt=0.1, 15 steps, max|<Sz_2>(t)-exact|")
+    n, nt, dt, site = 8, 16, 0.1, 2
+    for k in (2.0, 5.0, 10.0, 15.0):
+        ref = exact(n, k, nt, dt, site)
+        for v in (3, "python"):
+            try:
+                sc, h, wf = chain(v, n, k, 32)
+                c, t, lines, nw = public(sc, h, wf, nt, dt, site)
+                print("  k=%4.1f %-7s %.2e  (unconverged lines on the C "
+                      "stdout %d, Python warnings %d)"
+                      % (k, v, np.max(np.abs(c - ref)), lines, nw))
+                if v == 3:
+                    c = arnoldi(sc, h, wf, nt, dt, site)[0]
+                    print("          v3 with tdvp_arnoldi_step %.2e"
+                          % np.max(np.abs(c - ref)))
+            except Exception as exc:
+                print("  k=%4.1f %-7s raises %s: %s"
+                      % (k, v, type(exc).__name__, str(exc)[:120]))
+
+
+nt = 31
+print("Cost: 14 sites, maxm=40, k=2 on one sublattice, dt=0.1, 30 steps")
+sc, h, wf = chain(3, 14, 2.0, 40)
+public(sc, h, wf, 3, 0.1, 6)          # warm up
+arnoldi(sc, h, wf, 3, 0.1, 6)
+tp, ta = [], []
+for _ in range(3):
+    cp, t, lines, nw = public(sc, h, wf, nt, 0.1, 6)
+    tp.append(t)
+    ca, t = arnoldi(sc, h, wf, nt, 0.1, 6)
+    ta.append(t)
+gain = min(tp) / min(ta)
+diff = np.max(np.abs(cp - ca))
+print("  public call %.3f s, with Arnoldi steps %.3f s, ratio %.2f of the "
+      "whole call" % (min(tp), min(ta), gain))
+print("  max difference of <Sz_6>(t) %.2e, unconverged lines %d"
+      % (diff, lines))
+part1()
+print("VERDICT: BUG" if (gain > 1.3 and diff < 1e-6) else "VERDICT: OK")
+````
+Observed:
+
+````
+Cost: 14 sites, maxm=40, k=2 on one sublattice, dt=0.1, 30 steps
+  public call 4.778 s, with Arnoldi steps 2.685 s, ratio 1.78 of the whole call
+  max difference of <Sz_6>(t) 1.07e-09, unconverged lines 0
+For information: 8 sites, dt=0.1, 15 steps, max|<Sz_2>(t)-exact|
+  k= 2.0 3       3.51e-05  (unconverged lines on the C stdout 0, Python warnings 0)
+          v3 with tdvp_arnoldi_step 3.51e-05
+  k= 2.0 python  3.51e-05  (unconverged lines on the C stdout 0, Python warnings 0)
+  k= 5.0 3       9.54e-05  (unconverged lines on the C stdout 97, Python warnings 0)
+          v3 with tdvp_arnoldi_step 9.56e-05
+  k= 5.0 python  9.56e-05  (unconverged lines on the C stdout 0, Python warnings 0)
+  k=10.0 3       9.91e-01  (unconverged lines on the C stdout 416, Python warnings 0)
+          v3 with tdvp_arnoldi_step 1.26e-04
+  k=10.0 python  1.26e-04  (unconverged lines on the C stdout 0, Python warnings 0)
+  k=15.0 3       9.96e-01  (unconverged lines on the C stdout 416, Python warnings 0)
+          v3 with tdvp_arnoldi_step 1.63e-04
+  k=15.0 python  1.63e-04  (unconverged lines on the C stdout 0, Python warnings 0)
+VERDICT: BUG
+exit 0
+````
+### 143. `tevol_method="AUTO"` raises a ValueError in a conserved sector of v3 when H is nearest-neighbor
+
+`bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; lens `portdynamics`
+
+**Status**: FIXED in 8fd8f029. `"AUTO"` goes to TDVP in a sector of v3, and
+the script then gives an error of 3.4e-7. An explicit `"TEBD"` still raises
+there. No number changes
+(`tests/test_audit_2026_12_23_cpp10.py::test_auto_integrator_in_a_sector`).
+
+**Where**: `src/dmrgpy/timedependent.py` `_tebd_or_tdvp`.
+
+`"AUTO"` tries TEBD first and goes to TDVP when H is not nearest-neighbor. The
+TEBD of v3 has no gates for a sector and refuses with another exception, which
+was not caught. "python" runs the same call.
+
+Repro, `portdynamics7/c3.py`:
+
+````python
+"""c3: tevol_method="AUTO" is documented as TEBD for a nearest-neighbor H
+and TDVP otherwise. On itensor_version=3 with a conserved sector the TEBD
+session call refuses with a ValueError, which the fallback of
+timedependent._tebd_or_tdvp does not catch, so evolve_and_measure raises
+although TDVP, the other half of AUTO, runs there. "python" runs AUTO in the
+same sector. Reference: the dense evolution of the same start (Sz=0)."""
+import os
+import sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import scipy.linalg as sla
+from dmrgpy import spinchain, timedependent
+
+N, NT, DT = 6, 21, 0.05
+
+
+SZ, SX = np.diag([.5, -.5]), np.array([[0, .5], [.5, 0]])
+SY = np.array([[0, -.5j], [.5j, 0]])
+
+
+def dense():
+    def op(o, i):
+        m = np.eye(1)
+        for k in range(N):
+            m = np.kron(m, o if k == i else np.eye(2))
+        return m
+    h = sum(op(o, i) @ op(o, i + 1) for i in range(N - 1)
+            for o in (SX, SY, SZ))
+    v = np.zeros(2**N, complex)   # Neel, down on the even sites
+    v[int("10" * (N // 2), 2)] = 1.0
+    U, O, out = sla.expm(-1j * DT * h), op(SZ, 2), []
+    for _ in range(NT):
+        out.append(np.vdot(v, O @ v).real)
+        v = U @ v
+    return np.array(out)
+
+
+def run(version, method):
+    sc = spinchain.Spin_Chain([2] * N, itensor_version=version)
+    sc.set_hamiltonian(sum((-1)**i * sc.Sz[i] for i in range(N)))
+    sc.set_conserved_sector(Sz=0)
+    wf = sc.get_gs()
+    h = 0
+    for i in range(N - 1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    sc.tevol_method = method
+    return np.real(timedependent.evolve_and_measure(
+        sc, operator=sc.Sz[2], nt=NT, dt=DT, h=h, wf=wf)[1])
+
+
+ed = dense()
+state, sector_error = {}, False
+for v, m in [(3, "TDVP"), (3, "AUTO"), ("python", "TDVP"), ("python", "AUTO")]:
+    try:
+        state[v, m] = np.max(np.abs(run(v, m) - ed))
+        print("%-7s %-5s max|DMRG-exact| = %.2e" % (v, m, state[v, m]))
+    except Exception as exc:
+        state[v, m] = None
+        if (v, m) == (3, "AUTO"):
+            sector_error = (isinstance(exc, ValueError)
+                            and "conserved-sector" in str(exc))
+        print("%-7s %-5s raises %s: %s" % (v, m, type(exc).__name__,
+                                           str(exc)[:150]))
+ok = state[3, "TDVP"] is not None and state[3, "TDVP"] < 1e-3
+print("VERDICT: BUG" if (sector_error and ok) else "VERDICT: OK")
+````
+Observed:
+
+````
+3       TDVP  max|DMRG-exact| = 3.36e-07
+3       AUTO  raises ValueError: Chain::evolve_and_measure_tebd does not support conserved-sector mode (Sz=0): this code path assembles tensors that are dense or of mixed flux by cons
+python  TDVP  max|DMRG-exact| = 3.36e-07
+python  AUTO  max|DMRG-exact| = 3.83e-05
+VERDICT: BUG
+exit 0
+````
+### 144. `gs_method="idmrg"` on v3 aborts the process for a cell of three sites and for `maxiter=1`
+
+`bug` (crash) &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `portinfinite`
+
+**Status**: FIXED in 8fd8f029. `gs_energy` of the infinite chain now checks
+both inputs before it calls a backend. More than two sites raise
+NotImplementedError and `maxiter` below 2 raises ValueError, on v3 and on
+"python". All other calls of the ITensor macro `Error()` in `chain_session.h`
+and `get_sites.h` are now exceptions. No number changes
+(`tests/test_audit_2026_12_23_cpp10.py::test_idmrg_refuses_what_it_cannot_solve`).
+
+**Where**: `src/dmrgpy/infinitechain.py` `gs_energy`;
+`src/dmrgpy/mpscpp3/chain_session.h` `idmrg_ground_state`.
+
+The constructor takes a cell of any size, because VUMPS can solve it. The
+iDMRG of v3 covers one and two sites, and it refused the rest with a macro
+that ends the process, so Python cannot catch it. A `vev` on such a chain
+starts the ground state and dies in the same way.
+
+Repro, `portinfinite7/c1.py`:
+
+````python
+"""gs_method="idmrg" on a cell of three sites, and maxiter=1: "python" raises,
+itensor_version=3 is expected to kill the whole process (ITensor Error()).
+
+Every call runs in a child process that catches every Python exception and
+then exits with 0. A child that ends with another return code did not raise,
+it died. Bound: any nonzero return code is the bug."""
+import os
+import subprocess
+import sys
+
+CHILD = r'''
+import os, resource, sys
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+from dmrgpy import infinitechain
+version, case = sys.argv[1], sys.argv[2]
+version = 3 if version == "3" else version
+n = 3 if case in ("cell3", "cell3vev") else 1
+ic = infinitechain.Infinite_Spin_Chain(["1/2"] * n, itensor_version=version)
+ic.gs_method = "idmrg"
+ic.maxm = 4
+ic.maxiter = 1 if case == "maxiter1" else 20
+h = 0.5 * ic.SxC[0]
+for i in range(n - 1):
+    h = h + ic.SzC[i] * ic.SzC[i + 1]
+h = h + ic.SzC[n - 1] * ic.SzR[0]
+ic.set_hamiltonian(h)
+try:
+    out = ic.vev("Sz", 0) if case == "cell3vev" else ic.gs_energy()
+    print("RETURNED", out, flush=True)
+except Exception as e:
+    print("RAISED", type(e).__name__, flush=True)
+'''
+
+env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+died = []
+# "control" is an ordinary one-site cell: both backends must return there
+for case in ("control", "cell3", "cell3vev", "maxiter1"):
+    for version in ("python", "3"):
+        p = subprocess.run([sys.executable, "-c", CHILD, version, case],
+                           env=env, capture_output=True, text=True, timeout=150)
+        said = [l for l in p.stdout.splitlines()
+                if l.startswith(("RETURNED", "RAISED"))]
+        print("case=%-9s backend=%-6s return code=%4d  %s"
+              % (case, version, p.returncode, said[-1] if said else
+                 "no Python exception, process died"))
+        if p.returncode != 0:
+            died.append((case, version))
+            print("    stderr tail:", p.stderr.strip()[-300:])
+
+if any(c == "control" for c, _ in died):
+    print("CONTROL FAILED: the comparison means nothing")
+print("processes that died:", died)
+bug = bool(died) and not any(c == "control" for c, _ in died)
+print("VERDICT:", "BUG" if bug else "OK")
+````
+Observed:
+
+````
+case=control   backend=python return code=   0  RETURNED -0.3182624516990326
+case=control   backend=3      return code=   0  RETURNED -0.3182624517013892
+case=cell3     backend=python return code=   0  RAISED NotImplementedError
+case=cell3     backend=3      return code=  -6  no Python exception, process died
+    stderr tail: From line 5568, file chain_session.h
+
+Chain::idmrg_ground_state: n_uc>2 is not supported yet (see this method's own comment)
+case=cell3vev  backend=python return code=   0  RAISED NotImplementedError
+case=cell3vev  backend=3      return code=  -6  no Python exception, process died
+    stderr tail: From line 5568, file chain_session.h
+
+Chain::idmrg_ground_state: n_uc>2 is not supported yet (see this method's own comment)
+case=maxiter1  backend=python return code=   0  RAISED ValueError
+case=maxiter1  backend=3      return code=  -6  no Python exception, process died
+    stderr tail: From line 5571, file chain_session.h
+
+Chain::idmrg_ground_state: maxiter must be >= 2 (energy density is a finite difference between two macro-iterations)
+processes that died: [('cell3', '3'), ('cell3vev', '3'), ('maxiter1', '3')]
+VERDICT: BUG
+exit 0
+````
+### 145. The captured weight of `submode="SECTOR"` counts the elastic line: it reads 0.966 when the whole charge spectrum of a Mott chain is missing
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `certificates`
+
+**Status**: FIXED in 7966402d. When the operator keeps the charges,
+`info["captured"]` is now the share of the inelastic weight. The elastic line
+and the other states of a degenerate ground level are left out of both sides.
+NUMBERS CHANGE for `info["captured"]`: 0.966 is now 0.0000 in the script, and
+the call warns. The old number is `info["captured_total"]`, and
+`info["elastic"]` marks the poles of the line. The curves stay the same, but
+`connected=True` of `get_spin_spectral_function` now drops all the marked
+poles, also those of S+S- on a chain that conserves only the number of
+electrons
+(`tests/test_audit_2026_12_23_cert10.py::test_captured_weight_is_the_inelastic_share`,
+`::test_missing_charge_spectrum_of_a_mott_chain_warns`,
+`::test_captured_weight_from_a_degenerate_ground_level`).
+
+**Where**: `src/dmrgpy/sectordc.py` `_poles_for_pair`.
+
+The density of a half-filled Hubbard chain has the average 1, so most of
+`<n^2>` is the elastic line. The lowest states are spin states and carry no
+charge weight. The charge spectrum starts near U and is not among them. The
+ground state itself is always among the states found, so the old share passed
+the bound of 0.9 with an empty spectrum. The reader of the fix found that a
+bound on the energy that follows the largest coupling would take the spin
+levels at U=1e4 as elastic, and changed it. The second script compares the new
+share with dense matrices at U=12, 1e3 and 1e4, and for a doublet ground
+state. They agree in all printed digits.
+
+Repro, `certificates7/c1.py`:
+
+````python
+"""certificates c1: SECTOR's info["captured"] (warning below 0.9) counts the
+elastic line |<GS|B|GS>|^2, the n=0 term of the target sector when B keeps
+the charge. For a density or an Sz with a finite average that line is most
+of <B^dag B>, so the certificate passes with the whole spectrum missing.
+
+Half-filled Hubbard chain, B = A = n_i: <n>=1, and the inelastic weight sits
+near U, above all the spin states. Reference: dense diagonalization of H in
+the (Nup,Ndn) sector, built from the operators' matrices."""
+import os, sys, io, warnings, contextlib
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain, cppext
+from dmrgpy.multioperator import MO2matrix
+
+U, T, DELTA = 12.0, 1.0, 0.2
+ES = np.linspace(-1.0, 20.0, 841)
+
+
+def chain(L, version):
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(L, itensor_version=version)
+    h = 0
+    for i in range(L-1):
+        h = h + T*(fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagup[i+1]*fc.Cup[i])
+        h = h + T*(fc.Cdagdn[i]*fc.Cdn[i+1] + fc.Cdagdn[i+1]*fc.Cdn[i])
+    for i in range(L):
+        h = h + U*fc.Nup[i]*fc.Ndn[i] - (U/2)*(fc.Nup[i] + fc.Ndn[i])
+    fc.set_hamiltonian(h)
+    fc.maxm, fc.nsweeps = 64, 12
+    return fc, h
+
+
+def exact(fc, h, L, site):
+    ed = fc.get_ED_obj()
+    m = lambda op: MO2matrix(op, ed).tocsr()
+    nu = m(sum(fc.Nup[1:], fc.Nup[0])).diagonal().real
+    nd = m(sum(fc.Ndn[1:], fc.Ndn[0])).diagonal().real
+    sel = np.flatnonzero((abs(nu - L//2) < 1e-9) & (abs(nd - L//2) < 1e-9))
+    H = m(h)[sel][:, sel].toarray()
+    B = m(fc.Ntot[site])[sel][:, sel].toarray()
+    e, v = np.linalg.eigh(H)
+    b = v.conj().T @ (B @ v[:, 0])
+    return e - e[0], np.abs(b)**2
+
+
+def curve(e, w):
+    return sum(x*DELTA/np.pi/((ES - y)**2 + DELTA**2) for x, y in zip(w, e))
+
+
+def run(L, version, **kw):
+    fc, h = chain(L, version)
+    site = L//2 - 1
+    e, w = exact(fc, h, L, site)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        with contextlib.redirect_stdout(io.StringIO()):
+            _x, y, info = fc.get_dynamical_correlator(
+                name=(fc.Ntot[site], fc.Ntot[site]), submode="SECTOR",
+                sector={"Nf": L, "Sz": 0}, es=ES, delta=DELTA,
+                return_poles=True, **kw)
+    said = [str(r.message)[:110] for r in rec  # the truncation warning
+            if "account for" in str(r.message)]
+    p = np.asarray(info["energies"]); q = np.asarray(info["weights"]).real
+    inel_ed = w[1:].sum()
+    inel = q[np.abs(p) > 1e-4].sum()
+    band = ES > U/2
+    ref = curve(e, w)
+    err = np.max(np.abs(np.real(y) - ref)[band])/np.max(ref[band])
+    frac = inel/inel_ed
+    print("L=%d version=%s nex=%d" % (L, version, info["nex"]))
+    print("  elastic share of <B^dag B>, ED        %.4f" % (w[0]/w.sum()))
+    print("  captured (the certificate)            %.4f" % info["captured"])
+    print("  warnings on the captured weight       %d" % len(said), said)
+    print("  inelastic weight captured / ED        %.4f" % frac)
+    print("  lowest ED charge line at              %.3f"
+          % e[1:][w[1:] > 1e-3*inel_ed].min())
+    print("  curve above U/2: max error / ED peak  %.4f" % err)
+    # BUG: the certificate passes, silently, with more than half of the
+    # inelastic spectrum missing
+    return info["captured"] > 0.9 and not said and frac < 0.5 and err > 0.5
+
+
+bad = [run(4, "python", nex=6)]
+if cppext.available(3):
+    bad.append(run(6, 3))  # the default nex=20
+print("VERDICT: BUG" if any(bad) else "VERDICT: OK")
+````
+Observed:
+
+````
+L=4 version=python nex=6
+  elastic share of <B^dag B>, ED        0.9648
+  captured (the certificate)            0.9648
+  warnings on the captured weight       0 []
+  inelastic weight captured / ED        0.0000
+  lowest ED charge line at              10.376
+  curve above U/2: max error / ED peak  0.9895
+L=6 version=3 nex=20
+  elastic share of <B^dag B>, ED        0.9657
+  captured (the certificate)            0.9657
+  warnings on the captured weight       0 []
+  inelastic weight captured / ED        0.0000
+  lowest ED charge line at              9.595
+  curve above U/2: max error / ED peak  0.9860
+VERDICT: BUG
+exit 0
+````
+Repro, `review_cert10/r1.py`:
+
+````python
+"""review cert10 r1: the elastic line of submode="SECTOR" where one large
+coupling sets the energy scale of H. ELASTIC_TOL*scale alone called the spin
+states of a Hubbard chain at U = 1e4 elastic (J = 4e-4, scale 4e4), so
+connected=True dropped them and `captured` was 1. Also the energy distance
+between the members of a degenerate ground level, which must stay below the
+tolerance. Reference: dense diagonalization in the sector."""
+import os, sys, io, warnings, contextlib
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain, cppext, sectordc, groundstate
+from dmrgpy.multioperator import MO2matrix
+
+
+def hubbard(n, U, version):
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(n, itensor_version=version)
+    h = sum(U*fc.Nup[i]*fc.Ndn[i] for i in range(n))
+    for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+        h = h + sum(cd[i]*c[i+1] + cd[i+1]*c[i] for i in range(n-1))
+    fc.set_hamiltonian(h)
+    fc.maxm, fc.nsweeps = 40, 20
+    return fc
+
+
+def quiet(f, *a, **k):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with contextlib.redirect_stdout(io.StringIO()):
+            return f(*a, **k)
+
+
+def levels(fc, B, Q, q):
+    ed = fc.get_ED_obj()
+    H, B, Q = [MO2matrix(o, ed).toarray() for o in (fc.hamiltonian, B, Q)]
+    s = np.flatnonzero(abs(np.diag(Q).real - q) < 1e-9)
+    e, v = np.linalg.eigh(H[np.ix_(s, s)])
+    return e - e[0], abs(v.conj().T @ (B[np.ix_(s, s)] @ v[:, 0]))**2
+
+
+bad = False
+versions = ["python"] + ([3] if cppext.available(3) else [])
+for version in versions:
+    for U in (12., 1e3, 1e4):
+        fc = hubbard(4, U, version)
+        e, w = levels(hubbard(4, U, "python"), fc.Sz[0],
+                      sum(fc.Nup) + 10*sum(fc.Ndn), 22)
+        x = quiet(sectordc.sector_poles, fc, name=(fc.Sz[0], fc.Sz[0]),
+                  sector={"Nf": 4, "Sz": 0}, nex=6)
+        ref = w[1:6].sum()/w[1:].sum()
+        n = int(np.sum(x[2]["elastic"]))
+        tol = 1e-8*groundstate.energy_scale(fc)
+        print("Hubbard U=%g v=%s: first level %.2e (DMRG %.2e), 1e-8*scale "
+              "%.2e, elastic poles %d, captured %.6f, dense %.6f"
+              % (U, version, e[1], np.sort(x[0])[1], tol, n,
+                 x[2]["captured"], ref))
+        if n != 1 or abs(x[2]["captured"] - ref) > 1e-2: bad = True
+    for seed in range(4):
+        np.random.seed(seed)
+        fc = hubbard(3, 4., version)
+        e, w = levels(hubbard(3, 4., "python"), fc.Sz[0], sum(fc.Ntot), 3)
+        nex = max(k for k in range(3, 11) if e[k] - e[k-1] > 1e-2)
+        ref = w[2:nex].sum()/w[2:].sum()
+        x = quiet(sectordc.sector_poles, fc, name=(fc.Sz[0], fc.Sz[0]),
+                  sector={"Nf": 3}, nex=nex)
+        n = int(np.sum(x[2]["elastic"]))
+        print("doublet v=%s seed %d: lowest poles %s, elastic %d, captured "
+              "%.6f, dense %.6f" % (version, seed, np.sort(x[0])[:3], n,
+                                    x[2]["captured"], ref))
+        if n != 2 or abs(x[2]["captured"] - ref) > 1e-3: bad = True
+        # only the ground level asked for: both poles elastic, nothing else
+        x = quiet(sectordc.sector_poles, fc, name=(fc.Sz[0], fc.Sz[0]),
+                  sector={"Nf": 3}, nex=2)
+        n = int(np.sum(x[2]["elastic"]))
+        print("   nex=2: poles %s, elastic %d, captured %.2e (0)"
+              % (x[0], n, x[2]["captured"]))
+        if n != 2 or x[2]["captured"] > 1e-3: bad = True
+print("VERDICT: BUG" if bad else "VERDICT: OK")
+````
+Observed:
+
+````
+Hubbard U=12 v=python: first level 2.14e-01 (DMRG 2.14e-01), 1e-8*scale 6.00e-07, elastic poles 1, captured 0.999358, dense 0.999358
+Hubbard U=1000 v=python: first level 2.64e-03 (DMRG 2.64e-03), 1e-8*scale 4.01e-05, elastic poles 1, captured 1.000000, dense 1.000000
+Hubbard U=10000 v=python: first level 2.64e-04 (DMRG 2.92e-04), 1e-8*scale 4.00e-04, elastic poles 1, captured 1.000000, dense 1.000000
+doublet v=python seed 0: lowest poles [4.44089210e-16 2.44249065e-15 7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [0.0000000e+00 4.4408921e-16], elastic 2, captured 0.00e+00 (0)
+doublet v=python seed 1: lowest poles [-2.22044605e-16  4.44089210e-16  7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [-2.22044605e-16  4.44089210e-16], elastic 2, captured 0.00e+00 (0)
+doublet v=python seed 2: lowest poles [0.00000000e+00 2.22044605e-16 7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [2.22044605e-16 8.88178420e-16], elastic 2, captured 0.00e+00 (0)
+doublet v=python seed 3: lowest poles [-8.88178420e-16  2.22044605e-16  7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [ 0.00000000e+00 -1.33226763e-15], elastic 2, captured 0.00e+00 (0)
+Hubbard U=12 v=3: first level 2.14e-01 (DMRG 2.14e-01), 1e-8*scale 6.00e-07, elastic poles 1, captured 0.999358, dense 0.999358
+Hubbard U=1000 v=3: first level 2.64e-03 (DMRG 2.64e-03), 1e-8*scale 4.01e-05, elastic poles 1, captured 1.000000, dense 1.000000
+Hubbard U=10000 v=3: first level 2.64e-04 (DMRG 2.64e-04), 1e-8*scale 4.00e-04, elastic poles 1, captured 1.000000, dense 1.000000
+doublet v=3 seed 0: lowest poles [-8.88178420e-16 -2.22044605e-16  7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [0. 0.], elastic 2, captured 0.00e+00 (0)
+doublet v=3 seed 1: lowest poles [-8.88178420e-16 -2.22044605e-16  7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [-2.22044605e-16  0.00000000e+00], elastic 2, captured 0.00e+00 (0)
+doublet v=3 seed 2: lowest poles [-4.44089210e-16  2.22044605e-16  7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [-4.4408921e-16 -4.4408921e-16], elastic 2, captured 0.00e+00 (0)
+doublet v=3 seed 3: lowest poles [-4.44089210e-16  0.00000000e+00  7.86578235e-01], elastic 2, captured 0.972684, dense 0.972684
+   nex=2: poles [4.4408921e-16 0.0000000e+00], elastic 2, captured 0.00e+00 (0)
+VERDICT: OK
+````
+### 146. The warning of an unconverged conjugate gradient of CVM comes once per chain: the next curve is 0.73 of the peak off, silently
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `certificates`
+
+**Status**: FIXED in 7966402d. Every curve is judged alone and warns once,
+with its worst frequency. The warning of BiCGSTAB in `submode="CVMimag"` had
+the same defect and now comes once per call. No number changes
+(`tests/test_audit_2026_12_23_cert10.py::test_every_unconverged_cvm_curve_warns`).
+
+**Where**: `src/dmrgpy/cvm.py` `_warn_if_unconverged`.
+
+A list of the whole process kept the chains and tolerances that had already
+warned. The first warning asks for a larger `cvm_maxm`. After that change the
+same chain stayed silent, also when the new curve was not converged. In a
+conserved sector the silent curve of the script is 1.65 of the peak off. A new
+chain with the same settings warns.
+
+Repro, `certificates7/c2.py`:
+
+````python
+"""certificates c2: the warning "CVM: the correction vector did not
+converge" of the conjugate gradient is given once per (id(chain), cvm_tol)
+in a module-level set. After the first one the same chain is silent after
+cvm_maxm, the pair or the Hamiltonian changed, so raising cvm_maxm as the
+message asks makes the warning go away whether or not the solve converged.
+
+Each step is run twice: on the chain that warned before, and on a fresh
+chain with the same settings (the control). Reference: mode="ED"."""
+import os, sys, io, warnings, contextlib
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+
+L, DELTA = 10, 0.15
+ES = np.array([0.3, 0.9])
+MSG = "CVM: the correction vector did not converge"
+KEEP = []  # every chain stays alive, so no id() is used twice
+
+
+def set_h(sc, jz):
+    h = 0
+    for i in range(L-1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] \
+            + jz*sc.Sz[i]*sc.Sz[i+1]
+    sc.set_hamiltonian(h)
+
+
+def chain(jz, sector):
+    sc = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version="python")
+    sc.maxm, sc.nsweeps = 40, 10
+    KEEP.append(sc)
+    set_h(sc, jz)
+    if sector: sc.set_conserved_sector(Sz=0)  # CG is the only route there
+    else: sc.cvm_solver = "cg"
+    return sc
+
+
+def run(sc, j, maxm):
+    sc.cvm_maxm = maxm
+    kw = dict(name=(sc.Sz[j], sc.Sz[j]), es=ES, delta=DELTA)
+    with contextlib.redirect_stdout(io.StringIO()):
+        ref = np.asarray(sc.get_dynamical_correlator(
+            mode="ED", submode="INV", **kw)[1])
+        with warnings.catch_warnings(record=True) as rec:
+            warnings.simplefilter("always")
+            y = np.asarray(sc.get_dynamical_correlator(submode="CVM", **kw)[1])
+    n = sum(str(r.message).startswith(MSG) for r in rec)
+    return n, np.max(np.abs(y - ref))/np.max(np.abs(ref))
+
+
+def leg(sector):
+    bad = False
+    print("conserved sector Sz=0" if sector else "cvm_solver='cg'")
+    old = chain(1.0, sector)
+    steps = [(1.0, 0, 4), (1.0, 0, 6)] + ([] if sector else [(0.5, 4, 6)])
+    for k, (jz, j, maxm) in enumerate(steps):
+        if jz != 1.0: set_h(old, jz)
+        n, err = run(old, j, maxm)
+        if k == 0:
+            print("  Jz=%.1f site %d cvm_maxm=%d: first call, warnings %d, "
+                  "error/peak %.3f" % (jz, j, maxm, n, err))
+            continue
+        m, errn = run(chain(jz, sector), j, maxm)
+        print("  Jz=%.1f site %d cvm_maxm=%d: same chain warnings %d, "
+              "error/peak %.3f | fresh chain warnings %d, error/peak %.3f"
+              % (jz, j, maxm, n, err, m, errn))
+        # BUG: silent and more than 3% of the peak off, where a fresh chain
+        # with the same settings warns
+        if n == 0 and m > 0 and err > 0.03: bad = True
+    return bad
+
+
+bad = leg(False)
+try:
+    leg(True)  # printed only, the verdict is that of the first leg
+except Exception as err:
+    print("  sector leg raised %s: %s" % (type(err).__name__, str(err)[:200]))
+print("VERDICT: BUG" if bad else "VERDICT: OK")
+````
+Observed:
+
+````
+cvm_solver='cg'
+  Jz=1.0 site 0 cvm_maxm=4: first call, warnings 1, error/peak 4.077
+  Jz=1.0 site 0 cvm_maxm=6: same chain warnings 0, error/peak 0.733 | fresh chain warnings 1, error/peak 0.710
+  Jz=0.5 site 4 cvm_maxm=6: same chain warnings 0, error/peak 0.233 | fresh chain warnings 1, error/peak 0.233
+conserved sector Sz=0
+  Jz=1.0 site 0 cvm_maxm=4: first call, warnings 1, error/peak 5.624
+  Jz=1.0 site 0 cvm_maxm=6: same chain warnings 0, error/peak 1.652 | fresh chain warnings 1, error/peak 4.011
+VERDICT: BUG
+exit 0
+````
+### 147. `gs_energy(maxde=)` that ends above `maxde` says nothing and leaves no certificate
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `certificates`
+
+**Status**: FIXED in 7966402d. The solve is judged once at the end by its
+energy fluctuation per site (`groundstate.check_fluctuation`). A miss warns
+and names `maxdepth`, `maxm` and `cutoff`, and it warns again when the state is
+used again. `gs_certificate` keeps `fluctuation`, `maxde` and `maxm`. No energy
+changes
+(`tests/test_audit_2026_12_23_cert10.py::test_maxde_that_is_not_reached_warns_with_the_fluctuation`).
+
+**Where**: `src/dmrgpy/groundstate.py` `gs_energy`.
+
+With `maxde` the check of the last sweeps is off, since the fluctuation should
+judge the state. But when `maxdepth` was used up nothing judged it. In the
+script `maxdepth=1` ends 9.7e-3 above the ED energy, with a fluctuation of
+1.2e-2 for a bound of 1e-4. The default depth ends 5.9e-8 above ED, and there
+is no warning there after the fix.
+
+Repro, `certificates7/c3.py`:
+
+````python
+"""certificates c3: gs_energy(maxde=...) stops after maxdepth doublings
+with the energy fluctuation per site still above maxde, and says nothing:
+the sweep warning is off because the fluctuation judges the state, the
+missed fluctuation is not reported, and gs_certificate is set to None.
+
+Reference: ED energy, and the fluctuation from gs_energy_fluctuation()."""
+import os, sys, io, warnings, contextlib
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+
+L, MAXDE = 12, 1e-4
+
+
+def chain():
+    sc = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version="python")
+    h = 0
+    for i in range(L-1):
+        h = h + (sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                 + sc.Sz[i]*sc.Sz[i+1])
+    sc.set_hamiltonian(h)
+    sc.maxm, sc.nsweeps = 2, 4
+    return sc
+
+
+with contextlib.redirect_stdout(io.StringIO()):
+    e_ed = float(np.real(chain().gs_energy(mode="ED")))
+print("ED energy %.8f, maxde %.1e per site" % (e_ed, MAXDE))
+fired = []
+for label, kw in (("plain", {}),
+                  ("maxde, maxdepth=1", dict(maxde=MAXDE, maxdepth=1)),
+                  ("maxde, maxdepth=2", dict(maxde=MAXDE, maxdepth=2)),
+                  ("maxde, default (5)", dict(maxde=MAXDE))):
+    sc = chain()
+    with contextlib.redirect_stdout(io.StringIO()):
+        with warnings.catch_warnings(record=True) as rec:
+            warnings.simplefilter("always")
+            e = float(np.real(sc.gs_energy(**kw)))
+        cert = getattr(sc, "gs_certificate", None)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            d = float(np.real(sc.gs_energy_fluctuation()))/L
+    n = len([r for r in rec if issubclass(r.category, RuntimeWarning)])
+    print("%-20s E-E_ED %.2e  fluctuation/site %.2e  warnings %d  certificate %s"
+          % (label, e - e_ed, d, n, "None" if cert is None else "kept"))
+    # BUG: the tolerance asked for is missed by 3 or more, the energy is
+    # wrong above 1e-4, and nothing was warned
+    if kw and d > 3*MAXDE and e - e_ed > 1e-4 and n == 0: fired.append(label)
+print("cases that fired:", fired)
+print("VERDICT: BUG" if fired else "VERDICT: OK")
+````
+Observed:
+
+````
+ED energy -5.14209063, maxde 1.0e-04 per site
+plain                E-E_ED 2.43e-01  fluctuation/site 4.52e-02  warnings 1  certificate kept
+maxde, maxdepth=1    E-E_ED 9.73e-03  fluctuation/site 1.23e-02  warnings 0  certificate None
+maxde, maxdepth=2    E-E_ED 4.43e-05  fluctuation/site 9.72e-04  warnings 0  certificate None
+maxde, default (5)   E-E_ED 5.93e-08  fluctuation/site 3.53e-05  warnings 0  certificate None
+cases that fired: ['maxde, maxdepth=1']
+VERDICT: BUG
+exit 0
+````
+### 148. On ED three evolutions read a state of another conserved sector in the wrong basis: the total Sz is -1 for +1
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `edgeinputs`
+
+**Status**: FIXED in 5ea18b65. `evolve_and_measure(wf=)`,
+`evolution_ABA(wf=)`, `evolve_imaginary_time` and the ED correlator with a
+given state now raise ValueError for a state of another sector, as `vev` does.
+The same check is done for an operator made by `toMPO(mode="ED")` in another
+sector, in `vev`, `applyinverse`, `exponential`, sums and products
+(`edchain.edoperator_matrix`). NUMBERS CHANGE only in this case, from a wrong
+value to an error
+(`tests/test_audit_2026_12_23_edge10.py::test_an_evolution_keeps_the_charge_of_the_state_or_refuses_it`,
+`::test_an_operator_of_another_sector_is_refused`).
+
+**Where**: `src/dmrgpy/edtk/timedependent.py`;
+`src/dmrgpy/imaginarytime.py` `_ed`; `src/dmrgpy/edtk/edchain.py`.
+
+The sectors 2Sz=2 and 2Sz=-2 have the same dimension, 15 for six spins. The
+vector of one fits the matrices of the other, so no product fails. The state
+is then read as another state. The other readers of an ED state already had
+this check, and these three did not use it.
+
+Repro, `edgeinputs7/c1.py`:
+
+````python
+"""c1 (wrong number): on mode="ED", evolve_and_measure(wf=), evolution_ABA(wf=)
+and evolve_imaginary_time_and_measure(wf) read a state of another conserved
+sector of the same dimension in the basis of the chain's current sector.
+
+6 spins, H conserves Sz. The state is the ground state of 2Sz=+2, the chain is
+then moved to 2Sz=-2 (15 states each). Reference: Sz_tot is conserved, so its
+value in that state is exactly +1 at every real and imaginary time.
+A refusal (ValueError) counts as OK, as vev(wf=) does since 2026-12-06."""
+import os, sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain, timedependent
+
+n = 6
+BOUND = 1e-6
+
+
+def chain():
+    sc = spinchain.Spin_Chain([2]*n)
+    sc.mode = "ED"
+    h = 0
+    for i in range(n-1):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + 0.7*sc.Sz[i]*sc.Sz[i+1]
+    for i in range(n):
+        h = h + 0.3*(1+0.1*i)*sc.Sz[i]
+    sc.set_hamiltonian(h)
+    return sc
+
+
+def readers(sc, wf):
+    """name -> values of Sz_tot along the evolution, or the refusal"""
+    Sz = sum(sc.Sz)
+    calls = {
+        "vev (control, refuses)": lambda: [sc.vev(Sz, wf=wf, mode="ED")],
+        "evolve_and_measure": lambda: timedependent.evolve_and_measure(
+            sc, mode="ED", operator=Sz, wf=wf, nt=5, dt=0.1)[1],
+        "evolution_ABA": lambda: timedependent.evolution_ABA(
+            sc, mode="ED", B=Sz, wf=wf, nt=5, dt=0.1)[1],
+        "evolve_imaginary_time_and_measure": lambda:
+            sc.evolve_imaginary_time_and_measure(Sz, wf, 0.5, mode="ED")[1],
+    }
+    out = {}
+    for name, f in calls.items():
+        try:
+            out[name] = np.array(f(), dtype=complex)
+        except ValueError as e:
+            out[name] = "refused: " + str(e)[:90]
+    return out
+
+
+sc = chain()
+sc.set_conserved_sector(Sz=2)
+wf = sc.get_gs(mode="ED")
+print("dimension of the state:", len(wf.v))
+control = readers(sc, wf)           # the state in its own sector
+sc.set_conserved_sector(Sz=-2)
+moved = readers(sc, wf)             # the same state, chain in 2Sz=-2
+
+ok_control, bug = True, False
+for name in control:
+    a, b = control[name], moved[name]
+    if isinstance(a, str):
+        ok_control = False
+        print("%-36s own sector: %s" % (name, a))
+    else:
+        d = np.max(np.abs(a-1.0))
+        ok_control = ok_control and d < BOUND
+        print("%-36s own sector: Sz_tot(0)=%.6f, largest error %.2e"
+              % (name, a[0].real, d))
+    if isinstance(b, str):
+        print("%-36s moved chain: %s" % ("", b))
+    else:
+        d = np.max(np.abs(b-1.0))
+        bug = bug or d > BOUND
+        print("%-36s moved chain: Sz_tot(0)=%.6f, largest error %.2e (exact +1)"
+              % ("", b[0].real, d))
+if not ok_control:
+    print("the control failed, so this script decides nothing")
+print("VERDICT: BUG" if (bug and ok_control) else "VERDICT: OK")
+````
+Observed:
+
+````
+dimension of the state: 15
+vev (control, refuses)               own sector: Sz_tot(0)=1.000000, largest error 0.00e+00
+                                     moved chain: refused: vev: the state was computed in the conserved sector {'Sz': 2} and this chain is in {'Sz':
+evolve_and_measure                   own sector: Sz_tot(0)=1.000000, largest error 1.11e-16
+                                     moved chain: Sz_tot(0)=-1.000000, largest error 2.00e+00 (exact +1)
+evolution_ABA                        own sector: Sz_tot(0)=1.000000, largest error 1.11e-16
+                                     moved chain: Sz_tot(0)=-1.000000, largest error 2.00e+00 (exact +1)
+evolve_imaginary_time_and_measure    own sector: Sz_tot(0)=1.000000, largest error 6.66e-16
+                                     moved chain: Sz_tot(0)=-1.000000, largest error 2.00e+00 (exact +1)
+VERDICT: BUG
+exit 0
+````
+### 149. `random_state(mode="ED", orthogonal=)` does not read its list: the overlap with the ground state is up to 0.36 on 4 sites and 0.65 on 2 sites
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `edgeinputs`
+
+**Status**: FIXED in 5ea18b65. ED and the MPS backends now use one routine,
+`randommps.orthogonal_draw`. A state of another sector or an MPS in the list
+is refused on ED. NUMBERS CHANGE for the state that is returned: the overlap
+is now 6e-17 or less
+(`tests/test_audit_2026_12_23_edge10.py::test_random_state_is_orthogonal_to_states_of_any_norm`).
+
+**Where**: `src/dmrgpy/manybodychain.py` `random_state`.
+
+The ED branch returned a plain random state and dropped the keyword. A chain
+of two sites on v3 goes to ED by itself, so the same happens there without
+`mode="ED"`.
+
+Repro, `edgeinputs7/c2.py`:
+
+````python
+"""c2 (wrong state, silent): random_state(mode="ED", orthogonal=[...]) drops
+orthogonal=. It also happens with no mode= on a chain that falls back to ED
+(itensor_version=3 with 2 sites). Reference: the definition, <gs|x> = 0.
+Control: the same call on itensor_version="python". Five draws each."""
+import os, sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+
+BOUND = 1e-3  # above the truncation of one MPS sum
+
+
+def chain(n, version):
+    sc = spinchain.Spin_Chain([2]*n, itensor_version=version)
+    h = 0
+    for i in range(n-1):
+        h = h + sc.SS(i, i+1)
+    sc.set_hamiltonian(h + 0.2*sc.Sz[0])
+    return sc
+
+
+def worst(sc, **kw):
+    gs = sc.get_gs(**kw)
+    out = 0.
+    for _ in range(5):
+        x = sc.random_state(orthogonal=[gs], **kw)
+        out = max(out, abs(gs.dot(x))/np.sqrt(abs(gs.dot(gs)*x.dot(x))))
+    return out
+
+
+np.random.seed(1)
+py = worst(chain(4, "python"))
+ed = worst(chain(4, "python"), mode="ED")
+fb = worst(chain(2, 3))             # 2 sites on v3: ED by the fallback
+print("largest |<gs|x>| of 5 draws, 4 sites, python MPS (control): %.2e" % py)
+print("largest |<gs|x>| of 5 draws, 4 sites, mode='ED'           : %.2e" % ed)
+print("largest |<gs|x>| of 5 draws, 2 sites, v3 -> ED fallback    : %.2e" % fb)
+if py > BOUND:
+    print("the control failed, so this script decides nothing")
+print("VERDICT: BUG" if (py <= BOUND and max(ed, fb) > BOUND) else "VERDICT: OK")
+````
+Observed:
+
+````
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+largest |<gs|x>| of 5 draws, 4 sites, python MPS (control): 2.47e-16
+largest |<gs|x>| of 5 draws, 4 sites, mode='ED'           : 3.55e-01
+largest |<gs|x>| of 5 draws, 2 sites, v3 -> ED fallback    : 6.48e-01
+VERDICT: BUG
+exit 0
+````
+### 150. `random_state(orthogonal=[phi])` on the MPS backends is orthogonal only when phi has unit norm: the overlap is 0.11 and 0.13 for phi = Sz_0|gs>
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `edgeinputs`
+
+**Status**: FIXED in 5ea18b65. The states of the list are first made
+orthonormal (`randommps.orthogonal_draw`), so they can have any norm and
+overlap with each other. A list that spans the whole space raises RuntimeError
+after 20 draws, where the old loop had no end. NUMBERS CHANGE for the state
+that is returned: the largest overlap is now 7e-16, and 5e-16 for a linearly
+dependent list
+(`tests/test_audit_2026_12_23_edge10.py::test_random_state_is_orthogonal_to_states_of_any_norm`,
+`::test_random_state_with_a_linearly_dependent_list`,
+`::test_no_random_state_is_orthogonal_to_the_whole_space`).
+
+**Where**: `src/dmrgpy/randommps.py` `orthogonal_random_mps`;
+`src/dmrgpy/algebra/krylov.py` `gram_smith_single`.
+
+The projection did not divide by the norm of phi. The norm squared of
+Sz_0|gs> is 1/4, so three quarters of the overlap stay. The solvers of the
+package give normalized states to this routine and are not affected.
+
+Repro, `edgeinputs7/c3.py`:
+
+````python
+"""c3 (wrong state, silent): random_state(orthogonal=[phi]) is not orthogonal
+to phi when phi is not of unit norm, on the MPS backends. The Gram-Schmidt step
+is w - <phi|w> phi with no division by <phi|phi>, so what is left is
+<phi|w>(1-<phi|phi>). phi = Sz_0|gs> has <phi|phi> = 1/4, and 3/4 of the
+overlap stays. Reference: the definition, <phi|x> = 0. Control: phi/|phi|."""
+import os, sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+
+BOUND = 1e-3  # above the truncation of one MPS sum
+n = 6
+
+
+def worst(sc, phi):
+    out = 0.
+    for _ in range(5):
+        x = sc.random_state(orthogonal=[phi])
+        out = max(out, abs(phi.dot(x))/np.sqrt(abs(phi.dot(phi)*x.dot(x))))
+    return out
+
+
+bug, control = False, True
+for version in ("python", 3):
+    np.random.seed(1)
+    sc = spinchain.Spin_Chain([2]*n, itensor_version=version)
+    sc.maxm = 20
+    h = 0
+    for i in range(n-1):
+        h = h + sc.SS(i, i+1)
+    sc.set_hamiltonian(h)
+    phi = sc.Sz[0]*sc.get_gs()
+    nrm = np.sqrt(phi.dot(phi).real)
+    a, b = worst(sc, phi*(1./nrm)), worst(sc, phi)
+    print("%-6s |phi|=%.4f  largest normalized |<phi|x>|: unit phi %.2e, phi %.2e"
+          % (version, nrm, a, b))
+    control = control and a <= BOUND
+    bug = bug or b > BOUND
+if not control:
+    print("the control failed, so this script decides nothing")
+print("VERDICT: BUG" if (bug and control) else "VERDICT: OK")
+````
+Observed:
+
+````
+python |phi|=0.5000  largest normalized |<phi|x>|: unit phi 1.85e-16, phi 1.12e-01
+3      |phi|=0.5000  largest normalized |<phi|x>|: unit phi 4.25e-16, phi 1.25e-01
+VERDICT: BUG
+exit 0
+````
+### 151. `generate_bilinear` refuses the couplings as a matrix
+
+`bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; lens `edgeinputs`
+
+**Status**: FIXED in 5ea18b65. The couplings can be a function `f(i,j)`, an
+array, a nested list or a sparse matrix, with one row per operator of the first
+list and one column per operator of the second. Another shape raises
+ValueError. No number changes
+(`tests/test_audit_2026_12_23_edge10.py::test_ising_couplings_as_a_matrix`,
+`::test_complex_hoppings_as_a_matrix`).
+
+**Where**: `src/dmrgpy/funtk.py` `obj2fun`.
+
+The code had a branch for an array, but it compared the type with the function
+`np.array`, so it was never taken. The guide spoke only of a function, and it
+names the matrix now.
+
+Repro, `edgeinputs7/c4.py`:
+
+````python
+"""c4 (crash): generate_bilinear(J, A, B) with the couplings as a numpy matrix.
+funtk.obj2fun has a branch for an array, but it tests type(a)==np.array, and
+np.array is a function, so the branch is never taken and the call raises.
+Reference: H = sum_ij J_ij Sz_i Sz_j is diagonal, and its lowest level is the
+minimum over the 2^n Ising configurations."""
+import os, sys, itertools
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+
+n = 6
+rng = np.random.default_rng(3)
+J = np.triu(rng.normal(size=(n, n)), 1)
+exact = min(np.dot(s, J@np.array(s))
+            for s in itertools.product((-0.5, 0.5), repeat=n))
+
+
+def e0(couplings):
+    sc = spinchain.Spin_Chain([2]*n)
+    sc.set_hamiltonian(sc.generate_bilinear(couplings, sc.Sz, sc.Sz))
+    return float(np.real(sc.gs_energy(mode="ED")))
+
+
+ref = e0(lambda i, j: J[i, j])
+print("exact Ising minimum %.10f, couplings as a function %.10f" % (exact, ref))
+bug = False
+try:
+    e = e0(J)
+    print("couplings as a matrix %.10f" % e)
+    bug = abs(e-exact) > 1e-8
+except Exception as exc:
+    print("couplings as a matrix: %s: %s" % (type(exc).__name__, exc))
+    bug = True
+control = abs(ref-exact) < 1e-8
+if not control:
+    print("the control failed, so this script decides nothing")
+print("VERDICT: BUG" if (bug and control) else "VERDICT: OK")
+````
+Observed:
+
+````
+exact Ising minimum -1.9215908164, couplings as a function -1.9215908164
+couplings as a matrix: ValueError: Cannot convert object of type <class 'numpy.ndarray'> into a function
+VERDICT: BUG
+exit 0
+````
+### 152. `vev` of a number, for example of an empty sum, raises a TypeError on ED
+
+`bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; lens `edgeinputs`
+
+**Status**: FIXED in 5ea18b65. `vev`, `aMb`, `toMPO`, `applyoperator`,
+`exponential`, `is_zero_operator` and `set_hamiltonian` read a number c as c
+times the identity. A sum of ED states with `sum()` also works. No number
+changes. The zero operator, a zero H and a constant H were run on v3 and
+"python" in separate processes: no process died and all values are exact
+(`tests/test_audit_2026_12_23_edge10.py::test_a_number_is_that_number_times_the_identity`,
+`::test_a_number_in_a_conserved_sector`,
+`::test_a_constant_hamiltonian_on_ed`,
+`::test_a_sum_of_ed_states_starts_from_zero`).
+
+**Where**: `src/dmrgpy/edtk/edchain.py` `EDOperator`;
+`src/dmrgpy/mpsalgebra.py`.
+
+A sum over an empty list of terms is the number 0 in Python. The DMRG route
+turned a number into an operator, and the ED route did not. A chain of two
+sites on v3 goes to ED, so it fails there too.
+
+Repro, `edgeinputs7/c5.py`:
+
+````python
+"""c5 (crash): vev of a number, a sum over an empty list or a constant, works on
+the MPS backends (<c> = c) and raises on mode="ED", also with no mode= on a
+chain that falls back to ED (2 sites on v3). Reference: <c> = c."""
+import os, sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+
+
+def chain(n, version):
+    sc = spinchain.Spin_Chain([2]*n, itensor_version=version)
+    h = 0
+    for i in range(n-1):
+        h = h + sc.SS(i, i+1)
+    sc.set_hamiltonian(h)
+    return sc
+
+
+def read(sc, op, **kw):
+    try:
+        v = complex(sc.vev(op, **kw))
+        return v, "%.10f" % v.real
+    except Exception as exc:
+        return None, "%s: %s" % (type(exc).__name__, str(exc)[:80])
+
+
+empty = sum([])                      # no pair in range: the number 0
+bug = False
+cases = (("4 sites, python MPS (control)", 4, "python", {}),
+         ("4 sites, mode='ED'", 4, "python", {"mode": "ED"}),
+         ("2 sites, v3 -> ED fallback", 2, 3, {}))
+chains = [chain(n, version) for _, n, version, _ in cases]
+# decided per operator: a number that the control refuses decides nothing,
+# and does not hide what happens with the other one
+for name, op in (("empty sum", empty), ("0.5", 0.5)):
+    good = []
+    for (label, _, _, kw), sc in zip(cases, chains):
+        v, text = read(sc, op, **kw)
+        good.append(v is not None and abs(v-op) < 1e-8)
+        print("%-32s vev(%s): %s" % (label, name, text))
+    if not good[0]:
+        print("the control failed for vev(%s): it decides nothing" % name)
+    elif not all(good[1:]):
+        bug = True
+print("VERDICT: BUG" if bug else "VERDICT: OK")
+````
+Observed:
+
+````
+4 sites, python MPS (control)    vev(empty sum): 0.0000000000
+4 sites, mode='ED'               vev(empty sum): TypeError: EDOperator takes a MultiOperator or another EDOperator, got int. Operators built
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+2 sites, v3 -> ED fallback       vev(empty sum): TypeError: EDOperator takes a MultiOperator or another EDOperator, got int. Operators built
+4 sites, python MPS (control)    vev(0.5): 0.5000000000
+4 sites, mode='ED'               vev(0.5): TypeError: EDOperator takes a MultiOperator or another EDOperator, got float. Operators bui
+ITensor v3's two-site DMRG can't handle a chain this short (n=2 < 3 sites), using default ED routines
+2 sites, v3 -> ED fallback       vev(0.5): TypeError: EDOperator takes a MultiOperator or another EDOperator, got float. Operators bui
+VERDICT: BUG
+exit 0
+````
+### 153. The default time step of `Lindblad_Chain` is too short with a strong dephasing or with strong fields: `<Sz>` of the steady state is 0.21 and 0.66 off, silently
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `fixlast`
+
+**Status**: FIXED in 7966402d. The step follows the terms that relax the
+populations (`lindblad.rate_unit`). A dephasing jump, a field along z or an
+Ising coupling counts with 1/10 of its size when another term moves the state.
+NUMBERS CHANGE at the default step. With a dephasing of 10 the step goes from
+0.2 to 2 and the error from 0.21 to 3.6e-6. With fields of about 20
+it goes from 0.087 to 0.87 and from 0.66 to 1.7e-3, and the time from 3 to 11 s. The second call still warns that
+the evolution grows the norm in some of its steps
+(`tests/test_audit_2026_12_23_lindblad10.py::test_a_strong_dephasing_does_not_shorten_the_step`,
+`::test_strong_fields_do_not_shorten_the_step`).
+
+**Where**: `src/dmrgpy/lindblad.py` `rate_unit`.
+
+The default step came with the fix of finding 109. It was 2 over the largest
+rate, or over the largest coupling that moves the state. When all terms
+of H are diagonal it took the largest of them. A large term then gave a short
+step. But a strong dephasing makes the relaxation slower, with a rate of 0.04 here. A field along
+z does not act on the populations at all. The evolution then ends long before
+the steady state. In the second model the exact value is -0.25 on every site,
+and the old call gave values from -0.55 to 0.36.
+
+Repro, `fixlast7/c1.py`:
+
+````python
+"""Lindblad_Chain: the default step 2/rate_unit(H, jumps) counts terms that do
+not relax the state, so nk*dt ends before the relaxation and the steady state
+is wrong.
+
+rate_unit leaves diagonal terms of H out ("does not make the decay faster"),
+except (B) when every term of H is diagonal, where all of them count again
+(krylovspectrum.coefficients: `or terms`), and (A) for a diagonal jump: the
+dephasing sqrt(g) Sz counts with the rate g, although a strong dephasing makes
+the relaxation of the populations slower (about J^2/g).
+
+A. XX chain, pumped at the ends, dephasing g=10 on each site
+B. spins in unequal fields of about 20 with an Ising coupling, decay and pump:
+   the populations do not see H, <Sz> = (gu-gd)/(2(gu+gd)) on every site
+References: mode="ED" of the same call, a dense L built here with numpy, and
+the closed form of B. Control: the same call with dt=2 (the default before
+commit e9848ad0) in A and dt=1 in B. The default step of B with an exchange of
+1e-7 added to H, which does not move the exact answer, is printed too (that
+run is not made, its step is long against the fields)."""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.lindblad import Lindblad_Chain, rate_unit
+
+n = 4
+sx = np.array([[0, 1], [1, 0]])/2.
+sy = np.array([[0, -1j], [1j, 0]])/2.
+sz = np.diag([0.5, -0.5])
+
+
+def site(m, i):
+    return np.kron(np.kron(np.eye(2**i), m), np.eye(2**(n-i-1)))
+
+
+X, Y, Z = [[site(m, i) for i in range(n)] for m in (sx, sy, sz)]
+
+
+def dense_profile(H, Js):
+    """<Sz_i> of the null vector of the dense Lindbladian, trace one"""
+    d = 2**n
+    I = np.eye(d)
+    L = -1j*(np.kron(H, I) - np.kron(I, H.T))
+    for J in Js:
+        K = J.conj().T@J
+        L = L + np.kron(J, J.conj()) - 0.5*np.kron(K, I) - 0.5*np.kron(I, K.T)
+    M = np.vstack([L, np.eye(d).reshape(1, -1)])  # L rho = 0, Tr rho = 1
+    b = np.zeros(d*d + 1, dtype=complex)
+    b[-1] = 1.
+    rho = np.linalg.lstsq(M, b, rcond=None)[0].reshape(d, d)
+    gap = -np.sort(-np.linalg.eigvals(L).real)[1]
+    return np.array([np.trace(Z[i]@rho).real for i in range(n)]), gap
+
+
+def model(case, eps=0.):
+    """(chain, H, jumps, dense H, dense jumps)"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    sc.maxm = 64
+    def build(x, y, z):
+        if case == "A":
+            H = sum(x[i]*x[i+1] + y[i]*y[i+1] for i in range(n-1))
+            J = [0.6*(x[0] + 1j*y[0]), 0.6*(x[n-1] - 1j*y[n-1])]
+            J = J + [np.sqrt(10.)*z[i] for i in range(n)]
+        else:
+            w = [20., 17., 23., 19.]
+            H = sum(w[i]*z[i] for i in range(n))
+            H = H + sum(2.*z[i]*z[i+1] for i in range(n-1))
+            if eps: H = H + eps*(x[0]*x[1] + y[0]*y[1])
+            J = [np.sqrt(0.3)*(x[i] - 1j*y[i]) for i in range(n)]
+            J = J + [np.sqrt(0.1)*(x[i] + 1j*y[i]) for i in range(n)]
+        return H, J
+    H, J = build(sc.Sx, sc.Sy, sc.Sz)
+    def prod(ms):  # lists of matrices whose * is the matrix product
+        return [np.asmatrix(m) for m in ms]
+    Hd, Jd = build(prod(X), prod(Y), prod(Z))
+    sc.set_hamiltonian(H)
+    return sc, H, J, np.asarray(Hd), [np.asarray(m) for m in Jd]
+
+
+out = {}
+for case, eps, dt in (("A", 0., None), ("A", 0., 2.), ("B", 0., None),
+                      ("B", 0., 1.)):
+    sc, H, J, Hd, Jd = model(case, eps)
+    ref, gap = dense_profile(Hd, Jd)
+    lc = Lindblad_Chain(sc, J)
+    if (case, eps) not in out:
+        _, _, oe = lc.get_spectrum(mode="ED")
+        ed = np.array([oe(sc.Sz[i], 0).real for i in range(n)])
+        out[(case, eps)] = True
+        print("%s eps=%g: gap %.4f, <Sz> dense %s, mode=ED off by %.1e%s" % (
+            case, eps, gap, np.round(ref, 5), np.max(np.abs(ed-ref)),
+            "" if case == "A" else ", closed form %.5f" % (-0.2/0.8)))
+    step = 2./rate_unit(H, J) if dt is None else dt
+    t0 = time.time()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        try:
+            kw = {} if dt is None else dict(dt=dt)
+            lam, res, obs = lc.get_spectrum(**kw)
+            mz = np.array([lc.steady_state_vev(sc.Sz[i]) for i in range(n)])
+        except Exception as ex:
+            print("   dt=%.4g raised %s: %s" % (step, type(ex).__name__, ex))
+            continue
+    said = [str(x.message)[:80] for x in w if issubclass(x.category,
+            RuntimeWarning)]
+    err = np.max(np.abs(mz - ref))
+    out[(case, eps, dt)] = err
+    print("   %-8s dt=%-7.4g nk*dt*gap=%-6.3g <Sz> %s  off by %.1e  |lam0| "
+          "%.1e  res0 %.1e  %.0f s  warned %s" % (
+              "default" if dt is None else "given", step, 20*step*gap,
+              np.round(mz.real, 4), err, abs(lam[0]), abs(res[0]),
+              time.time()-t0, said), flush=True)
+
+a, a2 = out.get(("A", 0., None), 0.), out.get(("A", 0., 2.), np.inf)
+b = out.get(("B", 0., None), 0.)
+b2 = out.get(("B", 0., 1.), np.inf)
+print("B: default step %.3g, and %.3g with an exchange of 1e-7" % tuple(
+    2./rate_unit(*model("B", e)[1:3]) for e in (0., 1e-7)))
+print("A default %.1e, dt=2 %.1e;  B default %.1e, dt=1 %.1e"
+      % (a, a2, b, b2))
+print("bound: BUG when a default <Sz> is off by more than 5e-2 and its "
+      "control is at least 5 times closer")
+print("VERDICT: " + ("BUG" if (a > 5e-2 and 5*a2 < a) or
+                     (b > 5e-2 and 5*b2 < b) else "OK"))
+````
+Observed:
+
+````
+A eps=0: gap -0.0426, <Sz> dense [ 0.45809  0.15089 -0.15089 -0.45809], mode=ED off by 1.4e-14
+   default  dt=0.2     nk*dt*gap=-0.17  <Sz> [ 0.4972  0.0567 -0.3594 -0.511 ]  off by 2.1e-01  |lam0| 2.3e-02  res0 1.5e-02  3 s  warned []
+   given    dt=2       nk*dt*gap=-1.7   <Sz> [ 0.4581  0.1509 -0.1509 -0.4581]  off by 3.6e-06  |lam0| 7.3e-07  res0 1.7e-07  4 s  warned []
+B eps=0: gap -0.2985, <Sz> dense [-0.25 -0.25 -0.25 -0.25], mode=ED off by 1.4e-16, closed form -0.25000
+   default  dt=0.08696 nk*dt*gap=-0.519 <Sz> [-0.5503  0.3631 -0.1568 -0.0881]  off by 6.6e-01  |lam0| 1.5e+01  res0 3.7e-01  3 s  warned []
+   given    dt=1       nk*dt*gap=-5.97  <Sz> [-0.2508 -0.2489 -0.2503 -0.2494]  off by 1.3e-03  |lam0| 2.2e-04  res0 2.4e-04  10 s  warned ['krylov_spectrum: 19 steps of the complex branch grew the norm by more than e^1 e']
+B: default step 0.087, and 6.67 with an exchange of 1e-7
+A default 2.1e-01, dt=2 3.6e-06;  B default 6.6e-01, dt=1 1.3e-03
+bound: BUG when a default <Sz> is off by more than 5e-2 and its control is at least 5 times closer
+VERDICT: BUG
+exit 0
+````
+### 154. `get_krylov_spectrum` loses the magnons of a chain in a strong field: the first ones are 0.03 to 0.29 J off at B=10 and up to 0.85 J at B=20, with a small `res`
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `fixlast`
+
+**Status**: FIXED in 7966402d in part. The levels are better and the call
+warns, but they are still not converged. The default step is now a first
+guess. The call reads the levels it found (`krylovspectrum.step_certificate`),
+runs once more with a better step when it is needed, and gives a `StepWarning`
+when the result cannot be trusted. A given `dt` is kept and only judged.
+NUMBERS CHANGE at the default step. For a field along z the first magnon at
+B=10 is now 7.9e-3 J off on "python" and 4.0e-4 on v3, and the second one
+2.8e-2 and 6.2e-2. At B=20 the first one is 5.7e-2 and 1.6e-2 off. All these
+runs warn. At B=5 it is 6.6e-5 and 8.3e-6 off. For a field along x the first
+magnon goes from 0.10 and 0.097 to 0.063 and 0.039 J off at B=10, and from 0.33
+and 0.23 to 0.26 and 0.22 J at B=20, also with a warning
+(`tests/test_audit_2026_12_23_lindblad10.py::test_magnons_far_above_the_ground_state_are_warned`,
+`::test_the_charge_levels_do_not_spoil_the_spin_gap`,
+`::test_a_given_step_is_kept_and_judged`,
+`::test_levels_at_the_scale_of_the_exchange_take_one_run`).
+
+**Where**: `src/dmrgpy/krylovspectrum.py` `generator_unit`,
+`get_krylov_spectrum`.
+
+The method evolves in imaginary time and builds a Krylov space from the
+snapshots. The step followed the exchange and did not see a field along z. The
+magnons lie at an energy of about B, so they are damped away after one or two
+snapshots. The levels returned are then averages over the magnon band. The
+estimate `res` is below 2e-5 for the first two magnons at B=10 along z, because
+the last snapshots are all the ground state. No step resolves this band, since
+its levels are close to each other and far from the ground state. The warning
+says this and names `get_excited()`. The reader of the fix added one more
+rule: a shorter step must still separate the lowest levels, or the first run
+is kept.
+
+The second script is the table of the fixed code. Its errors are in units of
+the largest moving coupling. This is J for a field along z and B for a field
+along x.
+
+Repro, `fixlast7/c2.py`:
+
+````python
+"""get_krylov_spectrum: the default step does not see a strong field along z.
+
+generator_unit reads the terms that move a state, so H = J S.S + B sum Sz has
+the step 0.5/J at any B. The lowest excited levels are magnons at about B, and
+e^{-dt B} per step removes them from the snapshots after one or two steps: the
+levels after the ground state are then means over the magnon band, and res,
+the change with the last snapshot, does not show it. The same chain with the
+field along x has the same levels and another default step.
+
+Reference: the dense spectrum built here with numpy (and mode="ED").
+Control: the same call with a step of 1/B and 0.5/B."""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain, cppext
+from dmrgpy.krylovspectrum import generator_unit
+
+n, nlev = 6, 4
+sx = np.array([[0, 1], [1, 0]])/2.
+sy = np.array([[0, -1j], [1j, 0]])/2.
+sz = np.diag([0.5, -0.5])
+
+
+def site(m, i):
+    return np.kron(np.kron(np.eye(2**i), m), np.eye(2**(n-i-1)))
+
+
+def exact(B):
+    h = sum(site(m, i)@site(m, i+1) for i in range(n-1) for m in (sx, sy, sz))
+    return np.linalg.eigvalsh(h + B*sum(site(sz, i) for i in range(n)))[:nlev]
+
+
+def run(version, B, axis, dt, seed):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    h = sum(sc.SS(i, i+1) for i in range(n-1))
+    h = h + B*sum(sc.Sz if axis == "z" else sc.Sx)
+    sc.set_hamiltonian(h)
+    kw = {} if dt is None else dict(dt=dt)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        ev, res, _ = sc.get_krylov_spectrum(seed=seed, **kw)
+    said = [str(x.message)[:80] for x in w
+            if issubclass(x.category, RuntimeWarning)
+            and "older than" not in str(x.message)]
+    err, moved = np.full(nlev, np.inf), np.full(nlev, np.nan)
+    m = min(nlev, len(ev))
+    err[:m] = np.abs(-np.real(ev[:m]) - exact(B)[:m])
+    moved[:m] = np.abs(res[:m])
+    return err, moved, len(ev), said, 0.5/generator_unit(h)
+
+
+bad, silent, controls = [], [], {}
+for version in ["python"] + ([3] if cppext.available(3) else []):
+    for B in (2., 10., 20.):
+        if version == "python":
+            print("B=%g exact levels %s" % (B, np.round(exact(B), 5)))
+        for axis, dt in (("z", None), ("x", None), ("z", 1./B), ("z", 0.5/B)):
+            t0, errs, mv = time.time(), [], []
+            for seed in (0, 1):
+                e, r, m, said, step = run(version, B, axis, dt, seed)
+                errs.append(e); mv.append(r)
+            e = np.max(errs, axis=0)
+            print("%-6s B=%-3g along %s dt=%-14s |E-exact| worst of 2 seeds "
+                  "%s  res %s  %d levels  %.1f s  warned %s" % (
+                      version, B, axis,
+                      "default %.3g" % step if dt is None else "%.3g" % dt,
+                      np.array2string(e, precision=1),
+                      np.array2string(mv[int(np.argmax([x[1] for x in errs]))],
+                                      precision=1), m, time.time()-t0, said),
+                  flush=True)
+            if axis == "z" and dt is None:
+                if np.any(e[1:3] > 5e-2) and not said:
+                    bad.append((version, B, float(np.max(e[1:3]))))
+            elif axis == "z":
+                key = (version, B)
+                controls[key] = min(controls.get(key, np.inf),
+                                    float(np.max(e[1:3])))
+wrong = [x for x in bad if controls[x[:2]] < 0.2*x[2]]
+print("default, levels 2 and 3 off by more than 5e-2, no warning:", bad)
+print("the best control on the same chains:",
+      {k: round(v, 6) for k, v in controls.items()})
+print("bound: BUG when a default level 2 or 3 is off by more than 0.05 J and "
+      "a shorter step is at least 5 times closer")
+print("VERDICT: " + ("BUG" if wrong else "OK"))
+````
+Observed:
+
+````
+B=2 exact levels [-4.75    -4.61603 -4.25    -4.002  ]
+python B=2   along z dt=default 0.5    |E-exact| worst of 2 seeds [2.5e-11 1.8e-10 1.4e-07 4.9e-05]  res [6.9e-12 9.8e-11 3.6e-08 1.5e-07]  19 levels  1.9 s  warned []
+python B=2   along x dt=default 0.25   |E-exact| worst of 2 seeds [1.1e-08 2.5e-07 2.9e-05 3.5e-03]  res [3.5e-08 1.4e-06 2.0e-05 1.0e-04]  21 levels  1.0 s  warned []
+python B=2   along z dt=0.5            |E-exact| worst of 2 seeds [2.5e-11 1.8e-10 1.4e-07 4.9e-05]  res [6.9e-12 9.8e-11 3.6e-08 1.5e-07]  19 levels  1.1 s  warned []
+python B=2   along z dt=0.25           |E-exact| worst of 2 seeds [4.2e-08 1.7e-07 5.7e-05 1.0e-02]  res [2.5e-08 1.1e-07 2.5e-05 4.1e-03]  21 levels  1.0 s  warned []
+B=10 exact levels [-28.75    -20.61603 -20.25    -19.75   ]
+python B=10  along z dt=default 0.5    |E-exact| worst of 2 seeds [4.6e-14 1.3e-01 1.1e-01 5.9e-01]  res [2.1e-14 6.0e-06 1.6e-05 2.6e-05]  7 levels  1.0 s  warned []
+python B=10  along x dt=default 0.2    |E-exact| worst of 2 seeds [6.3e-13 1.0e-01 6.1e-02 4.1e-01]  res [2.1e-14 1.7e-04 9.8e-06 3.1e-04]  11 levels  1.0 s  warned []
+python B=10  along z dt=0.1            |E-exact| worst of 2 seeds [3.7e-12 1.9e-02 1.4e-02 1.5e-01]  res [1.8e-14 2.1e-04 7.1e-05 7.6e-04]  16 levels  1.1 s  warned []
+python B=10  along z dt=0.05           |E-exact| worst of 2 seeds [1.0e-10 3.7e-02 1.8e-02 2.0e-01]  res [4.3e-11 1.5e-03 6.1e-04 4.0e-03]  18 levels  1.1 s  warned []
+B=20 exact levels [-58.75    -40.61603 -40.25    -39.75   ]
+python B=20  along z dt=default 0.5    |E-exact| worst of 2 seeds [7.1e-14 5.3e-01 8.5e-01 4.4e+01]  res [7.1e-15 3.2e-06 3.5e-07 3.5e-09]  5 levels  1.0 s  warned []
+python B=20  along x dt=default 0.1    |E-exact| worst of 2 seeds [5.2e-13 3.3e-01 2.5e-01 6.5e-01]  res [1.6e-13 6.6e-05 2.2e-05 3.1e-05]  10 levels  1.8 s  warned []
+python B=20  along z dt=0.05           |E-exact| worst of 2 seeds [5.1e-12 1.9e-01 2.1e-01 7.3e-01]  res [1.0e-12 1.7e-04 1.4e-04 2.5e-04]  14 levels  2.3 s  warned []
+python B=20  along z dt=0.025          |E-exact| worst of 2 seeds [7.7e-11 1.3e-01 1.0e-01 5.2e-01]  res [3.3e-11 3.3e-03 3.3e-03 1.3e-02]  17 levels  2.3 s  warned []
+3      B=2   along z dt=default 0.5    |E-exact| worst of 2 seeds [9.6e-11 3.1e-10 3.8e-07 5.2e-06]  res [6.7e-11 1.9e-10 1.2e-07 9.8e-07]  20 levels  2.6 s  warned []
+3      B=2   along x dt=default 0.25   |E-exact| worst of 2 seeds [1.9e-08 1.3e-06 1.1e-04 7.9e-04]  res [1.4e-08 6.2e-07 1.2e-05 2.6e-04]  20 levels  2.5 s  warned []
+3      B=2   along z dt=0.5            |E-exact| worst of 2 seeds [9.6e-11 3.1e-10 3.8e-07 5.2e-06]  res [6.7e-11 1.9e-10 1.2e-07 9.8e-07]  20 levels  1.9 s  warned []
+3      B=2   along z dt=0.25           |E-exact| worst of 2 seeds [1.4e-06 5.9e-07 7.4e-05 2.3e-04]  res [2.1e-07 3.0e-07 2.7e-05 6.8e-05]  21 levels  1.5 s  warned []
+3      B=10  along z dt=default 0.5    |E-exact| worst of 2 seeds [1.7e-13 2.5e-02 2.9e-01 8.2e-01]  res [2.1e-14 2.7e-07 1.9e-06 5.9e-06]  7 levels  1.3 s  warned []
+3      B=10  along x dt=default 0.2    |E-exact| worst of 2 seeds [3.2e-14 9.7e-02 1.6e-01 1.8e-01]  res [2.1e-14 5.8e-05 8.8e-05 1.7e-04]  12 levels  1.2 s  warned []
+3      B=10  along z dt=0.1            |E-exact| worst of 2 seeds [3.4e-12 7.5e-03 1.1e-01 2.5e-01]  res [4.8e-13 4.2e-05 9.4e-05 1.3e-03]  16 levels  1.3 s  warned []
+3      B=10  along z dt=0.05           |E-exact| worst of 2 seeds [3.5e-10 4.3e-03 5.8e-02 1.3e-01]  res [2.4e-10 4.3e-04 4.4e-04 4.3e-03]  19 levels  1.4 s  warned []
+3      B=20  along z dt=default 0.5    |E-exact| worst of 2 seeds [1.4e-14 4.5e-01 5.2e-01 4.9e+01]  res [5.0e-14 2.9e-08 4.1e-07 9.2e-07]  5 levels  1.1 s  warned []
+3      B=20  along x dt=default 0.1    |E-exact| worst of 2 seeds [2.4e-13 2.3e-01 5.1e-01 8.0e-01]  res [4.3e-14 2.3e-05 3.6e-05 2.3e-05]  10 levels  1.1 s  warned []
+3      B=20  along z dt=0.05           |E-exact| worst of 2 seeds [2.9e-12 3.8e-02 2.0e-01 4.5e-01]  res [5.3e-13 3.4e-05 5.9e-05 1.8e-04]  15 levels  1.4 s  warned []
+3      B=20  along z dt=0.025          |E-exact| worst of 2 seeds [7.4e-11 3.5e-02 2.0e-01 4.4e-01]  res [3.8e-11 9.9e-04 8.8e-04 2.9e-03]  18 levels  1.4 s  warned []
+default, levels 2 and 3 off by more than 5e-2, no warning: [('python', 10.0, 0.13055307940960859), ('python', 20.0, 0.851057522016049), (3, 10.0, 0.2890679260422857), (3, 20.0, 0.5249444652225392)]
+the best control on the same chains: {('python', 2.0): 0.0, ('python', 10.0): 0.019398, ('python', 20.0): 0.130076, (3, 2.0): 0.0, (3, 10.0): 0.058351, (3, 20.0): 0.202961}
+bound: BUG when a default level 2 or 3 is off by more than 0.05 J and a shorter step is at least 5 times closer
+VERDICT: BUG
+exit 0
+````
+Repro, `review_lindblad10/table.py`:
+
+````python
+"""One table of the Krylov spectra at their DEFAULT step (no dt=), after the
+fix of the cluster lindblad10: the error against ED, the certificate, the
+first and the final step, the number of repetitions, the time and the kinds
+of warning.
+
+Cases: the three scripts of hunt/fixlast7 (c1, c2, c3), tests/test_lindblad.py,
+the tests of get_krylov_spectrum (test_krylov_spectrum.py,
+test_audit_2026_12_23_hunt5a.py, _spectral2.py), the chains of
+review_hunt5a/units_choice.py, and three cases no run has measured: a field
+of 5 (between the right and the wrong rows of c2), a triplet split by a weak
+field (which must NOT be warned), and the 3-spin chain of the new test.
+
+Usage: DMRGPY_SRC=<tree>/src python3 table.py [lindblad] [krylov] [slow]
+  no argument: every case but the two marked slow (c1-B and c3 V=10 at the
+  default step, whose repetition runs at a longer step).
+What to read:
+  A. `ratio` against `err <Sz>`: the claim is err = 0.2 to 3 times ratio;
+     `reps` must be 0 on the rows that were right before.
+  B. `reps` 0 and no warning on every row that is right; a StepWarning on
+     the rows of a field of 10 and 20; x and z end at the same step."""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+ROOT = "<repo>"
+sys.path.insert(0, os.environ.get("DMRGPY_SRC", ROOT + "/src"))
+import numpy as np
+from dmrgpy import bosonchain, cppext, fermionchain, spinchain
+from dmrgpy.lindblad import Lindblad_Chain, rate_unit, DT
+from dmrgpy import krylovspectrum as K
+
+ARGS = set(sys.argv[1:])
+SLOW = "slow" in ARGS
+PARTS = (ARGS - {"slow"}) or {"lindblad", "krylov"}
+
+
+def kinds(w):
+    return ",".join(sorted({x.category.__name__ for x in w
+                            if issubclass(x.category, RuntimeWarning)
+                            and "older than" not in str(x.message)})) or "-"
+
+
+# ------------------------------------------------------------ Lindblad
+
+def sp(c, i): return c.Sx[i] + 1j*c.Sy[i]
+def sm(c, i): return c.Sx[i] - 1j*c.Sy[i]
+
+
+def spins(n):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    sc.maxm = 64
+    return sc
+
+
+def xx(n, V, deph):
+    sc = spins(n)
+    H = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+            + V*sc.Sz[i]*sc.Sz[i+1] for i in range(n-1))
+    J = [0.6*sp(sc, 0), 0.6*sm(sc, n-1)]
+    return sc, H, J + [np.sqrt(deph)*sc.Sz[i] for i in range(n)], sc.Sz, {}
+
+
+def fields(n):
+    sc = spins(n)
+    w = [20., 17., 23., 19.][:n]
+    H = sum(w[i]*sc.Sz[i] for i in range(n))
+    H = H + sum(2.*sc.Sz[i]*sc.Sz[i+1] for i in range(n-1))
+    J = [np.sqrt(0.3)*sm(sc, i) for i in range(n)]
+    return sc, H, J + [np.sqrt(0.1)*sp(sc, i) for i in range(n)], sc.Sz, {}
+
+
+def one_spin(s):
+    sc = spinchain.Spin_Chain([2], itensor_version="python")
+    return (sc, s*0.8*sc.Sz[0], [np.sqrt(s*0.3)*sm(sc, 0)], sc.Sz,
+            dict(nk=10))
+
+
+def bose_hubbard():
+    L, N = 3, 2
+    bc = bosonchain.Bosonic_Chain(L, maxnb=[N+1]*L, itensor_version="python")
+    bc.maxm = 64
+    h = sum(-(bc.Adag[j+1]*bc.A[j] + bc.Adag[j]*bc.A[j+1]) for j in range(L-1))
+    h = h + 0.5*sum(bc.N[j]*(bc.N[j]-1) for j in range(L))
+    J = [(bc.Adag[j+1]+bc.Adag[j])*(bc.A[j+1]-bc.A[j]) for j in range(L-1)]
+    return bc, h, J, bc.N, dict(start=([1]*N + [0]*(L-N), [0]*(L-N) + [1]*N))
+
+
+LINDBLAD = [
+    ("c1-A XX, dephasing 10", lambda: xx(4, 0., 10.), False),
+    ("c1-B fields of 20, 4 spins", lambda: fields(4), True),
+    ("new test: fields of 20, 3 spins", lambda: fields(3), False),
+    ("c3 V=0.5 (test_lindblad, driven XXZ)", lambda: xx(4, 0.5, 0.16), False),
+    ("c3 V=4", lambda: xx(4, 4., 0.16), False),
+    ("c3 V=10", lambda: xx(4, 10., 0.16), True),
+    ("test_lindblad: decaying spin, nk=10", lambda: one_spin(1.), False),
+    ("hunt5a: decaying spin x100, nk=10", lambda: one_spin(100.), False),
+    ("hunt5a: decaying spin x0.01, nk=10", lambda: one_spin(0.01), False),
+    ("growth gate: seeded Bose-Hubbard", bose_hubbard, False),
+]
+
+
+def lindblad_table():
+    print("A. Lindblad_Chain.get_spectrum(), default step")
+    print("%-38s %8s %8s %4s %9s %9s %9s %9s %6s  %s" % (
+        "case", "dt first", "dt used", "reps", "|lam0|", "ratio", "err <O>",
+        "err gap", "time", "warned"))
+    for name, build, slow in LINDBLAD:
+        if slow and not SLOW:
+            print("%-38s (slow: run with the argument slow)" % name)
+            continue
+        try:
+            ch, H, J, ops, kw = build()
+            ch.set_hamiltonian(H)
+            lc = Lindblad_Chain(ch, J)
+            le, _, oe = lc.get_spectrum(mode="ED")
+            ref = np.array([oe(o, 0) for o in ops])
+            gap = le[1] if "start" not in kw else None
+            t0 = time.time()
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                lam, res, obs = lc.get_spectrum(**kw)
+                val = np.array([obs(o, 0) for o in ops])
+            t = time.time() - t0
+            c = lc.certificate
+            egap = (np.min(np.abs(lam[:6] - gap)) if gap is not None
+                    else np.nan)
+            print("%-38s %8.3g %8.3g %4d %9.1e %9.1e %9.1e %9.1e %5.0fs  %s"
+                  % (name, c["first_dt"], c["dt"], c["repetitions"],
+                     abs(lam[0]), c["ratio"], np.max(np.abs(val - ref)),
+                     egap, t, kinds(w)), flush=True)
+        except Exception as ex:
+            print("%-38s raised %s: %s" % (name, type(ex).__name__,
+                                           str(ex)[:90]), flush=True)
+
+
+# ------------------------------------------------------------- Krylov
+
+F = [0.031, -0.017, 0.043, 0.011, -0.029, 0.023]
+
+
+def heis(v, n=6, B=0., axis="z", fields=None, s=1., sx=0.):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    h = sum(sc.SS(i, i+1) for i in range(n-1))
+    if B: h = h + B*sum(sc.Sz if axis == "z" else sc.Sx)
+    if fields is not None:
+        h = h + sum(fields[i]*sc.Sz[i] + sx*sc.Sx[i] for i in range(n))
+    return sc, s*h
+
+
+def heis_s2(v):                          # test_audit_2026_12_23_spectral2
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=v)
+    sc.maxm, sc.nsweeps = 20, 12
+    h = 0.3*sum(sc.Sz) + 0.15*sc.Sx[0]
+    return sc, h + sum(sc.SS(i, i+1) for i in range(3))
+
+
+def dipolar(v, n=6):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    h = sum(sc.SS(i, j)*(1./(j-i)**3) for i in range(n) for j in range(i+1, n))
+    return sc, h + sum(F[i]*sc.Sz[i] for i in range(n))
+
+
+def hubbard(v, U, mu=True, n=3):
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=v)
+    if mu:                               # review_hunt5a/units_choice.py
+        h = sum(U*fc.Nup[i]*fc.Ndn[i] - (0.5*U + F[i])*fc.Ntot[i]
+                + 0.07*fc.Sz[i] for i in range(n))
+    else:                                # test_audit_2026_12_23_hunt5a.py
+        h = 0.2*fc.Nup[0] + sum(U*fc.Nup[i]*fc.Ndn[i] for i in range(n))
+    for C, D in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+        h = h - sum(D[i]*C[i+1] + D[i+1]*C[i] for i in range(n-1))
+    return fc, h
+
+
+def pt_chain(v, n=6, g=0.3):             # tests/test_nh_dmrg.py
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] for i in range(n-1))
+    return sc, h + sum(1j*g*(-1)**i*sc.Sz[i] for i in range(n))
+
+
+def hatano_nelson(v, n=6, tr=1.0, tl=0.6, gamma=0.7):
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=v)
+    h = sum(tr*fc.Cdag[i]*fc.C[i+1] + tl*fc.Cdag[i+1]*fc.C[i]
+            for i in range(n-1))
+    h = h + sum(1j*gamma*(-1)**i*fc.Cdag[i]*fc.C[i] for i in range(n))
+    h = h + sum(0.5*(fc.N[i] - 0.5)*(fc.N[i+1] - 0.5) for i in range(n-1))
+    return fc, h
+
+
+UNITS = [0.31, -0.17, 0.43, 0.11, -0.29, 0.23]
+KRYLOV = [("c2 B=%g along %s" % (B, a),
+           lambda v, B=B, a=a: heis(v, B=B, axis=a))
+          for B in (2., 10., 20.) for a in ("z", "x")]
+KRYLOV += [
+    ("not measured: B=5 along z", lambda v: heis(v, B=5.)),
+    ("not measured: triplet split by 0.01", lambda v: heis(v, B=0.01)),
+    ("test_krylov_spectrum: Heisenberg", heis),
+    ("test_krylov_spectrum: PT chain", pt_chain),
+    ("test_krylov_spectrum: asymmetric hop", hatano_nelson),
+    ("hunt5a: units x100", lambda v: heis(v, fields=UNITS, s=100.)),
+    ("hunt5a: units x0.01", lambda v: heis(v, fields=UNITS, s=0.01)),
+    ("hunt5a: Hubbard U=8, no mu", lambda v: hubbard(v, 8., mu=False)),
+    ("spectral2: 4 spins, field 0.3", heis_s2),
+    ("units_choice: weak field", lambda v: heis(v, fields=F, sx=0.05)),
+    ("units_choice: dipolar", dipolar),
+    ("units_choice: Hubbard U=2", lambda v: hubbard(v, 2.)),
+    ("units_choice: Hubbard U=8", lambda v: hubbard(v, 8.)),
+]
+
+
+def level_errors(ev, exact, hermitian, n=4):
+    """Hermitian: |E_k - exact_k|. Otherwise the distance of each of the n
+    slowest exact levels to the nearest of the first 12 found."""
+    if hermitian:
+        m = min(n, len(ev))
+        out = np.full(n, np.inf)
+        out[:m] = np.abs(np.sort(-ev.real)[:m] - np.sort(-exact.real)[:m])
+        return out
+    return np.array([np.min(np.abs(ev[:12] - x)) for x in exact[:n]])
+
+
+def krylov_table():
+    print("B. get_krylov_spectrum(), default step; |error| of the four "
+          "slowest levels in units of the largest moving coupling")
+    print("%-7s %-36s %8s %8s %4s %-5s %7s %4s %7s  %-34s %5s  %s" % (
+        "backend", "case", "dt first", "dt used", "reps", "verd", "damping",
+        "band", "resol", "errors / unit", "time", "warned"))
+    versions = ["python"] + ([3] if cppext.available(3) else [])
+    for v in versions:
+        for name, build in KRYLOV:
+            try:
+                ch, h = build(v)
+                ch.set_hamiltonian(h)
+                ch.mode = "DMRG"
+                unit = max(K.coefficients(h, moving=True))
+                exact = ch.get_krylov_spectrum(mode="ED")[0]
+                t0 = time.time()
+                with warnings.catch_warnings(record=True) as w:
+                    warnings.simplefilter("always")
+                    ev = ch.get_krylov_spectrum()[0]
+                t = time.time() - t0
+                c = ch.krylov_certificate
+                err = level_errors(ev, exact, ch.is_hermitian(h))/unit
+                fmt = lambda x: "-" if x is None else "%.3g" % x
+                print("%-7s %-36s %8.3g %8.3g %4d %-5s %7s %4d %7s  %-34s "
+                      "%4.1fs  %s" % (
+                          v, name, c["first_dt"], c["dt"], c["repetitions"],
+                          c["verdict"], fmt(c["damping"]), c["band"],
+                          fmt(c["resolution"]),
+                          np.array2string(err, precision=1), t, kinds(w)),
+                      flush=True)
+            except Exception as ex:
+                print("%-7s %-36s raised %s: %s" % (
+                    v, name, type(ex).__name__, str(ex)[:90]), flush=True)
+
+
+if "lindblad" in PARTS:
+    lindblad_table()
+if "krylov" in PARTS:
+    krylov_table()
+print("constants: krylov LEVELS %d LONG %g SHORT %g STEP_GROW %g BAND %g "
+      "BAND_LEVELS %d RESOLVE %g; lindblad DT %g" % (
+          K.LEVELS, K.LONG, K.SHORT, K.STEP_GROW, K.BAND, K.BAND_LEVELS,
+          K.RESOLVE, DT))
+````
+Observed:
+
+````
+A. Lindblad_Chain.get_spectrum(), default step
+case                                   dt first  dt used reps    |lam0|     ratio   err <O>   err gap   time  warned
+c1-A XX, dephasing 10                         2        2    0   7.3e-07   1.7e-05   3.6e-06   3.3e-07     4s  -
+c1-B fields of 20, 4 spins             (slow: run with the argument slow)
+new test: fields of 20, 3 spins            0.87     0.87    0   2.0e-04   6.8e-04   7.6e-04   6.1e-03     4s  RuntimeWarning
+c3 V=0.5 (test_lindblad, driven XXZ)          2        2    0   1.3e-06   9.3e-06   2.9e-06   8.9e-05     3s  -
+c3 V=4                                        2        4    1   1.1e-05   3.0e-04   1.2e-04   2.2e-04     8s  -
+c3 V=10                                (slow: run with the argument slow)
+test_lindblad: decaying spin, nk=10        6.67     6.67    0   1.7e-16   1.1e-15   6.8e-16   4.0e-16     0s  -
+hunt5a: decaying spin x100, nk=10        0.0667   0.0667    0   2.0e-14   1.3e-15   1.3e-17   5.3e-14     0s  -
+hunt5a: decaying spin x0.01, nk=10          667      667    0   2.2e-18   1.5e-15   5.8e-16   4.8e-18     0s  -
+<src>/dmrgpy/lindblad.py:347: RuntimeWarning: Lindblad_Chain: 7 modes with lambda ~ 0 carry a trace, so the steady state is not unique (a conserved quantity of L) and the one returned is one combination of them; give start= in the sector of
+  out = self._spectrum_ed()
+growth gate: seeded Bose-Hubbard              2        2    0   2.5e-09   1.6e-09   5.5e-01       nan     9s  RuntimeWarning
+B. get_krylov_spectrum(), default step; |error| of the four slowest levels in units of the largest moving coupling
+backend case                                 dt first  dt used reps verd  damping band   resol  errors / unit                       time  warned
+python  c2 B=2 along z                            0.5      0.5    0 ok      0.374    1       -  [9.3e-12 1.8e-10 9.7e-08 7.1e-07]   0.6s  -
+python  c2 B=2 along x                           0.25     0.25    0 ok      0.187    1       -  [1.8e-09 1.3e-07 2.7e-06 8.7e-05]   0.5s  -
+python  c2 B=10 along z                           0.5   0.0766    1 ok      0.704    5   0.655  [4.2e-12 7.9e-03 2.8e-02 1.8e-01]   1.1s  StepWarning
+python  c2 B=10 along x                           0.2   0.0773    1 ok      0.702    5   0.544  [2.7e-13 6.3e-03 1.9e-03 7.7e-03]   1.0s  StepWarning
+python  c2 B=20 along z                           0.5   0.0161    1 ok      0.314    4   0.208  [2.0e-09 5.7e-02 1.3e-01 5.4e-01]   1.0s  StepWarning
+python  c2 B=20 along x                           0.1   0.0371    1 ok      0.727    4    0.18  [4.0e-13 1.3e-02 7.2e-03 2.9e-02]   1.0s  StepWarning
+python  not measured: B=5 along z                 0.5    0.181    1 ok      0.727    4    1.62  [1.9e-12 6.6e-05 6.1e-04 8.0e-03]   1.0s  -
+python  not measured: triplet split by 0.01       0.5      0.5    0 ok      0.251    3       -  [6.4e-12 4.7e-05 3.1e-05 7.8e-05]   0.5s  -
+python  test_krylov_spectrum: Heisenberg          0.5      0.5    0 ok      0.715    1       -  [1.4e-11 2.6e-09 1.1e-07 5.8e-01]   0.5s  -
+python  test_krylov_spectrum: PT chain            0.5      0.5    0 ok    0.00237    1       -  [2.7e-06 2.6e-04 1.8e-04 2.7e-06]   0.9s  -
+python  test_krylov_spectrum: asymmetric hop      0.5      0.5    0 ok      0.406    1       -  [8.9e-06 7.9e-05 9.1e-06 9.1e-06]   1.0s  -
+python  hunt5a: units x100                      0.005    0.005    0 ok       0.42    1       -  [8.7e-12 7.7e-10 5.2e-07 6.5e-04]   0.5s  -
+python  hunt5a: units x0.01                        50       50    0 ok       0.42    1       -  [8.7e-12 7.7e-10 5.2e-07 6.5e-04]   0.5s  -
+python  hunt5a: Hubbard U=8, no mu                0.5      0.5    0 ok      0.186    3       -  [3.1e-09 2.5e-06 5.2e-05 2.9e-03]   0.5s  -
+python  spectral2: 4 spins, field 0.3             0.5      0.5    0 ok      0.487    1       -  [3.2e-13 4.8e-10 5.8e-08 7.8e-05]   0.2s  -
+python  units_choice: weak field                  0.5      0.5    0 ok      0.276    3       -  [1.6e-11 7.0e-07 1.2e-05 1.7e-05]   0.5s  -
+python  units_choice: dipolar                       2        2    0 ok       1.08    3       -  [7.3e-14 1.4e-05 1.6e-05 9.4e-05]   0.6s  -
+python  units_choice: Hubbard U=2                 0.5      0.5    0 ok      0.302    1       -  [3.3e-11 1.1e-11 4.1e-07 4.2e-05]   0.5s  -
+python  units_choice: Hubbard U=8                 0.5      0.5    0 ok      0.268    1       -  [1.5e-11 2.5e-11 1.8e-07 1.4e-06]   0.5s  -
+3       c2 B=2 along z                            0.5      0.5    0 ok      0.374    1       -  [9.6e-11 3.1e-10 3.8e-07 5.2e-06]   0.8s  -
+3       c2 B=2 along x                           0.25     0.25    0 ok      0.187    1       -  [9.6e-09 6.5e-07 1.7e-05 4.0e-04]   0.7s  -
+3       c2 B=10 along z                           0.5    0.074    1 ok      0.677    5   0.726  [4.5e-12 4.0e-04 6.2e-02 1.4e-01]   1.3s  StepWarning
+3       c2 B=10 along x                           0.2   0.0792    1 ok      0.716    5   0.642  [1.2e-13 3.9e-03 5.3e-03 4.1e-03]   1.3s  StepWarning
+3       c2 B=20 along z                           0.5   0.0107    1 ok       0.21    4   0.278  [8.5e-08 1.6e-02 2.6e-01 5.3e-01]   1.4s  StepWarning
+3       c2 B=20 along x                           0.1   0.0374    1 ok      0.727    4   0.322  [2.7e-13 1.1e-02 1.9e-02 2.3e-02]   1.3s  StepWarning
+3       not measured: B=5 along z                 0.5     0.18    1 ok      0.722    4    1.62  [9.0e-13 8.3e-06 8.1e-04 6.0e-03]   1.3s  -
+3       not measured: triplet split by 0.01       0.5      0.5    0 ok      0.251    3       -  [3.4e-11 3.5e-03 2.1e-03 1.1e-05]   0.9s  -
+3       test_krylov_spectrum: Heisenberg          0.5      0.5    0 ok      0.546    1       -  [3.2e-11 2.6e-09 7.6e-06 5.8e-01]   0.7s  -
+3       test_krylov_spectrum: PT chain            0.5      0.5    0 ok      0.272    1       -  [1.7e-05 6.4e-04 1.6e-04 1.7e-05]   2.1s  -
+3       test_krylov_spectrum: asymmetric hop      0.5      0.5    0 ok      0.401    1       -  [6.0e-06 6.1e-05 2.7e-05 2.7e-05]   2.2s  -
+3       hunt5a: units x100                      0.005    0.005    0 ok       0.42    1       -  [1.7e-10 5.3e-07 1.4e-04 3.0e-04]   0.7s  -
+3       hunt5a: units x0.01                        50       50    0 ok       0.42    1       -  [1.7e-10 5.3e-07 1.4e-04 3.0e-04]   0.8s  -
+3       hunt5a: Hubbard U=8, no mu                0.5      0.5    0 ok      0.187    3       -  [7.7e-09 2.0e-09 8.1e-04 1.5e-03]   0.9s  -
+3       spectral2: 4 spins, field 0.3             0.5      0.5    0 ok      0.487    1       -  [5.7e-13 4.0e-10 1.6e-09 1.3e-04]   0.6s  -
+3       units_choice: weak field                  0.5      0.5    0 ok      0.276    3       -  [3.6e-11 5.4e-06 1.1e-05 3.6e-06]   1.2s  -
+3       units_choice: dipolar                       2        2    0 ok       1.08    3       -  [8.9e-16 1.0e-04 1.1e-04 4.8e-06]   0.8s  -
+3       units_choice: Hubbard U=2                 0.5      0.5    0 ok      0.302    1       -  [1.6e-11 2.7e-10 5.7e-04 8.6e-05]   0.9s  -
+3       units_choice: Hubbard U=8                 0.5      0.5    0 ok      0.268    1       -  [1.6e-12 3.1e-11 7.1e-07 1.0e-06]   0.8s  -
+constants: krylov LEVELS 4 LONG 2 SHORT 1 STEP_GROW 8 BAND 0.5 BAND_LEVELS 4 RESOLVE 1; lindblad DT 2
+````
+### 155. `steady_state_vev` returns a value 0.24 off with no warning when the evolution does not reach the steady state
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `fixlast`
+
+**Status**: FIXED in 7966402d. The exact Lindbladian has an eigenvalue zero.
+The size of the one that is found, divided by the slowest decay rate, now
+certifies the steady state (`lindblad.steady_certificate`). Above 1e-3 the
+default step is made longer once, by a factor of 2 to 4, and a
+`SteadyStateWarning` comes when this is not enough. The record is in
+`lc.certificate`. NUMBERS CHANGE at the default step: V=10 goes from 0.24 to
+2.6e-3 off and from 5 to 20 s, and V=4 from 3.1e-3 to 1.2e-4 off
+(`tests/test_audit_2026_12_23_lindblad10.py::test_a_steady_state_that_is_not_reached_is_warned`,
+`::test_near_the_identity_lambda_0_is_second_order_in_the_error`).
+
+**Where**: `src/dmrgpy/lindblad.py` `_spectrum_dmrg`, `steady_state_vev`.
+
+The gap of an XX chain with a coupling V along z falls from 0.14 at V=0.5 to
+0.006 at V=10. The evolution covers the same time in all cases, so at V=10
+the slow modes are still in the state. This was an open item of hunts 5 and 6.
+At V=10 the ratio that the script prints is 8.8e-4 after the repetition. The
+warning that is still given there is the one on the growth of the norm in the
+evolution.
+
+The reader of the fix found that the ratio is too small when the steady state
+is close to the identity, as it is for a dephasing alone. There it is of
+second order in the error, and a factor now corrects for it
+(`identity_weight`). The second script shows a case where it is needed: 6.4e-3
+off at a ratio of 3.6e-4.
+
+Repro, `fixlast7/c3.py`:
+
+````python
+"""Lindblad_Chain.steady_state_vev returns a number with no warning when the
+evolution did not reach the steady state, although L has an exact zero
+eigenvalue, so |lambda_0| of the result is a free measure of the error.
+
+Model: XX chain of 4 sites with V Sz Sz, pumped at the ends and dephased, at
+the default keywords. The gap falls from 0.14 to 0.006 between V=0.5 and 10.
+Reference: the null vector of the dense Lindbladian, built here with numpy.
+Printed: the error of <Sz>, |lambda_0| over the slowest decay rate of the
+same result, and what the call said."""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.lindblad import Lindblad_Chain
+
+n = 4
+sx = np.array([[0, 1], [1, 0]])/2.
+sy = np.array([[0, -1j], [1j, 0]])/2.
+sz = np.diag([0.5, -0.5])
+X, Y, Z = [[np.kron(np.kron(np.eye(2**i), m), np.eye(2**(n-i-1)))
+            for i in range(n)] for m in (sx, sy, sz)]
+
+
+def dense_profile(V):
+    d = 2**n
+    I = np.eye(d)
+    H = sum(X[i]@X[i+1] + Y[i]@Y[i+1] + V*Z[i]@Z[i+1] for i in range(n-1))
+    Js = [0.6*(X[0] + 1j*Y[0]), 0.6*(X[n-1] - 1j*Y[n-1])]
+    Js += [0.4*Z[i] for i in range(n)]
+    L = -1j*(np.kron(H, I) - np.kron(I, H.T))
+    for J in Js:
+        K = J.conj().T@J
+        L = L + np.kron(J, J.conj()) - 0.5*np.kron(K, I) - 0.5*np.kron(I, K.T)
+    M = np.vstack([L, np.eye(d).reshape(1, -1)])
+    b = np.zeros(d*d + 1, dtype=complex)
+    b[-1] = 1.
+    rho = np.linalg.lstsq(M, b, rcond=None)[0].reshape(d, d)
+    gap = -np.sort(-np.linalg.eigvals(L).real)[1]
+    return np.array([np.trace(z@rho).real for z in Z]), gap
+
+
+silent, sane = [], False
+for V in (0.5, 4., 10.):
+    ref, gap = dense_profile(V)
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    sc.maxm = 64
+    sc.set_hamiltonian(sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                           + V*sc.Sz[i]*sc.Sz[i+1] for i in range(n-1)))
+    jumps = [0.6*(sc.Sx[0] + 1j*sc.Sy[0]), 0.6*(sc.Sx[n-1] - 1j*sc.Sy[n-1])]
+    jumps += [0.4*sc.Sz[i] for i in range(n)]
+    lc = Lindblad_Chain(sc, jumps)
+    t0 = time.time()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        mz = np.array([lc.steady_state_vev(sc.Sz[i]) for i in range(n)])
+    said = [str(x.message)[:90] for x in w
+            if issubclass(x.category, (RuntimeWarning, UserWarning))]
+    lam = lc._spectrum[0]
+    err = np.max(np.abs(mz - ref))
+    slow = np.min(-lam[1:].real[-lam[1:].real > abs(lam[0])], initial=np.inf)
+    print("V=%-4g gap %.4f  <Sz> exact %s" % (V, gap, np.round(ref, 4)))
+    print("       returned %s  off by %.1e  |lam0| %.1e  |lam0|/slowest rate "
+          "%.1e  %.0f s  warned %s" % (np.round(mz.real, 4), err, abs(lam[0]),
+                                       abs(lam[0])/slow, time.time()-t0,
+                                       said), flush=True)
+    if V == 0.5: sane = err < 1e-3
+    if err > 5e-2 and not said: silent.append((V, float(err)))
+print("control V=0.5 right to 1e-3:", sane)
+print("off by more than 5e-2 with no warning:", silent)
+print("bound: BUG when the control holds and one case is silent")
+print("VERDICT: " + ("BUG" if sane and silent else "OK"))
+````
+Observed:
+
+````
+V=0.5  gap -0.1439  <Sz> exact [ 0.1366  0.0411 -0.0411 -0.1366]
+       returned [ 0.1366  0.0411 -0.0411 -0.1366]  off by 2.9e-06  |lam0| 1.3e-06  |lam0|/slowest rate 9.3e-06  3 s  warned []
+V=4    gap -0.0368  <Sz> exact [ 0.4757  0.3863 -0.3863 -0.4757]
+       returned [ 0.4768  0.3858 -0.3883 -0.4771]  off by 3.1e-03  |lam0| 9.9e-05  |lam0|/slowest rate 2.7e-03  4 s  warned []
+V=10   gap -0.0064  <Sz> exact [ 0.4968  0.4386 -0.4386 -0.4968]
+       returned [ 0.498   0.4039 -0.3694 -0.4979]  off by 2.4e-01  |lam0| 1.5e-03  |lam0|/slowest rate 7.7e-02  5 s  warned []
+control V=0.5 right to 1e-3: True
+off by more than 5e-2 with no warning: [(10.0, 0.23625643440331548)]
+bound: BUG when the control holds and one case is silent
+VERDICT: BUG
+exit 0
+````
+Repro, `review_lindblad10/second.py`:
+
+````python
+"""Second reading of lindblad10: the cases table.py does not have.
+
+A. Lindblad chains whose steady state is the identity (Hermitian jumps), at
+   given steps and at the default one. raw = |lam0|/rate, ratio = the
+   certificate (raw times identity_weight). KEEP identity_weight only if
+   some row has err > 5e-3 with raw < 1e-3, and no row that was right
+   before (XX dephasing 10, XX V=0.5, one spin) has reps 1 or a warning;
+   else set weight = 1. XX V=10 at dt=2 settles the bound 0.1 to 10 of
+   test_a_steady_state_that_is_not_reached_is_warned.
+   Fields of 20 along x: the first guess is 0.1, a warning is expected.
+B. get_krylov_spectrum at the default step with a few low levels and the
+   next far above. Read: err of the first two levels must be small; compare
+   with the rows at the first guess (dt=0.5) and at the step that suits the
+   fourth level only (0.73/w4).
+Usage: DMRGPY_SRC=<tree>/src python3 second.py"""
+import os, sys, time, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ.get(
+    "DMRGPY_SRC", "<src>"))
+import numpy as np
+from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy.lindblad import Lindblad_Chain
+
+
+def run(call):
+    t0 = time.time()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        out = call()
+    said = sorted({x.category.__name__ for x in w
+                   if x.category.__name__ in ("StepWarning",
+                                              "SteadyStateWarning")})
+    return out, ",".join(said) or "-", time.time() - t0
+
+
+def ising(n, g):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    sc.maxm = 64
+    sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] for i in range(n-1))
+                       + sum(sc.Sx))
+    return sc, Lindblad_Chain(sc, [np.sqrt(g)*sc.Sz[i] for i in range(n)])
+
+
+def xx(n, V, deph, v="python"):
+    """the chains of c1-A and c3"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    sc.maxm = 64
+    sc.set_hamiltonian(sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                           + V*sc.Sz[i]*sc.Sz[i+1] for i in range(n-1)))
+    J = [0.6*(sc.Sx[0] + 1j*sc.Sy[0]), 0.6*(sc.Sx[n-1] - 1j*sc.Sy[n-1])]
+    return sc, Lindblad_Chain(sc, J + [np.sqrt(deph)*sc.Sz[i]
+                                       for i in range(n)])
+
+
+def one_spin():
+    sc = spinchain.Spin_Chain([2], itensor_version="python")
+    sc.set_hamiltonian(0.8*sc.Sz[0])
+    return sc, Lindblad_Chain(sc, [np.sqrt(0.3)*(sc.Sx[0] - 1j*sc.Sy[0])])
+
+
+def old_ratio(lam):
+    """|lam0| over the slowest rate above |lam0|, the rule of c3.py"""
+    x = -lam[1:].real
+    x = x[x > abs(lam[0])]
+    return abs(lam[0])/np.min(x) if len(x) else np.nan
+
+
+def fields_x(n):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    sc.maxm = 64
+    sc.set_hamiltonian(sum(f*sc.Sx[i] for i, f in enumerate([20., 17., 23.]))
+                       + sum(2.*sc.Sx[i]*sc.Sx[i+1] for i in range(n-1)))
+    jumps = [np.sqrt(0.3)*(sc.Sy[i] - 1j*sc.Sz[i]) for i in range(n)]
+    jumps += [np.sqrt(0.1)*(sc.Sy[i] + 1j*sc.Sz[i]) for i in range(n)]
+    return sc, Lindblad_Chain(sc, jumps)
+
+
+print("A. case, dt used, reps, |lam0|, old-rule ratio, raw, weight, ratio, "
+      "err, largest Re of the other modes, time, warned")
+for name, build, steps in (
+        ("Ising n=3 g=4", lambda: ising(3, 4.), (0.1, 0.3, 1.0, None)),
+        ("Ising n=4 g=10", lambda: ising(4, 10.), (0.1, 0.3, 1.0, None)),
+        ("fields 20 along x", lambda: fields_x(3), (None,)),
+        ("XX dephasing 10", lambda: xx(4, 0., 10.), (None,)),
+        ("XX V=0.5", lambda: xx(4, 0.5, 0.16), (None,)),
+        ("XX V=0.5 on v3", lambda: xx(4, 0.5, 0.16, 3), (None,)),
+        ("XX V=4", lambda: xx(4, 4., 0.16), (None,)),
+        ("XX V=10", lambda: xx(4, 10., 0.16), (2.0,)),
+        ("one decaying spin", one_spin, (None,))):
+    if "v3" in name and not cppext.available(3):
+        continue
+    for dt in steps:
+        try:
+            sc, lc = build()
+            ops = list(sc.Sx) + list(sc.Sz)
+            oe = lc.get_spectrum(mode="ED")[2]
+            ref = [oe(o, 0) for o in ops]
+            (lam, _, obs), said, t = run(lambda: lc.get_spectrum(dt=dt))
+            c = lc.certificate
+            err = max(abs(obs(o, 0) - r) for o, r in zip(ops, ref))
+            print("%-18s %-7s dt=%-7.3g %d  %.1e  %.1e  %.1e  %-5.3g  %.1e  %.1e  "
+                  "%+.1e  %.0fs %s" % (name, "default" if dt is None else "given",
+                                c["dt"], c["repetitions"], abs(lam[0]),
+                                old_ratio(lam), abs(lam[0])/c["rate"],
+                                c["ratio"]*c["rate"]/max(abs(lam[0]), 1e-300),
+                                c["ratio"], err,
+                                np.max(lam[1:].real), t, said), flush=True)
+        except Exception as ex:
+            print(name, dt, "raised", type(ex).__name__, str(ex)[:90])
+
+
+def hubbard(v, n, U):
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=v)
+    h = sum(U*fc.Nup[i]*fc.Ndn[i] - 0.5*U*fc.Ntot[i] for i in range(n))
+    for C, D in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+        h = h - sum(D[i]*C[i+1] + D[i+1]*C[i] for i in range(n-1))
+    fc.set_hamiltonian(h)
+    return fc
+
+
+print("B. case, dt used, reps, verdict, |error| of the first four distinct "
+      "levels (nearest level found), time, warned")
+for v in ["python"] + ([3] if cppext.available(3) else []):
+    for n, U in ((2, 8.), (2, 12.), (3, 8.), (3, 12.)):
+        if v == 3 and n < 3:      # v3 runs ED below 3 sites
+            continue
+        try:
+            fc = hubbard(v, n, U)
+            E = np.sort(-fc.get_krylov_spectrum(mode="ED")[0].real)
+            E = E[np.append(True, np.diff(E) > 1e-6)][:4]
+            for dt in (None, 0.5, 0.727/(E[3] - E[0])):
+                (ev, _, _), said, t = run(
+                    lambda: fc.get_krylov_spectrum(dt=dt))
+                c = fc.krylov_certificate
+                err = [np.min(np.abs(-ev.real - e)) for e in E]
+                print("%-6s n=%d U=%-3g gaps %s %-7s dt=%-7.3g %d %-5s %s "
+                      "%.1fs %s" % (v, n, U, np.round(E[1:] - E[0], 3),
+                                    "default" if dt is None else "given",
+                                    c["dt"], c["repetitions"], c["verdict"],
+                                    np.array2string(np.array(err),
+                                                    precision=1), t, said),
+                      flush=True)
+        except Exception as ex:
+            print(v, n, U, "raised", type(ex).__name__, str(ex)[:90])
+````
+Observed:
+
+````
+A. case, dt used, reps, |lam0|, old-rule ratio, raw, weight, ratio, err, largest Re of the other modes, time, warned
+Ising n=3 g=4      given   dt=0.1     0  2.5e-04  3.6e-04  3.6e-04  82.2   3.0e-02  6.4e-03  -6.8e-01  1s SteadyStateWarning
+Ising n=3 g=4      given   dt=0.3     0  5.8e-08  9.4e-08  9.4e-08  100    9.4e-06  3.5e-05  -6.1e-01  3s -
+Ising n=3 g=4      given   dt=1       0  5.8e-13  9.8e-13  9.8e-13  100    9.8e-11  1.2e-07  -6.0e-01  2s -
+Ising n=3 g=4      default dt=2       0  7.4e-14  1.2e-13  1.2e-13  100    1.2e-11  3.6e-08  -6.0e-01  2s -
+Ising n=4 g=10     given   dt=0.1     0  4.4e-02  2.1e-01  2.1e-01  2.75   5.8e-01  1.7e-01  -2.1e-01  2s SteadyStateWarning
+Ising n=4 g=10     given   dt=0.3     0  7.6e-06  3.7e-05  3.7e-05  100    3.7e-03  7.4e-04  -2.0e-01  2s SteadyStateWarning
+Ising n=4 g=10     given   dt=1       0  6.5e-10  3.2e-09  3.2e-09  100    3.2e-07  8.9e-06  -2.0e-01  3s -
+Ising n=4 g=10     default dt=2       0  4.1e-12  2.0e-11  2.0e-11  100    2.0e-09  2.8e-07  -2.0e-01  8s -
+fields 20 along x  default dt=0.348   1  5.4e-03  1.7e-02  1.7e-02  1.15   2.0e-02  3.6e-02  -3.1e-01  6s SteadyStateWarning
+XX dephasing 10    default dt=2       0  7.3e-07  1.7e-05  1.7e-05  1.55   2.6e-05  3.6e-06  -4.3e-02  6s -
+XX V=0.5           default dt=2       0  1.3e-06  9.3e-06  9.3e-06  1.5    1.4e-05  2.9e-06  -1.4e-01  3s -
+XX V=0.5 on v3     default dt=2       0  3.9e-07  2.7e-06  2.7e-06  1.37   3.7e-06  7.1e-07  -1.4e-01  5s -
+XX V=4             default dt=4       1  1.1e-05  3.0e-04  3.0e-04  1      3.0e-04  1.2e-04  -3.7e-02  9s -
+XX V=10            given   dt=2       0  1.5e-03  7.7e-02  7.7e-02  1      7.7e-02  2.4e-01  -2.0e-02  5s SteadyStateWarning
+one decaying spin  default dt=6.67    0  2.6e-16  1.7e-15  1.7e-15  70.7   1.2e-13  3.6e-16  -1.5e-01  0s -
+B. case, dt used, reps, verdict, |error| of the first four distinct levels (nearest level found), time, warned
+python n=2 U=8   gaps [0.472 3.472 5.472] default dt=0.334   1 long  [2.3e-14 1.2e-14 2.0e-12 5.2e-12] 0.4s StepWarning
+python n=2 U=8   gaps [0.472 3.472 5.472] given   dt=0.5     0 long  [3.6e-15 1.1e-14 4.6e-12 5.3e-11] 0.2s StepWarning
+python n=2 U=8   gaps [0.472 3.472 5.472] given   dt=0.133   0 ok    [1.1e-14 3.6e-15 5.4e-13 1.0e-12] 0.2s -
+python n=2 U=12  gaps [0.325 5.325 7.325] default dt=0.5     0 long  [3.7e-14 8.9e-15 1.5e-09 2.8e-09] 0.2s StepWarning
+python n=2 U=12  gaps [0.325 5.325 7.325] given   dt=0.5     0 long  [3.7e-14 8.9e-15 1.5e-09 2.8e-09] 0.2s StepWarning
+python n=2 U=12  gaps [0.325 5.325 7.325] given   dt=0.0993  0 ok    [1.0e-13 1.8e-15 2.7e-12 4.0e-12] 0.2s -
+python n=3 U=8   gaps [0.465 0.708 2.953] default dt=0.34    1 ok    [1.7e-11 1.7e-08 1.1e-07 7.4e-03] 1.0s -
+python n=3 U=8   gaps [0.465 0.708 2.953] given   dt=0.5     0 long  [1.6e-12 5.1e-09 3.9e-08 1.3e-02] 0.5s StepWarning
+python n=3 U=8   gaps [0.465 0.708 2.953] given   dt=0.246   0 ok    [3.8e-10 8.1e-08 1.4e-07 3.3e-03] 0.5s -
+python n=3 U=12  gaps [0.322 0.487 4.836] default dt=0.5     0 long  [1.1e-12 1.9e-10 5.2e-10 5.6e-02] 0.5s StepWarning
+python n=3 U=12  gaps [0.322 0.487 4.836] given   dt=0.5     0 long  [1.1e-12 1.9e-10 5.2e-10 5.6e-02] 0.5s StepWarning
+python n=3 U=12  gaps [0.322 0.487 4.836] given   dt=0.15    0 ok    [2.6e-08 8.2e-07 4.0e-07 4.0e-02] 0.5s -
+3      n=3 U=8   gaps [0.465 0.708 2.953] default dt=0.34    1 ok    [1.0e-11 1.8e-08 7.2e-09 6.4e-03] 1.7s -
+3      n=3 U=8   gaps [0.465 0.708 2.953] given   dt=0.5     0 long  [7.4e-13 5.2e-09 2.9e-09 1.1e-02] 0.7s StepWarning
+3      n=3 U=8   gaps [0.465 0.708 2.953] given   dt=0.246   0 ok    [1.9e-10 8.6e-08 1.5e-07 2.7e-03] 0.8s -
+3      n=3 U=12  gaps [0.322 0.487 4.836] default dt=0.5     0 long  [2.0e-13 1.4e-10 2.3e-11 1.2e-01] 0.8s StepWarning
+3      n=3 U=12  gaps [0.322 0.487 4.836] given   dt=0.5     0 long  [2.0e-13 1.4e-10 2.3e-11 1.2e-01] 1.1s StepWarning
+3      n=3 U=12  gaps [0.322 0.487 4.836] given   dt=0.15    0 ok    [1.9e-08 9.9e-07 1.6e-07 7.2e-02] 0.7s -
+````
+### 156. The variational correction vector always runs six sweeps, where two are enough: 2.8 times slower
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `speedv3`
+
+**Status**: FIXED in 8fd8f029. The sweeps end when the functional W moves by
+at most 1e-6 of itself, or by a tenth of the truncation loss of an average half
+sweep, and no local solve stopped at its cap. The rule is the same on v3,
+"python" and julia_live. `cvm_nsweeps` is now the largest number of sweeps.
+NUMBERS CHANGE by the error of this stop. On the two small models that were
+checked the route takes 2 sweeps, and 6 more sweeps move W by 4.1e-10 at most.
+The committed code was not timed
+(`tests/test_audit_2026_12_23_cpp10.py::test_correction_vector_stops_at_the_exact_spectrum`,
+`::test_correction_vector_stop_is_the_full_schedule`).
+
+**Where**: `src/dmrgpy/mpscpp3/chain_session.h` `ddmrg_correction_vector`;
+`src/dmrgpy/pyitensor/ddmrg.py`; `src/dmrgpy/mpsjulialive/ddmrg.jl`.
+
+This is the route `cvm_solver="variational"`. W is stationary at the solution,
+so an error of the vector enters the spectrum squared. Each frequency starts
+from the vector of the one before, and this start is already good. The
+proposed loop takes 42.3 s for 118.9 s at 14 spins. The two curves differ by
+1.4e-7 of the peak, and both are 6.6e-4 off by the truncation. The bound of the
+rule is the truncation loss, so the difference can be larger at a small
+`cvm_maxm`.
+
+Repro, `speedv37/c2.py`:
+
+````python
+"""c2: Chain::ddmrg_correction_vector (cvm_solver="variational", opt-in) runs
+all cvm_nsweeps sweeps at every frequency, though it computes W after each one
+and starts from the solution of the neighbouring frequency.
+
+present: the loop of cvm.dynamical_correlator_ddmrg, 6 sweeps (the default).
+proposed: the same session call one sweep at a time, x handed on, stopped when
+W moved by at most TOL |W| or by less than a tenth of the truncation loss of
+the sweep. It applies B and gauges x again at each sweep, which the C++ change
+does not, so its time is an upper bound.
+Reference: exact sparse matrices built here. usage: c2.py [L] [maxm]
+"""
+import os, sys, time
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import dmrgpy
+from dmrgpy import spinchain, cppext, cvm
+
+def say(*a): print(*a, flush=True)
+say("dmrgpy from", dmrgpy.__file__)
+if not cppext.available(3): sys.exit("no v3 extension: nothing measured")
+L = int(sys.argv[1]) if len(sys.argv) > 1 else 14
+M = int(sys.argv[2]) if len(sys.argv) > 2 else 32
+ETA, TOL = 0.2, 1e-6
+es = np.linspace(0.3, 2.1, 7)
+
+sc = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version=3)
+h = 0
+for i in range(L-1):
+    h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+sc.set_hamiltonian(h)
+sc.maxm, sc.nsweeps, sc.cvm_maxm = M, 12, M
+B = sc.Sz[L//2]
+if sc.get_mode() != "DMRG": sys.exit("the chain answers with ED")
+t0 = time.perf_counter(); sc.get_gs(); t_gs = time.perf_counter()-t0
+NS = int(sc.cvm_nsweeps); nmax = int(sc.cvm_local_maxiter)
+s, tm = sc._session, B.to_terms()
+
+def call(e, ns, x):
+    return s.ddmrg_correction_vector(tm, tm, float(e), ETA, float(np.real(sc.e0)),
+                                     M, ns, x0=x, local_maxiter=nmax)
+
+def present():
+    out, x, rows = [], None, []
+    for e in es:
+        o, x, sw = call(e, NS, x)
+        out.append(o); rows.append(sw)
+    return np.array(out), rows
+
+def proposed():
+    out, x, used = [], None, []
+    for e in es:
+        W0 = None
+        for k in range(NS):
+            o, x, sw = call(e, 1, x)
+            W, loss = sw[-1]["W"], 0.5*abs(sw[-1]["loss"])
+            if W0 is not None and abs(W-W0) <= max(TOL*abs(W), 0.1*loss): break
+            W0 = W
+        out.append(o); used.append(k+1)
+    return np.array(out), used
+
+with cvm._cvm_sweep_params(sc):
+    call(es[0], 1, None)                       # warm up
+    tp = []
+    for _ in range(2):
+        t0 = time.perf_counter(); y6, rows = present(); tp.append(time.perf_counter()-t0)
+    tn = []
+    for _ in range(3):
+        t0 = time.perf_counter(); y, used = proposed(); tn.append(time.perf_counter()-t0)
+for e, sw in zip(es, rows):
+    W = np.array([r["W"] for r in sw])
+    say("omega %.2f  (W(sweep)-W(last))/|W| %s  seconds %s" % (e,
+        " ".join("%.0e" % x for x in (W-W[-1])/abs(W[-1])),
+        " ".join("%.2f" % r["seconds"] for r in sw)))
+say("sweeps used by the proposed loop", used, "of", NS)
+
+def exact():
+    """<b| eta/pi [(H-E0-w)^2+eta^2]^-1 |b>, b = Sz|GS>, by sparse matrices"""
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as sl
+    sx = sp.csr_matrix([[0, .5], [.5, 0]]); sz = sp.csr_matrix([[.5, 0], [0, -.5]])
+    isy = sp.csr_matrix([[0, .5], [-.5, 0]])          # i Sy, so Sy Sy = -isy isy
+    def at(m, i): return sp.kron(sp.kron(sp.identity(2**i), m),
+                                 sp.identity(2**(L-1-i)), format="csr")
+    H = sum(at(sx, i)@at(sx, i+1) - at(isy, i)@at(isy, i+1) + at(sz, i)@at(sz, i+1)
+            for i in range(L-1)).tocsr()
+    w, v = sl.eigsh(H, k=1, which="SA", tol=1e-12)
+    b = at(sz, L//2)@v[:, 0]
+    out = []
+    for e in es:
+        K = H - (w[0]+e)*sp.identity(2**L, format="csr")
+        op = sl.LinearOperator(H.shape, dtype=float,
+                               matvec=lambda x: K@(K@x) + ETA**2*x)
+        x, fail = sl.cg(op, b, rtol=1e-11, atol=0., maxiter=20000)
+        if fail: say("reference CG not converged at", e)
+        out.append(ETA/np.pi*(b@x))
+    return np.array(out)
+
+ye = exact(); peak = np.max(np.abs(ye))
+d = np.max(np.abs(y-y6))/peak
+say("max |proposed-present| / peak %.2e" % d)
+say("max |present-exact| / peak %.2e   max |proposed-exact| / peak %.2e"
+    % (np.max(np.abs(y6-ye))/peak, np.max(np.abs(y-ye))/peak))
+r = min(tp)/min(tn)
+say("time present %.2f s  proposed %.2f s  ratio %.2f; ground state %.2f s, "
+    "share of the sweeps in the call %.2f"
+    % (min(tp), min(tn), r, t_gs, min(tp)/(min(tp)+t_gs)))
+say("VERDICT:", "BUG" if d < 1e-4 and r > 1.3 else "OK")
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+omega 0.30  (W(sweep)-W(last))/|W| 2e-11 1e-12 -1e-12 -4e-14 -6e-13 0e+00  seconds 2.52 1.67 1.57 1.57 1.56 1.55
+omega 0.60  (W(sweep)-W(last))/|W| -5e-10 -3e-13 -2e-13 -6e-14 8e-14 0e+00  seconds 2.53 2.17 2.16 2.15 2.16 2.16
+omega 0.90  (W(sweep)-W(last))/|W| -4e-11 2e-13 -4e-13 -4e-13 -8e-14 0e+00  seconds 3.12 2.69 2.68 2.67 2.68 2.69
+omega 1.20  (W(sweep)-W(last))/|W| -6e-08 -7e-11 3e-13 7e-13 -7e-14 0e+00  seconds 3.47 3.10 3.09 3.08 3.09 3.08
+omega 1.50  (W(sweep)-W(last))/|W| 4e-07 1e-07 5e-08 2e-08 6e-09 0e+00  seconds 3.59 3.27 3.30 3.29 3.28 3.28
+omega 1.80  (W(sweep)-W(last))/|W| -7e-06 -2e-07 -4e-09 -8e-11 -1e-12 0e+00  seconds 3.62 3.27 3.27 3.28 3.27 3.29
+omega 2.10  (W(sweep)-W(last))/|W| -3e-06 -3e-07 -1e-08 -4e-10 -1e-11 0e+00  seconds 3.54 3.22 3.22 3.23 3.23 3.23
+sweeps used by the proposed loop [2, 2, 2, 2, 2, 2, 2] of 6
+max |proposed-present| / peak 1.38e-07
+max |present-exact| / peak 6.55e-04   max |proposed-exact| / peak 6.55e-04
+time present 118.93 s  proposed 42.31 s  ratio 2.81; ground state 0.38 s, share of the sweeps in the call 1.00
+VERDICT: BUG
+exit 0
+````
+The second script is the check of the reader on the fixed tree. Part D is the
+number of sweeps. Its verdict BUG comes from part A, the Hermiticity test of an
+MPO, which is in the open list below.
+
+Repro, `review_cpp10/r1.py`:
+
+````python
+"""review cpp10 r1 (needs the REBUILT v3 extension). Prints, with a verdict:
+A  mpo_is_hermitian: Hermitian H (real, complex, long range) at 20, 60 and 100
+   sites, times 1, 1e3 and 1e5 and with a constant 1e4: the smallest rtol of a
+   scan that still accepts it (the code uses 1e-12), and a 1e-9 non-Hermitian
+   part must be seen at 1e-12.
+B  sum_mpo: A - A, 0*A + B, A - A' for a difference of 1e-7, v3 and "python".
+C  biorthogonal evolution with loss: error against the dense evolution, the
+   Arnoldi steps and the Lanczos ones (mpo_is_hermitian patched to True).
+D  W per sweep of the variational route on the chains of test_ddmrg_v3.py and
+   on the Kondo dimer of test_ddmrg_operator_set.py, where bounds are close to
+   the stop: with the stop, and the change of W that all sweeps would add.
+"""
+import os, sys, io, time, contextlib, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import scipy.linalg as sla
+from dmrgpy import spinchain, groundstate, cppext, biorthogonalevolution
+if not cppext.available(3): sys.exit("no v3 extension")
+warnings.simplefilter("ignore")
+bad = []
+
+
+def heis(sc, n, z=0.0, tail=0.0):
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+            for i in range(n-1))
+    if z: h = h + z*sum(sc.Sx[i]*sc.Sy[i+1] - sc.Sy[i]*sc.Sx[i+1]
+                        for i in range(n-1))
+    if tail: h = h + sum(tail/(j-i)**3*sc.Sz[i]*sc.Sz[j]
+                         for i in range(n) for j in range(i+2, min(n, i+7)))
+    return h
+
+
+print("A: smallest accepted rtol")
+for n in (20, 60, 100):
+    sc = spinchain.Spin_Chain([2]*n, itensor_version=3)
+    sc.set_hamiltonian(heis(sc, n))
+    groundstate.send_hamiltonian(sc)
+    s = sc._session
+    for name, h in (("real", heis(sc, n)), ("complex", heis(sc, n, z=0.3)),
+                    ("tail", heis(sc, n, tail=0.5)),
+                    ("*1e-6", 1e-6*heis(sc, n)), ("*1e3", 1e3*heis(sc, n)),
+                    ("*1e5", 1e5*heis(sc, n)), ("+1e4", heis(sc, n) + 1e4)):
+        H = sc.toMPO(h).cpp_handle
+        ok = [r for r in 10.0**np.arange(-16, -5) if s.mpo_is_hermitian(H, r)]
+        low = min(ok) if ok else np.inf
+        print("  n=%3d %-8s %.0e%s" % (n, name, low,
+              "   <-- a Hermitian H read as non-Hermitian" if low > 1e-12 else ""))
+        if low > 1e-12: bad.append(("A", n, name))
+    G = sc.toMPO(heis(sc, n) + 1e-9j*sc.Sz[n//2]).cpp_handle
+    print("  n=%3d 1e-9i Sz seen: %s" % (n, not s.mpo_is_hermitian(G)))
+
+print("B: sums of MPOs")
+for v in ("python", 3):
+    n = 8
+    sc = spinchain.Spin_Chain([2]*n, itensor_version=v)
+    h = heis(sc, n) + 0.5*sum((-1)**i*sc.Sz[i] for i in range(n))
+    sc.set_hamiltonian(h)
+    wf = sc.get_gs()
+    A, B = sc.toMPO(h), sc.toMPO(sc.Sz[3])
+    e, z = [complex(sc.aMb(wf, o, wf)).real for o in (A, B)]
+    zero = complex(sc.aMb(wf, A - A, wf)).real
+    keep = complex(sc.aMb(wf, 0.0*A + B, wf)).real
+    d = max(abs(complex(sc.aMb(wf, sc.toMPO(h + 1e-7*sc.Sz[i]) - A, wf)).real/1e-7
+                - complex(sc.vev(sc.Sz[i])).real) for i in range(n))
+    print("  %-7s <A-A> %.1e  <0*A+B>-<B> %.1e  close difference %.1e"
+          % (v, zero, keep - z, d))
+    if not (abs(zero) < 1e-12*abs(e) and abs(keep-z) < 1e-12 and d < 1e-5):
+        bad.append(("B", v))
+
+print("C: biorthogonal evolution with loss, 6 sites, dt=0.1, 8 steps")
+SX, SY = np.array([[0, .5], [.5, 0]]), np.array([[0, -.5j], [.5j, 0]])
+SZ = np.diag([.5, -.5])
+op = lambda o, i, n: np.kron(np.kron(np.eye(2**i), o), np.eye(2**(n-1-i)))
+n, nt, dt = 6, 9, 0.1
+for k in (1.0, 2.0, 4.0):
+    H = sum(op(o, i, n)@op(o, i+1, n) for i in range(n-1) for o in (SX, SY, SZ))
+    H = H - 1j*k*sum(op(SZ, i, n) + .5*np.eye(2**n) for i in range(1, n, 2))
+    v = np.zeros(2**n, complex); v[int("10"*(n//2), 2)] = 1
+    ref = []
+    for t in dt*np.arange(nt):
+        r, l = sla.expm(-1j*t*H)@v, sla.expm(-1j*t*H.conj().T)@v
+        ref.append(np.vdot(l, op(SZ, 2, n)@r)/np.vdot(l, r))
+    for ver, lanczos in ((3, False), (3, True), ("python", False)):
+        sc = spinchain.Spin_Chain([2]*n, itensor_version=ver)
+        sc.maxm, sc.cutoff = 32, 1e-12
+        sc.set_hamiltonian(sum((-1)**i*sc.Sz[i] for i in range(n)))
+        wf = sc.get_gs()
+        h = heis(sc, n) + sum(-1j*k*(sc.Sz[i] + .5) for i in range(1, n, 2))
+        sc.set_hamiltonian(h)
+        cls = cppext.get_backend(3).Chain
+        keep = cls.mpo_is_hermitian
+        if lanczos: cls.mpo_is_hermitian = lambda self, H, rtol=1e-12: True
+        try:
+            out = sc.evolve_and_measure_biorthogonal(sc.Sz[2], wf, nt=nt, dt=dt)[1]
+        finally:
+            cls.mpo_is_hermitian = keep
+        err = np.max(np.abs(np.asarray(out) - np.array(ref)))
+        print("  k=%.0f %-7s %-8s error %.1e" % (k, ver,
+              "Lanczos" if lanczos else "Arnoldi", err))
+        if k == 2.0 and not lanczos and err > 1e-3: bad.append(("C", ver, err))
+
+print("D: W per sweep of the variational route")
+from dmrgpy import ysr
+def session_run(ch, A, B, es, eta, m, ns, nmax):
+    from dmrgpy import cvm
+    ch.cvm_maxm = m
+    ch.get_gs(); s = ch._session; x = None
+    e0 = float(np.real(ch.e0))
+    with cvm._cvm_sweep_params(ch):
+        for e in es:
+            t0 = time.time()
+            o, xn, sw = s.ddmrg_correction_vector(A.to_terms(), B.to_terms(),
+                float(e), eta, e0, m, ns, x0=x, local_maxiter=nmax)
+            t0 = time.time() - t0
+            W = [r["W"] for r in sw]
+            # what further sweeps would change: go on from the result
+            y, worst = xn, 0.0
+            for _ in range(6):
+                _, y, more = s.ddmrg_correction_vector(A.to_terms(),
+                    B.to_terms(), float(e), eta, e0, m, 1, x0=y,
+                    local_maxiter=nmax)
+                worst = max(worst, abs(more[-1]["W"] - W[-1])/abs(W[-1]))
+            print("    e=%.2f sweeps %d %.1fs  dW/W %s  loss/W %.1e  6 more "
+                  "sweeps move W by %.1e" % (e, len(W), t0, " ".join(
+                  "%.0e" % (abs(a-b)/abs(W[-1])) for a, b in zip(W, W[1:])),
+                  0.5*abs(sw[-1]["loss"]/W[-1]), worst))
+            x = xn
+for ver in ("python", 3):
+    with contextlib.redirect_stdout(io.StringIO()):
+        sc = spinchain.Spin_Chain([2]*6, itensor_version=ver)
+        sc.set_hamiltonian(heis(sc, 6) + 0.3*sc.Sz[0])
+        sc.maxm, sc.nsweeps = 60, 12
+        sc.get_gs()
+    print("  %s, 6 spins (bound 1e-9)" % ver)
+    session_run(sc, sc.Sz[1], sc.Sz[1], (-0.5, 0.3, 1.0, 2.2), 0.3, 60, 8, 200)
+import importlib.util
+root = os.path.join(os.path.dirname(os.path.abspath(os.environ["DMRGPY_SRC"])), "tests")
+sys.path.insert(0, root)
+spec = importlib.util.spec_from_file_location("tos", os.path.join(root, "test_ddmrg_operator_set.py"))
+tos = importlib.util.module_from_spec(spec); spec.loader.exec_module(tos)
+for ver in ("python", 3):
+    fc, A, B = tos._dimer(3, ver)
+    print("  %s, Kondo dimer (bound 1e-5)" % ver)
+    session_run(fc, A, B, (0.0, 0.3), 0.02, 16, 4, 2000)
+
+print("failed:", bad)
+print("VERDICT:", "BUG" if bad else "OK")
+````
+Observed:
+
+````
+A: smallest accepted rtol
+  n= 20 real     1e-14
+  n= 20 complex  1e-14
+  n= 20 tail     1e-14
+  n= 20 *1e-6    1e-14
+  n= 20 *1e3     1e-12
+  n= 20 *1e5     1e-10   <-- a Hermitian H read as non-Hermitian
+  n= 20 +1e4     1e-14
+  n= 20 1e-9i Sz seen: True
+  n= 60 real     1e-14
+  n= 60 complex  1e-14
+  n= 60 tail     1e-14
+  n= 60 *1e-6    1e-14
+  n= 60 *1e3     1e-12
+  n= 60 *1e5     1e-09   <-- a Hermitian H read as non-Hermitian
+  n= 60 +1e4     1e-14
+  n= 60 1e-9i Sz seen: True
+  n=100 real     1e-14
+  n=100 complex  1e-14
+  n=100 tail     1e-14
+  n=100 *1e-6    1e-14
+  n=100 *1e3     1e-11   <-- a Hermitian H read as non-Hermitian
+  n=100 *1e5     1e-08   <-- a Hermitian H read as non-Hermitian
+  n=100 +1e4     1e-13
+  n=100 1e-9i Sz seen: True
+B: sums of MPOs
+  python  <A-A> 4.9e-16  <0*A+B>-<B> -5.6e-17  close difference 2.7e-08
+  3       <A-A> -2.1e-15  <0*A+B>-<B> -1.3e-15  close difference 1.5e-08
+C: biorthogonal evolution with loss, 6 sites, dt=0.1, 8 steps
+  k=1 3       Arnoldi  error 2.1e-06
+  k=1 3       Lanczos  error 2.1e-06
+  k=1 python  Arnoldi  error 2.1e-06
+  k=2 3       Arnoldi  error 3.8e-06
+  k=2 3       Lanczos  error 3.8e-06
+  k=2 python  Arnoldi  error 3.8e-06
+  k=4 3       Arnoldi  error 3.0e-05
+  k=4 3       Lanczos  error 3.0e-05
+  k=4 python  Arnoldi  error 3.0e-05
+D: W per sweep of the variational route
+  python, 6 spins (bound 1e-9)
+    e=-0.50 sweeps 2 0.0s  dW/W 3e-15  loss/W 2.4e-15  6 more sweeps move W by 9.0e-15
+    e=0.30 sweeps 2 0.0s  dW/W 2e-14  loss/W 1.3e-14  6 more sweeps move W by 1.4e-14
+    e=1.00 sweeps 2 0.0s  dW/W 1e-14  loss/W 5.2e-15  6 more sweeps move W by 1.4e-14
+    e=2.20 sweeps 2 0.0s  dW/W 2e-15  loss/W 2.1e-15  6 more sweeps move W by 2.3e-15
+  3, 6 spins (bound 1e-9)
+    e=-0.50 sweeps 2 0.0s  dW/W 7e-15  loss/W 2.7e-15  6 more sweeps move W by 6.5e-15
+    e=0.30 sweeps 2 0.0s  dW/W 1e-14  loss/W 6.1e-15  6 more sweeps move W by 1.5e-14
+    e=1.00 sweeps 2 0.0s  dW/W 4e-15  loss/W 2.5e-15  6 more sweeps move W by 8.7e-15
+    e=2.20 sweeps 2 0.0s  dW/W 5e-16  loss/W 2.0e-16  6 more sweeps move W by 2.7e-16
+  python, Kondo dimer (bound 1e-5)
+    e=0.00 sweeps 2 7.0s  dW/W 1e-11  loss/W 6.9e-07  6 more sweeps move W by 7.8e-12
+    e=0.30 sweeps 2 11.2s  dW/W 6e-11  loss/W 2.9e-06  6 more sweeps move W by 2.5e-11
+  3, Kondo dimer (bound 1e-5)
+    e=0.00 sweeps 2 6.5s  dW/W 5e-11  loss/W 6.9e-07  6 more sweeps move W by 5.8e-11
+    e=0.30 sweeps 2 8.4s  dW/W 5e-11  loss/W 2.9e-06  6 more sweeps move W by 4.1e-10
+failed: [('A', 20, '*1e5'), ('A', 60, '*1e5'), ('A', 100, '*1e3'), ('A', 100, '*1e5')]
+VERDICT: BUG
+````
+## Findings of hunts 8 to 10
+
+Hunt 8 looked at the parts that no hunt had covered so far, and at speed. The
+new parts are the certificates of the NRG of clusters and junctions, the real
+time window of the infinite chain, the effective Hamiltonians and the rest of
+the Kondo routes. The outputs are of the fifth frozen copy, the tree before the
+fixes of this hunt, so a verdict BUG here is the state before the fix.
+
+Hunt 9 worked in another way. Its scripts draw a random model and random calls
+from a seed, and compare each result with a dense matrix (ED), or with free
+fermions on an infinite chain. A seed names a case. The scripts ran on the tree
+with the fixes of hunt 7, before the last one of them. That one, the zero state of
+185, was made because of these runs. The table is what ran.
+
+| Cases | Script | Seeds | Checks | Failed, raised or aborted |
+|---|---|---|---|---|
+| static, readers and states | `fuzzstatic9/f1.py` | 862 | 41413 | 2, 96, 3 |
+| static, solvers and copies | `fuzzstatic9/f2.py` | 233 | 5128 | 2, 0, 0 |
+| spectra | `fuzzdynamic9/f1.py` | 251 | 1663 | 11, 2, 1 |
+| time evolution | `fuzzdynamic9/f2.py` | 821 | 8843 | 90, 0, 0 |
+| finite temperature | `fuzzthermal9/f1.py` | 202 | not counted | 0, 0, 0 |
+| non-Hermitian | `fuzzthermal9/f2.py` | 303 | not counted | 4, 11, 0 |
+| infinite chains | `fuzzinfinite9/f1.py` | 422 | not counted | 36, 51, 0 |
+
+Of the 11 cases that raised in the non-Hermitian script, three are a process that
+stopped, run in its own fork. The second script of the infinite chains and the
+scripts of the NRG and of the operators ran at the end of the night, on the tree
+with the fixes of 176 to 184:
+
+| Cases | Script | Seeds | Failed, raised or stopped by time |
+|---|---|---|---|
+| NRG | `fuzznrg9/f1.py` | 691 | 23, 9, 0 |
+| NRG with pairing | `fuzznrg9/f2.py` | 260 | 5, 2, 0 |
+| operators | `fuzzoperators9/f1.py` | 113 | 1, 16, 1 |
+| conversions, couplings | `fuzzoperators9/f2.py` | 383 | 3, 23, 0 |
+| excitations and window | `fuzzinfinite9/f2.py` | 379 | 0, 3, 0 |
+
+The seven seeds of 185 and the seed 687 of the time evolution passed on the final
+tree. None of the NRG failures is a defect that we can name. The free moment of J = 0 is
+off on the first two shells that are truncated at `keep=300`. At `keep=900`, near
+the default of 800, one shell is still at S = 0.674 for 0.693. The others are truncated runs
+just above the bound of the script. Hunt 10 was a short one, over the code of the
+fixes of 157 to 184. It had seven claims, and the runs confirmed five of them, 186 to
+190. The helper modules
+`fcommon.py`, `fuzzlib.py` and `finf_common.py` are not printed here. The failed
+seeds of hunt 9 were run again on the fixed tree. Findings 157 to 174 are those of
+hunt 8, 175 is a missing operator, 176 to 185 and 191 come from the random cases,
+and 186 to 190 from hunt 10.
+
+### 157. At T = 0 the certificates of the cluster NRG are divided by a peak that is 68 to 182 times the unitarity bound: the pole of the zero mode of the finite chain
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `certnrg`
+
+**Status**: FIXED in 5e5902a1. The certificates read their curves with the scale
+of the last shell and with a floor, as `cluster_didv` reads the result
+(`nrgclustermps._read_scales`). NUMBERS CHANGE for `basis_change`,
+`handover_change` and `tail_against_task` at T = 0. The poles and the curves do
+not move
+(`tests/test_audit_2026_12_23_certs11.py::test_the_certificates_read_the_spectrum_above_the_last_shell`).
+
+**Where**: `src/dmrgpy/nrgclustermps.py` `_phase_b`, `_curves`.
+
+A finite chain with an even number of Wilson sites on one orbital has a zero mode.
+Its pole sits far below the last shell. The curves of the certificates took the
+smallest pole as the crossover of the kernel, so this pole became a very high
+peak, and every change was measured against it. At n=28 and `maxm=24` the
+`basis_change` reads 1 on the old grid and 0.523 on the physical window. With
+n=25 there is no zero mode, and the two numbers are close. The value of
+`converged` was False in both ways in the four runs.
+
+Repro, `certnrg8/c1.py`:
+
+````python
+"""Certificates of cluster_poles / head_tail_poles(info=True) at T = 0 (the
+default T). Their curves are broadened with omega0 = the smallest nonzero
+|pole| and read down to 1e-3 omega_N, with neither the omega_N nor the floor
+that nrgspectral.curve needs there. A cluster with an even number of Wilson
+sites on one orbital has a zero mode of the finite chain, whose pole at
+|w| << omega_N gives a spike far above the physical spectrum, and
+basis_change and handover_change are divided by it.
+
+Independent references: a symmetric level has A(w) <= 1/(pi Gamma) per spin
+(unitarity, Friedel), and the exact start shell on the same Wilson chain
+(nrgspectral.impurity_poles, no MPS head) gives the physical curve.
+"""
+import os, sys, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import nrgclustermps as ncm, nrgspectral as ns
+
+D, U, GAMMA, B, KEEP = 0.5, 0.2, 0.05, 0.5, 120
+KEY = "o0_up"
+unit = 1.0/(np.pi*GAMMA)
+
+
+def level(fc, pos):
+    p = pos[0]
+    return -0.5*U*(fc.Nup[p] + fc.Ndn[p]) + U*fc.Nup[p]*fc.Ndn[p]
+
+
+def exact(n):
+    a, Z = np.array([[0., 1.], [0., 0.]]), np.diag([1., -1.])
+    cu, cd = np.kron(a, np.eye(2)), np.kron(Z, a)
+    nu, nd = cu.T @ cu, cd.T @ cd
+    E, F, ops = ns.dense_cluster_blocks(-0.5*U*(nu + nd) + U*nu @ nd, [cu],
+                                        [cd], v=[1.0], tips={"o0": 0})
+    st = ns.fermion_impurity_shell(E, F, ops)
+    return ns.impurity_poles(st, GAMMA, n=n, D=D, keep=400, T=0.0)
+
+
+def run(n, maxm, es=None):
+    np.random.seed(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ncm.cluster_poles(level, [1.0], GAMMA, {"o0": 0}, nh=5, k0=1,
+                                 n=n, D=D, maxm=maxm, nsweeps=8, keep=KEEP,
+                                 T=0.0, itensor_version="python", info=True,
+                                 es=es, b=B)
+
+
+bug = False
+for n, maxm in [(24, 8), (28, 8), (28, 24), (25, 8)]:
+    r, info = run(n, maxm)
+    om, wt = r.by_operator[KEY]
+    wN = float(r.tail.omega_n[-1])
+    # the grid of the certificates, from CHECK_LOW omega_N up
+    x = np.logspace(np.log10(1e-3*wN), 0.0, 300)
+    peak = np.max(np.abs(ns.curve(np.r_[-x[::-1], x], om, wt, b=B)))
+    # the physical window: from FLOOR omega_N up, as nrgspectral.curve reads
+    y = np.logspace(np.log10(ns.FLOOR*wN), 0.0, 200)
+    phys = np.r_[-y[::-1], y]
+    r2, info2 = run(n, maxm, es=phys)
+    A = ns.curve(phys, *r2.by_operator[KEY], b=B)
+    rx = exact(n)
+    Ax = ns.curve(phys, *rx.by_operator[KEY], b=B)
+    err = np.max(np.abs(A - Ax))/np.max(Ax)
+    pos = np.min(np.abs(om[om != 0.0]))
+    print("n=%d maxm=%d  omega_N %.2e  smallest nonzero |pole|/omega_N %.1e  "
+          "weight below omega_N/10 %.1e" % (
+              n, maxm, wN, pos/wN, np.sum(wt[np.abs(om) < 0.1*wN])))
+    print("   peak of the certificate / unitarity bound 1/(pi Gamma): %.3g ; "
+          "peak in the physical window / bound: %.3g (exact shell %.3g)"
+          % (peak/unit, np.max(A)/unit, np.max(Ax)/unit))
+    print("   distance to the exact shell in the physical window: %.3g of "
+          "its peak" % err)
+    spoiled = False
+    for name, tol in (("basis_change", ncm.BASIS_CHANGE_TOL),
+                      ("handover_change", ncm.HANDOVER_CHANGE_TOL)):
+        if info[name] is None or info2[name] is None:
+            print("   %s not computed" % name)
+            continue
+        a, b = info[name]["max"], info2[name]["max"]
+        ratio = max(a, b)/max(min(a, b), 1e-300)
+        side = (a <= tol) != (b <= tol)
+        print("   %-15s default grid %.3g | physical window %.3g | bound %g "
+              "%s" % (name, a, b, tol,
+                      "<-- the verdict of the certificate changes" if side
+                      else ""))
+        # a change is only read where it is not rounding
+        spoiled = spoiled or side or (max(a, b) > 0.1*tol and ratio > 3.0)
+    print("   converged: default %s, physical window %s"
+          % (info["converged"], info2["converged"]))
+    if peak > 3.0*unit and spoiled:
+        bug = True
+print("(n = 25 is the control: an even number of sites, no zero mode)")
+print("Bound: BUG when the peak that divides the certificates is above 3 "
+      "times the unitarity bound and a certificate moves by more than 3 "
+      "times, or across its bound, on the physical window")
+print("VERDICT:", "BUG" if bug else "OK")
+````
+Observed:
+
+````
+<scratch>/hunt/certnrg8/c1.py:32: ExperimentalWarning: dense_cluster_blocks() is experimental (capability 'stm.nrg_cluster'): its validation tests (ED on two models and a second MPS backend at a larger size) are not written down yet, so che
+  E, F, ops = ns.dense_cluster_blocks(-0.5*U*(nu + nd) + U*nu @ nd, [cu],
+n=24 maxm=8  omega_N 1.76e-04  smallest nonzero |pole|/omega_N 2.8e-03  weight below omega_N/10 3.9e-04
+   peak of the certificate / unitarity bound 1/(pi Gamma): 68.5 ; peak in the physical window / bound: 0.229 (exact shell 0.915)
+   distance to the exact shell in the physical window: 0.753 of its peak
+   basis_change    default grid 1 | physical window 0.722 | bound 0.05
+   handover_change default grid 1.22 | physical window 0.429 | bound 0.05
+   converged: default False, physical window False
+n=28 maxm=8  omega_N 4.40e-05  smallest nonzero |pole|/omega_N 8.2e-04  weight below omega_N/10 9.6e-05
+   peak of the certificate / unitarity bound 1/(pi Gamma): 182 ; peak in the physical window / bound: 0.25 (exact shell 0.997)
+   distance to the exact shell in the physical window: 0.754 of its peak
+   basis_change    default grid 1 | physical window 0.751 | bound 0.05
+   handover_change default grid 0.986 | physical window 0.485 | bound 0.05
+   converged: default False, physical window False
+n=28 maxm=24  omega_N 4.40e-05  smallest nonzero |pole|/omega_N 5.4e-04  weight below omega_N/10 3.1e-04
+   peak of the certificate / unitarity bound 1/(pi Gamma): 181 ; peak in the physical window / bound: 0.813 (exact shell 0.997)
+   distance to the exact shell in the physical window: 0.188 of its peak
+   basis_change    default grid 1 | physical window 0.523 | bound 0.05
+   handover_change default grid 0.829 | physical window 0.267 | bound 0.05
+   converged: default False, physical window False
+n=25 maxm=8  omega_N 1.25e-04  smallest nonzero |pole|/omega_N 8.2e-03  weight below omega_N/10 -2.1e-07
+   peak of the certificate / unitarity bound 1/(pi Gamma): 0.583 ; peak in the physical window / bound: 0.241 (exact shell 0.963)
+   distance to the exact shell in the physical window: 0.75 of its peak
+   basis_change    default grid 0.78 | physical window 0.74 | bound 0.05
+   handover_change default grid 0.477 | physical window 0.463 | bound 0.05
+   converged: default False, physical window False
+(n = 25 is the control: an even number of sites, no zero mode)
+Bound: BUG when the peak that divides the certificates is above 3 times the unitarity bound and a certificate moves by more than 3 times, or across its bound, on the physical window
+VERDICT: BUG
+exit 0
+````
+### 158. The subgap level of a twist average has no error bar next to the 0-pi crossing: two meshes on the two sides give a spread of 2.0e-8, and the signed spread is 4.2e-3 of the gap
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `certnrg`
+
+**Status**: FIXED in 5e5902a1. The mean and the spread are taken from the signed
+difference of the odd and the even ground energy, and `E_sub_mean` is the
+absolute value of the mean. Two new entries of the certificate, `crossing` and
+`parity_change`, say when the meshes, or `keep` and `keep/2`, have ground states
+of different parity. Each one warns and gives `converged=False`. NUMBERS CHANGE
+for `E_sub_mean` and `E_sub_spread` next to the crossing only
+(`tests/test_audit_2026_12_23_certs11.py::test_the_subgap_level_of_meshes_on_two_sides_of_the_crossing`).
+
+**Where**: `src/dmrgpy/nrgpairing.py` `pairing_spectrum`, `junction_spectrum`.
+
+The level goes through zero at the crossing, and the ground state changes its
+parity there. The absolute value of each mesh was averaged. So a mesh at +x and
+a mesh at -x gave the mean x and the spread zero. As a function of the coupling
+the level never closed.
+
+Repro, `certnrg8/c2.py`:
+
+````python
+"""E_sub_mean, E_sub_spread and keep_change_sub of pairing_spectrum near the
+singlet-doublet crossing. They are formed from |E_odd - E_even| of each mesh,
+so two meshes on the two sides of the crossing, at +x and -x, report the mean
+x and the spread 0 ("the error bar of the discretization"), where the signed
+energies have mean 0 and spread 2x.
+
+Independent reference: an Ising exchange Jz S^z s^z_0 is a static field
+v0 = Jz/4 on site 0, so the subgap level of each mesh is the eigenvalue
+inside the gap of the BdG matrix of that chain, which crosses zero with its
+sign.
+"""
+import os, sys, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import nrgpairing
+
+Delta, NZ, KEEP = 1e-3, 2, 400
+
+
+def run(Jz):
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        _, _, info = nrgpairing.pairing_spectrum(
+            np.linspace(-3*Delta, 3*Delta, 7), JK=0.0, Jz=Jz, Delta=Delta,
+            keep=KEEP, nz=NZ, info=True) # default mesh and Lambda
+    said = [str(w.message) for w in wl
+            if issubclass(w.category, RuntimeWarning)]
+    return info, said
+
+
+def signed(t, Jz):
+    """The BdG level inside the gap, with its sign, over Delta."""
+    N = len(t) + 1
+    h = np.diag(t, 1) + np.diag(t, -1)
+    H = np.block([[h, Delta*np.eye(N)], [Delta*np.eye(N), -h]])
+    H[0, 0] += Jz/4
+    H[N, N] += Jz/4
+    e = np.linalg.eigvalsh(H)
+    return e[np.argmin(np.abs(e))]/Delta
+
+
+info, _ = run(2.5)
+chains = [np.asarray(p["t"])[:p["result"].nshells - 1] for p in info["poles"]]
+mean = lambda J: np.mean([signed(t, J) for t in chains])
+# the shell chain does not depend on Jz; bisect the mean signed level
+grid = np.linspace(1.5, 4.0, 26)
+vals = [mean(J) for J in grid]
+k = [i for i in range(len(grid) - 1) if vals[i]*vals[i+1] < 0
+     and abs(vals[i]) < 0.5][0]
+lo, hi = grid[k], grid[k+1]
+for _ in range(50):
+    mid = 0.5*(lo + hi)
+    if mean(lo)*mean(mid) <= 0:
+        hi = mid
+    else:
+        lo = mid
+Jz = 0.5*(lo + hi)
+info, said = run(Jz)
+s = np.array([signed(t, Jz) for t in chains])
+ep = np.array(info["E_parity"])/Delta
+print("Jz at the crossing of the mean level: %.6f" % Jz)
+print("BdG level of each mesh, signed, / Delta:", s)
+print("E_parity of each mesh / Delta          :", ep)
+assert np.allclose(np.abs(ep), np.abs(s), atol=1e-4), "engine against BdG"
+print("signed:   mean %.3e  spread %.3e" % (np.mean(s), np.ptp(s)))
+print("reported: mean %.3e  spread %.3e" % (info["E_sub_mean"]/Delta,
+                                            info["E_sub_spread"]/Delta))
+print("converged %s, keep_change_sub %s, warnings %d"
+      % (info["converged"], info["certificate"]["keep_change_sub"],
+         len(said)))
+for m in said:
+    print("   warning:", m[:150])
+rep = info["E_sub_spread"]/Delta
+bug = (np.ptp(s) > 1e-3 and rep < 0.1*np.ptp(s)
+       and not any("between the meshes" in m for m in said))
+print("Bound: BUG when the signed spread is above 1e-3 Delta, the reported "
+      "one below a tenth of it, and nothing says that the parity of the "
+      "ground state differs between the meshes")
+print("VERDICT:", "BUG" if bug else "OK")
+````
+Observed:
+
+````
+Jz at the crossing of the mean level: 2.942932
+BdG level of each mesh, signed, / Delta: [-0.00209458  0.00209458]
+E_parity of each mesh / Delta          : [-0.00209458  0.0020946 ]
+signed:   mean 3.784e-15  spread 4.189e-03
+reported: mean 2.095e-03  spread 2.014e-08
+converged True, keep_change_sub 9.204902051736823e-07, warnings 0
+Bound: BUG when the signed spread is above 1e-3 Delta, the reported one below a tenth of it, and nothing says that the parity of the ground state differs between the meshes
+VERDICT: BUG
+exit 0
+````
+### 159. `josephson_current` says converged for chains that end above the gap, where the current is 11 to 13 percent off
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `certnrg`
+
+**Status**: FIXED in 5e5902a1. Every chain is compared with the energy where it
+has to stop, as `junction_poles` does. A chain that ends above it warns naming
+`n` and gives `converged=False`, and the info has a new entry `reached`. A
+current that is only rounding is left out of this check. No current moves
+(`tests/test_audit_2026_12_23_certs11.py::test_a_current_on_chains_above_the_gap_is_not_converged`).
+
+**Where**: `src/dmrgpy/nrgpairing.py` `josephson_current`.
+
+The other checks compare the same short chain with itself, so they are small.
+The default `n=None` builds chains that are long enough, and only an `n` or a
+`wilson` given by hand can be too short.
+
+Repro, `certnrg8/c3.py`:
+
+````python
+"""josephson_current on chains that do not reach the gap (n given): it
+returns converged=True and says nothing, where junction_poles on the same
+chains warns that "the chain ends at omega_N above the stop".
+
+Independent reference: the BdG energy of the free level (U = 0) with one
+Wilson chain per lead, on the short chains (to show that the engine is exact
+there) and on chains that go far below the gap.
+"""
+import os, sys, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import nrgpairing, nrgspectral, wilsonchain
+
+DELTA, GAMMA, PHI, L = 1e-3, (0.02, 0.03), np.pi/2, 4.0
+
+
+def shell():
+    a, Z = np.array([[0., 1.], [0., 0.]]), np.diag([1., -1.])
+    cu, cd = np.kron(a, np.eye(2)), np.kron(Z, a)
+    bl = nrgspectral.dense_cluster_blocks(0.0*(cu.T @ cu), [cu], [cd], v=0,
+                                          v2=0, tips={"d": 0})
+    return nrgspectral.fermion_impurity_shell(*bl, parity=True)
+
+
+def egs(chains, phi):
+    """Ground energy of a free level on the chains [(eps, t)] by BdG."""
+    N = 1 + sum(len(e) for e, _ in chains)
+    h, d, off = np.zeros((N, N)), np.zeros(N, complex), 1
+    for c, (eps, t) in enumerate(chains):
+        m = len(eps)
+        tD = nrgspectral.bath_hopping(GAMMA[c], D=1.0, Lambda=L, mesh="zp")
+        h[off:off+m, off:off+m] = (np.diag(eps) + np.diag(t[:m-1], 1)
+                                   + np.diag(t[:m-1], -1))
+        h[0, off] = h[off, 0] = tD
+        d[off:off+m] = DELTA*np.exp(1j*phi*c)
+        off += m
+    E = np.linalg.eigvalsh(np.block([[h, np.diag(d)],
+                                     [np.diag(d.conj()), -h]]))
+    return np.sum(E[E < 0.0]) + np.trace(h)
+
+
+def current(chains, h=1e-3):
+    return (egs(chains, PHI + h) - egs(chains, PHI - h))/(2*h)
+
+
+long = [wilsonchain.wilson_chain(24, Lambda=L, band=(-1.0, 1.0), z=c/4.0,
+                                 mesh="zp") for c in (0, 1)]
+Iref = current(long)
+print("BdG on chains of 24 sites: I = %.5e" % Iref)
+st, bug = shell(), False
+for n in (2, 4, 6):
+    kw = dict(n=n, D=1.0, keep=1600)
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        _, I, out = nrgpairing.josephson_current(
+            st, (DELTA, DELTA), GAMMA, [PHI], nz=1, info=True, **kw)
+    said = [str(w.message) for w in wl
+            if issubclass(w.category, RuntimeWarning)]
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        _, _, inf = nrgpairing.junction_poles(
+            st, (DELTA, DELTA*np.exp(1j*PHI)), GAMMA, **kw)
+    poles_said = [str(w.message) for w in wl
+                  if "chain ends" in str(w.message)]
+    Ishort = current(inf["chains"])
+    off = abs(I[0]/Iref - 1.0)
+    print("n=%d: I = %.5e (BdG of the same short chains %.5e), %.1f%% off "
+          "the long chains" % (n, I[0], Ishort, 100*off))
+    print("     converged %s, keep_change %s, current_sum %.1e, warnings of "
+          "josephson_current %d, of junction_poles on the length %d"
+          % (out["converged"], out["keep_change"], out["current_sum"],
+             len(said), len(poles_said)))
+    bug = bug or (out["converged"] and not said and off > 0.1
+                  and len(poles_said) > 0)
+print("Bound: BUG when a current more than 10% off is returned as converged "
+      "without a warning, where junction_poles warns on the length")
+print("VERDICT:", "BUG" if bug else "OK")
+````
+Observed:
+
+````
+<scratch>/hunt/certnrg8/c3.py:20: ExperimentalWarning: dense_cluster_blocks() is experimental (capability 'stm.nrg_cluster'): its validation tests (ED on two models and a second MPS backend at a larger size) are not written down yet, so che
+  bl = nrgspectral.dense_cluster_blocks(0.0*(cu.T @ cu), [cu], [cd], v=0,
+BdG on chains of 24 sites: I = 3.10413e-04
+n=2: I = 3.44568e-04 (BdG of the same short chains 3.44568e-04), 11.0% off the long chains
+     converged True, keep_change 0.0, current_sum 0.0e+00, warnings of josephson_current 0, of junction_poles on the length 1
+n=4: I = 3.50334e-04 (BdG of the same short chains 3.48533e-04), 12.9% off the long chains
+     converged True, keep_change 0.010804226935060984, current_sum 3.7e-03, warnings of josephson_current 0, of junction_poles on the length 1
+n=6: I = 3.45748e-04 (BdG of the same short chains 3.44152e-04), 11.4% off the long chains
+     converged True, keep_change 0.028648993769549453, current_sum 1.9e-03, warnings of josephson_current 0, of junction_poles on the length 1
+Bound: BUG when a current more than 10% off is returned as converged without a warning, where junction_poles warns on the length
+VERDICT: BUG
+exit 0
+````
+### 160. The connected window correlator of a Neel state on a one-site cell has a false peak at k = pi: 1.357 for 0.0003 at zero frequency, on v3 and "python"
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `windowalg`
+
+**Status**: FIXED in 85b760ad. The background is now read at the position of the
+site in the two-site cell that tiles the window, on both backends. `vev` and
+`correlator` with `gs_method="idmrg"` on `n_uc=1` read the first site only, and
+they now warn when the two sites differ. NUMBERS CHANGE for
+`td_dynamical_correlator(connected=True)` on a one-site cell with a state of
+period two
+(`tests/test_audit_2026_12_23_inf11.py::test_connected_window_correlator_of_a_neel_state`,
+`::test_a_neel_state_on_a_one_site_cell_warns`).
+
+**Where**: `src/dmrgpy/pyitensor/idmrg_window.py`;
+`src/dmrgpy/mpscpp3/chain_session.h`; `src/dmrgpy/infinitechain.py`.
+
+The iDMRG grows two sites at a time, also for a cell of one site. The state can
+then be +m on one site and -m on the next. The product of the two averages has
+the sign of (-1)^x, and the code subtracted +m^2 for every x. This leaves a
+constant error of 2 m^2 = 0.48 on every odd x. The raw correlator is right. The
+check of the cell compares the Schmidt values of the two bonds, which are nearly
+equal in a Neel state, so nothing warned.
+
+Repro, `windowalg8/c1.py`:
+
+````python
+"""td_dynamical_correlator(connected=True) on a one-site cell subtracts
+<A_x><B_0> read at ONE position of the two-site iDMRG cell for every x.  On a
+state with a Neel order the two positions have opposite <Sz>, so every odd x
+keeps a static error of 2 m^2 (a false peak at k=pi, omega=0).
+H = D Sz Sz + d (Sz Sx' - Sx Sz') - h Sx, one-site cell.  The d term is, at the
+mean-field level, a boundary term that picks one of the two Neel states, so the
+growth does not make a cat state.  Reference: ED of an open 12-site chain."""
+import os, sys, time, warnings
+os.environ["MKL_NUM_THREADS"] = os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.linalg import eigsh
+from dmrgpy import infinitechain
+from dmrgpy.timedependent import sxt_to_skomega
+from dmrgpy.pyitensor import idmrg, idmrg_window
+
+DZ, DM, HX = 3.0, 0.5, 0.5
+XS = list(range(-3, 4))
+NW, MAXDIM, DT, NT, DELTA = 8, 16, 0.1, 30, 0.2
+
+# ---- ED of the open chain, center on either sublattice
+L = 12
+sx = sp.csr_matrix([[0, .5], [.5, 0]]); sz = sp.csr_matrix([[.5, 0], [0, -.5]])
+def site(o, i):
+    return sp.kron(sp.kron(sp.identity(2**i), o), sp.identity(2**(L-1-i)), "csr")
+X = [site(sx, i) for i in range(L)]; Z = [site(sz, i) for i in range(L)]
+H = sum(DZ*Z[i]@Z[i+1] + DM*(Z[i]@X[i+1] - X[i]@Z[i+1]) for i in range(L-1))
+H = H - HX*sum(X)
+w, v = eigsh(H, k=2, which="SA"); o = np.argsort(w); w = w[o]; g = v[:, o[0]]
+z = np.array([g @ (Zi @ g) for Zi in Z])
+print("ED: gap between the two lowest levels %.4f, <Sz> of the middle sites" % (w[1]-w[0]),
+      np.round(z[4:8], 4))
+ed = {}
+for c in (5, 6):
+    raw = np.array([g @ (Z[c] @ (Z[c+x] @ g)) for x in XS])
+    bg = np.array([z[c]*z[c+x] for x in XS])
+    ed[c] = (raw, bg, raw - bg)
+
+def make(backend):
+    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=backend)
+    ic.gs_method = "idmrg"; ic.maxm = 12; ic.maxiter = 60
+    h = DZ*ic.SzC[0]*ic.SzR[0] - HX*ic.SxC[0]
+    h = h + DM*(ic.SzC[0]*ic.SxR[0] - ic.SxC[0]*ic.SzR[0])
+    ic.set_hamiltonian(h)
+    return ic
+
+def sxt(ic, backend, connected, nt):
+    if backend == "python":
+        _t, _x, S = idmrg_window.dynamical_correlator_td(ic._result, NW, "Sz", "Sz",
+            DT, nt, 1e-10, MAXDIM, x_values=XS, connected=connected)
+    else:
+        _t, _x, S = ic._session3.td_dynamical_correlator_window(NW, "Sz", "Sz", DT,
+            nt, XS, MAXDIM, 1e-10, 50, connected, 0)
+    return np.asarray(_t), np.asarray(S)
+
+def check(backend):
+    print("\n==== backend", backend)
+    ic = make(backend)
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        t0 = time.perf_counter()
+        e = ic.gs_energy()
+        kw = dict(dt=DT, nt=NT, x_values=XS, maxdim=MAXDIM, delta=DELTA,
+                  ks=np.array([np.pi]), es=np.array([0.0]))
+        Sk = ic.td_dynamical_correlator("Sz", 0, "Sz", NW, connected=True, **kw)[2]
+    print("e0 %.8f converged %s, time %.1f s" % (e, ic.converged, time.perf_counter()-t0))
+    print("warnings raised:", sorted({str(m.message)[:110] for m in got}) or "none")
+    print("cell asymmetry (L1 of the two Schmidt spectra):", ic._cell_asymmetry)
+    ts, Sraw = sxt(ic, backend, False, NT)
+    _ts, Scon = sxt(ic, backend, True, 1)
+    raw, con = Sraw[0].real, Scon[0].real
+    # the sublattice of the center from the RAW correlator, which the claim
+    # does not touch, is the same for both; the even-x values fix the pairing
+    c = min(ed, key=lambda q: np.abs(raw - ed[q][0]).max())
+    eraw, ebg, econ = ed[c]
+    np.set_printoptions(precision=4, suppress=True, linewidth=120)
+    print("x                    ", np.array(XS, float))
+    print("raw S(x,0)           ", raw)
+    print("raw S(x,0) by ED     ", eraw)
+    print("connected, dmrgpy    ", con)
+    print("connected, ED        ", econ)
+    print("background, dmrgpy   ", raw - con)
+    print("background, ED       ", ebg)
+    dr, dc = np.abs(raw - eraw).max(), np.abs(con - econ).max()
+    print("max error of the raw S %.4f, of the connected S %.4f" % (dr, dc))
+    ref = sxt_to_skomega(ts, np.array(XS), Sraw - ebg[None, :], DT,
+                         ks=kw["ks"], es=kw["es"], delta=DELTA)[2]
+    print("public S(k=pi, w=0): dmrgpy %.4f, same S(x,t) with the ED background %.4f"
+          % (np.real(Sk[0, 0]), np.real(ref[0, 0])))
+    if backend == "python":
+        env = idmrg._correlator_env(ic._result)
+        m = [idmrg.onsite_expectation(ic._result, "Sz", p).real for p in range(env.n_cell)]
+        print("<Sz> at the positions of the cell:", np.array(m))
+        cen = idmrg_window._default_center(
+            idmrg_window.build_window(ic._result, NW).n_window, 1, 0)
+        fix = np.array([m[(cen-1) % env.n_cell]*m[(cen+x-1) % env.n_cell] for x in XS])
+        print("proposed (position modulo the cell of the state): error %.4f"
+              % np.abs(raw - fix - econ).max())
+    return dr, dc
+
+res = [check("python")]
+try:
+    res.append(check(3))
+except Exception as exc:
+    print("v3 did not run:", repr(exc)[:300])
+print("\nbound: raw S within 0.05 of ED while the connected S is more than 0.05 off")
+print("VERDICT: BUG" if any(r < 0.05 and c > 0.05 for r, c in res) else "VERDICT: OK")
+````
+Observed:
+
+````
+ED: gap between the two lowest levels 0.1483, <Sz> of the middle sites [-0.492  0.492 -0.492  0.492]
+
+==== backend python
+e0 -0.77152613 converged True, time 2.4 s
+warnings raised: none
+cell asymmetry (L1 of the two Schmidt spectra): (0.0006944894990574453, 0.003543723255298938, 0.000590981408471333)
+x                     [-3. -2. -1.  0.  1.  2.  3.]
+raw S(x,0)            [-0.2421  0.2421 -0.242   0.25   -0.2428  0.2421 -0.2421]
+raw S(x,0) by ED      [-0.2421  0.2421 -0.242   0.25   -0.2428  0.2421 -0.2421]
+connected, dmrgpy     [-0.4841 -0.     -0.4841  0.0079 -0.4848 -0.     -0.4841]
+connected, ED         [-0.     -0.      0.0001  0.0079 -0.0007 -0.      0.    ]
+background, dmrgpy    [0.2421 0.2421 0.2421 0.2421 0.2421 0.2421 0.2421]
+background, ED        [-0.2421  0.2421 -0.2421  0.2421 -0.2421  0.2421 -0.2421]
+max error of the raw S 0.0000, of the connected S 0.4841
+public S(k=pi, w=0): dmrgpy 1.3569, same S(x,t) with the ED background 0.0003
+<Sz> at the positions of the cell: [ 0.492 -0.492]
+proposed (position modulo the cell of the state): error 0.0000
+
+==== backend 3
+e0 -0.77152613 converged True, time 0.9 s
+warnings raised: none
+cell asymmetry (L1 of the two Schmidt spectra): (0.0006944931574615471, 0.003543738147731858, 0.0005909823926485134)
+x                     [-3. -2. -1.  0.  1.  2.  3.]
+raw S(x,0)            [-0.2421  0.2421 -0.242   0.25   -0.2428  0.2421 -0.2421]
+raw S(x,0) by ED      [-0.2421  0.2421 -0.242   0.25   -0.2428  0.2421 -0.2421]
+connected, dmrgpy     [-0.4841 -0.     -0.4841  0.0079 -0.4848 -0.     -0.4841]
+connected, ED         [-0.     -0.      0.0001  0.0079 -0.0007 -0.      0.    ]
+background, dmrgpy    [0.2421 0.2421 0.2421 0.2421 0.2421 0.2421 0.2421]
+background, ED        [-0.2421  0.2421 -0.2421  0.2421 -0.2421  0.2421 -0.2421]
+max error of the raw S 0.0000, of the connected S 0.4841
+public S(k=pi, w=0): dmrgpy 1.3569, same S(x,t) with the ED background 0.0003
+
+bound: raw S within 0.05 of ED while the connected S is more than 0.05 off
+VERDICT: BUG
+exit 0
+````
+### 161. `Spinon_Chain` does not project the ground state when H moves charge: -2.159 for -1.616 on four sites
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `middlelayer`
+
+**Status**: FIXED in 5e5902a1. P H P, with P the projector on one particle per
+site, is written as a spin Hamiltonian. The chain solves it with a penalty on
+empty and double sites, by the ordinary ground-state solve on every backend, and
+then hands the state over next to the H of the user. NUMBERS CHANGE for
+`gs_energy()` and `get_gs()` when H does not commute with P
+(`tests/test_audit_2026_12_23_certs11.py::test_the_ground_state_of_a_spinon_chain_is_that_of_php`,
+`::test_every_ed_reader_starts_from_the_projected_state`,
+`::test_the_state_read_first_is_the_projected_one`,
+`::test_a_sector_without_projected_states_is_refused_each_time`).
+
+**Where**: `src/dmrgpy/fermionchain.py` `Spinon_Chain`.
+
+The old solver looked for the eigenvector of H P. Its eigenvalue is the projected
+energy, but its vector has a part outside the space of one particle per site,
+and the energy that was returned is the average of H on this vector. With a
+hopping of 0.3 the weight inside the space is 0.754. A Heisenberg chain commutes
+with P, and there the result was right.
+
+Repro, `middlelayer8/c1.py`:
+
+````python
+"""c1: Spinon_Chain.gs_energy() ("the projected ground-state energy") and
+get_gs() are not projected as soon as H does not commute with the
+projector P on one particle per site. fermionchain.Spinon_Chain.get_gs
+solves H P x = E x (algebra/arnolditk.py, Op = M*(P*x)), whose eigenvector
+is x = H P x/E, outside the projected space, and returns <x|H|x>.
+
+H = J sum S_i.S_{i+1} + hopping t. Every hopping term changes the
+occupation of two sites, so P H P is exactly the Heisenberg chain, and the
+reference is the ED energy of the spin chain, for every t. The second
+reference is P applied to the state that get_gs returned."""
+import os, sys, time
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(k, "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+from dmrgpy import fermionchain, spinchain, cppext
+
+n = 4
+
+
+def heis(c):
+    return sum(c.Sx[i]*c.Sx[i+1]+c.Sy[i]*c.Sy[i+1]+c.Sz[i]*c.Sz[i+1]
+               for i in range(n-1))
+
+
+sp = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+sp.set_hamiltonian(heis(sp))
+exact = sp.gs_energy(mode="ED")
+print("reference: Heisenberg ED energy, n=%d: %.8f" % (n, exact))
+
+BOUND = 1e-3   # the Arnoldi residual stop, in energy units
+worst, control = 0., 0.
+for v in ["python"]+([3] if cppext.available(3) else []):
+    for t in (0.0, 0.3):
+        t0 = time.time()
+        fc = fermionchain.Spinon_Chain(n, itensor_version=v)
+        hop = sum(fc.Cdagup[i]*fc.Cup[i+1]+fc.Cdagdn[i]*fc.Cdn[i+1]
+                  for i in range(n-1))
+        h = heis(fc)
+        if t != 0.: h = h + t*(hop+hop.get_dagger())
+        fc.set_hamiltonian(h)
+        fc.maxm, fc.nsweeps = 40, 10
+        e = fc.gs_energy()
+        x = fc.get_gs()
+        P = 1.
+        for i in range(n):
+            P = P*(fc.Nup[i]+fc.Ndn[i]-2*fc.Nup[i]*fc.Ndn[i])
+        y = P*x
+        w = x.dot(y).real/x.dot(x).real          # weight inside the space
+        ey = y.dot(h*y).real/y.dot(y).real       # energy of P x
+        d = x.dot((fc.Nup[1]*fc.Ndn[1])*x).real/x.dot(x).real # double occupancy, 0 if projected
+        print("v=%-6s t=%.1f gs_energy()=%.8f error %.1e | <P>=%.6f "
+              "double occupancy %.2e | energy of P|gs>/norm %.8f error %.1e"
+              " | %.1f s" % (v, t, e, abs(e-exact), w, d, ey,
+                             abs(ey-exact), time.time()-t0))
+        if t == 0.: control = max(control, abs(e-exact))
+        else: worst = max(worst, abs(e-exact), 1.-w)
+print("control (t=0) error %.1e, largest error or missing weight at t=0.3 "
+      "%.1e, bound %.0e" % (control, worst, BOUND))
+print("VERDICT:", "BUG" if worst > BOUND and control < BOUND else "OK")
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+reference: Heisenberg ED energy, n=4: -1.61602540
+Projection 1.0000000000000013
+v=python t=0.0 gs_energy()=-1.61602540 error 3.6e-15 | <P>=1.000000 double occupancy 1.87e-31 | energy of P|gs>/norm -1.61602540 error 4.4e-16 | 0.5 s
+Projection 0.7540590298169886
+v=python t=0.3 gs_energy()=-2.15894791 error 5.4e-01 | <P>=0.754059 double occupancy 7.45e-02 | energy of P|gs>/norm -1.61602540 error 3.1e-15 | 0.5 s
+Projection 0.999999999999998
+v=3      t=0.0 gs_energy()=-1.61602540 error 7.1e-12 | <P>=1.000000 double occupancy 1.88e-31 | energy of P|gs>/norm -1.61602540 error 7.1e-12 | 0.2 s
+Projection 0.7540590298165076
+v=3      t=0.3 gs_energy()=-2.15894791 error 5.4e-01 | <P>=0.754059 double occupancy 7.45e-02 | energy of P|gs>/norm -1.61602540 error 2.1e-13 | 0.2 s
+control (t=0) error 7.1e-12, largest error or missing weight at t=0.3 5.4e-01, bound 1e-03
+VERDICT: BUG
+exit 0
+````
+### 162. The effective Hamiltonian depends on the unit of energy: J = 3.85e-4 is printed as `H = 0`, and a clean cut is refused at energies of 1e-8
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `middlelayer`
+
+**Status**: FIXED in 5e5902a1. The cut of the low-energy states is judged by
+their spread and by the accuracy of the levels. `tol` is relative to the largest
+coupling. The printed form keeps at least three digits. Couplings that are below
+the expected accuracy of the levels of DMRG are returned with a warning. NUMBERS
+CHANGE for the couplings that are kept: at J = 0.1 those between 1e-5 and 1e-4
+now appear, and at J = 10 those between 1e-4 and 1e-3 are dropped
+(`tests/test_audit_2026_12_23_certs11.py::test_effective_couplings_scale_with_the_hamiltonian`,
+`::test_a_small_exchange_next_to_a_large_penalty_is_not_zero`).
+
+**Where**: `src/dmrgpy/effectivehamiltonian.py` `get_manifold`, `dict2latex`.
+
+The Hubbard dimer at U = 10 t has J = 0.385 t. With t = 1e-3, which is 1 meV
+written in eV, the fit finds J, and the text then rounds it to three decimals.
+
+Repro, `middlelayer8/c2.py`:
+
+````python
+"""c2: the LaTeX form get_effective_hamiltonian() rounds the largest
+coupling to 3 decimals in the energy units of the caller, so every coupling
+below 5e-4 prints as "H = 0", with no warning, although the fit found it
+above its own cutoff; and get_manifold() measures a degeneracy with the
+floor max(1, spread), so for a small unit it refuses a clean cut. The
+absolute default tol=1e-4 of the fit is recorded and is not the point: here
+tol follows the scale wherever a keyword reaches it.
+
+The guide's Hubbard dimer (U=10 t) with every energy multiplied by s.
+Reference: J = E_T-E_S = s*(sqrt(U^2+16 t^2)-U)/2, exact."""
+import os, re, sys, warnings
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(k, "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+from dmrgpy import fermionchain
+from dmrgpy import effectivehamiltonian as eh
+
+U = 10.0
+exact = (np.sqrt(U**2+16.)-U)/2
+print("reference J/s = %.8f" % exact)
+
+
+def dimer(s):
+    hc = fermionchain.Spinful_Fermionic_Chain(2, itensor_version="python")
+    hop = hc.Cdagup[0]*hc.Cup[1] + hc.Cdagdn[0]*hc.Cdn[1]
+    h0 = -(hop+hop.get_dagger()) + U*sum((hc.Nup[i]-0.5)*(hc.Ndn[i]-0.5)
+                                         for i in range(2))
+    N = hc.Ntot[0]+hc.Ntot[1]
+    hc.set_hamiltonian(s*(h0+20*(N-2)*(N-2)))
+    return hc
+
+
+def zz(latex):
+    """the SzSz coupling of the LaTeX form: prefactor times coefficient"""
+    pre = re.search(r"H = ([-+0-9.e]+) \\left", latex)
+    c = re.search(r"([-+]?)\s*([0-9.e-]+)\s+S\^z_1\s+S\^z_2", latex)
+    if pre is None or c is None: return 0.0
+    return float(pre.group(1))*float(c.group(1)+c.group(2))
+
+
+def attempt(f):
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        try: return f(), None, len(got)
+        except Exception as ex:
+            return None, "%s: %s" % (type(ex).__name__, str(ex)[:90]), len(got)
+
+
+zero, refused, control = [], [], True
+for s in (1.0, 1e-3, 1e-8):
+    hc = dimer(s)
+    Q = eh.single_occupancy_projector(hc)
+    kw = dict(n=4, projector=Q, mode="ED")
+    es = np.sort(np.real(hc.get_excited_states(n=5, mode="ED")[0]))
+    # the fit with its cutoff in the units of H
+    c, err, _ = attempt(lambda: eh.get_effective_hamiltonian_couplings(hc,
+                        tol=1e-4*s, **kw))
+    jfit = None if c is None else np.real(c.get(("S^z_1", "S^z_2"), 0.))/s
+    lat, lerr, nw = attempt(lambda: eh.get_effective_hamiltonian(hc, **kw))
+    jl = None if lat is None else zz(lat)/s
+    print("s=%.0e exact levels/s: J=%.8f, gap above the 4 states %.4f | "
+          "couplings(tol=1e-4*s): J/s=%s %s | LaTeX J/s=%s %s, warnings %d"
+          % (s, (es[1]-es[0])/s, (es[4]-es[3])/s, jfit, err or "", jl,
+             lerr or repr(lat[:60]), nw))
+    if s == 1.0:
+        control = jfit is not None and jl is not None \
+                and abs(jfit-exact) < 1e-6 and abs(jl-exact) < 2e-3
+    else:
+        # J above the default cutoff 1e-4 of the fit, and printed as zero
+        if exact*s > 1e-4 and jl is not None and abs(jl-exact) > 0.01:
+            zero.append(s)
+        if err is not None and "degenerate" in err \
+                and (es[4]-es[3])/s > 1.: refused.append(s)
+print("scales with J above the fit cutoff but printed as zero:", zero)
+print("scales where a clean cut is refused as degenerate:", refused)
+print("VERDICT:", "BUG" if control and (zero or refused) else "OK")
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+reference J/s = 0.38516481
+s=1e+00 exact levels/s: J=0.38516481, gap above the 4 states 10.0000 | couplings(tol=1e-4*s): J/s=0.3851648071345018  | LaTeX J/s=0.385 '\\[\nH = 0.385 \\left(\n1.0  S^x_1  S^x_2\n+  1.0  S^y_1  S^y_2\n+', warnings 0
+s=1e-03 exact levels/s: J=0.38516481, gap above the 4 states 10.0000 | couplings(tol=1e-4*s): J/s=0.385164807134526  | LaTeX J/s=0.0 'H = 0\n', warnings 0
+s=1e-08 exact levels/s: J=0.38516481, gap above the 4 states 10.0000 | couplings(tol=1e-4*s): J/s=None ValueError: effectivehamiltonian: n=4 cuts a degenerate multiplet (E[3]=-5e-08 and E[4]=5e-08 differ b | LaTeX J/s=None ValueError: effec
+scales with J above the fit cutoff but printed as zero: [0.001]
+scales where a clean cut is refused as degenerate: [1e-08]
+VERDICT: BUG
+exit 0
+````
+### 163. The two-time Kondo term on DMRG forms each overlap two to five times, and for a real H it evolves both directions of time
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixnine`
+
+**Status**: FIXED in 4fd77e92. Both diagrams read one function of two times, so
+each value is formed once. For a real H and a ground state that is real up to a
+phase, the states at negative time are the complex conjugates of those at
+positive time. In all other cases both directions are evolved, also on
+julia_live and for an H given as an MPO. Together with 164 the term is 1.03 to
+4.10 times faster on v3 and 1.14 to 4.46 times on "python". It moves by 1.1e-12
+to 1.4e-12 of its peak
+(`tests/test_audit_2026_12_23_kondo11.py::test_conjugate_times_give_the_exact_rows`,
+`::test_a_complex_hamiltonian_walks_both_ways`,
+`::test_the_phase_of_the_ground_state_drops_out`,
+`::test_a_complex_member_of_a_doublet`).
+
+**Where**: `src/dmrgpy/kondospectrumtk/dmrgtwotime.py` `_one_trajectory_batches`.
+
+This is the third-order term of `get_kondo_spectrum(mode="DMRG", order=3)` with
+a correlator submode. The default is TASK, which does not use it. The gain is
+smallest for a complex H.
+
+Repro, `fixnine8/c1.py`:
+
+````python
+"""Two-time DMRG Kondo term: the one-trajectory route takes each number from
+two to five times, and evolves the states of negative time by TDVP although
+for a real H they are complex conjugates.
+
+Both diagrams read one function of two times,
+    S(a,b) = sum_jkl eps_jkl <psi_l(a)|S_k|psi_j(b)>,  psi_l(t) = e^{-iH't} S_l|GS>
+    G(t2,tau) = S(-tau, t2),   Gx(s,tau) = S(-s-tau, -s).
+S_k is Hermitian and eps is odd under j <-> l:        S(b,a)   = -conj S(a,b).
+For a real H and GS (S_y imaginary, the others real), psi_l(-t) = +-K psi_l(t)
+up to one phase, and one S_y is in each product:      S(-a,-b) = -conj S(a,b).
+PROPOSED: every S(a,b) once per orbit, any H; for a real H also only the
+forward half of the TDVP steps.
+
+Reference: the exact eigenbasis rows of edtwotimeref.
+VERDICT BUG when, for the real H, the proposed route is at least 1.3x faster
+on v3 over the whole public get_kondo_spectrum call, its term differs from the
+present one by less than 1e-5 of the peak,
+and it is as close to ED as the present route (within 1e-5 of the peak).
+"""
+import os, sys, time
+for v in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain, cppext
+from dmrgpy import mps as mpsmod
+from dmrgpy.kondospectrumtk import dmrgtwotime as tt
+from dmrgpy.kondospectrumtk.edkondo import KondoSpectrum
+from dmrgpy.kondospectrumtk.edtwotimeref import _levi_civita_coeff_G_chunk
+from dmrgpy.multioperatortk import canonical
+from dmrgpy.timedependent import _conjugation_phase, START_GSE_STEPS
+
+
+
+def forward(chain, Hop, wf0, dt, n):
+    """the states of _tdvp_trajectory at t = 0, dt, ..., n*dt"""
+    norm0 = np.sqrt(wf0.dot(wf0).real)
+    if not norm0 > 1e-12: return [wf0]*(n + 1)
+    wf = wf0*(1./norm0)
+    out = [wf]
+    for i in range(n):
+        if i < START_GSE_STEPS and tt._needs_expansion(chain, wf):
+            wf = tt._expand(chain, Hop, wf)
+        h = chain._session.tdvp_step(Hop.cpp_handle, wf.cpp_handle, dt)
+        wf = mpsmod.MPS(chain, cpp_handle=h).copy()
+        out.append(wf)
+    return [norm0*w for w in out]
+
+
+def proposed_batches(chain, site, dt2, n2, dtau, nt, grid):
+    step, r2, rt = grid
+    ops = [getattr(chain, l)[site] for l in tt._AXES]
+    Hop = chain.toMPO(chain.hamiltonian - chain.gs_energy())
+    gs = chain.get_gs()
+    c = r2*n2 + rt*nt
+    phase = None
+    if canonical.conjugation_sign(chain.hamiltonian) == 1:
+        phase = _conjugation_phase(chain._session, gs.cpp_handle)
+    psi = []
+    for l, op in enumerate(ops):
+        if phase is None:
+            psi.append(tt._tdvp_trajectory(chain, Hop, op*gs, step, c)[1])
+        else:
+            fwd = forward(chain, Hop, op*gs, step, c)
+            sign = phase*(-1. if tt._AXES[l] == "Sy" else 1.)
+            conj = chain._session.conjugate
+            bwd = [sign*mpsmod.MPS(chain, cpp_handle=conj(w.cpp_handle))
+                   for w in fwd[:0:-1]]
+            psi.append(bwd + fwd)
+    triples = [(j, k, 3 - j - k) for j in range(3) for k in range(3) if j != k]
+    table = {}
+
+    def known(a, b):
+        if (a, b) in table: return table[(a, b)]
+        if (b, a) in table: return -np.conj(table[(b, a)])
+        if phase is not None:
+            if (-a, -b) in table: return -np.conj(table[(-a, -b)])
+            if (-b, -a) in table: return table[(-b, -a)]
+        return None
+
+    taus = np.arange(-nt, nt + 1)
+    for n in range(-n2, n2 + 1): # the ket time b, its kets formed once
+        b, kets = r2*n, None
+        for a in np.unique(np.concatenate([-rt*taus, b - rt*taus])):
+            a = int(a)
+            if known(a, b) is not None: continue
+            if kets is None:
+                kets = [ops[k]*psi[j][c + b] for j, k, _ in triples]
+            table[(a, b)] = sum(tt._EPS3[t]*psi[t[2]][c + a].dot(ket)
+                                for t, ket in zip(triples, kets))
+    for n in range(-n2, n2 + 1):
+        G = [known(int(-rt*t), r2*n) for t in taus]
+        Gx = [known(int(-r2*n - rt*t), -r2*n) for t in taus]
+        yield np.array([dt2*n]), dtau*taus, np.array([G]), np.array([Gx])
+
+
+present_batches = tt._one_trajectory_batches
+
+
+def chain_of(n, version, by=0.):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        J = 1. + 0.2*np.cos(1.7*i)
+        h = h + J*sum(s[i]*s[i+1] for s in (sc.Sx, sc.Sy, sc.Sz))
+    h = h + 0.5*sc.Sz[0]
+    if by: h = h + by*sc.Sy[0]
+    sc.set_hamiltonian(h)
+    sc.maxm, sc.nsweeps = 40, 15
+    sc.get_gs()
+    return sc
+
+
+def one_call(sc, route, n, eV):
+    """The public call with `route` for the rows: (seconds, the two-time term
+    inside it, seconds in the rows, overlaps outside the evolution, seconds
+    in them)"""
+    got = dict(rows=0., dots=0, td=0., inside=False)
+    traj, fwd, dot = tt._tdvp_trajectory, globals()["forward"], mpsmod.MPS.dot
+    whole = tt.two_time_kondo_term_dmrg
+
+    def evolution(f):
+        def g(*a, **k):
+            got["inside"] = True
+            try: return f(*a, **k)
+            finally: got["inside"] = False
+        return g
+
+    def timed_dot(self, x):
+        if got["inside"]: return dot(self, x)
+        t0 = time.perf_counter(); r = dot(self, x)
+        got["td"] += time.perf_counter() - t0; got["dots"] += 1
+        return r
+
+    def timed_rows(*a):
+        t0 = time.perf_counter(); out = list(route(*a))
+        got["rows"] += time.perf_counter() - t0
+        return iter(out)
+
+    def kept(*a, **k):
+        got["term"] = whole(*a, **k)
+        return got["term"]
+    tt._tdvp_trajectory, globals()["forward"] = evolution(traj), evolution(fwd)
+    mpsmod.MPS.dot, tt._one_trajectory_batches = timed_dot, timed_rows
+    tt.two_time_kondo_term_dmrg = kept
+    try:
+        t0 = time.perf_counter()
+        sc.get_kondo_spectrum(eV, site=0, Jrho_s=0.05, U=0., T=0., order=3,
+                omega0=4., Gamma0=0.5, mode="DMRG", submode="KPM", delta=0.1,
+                es=np.linspace(-1., 8., 400), dt2=DT, n_t2_half=n, dtau=DT,
+                n_tau_half=n)
+        total = time.perf_counter() - t0
+    finally:
+        tt._tdvp_trajectory, globals()["forward"] = traj, fwd
+        mpsmod.MPS.dot, tt._one_trajectory_batches = dot, present_batches
+        tt.two_time_kondo_term_dmrg = whole
+    return total, got["term"], got["rows"], got["dots"], got["td"]
+
+
+DT = 0.15
+
+
+def compare(label, sc, n, reps):
+    eV = np.linspace(-2., 2., 21)
+    t = DT*np.arange(-n, n + 1)
+    ks = KondoSpectrum(sc, 0, 0.)
+    exact = (_levi_civita_coeff_G_chunk(ks, t, t),
+             _levi_civita_coeff_G_chunk(ks, t, t, exchange=True))
+    ref = tt.kondo_term_from_two_time(t, t, [(t,) + exact], eV, 4., 0.5)
+    peak = np.max(np.abs(ref))
+    out = {}
+    for name, route in (("present", present_batches), ("proposed", proposed_batches)):
+        one_call(sc, route, 2, eV) # warm up
+        runs = [one_call(sc, route, n, eV) for _ in range(reps)]
+        total, term, rows, dots, td = min(runs, key=lambda r: r[0])
+        out[name] = total, term, np.max(np.abs(term - ref))/peak
+        print("%s %-8s whole call %.3f s | rows %.0f%% of it | %d overlaps, "
+              "%.0f%% of it | term against ED on this grid %.1e"
+              % (label, name, total, 100*rows/total, dots, 100*td/total,
+                 out[name][2]), flush=True)
+    ratio = out["present"][0]/out["proposed"][0]
+    diff = np.max(np.abs(out["present"][1] - out["proposed"][1]))/peak
+    print("%s ratio of the whole calls %.2f, difference of the terms/peak %.1e"
+          % (label, ratio, diff), flush=True)
+    return ratio, diff, out["present"][2], out["proposed"][2]
+
+
+ok3 = cppext.available(3)
+version = 3 if ok3 else "python"
+main = compare("real H, %s, 8 sites, 41x41:" % version, chain_of(8, version),
+               20 if ok3 else 6, 2 if ok3 else 1)
+compare("complex H (By), %s, 6 sites, 25x25:" % version,
+        chain_of(6, version, by=0.3), 12 if ok3 else 5, 2 if ok3 else 1)
+if ok3:
+    compare("real H, python, 5 sites, 13x13:", chain_of(5, "python"), 6, 1)
+ratio, diff, e0, e1 = main
+good = ratio >= 1.3 and diff < 1e-5 and e1 < e0 + 1e-5
+print("VERDICT: " + ("BUG" if good else "OK"))
+````
+Observed:
+
+````
+real H, 3, 8 sites, 41x41: present  whole call 10.214 s | rows 90% of it | 20181 overlaps, 58% of it | term against ED on this grid 8.4e-11
+real H, 3, 8 sites, 41x41: proposed whole call 3.923 s | rows 74% of it | 3915 overlaps, 29% of it | term against ED on this grid 8.4e-11
+real H, 3, 8 sites, 41x41: ratio of the whole calls 2.60, difference of the terms/peak 2.5e-16
+complex H (By), 3, 6 sites, 25x25: present  whole call 5.849 s | rows 70% of it | 7509 overlaps, 44% of it | term against ED on this grid 5.9e-11
+complex H (By), 3, 6 sites, 25x25: proposed whole call 3.004 s | rows 73% of it | 2895 overlaps, 20% of it | term against ED on this grid 5.9e-11
+complex H (By), 3, 6 sites, 25x25: ratio of the whole calls 1.95, difference of the terms/peak 1.4e-16
+real H, python, 5 sites, 13x13: present  whole call 2.269 s | rows 62% of it | 2037 overlaps, 25% of it | term against ED on this grid 1.0e-13
+real H, python, 5 sites, 13x13: proposed whole call 1.882 s | rows 29% of it | 429 overlaps, 6% of it | term against ED on this grid 1.0e-13
+real H, python, 5 sites, 13x13: ratio of the whole calls 1.21, difference of the terms/peak 4.6e-16
+VERDICT: BUG
+exit 0
+````
+The second script is the check of the reader, on the fixed tree. It compares the
+old and the new code for 163 to 166.
+
+Repro, `review_kondo11/check.py`:
+
+````python
+"""Old code (git HEAD) against the working tree, on the whole calls, for the
+four changes of the kondo11 cluster. Usage, one core, a few minutes:
+
+  DMRGPY_SRC=<repo>/src python3 check.py [twotime] [kernel] [krylov] [hubs]
+
+The old modules are read with git show HEAD:... and loaded beside the new ones
+in the same package, so commit the cluster only after this script has run (or
+set OLD_REV to the commit before it).
+What to look for:
+  twotime  difference old/new below 1e-8 of the peak on every chain, the
+           truncated and the spinful interleaved ones too, time ratio > 1.2
+  kernel   the cell averages against quad below 1e-9, the grid of the tests
+           (eV*dt and omega0*dt about 1e3) included
+  krylov   sectors against the old block: 1e-9 of the peak or below. If it is
+           1e-8 to 1e-6 the truncated space differs, and the sector route
+           must not be the default
+  hubs     1e-13 or below, at T=0 and 1 K, 7 and 10 spins
+"""
+import importlib.util, os, subprocess, sys, time, warnings
+for v in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+SRC = os.environ["DMRGPY_SRC"]
+sys.path.insert(0, SRC)
+import numpy as np
+from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy.kondospectrumtk import conductance, dmrgtwotime, krylovkondo, twotime
+from dmrgpy.kondospectrumtk.edkondo import KondoSpectrum
+
+REV = os.environ.get("OLD_REV", "HEAD")
+warnings.simplefilter("ignore")
+
+
+def old(name):
+    code = subprocess.run(["git", "-C", "<repo>", "show",
+                           "%s:src/dmrgpy/kondospectrumtk/%s.py" % (REV, name)],
+                          check=True, capture_output=True, text=True).stdout
+    full = "dmrgpy.kondospectrumtk._old_" + name
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(full, None))
+    m.__package__ = "dmrgpy.kondospectrumtk"
+    m.__file__ = full
+    sys.modules[full] = m
+    # numba caches by file, and this module has none
+    exec(compile(code.replace("cache=True", "cache=False"), full, "exec"), m.__dict__)
+    return m
+
+
+def best(f, n=2):
+    f() # warm up
+    out = []
+    for _ in range(n):
+        t = time.perf_counter(); y = f(); out.append((time.perf_counter() - t, y))
+    return min(out, key=lambda r: r[0])
+
+
+def report(name, a, b):
+    print("%-44s old %.3f s new %.3f s ratio %.2f difference/peak %.1e" % (
+        name, a[0], b[0], a[0]/b[0], np.max(np.abs(a[1] - b[1]))/np.max(np.abs(a[1]))),
+        flush=True)
+
+
+def spins(n, version=3, bz=0.2, by=0., J=1., **kw):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h + J*(1. + 0.3*np.cos(i))*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                                       + sc.Sz[i]*sc.Sz[i+1])
+    for i in range(n):
+        if bz: h = h + bz*sc.Sz[i]
+        if by: h = h + by*sc.Sy[i]
+    sc.set_hamiltonian(h)
+    for k, v in kw.items(): setattr(sc, k, v)
+    return sc
+
+
+def hubbard(cls, version):
+    """In a field, so that the ground state is not a multiplet. On the
+    interleaved class every hopping skips a site: the start expansion runs."""
+    fc = cls(4, itensor_version=version)
+    h = 0
+    for i in range(3):
+        h = h - (fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1])
+    h = h + h.get_dagger()
+    for i in range(4):
+        h = h + 4.*(fc.Nup[i] - 0.5)*(fc.Ndn[i] - 0.5) + 0.1*fc.Sz[i] + 0.07*i*fc.Nup[i]
+    fc.set_hamiltonian(h)
+    fc.maxm, fc.nsweeps = 60, 15
+    return fc
+
+
+def do_twotime():
+    o = old("twotime"); od = old("dmrgtwotime")
+    od.kondo_term_from_two_time = o.kondo_term_from_two_time
+    eV = np.linspace(-2., 2., 41)
+    models = []
+    for v in ([3] if cppext.available(3) else []) + ["python"]:
+        n = 8 if v == 3 else 5
+        models += [
+            ("real spins %s" % v, lambda v=v, n=n: spins(n, v, maxm=30, nsweeps=15)),
+            ("real spins, maxm=6 %s" % v, lambda v=v, n=n: spins(n, v, maxm=6, nsweeps=15)),
+            ("complex spins %s" % v, lambda v=v, n=n: spins(n, v, by=0.3, maxm=30, nsweeps=15)),
+            ("hubbard interleaved %s" % v,
+             lambda v=v: hubbard(fermionchain.Spinful_Fermionic_Chain, v)),
+            ("hubbard native %s" % v,
+             lambda v=v: hubbard(fermionchain.Spinful_Fermionic_Chain_Native, v))]
+    for name, make in models:
+        sc = make(); sc.get_gs()
+        print(name, "conjugation:",
+              dmrgtwotime._conjugation_factors(sc, 0, sc.get_gs()) is not None)
+        for dtau in (0.3, 0.2): # one trajectory, and the rows
+            nt = 8 if dtau == 0.3 else 3
+            kw = dict(omega0=4., Gamma0=0.1, dt2=0.3, n_t2_half=nt, dtau=dtau, n_tau_half=nt)
+            report("  dtau=%s" % dtau,
+                   best(lambda: od.two_time_kondo_term_dmrg(sc, 0, eV, **kw), 1),
+                   best(lambda: dmrgtwotime.two_time_kondo_term_dmrg(sc, 0, eV, **kw), 1))
+
+
+def do_kernel():
+    from scipy.integrate import quad
+    for om, g, dt, eVs in ((2e-3, 2e-3, 150., (0., 5e-4, 2e-3)),
+                           (2e-3, 5e-6, 5e5, (0., 1e-3, 2e-3)),
+                           (2e-3, 5e-6, 62.5, (1e-3,))):
+        R = lambda u: float(twotime._K_F_even(np.array([u]), om, g)[0])
+        t = dt*np.concatenate([np.arange(-3, 4), np.arange(-2, 3) + 0.5])
+        tab = twotime._kernel_table(t, np.array(eVs), om, g, dt)
+        off = 0.
+        for a, eV in enumerate(eVs):
+            for i, x in enumerate(t):
+                lo, hi = x - dt/2, x + dt/2
+                ref = 0.
+                for p, q in ([(lo, 0.), (0., hi)] if lo < 0 < hi else [(lo, hi)]):
+                    # decades towards the log
+                    if min(abs(p), abs(q)) < 1e-9*dt:
+                        c = p if abs(p) > abs(q) else q
+                        cuts = c*10.**np.arange(-14., 1.)
+                        parts = [(cuts[k], cuts[k+1]) for k in range(14)]
+                        sign = 1. if c == q else -1.
+                    else: parts, sign = [(p, q)], 1.
+                    for u0, u1 in parts:
+                        for f, unit in ((np.cos, 1.), (np.sin, 1j)):
+                            ref += sign*unit*quad(lambda u: R(u)*f(eV*u), u0, u1,
+                                                  limit=2000, epsabs=0., epsrel=1e-11)[0]
+                off = max(off, abs(ref/dt - tab[a, i]))
+        print("kernel omega0*dt=%.3g: error/peak %.1e" % (om*dt, off/np.max(np.abs(tab))),
+              flush=True)
+
+
+def do_krylov():
+    ok = old("krylovkondo")
+    meV = 1e-3
+    eV = np.linspace(-4*meV, 4*meV, 41)
+    low = krylovkondo.low_states
+    for name, kw, extra in (("12 spins along z, nkry=100", dict(bz=0.2*meV), dict(nkry=100)),
+                            ("12 spins along z, nkry=30", dict(bz=0.2*meV), dict(nkry=30)),
+                            ("12 spins along z, tol=1e-8", dict(bz=0.2*meV), dict(nkry=100, tol=1e-8)),
+                            ("12 spins at B=0, nkry=100", dict(bz=0.), dict(nkry=100))):
+        sc = spins(12, "python", J=meV, **kw)
+        kept = {}
+        def same(H, *a, **k): # eigsh draws a new start at every call
+            key = H.shape
+            if key not in kept: kept[key] = low(H, *a, **k)
+            E, V = kept[key]
+            return E.copy(), V.copy()
+        krylovkondo.low_states = ok.low_states = same
+        def run(m):
+            kks = m.KrylovKondoSpectrum(sc, 3, 0.4, **extra)
+            return m.krylov_kondo_dIdV(kks, eV, -0.08, U=0.3, Gamma0=5e-5)
+        report(name, best(lambda: run(ok)), best(lambda: run(krylovkondo)))
+        krylovkondo.low_states = low
+
+
+def do_hubs():
+    oc = old("conductance")
+    meV = 1e-3
+    for n in (7, 10):
+        for T in (0., 1.):
+            ks = KondoSpectrum(spins(n, "python", J=meV, bz=0.), 1, T)
+            eV = np.linspace(-4*meV, 4*meV, 40)
+            w = conductance._multiplet_weights(ks)
+            print("n=%d T=%s hubs %s of %d" % (n, T, None if w is None
+                                             else np.count_nonzero(w), ks.dim))
+            report("  third order", *[best(lambda: m.third_order_kondo_dIdV(
+                ks, eV, -0.08, omega0=20*meV, Gamma0=5e-5)) for m in (oc, conductance)])
+
+
+if __name__ == "__main__":
+    for what in sys.argv[1:] or ["twotime", "kernel", "krylov", "hubs"]:
+        globals()["do_" + what]()
+````
+Observed:
+
+````
+real spins 3 conjugation: True
+  dtau=0.3                                   old 3.754 s new 1.194 s ratio 3.14 difference/peak 1.3e-12
+  dtau=0.2                                   old 3.263 s new 1.361 s ratio 2.40 difference/peak 1.2e-12
+real spins, maxm=6 3 conjugation: True
+  dtau=0.3                                   old 3.658 s new 0.918 s ratio 3.98 difference/peak 1.3e-12
+  dtau=0.2                                   old 4.482 s new 1.221 s ratio 3.67 difference/peak 1.2e-12
+complex spins 3 conjugation: False
+  dtau=0.3                                   old 5.685 s new 2.112 s ratio 2.69 difference/peak 1.3e-12
+  dtau=0.2                                   old 3.652 s new 3.551 s ratio 1.03 difference/peak 1.2e-12
+hubbard interleaved 3 conjugation: True
+  dtau=0.3                                   old 4.140 s new 1.172 s ratio 3.53 difference/peak 1.4e-12
+  dtau=0.2                                   old 4.070 s new 1.852 s ratio 2.20 difference/peak 1.1e-12
+hubbard native 3 conjugation: True
+  dtau=0.3                                   old 2.882 s new 0.703 s ratio 4.10 difference/peak 1.4e-12
+  dtau=0.2                                   old 2.838 s new 1.120 s ratio 2.53 difference/peak 1.1e-12
+real spins python conjugation: True
+  dtau=0.3                                   old 3.220 s new 0.740 s ratio 4.35 difference/peak 1.3e-12
+  dtau=0.2                                   old 3.018 s new 0.987 s ratio 3.06 difference/peak 1.2e-12
+real spins, maxm=6 python conjugation: True
+  dtau=0.3                                   old 3.648 s new 0.817 s ratio 4.46 difference/peak 1.3e-12
+  dtau=0.2                                   old 2.915 s new 1.504 s ratio 1.94 difference/peak 1.2e-12
+complex spins python conjugation: False
+  dtau=0.3                                   old 3.506 s new 3.088 s ratio 1.14 difference/peak 1.3e-12
+  dtau=0.2                                   old 2.650 s new 1.818 s ratio 1.46 difference/peak 1.2e-12
+hubbard interleaved python conjugation: True
+  dtau=0.3                                   old 6.309 s new 1.835 s ratio 3.44 difference/peak 1.4e-12
+  dtau=0.2                                   old 9.990 s new 2.634 s ratio 3.79 difference/peak 1.1e-12
+hubbard native python conjugation: True
+  dtau=0.3                                   old 3.612 s new 1.395 s ratio 2.59 difference/peak 1.4e-12
+  dtau=0.2                                   old 6.952 s new 2.197 s ratio 3.16 difference/peak 1.1e-12
+kernel omega0*dt=0.3: error/peak 1.2e-12
+kernel omega0*dt=1e+03: error/peak 1.5e-11
+kernel omega0*dt=0.125: error/peak 7.3e-13
+12 spins along z, nkry=100                   old 2.567 s new 0.624 s ratio 4.11 difference/peak 8.0e-09
+12 spins along z, nkry=30                    old 0.588 s new 0.132 s ratio 4.47 difference/peak 4.6e-12
+12 spins along z, tol=1e-8                   old 3.177 s new 1.293 s ratio 2.46 difference/peak 5.6e-10
+12 spins at B=0, nkry=100                    old 2.882 s new 0.676 s ratio 4.26 difference/peak 1.9e-09
+n=7 T=0.0 hubs 35 of 128
+  third order                                old 0.017 s new 0.026 s ratio 0.65 difference/peak 6.3e-16
+n=7 T=1.0 hubs 35 of 128
+  third order                                old 0.100 s new 0.050 s ratio 2.02 difference/peak 2.7e-15
+n=10 T=0.0 hubs 252 of 1024
+  third order                                old 0.342 s new 0.287 s ratio 1.19 difference/peak 3.1e-16
+n=10 T=1.0 hubs 252 of 1024
+  third order                                old 1.614 s new 0.617 s ratio 2.62 difference/peak 9.9e-16
+````
+### 164. The time kernel of the two-time Kondo term is integrated again for every bias: 61 percent of the call at 201 biases
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `fixnine`
+
+**Status**: FIXED in 4fd77e92. The bias enters the kernel as a phase, so its real
+part is evaluated once for all biases, with a fixed Gauss rule next to the
+logarithm at t = 0. The filter in the other time is one weighted sum. The new
+kernel is right to 1.5e-11 of its peak. The gain of the committed code is counted
+in 163
+(`tests/test_audit_2026_12_23_kondo11.py::test_cell_averages_of_the_kernel`,
+`::test_two_time_term_at_every_bias_at_once`).
+
+**Where**: `src/dmrgpy/kondospectrumtk/twotime.py` `K_F`,
+`kondo_term_from_two_time`.
+
+The audit of November had left this as an open lead. The proposed version made
+the whole call 1.93 times faster at 41 biases and 2.63 times at 201.
+
+Repro, `fixnine8/c2.py`:
+
+````python
+"""Two-time Kondo term: the time kernel K_F next to t=0 is averaged by two
+scipy quad calls per time point and per bias, each evaluating the kernel one
+point at a time.
+
+K_F(t;eV) = R(t) exp(i eV t), R real, even and independent of the bias. So the
+17 cell averages need R on one set of Gauss nodes for every bias. The Theta0
+filter reads its Hilbert transform at tau=0 only, which is one weighted sum
+over tau, where an FFT per row and per bias is taken now.
+PROPOSED: the kernel table once per call, and matrix products.
+
+Reference: the exact kernel integral F0 in the eigenbasis is not needed, since
+both sum the same rows on the same grid; the cell averages are checked against
+quad at 1e-12 tolerance with the central cell split at 0.
+VERDICT BUG when the whole public call of the shipped example
+kondo_third_order_dmrg_VS_ED is at least 1.3x faster and the two-time term
+moves by less than 1e-6 of its peak.
+"""
+import os, sys, time, warnings
+for v in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from scipy.integrate import quad
+from dmrgpy import spinchain, cppext
+from dmrgpy.kondospectrumtk import dmrgtwotime as tt, twotime
+
+present = twotime.kondo_term_from_two_time
+K_F = twotime.K_F
+N_AVG = 8 # K_F's default
+
+
+def kernel_table(t, eVs, omega0, Gamma0, dt):
+    """K_F(t;eV) for all eV (rows) and t (columns)"""
+    out = np.zeros((len(eVs), len(t)), dtype=complex)
+    near = np.abs(t) < (N_AVG + 0.5)*dt
+    R = lambda u: K_F(u, 0., omega0, Gamma0).real
+    far = ~near
+    if far.any(): out[:, far] = np.exp(1j*np.outer(eVs, t[far]))*R(t[far])
+    top = np.max(np.abs(eVs)) if len(eVs) else 0.
+    x, w = np.polynomial.legendre.leggauss(64 + int(np.ceil(top*dt)))
+    for i in np.nonzero(near)[0]:
+        if abs(t[i]) < 0.25*dt: # around the log: u = h y^4 on (0,h), R even
+            y, wy = 0.5*(x + 1), 0.5*w
+            h = 0.5*dt
+            u, wu = h*y**4, wy*4*h*y**3
+            out[:, i] = 2*(np.cos(np.outer(eVs, u)) @ (wu*R(u)))/dt
+        else:
+            u = t[i] + 0.5*dt*x
+            out[:, i] = (np.exp(1j*np.outer(eVs, u)) @ (0.5*w*R(u)))
+    return out
+
+
+def proposed(t2_grid, tau_grid, G_batches, eVs, omega0, Gamma0):
+    eVs = np.atleast_1d(np.asarray(eVs, dtype=float))
+    t2, tau = np.asarray(t2_grid, float), np.asarray(tau_grid, float)
+    dt2, dtau, n = t2[1] - t2[0], tau[1] - tau[0], len(tau)
+    idx0 = n//2
+    if abs(tau[idx0]) > 1e-6*dtau:
+        raise ValueError("tau_grid must include tau=0 at its midpoint")
+    # ifft(fft(h)*k)[idx0] = sum_m c[idx0-m] h[m], c = ifft(k)
+    c = np.fft.ifft(-1j*np.sign(np.fft.fftfreq(n, d=dtau)))
+    hil = 0.5j*c[(idx0 - np.arange(n)) % n]
+    hil[idx0] += 0.5
+    filt = hil*np.exp(1j*np.outer(eVs, tau)) # (eV, tau)
+    filt_m = hil*np.exp(-1j*np.outer(eVs, tau))
+    kf = kernel_table(t2, eVs, omega0, Gamma0, dt2)*dt2
+    kf[:, 0] *= 0.5; kf[:, -1] *= 0.5
+    tot = np.zeros(len(eVs), dtype=complex)
+    start = 0
+    for t_chunk, G, Gx in G_batches:
+        GG = (np.asarray(G) + np.asarray(Gx)).T # (tau, t)
+        k = kf[:, start:start + len(t_chunk)]
+        start += len(t_chunk)
+        tot += np.sum(k*(filt @ GG), axis=1) + np.sum(np.conj(k)*(filt_m @ GG), axis=1)
+    return np.imag(tot)/2.
+
+
+def check_kernel(omega0, Gamma0, dt, eVs):
+    """largest error of the table against tight quadratures, over its peak"""
+    t = dt*np.arange(-3, 4)
+    tab = kernel_table(t, eVs, omega0, Gamma0, dt)
+    R = lambda u: K_F(np.array([u]), 0., omega0, Gamma0)[0].real
+    off = 0.
+    for a, eV in enumerate(eVs):
+        for i, ti in enumerate(t):
+            lo, hi = ti - dt/2, ti + dt/2
+            parts = [(lo, 0.), (0., hi)] if lo < 0 < hi else [(lo, hi)]
+            q = lambda f: sum(quad(lambda u: R(u)*f(eV*u), p, r, epsrel=1e-12,
+                                   epsabs=0., limit=500)[0] for p, r in parts)
+            ref = q(np.cos) + (0. if len(parts) == 2 else 1j*q(np.sin))
+            off = max(off, abs(ref/dt - tab[a, i]))
+    return off/np.max(np.abs(tab))
+
+
+def example(version):
+    """The chain and the grids of examples/kondo/kondo_third_order_dmrg_VS_ED"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*3, itensor_version=version)
+    sc.maxm, sc.nsweeps = 30, 15
+    h = 2.0*5.7883818066e-5*10.0*sc.Sz[0]
+    for i in range(2):
+        h = h + 0.01*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
+    sc.set_hamiltonian(h)
+    sc.get_gs()
+    return sc
+
+
+def one_call(sc, assemble, n, eV):
+    """(seconds of the public call, two-time term, seconds in the assembly
+    without the rows it draws)"""
+    got = dict(asm=0.)
+    def timed(t2, tau, batches, *a):
+        rows = list(batches)
+        t0 = time.perf_counter(); out = assemble(t2, tau, iter(rows), *a)
+        got["asm"] += time.perf_counter() - t0
+        got["term"] = out
+        return out
+    tt.kondo_term_from_two_time = timed
+    try:
+        t0 = time.perf_counter()
+        sc.get_kondo_spectrum(eV, site=0, Jrho_s=0.05, U=0.0, T=0.0, order=3,
+                omega0=2e-3, Gamma0=2e-3, mode="DMRG", submode="KPM", delta=2e-5,
+                es=np.linspace(-3e-3, 3e-3, 800), dt2=150.0, n_t2_half=n,
+                dtau=150.0, n_tau_half=n)
+        total = time.perf_counter() - t0
+    finally:
+        tt.kondo_term_from_two_time = present
+    return total, got["term"], got["asm"]
+
+
+warnings.simplefilter("ignore")
+print("cell averages against tight quad, relative: %.1e"
+      % check_kernel(2e-3, 2e-3, 150., np.array([0., 5e-4, 2e-3])), flush=True)
+version = 3 if cppext.available(3) else "python"
+sc = example(version)
+worst = None
+for nev in (41, 201):
+    eV = np.linspace(-2e-3, 2e-3, nev)
+    best = {}
+    for name, f in (("present", present), ("proposed", proposed)):
+        one_call(sc, f, 2, eV[:3]) # warm up
+        best[name] = min((one_call(sc, f, 20, eV) for _ in range(3 if nev == 41 else 1)),
+                         key=lambda r: r[0])
+        print("itensor_version=%s, %d biases, %-8s whole call %.3f s, assembly "
+              "%.3f s = %.0f%% of it" % (version, nev, name, best[name][0],
+              best[name][2], 100*best[name][2]/best[name][0]), flush=True)
+    ratio = best["present"][0]/best["proposed"][0]
+    diff = np.max(np.abs(best["present"][1] - best["proposed"][1])) \
+        / np.max(np.abs(best["present"][1]))
+    print("%d biases: ratio of the whole calls %.2f, difference of the terms/peak "
+          "%.1e" % (nev, ratio, diff), flush=True)
+    if worst is None: worst = (ratio, diff) # the example's own 41 biases
+print("VERDICT: " + ("BUG" if worst[0] >= 1.3 and worst[1] < 1e-6 else "OK"))
+````
+Observed:
+
+````
+cell averages against tight quad, relative: 5.1e-13
+itensor_version=3, 41 biases, present  whole call 7.750 s, assembly 1.330 s = 17% of it
+itensor_version=3, 41 biases, proposed whole call 4.015 s, assembly 0.004 s = 0% of it
+41 biases: ratio of the whole calls 1.93, difference of the terms/peak 4.6e-12
+itensor_version=3, 201 biases, present  whole call 11.593 s, assembly 7.052 s = 61% of it
+itensor_version=3, 201 biases, proposed whole call 4.413 s, assembly 0.007 s = 0% of it
+201 biases: ratio of the whole calls 2.63, difference of the terms/peak 4.6e-12
+VERDICT: BUG
+exit 0
+````
+### 165. The Krylov route of the Kondo spectrum works in the whole space when S^z is conserved: 2.5 to 4.5 times slower than three spaces, one per sector
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `kondorest`
+
+**Status**: FIXED in 4fd77e92. An initial state with a definite S^z gets one
+Krylov space in each of the sectors m-1, m and m+1. The three grow together, with
+the size, the threshold and the stop of the old block. The 12-spin chain is 2.46
+to 4.47 times faster. NUMBERS CHANGE by the truncation of the space: 1.9e-9 and
+8.0e-9 of the peak at `nkry=100`, and 4.6e-12 at `nkry=30`
+(`tests/test_audit_2026_12_23_kondo11.py::test_sectors_span_the_block_space_when_truncated`,
+`::test_sectors_stop_with_the_block`,
+`::test_exhausted_sectors_give_the_full_spectrum`).
+
+**Where**: `src/dmrgpy/kondospectrumtk/krylovkondo.py` `state_spectrum`.
+
+S+, Sz and S- take the initial state to three different sectors. The block of
+three vectors stays a direct sum, and the old code orthogonalized it as one
+space of full length. The output below ends in `VERDICT: OK`, because the
+difference of 1.18e-8 was above the bound of the script. The two spaces are
+truncated in a different way. Without a conserved S^z the three spaces overlap,
+and the one block is kept.
+
+Repro, `kondorest8/c2.py`:
+
+````python
+"""KRYLOV route of get_kondo_spectrum when H conserves S^z_tot: S+|i>, S-|i>
+and Sz|i> lie in three sectors, so the block Krylov space is the direct sum of
+three small ones. The present code runs one block of three vectors on the whole
+Hilbert space. Times both on a 12-spin chain in a field along z."""
+import os, sys, time
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.kondospectrumtk import krylovkondo as kk
+
+N, SITE, NKRY = 12, 3, 100
+sc = spinchain.Spin_Chain(["S=1/2"]*N)
+h = 0
+for i in range(N-1):
+    J = 1e-3*(1. + 0.3*np.cos(i))
+    h = h + J*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
+for i in range(N): h = h + 2e-4*sc.Sz[i]
+sc.set_hamiltonian(h)
+eV = np.linspace(-4e-3, 4e-3, 41)
+kw = dict(site=SITE, T=0.4, Jrho_s=-0.08, U=0.3, Gamma0=5e-5, order=3, mode="ED",
+          submode="KRYLOV", nkry=NKRY)
+
+old = kk.KrylovKondoSpectrum.state_spectrum
+old_low = kk.low_states
+clock = dict(state=0., n=0, low=0.)
+
+
+def low_fixed(H, *a, **k):
+    """the eigensolver once, and the same states for both versions (eigsh
+    draws a new start vector at every call)"""
+    if "kept" not in clock: clock["kept"] = old_low(H, *a, **k)
+    E, V = clock["kept"]
+    return E.copy(), V.copy()
+
+
+def new(self, n, emax=None):
+    """state_spectrum on the sectors m-1, m and m+1 one by one (real H and
+    tol=None only, the present code otherwise)"""
+    sz = self._sz_tot
+    psi = self.V[:, n]
+    psi = psi/np.linalg.norm(psi)
+    if sz is None or not self.real or self.tol is not None:
+        return old(self, n, emax)
+    m = sz[int(np.argmax(np.abs(psi)))]
+    p, lost = kk._on_sectors(psi, sz, (m,))
+    if lost > kk.SECTOR_LEAK: return old(self, n, emax)
+    p = p/np.linalg.norm(p)
+    Ei = float(p @ (self.H @ p))
+    cache = self.__dict__.setdefault("_sector_cache", {})
+    def ix(x): return np.flatnonzero(np.abs(sz - x) < kk.SZ_LABEL_TOL)
+    def sub(name, M, a, b): # the block of M from sector b to sector a
+        key = (name, round(2*a), round(2*b))
+        if key not in cache: cache[key] = M[ix(a)][:, ix(b)]
+        return cache[key]
+    Sp, Sm, Sz = self._ladder
+    p0 = p[ix(m)]
+    steps = -(-self.nkry//3) # block_krylov takes at most 3*steps vectors
+    F, e, r = [], [], []
+    for x, name, M in ((m - 1., "-", Sm), (m, "z", Sz), (m + 1., "+", Sp)):
+        v = sub(name, M, x, m) @ p0
+        q = p0 if x == m else np.zeros(len(v))
+        th, y, Q, res = kk.block_krylov(sub("h", self.H, x, x), v[:, None], q, steps)
+        F.append(Q @ y); e.append(th - Ei); r.append(res)
+    F[1] = np.column_stack([p0, F[1]])
+    nm, n0, np_ = (f.shape[1] for f in F)
+    # rows: the initial state first, then the rest of sector m, m-1 and m+1
+    a0, am, ap = slice(0, n0), slice(n0, n0 + nm), slice(n0 + nm, n0 + nm + np_)
+    d = n0 + nm + np_
+    Ap, Az = np.zeros((d, d)), np.zeros((d, d))
+    Ap[a0, am] = F[1].T @ (sub("+", Sp, m, m - 1.) @ F[0])
+    Ap[ap, a0] = F[2].T @ (sub("+", Sp, m + 1., m) @ F[1])
+    for s, f, x in ((am, F[0], m - 1.), (a0, F[1], m), (ap, F[2], m + 1.)):
+        Az[s, s] = f.T @ (sub("z", Sz, x, x) @ f)
+    e = np.concatenate([[0.], e[1], e[0], e[2]])
+    e[np.abs(e) <= self.tol_degenerate] = 0.
+    res = np.concatenate([[float(np.linalg.norm(self.H @ p - Ei*p))], r[1], r[0], r[2]])
+    S = ((Ap + Ap.T)/2., (Ap - Ap.T)/2j, Az.astype(complex))
+    return kk.StateSpectrum(e, S, self.T, self.kB, res)
+
+
+def timed(f):
+    def g(self, n, emax=None):
+        t = time.perf_counter()
+        out = f(self, n, emax)
+        clock["state"] += time.perf_counter() - t
+        clock["n"] += 1
+        return out
+    return g
+
+
+sc.get_ED_obj().get_hamiltonian() # built once, outside the timing
+kk.low_states = low_fixed
+out, best, share = {}, {}, {}
+for name, f in (("present", old), ("sectors", new)):
+    kk.KrylovKondoSpectrum.state_spectrum = timed(f)
+    if name == "present": # the eigensolver, outside the timing
+        kk.KrylovKondoSpectrum(sc, SITE, kw["T"], nkry=NKRY)
+    sc.get_kondo_spectrum(eV, **{**kw, "p_cut": 0.5}) # warm up: few states
+    for rep in range(3):
+        clock["state"], clock["n"] = 0., 0
+        t = time.perf_counter()
+        _, y = sc.get_kondo_spectrum(eV, **kw)
+        dt = time.perf_counter() - t
+        if name not in best or dt < best[name]:
+            best[name], share[name], out[name] = dt, clock["state"], y
+    print("%s: %.2f s, of which state_spectrum %.2f s (%.0f%%) for %d initial states"
+          % (name, best[name], share[name], 100*share[name]/best[name], clock["n"]))
+t = time.perf_counter()
+Hs = sc.get_ED_obj().get_hamiltonian().tocsr().real
+old_low(Hs, 8.617333262e-5*kw["T"])
+tlow = time.perf_counter() - t
+print("eigensolver, left out of both times: %.2f s" % tlow)
+diff = np.max(np.abs(out["present"] - out["sectors"]))/np.max(np.abs(out["present"]))
+gain = (best["present"] + tlow)/(best["sectors"] + tlow)
+print("max difference of dI/dV over the peak: %.2e" % diff)
+print("gain of the whole call, eigensolver included: %.2f" % gain)
+print("gain of state_spectrum: %.2f" % (share["present"]/share["sectors"]))
+# BUG here means: the claimed optimization holds (1.3x and the same curve)
+print("VERDICT: BUG" if gain > 1.3 and diff < 1e-8 else "VERDICT: OK")
+````
+Observed:
+
+````
+present: 2.60 s, of which state_spectrum 2.25 s (87%) for 6 initial states
+sectors: 0.64 s, of which state_spectrum 0.28 s (43%) for 6 initial states
+eigensolver, left out of both times: 0.13 s
+max difference of dI/dV over the peak: 1.18e-08
+gain of the whole call, eigensolver included: 3.52
+gain of state_spectrum: 8.05
+VERDICT: OK
+exit 0
+````
+### 166. At B = 0 the third-order Kondo sum on ED runs over every member of a spin multiplet, where one member gives the same number
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `kondorest`
+
+**Status**: FIXED in 4fd77e92. With the full spin symmetry, which is measured on
+the spectrum, one state per multiplet stands for its 2S+1 members. For 10 spins
+these are 252 states of 1024. The sum is 2.62 times faster at 1 K and 1.19 times
+at T = 0. For 7 spins it is 2.02 times faster at 1 K, and at T = 0 it is slower,
+0.026 s for 0.017 s. The numbers move by at most 2.7e-15 of the peak
+(`tests/test_audit_2026_12_23_kondo11.py::test_one_hub_per_multiplet_is_the_sum_over_hubs`,
+`::test_a_broken_spin_symmetry_keeps_every_hub`).
+
+**Where**: `src/dmrgpy/kondospectrumtk/conductance.py` `_kondo_level_blocks`.
+
+For a fixed state both diagrams are the average of an operator that does not
+change under a rotation, so every member of the multiplet gives the same value.
+
+Repro, `kondorest8/c3.py`:
+
+````python
+"""Third-order Kondo sum of get_kondo_spectrum(mode="ED", order=3) at B=0.
+Both diagrams are sums over a hub h of <h|O|h>, with O invariant under
+rotations when H is, so one hub per multiplet (S^z_tot = 0 or +1/2) with weight
+2S+1 gives the whole sum. The present code runs every member. Times the public
+call with the present _kondo_level_blocks and with the reduced one."""
+import os, sys, time
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.edtk import eigenblocks
+from dmrgpy.kondospectrumtk import conductance as cd
+
+TOL = 1e-8
+
+
+def chain(n):
+    """uneven couplings, so that no two multiplets share a level"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*n)
+    h = 0
+    for i in range(n-1):
+        J = 1e-3*(1. + 0.3*np.cos(1.7*i + 0.4))
+        h = h + J*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
+    sc.set_hamiltonian(h)
+    return sc
+
+
+old = cd._kondo_level_blocks
+clock = dict(t=0., nhub=0, nfin=0, fallback=0)
+
+
+def hub_weights(ks):
+    """2S+1 on the member of each multiplet, 0 on the others; None when H is
+    not SU(2) invariant or a level mixes two spins"""
+    M = np.real(np.diag(ks.eigenbasis_operator(sum(ks.chain.Sz))))
+    Sp = np.asarray(ks.eigenbasis_operator(sum(ks.chain.Sx) + 1j*sum(ks.chain.Sy)))
+    if np.max(np.abs((ks.e[:, None] - ks.e[None, :])*Sp)) > 1e-10*np.ptp(ks.e):
+        return None
+    cols = np.nonzero((np.abs(M) < TOL) | (np.abs(M - 0.5) < TOL))[0]
+    C = Sp[:, cols].conj().T @ Sp[:, cols] # S(S+1) - M(M+1)
+    c = np.real(np.diag(C))
+    if np.max(np.abs(C - np.diag(c))) > TOL: return None
+    g = np.sqrt(1. + 4.*(c + M[cols]*(M[cols] + 1.)))
+    if np.max(np.abs(g - np.round(g))) > TOL: return None
+    w = np.zeros(ks.dim)
+    w[cols] = np.round(g)
+    return w if abs(np.sum(w) - ks.dim) < 0.5 else None
+
+
+def new(ks, eVs, occ, fin, S, real, Fcall, even):
+    """the body of _kondo_level_blocks on the hubs of nonzero weight"""
+    w = hub_weights(ks)
+    if w is None:
+        clock["fallback"] += 1
+        return old(ks, eVs, occ, fin, S, real, Fcall, even)
+    label = np.asarray(ks.level_block)
+    isocc = np.zeros(ks.dim, dtype=bool); isocc[occ] = True
+    isfin = np.zeros(ks.dim, dtype=bool); isfin[fin] = True
+    clock["nfin"], clock["nhub"] = len(fin), int(np.sum(isfin & (w > 0)))
+    out = np.zeros(len(eVs))
+    lc, lcl = cd._levi_civita, cd._levi_civita_levels
+    for b in np.unique(label[isfin & (w > 0)]):
+        hubs = np.nonzero(isfin & (label == b) & (w > 0))[0]
+        reach = cd._reach(S, hubs)
+        if not np.any(reach) or not (np.any(isocc[hubs]) or np.any(reach & isocc)):
+            continue
+        keep = reach.copy(); keep[hubs] = True
+        L = np.nonzero(keep)[0]
+        pos = np.full(ks.dim, -1, dtype=np.int64)
+        pos[L] = np.arange(len(L))
+        o = pos[np.nonzero(reach & isocc)[0]]
+        fo = np.concatenate([o, pos[np.nonzero(reach & isfin & ~isocc)[0]]])
+        hub_occ = pos[hubs[isocc[hubs]]]
+        hub_fin = pos[hubs[~isocc[hubs]]]
+        SL = [np.ascontiguousarray(s[np.ix_(L, L)]) for s in S]
+        numba = ((len(hub_occ)*len(fo) + len(hub_fin)*len(o))*len(L)
+                 >= cd.NUMBA_ENTRIES)
+        wl = w[L]
+        # the weight of the hub goes on its coefficients
+        def lcl_w(S, real, rows, cols, c0, m0, numba):
+            return lcl(S, real, rows, cols, c0, m0, numba)*wl[rows][:, None, None]
+        def lc_w(S, real, rows, cols, numba=None):
+            return lc(S, real, rows, cols, numba=numba)*wl[rows][:, None, None]
+        # _levi_civita_levels calls _levi_civita by its global name when numba
+        # is off, so only one of the two may carry the weight there
+        cd._levi_civita_levels = lcl_w if numba else lcl
+        cd._levi_civita = lc_w
+        try:
+            out += cd._hub_terms(ks, ks.e[L], ks.p[L], eVs, o, fo, hub_occ, hub_fin,
+                                 SL, real, Fcall, even, numba)
+        finally:
+            cd._levi_civita, cd._levi_civita_levels = lc, lcl
+    return out
+
+
+def timed(f):
+    def g(*a):
+        t = time.perf_counter()
+        out = f(*a)
+        clock["t"] += time.perf_counter() - t
+        return out
+    return g
+
+
+def run(n, T, nrep, eV):
+    sc = chain(n)
+    kw = dict(site=n//3, T=T, Jrho_s=-0.08, U=0., Gamma0=5e-5, order=3, mode="ED")
+    res = {}
+    for name, f in (("present", old), ("reduced", new)):
+        cd._kondo_level_blocks = timed(f)
+        sc.get_kondo_spectrum(eV[:3], **kw) # warm up (numba, FBuilder)
+        best = None
+        for rep in range(nrep):
+            clock["t"] = 0.
+            # the eigenpairs are kept on the ED object: dropped, so that every
+            # timed call is a first call with its diagonalization
+            setattr(sc.get_ED_obj(), eigenblocks._CACHE_ATTR, None)
+            t = time.perf_counter()
+            _, y = sc.get_kondo_spectrum(eV, **kw)
+            dt = time.perf_counter() - t
+            if best is None or dt < best[0]: best = (dt, clock["t"], y)
+        res[name] = best
+        print("n=%d T=%.1f K %s: call %.3f s, Kondo hub sum %.3f s (%.0f%% of the call)"
+              % (n, T, name, best[0], best[1], 100*best[1]/best[0]))
+    cd._kondo_level_blocks = old
+    _, y2 = sc.get_kondo_spectrum(eV, **{**kw, "order": 2})
+    a, b = res["present"], res["reduced"]
+    diff = np.max(np.abs(a[2] - b[2]))/np.max(np.abs(a[2]))
+    print("   final states %d, hubs kept %d, fallbacks %d" % (clock["nfin"],
+          clock["nhub"], clock["fallback"]))
+    print("   third-order part/peak %.2e, max difference/peak %.2e"
+          % (np.max(np.abs(a[2] - y2))/np.max(np.abs(a[2])), diff))
+    print("   gain: call %.2f, hub sum %.2f" % (a[0]/b[0], a[1]/b[1]))
+    return a[0]/b[0], diff
+
+
+out = [run(7, 1.0, 3, np.linspace(-4e-3, 4e-3, 21)), # half-integer spins
+       run(10, 0., 3, np.linspace(-4e-3, 4e-3, 41)),
+       run(10, 1.0, 3, np.linspace(-4e-3, 4e-3, 41))]
+same = max(d for _, d in out) < 1e-10
+# BUG here means: the claimed optimization holds (same curve in every case, no
+# fallback, and 1.3x on the whole public call at 10 spins and T>0)
+print("VERDICT: BUG" if same and clock["fallback"] == 0 and out[-1][0] > 1.3
+      else "VERDICT: OK")
+````
+Observed:
+
+````
+n=7 T=1.0 K present: call 0.047 s, Kondo hub sum 0.031 s (66% of the call)
+n=7 T=1.0 K reduced: call 0.036 s, Kondo hub sum 0.020 s (55% of the call)
+   final states 128, hubs kept 35, fallbacks 0
+   third-order part/peak 2.99e-01, max difference/peak 9.64e-16
+   gain: call 1.31, hub sum 1.55
+n=10 T=0.0 K present: call 0.244 s, Kondo hub sum 0.139 s (57% of the call)
+n=10 T=0.0 K reduced: call 0.229 s, Kondo hub sum 0.125 s (54% of the call)
+   final states 369, hubs kept 109, fallbacks 0
+   third-order part/peak 3.13e-01, max difference/peak 1.35e-16
+   gain: call 1.06, hub sum 1.11
+n=10 T=1.0 K present: call 0.866 s, Kondo hub sum 0.663 s (77% of the call)
+n=10 T=1.0 K reduced: call 0.421 s, Kondo hub sum 0.225 s (53% of the call)
+   final states 1024, hubs kept 252, fallbacks 0
+   third-order part/peak 3.01e-01, max difference/peak 1.37e-16
+   gain: call 2.05, hub sum 2.94
+VERDICT: BUG
+exit 0
+````
+### 167. The sorting of the poles into cells takes 22 to 28 percent of the default NRG curves
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `speednrg`
+
+**Status**: FIXED in f3379e60. A compiled loop adds the poles to one table per
+operator, with the same bins (`src/dmrgpy/ysrtk/cellkernel.py`). The
+adaptive curves are 0.96 to 1.88 times faster: 1.27 at T = 0 and `keep=600`, 1.39 at
+T > 0 and `keep=1000`, and no gain on the abelian route at T > 0. The curves are
+equal to 3.3e-14 of the peak
+(`tests/test_audit_2026_12_23_nrgspeed11.py::test_the_compiled_cells_are_the_numpy_cells`,
+`::test_cells_of_poles_far_apart`).
+
+**Where**: `src/dmrgpy/nrgspectral.py` `_Cells`, `_Collector`.
+
+The adaptive broadening collects the poles in cells of the frequency and of the
+width. The old code made three logarithms and many passes over the arrays for
+each pole, also for a pole of weight zero.
+
+Repro, `speednrg8/c1.py`:
+
+````python
+"""c1 (optimization): the (frequency, r) cell binning of adaptive broadening,
+the default of stm_spectrum and impurity_didv for nz >= 2.
+
+nrgspectral._Collector.cell_index makes three logarithms and about fifteen
+array passes per pole, for poles of weight zero too, and its bincount, cumsum
+and flatnonzero run over the span of the cell keys of the block pair (bins x
+R_BINS, up to 1e5), not over its poles. add_indexed then makes four bincounts.
+
+Proposed, patched in from outside: one numba loop per block pair and operator
+that skips the poles of weight zero, computes the cell of a pole once (kept
+for the next operator) and adds its four sums to one dense table. The bins are
+those of the present code (log10 is taken again next to a bin edge)."""
+import os
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import cProfile, pstats, sys, time, warnings
+from math import log, log10
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+T0 = time.perf_counter()
+import numpy as np
+from numba import njit
+from dmrgpy import nrgspectral as ns
+warnings.simplefilter("ignore")
+print("module", ns.__file__, flush=True)
+
+RB = ns.R_BINS
+
+
+@njit(error_model="numpy")
+def cell_sum(w, r, W, key, lw, lr, start, lw0, nper, w_min, nb, rmin, rmax,
+             lrmin, rs, tab):
+    """Adds W, |W|, |W| ln|w|, |W| ln r of the poles from start on to tab
+    (cells x 4); returns the first pole whose cell is above the table."""
+    cap, n, inv10 = tab.shape[0], W.shape[0], 1.0/log(10.0)
+    for i in range(start, n):
+        x = W[i]
+        if x == 0.0:
+            continue
+        k = key[i]
+        if k < 0:
+            rr = min(max(r[i], rmin), rmax)
+            lrr = log(rr)
+            j = int((lrr - lrmin)*rs)
+            j = min(max(j, 0), RB - 1)
+            a = abs(w[i])
+            if a < w_min:
+                f, la = 0, 0.0
+            else:
+                la = log(a)
+                v = (la*inv10 - lw0)*nper
+                d = v - np.floor(v)
+                if d < 1e-7 or d > 1.0 - 1e-7: # next to an edge
+                    v = (log10(a) - lw0)*nper
+                b = max(int(v), 0)
+                if nb >= 0:
+                    b = min(b, nb - 1)
+                f = 1 + 2*b + (1 if w[i] < 0.0 else 0)
+            k = f*RB + j
+            key[i], lw[i], lr[i] = k, la, lrr
+        if k >= cap:
+            return i
+        ax = abs(x)
+        tab[k, 0] += x
+        tab[k, 1] += ax
+        tab[k, 2] += ax*lw[i]
+        tab[k, 3] += ax*lr[i]
+    return n
+
+
+class Lazy(object):
+    """The poles of a block pair; the cells are filled on the first use."""
+
+    def __init__(self, w, r):
+        self.w, self.r = np.ascontiguousarray(w), np.ascontiguousarray(r)
+        self.key = np.full(len(w), -1, dtype=np.int64)
+        self.lw, self.lr = np.empty(len(w)), np.empty(len(w))
+
+    def __len__(self):
+        return len(self.w)
+
+
+POOL = [] # zeroed tables, used again
+
+
+class Dense(object):
+    """nrgspectral._Cells with a dense table until flush."""
+
+    def __init__(self):
+        self.keys, self.vals = np.zeros(0, dtype=np.int64), np.zeros((4, 0))
+        self.tab = None
+
+    def table(self, cap):
+        if self.tab is None:
+            self.tab = POOL.pop() if POOL else np.zeros((1 << 17, 4))
+            if len(self.keys):
+                cap = max(cap, int(self.keys[-1]) + 1)
+        if cap > len(self.tab):
+            big = np.zeros((max(cap, 2*len(self.tab)), 4))
+            big[:len(self.tab)] = self.tab
+            self.tab = big
+        if len(self.keys):
+            self.tab[self.keys] += self.vals.T
+            self.keys, self.vals = np.zeros(0, dtype=np.int64), np.zeros((4, 0))
+        return self.tab
+
+    def add(self, keys, vals):
+        if not len(keys):
+            return
+        tab = self.table(int(np.max(keys)) + 1)
+        if np.all(np.diff(keys) > 0):
+            tab[keys] += vals.T
+        else: # cells clipped to the top bin
+            np.add.at(tab, keys, vals.T)
+
+    def flush(self):
+        if self.tab is None:
+            return
+        k = np.flatnonzero(self.tab[:, 1])
+        self.keys, self.vals = k, self.tab[k].T.copy()
+        self.tab[k] = 0.0
+        POOL.append(self.tab)
+        self.tab = None
+
+
+old = (ns._Collector.cell_index, ns._Collector.add_indexed, ns._Cells)
+
+
+def cell_index(self, w, r):
+    return Lazy(w, r)
+
+
+def add_indexed(self, idx, W):
+    if self.cells is None:
+        return old[1](self, idx, W)
+    W = np.ascontiguousarray(W)
+    tab, i = self.cells.table(0), 0
+    lrmin = np.log(ns.R_MIN)
+    while True:
+        i = cell_sum(idx.w, idx.r, W, idx.key, idx.lw, idx.lr, i, self.lw0,
+                     self.nper, self.w_min, -1 if self.nb is None else self.nb,
+                     ns.R_MIN, ns.R_MAX, lrmin,
+                     RB/np.log(ns.R_MAX/ns.R_MIN), tab)
+        if i == len(W):
+            break
+        tab = self.cells.table(int(idx.key[i]) + 1)
+    self._done = None
+
+
+def use(new):
+    (ns._Collector.cell_index, ns._Collector.add_indexed, ns._Cells) = (
+        (cell_index, add_indexed, Dense) if new else old)
+
+
+def level(ed, U):
+    a, Z, I = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0]), np.eye(2)
+    cu, cd = np.kron(a, I), np.kron(Z, a)
+    nu, nd = cu.T @ cu, cd.T @ cd
+    return ns.fermion_impurity_shell(*ns.dense_cluster_blocks(
+        ed*(nu + nd) + U*nu @ nd, [cu], [cd]))
+
+
+es = np.linspace(-0.3, 0.3, 121)
+siam = level(-0.05, 0.1)
+
+
+def stm(**kw):
+    return lambda: ns.stm_spectrum(es, ns=1, JK=0.2, Lambda=4.0, **kw)[1]
+
+
+def didv(T, **kw):
+    return lambda: ns.impurity_didv(es, siam, 0.01, T, D=1.0, Lambda=2.5,
+                                    **kw)[1]["d_up"]
+
+
+cases = [("stm_spectrum T=0    keep=400 ", stm(n=36, nz=2, keep=400)),
+         ("impurity_didv T=0    keep=600", didv(0.0, n=36, nz=2, keep=600)),
+         ("impurity_didv T=5e-3 keep=600", didv(5e-3, n=36, nz=2, keep=600)),
+         ("impurity_didv T=5e-3 keep=1000", didv(5e-3, n=36, nz=2,
+                                                  keep=1000))]
+for new in (True, False): # warm up, numba included
+    use(new)
+    stm(n=16, nz=2, keep=60)(), didv(0.0, n=16, nz=2, keep=60)()
+    didv(5e-3, n=16, nz=2, keep=60)()
+
+# the share of the binning in the present code, and what it sees
+use(False)
+seen = []
+
+
+def spy(self, w, r):
+    out = old[0](self, w, r)
+    seen.append((len(w), int(out.keys[-1] - out.keys[0]) + 1 if len(w) else 0))
+    return out
+
+
+for name, call in cases:
+    seen.clear()
+    ns._Collector.cell_index = spy
+    call()
+    ns._Collector.cell_index = old[0]
+    pr = cProfile.Profile()
+    pr.enable()
+    call()
+    pr.disable()
+    st = pstats.Stats(pr)
+    share = {f: sum(v[3] for k, v in st.stats.items() if k[2] == f
+                    and k[0].endswith("nrgspectral.py"))/st.total_tt
+             for f in ("cell_index", "add_indexed", "flush", "_pair_sens",
+                       "curve")}
+    n, span = np.sum(np.array(seen), axis=0)
+    print("%s: shares %s | %d block pairs, %.2e poles, key span %.2e"
+          % (name, ", ".join("%s %.0f%%" % (k, 100*v)
+                             for k, v in share.items()), len(seen), n, span),
+          flush=True)
+
+ratios, worst = [], 0.0
+def case(name, call):
+    global worst
+    t, A = {True: [], False: []}, {}
+    for rep in range(2): # interleaved, so that the core is the same
+        for new in (False, True):
+            use(new)
+            t0 = time.perf_counter()
+            A[new] = call()
+            t[new].append(time.perf_counter() - t0)
+    use(False)
+    a, b = min(t[False]), min(t[True])
+    d = float(np.max(np.abs(A[True] - A[False]))/np.max(np.abs(A[False])))
+    ratios.append(a/b)
+    worst = max(worst, d)
+    print("%s: present %.2f s, proposed %.2f s, ratio %.2f, max diff/peak %.1e"
+          % (name, a, b, a/b, d), flush=True)
+
+
+for args in cases:
+    if time.perf_counter() - T0 > 130.0:
+        print('skipped, no time left:', args[:2])
+        continue
+    try:
+        case(*args)
+    except Exception as err: # one case must not lose the rest
+        print('case failed:', args[:2], repr(err), flush=True)
+    use(False)
+med = float(np.median(ratios)) if ratios else 0.0
+print("median ratio of the whole call %.2f, worst difference %.1e" % (med, worst))
+print("bound: BUG (an optimization worth taking) at a median ratio >= 1.3 with "
+      "curves equal to 1e-9 of the peak")
+print("VERDICT:", "BUG" if med >= 1.3 and worst < 1e-9 else "OK")
+````
+Observed:
+
+````
+module <src>/dmrgpy/nrgspectral.py
+stm_spectrum T=0    keep=400 : shares cell_index 22%, add_indexed 6%, flush 4%, _pair_sens 3%, curve 2% | 2588 block pairs, 1.44e+06 poles, key span 4.79e+07
+impurity_didv T=0    keep=600: shares cell_index 28%, add_indexed 5%, flush 3%, _pair_sens 4%, curve 2% | 2892 block pairs, 3.06e+06 poles, key span 4.94e+07
+impurity_didv T=5e-3 keep=600: shares cell_index 24%, add_indexed 3%, flush 4%, _pair_sens 2%, curve 43% | 3476 block pairs, 3.97e+06 poles, key span 9.17e+07
+impurity_didv T=5e-3 keep=1000: shares cell_index 23%, add_indexed 4%, flush 6%, _pair_sens 2%, curve 31% | 3722 block pairs, 1.01e+07 poles, key span 1.08e+08
+stm_spectrum T=0    keep=400 : present 2.07 s, proposed 1.33 s, ratio 1.56, max diff/peak 2.5e-14
+impurity_didv T=0    keep=600: present 2.36 s, proposed 1.61 s, ratio 1.47, max diff/peak 3.3e-14
+impurity_didv T=5e-3 keep=600: present 4.77 s, proposed 4.16 s, ratio 1.15, max diff/peak 1.1e-15
+impurity_didv T=5e-3 keep=1000: present 10.27 s, proposed 6.61 s, ratio 1.55, max diff/peak 1.7e-14
+median ratio of the whole call 1.51, worst difference 3.3e-14
+bound: BUG (an optimization worth taking) at a median ratio >= 1.3 with curves equal to 1e-9 of the peak
+VERDICT: BUG
+exit 0
+````
+The second script is the one of the reader. The output compares the old and the
+committed code.
+
+Repro, `review_nrgspeed11/r1.py`:
+
+````python
+"""Second read of nrgspeed11: the tree against the old commit, in one process
+each. Usage, one core, 4 GB cap:
+    DMRGPY_SRC=<snap5>/repo/src python r1.py old.npz
+    DMRGPY_SRC=<tree>/src      python r1.py new.npz
+    python r1.py old.npz new.npz        (compares)
+Each case prints the time of a cold first call (numba load included), the
+best of two warm calls and the peak memory of the process so far."""
+import os, sys, time, resource, warnings
+if len(sys.argv) == 3:
+    import numpy as np
+    a, b = np.load(sys.argv[1]), np.load(sys.argv[2])
+    bad = 0
+    for k in a.files:
+        if k.startswith("t:"):
+            print("%-34s old %.2f s, new %.2f s, ratio %.2f"
+                  % (k[2:], a[k], b[k], a[k]/b[k]))
+            continue
+        d = np.max(np.abs(a[k] - b[k]))/np.max(np.abs(a[k]))
+        bad += not d < 1e-9
+        print("%-34s max diff/peak %.1e" % (k, d))
+    print("peak memory, GB: old %.2f, new %.2f" % (a["t:rss"], b["t:rss"]))
+    print("VERDICT:", "BUG" if bad else "OK")
+    sys.exit()
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import nrgspectral as ns
+warnings.simplefilter("ignore")
+print("module", ns.__file__, flush=True)
+rss = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6
+a, Z, I = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0]), np.eye(2)
+cu, cd = np.kron(a, I), np.kron(Z, a)
+nu, nd = cu.T @ cu, cd.T @ cd
+siam = ns.fermion_impurity_shell(*ns.dense_cluster_blocks(
+    -0.05*(nu + nd) + 0.1*nu @ nd, [cu], [cd]))
+es = np.linspace(-0.3, 0.3, 121)
+SZ, SP = np.diag([0.5, -0.5]), np.array([[0.0, 1.0], [0.0, 0.0]])
+two = (np.zeros((2, 2)), [1, -1], [(SZ, SP)]*2)
+
+
+def didv(T, **kw):
+    kw = dict(dict(D=1.0, Lambda=2.5, n=36, nz=2), **kw)
+    return ns.impurity_didv(es, siam, 0.01, T, **kw)[1]["d_up"]
+
+
+def thermo(**kw):
+    th = ns.channel_thermo(*two, [0.4, 0.4], n=24, keep=800, Lambda=8.0,
+                           beta_bar=1.5, step="interleaved", **kw)
+    return np.concatenate([th["S_imp"], th["Tchi_imp"]])
+
+
+cases = [
+    ("small adaptive T=0", lambda: didv(0.0, n=12, keep=60)),
+    ("small adaptive T>0", lambda: didv(5e-3, n=12, keep=60)),
+    ("adaptive T=0 keep 600", lambda: didv(0.0, keep=600)),
+    ("adaptive T>0 keep 1000", lambda: didv(5e-3, keep=1000)),
+    ("adaptive T>0 abelian keep 1000",
+     lambda: didv(5e-3, keep=1000, su2=False)),
+    ("fixed T>0 keep 1000",
+     lambda: didv(5e-3, keep=1000, adaptive=False)),
+    ("fixed T=0 keep 600", lambda: didv(0.0, keep=600, adaptive=False)),
+    ("spin stm fixed T=1e-3 keep 400", lambda: ns.stm_spectrum(
+        es, ns=1, JK=0.2, Lambda=4.0, n=36, nz=1, T=1e-3, keep=400)[1]),
+    ("two channels interleaved", thermo)]
+out = {}
+for name, f in cases:
+    t = []
+    for rep in range(3):
+        t0 = time.perf_counter()
+        A = f()
+        t.append(time.perf_counter() - t0)
+    out[name], out["t:" + name] = A, min(t[1:])
+    print("%-34s first %.2f s, then %.2f s, peak memory %.2f GB"
+          % (name, t[0], min(t[1:]), rss()), flush=True)
+out["t:rss"] = rss()
+np.savez(sys.argv[1], **out)
+````
+Observed:
+
+````
+small adaptive T=0                 max diff/peak 1.6e-16
+small adaptive T=0                 old 0.29 s, new 0.15 s, ratio 1.88
+small adaptive T>0                 max diff/peak 1.7e-16
+small adaptive T>0                 old 1.29 s, new 1.14 s, ratio 1.13
+adaptive T=0 keep 600              max diff/peak 3.3e-14
+adaptive T=0 keep 600              old 3.51 s, new 2.77 s, ratio 1.27
+adaptive T>0 keep 1000             max diff/peak 8.8e-15
+adaptive T>0 keep 1000             old 6.37 s, new 4.59 s, ratio 1.39
+adaptive T>0 abelian keep 1000     max diff/peak 7.8e-15
+adaptive T>0 abelian keep 1000     old 12.14 s, new 12.70 s, ratio 0.96
+fixed T>0 keep 1000                max diff/peak 1.2e-14
+fixed T>0 keep 1000                old 3.87 s, new 2.09 s, ratio 1.86
+fixed T=0 keep 600                 max diff/peak 8.4e-16
+fixed T=0 keep 600                 old 1.30 s, new 1.28 s, ratio 1.02
+spin stm fixed T=1e-3 keep 400     max diff/peak 1.1e-15
+spin stm fixed T=1e-3 keep 400     old 1.17 s, new 0.43 s, ratio 2.72
+two channels interleaved           max diff/peak 5.0e-14
+two channels interleaved           old 2.89 s, new 0.83 s, ratio 3.47
+rss                                old 0.37 s, new 0.33 s, ratio 1.14
+peak memory, GB: old 0.37, new 0.33
+VERDICT: OK
+````
+### 168. `channel_thermo` and `channel_critical_coupling` do not use the spin multiplets: 3.7 times slower in the median
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `speednrg`
+
+**Status**: FIXED in f3379e60. Both take `su2="auto"` as default, and the result
+of `channel_thermo` has an entry `su2` that says which pass ran. No number
+changes: the proposed version differs by at most 2.1e-11. The committed code is
+3.47 times faster for two interleaved channels, in the output of 167
+(`tests/test_audit_2026_12_23_nrgspeed11.py::test_channel_thermo_on_multiplets_is_the_pass_on_sz`,
+`::test_a_weak_field_on_a_free_moment_keeps_the_sz_pass`,
+`::test_a_weak_exchange_anisotropy_keeps_the_sz_pass`).
+
+**Where**: `src/dmrgpy/nrgspectral.py` `channel_thermo`,
+`channel_critical_coupling`.
+
+The symmetry has to hold to rounding, which is a stricter check than the one of
+the multiplets. A field of 1e-9 D passes the tolerance of the multiplets, but it
+polarizes a free moment at the end of a long chain. With the new check the
+entropy goes to 0 there. Without the check it stays at ln 2 = 0.693. This is the
+second output below.
+
+Repro, `speednrg8/c2.py`:
+
+````python
+"""c2 (optimization): channel_thermo and channel_critical_coupling (a spin on
+one or two Wilson chains) run the abelian pass, every (Q, 2Sz) block, and the
+bisection of the critical coupling makes one pass per trial, about 15 to 35.
+kondo_nrg got the pass on spin multiplets this night (record, finding 6).
+
+Proposed, patched in from outside: the start shell is built with the total
+S^+ (the S^+ of the impurity is the sum of the distinct spins given; when
+nrgsu2.multiplets refuses it the abelian pass stays) and nrgsu2.iterate runs
+with no operator, its levels written back by (Q, 2Sz). All the rest of
+channel_thermo and of the bisection is the present code."""
+import os
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import cProfile, pstats, sys, time, types, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+T0 = time.perf_counter()
+import numpy as np
+from dmrgpy import nrgspectral as ns, nrgsu2
+warnings.simplefilter("ignore")
+print("module", ns.__file__, flush=True)
+
+old_shell, old_iterate = ns.channel_spin_shell, ns.iterate
+runs = [0, 0] # passes on multiplets, abelian passes in the proposed code
+
+
+def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0, omega=1.0,
+                       info=None):
+    if tips is None or len(tips):
+        return old_shell(Hc, labels, spins, J, tips=tips, eps0=eps0,
+                         omega=omega, info=info)
+    got, real = [], ns._shell_from_dense
+
+    def grab(H, labs, c, ops, shift, om, info=None, c2=None, **kw):
+        got.append((H, labs, c, om, info, c2))
+        return None
+    ns._shell_from_dense = grab
+    try:
+        old_shell(Hc, labels, spins, J, tips=tips, eps0=eps0, omega=omega,
+                  info=info)
+    finally:
+        ns._shell_from_dense = real
+    H, labs, c, om, inf, c2 = got[0]
+    parts = [] # the distinct spins of the impurity
+    for _, p in spins:
+        if not any(np.array_equal(p, q) for q in parts):
+            parts.append(np.asarray(p, dtype=float))
+    Sp = np.kron(sum(parts), np.eye(4**len(spins)))
+    for x in ([c] if c2 is None else [c, c2]):
+        Sp = Sp + x[1].T @ x[-1]
+    kw = {} if c2 is None else dict(c2=c2)
+    st = nrgsu2._dense_spin_shell(H, labs, c, {}, {}, Sp, om, inf, **kw)
+    try:
+        st.on_multiplets = nrgsu2.multiplets(st)
+    except nrgsu2.SU2Error:
+        pass
+    return st
+
+
+def iterate(start, eps, t, keep=400, flip=False, _lean=None, step="pair",
+            channels=None, **kw):
+    conv = getattr(start, "on_multiplets", None)
+    if conv is None:
+        runs[1] += 1
+        return old_iterate(start, eps, t, keep=keep, flip=flip, _lean=_lean,
+                           step=step, channels=channels, **kw)
+    runs[0] += 1
+    out = []
+    for sh in nrgsu2.iterate(conv, eps, t, keep=keep, step=step,
+                             channels=channels, _lean=nrgsu2._Lean(0.0)):
+        nk = {}
+        for (q, s2), k in sh.nk.items():
+            for m2 in range(-s2, s2 + 1, 2):
+                nk[(q, m2)] = nk.get((q, m2), 0) + k
+        out.append(types.SimpleNamespace(e=nrgsu2.member_levels(sh.e), nk=nk,
+                                         omega=sh.omega))
+    return out
+
+
+def use(new):
+    ns.channel_spin_shell = channel_spin_shell if new else old_shell
+    ns.iterate = iterate if new else old_iterate
+
+
+def spin(s2):
+    m = np.arange(s2, -s2 - 1, -2)/2.0
+    S = s2/2.0
+    return np.diag(m), np.diag(np.sqrt(S*(S + 1) - m[1:]*(m[1:] + 1)), 1)
+
+
+HALF, ONE = spin(1), spin(2)
+free2, free3 = np.zeros((2, 2)), np.zeros((3, 3))
+kw2 = dict(Lambda=8.0, beta_bar=1.5)
+
+
+def critical():
+    J1c, info = ns.channel_critical_coupling(
+        free2, [1, -1], [HALF]*2, [0.4, 0.4], n=30, Lambda=8.0, keep=300,
+        rtol=1e-3)
+    return np.array([J1c, info["gap"], float(len(info["trials"]))])
+
+
+kept = []
+
+
+def thermo(*a, **k):
+    def f():
+        th = ns.channel_thermo(*a, **k)
+        kept.append(np.asarray(th["nkept"]))
+        return np.concatenate([th["S_imp"], th["Tchi_imp"]])
+    return f
+
+
+cases = [
+    ("channel_critical_coupling, keep 300", critical),
+    ("two channels, interleaved, keep 800", thermo(
+        free2, [1, -1], [HALF]*2, [0.4, 0.4], n=24, keep=800,
+        step="interleaved", **kw2)),
+    ("spin 1, two channels, pair, keep 300", thermo(
+        free3, [2, 0, -2], [ONE]*2, [0.4, 0.4], n=20, keep=300, **kw2)),
+    ("one channel, keep 800", thermo(free2, [1, -1], [HALF], [0.4], n=30,
+                                     keep=800))]
+warm = thermo(free2, [1, -1], [HALF]*2, [0.4, 0.4], n=5, keep=50,
+              step="interleaved", **kw2)
+for new in (False, True):
+    use(new)
+    warm()
+use(False)
+pr = cProfile.Profile()
+pr.enable()
+cases[1][1]()
+pr.disable()
+st = pstats.Stats(pr)
+print("present pass, two channels at keep 800: " + ", ".join(
+    "%s %.0f%%" % (f, 100*sum(v[3] for k, v in st.stats.items()
+                              if k[2] == f)/st.total_tt)
+    for f in ("iterate", "_eigh", "_site_f", "_carry", "_block_hamiltonian",
+              "channel_spin_shell")), flush=True)
+
+ratios, worst = [], 0.0
+def case(name, call):
+    global worst
+    t, A = {True: [], False: []}, {}
+    n0 = list(runs)
+    for rep in range(2):
+        for new in (False, True):
+            use(new)
+            t0 = time.perf_counter()
+            A[new] = call()
+            t[new].append(time.perf_counter() - t0)
+    use(False)
+    a, b = min(t[False]), min(t[True])
+    d = float(np.max(np.abs(A[True] - A[False])))
+    ratios.append(a/b)
+    worst = max(worst, d)
+    print("%-38s present %.2f s, multiplets %.2f s, ratio %.2f, max diff %.1e "
+          "(passes on multiplets %d, abelian %d)"
+          % (name, a, b, a/b, d, runs[0] - n0[0], runs[1] - n0[1]), flush=True)
+    if name.startswith("channel_critical"):
+        kept.clear()
+        print("   J1c present %.10f, proposed %.10f, %d trials"
+              % (A[False][0], A[True][0], int(A[False][2])))
+    else:
+        print("   the same states kept at every shell but the last:",
+              np.array_equal(kept[-2][:-1], kept[-1][:-1]))
+
+
+for args in cases:
+    if time.perf_counter() - T0 > 130.0:
+        print('skipped, no time left:', args[:2])
+        continue
+    try:
+        case(*args)
+    except Exception as err: # one case must not lose the rest
+        print('case failed:', args[:2], repr(err), flush=True)
+    use(False)
+med = float(np.median(ratios)) if ratios else 0.0
+print("median ratio %.2f, worst difference %.1e" % (med, worst))
+print("bound: BUG (an optimization worth taking) at a median ratio >= 1.3 with "
+      "J1c, S_imp and T chi_imp equal to 1e-6")
+print("VERDICT:", "BUG" if med >= 1.3 and worst < 1e-6 else "OK")
+````
+Observed:
+
+````
+module <src>/dmrgpy/nrgspectral.py
+present pass, two channels at keep 800: iterate 99%, _eigh 77%, _site_f 4%, _carry 8%, _block_hamiltonian 7%, channel_spin_shell 0%
+channel_critical_coupling, keep 300    present 10.03 s, multiplets 5.37 s, ratio 1.87, max diff 2.1e-11 (passes on multiplets 22, abelian 0)
+   J1c present 0.3904687500, proposed 0.3904687500, 7 trials
+two channels, interleaved, keep 800    present 6.73 s, multiplets 1.80 s, ratio 3.74, max diff 2.1e-13 (passes on multiplets 2, abelian 0)
+   the same states kept at every shell but the last: True
+spin 1, two channels, pair, keep 300   present 3.25 s, multiplets 0.63 s, ratio 5.18, max diff 1.1e-14 (passes on multiplets 2, abelian 0)
+   the same states kept at every shell but the last: True
+one channel, keep 800                  present 1.67 s, multiplets 0.46 s, ratio 3.67, max diff 8.9e-15 (passes on multiplets 2, abelian 0)
+   the same states kept at every shell but the last: True
+median ratio 3.71, worst difference 2.1e-11
+bound: BUG (an optimization worth taking) at a median ratio >= 1.3 with J1c, S_imp and T chi_imp equal to 1e-6
+VERDICT: BUG
+exit 0
+````
+Repro, `review_nrgspeed11/r2.py`:
+
+````python
+"""Which guard refuses the weak field: with the check to rounding
+(_impurity_symmetric) switched off, the level of the test in a field of
+1e-9 D must run on multiplets and keep the entropy ln 2 (the wrong answer),
+and a transverse exchange scaled by 1 + 1e-9 must run on multiplets too.
+If either does not, the test of that name shows nothing."""
+import os, sys, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import nrgspectral as ns
+warnings.simplefilter("ignore")
+print("module", ns.__file__)
+Sz, Sp = np.zeros((3, 3)), np.zeros((3, 3))
+Sz[:2, :2], Sp[:2, :2] = np.diag([0.5, -0.5]), [[0.0, 1.0], [0.0, 0.0]]
+SZ1, SP1 = np.diag([1.0, 0.0, -1.0]), np.sqrt(2.0)*np.diag([1.0, 1.0], 1)
+imp = (np.diag([5e-10, -5e-10, 5.0]), [(1, 1), (1, -1), (0, 0)], [(Sz, Sp)])
+
+
+def run():
+    th = ns.channel_thermo(*imp, [0.0], n=40, keep=300, beta_bar=1.5)
+    an = ns.channel_thermo(np.zeros((3, 3)), [2, 0, -2],
+                           [(SZ1, (1.0 + 1e-9)*SP1)], [0.4], n=3, keep=100)
+    T, S = th["T"], th["S_imp"]
+    m = (T < 1e-4) & (T > 1e-7)
+    print("  field: su2 %s, S - ln2 above the field %.1e, S at the end %.3f"
+          " (T = %.1e); anisotropy: su2 %s"
+          % (th["su2"], np.max(np.abs(S[m] - np.log(2.0))), S[-1], T[-1],
+             an["su2"]))
+    return th["su2"], an["su2"], S[-1]
+
+
+print("with the check:")
+a = run()
+ns._impurity_symmetric = lambda *x: True
+print("without it:")
+b = run()
+ok = (a[:2] == (False, False) and abs(a[2]) < 0.03 and b[:2] == (True, True)
+      and abs(b[2] - np.log(2.0)) < 0.03)
+print("VERDICT:", "OK" if ok else "BUG")
+````
+Observed:
+
+````
+module <src>/dmrgpy/nrgspectral.py
+with the check:
+  field: su2 False, S - ln2 above the field 3.2e-06, S at the end -0.000 (T = 1.5e-12); anisotropy: su2 False
+without it:
+  field: su2 True, S - ln2 above the field 2.3e-08, S at the end 0.693 (T = 1.5e-12); anisotropy: su2 True
+VERDICT: OK
+````
+### 169. With one width for all poles, the broadening at T > 0 sums each point over poles that are many widths away
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `speednrg`
+
+**Status**: FIXED in f3379e60. A large sum stops at 8 widths from each pole, where
+the kernel is below exp(-64) of its peak. The route with one width per pole
+already did this. The committed code is 1.86 times faster for a fixed width at
+T > 0 and `keep=1000`, and 2.72 times for a spin at T = 1e-3 and `keep=400`, in
+the output of 167. The curves are equal to 1.2e-14 of the peak
+(`tests/test_audit_2026_12_23_nrgspeed11.py::test_one_width_within_the_cut_is_the_full_kernel`).
+
+**Where**: `src/dmrgpy/ysrtk/zaverage.py` `_half_line_density`;
+`src/dmrgpy/ysrtk/sparsekernel.py`.
+
+This is the case of `nz=1` or `adaptive=False`. The Josephson and pairing curves
+and the twist average of the YSR routes use the same function.
+
+Repro, `speednrg8/c3.py`:
+
+````python
+"""c3 (optimization): with one width for all the poles (nz = 1, adaptive=False,
+the spin and pairing curves) ysrtk.zaverage._half_line_density forms the kernel
+of every point with every pole, though it is below exp(-64) of its peak beyond
+8 widths, where the route with one width per pole already stops. At T > 0 the
+grid of the tip has 64 points per T, so this is a dense matrix with one log and
+one exp per entry.
+
+Proposed, patched in from outside for the fixed width only: a numba loop over
+the points within KERNEL_CUT widths of each pole, ln(x/x') = ln x - ln x' with
+the logarithms outside the loop, and the window of each bias as a slice. The
+adaptive route is left as it is (its loop mirrors NumPy to the bit on purpose).
+"""
+import os
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import cProfile, pstats, sys, time, warnings
+from math import exp, sqrt, pi
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+T0 = time.perf_counter()
+import numpy as np
+from numba import njit
+from dmrgpy import nrgspectral as ns
+from dmrgpy.ysrtk import zaverage as za
+warnings.simplefilter("ignore")
+print("module", ns.__file__, flush=True)
+
+
+@njit(error_model="numpy")
+def window_sum(xs, lx, ix, xp, lp, b, h, W, i0, i1, omega0, acc):
+    n, m = W.shape
+    norm = 1.0/(omega0*sqrt(pi))
+    for k in range(n):
+        hk, bk, p = h[k], b[k], xp[k]
+        on, gs = hk > 0.0 and p > 0.0, hk < 1.0
+        ib = 1.0/bk
+        c, s, g = hk*ib/sqrt(pi), lp[k]*ib + 0.25*bk, (1.0 - hk)*norm
+        for i in range(i0[k], i1[k]):
+            K = 0.0
+            if on:
+                t = lx[i]*ib - s
+                K = c*exp(-t*t)*ix[i]
+            if gs:
+                u, v = (xs[i] - p)/omega0, (xs[i] + p)/omega0
+                K += g*(exp(-u*u) + exp(-v*v))
+            for j in range(m):
+                acc[i, j] += K*W[k, j]
+
+
+old_density, old_tip = za._half_line_density, ns._tip_convolution
+
+
+def density(x, xp, wp, b, omega0):
+    x, xp = np.asarray(x, dtype=float), np.ascontiguousarray(xp, dtype=float)
+    wp = np.asarray(wp, dtype=float)
+    if np.ndim(b) > 0 or len(x)*len(xp) < 1 << 14:
+        return old_density(x, xp, wp, b, omega0)
+    out = np.zeros((len(x),) + wp.shape[1:])
+    good = np.flatnonzero(x > 0.0)
+    order = good[np.argsort(x[good], kind="stable")]
+    xs, c = x[order], za.KERNEL_CUT
+    b = np.broadcast_to(np.asarray(b, dtype=float), xp.shape).copy()
+    h = za.crossover(xp, b, omega0)
+    lgp, gp = (h > 0.0) & (xp > 0.0), h < 1.0
+    lo, hi = np.full(len(xp), np.inf), np.full(len(xp), -np.inf)
+    lo[lgp] = xp[lgp]*np.exp(b[lgp]*(b[lgp]/4.0 - c))
+    hi[lgp] = xp[lgp]*np.exp(b[lgp]*(b[lgp]/4.0 + c))
+    lo[gp] = np.minimum(lo[gp], xp[gp] - c*omega0)
+    hi[gp] = np.maximum(hi[gp], xp[gp] + c*omega0)
+    W = np.ascontiguousarray(wp if wp.ndim == 2 else wp[:, None])
+    acc = np.zeros((len(xs), W.shape[1]))
+    window_sum(xs, np.log(xs), 1.0/xs, xp, np.log(np.maximum(xp, 1e-300)), b,
+               h, W, np.searchsorted(xs, lo, side="left"),
+               np.searchsorted(xs, hi, side="right"), float(omega0), acc)
+    out[order] = acc if wp.ndim == 2 else acc[:, 0]
+    return out
+
+
+def tip(V, g, omega, weight, T, kw):
+    if kw.get("sens") is not None:
+        return old_tip(V, g, omega, weight, T, kw)
+    dx, win = T/ns.THERMAL_POINTS, ns.THERMAL_WINDOW*T
+    V = np.asarray(V, dtype=float)
+    if g is None:
+        g = (ns._window_lattice(V, win, dx) + 0.5)*dx
+    big = 1 << 17
+    A = np.concatenate([ns.broaden(g[j:j + big], omega, weight, **kw)
+                        for j in range(0, len(g), big)])
+    i0 = np.searchsorted(g, V - win, side="right")
+    i1 = np.searchsorted(g, V + win, side="left")
+    out = np.zeros((len(V),) + A.shape[1:])
+    for i, v in enumerate(V):
+        s = slice(i0[i], i1[i])
+        out[i] = (1.0/(4.0*T*np.cosh((g[s] - v)/(2.0*T))**2)) @ A[s]*dx
+    return out
+
+
+def use(new):
+    za._half_line_density = density if new else old_density
+    ns._tip_convolution = tip if new else old_tip
+
+
+def cluster(no, ed, U, t):
+    a, Z, I = np.array([[0.0, 1.0], [0.0, 0.0]]), np.diag([1.0, -1.0]), np.eye(2)
+    c = []
+    for k in range(2*no):
+        M = np.ones((1, 1))
+        for o in [Z]*k + [a] + [I]*(2*no - k - 1):
+            M = np.kron(M, o)
+        c.append(M)
+    cu, cd = c[0::2], c[1::2]
+    H = sum(ed*(x.T @ x + y.T @ y) + U*(x.T @ x) @ (y.T @ y)
+            for x, y in zip(cu, cd))
+    for s in (cu, cd):
+        for i in range(no - 1):
+            H = H + t*(s[i].T @ s[i + 1] + s[i + 1].T @ s[i])
+    return ns.fermion_impurity_shell(*ns.dense_cluster_blocks(H, cu, cd, v=0))
+
+
+es = np.linspace(-0.3, 0.3, 121)
+siam = cluster(1, -0.05, 0.1, 0.0)
+
+
+def stm(**kw):
+    return lambda: ns.stm_spectrum(es, ns=1, JK=0.2, Lambda=4.0, n=36, **kw)[1]
+
+
+def didv(T, **kw):
+    return lambda: ns.impurity_didv(es, siam, 0.01, T, D=1.0, **kw)[1]["d_up"]
+
+
+cases = [
+    ("stm_spectrum T=1e-3 nz=1 keep=400", stm(nz=1, T=1e-3, keep=400)),
+    ("stm_spectrum T=1e-3 nz=1 keep=1000", stm(nz=1, T=1e-3, keep=1000)),
+    ("impurity_didv T=5e-3 nz=2 keep=500", didv(5e-3, nz=2, keep=500,
+                                               adaptive=False)),
+    ("impurity_didv T=5e-3 nz=2 keep=1000", didv(5e-3, nz=2, keep=1000,
+                                                adaptive=False))]
+for new in (True, False): # warm up, numba included
+    use(new)
+    stm(nz=2, T=1e-3, keep=40)(), didv(5e-3, nz=2, keep=40, adaptive=False)()
+
+ratios, worst = [], 0.0
+def case(name, call):
+    global worst
+    use(False)
+    pr = cProfile.Profile()
+    pr.enable()
+    call()
+    pr.disable()
+    st = pstats.Stats(pr)
+    share = {f: sum(v[3] for k, v in st.stats.items() if k[2] == f)/st.total_tt
+             for f in ("_tip_convolution", "_half_line_density")}
+    t, A = {True: [], False: []}, {}
+    for rep in range(2):
+        for new in (False, True):
+            use(new)
+            t0 = time.perf_counter()
+            A[new] = call()
+            t[new].append(time.perf_counter() - t0)
+    use(False)
+    a, b = min(t[False]), min(t[True])
+    d = float(np.max(np.abs(A[True] - A[False]))/np.max(np.abs(A[False])))
+    ratios.append(a/b)
+    worst = max(worst, d)
+    print("%-46s present %.2f s, proposed %.2f s, ratio %.2f, max diff/peak "
+          "%.1e | shares %s" % (name, a, b, a/b, d, ", ".join(
+              "%s %.0f%%" % (k, 100*v) for k, v in share.items())), flush=True)
+
+
+for args in cases:
+    if time.perf_counter() - T0 > 130.0:
+        print('skipped, no time left:', args[:2])
+        continue
+    try:
+        case(*args)
+    except Exception as err: # one case must not lose the rest
+        print('case failed:', args[:2], repr(err), flush=True)
+    use(False)
+med = float(np.median(ratios)) if ratios else 0.0
+print("median ratio of the whole call %.2f, worst difference %.1e" % (med, worst))
+print("bound: BUG (an optimization worth taking) at a median ratio >= 1.3 with "
+      "curves equal to 1e-9 of the peak")
+print("VERDICT:", "BUG" if med >= 1.3 and worst < 1e-9 else "OK")
+````
+Observed:
+
+````
+module <src>/dmrgpy/nrgspectral.py
+stm_spectrum T=1e-3 nz=1 keep=400              present 1.27 s, proposed 0.42 s, ratio 3.03, max diff/peak 1.1e-15 | shares _tip_convolution 71%, _half_line_density 70%
+stm_spectrum T=1e-3 nz=1 keep=1000             present 1.88 s, proposed 0.96 s, ratio 1.97, max diff/peak 3.5e-15 | shares _tip_convolution 53%, _half_line_density 52%
+impurity_didv T=5e-3 nz=2 keep=500             present 2.97 s, proposed 1.21 s, ratio 2.44, max diff/peak 7.3e-16 | shares _tip_convolution 57%, _half_line_density 56%
+impurity_didv T=5e-3 nz=2 keep=1000            present 4.89 s, proposed 2.75 s, ratio 1.78, max diff/peak 1.1e-14 | shares _tip_convolution 59%, _half_line_density 58%
+median ratio of the whole call 2.21, worst difference 1.1e-14
+bound: BUG (an optimization worth taking) at a median ratio >= 1.3 with curves equal to 1e-9 of the peak
+VERDICT: BUG
+exit 0
+````
+### 170. VUMPS on "python" works with complex numbers for a real H: 2.2 times slower per run at D=32 and 3.3 times at D=64
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `windowalg`
+
+**Status**: FIXED in 85b760ad. From D=32 on, a real H is solved in float64, after
+a check on the small bond dimensions that the real and the complex solve reach
+the same energy. The Heisenberg chain with `n_uc=2` at D=32 takes 33.5, 41.4 and
+32.8 s for 57.6, 50.0 and 54.5 s in three draws. The energies are equal to
+1.2e-12 in two draws, and in the third one the new energy is 7.1e-7 above. The
+new solve did not reach its tolerance in the first and in the third draw (`tests/test_audit_2026_12_23_inf11.py::test_real_route_equals_the_complex_one`,
+`::test_order_along_y_stays_on_the_complex_route`,
+`::test_a_field_along_y_keeps_the_complex_route`,
+`::test_periodic_mpo_is_the_hamiltonian`).
+
+**Where**: `src/dmrgpy/pyitensor/vumps.py`, `vumps_ms.py`;
+`src/dmrgpy/pyitensor/idmrg.py` `_classify_terms`.
+
+Sy Sy gives imaginary entries in the MPO, although the product is real. The phase
+now goes to the coefficient, so the MPO of a Heisenberg chain is real. The check
+is needed for a physical reason. A real state cannot carry an order along y,
+since this order breaks complex conjugation. A real solve then ends in the
+mixture of the two branches, with the right energy and `<Sy>` = 0. The third
+script shows this mixture.
+
+Repro, `windowalg8/c3.py`:
+
+````python
+"""VUMPS on "python" (gs_method="vumps", the default of infinite chains, cells
+of one and two sites) holds complex128 arrays for a real H.  Proposed: float64
+for the whole run, with one phase per bond channel (Sy Sy = -(i Sy)(i Sy)), real
+random starts, and complex arrays again in the result.
+Part 1: one run from the SAME real start on both routes, same iterations.
+Part 2: the whole driver, time per VUMPS iteration, and its share."""
+import os, sys, time, types, warnings
+os.environ["MKL_NUM_THREADS"] = os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import infinitechain
+from dmrgpy.pyitensor import idmrg, vumps, idmrg_excitations as exc, backend as bk
+warnings.simplefilter("ignore")
+
+# ---- a second copy of vumps.py with real stores and real noise
+with open(vumps.__file__) as f:
+    src = f.read()
+noise = "+ 1j * rng.standard_normal((D, d_g, D))"
+print("replaced:", src.count("dtype=complex"), "complex stores,", src.count(noise), "noise")
+src = src.replace("dtype=complex", "dtype=float").replace(noise, "")
+new = types.ModuleType("dmrgpy.pyitensor.vumps_real")
+new.__package__ = "dmrgpy.pyitensor"; new.__file__ = vumps.__file__
+sys.modules[new.__name__] = new
+exec(compile(src, "vumps_real", "exec"), new.__dict__)
+
+def real(a, what):
+    a = np.asarray(a)
+    if np.iscomplexobj(a):
+        if np.abs(a.imag).max(initial=0.0) > 1e-6*max(1.0, np.abs(a).max(initial=0.0)):
+            raise RuntimeError("not real: " + what)
+        a = a.real.copy()
+    return a
+
+def dense_map(D, action):
+    n = D*D
+    mat, basis = np.zeros((n, n)), np.zeros((D, D))
+    for j in range(n):
+        basis.flat[j] = 1.0
+        mat[:, j] = action(basis).reshape(-1)
+        basis.flat[j] = 0.0
+    return mat
+
+shim = types.SimpleNamespace(**vars(exc))
+shim._dense_linear_map = dense_map
+shim._solve_linear_map = lambda D, action, rhs: np.linalg.solve(
+    dense_map(D, action), rhs.reshape(-1)).reshape(D, D)   # only called when dense
+new.idmrg_exc = shim
+
+fixed0, canon0, group0 = (new._transfer_fixed_points, new._canonicalize_raw,
+                          new._group_automaton)
+def fixed_real(*a, **k):
+    return tuple(real(m, "fixed point") for m in fixed0(*a, **k))
+def canon_real(*a, **k):
+    with bk.real_arithmetic(False):
+        return real(canon0(*a, **k), "canonical start")
+def group_real(W_bulk, n_uc):
+    W = group0(W_bulk, n_uc)
+    if np.abs(np.imag(W)).max() > 0:
+        raise ValueError("this H is not real: keep the complex route")
+    return np.real(W).copy()
+new._transfer_fixed_points, new._canonicalize_raw, new._group_automaton = \
+    fixed_real, canon_real, group_real
+
+classify0 = idmrg._classify_terms
+def classify_real(*a, **k):
+    onsite, bonds = classify0(*a, **k)
+    for b in bonds:
+        for key in ("mat_a", "mat_b"):
+            m = np.asarray(b[key])
+            if np.iscomplexobj(m) and np.abs(m.real).max() == 0.0:
+                b[key], b["coef"] = -1j*m, 1j*b["coef"]
+    return onsite, bonds
+
+class proposal:
+    """Real arithmetic and the phase per channel, only inside the block."""
+    def __enter__(self):
+        idmrg._classify_terms = classify_real
+        self.ctx = bk.real_arithmetic(); self.ctx.__enter__()
+    def __exit__(self, *e):
+        self.ctx.__exit__(*e); idmrg._classify_terms = classify0
+        return False
+
+def chain(maxm):
+    ic = infinitechain.Infinite_Spin_Chain(["1/2", "1/2"], itensor_version="python")
+    ic.maxm = maxm
+    h = 0
+    for C, R in ((ic.SxC, ic.SxR), (ic.SyC, ic.SyR), (ic.SzC, ic.SzR)):
+        h = h + C[0]*C[1] + C[1]*R[0]
+    ic.set_hamiltonian(h)
+    return ic
+
+def best(f, n=3):
+    ts = []
+    for _ in range(n):
+        t = time.perf_counter(); r = f(); ts.append(time.perf_counter() - t)
+    return min(ts), r
+
+print("default solver:", chain(8).gs_method)
+print("\n-- part 1: one run, same start, same number of iterations")
+ok = []
+for D in (16, 32, 64):
+    NIT = 30 if D < 64 else 12
+    ic = chain(D)
+    hh = (ic._h_intra.op, ic._h_inter.op)
+    rng = np.random.default_rng(7)
+    AL = np.linalg.qr(rng.standard_normal((4*D, D)))[0].reshape(D, 4, D)
+    AR = np.linalg.qr(rng.standard_normal((4*D, D)))[0].T.reshape(D, 4, D)
+    init = (AL, AR, np.eye(D)/np.sqrt(D))
+    def run(mod, start):
+        sites, Wb = idmrg._build_automaton(*hh, ic.site_types, 2)
+        W = mod._group_automaton(Wb, 2)
+        unit = mod._hamiltonian_unit(*hh, sites, 2)
+        return mod._vumps_single_run(sites, 2, D, 4, W, exc._pending_channels(W),
+            exc._onsite_matrix(W), 1e-9, NIT, ic.niter, False, init=start, hunit=unit)
+    def present():
+        return run(vumps, tuple(np.asarray(t, dtype=complex) for t in init))
+    def proposed():
+        with proposal():
+            return run(new, init)
+    if D == 16:
+        present(); proposed()                          # warm up
+    tp, rp = best(present); tr, rr = best(proposed)
+    d1 = np.abs(rp.AC - rr.AC).max(); de = abs(rp.e_cell - rr.e_cell)
+    # how much rounding alone moves the present run after so many iterations
+    kick = np.eye(D)/np.sqrt(D) + 1e-14*rng.standard_normal((D, D))
+    rk = run(vumps, tuple(np.asarray(t, dtype=complex) for t in (AL, AR, kick)))
+    spread = abs(rp.e_cell - rk.e_cell)
+    print("D %2d  iterations %d %d  dtypes %s %s" % (D, rp.niter_done, rr.niter_done,
+                                                   rp.AC.dtype, rr.AC.dtype))
+    print("   e per site %.10f %.10f  |de| %.1e  max|dAC| %.1e  rounding %.1e"
+          % (rp.e0, rr.e0, de, d1, spread))
+    print("   time present %.3f s  proposed %.3f s  ratio %.2f" % (tp, tr, tp/tr))
+    ok.append((D, tp/tr, de < max(1e-6, 10*spread), rr.AC.dtype == np.float64))
+
+print("\n-- part 2: the whole driver at maxm=24, 60 iterations at most")
+def timed(mod):
+    acc = dict(t=0.0, n=0); f0 = mod._vumps_single_run
+    def g(*a, **k):
+        t = time.perf_counter()
+        try:
+            r = f0(*a, **k); acc["n"] += r.niter_done; return r
+        finally:
+            acc["t"] += time.perf_counter() - t
+    mod._vumps_single_run = g
+    return acc, f0
+ic = chain(24); ic.maxiter = 60
+acc, f0 = timed(vumps)
+t = time.perf_counter(); e = ic.gs_energy(); tw = time.perf_counter() - t
+vumps._vumps_single_run = f0
+print("present : e0 %.8f  public gs_energy %.2f s, VUMPS runs %.2f of it, %d iterations, %.2f ms each"
+      % (e, tw, acc["t"]/tw, acc["n"], 1e3*acc["t"]/max(1, acc["n"])))
+share, per0 = acc["t"]/tw, acc["t"]/max(1, acc["n"])
+acc, f0 = timed(new)
+t = time.perf_counter()
+with proposal():
+    r = new.vumps_ground_state(ic.site_types, ic._h_intra.op, ic._h_inter.op, 2, D=24,
+        tol=ic.etol, maxiter=60, niter_lanczos=ic.niter, nrestarts=ic.vumps_nrestarts)
+tw = time.perf_counter() - t
+new._vumps_single_run = f0
+per1 = acc["t"]/max(1, acc["n"])
+print("proposed: e0 %.8f  driver %.2f s, %d iterations, %.2f ms each, ratio per iteration %.2f"
+      % (r.e0, tw, acc["n"], 1e3*per1, per0/per1))
+print("exact e0 of the Heisenberg chain %.8f" % (0.25 - np.log(2)))
+print("\nbound: ratio >= 1.3 at D=32 and 64, |de| < 1e-6 or 10 times rounding, float64 throughout, share > 0.7")
+good = all(q >= 1.3 for D, q, _d, _f in ok if D >= 32) and share > 0.7 and \
+    all(d and f for _D, _q, d, f in ok)
+print("VERDICT: BUG" if good else "VERDICT: OK")
+````
+Observed:
+
+````
+replaced: 15 complex stores, 1 noise
+default solver: vumps
+
+-- part 1: one run, same start, same number of iterations
+D 16  iterations 30 30  dtypes complex128 float64
+   e per site -0.4431117521 -0.4431117521  |de| 1.3e-15  max|dAC| 4.2e-14  rounding 8.9e-16
+   time present 0.420 s  proposed 0.294 s  ratio 1.43
+D 32  iterations 30 30  dtypes complex128 float64
+   e per site -0.4431408450 -0.4431408450  |de| 1.8e-15  max|dAC| 5.7e-13  rounding 5.6e-16
+   time present 3.459 s  proposed 1.569 s  ratio 2.20
+D 64  iterations 12 12  dtypes complex128 float64
+   e per site -0.4431456272 -0.4431456272  |de| 1.7e-15  max|dAC| 7.4e-11  rounding 6.7e-16
+   time present 6.364 s  proposed 1.950 s  ratio 3.26
+
+-- part 2: the whole driver at maxm=24, 60 iterations at most
+present : e0 -0.44313601  public gs_energy 14.85 s, VUMPS runs 1.00 of it, 990 iterations, 14.94 ms each
+proposed: e0 -0.44313601  driver 13.93 s, 985 iterations, 14.12 ms each, ratio per iteration 1.06
+exact e0 of the Heisenberg chain -0.44314718
+
+bound: ratio >= 1.3 at D=32 and 64, |de| < 1e-6 or 10 times rounding, float64 throughout, share > 0.7
+VERDICT: BUG
+exit 0
+````
+Repro, `review_inf11/accept.py`:
+
+````python
+"""How often VUMPS on "python" keeps the float64 route for a real H, and what
+the whole driver gains. For each model and repeat: the public gs_energy() with
+the float64 route allowed and switched off.
+    DMRGPY_SRC=<tree>/src python accept.py [repeats]
+Look for: "real at D" True in most repeats (False means the small rungs were
+paid twice for nothing), |de| about 1e-7 or below, ratio above 1.3."""
+import os, sys, time, warnings
+for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import infinitechain
+from dmrgpy.pyitensor import vumps, vumps_ms
+warnings.simplefilter("ignore")
+
+log = []
+g0, s0 = vumps._vumps_single_run, vumps_ms.single_run
+
+
+def grouped(*a, **k):
+    r = g0(*a, **k)
+    log.append((a[2], r.AC.dtype == np.float64, r.converged))
+    return r
+
+
+def sequential(*a, **k):
+    r = s0(*a, **k)
+    log.append((a[2], r["AC"][0].dtype == np.float64, r["converged"]))
+    return r
+
+
+vumps._vumps_single_run, vumps_ms.single_run = grouped, sequential
+
+
+def chain(n, J, h, dim, D):
+    c = infinitechain.Infinite_Spin_Chain(["1/2"] * n, itensor_version="python")
+    c.maxm = D
+    H = 0
+    for i in range(n):
+        for nm, Ji in zip(("Sx", "Sy", "Sz"), J):
+            if Ji:
+                H = H + Ji * (1 + dim * (-1) ** i) * (
+                    c.get_operator(nm, i)
+                    * c.get_operator(nm, (i + 1) % n, group=(i + 1) // n))
+        if h:
+            H = H + h * c.get_operator("Sz", i)
+    c.set_hamiltonian(H)
+    return c
+
+
+MODELS = [("Heisenberg n=2 D=32", (2, (1, 1, 1), 0., 0., 32)),
+          ("Heisenberg n=2 D=64", (2, (1, 1, 1), 0., 0., 64)),
+          ("Heisenberg n=1 D=32", (1, (1, 1, 1), 0., 0., 32)),
+          ("XXZ 2 n=2 D=32", (2, (1, 1, 2.), 0., 0., 32)),
+          ("XX in field n=2 D=32", (2, (1, 1, 0), .4, 0., 32)),
+          ("critical Ising n=1 D=32", (1, (4., 0, 0), 2., 0., 32)),
+          ("dimerized n=4 D=32", (4, (1, 1, 1), 0., .3, 32))]
+reps = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+for name, args in MODELS:
+    for r in range(reps):
+        out = []
+        for min_d in (32, 10 ** 9):
+            vumps._REAL_MIN_D = min_d
+            del log[:]
+            c = chain(*args)
+            t = time.perf_counter()
+            e = c.gs_energy()
+            out.append((e, time.perf_counter() - t, c.converged, list(log)))
+        (e1, t1, c1, l1), (e0, t0, c0, _l0) = out
+        D = args[-1]
+        at_D = sorted({real for d, real, _c in l1 if d == D})
+        print("%-24s real at D %-14s largest real rung %3d  e %.10f  de %+.1e  "
+              "conv %s/%s  time %.1f vs %.1f s  ratio %.2f"
+              % (name, at_D, max([d for d, real, _c in l1 if real] or [0]),
+                 e1, e1 - e0, c1, c0, t1, t0, t0 / t1), flush=True)
+````
+Observed:
+
+````
+Heisenberg n=2 D=32      real at D [True]         largest real rung  32  e -0.4431415557  de +1.2e-12  conv False/True  time 33.5 vs 57.6 s  ratio 1.72
+Heisenberg n=2 D=32      real at D [True]         largest real rung  32  e -0.4431415557  de -1.7e-14  conv True/True  time 41.4 vs 50.0 s  ratio 1.21
+Heisenberg n=2 D=32      real at D [True]         largest real rung  32  e -0.4431408449  de +7.1e-07  conv False/True  time 32.8 vs 54.5 s  ratio 1.66
+````
+Repro, `review_inf11/mixture.py`:
+
+````python
+"""Can the final float64 state certify that it is not the mixture of a state
+and its complex conjugate?  For a real left-canonical A the transfer map
+T[X] = sum_p A_p X A_p^T keeps symmetric and antisymmetric X apart. The mixture
+of B and conj(B) is the real form [[Re B, -Im B], [Im B, Re B]], and J r with
+J = [[0, -1], [1, 0]] is an antisymmetric fixed point: the largest antisymmetric
+eigenvalue is 1. For an injective real state it is below 1.
+Here the check of the small rungs is skipped, every rung runs in float64.
+    DMRGPY_SRC=<tree>/src python mixture.py
+Look for: 1 - lambda_antisym below about 1e-6 on the chains ordered along y
+(<Sy> = 0 there, the exact order is printed), and clearly above it on the
+others. If so, the test can replace the limit written in _climb_ramp."""
+import os, sys, warnings
+for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import infinitechain
+from dmrgpy.pyitensor import vumps, backend as bk
+warnings.simplefilter("ignore")
+ramp0 = vumps._climb_ramp
+
+
+def only_real(rungs, rung, real_rung, energy, unit):
+    state, es = None, []
+    with bk.real_arithmetic():
+        for D in rungs:
+            state = real_rung(D, state, min(es) if es else None)
+            es.append(energy(state))
+    return state
+
+
+def chain(n, J, hz, D):
+    c = infinitechain.Infinite_Spin_Chain(["1/2"] * n, itensor_version="python")
+    c.maxm = D
+    H = 0
+    for i in range(n):
+        for nm, Ji in zip(("Sx", "Sy", "Sz"), J):
+            if Ji:
+                H = H + Ji * (c.get_operator(nm, i)
+                              * c.get_operator(nm, (i + 1) % n, group=(i + 1) // n))
+        if hz:
+            H = H + hz * c.get_operator("Sz", i)
+    c.set_hamiltonian(H)
+    return c
+
+
+def antisym(A):
+    D = A.shape[0]
+    E = np.einsum("lpr,LpR->lLrR", A, A).reshape(D * D, D * D)
+    i, j = np.triu_indices(D, 1)
+    if not i.size:
+        return 0.0
+    B = np.zeros((D * D, i.size))
+    k = np.arange(i.size)
+    B[i * D + j, k], B[j * D + i, k] = 2 ** -.5, -2 ** -.5
+    return np.abs(np.linalg.eigvals(B.T @ E @ B)).max()
+
+
+CASES = [("order along y, g=0.5", (1, (0, -4., 0), -1.0), (1 - .25) ** .125 / 2),
+         ("order along y, g=0.9", (1, (0, -4., 0), -1.8), (1 - .81) ** .125 / 2),
+         ("order along x, g=0.9", (1, (-4., 0, 0), -1.8), 0.0),
+         ("paramagnet, g=1.5", (1, (-4., 0, 0), -3.0), 0.0),
+         ("Heisenberg n=2", (2, (1, 1, 1), 0.), 0.0),
+         ("XX in field n=2", (2, (1, 1, 0), .4), 0.0)]
+for name, args, sy in CASES:
+    for D in (4, 8, 16):
+        vumps._climb_ramp = ramp0
+        ec = chain(*args, D).gs_energy()
+        vumps._climb_ramp = only_real
+        c = chain(*args, D)
+        er = c.gs_energy()
+        A = np.real(c._vumps_result.AL)
+        print("%-22s D=%-2d e real - complex %+.1e  conv %s  <Sy> %.4f (exact %.4f)"
+              "  1 - lambda_antisym %.2e" % (name, D, er - ec, c.converged,
+              abs(c.vev("Sy", 0)), sy, 1 - antisym(A)), flush=True)
+````
+Observed:
+
+````
+order along y, g=0.5   D=4  e real - complex +3.4e-07  conv True  <Sy> 0.0000 (exact 0.4823)  1 - lambda_antisym -1.33e-15
+order along y, g=0.5   D=8  e real - complex +1.1e-10  conv True  <Sy> 0.0000 (exact 0.4823)  1 - lambda_antisym 3.33e-16
+order along y, g=0.5   D=16 e real - complex -2.0e-15  conv True  <Sy> 0.0000 (exact 0.4823)  1 - lambda_antisym -1.11e-15
+order along y, g=0.9   D=4  e real - complex +1.2e-04  conv True  <Sy> 0.0000 (exact 0.4063)  1 - lambda_antisym 1.11e-15
+order along y, g=0.9   D=8  e real - complex +1.3e-06  conv True  <Sy> 0.0000 (exact 0.4063)  1 - lambda_antisym -4.44e-15
+order along y, g=0.9   D=16 e real - complex +5.8e-10  conv True  <Sy> 0.0000 (exact 0.4063)  1 - lambda_antisym -6.88e-15
+order along x, g=0.9   D=4  e real - complex -5.7e-14  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 5.20e-01
+order along x, g=0.9   D=8  e real - complex +2.9e-15  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 3.20e-01
+order along x, g=0.9   D=16 e real - complex +6.7e-16  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 2.51e-01
+paramagnet, g=1.5      D=4  e real - complex -3.5e-14  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 5.39e-01
+paramagnet, g=1.5      D=8  e real - complex +8.9e-16  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 4.05e-01
+paramagnet, g=1.5      D=16 e real - complex +8.9e-16  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 3.66e-01
+Heisenberg n=2         D=4  e real - complex +8.7e-09  conv False  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 2.97e-01
+Heisenberg n=2         D=8  e real - complex +3.9e-09  conv False  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 1.39e-01
+Heisenberg n=2         D=16 e real - complex -3.1e-14  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 7.01e-02
+XX in field n=2        D=4  e real - complex -1.4e-13  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 3.04e-01
+XX in field n=2        D=8  e real - complex -5.6e-16  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 1.37e-01
+XX in field n=2        D=16 e real - complex +2.2e-16  conv True  <Sy> 0.0000 (exact 0.0000)  1 - lambda_antisym 5.13e-02
+````
+### 171. On "python" the start state of a solve in a sector costs as much as the solve: 53 percent of `gs_energy()` at 40 sites
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `speedpy`
+
+**Status**: FIXED in fb737a3a. The sum of product states is compressed in one
+sweep of small blocks by charge. The state is the same, to 2.2e-16 in the
+overlap. The proposed version makes `gs_energy()` 2.12 times faster at 40 sites
+and `get_excited` 1.26 times at 20 sites. The committed code was not timed alone
+(`tests/test_audit_2026_12_23_pychain11.py::test_the_start_of_a_sector_is_the_truncated_sum`,
+`::test_the_start_of_a_sector_with_padded_bonds`).
+
+**Where**: `src/dmrgpy/pyitensor/sector.py` `sector_mps`.
+
+The start is a sum of 4m+8 random product states of the sector. The old code
+wrote it as one dense direct sum and made two dense sweeps. The right parts of
+different product states are orthonormal already, so the first sweep did nothing
+that was needed.
+
+Repro, `speedpy8/c1.py`:
+
+````python
+"""speedpy8 c1 (optimization): the start of a solve in a conserved sector on
+itensor_version="python" (pyitensor/sector.py, sector_mps) sums M = 4m+8
+product states by a direct sum of bond dimension M and two dense SVD sweeps of
+2M x M matrices, O(n M^3) = 64 n m^3 times a large constant.
+
+The summands are distinct basis states |b_k>, so the right parts (suffixes) of
+the b_k are orthonormal as they stand, and no right-canonical sweep is needed:
+with psi = sum_{a,x} L[a,x] |a>|suffix x> at a bond, the next matrix
+T[(a,s),x'] = L[a,(s,x')] has the Schmidt values of psi as singular values,
+has size (m d) x (number of suffixes), and is block diagonal in the charge.
+The state is the same one: same draws, same coefficients, same cut."""
+import os
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import sys, time
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.pyitensor import sector as S
+from dmrgpy.pyitensor.index import Index
+from dmrgpy.pyitensor.tensor import ITensor
+from dmrgpy.pyitensor.mpscontainer import MPS
+from dmrgpy.pyitensor.mpsalgebra import inner
+
+present = S.sector_mps
+
+
+def proposed(sites, sector, m, seed=0, cutoff=0.0, real=False):
+    m = max(1, int(m))
+    plans, seen = [], set()
+    for p in S.sector_state_arrangements(sites, sector, 4*m + 8, seed=seed):
+        if tuple(p) not in seen:
+            seen.add(tuple(p)); plans.append(p)
+    rng = np.random.RandomState(9876 + int(seed))
+    c = np.array([rng.randn() if real else complex(rng.randn(), rng.randn())
+                  for _ in plans])
+    B = np.array(plans) - 1                      # (M, n) basis states, from 0
+    n = sites.length()
+    names = tuple(q for q, _ in sector)
+    qs = [np.array([sites.state_charge(i, st, names)
+                    for st in range(1, sites.dim(i) + 1)], dtype=np.int64)
+          for i in range(1, n + 1)]
+    # one integer per charge label
+    stride = (4*sum(int(np.abs(q).max()) for q in qs) + 3)**np.arange(len(names))
+    ks = [q @ stride for q in qs]
+    # suffix classes of every bond: cls[j] numbers the distinct b[j:]
+    M = len(plans)
+    cls, down, qsuf = [None]*(n + 1), [None]*n, [None]*(n + 1)
+    cls[n], qsuf[n] = np.zeros(M, dtype=np.int64), np.zeros(1, dtype=np.int64)
+    for j in range(n - 1, -1, -1):
+        d = sites.dim(j + 1)
+        pair, inv = np.unique(cls[j + 1]*d + B[:, j], return_inverse=True)
+        cls[j] = inv.reshape(-1)
+        down[j] = (pair % d, pair // d)          # class -> (state, class right)
+        qsuf[j] = ks[j][down[j][0]] + qsuf[j + 1][down[j][1]]
+    total = int(qsuf[0][0])
+    L = np.zeros((1, len(qsuf[0])), dtype=c.dtype)
+    L[0, cls[0]] = c
+    ql, left, tensors = np.zeros(1, dtype=np.int64), None, []
+    for i in range(1, n + 1):
+        d, si = sites.dim(i), sites.si(i)
+        s, x = down[i - 1]
+        T = np.zeros((len(ql), d, len(qsuf[i])), dtype=c.dtype)
+        T[:, s, x] = L
+        li = [left] if left is not None else []
+        if i == n:
+            T = T[:, :, 0]/np.linalg.norm(T)
+            tensors.append(ITensor(tuple(li + [si]), T if li else T[0]))
+            break
+        T = T.reshape(len(ql)*d, -1)
+        qrow = (ql[:, None] + ks[i - 1][None, :]).reshape(-1)
+        qcol = total - qsuf[i]
+        parts = []
+        for q in np.unique(qcol):
+            r, k = np.nonzero(qrow == q)[0], np.nonzero(qcol == q)[0]
+            if len(r):
+                U, sv, V = np.linalg.svd(T[np.ix_(r, k)], full_matrices=False)
+                parts.append((q, r, k, U, sv, V))
+        allsv = np.concatenate([p[4] for p in parts])
+        keep = min(m, int(np.sum(allsv > 1e-14*allsv.max())))
+        best = np.argsort(-allsv, kind="stable")[:keep]   # exactly keep values
+        owner = np.repeat(np.arange(len(parts)), [len(p[4]) for p in parts])
+        nk = [int(np.sum(owner[best] == j)) for j in range(len(parts))]
+        chi = sum(nk)
+        A = np.zeros((len(qrow), chi), dtype=c.dtype)
+        L = np.zeros((chi, len(qcol)), dtype=c.dtype)
+        ql, off = np.zeros(chi, dtype=np.int64), 0
+        for (q, r, k, U, sv, V), b in zip(parts, nk):
+            A[r, off:off + b] = U[:, :b]
+            L[off:off + b, k] = sv[:b, None]*V[:b]
+            ql[off:off + b] = q
+            off += b
+        right = Index(chi, tags="Link,l={}".format(i))
+        A = A.reshape(-1, d, chi)
+        tensors.append(ITensor(tuple(li + [si, right]), A if li else A[0]))
+        left = right
+    psi = MPS(tensors)
+    psi.center = n
+    return psi
+
+
+CLOCK = [0.0, 0]
+def timed(f):
+    def g(*a, **k):
+        t = time.perf_counter(); out = f(*a, **k)
+        CLOCK[0] += time.perf_counter() - t; CLOCK[1] += 1
+        return out
+    return g
+
+
+def heis(n, maxm, nsweeps):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    sc.set_hamiltonian(sum(sc.SS(i, i + 1) for i in range(n - 1)))
+    sc.maxm, sc.nsweeps = maxm, nsweeps
+    sc.set_conserved_sector(Sz=0)
+    return sc
+
+
+def run(f, n, maxm, nsweeps, what, seed=1):
+    """(result, time of the call, time in the starts, their number)"""
+    S.sector_mps = timed(f)
+    np.random.seed(seed)
+    sc = heis(n, maxm, nsweeps)
+    if what == "excited": sc.gs_energy()
+    CLOCK[:] = [0.0, 0]
+    t = time.perf_counter()
+    e = sc.gs_energy() if what == "gs" else sc.get_excited(n=2)
+    return np.atleast_1d(np.real(np.array(e))), time.perf_counter() - t, CLOCK[0], CLOCK[1]
+
+
+for f in (present, proposed): run(f, 10, 16, 3, "gs")   # warm up
+
+# 1. the same state
+sc = heis(30, 20, 2); sc.gs_energy(); s = sc._session
+worst = 0.0
+for real in (True, False):
+    a = present(s.sites, s.sector, 20, seed=5, real=real)
+    b = proposed(s.sites, s.sector, 20, seed=5, real=real)
+    ov = abs(complex(inner(a, b)))/np.sqrt(complex(inner(a, a)).real*complex(inner(b, b)).real)
+    worst = max(worst, abs(1 - ov))
+    print("start n=30 m=20 real=%s: 1-|overlap| = %.1e, bonds %s and %s"
+          % (real, abs(1 - ov), max(a.A(k).array.shape[-1] for k in range(1, 30)),
+             max(b.A(k).array.shape[-1] for k in range(1, 30))))
+
+# 2. ED reference, 12 sites
+ed = spinchain.Spin_Chain(["S=1/2"]*12)
+ed.set_hamiltonian(sum(ed.SS(i, i + 1) for i in range(11)))
+ed.set_conserved_sector(Sz=0)
+ref = np.sort(np.real(ed.get_excited(n=2, mode="ED")))
+err = {}
+for name, f in (("present", present), ("proposed", proposed)):
+    e, *_ = run(f, 12, 40, 10, "excited")
+    err[name] = float(np.max(np.abs(e - ref)))
+    print("n=12, two levels in Sz=0, %-8s max |E - ED| = %.1e" % (name, err[name]))
+
+# 3. the public calls
+ratio = {}
+for what, n, maxm, nsw, reps in (("gs", 40, 64, 15, 3), ("excited", 20, 64, 6, 2)):
+    best = {}
+    for _ in range(reps):
+        for name, f in (("present", present), ("proposed", proposed)):
+            r = run(f, n, maxm, nsw, what)
+            if name not in best or r[1] < best[name][1]: best[name] = r
+    for name in ("present", "proposed"):
+        e, t, ts, k = best[name]
+        print("%-7s n=%d maxm=%d nsweeps=%d %-8s %.2f s, of which %d starts %.2f s (%d%%)"
+              % (what, n, maxm, nsw, name, t, k, ts, 100*ts/t))
+    ratio[what] = best["present"][1]/best["proposed"][1]
+    print("%-7s speedup of the whole call %.2f, max |dE| = %.1e"
+          % (what, ratio[what], np.max(np.abs(best["present"][0] - best["proposed"][0]))))
+
+ok = worst < 1e-8 and err["proposed"] < max(1e-7, 10*err["present"])
+print("bound: the same start to 1e-8, levels on ED, and a whole call at least 1.3 times faster")
+print("VERDICT: BUG" if ok and max(ratio.values()) >= 1.3 else "VERDICT: OK")
+````
+Observed:
+
+````
+<scratch>/hunt/speedpy8/c1.py:134: RuntimeWarning: the DMRG ground state did not converge: the energy changed by 1.86e-02 over the last of 2 sweeps, above 1e-09 of the energy scale of H (87); the energy and state are returned as they are. R
+  sc = heis(30, 20, 2); sc.gs_energy(); s = sc._session
+start n=30 m=20 real=True: 1-|overlap| = 2.2e-16, bonds 20 and 20
+start n=30 m=20 real=False: 1-|overlap| = 0.0e+00, bonds 20 and 20
+n=12, two levels in Sz=0, present  max |E - ED| = 8.4e-12
+n=12, two levels in Sz=0, proposed max |E - ED| = 8.4e-12
+gs      n=40 maxm=64 nsweeps=15 present  9.13 s, of which 1 starts 4.90 s (53%)
+gs      n=40 maxm=64 nsweeps=15 proposed 4.31 s, of which 1 starts 0.15 s (3%)
+gs      speedup of the whole call 2.12, max |dE| = 3.5e-11
+excited n=20 maxm=64 nsweeps=6 present  14.02 s, of which 4 starts 2.66 s (18%)
+excited n=20 maxm=64 nsweeps=6 proposed 11.16 s, of which 4 starts 0.30 s (2%)
+excited speedup of the whole call 1.26, max |dE| = 2.7e-14
+bound: the same start to 1e-8, levels on ED, and a whole call at least 1.3 times faster
+VERDICT: BUG
+exit 0
+````
+### 172. On "python" a sector of a Kondo chain, or of a Hubbard chain at fixed Nf only, is solved with complex numbers for a real H: 3.2 times slower
+
+`optimization` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `speedpy`
+
+**Status**: FIXED in fb737a3a. The solve starts from real coefficients and runs in
+float64, and the excited states after it do the same. 300 solves of a Kondo
+chain take 105.3 s for 264.6 s. NUMBERS CHANGE only for a solve that is not
+converged, because the random start is another one at the same seed
+(`tests/test_audit_2026_12_23_pychain11.py::test_levels_of_a_sector_with_a_free_charge`,
+`::test_kondo_chain_over_several_starts`).
+
+**Where**: `src/dmrgpy/pyitensor/chain.py` `gs_energy`.
+
+In these chains H conserves one more charge that the sector does not fix, so the
+dense route is taken. Real starts could have less weight in some block of this
+charge. This was measured over many starts. The Kondo chain misses the ground
+state 0 times of 300 in both ways. The cold surrogate dimer misses it 21 times
+of 100, and 26 times with complex numbers. The excited states and the solves with
+bond expansion have no miss in 20 starts per case.
+
+Repro, `speedpy8/c2.py`:
+
+````python
+"""speedpy8 c2 (optimization): in a conserved sector where H keeps a charge the
+sector does not fix (every Kondo chain, a Hubbard chain at fixed Nf only) the
+ground state of itensor_version="python" takes the dense route of
+Chain.gs_energy, which runs in complex128 for a real H: the real route has the
+condition `not self.sector`, from the time when sector.sector_mps had complex
+coefficients only. It has real=True since the block route, and excited_states
+uses it. The complex ground state then also keeps get_excited complex, since
+real_copy(psi0) is None there. Proposed: the same real start, MPO and penalty as
+in Chain.excited_states."""
+import os
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import sys, time
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain, ysr
+from dmrgpy.pyitensor import backend as bk, chain as C, qndmrg
+from dmrgpy.pyitensor.dmrg import dmrg
+from dmrgpy.pyitensor.mpsalgebra import inner, real_copy, complex_copy_inplace
+
+present, ROUTE, INSIDE = C.Chain.gs_energy, [], [0.0]
+
+
+def spy(self, skip_dmrg=False):
+    t = time.perf_counter(); e = present(self, skip_dmrg)
+    INSIDE[0] += time.perf_counter() - t
+    with bk.real_arithmetic():
+        ROUTE.append("real state" if real_copy(self.wf0) is not None else "complex state")
+    return e
+
+
+def proposed(self, skip_dmrg=False):
+    fresh = self.wf0 is None
+    if not (self.sector and fresh and C.REAL_ARITHMETIC) or qndmrg._no_extra_charge(self):
+        return spy(self, skip_dmrg)
+    t = time.perf_counter()
+    sweeps = self._make_sweeps(self.nsweeps, self.maxm)
+    record = self._gs_record = []
+    Hr = self._real_operator(self._solve_H())
+    with bk.real_arithmetic():
+        Pr = C._real_mpo(self._penalty_mpo())
+    if Hr is None or Pr is None: return spy(self, skip_dmrg)
+    with bk.real_arithmetic():
+        self.wf0 = self._default_mps(sweeps.at(0)[0], real=True)
+        assert self.wf0.A(2).array.dtype == np.float64
+        dmrg(self.wf0, Hr, sweeps, quiet=True, noisy_start=True, penalty=Pr,
+             record=record, shift=self._h_constant())
+        self._settle_in_sector(self.wf0, "gs_energy", record)
+    complex_copy_inplace(self.wf0)
+    psi = self.wf0.copy(); psi.normalize()
+    self._wf0_energy = inner(psi, self.H, psi).real
+    INSIDE[0] += time.perf_counter() - t
+    with bk.real_arithmetic():
+        ROUTE.append("real state" if real_copy(self.wf0) is not None else "complex state")
+    return self._wf0_energy
+
+
+def hubbard(n):
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(n, itensor_version="python")
+    h = 0
+    for i in range(n - 1):
+        for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+            h = h + cd[i]*c[i+1] + cd[i+1]*c[i]
+    h = h + sum(3.0*fc.Nup[i]*fc.Ndn[i] for i in range(n)) + 0.2*fc.Nup[0]
+    fc.set_hamiltonian(h)
+    return fc
+
+
+def kondo(n):
+    return ysr.kondo_chain(n, J=0.6, Delta=0.1, itensor_version="python")
+
+
+def run(route, make, sector, maxm, nsweeps, seed, excited=False):
+    C.Chain.gs_energy = spy if route == "present" else proposed
+    np.random.seed(seed)
+    ch = make(); ch.maxm, ch.nsweeps = maxm, nsweeps
+    ch.set_conserved_sector(**sector)
+    INSIDE[0] = 0.0; del ROUTE[:]
+    t = time.perf_counter(); e = float(np.real(ch.gs_energy())); t = time.perf_counter() - t
+    out = [e, t, INSIDE[0]/t, ROUTE[-1]]
+    if excited:
+        t = time.perf_counter()
+        out += [np.real(np.array(ch.get_excited(n=2))), time.perf_counter() - t]
+    return out
+
+
+NAMES = ("present", "proposed")
+for r in NAMES: run(r, lambda: hubbard(4), dict(Nf=4), 16, 3, 0)      # warm up
+
+# 1. against ED in the sector, over seeds: how often a start misses
+bad, best_err = {}, {}
+for label, make, sector, seeds in (("Hubbard n=6, Nf=6", lambda: hubbard(6), dict(Nf=6), 4),
+                                   ("Kondo chain n=5, 2Sz=0", lambda: kondo(5), dict(Sz=0), 8)):
+    ed = make(); ed.set_conserved_sector(**sector)
+    ref = float(np.real(ed.gs_energy(mode="ED")))
+    for r in NAMES:
+        d = np.array([run(r, make, sector, 64, 12, s)[0] - ref for s in range(seeds)])
+        bad[label, r] = int(np.sum(d > 1e-6)); best_err[label, r] = np.min(np.abs(d))
+        print("%-23s %-8s min |E-ED| %.1e, max %.1e, misses %d of %d"
+              % (label, r, np.min(np.abs(d)), np.max(np.abs(d)), bad[label, r], seeds))
+
+# 2. times
+gs, ex = {}, {}
+for rep in range(3):
+    for r in NAMES:
+        o = run(r, lambda: hubbard(10), dict(Nf=10), 64, 6, 3, excited=(rep == 0))
+        if r not in gs or o[1] < gs[r][1]: gs[r] = o[:4]
+        if rep == 0: ex[r] = o[4:]
+for r in NAMES:
+    print("Hubbard n=10, Nf=10, maxm 64: %-8s gs_energy %.2f s (%d%% in the session solve, %s),"
+          " get_excited(n=2) after it %.2f s" % (r, gs[r][1], 100*gs[r][2], gs[r][3], ex[r][1]))
+rg, rx = gs["present"][1]/gs["proposed"][1], ex["present"][1]/ex["proposed"][1]
+print("speedup: gs_energy %.2f, get_excited %.2f" % (rg, rx))
+print("|dE0| = %.1e, max |dE| of the levels = %.1e"
+      % (abs(gs["present"][0] - gs["proposed"][0]), np.max(np.abs(ex["present"][0] - ex["proposed"][0]))))
+ok = (all(bad[l, "proposed"] <= bad[l, "present"] for l, _ in bad)
+      and all(best_err[l, "proposed"] < max(1e-7, 10*best_err[l, "present"]) for l, _ in bad))
+print("bound: speedup of gs_energy >= 1.3, on ED, no more misses than the present route")
+print("VERDICT: BUG" if ok and rg >= 1.3 else "VERDICT: OK")
+````
+Observed:
+
+````
+<src>/dmrgpy/excited.py:95: UserWarning: excited_states: state 0 (E=-6.37956) has energy fluctuation <H^2>-<H>^2 = 1.37e-05, 3.1e-09 of the squared energy scale of H, above the bound 1e-10: this ground state is not converged; raise maxm (no
+  warnings.warn(msg)
+<src>/dmrgpy/excited.py:95: UserWarning: excited_states: state 1 (E=-6.10807) has energy fluctuation <H^2>-<H>^2 = 5e-06, 1.1e-09 of the squared energy scale of H, above the bound 1e-10: this excited state is not converged; raise maxm (now 
+  warnings.warn(msg)
+<src>/dmrgpy/excited.py:95: UserWarning: excited_states: state 2 (E=-6.05538) has energy fluctuation <H^2>-<H>^2 = 7.67e-05, 1.8e-08 of the squared energy scale of H, above the bound 1e-10: this excited state is not converged; raise maxm (n
+  warnings.warn(msg)
+<src>/dmrgpy/excited.py:95: UserWarning: excited_states: state 3 (E=-6.01062) has energy fluctuation <H^2>-<H>^2 = 5.1e-06, 1.2e-09 of the squared energy scale of H, above the bound 1e-10: this excited state is not converged; raise maxm (no
+  warnings.warn(msg)
+Hubbard n=6, Nf=6       present  min |E-ED| 1.2e-11, max 1.2e-11, misses 0 of 4
+Hubbard n=6, Nf=6       proposed min |E-ED| 1.2e-11, max 1.2e-11, misses 0 of 4
+Kondo chain n=5, 2Sz=0  present  min |E-ED| 4.4e-16, max 4.0e-15, misses 0 of 8
+Kondo chain n=5, 2Sz=0  proposed min |E-ED| 4.4e-16, max 2.2e-15, misses 0 of 8
+Hubbard n=10, Nf=10, maxm 64: present  gs_energy 10.50 s (99% in the session solve, complex state), get_excited(n=2) after it 149.85 s
+Hubbard n=10, Nf=10, maxm 64: proposed gs_energy 3.32 s (99% in the session solve, real state), get_excited(n=2) after it 43.61 s
+speedup: gs_energy 3.16, get_excited 3.44
+|dE0| = 8.9e-16, max |dE| of the levels = 1.4e-14
+bound: speedup of gs_energy >= 1.3, on ED, no more misses than the present route
+VERDICT: BUG
+exit 0
+````
+Repro, `review_pychain11/misses.py`:
+
+````python
+"""Rate of wrong charge splits of the dense sector route of "python", real
+(float64) against complex starts, on the same seeds and against ED in the
+sector. A real coefficient has one Gaussian component and a complex one has
+two, so a small weight on a charge that H conserves and the sector does not fix
+is more likely with a real start; the 12 solves of speedpy8/c2.py cannot see a
+rate of a few percent. Usage: misses.py [kondo5|scan|dimer|excited|cbe] NDRAWS
+Decides: float64 is fine when its misses are not more than those of complex128
+within the counting error (kondo5: 0 of 400 on record with complex starts)."""
+import rcommon
+import sys, time
+import numpy as np
+from dmrgpy import fermionchain, ysr
+from dmrgpy.pyitensor import chain as C
+from dmrgpy.ysrtk import surrogate
+
+what = sys.argv[1] if len(sys.argv) > 1 else "kondo5"
+N = int(sys.argv[2]) if len(sys.argv) > 2 else 400
+
+
+def kondo(n, J, Delta):
+    return lambda: ysr.kondo_chain(n, J=J, Delta=Delta, itensor_version="python")
+
+
+def hubbard(n):
+    def make():
+        fc = fermionchain.Spinful_Fermionic_Chain_Native(n, itensor_version="python")
+        h = 0
+        for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+            for i in range(n-1): h = h + cd[i]*c[i+1] + cd[i+1]*c[i]
+        h = h + sum(3.0*fc.Nup[i]*fc.Ndn[i] + 0.2*i*(fc.Nup[i]+fc.Ndn[i])
+                    for i in range(n))
+        fc.set_hamiltonian(h)
+        return fc
+    return make
+
+
+CASES = {
+  "kondo5": [("kondo_chain(5) J=0.6 Delta=0.1 Sz=0", kondo(5, 0.6, 0.1), dict(Sz=0), 1, None)],
+  "scan": [("kondo n=%d J=%.1f Delta=%.1f 2Sz=%d" % (n, J, D, s), kondo(n, J, D), dict(Sz=s), 1, None)
+           for n in (2, 3, 4) for J in (0.3, 1.2) for D in (0.0, 0.1) for s in (0, 1)],
+  "dimer": [("surrogate dimer Sz=0", lambda: surrogate.surrogate_kondo_chain(
+             2, J=0.671, Delta=0.1, L=3, itensor_version="python"), dict(Sz=0), 1, None)],
+  "excited": [("Hubbard n=4 Nf=4, 3 levels", hubbard(4), dict(Nf=4), 3, None),
+              ("Hubbard n=5 Nf=4, 3 levels", hubbard(5), dict(Nf=4), 3, None)],
+  "cbe": [("Hubbard n=5 Nf=4, CBE", hubbard(5), dict(Nf=4), 1, "CBE")],
+}
+for name, make, sector, nlev, method in CASES[what]:
+    ed = make(); ed.set_conserved_sector(**sector)
+    try:
+        ref = (np.array([np.real(ed.gs_energy(mode="ED"))]) if nlev == 1 else
+               np.sort(np.real(ed.get_excited(n=nlev, mode="ED"))))
+    except ValueError as err:   # an empty sector of the scan
+        print("%-40s skipped: %s" % (name, err)); continue
+    for flag in (False, True):
+        C.REAL_ARITHMETIC = flag
+        t, d, raised = time.perf_counter(), [], 0
+        for seed in range(N):
+            np.random.seed(seed)
+            c = make(); c.maxm, c.nsweeps = 60, 15
+            if method: c.dmrg_method = method
+            c.set_conserved_sector(**sector)
+            try:
+                e = (np.array([np.real(c.gs_energy())]) if nlev == 1 else
+                     np.sort(np.real(c.get_excited(n=nlev))))
+                d.append(np.max(np.abs(e - ref)))
+            except RuntimeError: raised += 1
+        d = np.array(d if d else [np.nan])
+        print("%-40s %-9s misses (> 1e-6) %d of %d, raised %d, worst %.1e, median %.1e, %.1f s"
+              % (name, "float64" if flag else "complex", np.sum(d > 1e-6), N,
+                 raised, d.max(), np.median(d), time.perf_counter() - t), flush=True)
+````
+Observed:
+
+````
+kondo_chain(5) J=0.6 Delta=0.1 Sz=0      complex   misses (> 1e-6) 0 of 300, raised 0, worst 2.7e-15, median 8.9e-16, 264.6 s
+kondo_chain(5) J=0.6 Delta=0.1 Sz=0      float64   misses (> 1e-6) 0 of 300, raised 0, worst 2.2e-15, median 4.4e-16, 105.3 s
+````
+Observed:
+
+````
+surrogate dimer Sz=0                     complex   misses (> 1e-6) 26 of 100, raised 0, worst 3.4e-03, median 6.2e-13, 283.1 s
+surrogate dimer Sz=0                     float64   misses (> 1e-6) 21 of 100, raised 0, worst 3.4e-03, median 8.9e-16, 101.6 s
+````
+### 173. METTS on "python" builds the environments again at every step and uses complex numbers for a real H: 1.20 and 1.25 times slower
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `speedpy`
+
+**Status**: FIXED in fb737a3a for the plain TDVP steps of a static METTS chain.
+The environments go from step to step. The samples stay in float64 when H and
+every basis of the collapse are real. The samples are equal to 2.0e-14
+(`tests/test_audit_2026_12_23_pychain11.py::test_a_metts_sample_equals_the_plain_evolution`,
+`::test_metts_in_real_arithmetic_gives_the_same_samples`).
+
+**Where**: `src/dmrgpy/pyitensor/metts.py` `imaginary_time_evolve`;
+`src/dmrgpy/pyitensor/tdvp.py`.
+
+The first output ends in `VERDICT: OK`, because the environments alone gain
+nothing at 24 sites and 1.19 times at 32. The gain comes from the real numbers.
+The second script is the check of the reader on the fixed tree.
+
+Repro, `speedpy8/c3.py`:
+
+````python
+"""speedpy8 c3 (optimization): the imaginary-time loop of METTS on
+itensor_version="python" (pyitensor/metts.py, imaginary_time_evolve) calls
+tdvp_step with no env_cache, so every step builds all right environments of a
+state whose sites 2..n did not change since the last step (normalize rescales
+site 1), and _step_shift contracts <psi|H|psi> and <psi|psi> over the whole chain
+once more, although <psi|H|psi> is those environments closed on site 1 and
+<psi|psi> = |A_1|^2 there. Three versions with one seed: the present one, "env"
+(cache, and the energy from it) and "env+real" (the same in float64, whose gain
+alone was measured earlier as 1.13 to 1.15, and is printed for information).
+The verdict is on "env" alone."""
+import os
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import sys, time
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.pyitensor import backend as bk, chain as C, metts, tdvp
+from dmrgpy.pyitensor.dmrg import _all_right_environments, _extend_right
+from dmrgpy.pyitensor.mpsalgebra import real_copy, mpo_is_hermitian
+
+O = dict(single=metts._metts_single_chain, ps=metts.product_state,
+         evolve=metts.imaginary_time_evolve, shift=metts._step_shift,
+         lan=tdvp._lanczos_expm_multiply, col=tdvp._exp_first_column,
+         init=tdvp._ROW_BASIS.__init__)
+T_SHIFT, DTYPES = [0.0], set()
+
+
+def shift_present(psi, H, dt):
+    t = time.perf_counter(); e = O["shift"](psi, H, dt)
+    T_SHIFT[0] += time.perf_counter() - t
+    return e
+
+
+def evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30, hermitian=None,
+           implicit=None, gse_order=0):
+    assert implicit is None and gse_order <= 1 and psi.center == 1
+    if hermitian is None: hermitian = mpo_is_hermitian(H)
+    dt = -1j*(dbeta_half/nsteps)
+    n = psi.length()
+    cache = {"right": (tuple(H.A(k) for k in range(1, n + 1)),
+                       tuple(psi.A(k) for k in range(1, n + 1)),
+                       _all_right_environments(H, psi))}
+    for _ in range(nsteps):
+        env = tdvp._stored_right_environments(cache, psi, H)
+        assert env is not None and psi.center == 1
+        R, bra = env[2]
+        closed, _ = _extend_right(R, bra, H, psi, 1)
+        e = complex(closed.scalar()).real/float(np.sum(np.abs(psi.A(1).array)**2))
+        psi = metts.tdvp_step(psi, H, dt, cutoff=cutoff, maxdim=maxdim,
+                              niter=niter, hermitian=hermitian, env_cache=cache,
+                              shift=e if abs(dt*e) > 1.0 else 0.0)
+        # normalize() without the whole <psi|psi>: the centre is site 1
+        psi.set_A(1, psi.A(1)*(1.0/np.linalg.norm(psi.A(1).array)))
+    DTYPES.add(str(psi.A(n//2).array.dtype))
+    return psi
+
+
+def single(H, *a, **k):
+    with bk.real_arithmetic():
+        Hr = C._real_mpo(H)
+        assert Hr is not None
+        return O["single"](Hr, *a, **k)
+
+
+def product_state(sites, vectors):
+    psi = O["ps"](sites, vectors)
+    return (real_copy(psi) or psi) if bk.real_ok() else psi
+
+
+def lanczos(matvec, v0, coeff, **k):
+    if bk.real_ok() and np.imag(coeff) == 0: coeff = float(np.real(coeff))
+    return O["lan"](matvec, v0, coeff, **k)
+
+
+def column(alphas, betas, coeff, k):
+    c = O["col"](alphas, betas, coeff, k)
+    return c.real if isinstance(coeff, float) else c
+
+
+def init(self, q0, m):
+    O["init"](self, q0, m)
+    if self._buf is not None and not np.iscomplexobj(q0):
+        self._buf = np.empty((m, q0.size)); self._buf[0] = q0
+
+
+def patch(name):
+    real, env = name == "env+real", name != "present"
+    metts._metts_single_chain = single if real else O["single"]
+    metts.product_state = product_state if real else O["ps"]
+    metts.imaginary_time_evolve = evolve if env else O["evolve"]
+    metts._step_shift = shift_present
+    tdvp._lanczos_expm_multiply = lanczos if real else O["lan"]
+    tdvp._exp_first_column = column if real else O["col"]
+    tdvp._ROW_BASIS.__init__ = init if real else O["init"]
+
+
+def chain(n):
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    h = sum(sc.SS(i, i + 1) for i in range(n - 1))
+    sc.set_hamiltonian(h)
+    return sc, h
+
+
+def run(sc, h, T, name, nsamples=2, nwarmup=0):
+    patch(name); T_SHIFT[0] = 0.0; DTYPES.clear()
+    t = time.perf_counter()
+    out = sc.metts_vev([h, sc.Sz[0]*sc.Sz[1]], T, nsamples=nsamples,
+                       nwarmup=nwarmup, seed=1, itime="tdvp")
+    return np.array([complex(o[0]).real for o in out]), time.perf_counter() - t, T_SHIFT[0], sorted(DTYPES)
+
+
+NAMES = ("present", "env", "env+real")
+sc, h = chain(6)
+for name in NAMES: run(sc, h, 1.0, name)   # warm up
+# the thermal average against ED, 6 sites (statistical error, same draws)
+ed, hed = chain(6)
+print("6 sites, T=1: <H> ED %.4f" % complex(ed.vev(hed, T=1.0, mode="ED")).real)
+for name in NAMES:
+    print("  %-8s 25 samples <H> = %.4f" % (name, run(sc, h, 1.0, name, 25, 5)[0][0]))
+
+worst, ratio = 0.0, {}
+for n, T in ((24, 0.4), (32, 0.25)):
+    sc, h = chain(n); sc.gs_energy()
+    best = {}
+    for _ in range(2):
+        for name in NAMES:
+            r = run(sc, h, T, name)
+            if name not in best or r[1] < best[name][1]: best[name] = r
+    for name in NAMES:
+        v, t, ts, ty = best[name]
+        d = float(np.max(np.abs(v - best["present"][0]))); worst = max(worst, d)
+        ratio[n, name] = best["present"][1]/t
+        print("n=%d T=%.2f %-8s %.2f s, speedup %.2f, _step_shift %d%% of the call, max |dvalue| %.1e %s"
+              % (n, T, name, t, ratio[n, name], 100*ts/t, d, ty))
+print("bound: same means to 1e-8 at one seed, env alone at least 1.3 times faster on one of the two chains")
+print("VERDICT: BUG" if worst < 1e-8 and max(r for (n, k), r in ratio.items() if k == "env") >= 1.3 else "VERDICT: OK")
+````
+Observed:
+
+````
+6 sites, T=1: <H> ED -1.0423
+  present  25 samples <H> = -1.2222
+  env      25 samples <H> = -1.2222
+  env+real 25 samples <H> = -1.2222
+n=24 T=0.40 present  3.89 s, speedup 1.00, _step_shift 5% of the call, max |dvalue| 0.0e+00 []
+n=24 T=0.40 env      4.76 s, speedup 0.82, _step_shift 0% of the call, max |dvalue| 1.8e-15 ['complex128']
+n=24 T=0.40 env+real 3.05 s, speedup 1.28, _step_shift 0% of the call, max |dvalue| 1.9e-14 ['float64']
+n=32 T=0.25 present  10.19 s, speedup 1.00, _step_shift 4% of the call, max |dvalue| 0.0e+00 []
+n=32 T=0.25 env      8.59 s, speedup 1.19, _step_shift 0% of the call, max |dvalue| 3.7e-14 ['complex128']
+n=32 T=0.25 env+real 7.23 s, speedup 1.41, _step_shift 0% of the call, max |dvalue| 2.7e-14 ['float64']
+bound: same means to 1e-8 at one seed, env alone at least 1.3 times faster on one of the two chains
+VERDICT: OK
+exit 0
+````
+Repro, `review_pychain11/metts_real.py`:
+
+````python
+"""METTS samples of a real H: arrays of the evolved state, values against the
+complex route and against padded bonds, and the time. Run before and after
+pychain11/tdvp.patch: the values agree in both, the dtype is float64 only after,
+and the gain of the float64 half exists only after."""
+import rcommon
+import time
+import numpy as np
+from dmrgpy import spinchain
+from dmrgpy.pyitensor import backend as bk, chain as C, metts
+seen, evolve = set(), metts.imaginary_time_evolve
+def spy(*a, **k):
+    phi = evolve(*a, **k)
+    seen.update(str(phi.A(i).array.dtype) for i in range(1, phi.length()+1))
+    return phi
+metts.imaginary_time_evolve = spy
+def run(n, T, flag, pad=None, nsamples=2):
+    C.REAL_ARITHMETIC = flag
+    sc = spinchain.Spin_Chain(["1/2"]*n, itensor_version="python")
+    h = sum(sc.SS(i, i+1) for i in range(n-1))
+    sc.set_hamiltonian(h)
+    seen.clear()
+    try:
+        bk.set_pad_bonds(pad)
+        t = time.perf_counter()
+        o = sc.metts_vev([h, sc.Sz[0]*sc.Sz[1], sc.Sy[2]*sc.Sy[4]], T, seed=1,
+                         nsamples=nsamples, nwarmup=0, itime="tdvp")
+        t = time.perf_counter() - t
+    finally: bk.set_pad_bonds(None)
+    return np.array([complex(x[0]) for x in o]), t, sorted(seen)
+run(6, 1., True)
+v0, _, _ = run(6, .5, False, nsamples=5)
+print("6 sites padded to 12: max |dvalue| %.1e"
+      % np.max(np.abs(run(6, .5, True, pad=12, nsamples=5)[0] - v0)))
+for n, T in ((24, .4), (32, .25)):
+    best = {}
+    for _ in range(3):
+        for flag in (False, True):
+            r = run(n, T, flag)
+            if flag not in best or r[1] < best[flag][1]: best[flag] = r
+    a, b = best[False], best[True]
+    print("n=%d T=%.2f complex %.2f s %s, real %.2f s %s, max |dvalue| %.1e"
+          % (n, T, a[1], a[2], b[1], b[2], np.max(np.abs(a[0]-b[0]))), flush=True)
+````
+Observed:
+
+````
+6 sites padded to 12: max |dvalue| 1.9e-12
+n=24 T=0.40 complex 3.44 s ['complex128'], real 2.87 s ['float64'], max |dvalue| 2.0e-14
+n=32 T=0.25 complex 8.02 s ['complex128'], real 6.43 s ['float64'], max |dvalue| 1.1e-14
+````
+### 174. `get_effective_hamiltonian_couplings(method="full")` applies every product of two operators to every state
+
+`optimization` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `middlelayer`
+
+**Status**: FIXED in 5e5902a1. Each operator is applied once, and the matrix of a
+product is the overlap of the two lists. In a conserved sector the product stays
+one operator, since one factor alone can leave the sector. The proposed version
+is 1.33 to 1.60 times faster on ED and "python" and 1.06 times on v3, with
+couplings equal to 3.1e-16. The committed code was not timed
+(`tests/test_audit_2026_12_23_certs11.py::test_one_application_per_operator_gives_the_matrix_of_the_product`).
+
+**Where**: `src/dmrgpy/effectivehamiltonian.py`.
+
+Repro, `middlelayer8/c3.py`:
+
+````python
+"""c3 (optimization): get_effective_hamiltonian_couplings(method="full")
+applies the product A B to every state for every pair of operators,
+n_op^2*n applications. <i|A B|j> = <A^dagger i|B j>, so 2*n_op*n
+applications give the same matrices. Hubbard clusters at large U with the
+single-occupancy projector, eigenstates computed once and shared."""
+import os, sys, time, cProfile, pstats
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(k, "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+import dmrgpy
+print("dmrgpy from", dmrgpy.__file__)
+from dmrgpy import fermionchain, cppext
+from dmrgpy import effectivehamiltonian as eh
+
+REP = eh.get_representation
+
+
+class Pair:
+    """stands for op[key1]*op[key2] in the loop of the module"""
+    def __init__(self, a, b): self.a, self.b = a, b
+
+
+class Op:
+    def __init__(self, key): self.key = key
+    def __mul__(self, o): return Pair(self.key, o.key)
+
+
+def proposed(self, op, **kw):
+    """the module's function with its products formed from A^dagger|i>, B|j>"""
+    left, right = {}, {}
+    def rep(ws, o):
+        if not isinstance(o, Pair): return REP(ws, o)
+        if o.a not in left: left[o.a] = [op[o.a].get_dagger()*w for w in ws]
+        if o.b not in right: right[o.b] = [op[o.b]*w for w in ws]
+        return np.array([[l.overlap(r) for r in right[o.b]]
+                         for l in left[o.a]], dtype=np.complex128)
+    eh.get_representation = rep
+    try:
+        return eh.get_effective_hamiltonian_couplings(self,
+                operators={k: Op(k) for k in op}, **kw)
+    finally: eh.get_representation = REP
+
+
+def hubbard(n, v):
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=v)
+    fc.maxm, fc.nsweeps = 60, 30
+    h = 0
+    for i in range(n-1):
+        h = h + fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1]
+    h = h + h.get_dagger()
+    for i in range(n): h = h + 20.0*(fc.Nup[i]-.5)*(fc.Ndn[i]-.5)
+    fc.set_hamiltonian(h)
+    return fc
+
+
+GET = eh.get_manifold
+cases = [(3, "python", "ED"), (4, "python", "ED"), (2, "python", "DMRG")]
+if cppext.available(3): cases.append((2, 3, "DMRG"))
+gains, dmax = [], 0.
+for n, v, mode in cases:
+    fc = hubbard(n, v)
+    Q = eh.single_occupancy_projector(fc)
+    ops = eh.get_projection_operators(fc)
+    t0 = time.time(); man = GET(fc, 2**n, mode=mode); ts = time.time()-t0
+    eh.get_manifold = lambda self, n, mode="DMRG": man
+    kw = dict(n=2**n, mode=mode, method="full", projector=Q)
+    a = lambda: eh.get_effective_hamiltonian_couplings(fc, **kw)
+    b = lambda: proposed(fc, ops, **kw)
+    tt, res = [], []
+    for f in (a, b):
+        f() # warm up
+        best = 1e9
+        for _ in range(3):
+            t0 = time.time(); r = f(); best = min(best, time.time()-t0)
+        tt.append(best); res.append(r)
+    pr = cProfile.Profile(); pr.enable(); a(); pr.disable()
+    st = pstats.Stats(pr).stats
+    tot = max(x[3] for x in st.values())
+    rep = sum(x[3] for k, x in st.items() if k[2] == "get_representation")
+    eh.get_manifold = GET
+    keys = set(res[0]) | set(res[1])
+    d = max(abs(res[0].get(k, 0)-res[1].get(k, 0)) for k in keys)
+    whole = (ts+tt[0])/(ts+tt[1])
+    print("sites=%d v=%s mode=%s: eigenstates %.3f s, fit %.3f -> %.3f s "
+          "(x%.1f), get_representation %.0f per cent of eigenstates plus fit, whole call "
+          "x%.2f, max difference of the couplings %.1e"
+          % (n, v, mode, ts, tt[0], tt[1], tt[0]/tt[1], 100*rep/tot*tt[0]/(ts+tt[0]), whole, d))
+    gains.append(whole); dmax = max(dmax, d)
+print("VERDICT:", "BUG (faster, same couplings)" if max(gains) >= 1.3
+      and dmax < 1e-6 else "OK", "(bounds: a whole call at least 1.3x faster, "
+      "couplings equal to 1e-6)")
+````
+Observed:
+
+````
+dmrgpy from <src>/dmrgpy/__init__.py
+sites=3 v=python mode=ED: eigenstates 0.027 s, fit 0.095 -> 0.049 s (x1.9), get_representation 72 per cent of eigenstates plus fit, whole call x1.60, max difference of the couplings 1.4e-16
+sites=4 v=python mode=ED: eigenstates 0.060 s, fit 0.463 -> 0.276 s (x1.7), get_representation 84 per cent of eigenstates plus fit, whole call x1.55, max difference of the couplings 3.1e-16
+sites=2 v=python mode=DMRG: eigenstates 0.443 s, fit 0.518 -> 0.278 s (x1.9), get_representation 51 per cent of eigenstates plus fit, whole call x1.33, max difference of the couplings 3.1e-16
+sites=2 v=3 mode=DMRG: eigenstates 0.962 s, fit 0.169 -> 0.110 s (x1.5), get_representation 14 per cent of eigenstates plus fit, whole call x1.06, max difference of the couplings 3.1e-16
+VERDICT: BUG (faster, same couplings) (bounds: a whole call at least 1.3x faster, couplings equal to 1e-6)
+exit 0
+````
+### 175. An XY coupling on spins 3/2 and 5/2 is refused in a conserved Sz sector
+
+missing feature &middot; severity **LOW** &middot; CONFIRMED &middot; known limit of `ROADMAP.md`, seen again in the random cases
+
+**Status**: FIXED in 4b0cea0f. The site types of spins 3/2 and 5/2 have S+ and S-
+now on v3 and "python". They follow from Sx and Sy. The ground states agree with
+ED in the sector on v3, "python" and julia_live. v2 is not changed. No number
+changes, since these calls raised before
+(`tests/test_sector_conservation.py::test_xy_coupling_of_large_spins_in_a_sector`,
+`tests/test_v3_sweep_vevs.py::test_the_ladder_operator_of_a_large_spin_in_the_sweep`).
+
+**Where**: `src/dmrgpy/mpscpp3/extra/spinthreehalf.h`, `spinfivehalf.h`;
+`src/dmrgpy/pyitensor/sites/spin.py`.
+
+In a sector the coupling Sx Sx + Sy Sy is written with S+ and S-, because Sx alone
+changes Sz. The two site types had only Sx, Sy and Sz. In the non-Hermitian
+random cases the seeds 164 and 173 stopped on v3, and in both the operator Sx of
+the message is on the spin 3/2. They were not run again:
+
+```
+EXC seed=164 check=nh_gs_v3_sector ValueError: Conserved-sector mode (Sz=-3): operator "Sx" at site 2 carries no definite charge, so no operator containing it can be built while a sector is set. Write the model with S+/S- (or Cdag/C) i [at nhdmrg.py:368] case=nhlev spin[1/2,3/2,1/2,1/2,1/2] sector={'Sz': -3} scale=1 backend=v3 kappa=0.97 gap/width=0.13 method=None
+EXC seed=173 check=nh_gs_v3_sector ValueError: Conserved-sector mode (Sz=4): operator "Sx" at site 5 carries no definite charge, so no operator containing it can be built while a sector is set. Write the model with S+/S- (or Cdag/C) in [at nhdmrg.py:368] case=nhlev spin[1,1,1/2,1,3/2] sector={'Sz': 4} scale=1 backend=v3 kappa=0.9 gap/width=0.026 method=None
+```
+
+### 176. `submode="TASK"` on a state that is not an eigenstate of H is wrong by 0.14 to 3.8 of the peak, with no warning, on v3 and "python"
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; random cases, spectra
+
+**Status**: FIXED in a64b51eb. For a state that was set by hand and is not an
+eigenstate at the width `delta`, the Lanczos now runs in the space of the state
+and its tangent vectors (`task.StateAndTangent`), and there is no elastic line.
+The ground state of a normal solve is never tested and keeps the old route.
+`get_poles` without `delta` and the Kondo spectrum by TASK keep the old form and
+warn. The six seeds pass on the fixed tree at the bound of 1e-2 of the peak.
+NUMBERS CHANGE for these states only
+(`tests/test_audit_2026_12_23_task12.py::test_task_on_a_state_that_is_not_an_eigenstate`,
+`::test_task_with_expanded_bonds_on_a_product_state`,
+`::test_task_on_a_supplied_ground_state_is_that_of_the_solve`,
+`::test_poles_without_a_width_warn_on_such_a_state`,
+`::test_a_free_moment_is_no_reason_to_warn`).
+
+**Where**: `src/dmrgpy/taskdmrg.py`; `src/dmrgpy/pyitensor/task.py`.
+
+TASK puts the product `<A><B>` at zero frequency as one exact line. This is right
+for an eigenstate. Another state, set with `set_gs(wf)`, is coupled by H to its
+own tangent vectors, so this weight spreads over other energies. The error is
+there at the full bond dimension, so it is not a truncation. The submodes TD, CVM
+and KPM are right for such a state. The failed seeds are 160, 182, 212, 227, 246
+and 250.
+
+Repro, `fuzzdynamic9/f1.py`:
+
+````python
+"""Random cases for the spectra of finite chains, against dense matrices.
+
+usage: f1.py [seed0] [seconds]; "f1.py <seed> 0" runs one seed with details.
+Needs fcommon.py of the same folder.
+
+A seed draws one of
+  corr: a model, a pair (A,B), maybe a conserved sector, a state set with
+        set_gs(), or an exactly degenerate ground state, and compares two or
+        three submodes of mode="DMRG" on v3 or "python" and of mode="ED"
+        with the exact Lehmann sum (the exact Chebyshev sum for "KPM");
+  sect: get_spectral_function, get_spin_spectral_function, submode="SECTOR";
+  dist: get_distribution, norm, first moment and weight below the gaps;
+  dos:  get_dos.
+The matrices of the reference are built here (fcommon.py). The v3 backend
+starts from random states of its own, so a seed fixes the case and not
+every bit of the answer."""
+from fcommon import *
+
+# bounds, in units of the peak of the exact curve
+BOUND = {"KPM": 3e-2, "TD": 2e-2, "TDTEBD": 6e-2, "TDZ": 4e-2, "CVM": 2e-2,
+         "CVM_explicit": 2e-2, "CVMimag": 1e-1, "ROOTN": 2e-2, "EX": 1e-2,
+         "SECTOR": 5e-3, "TASK": 1e-2}
+BOUND_ED = {"ED": 1e-6, "INV": 1e-6, "CVM": 1e-3, "ROOTN": 1e-2, "EX": 1e-6,
+            "KPM": 1e-3, "TD": 2e-2, "T": 1e-6}
+
+
+# --------------------------------------------------------------- references
+
+def lorentz(es, D, M, delta):
+    return (delta/np.pi/((np.asarray(es)[:, None]-D[None, :])**2+delta**2))@M
+
+
+def lehmann(cs, A, B, psi, e):
+    """(D_n, M_n) over the whole spectrum of H"""
+    w, U = cs.eig()
+    a = (A.m.conj().T@psi).conj()@U
+    b = U.conj().T@(B.m@psi)
+    return w-e, a*b
+
+
+def chebyshev(es, x_c, half, E, M, n, kernel="jackson"):
+    """sum_n M_n delta(es-E_n) with n damped Chebyshev moments on the
+    interval of centre x_c and half width half"""
+    x, xn = (np.asarray(es)-x_c)/half, (E-x_c)/half
+    k = np.arange(n)
+    if kernel == "jackson":
+        p = np.pi/(n+1.)
+        g = ((n-k+1)*np.cos(p*k)+np.sin(p*k)/np.tan(p))/(n+1.)
+    else: g = np.sinh(3.*(1.-k/float(n)))/np.sinh(3.)
+    big = np.abs(M) > 1e-14*max(np.sum(np.abs(M)), 1e-300)
+    mu = np.cos(np.outer(k, np.arccos(np.clip(xn[big], -1, 1))))@M[big]
+    c = g*mu*np.where(k == 0, 1., 2.)
+    out = np.zeros(len(x), dtype=complex)
+    ok = np.abs(x) < 0.999
+    out[ok] = np.cos(np.outer(np.arccos(x[ok]), k))@c \
+        / np.sqrt(1-x[ok]**2)/np.pi/half
+    return out
+
+
+def npol(half, delta, nscale):
+    f = 2.*np.sqrt(2.*np.log(2.))*np.pi # Jackson line with FWHM = 2 delta
+    return max(16, int(round(f*half/(2.*delta)))*nscale)
+
+
+def kpm_reference(cs, A, B, psi, e, es, delta, nscale, kernel):
+    """The curve of submode="KPM": the band of H, or of each target sector
+    of a pair that changes the charge, fills 0.7 of the interval. es is
+    measured from e."""
+    m = cs.m
+    if not cs.sector:
+        w, U = cs.eig()
+        D, M = lehmann(cs, A, B, psi, e)
+        half = 0.7*(w[-1]-w[0])
+        return chebyshev(np.asarray(es)+e, 0.5*(w[0]+w[-1]), half, w, M,
+                         npol(half, delta, nscale), kernel)
+    names = sorted(cs.sector)
+    b, a = B.m@psi, A.m.conj().T@psi
+    zero = tuple(0 for _ in names)
+    out = np.zeros(len(es), dtype=complex)
+    for dq in m.shifts(B, names):
+        sel = np.where(m.mask({q: cs.sector[q]+d
+                               for q, d in zip(names, dq)}))[0]
+        if not len(sel): continue
+        w, U = np.linalg.eigh(cs.H.m[sel][:, sel].toarray())
+        M = (a[sel].conj()@U)*(U.conj().T@b[sel])
+        if not np.sum(np.abs(M)) > 1e-13: continue
+        lo, hi = w[0], w[-1]
+        if dq != zero and hi-lo < 10.*delta:
+            lo, hi = 0.5*(lo+hi)-5.*delta, 0.5*(lo+hi)+5.*delta
+        half = 0.7*(hi-lo)
+        out += chebyshev(np.asarray(es)+e, 0.5*(lo+hi), half, w, M,
+                         npol(half, delta, nscale), kernel)
+    return out
+
+
+def dense_state(cs, c, wf):
+    """An MPS of a spin chain as a vector of the kron basis (up first)"""
+    v = np.ones((1, 1), dtype=complex)
+    for a in c._session.mps_site_arrays(wf.cpp_handle):
+        a = np.asarray(a)
+        v = np.tensordot(v, a, axes=(1, 0)).reshape(-1, a.shape[2])
+    return v[:, 0] if v.shape[1] == 1 else None
+
+
+# --------------------------------------------------------------- operators
+
+SPIN = {"X": "Sx", "Y": "Sy", "Z": "Sz", "+": "Sp", "-": "Sm"}
+
+
+def draw_pair(rng, cs, psi, neutral):
+    """(A, B, keywords that name the pair, label)"""
+    m, names = cs.m, sorted(cs.sector or {})
+    for _ in range(300):
+        kw = None
+        r = rng.random()
+        if m.kind == "spin" and r < 0.12 and not neutral:
+            a, b = [str(x) for x in rng.choice(list("XYZ+-"), 2)]
+            i, j = [int(x) for x in rng.integers(m.n, size=2)]
+            A, B = m.ops[SPIN[a]][i], m.ops[SPIN[b]][j]
+            kw, lab = dict(name=a+b, i=i, j=j), "%s%s i=%d j=%d" % (a, b, i, j)
+        elif r < 0.6:
+            B, lab = random_op(rng, m, neutral)
+            A, lab = B.dag(), "(%s^dag,same)" % lab
+        else:
+            (A, la), (B, lb) = random_op(rng, m, neutral), \
+                random_op(rng, m, neutral)
+            if rng.random() < 0.5: A = A.dag(); la += "^dag"
+            z = np.exp(2j*np.pi*rng.random()) if rng.random() < 0.5 else 1.
+            B, lab = z*B, "(%s,%.3g*%s)" % (la, z.real, lb) if z == 1. else \
+                "(%s,(%.3g%+.3gj)*%s)" % (la, z.real, z.imag, lb)
+        if neutral and not (m.neutral(A, names) and m.neutral(B, names)):
+            continue
+        D, M = lehmann(cs, A, B, psi, 0.)
+        na = np.linalg.norm(A.m.conj().T@psi)
+        nb = np.linalg.norm(B.m@psi)
+        if np.max(np.abs(M)) < 2e-2*max(na*nb, 1e-30) or na*nb < 1e-3:
+            continue
+        if kw is None and rng.random() < 0.12: # an operator of another size
+            x = float(10**rng.uniform(-3, 3))
+            A, B, lab = x*A, x*B, lab+"*%.2g^2" % x
+        return A, B, kw or dict(name=(A.mo, B.mo)), lab
+    return None
+
+
+def grids(rng, D, M, delta):
+    """(a grid over the lines, seven frequencies near the main ones)"""
+    big = np.abs(M) > 1e-3*np.sum(np.abs(M))
+    lo, hi = min(0., np.min(D[big])), np.max(D[big])
+    es = np.linspace(lo-3*delta, hi+3*delta, 61)
+    top = np.unique(np.round(D[np.argsort(-np.abs(M))[:8]]/delta, 2))[:4]
+    few = np.concatenate([top*delta + delta*rng.uniform(-1, 1, len(top)),
+                          rng.uniform(lo-2*delta, hi+2*delta, 3)])
+    return es, np.sort(few), hi
+
+
+def time_settings(cs, delta, hi, lo, most):
+    """(delta, dt) of a real-time submode with at most `most` steps: the
+    default step in units of 1 and above, a given one in small units"""
+    reach = max(hi, -lo, cs.s)
+    if cs.s >= 0.7:
+        step, dt = 0.1, None
+        while step*reach > 1.: step /= 2
+    else: step = dt = 0.8/reach
+    return max(delta, 6./(most*step)), dt
+
+
+# ------------------------------------------------------------------ chains
+
+def solved(cs, rep, c, H, e, label, dmrg=True):
+    """The energy of the ground state against the dense one, the gate of all
+    that follows. Returns (passed, error)"""
+    box = [np.inf]
+    def f():
+        x = c.gs_energy(mode="DMRG" if dmrg else "ED")
+        box[0] = abs(complex(x)-e)/cs.s
+        return [("", x, e, cs.s, 1e-6)]
+    ok = rep.chk("gs_energy/%s" % label, cs.desc, f)
+    return ok, box[0]
+
+
+def tol_of_state(err, cs, gap=None):
+    """what an energy error leaves in the state"""
+    return 4.*np.sqrt(max(err-1e-13, 0.)/((gap or cs.gap)/cs.s))
+
+
+# ------------------------------------------------------------- correlators
+
+def corr(rng, rep):
+    deg = rng.random() < 0.10
+    if deg: # a doublet: odd number of spins 1/2, isotropic exchange
+        cs = Case(rng, kinds=["spin"], sector=0.)
+        cs.m = m = Model("spin", [2]*5)
+        o, h = m.ops, 0
+        for i in range(5):
+            for j in range(i+1, 5):
+                if j == i+1 or rng.random() < 0.3:
+                    J = cs.s*rng.uniform(0.5, 1.4)*(1. if j == i+1 else 0.4)
+                    h = h + J*(o["Sx"][i]*o["Sx"][j] + o["Sy"][i]*o["Sy"][j]
+                               + o["Sz"][i]*o["Sz"][j])
+        cs.H, cs.full, cs.sector = h, None, None
+        cs.w, cs.psi = lowest(m, h, None)
+        cs.e, cs.gap = cs.w[0], cs.w[2]-cs.w[0]
+        if cs.gap < 0.03*cs.s or cs.w[1]-cs.w[0] > 1e-9*cs.s: return
+        cs.maxm = m.fullm + 2
+        cs.desc = "degenerate spin22222 s=%.4g" % cs.s
+    else: cs = Case(rng, maxdim=256)
+    m, s = cs.m, cs.s
+    psi, e, H2, gap2 = cs.psi, cs.e, None, None
+    if not deg and rng.random() < 0.12: # a state that is not the solved one
+        for _ in range(20):
+            X = s*draw_h(rng, m, cs.u1, cs.cplx, cs.nn)
+            if cs.sector and not m.neutral(X, sorted(cs.sector)): continue
+            w, v = lowest(m, X, cs.sector)
+            if w[1]-w[0] > 0.03*s:
+                H2, psi, gap2, e2 = X, v, w[1]-w[0], w[0]
+                e = float(np.vdot(psi, cs.H.m@psi).real)
+                cs.desc += " set_gs(state of another H)"
+                break
+    neutral = bool(cs.sector) and rng.random() < 0.6
+    P = draw_pair(rng, cs, psi, neutral)
+    if P is None: return
+    A, B, pair, lab = P
+    names = sorted(cs.sector or {})
+    neutral = not cs.sector or (m.neutral(A, names) and m.neutral(B, names))
+    D, M = lehmann(cs, A, B, psi, e)
+    ab = np.vdot(psi, A.m@(B.m@psi))
+    if abs(np.sum(M)-ab) > 1e-9*np.sum(np.abs(M)):
+        rep.note("REFBUG the Lehmann weights miss <AB>: %s" % cs.desc)
+        return
+    delta = s*rng.uniform(0.15, 0.5)
+    adj = abs(A.m-B.m.conj().T).max() < 1e-12*abs(A.m).max()
+    case = "%s pair=%s delta=%.4g" % (cs.desc, lab, delta)
+    pick = dict(rng=rng, rep=rep, cs=cs, m=m, A=A, B=B, pair=pair, case=case,
+                psi=psi, e=e, D=D, M=M, delta=delta, adj=adj, neutral=neutral,
+                deg=deg, H2=H2)
+    if cs.dmrg_ok:
+        backs = [[3], ["python"], [3, "python"]][int(rng.choice(3,
+                                                 p=[0.45, 0.3, 0.25]))]
+        for b in backs:
+            c = m.chain(b, cs.maxm, cs.sector)
+            c.kpm_accelerate = bool(rng.random() < 0.7)
+            v = "v3" if b == 3 else "py"
+            if H2 is not None:
+                c.set_hamiltonian(H2.mo)
+                ok, err = solved(cs, rep, c, H2, e2, v)
+                if not ok: continue
+                wf = c.get_gs()
+                c.set_hamiltonian(cs.H.mo)
+                c.set_gs(wf)
+                if not rep.chk("set_gs_energy/"+v, case, lambda: [("",
+                        c.gs_energy(), e, s, 1e-3)]): continue
+            else:
+                c.set_hamiltonian(cs.H.mo)
+                ok, err = solved(cs, rep, c, cs.H, cs.e, v)
+                if not ok: continue
+            p = dict(pick, c=c, v=v, b=b,
+                     extra=tol_of_state(err, cs, gap2 or cs.gap))
+            if deg:
+                x = dense_state(cs, c, c.get_gs())
+                if x is None or not check_vector(rep, cs, c, x, "DMRG"):
+                    continue
+                p["psi"] = x
+                p["D"], p["M"] = lehmann(cs, A, B, x, e)
+            dmrg_submodes(p, 2 if len(backs) == 2 else 3)
+    if not cs.dmrg_ok or rng.random() < 0.7:
+        c = m.chain("python", cs.maxm, cs.sector, ed_only=not cs.dmrg_ok)
+        if H2 is not None:
+            c.set_hamiltonian(H2.mo)
+            wf = c.get_gs(mode="ED")
+            c.set_hamiltonian(cs.H.mo)
+            c.set_gs(wf)
+            ok, err = rep.chk("set_gs_energy/ED", case, lambda: [("",
+                c.vev(cs.H.mo, mode="ED"), e, s, 1e-7)]), 0.
+        else:
+            c.set_hamiltonian(cs.H.mo)
+            ok, err = solved(cs, rep, c, cs.H, cs.e, "ED", dmrg=False)
+        if not ok: return
+        p = dict(pick, c=c, v="ED", extra=0.)
+        if deg:
+            x = np.array(c.get_gs(mode="ED").v, dtype=complex).reshape(-1)
+            if not check_vector(rep, cs, c, x, "ED"): return
+            p["psi"] = x
+            p["D"], p["M"] = lehmann(cs, A, B, x, e)
+        ed_submodes(p, 3)
+
+
+def check_vector(rep, cs, c, x, mode):
+    """that the vector read from the library is its state in the basis of
+    the reference: norm, energy and the local spins"""
+    m = cs.m
+    good = abs(np.vdot(x, x)-1) < 1e-6 and \
+        abs(np.vdot(x, cs.H.m@x)-cs.e) < 1e-5*cs.s
+    for i in range(m.n):
+        for a in ("Sx", "Sz"):
+            good = good and abs(np.vdot(x, m.ops[a][i].m@x) - c.vev(
+                m.ops[a][i].mo, mode=mode)) < 1e-4
+    if not good: rep.note("no vector to compare with (%s, %s), skipped"
+                          % (mode, cs.desc))
+    return good
+
+
+def curve(c, p, mode, submode, es, delta, **kw):
+    kw = dict(p["pair"], **kw)
+    out = c.get_dynamical_correlator(mode=mode, submode=submode, es=es,
+                                     delta=delta, **kw)
+    x, y = out[0], out[1]
+    if np.max(np.abs(np.asarray(x)-es)) > 1e-9*np.max(np.abs(es)):
+        raise AssertionError("the frequencies came back changed")
+    return np.asarray(y)
+
+
+def compared(p, mode, submode, es, delta, bound, **kw):
+    """[(label, curve, exact Lorentzian curve, scale, bound)]"""
+    ref = lorentz(es, p["D"], p["M"], delta)
+    top = max(np.max(np.abs(ref)),
+              0.05*np.sum(np.abs(p["M"]))/(np.pi*delta))
+    return [("", curve(p["c"], p, mode, submode, es, delta, **kw), ref, top,
+             bound + p["extra"])]
+
+
+def kpm_compared(p, mode, es, bound, nscale, kernel):
+    ref = kpm_reference(p["cs"], p["A"], p["B"], p["psi"], p["e"], es,
+                        p["delta"], nscale, kernel)
+    top = np.max(np.abs(ref))
+    p["c"].kpm_n_scale = nscale
+    kw = {} if kernel == "jackson" else dict(kernel=kernel)
+    y = curve(p["c"], p, mode, "KPM", es, p["delta"], **kw)
+    return [("", y, ref, top, bound+p["extra"])]
+
+
+def kpm_grid(p):
+    """a grid inside the interval of every window (|x| < 0.9)"""
+    w = p["cs"].w # the levels of the sector, or all of them
+    es = np.linspace(np.min(p["D"][np.abs(p["M"]) > 1e-3
+             * np.sum(np.abs(p["M"]))])-p["delta"], w[-1]-p["e"], 81)
+    return es[(es+p["e"]-0.5*(w[0]+w[-1])) > -0.6*(w[-1]-w[0])] \
+        if p["neutral"] else es
+
+
+def compiled(p, mode):
+    """the pair as operators built by toMPO, sometimes"""
+    if p["rng"].random() > 0.2 or not p["neutral"]: return {}, ""
+    c, k = p["c"], dict(mode="ED") if mode == "ED" else {}
+    return dict(name=(c.toMPO(p["A"].mo, **k), c.toMPO(p["B"].mo, **k)),
+                i=None, j=None), " toMPO"
+
+
+def target_dims(p):
+    """dimensions of the sectors that B|0> reaches, for submode="SECTOR",
+    None when there is no sector to resolve"""
+    cs, m = p["cs"], p["m"]
+    names = sorted(cs.sector) if cs.sector else cs.dcons
+    if not names: return None
+    k = int(np.argmax(np.abs(p["psi"])))
+    q0 = {q: int(m.charges[q][k]) for q in names}
+    a, b = m.shifts(p["A"], names), m.shifts(p["B"], names)
+    out = [int(np.sum(m.mask({q: q0[q]+d for q, d in zip(names, dq)})))
+           for dq in b if tuple(-x for x in dq) in a]
+    return [x for x in out if x] or None
+
+
+def dmrg_submodes(p, count):
+    rng, rep, cs, m, c = p["rng"], p["rep"], p["cs"], p["m"], p["c"]
+    v3, delta, case = p["b"] == 3, p["delta"], p["case"]
+    es, few, hi = grids(rng, p["D"], p["M"], delta)
+    lo = min(0., es[0]+3*delta)
+    small = len(m.local) <= 6
+    W = {"KPM": 1.}
+    if p["neutral"]:
+        W.update({"TD": 1.6, "TDZ": 0.5, "CVM": 0.9, "CVM_explicit": 0.5,
+                  "TASK": 0.9})
+        if small: W["ROOTN"] = 0.3 if v3 else 0.1
+        if small and v3 and not cs.sector: W["CVMimag"] = 0.25
+        space = int(np.sum(m.mask(cs.sector)))
+        if space <= 16 and not p["deg"]: W["EX"] = 1.5
+    dims = target_dims(p)
+    if dims and max(dims) <= (16 if v3 else 10) and not p["deg"] \
+            and p["H2"] is None: W["SECTOR"] = 1.5
+    keys = sorted(W)
+    prob = np.array([W[k] for k in keys])
+    for k in rng.choice(len(keys), size=min(count, len(keys)), replace=False,
+                        p=prob/prob.sum()):
+        sub = keys[int(k)]
+        name, note, kw = "DMRG_%s/%s" % (sub, p["v"]), "", {}
+        c.tevol_method, c.cvm_solver = "TDVP", "direct"
+        if sub == "KPM":
+            ns, ker = int(rng.choice([1, 1, 2])), \
+                str(rng.choice(["jackson"]*6+["lorentz"]))
+            note = " n_scale=%d kernel=%s accelerate=%s" % (ns, ker,
+                                                        c.kpm_accelerate)
+            x = kpm_grid(p)
+            f = lambda: kpm_compared(p, "DMRG", x, BOUND["KPM"], ns, ker)
+        elif sub in ("TD", "TDZ"):
+            d, dt = time_settings(cs, delta, hi, lo, 300 if v3 else 160)
+            x = np.linspace(lo-3*d, hi+3*d, 61)
+            b = BOUND[sub]
+            if dt is not None: kw["dt"] = dt
+            if sub == "TD":
+                c.tevol_method = str(rng.choice(["TDVP", "TDVP", "TDVP_GSE",
+                        "TDVP_CBE", "AUTO", "TEBD"]))
+                kw["split"] = [None, None, False][int(rng.integers(3))]
+                if c.tevol_method in ("TEBD", "AUTO"): # a Trotter error
+                    b = BOUND["TDTEBD"]
+                    kw["dt"] = min(dt or 0.1, 0.4/max(hi, -lo, cs.s))
+                    d = max(d, 6./(400*kw["dt"]))
+                name = "DMRG_TD_%s/%s" % (c.tevol_method, p["v"])
+            note = " delta->%.4g dt=%s split=%s" % (d, kw.get("dt"),
+                                                    kw.get("split"))
+            f = lambda: compared(p, "DMRG", sub, x, d, b, **kw)
+        elif sub in ("CVM", "CVM_explicit", "ROOTN"):
+            x = few
+            # a sector takes the whole-state solvers, which are slow
+            if cs.sector: x = few[::2] if v3 else few[::3]
+            if sub == "CVM":
+                r = rng.random()
+                if r < 0.2 and v3: c.cvm_solver, x = "cg", x[::2]
+                elif r < 0.4 and p["adj"]: c.cvm_solver = "variational"
+                name = "DMRG_CVM_%s/%s" % (c.cvm_solver, p["v"])
+            if sub == "ROOTN":
+                kw["N"], x = int(rng.choice([1, 4, 8])), few[::3]
+                note = " N=%d" % kw["N"]
+            f = lambda: (lambda kc: compared(p, "DMRG", sub, x, delta,
+                BOUND[sub], **dict(kw, **kc[0])))(
+                    compiled(p, "DMRG") if sub != "CVM_explicit"
+                    and c.cvm_solver != "variational" else ({}, ""))
+        elif sub == "CVMimag":
+            f = lambda: compared(p, "DMRG", sub, es, delta, BOUND[sub])
+        elif sub == "TASK":
+            full = p["H2"] is not None or rng.random() < 0.5
+            if full: kw["pad_bonds"] = "full"
+            note = " pad_bonds=%s" % kw.get("pad_bonds")
+            f = lambda: compared(p, "DMRG", sub, es, delta, BOUND[sub], **kw)
+        elif sub == "EX":
+            kw["nex"] = int(np.sum(m.mask(cs.sector)))
+            note = " nex=%d" % kw["nex"]
+            f = lambda: compared(p, "DMRG", sub, es, delta, BOUND[sub], **kw)
+        elif sub == "SECTOR":
+            note = " targets=%s" % dims
+            f = lambda: compared(p, "DMRG", sub, es, delta, BOUND[sub],
+                                 nex=100)
+        rep.chk(name, case+note, f)
+    # the state of the chain has to survive the submodes
+    if p["neutral"] and not p["deg"]:
+        rep.chk("state_after/"+p["v"], case, lambda: [("energy",
+            c.gs_energy(), p["e"], cs.s, 1e-6 if p["H2"] is None else 1e-3)])
+
+
+def ed_submodes(p, count):
+    rng, rep, cs, m, c = p["rng"], p["rep"], p["cs"], p["m"], p["c"]
+    delta, case, s = p["delta"], p["case"], cs.s
+    es, few, hi = grids(rng, p["D"], p["M"], delta)
+    lo = min(0., es[0]+3*delta)
+    subs = ["KPM"]
+    if p["neutral"]:
+        subs += ["ED", "CVM", "ROOTN", "TD", "T"]
+        if m.dim <= 256: subs += ["INV", "EX"]
+    for k in rng.permutation(len(subs))[:count]:
+        sub, kw, note = subs[int(k)], {}, ""
+        if sub == "KPM":
+            ns = int(rng.choice([1, 1, 2]))
+            ker = str(rng.choice(["jackson"]*6+["lorentz"]))
+            note, x = " n_scale=%d kernel=%s" % (ns, ker), kpm_grid(p)
+            f = lambda: kpm_compared(p, "ED", x, BOUND_ED["KPM"], ns, ker)
+        elif sub == "T":
+            T = s*float(10**rng.uniform(-1.3, 0.5))
+            note = " T=%.4g" % T
+            f = lambda: thermal(p, es, T)
+        elif sub == "ED":
+            # dex, the width of the ground manifold, is an energy
+            if cs.gap < 3e-3: kw["dex"] = 0.1*cs.gap
+            q = p
+            if p["deg"]: # the average over the doublet
+                q = dict(p)
+                w, U = cs.eig()
+                L = [lehmann(cs, p["A"], p["B"], U[:, k], cs.e)
+                     for k in (0, 1)]
+                q["D"], q["M"] = L[0][0], 0.5*(L[0][1]+L[1][1])
+            f = lambda: compared(q, "ED", "ED", es, delta, BOUND_ED["ED"],
+                                 **kw)
+        else:
+            x = es
+            if sub in ("INV", "CVM", "ROOTN"): x = few
+            d = delta
+            if sub == "ROOTN": kw["N"] = int(rng.choice([1, 4, 8]))
+            if sub == "EX": kw["nex"] = int(np.sum(m.mask(cs.sector)))
+            if sub == "TD":
+                d, dt = time_settings(cs, delta, hi, lo, 1500)
+                x = np.linspace(lo-3*d, hi+3*d, 61)
+                if dt is not None: kw["dt"] = dt
+            note = " %s" % kw if kw else ""
+            f = lambda: compared(p, "ED", sub, x, d, BOUND_ED[sub], **dict(kw,
+                **(compiled(p, "ED")[0] if sub not in ("TD", "EX") else {})))
+        rep.chk("ED_%s" % sub, case+note, f)
+
+
+def thermal(p, es, T):
+    """the Boltzmann average over the sector, or over the whole space"""
+    cs, delta = p["cs"], p["delta"]
+    sel = np.where(cs.m.mask(cs.sector))[0]
+    w, U = np.linalg.eigh(cs.H.m[sel][:, sel].toarray())
+    z = np.exp(-(w-w[0])/T)
+    z /= z.sum()
+    a = U.conj().T@(p["A"].m[sel][:, sel]@U)
+    b = U.conj().T@(p["B"].m[sel][:, sel]@U)
+    G = z[:, None]*a*b.T # <i|A|j><j|B|i>
+    om = w[None, :]-w[:, None]
+    big = np.abs(G) > 1e-13*np.max(np.abs(G))
+    ref = np.concatenate([lorentz(es[k:k+8], om[big], G[big], delta)
+                          for k in range(0, len(es), 8)])
+    y = curve(p["c"], p, "ED", "ED", es, delta, T=T)
+    return [("", y, ref, np.max(np.abs(ref)), BOUND_ED["T"])]
+
+
+# ----------------------------------------------- sector resolved functions
+
+def sect(rng, rep):
+    kinds = [["sf"], ["spin"], ["hub"], ["nat"]][int(rng.choice(4,
+                                                 p=[0.4, 0.4, 0.1, 0.1]))]
+    cs = Case(rng, maxdim=64, kinds=kinds, small=rng.random() < 0.85, u1=True,
+              sector=0.5)
+    m, s, o = cs.m, cs.s, cs.m.ops
+    if not cs.dmrg_ok: cs = None
+    if cs is None: return
+    k = int(np.argmax(np.abs(cs.psi)))
+    names = sorted(cs.sector) if cs.sector else cs.dcons
+    q0 = {q: int(m.charges[q][k]) for q in names}
+    dim = lambda dq: int(np.sum(m.mask({q: q0[q]+dq.get(q, 0)
+                                        for q in names})))
+    delta = s*rng.uniform(0.1, 0.4)
+    i, j = [int(x) for x in rng.integers(m.n, size=2)]
+    if rng.random() < 0.4: j = i
+    b = 3 if rng.random() < 0.65 else "python"
+    v = "v3" if b == 3 else "py"
+    most = 20 if b == 3 else 12
+    c = m.chain(b, cs.maxm, cs.sector)
+    c.set_hamiltonian(cs.H.mo)
+    case = "%s i=%d j=%d delta=%.4g" % (cs.desc, i, j, delta)
+    psi, e = cs.psi, cs.e
+    # the reference state is solved by the method itself, on a clone
+    if not solved(cs, rep, c, cs.H, cs.e, v)[0]: return
+    def against(got, es, L, d=delta):
+        ref = sum(lorentz(es, D, M, d) for D, M in L)
+        big = sum(np.sum(np.abs(M)) for D, M in L)
+        top = max(np.max(np.abs(ref)), 0.05*big/(np.pi*d), 1e-3/(np.pi*d))
+        return ("", got, ref, top, BOUND["SECTOR"])
+    if m.kind == "spin":
+        if max(dim({"Sz": x}) for x in (-2, 0, 2)) > most: return
+        conn = bool(rng.random() < 0.4)
+        def f():
+            L = [lehmann(cs, o["Sz"][i], o["Sz"][j], psi, e)]
+            if conn: # without the elastic line, <Sz_i><Sz_j> at zero
+                x, y = [np.vdot(psi, o["Sz"][a].m@psi) for a in (i, j)]
+                L.append((np.zeros(1), np.array([-x*y])))
+            for a, b_ in (("Sm", "Sp"), ("Sp", "Sm")):
+                D, M = lehmann(cs, o[a][i], o[b_][j], psi, e)
+                L.append((D, 0.5*M))
+            big = [D[np.abs(M) > 1e-6] for D, M in L]
+            es = np.linspace(min(x.min(initial=0.) for x in big)-3*delta,
+                             max(x.max(initial=0.) for x in big)+3*delta, 121)
+            x, y = c.get_spin_spectral_function(i=i, j=j, nex=100, es=es,
+                                                delta=delta, connected=conn)
+            return [against(y, es, L)]
+        rep.chk("spin_spectral_function/"+v, case+" connected=%s" % conn, f)
+    else:
+        spin = None if m.kind == "sf" else str(rng.choice(["up", "dn"]))
+        up = {"Nf": 1, "Sz": 1 if spin == "up" else -1}
+        dims = [dim(up), dim({q: -x for q, x in up.items()})]
+        if max(dims) > most: return
+        C, Cd = (o["C"], o["Cdag"]) if spin is None else \
+            (o["C"+spin], o["Cdag"+spin])
+        nf = m.charges["Nf"]
+        n0 = int(nf[k])
+        def ground(q):
+            sel = np.where(nf == q)[0]
+            return np.linalg.eigvalsh(cs.H.m[sel][:, sel].toarray())[0] \
+                if len(sel) else None
+        ep, em = ground(n0+1), ground(n0-1)
+        shift = "mu" if rng.random() < 0.6 and ep is not None \
+            and em is not None else None
+        mu = 0.5*(ep-em) if shift else 0.
+        def f():
+            D, M = lehmann(cs, C[i], Cd[j], psi, e)
+            Dh, Mh = lehmann(cs, Cd[j], C[i], psi, e)
+            L = [(D-mu, M), (-Dh-mu, Mh)]
+            allD = np.concatenate([d[np.abs(x) > 1e-6] for d, x in L]+[[0.]])
+            es = np.linspace(allD.min()-3*delta, allD.max()+3*delta, 121)
+            kw = {} if spin is None else dict(spin=spin)
+            x, y, info = c.get_spectral_function(i=i, j=j, nex=100, es=es,
+                delta=delta, shift=shift, return_poles=True, **kw)
+            out = [against(y, es, L), ("weight", np.sum(info["weights"]),
+                   1. if i == j else 0., 1., 1e-4)]
+            if shift: out.append(("mu", info["mu"], mu, s, 1e-5))
+            return out
+        rep.chk("spectral_function/"+v, case+" spin=%s shift=%s targets=%s"
+                % (spin, shift, dims), f)
+    # the submode itself on a random pair of the same model
+    if rng.random() < 0.5: return
+    P = draw_pair(rng, cs, psi, False)
+    if P is None: return
+    A, B, pair, lab = P
+    D, M = lehmann(cs, A, B, psi, e)
+    p = dict(cs=cs, m=m, A=A, B=B, pair=pair, psi=psi, e=e, D=D, M=M,
+             c=c, extra=0.)
+    dims = target_dims(p)
+    if not dims or max(dims) > most: return
+    es = grids(rng, D, M, delta)[0]
+    rep.chk("DMRG_SECTOR/"+v, "%s pair=%s delta=%.4g targets=%s" % (cs.desc,
+            lab, delta, dims),
+            lambda: compared(p, "DMRG", "SECTOR", es, delta, BOUND["SECTOR"],
+                             nex=100))
+
+
+# ------------------------------------------------ distributions and the DOS
+
+def integrated(x, y, X, P, width, W, bound):
+    """norm, first moment and the weight below the middle of every gap of
+    the spectrum X wider than ten times the line width"""
+    x, y = np.asarray(x, dtype=float), np.asarray(y)
+    tot = np.sum(P)
+    out = [("norm", trapz(y, x), tot, tot, bound),
+           ("mean", trapz(x*y, x), np.sum(P*X), tot*W, bound)]
+    lv = np.unique(np.round(X[P > 1e-12*tot]/W, 9))*W
+    got, ref = [], []
+    run = np.concatenate([[0.], np.cumsum(0.5*(y[1:]+y[:-1])*np.diff(x))])
+    for a, b in zip(lv[:-1], lv[1:]):
+        if b-a < 10*width: continue
+        c = 0.5*(a+b)
+        got.append(np.interp(c, x, run.real))
+        ref.append(np.sum(P[X < c]))
+    if got: out.append(("cumulative", got, ref, tot, bound))
+    return out
+
+
+def dist(rng, rep):
+    cs = Case(rng, maxdim=128)
+    m, s = cs.m, cs.s
+    names = sorted(cs.sector or {})
+    sel = np.where(m.mask(cs.sector))[0]
+    for _ in range(200):
+        r = rng.random()
+        if r < 0.25: X, lab = cs.H, "H"
+        else:
+            X, lab = random_op(rng, m, bool(cs.sector))
+            Y, l2 = random_op(rng, m, bool(cs.sector))
+            X, lab = X.herm() + 0.6*Y.herm(), "herm(%s+0.6*%s)" % (lab, l2)
+            if rng.random() < 0.3: X, lab = X+1.7, lab+"+1.7"
+        if cs.sector and not m.neutral(X, names): continue
+        if "Nf" in m.charges and any(q[0] % 2 for q in m.shifts(X, ["Nf"])):
+            continue # C + Cdag, which mixes the parities
+        w, U = np.linalg.eigh(X.m[sel][:, sel].toarray())
+        if w[-1]-w[0] > 0.2*np.max(np.abs(w)): break
+    else: return
+    W = w[-1]-w[0]
+    psi, H2 = cs.psi, None
+    if rng.random() < 0.4:
+        X2 = s*draw_h(rng, m, cs.u1, cs.cplx, cs.nn)
+        if not cs.sector or m.neutral(X2, names):
+            w2, v = lowest(m, X2, cs.sector)
+            if w2[1]-w2[0] > 0.03*s: psi, H2 = v, X2
+    fac = 2. if rng.random() < 0.3 else 1.
+    P = np.abs(U.conj().T@psi[sel])**2*fac**2
+    delta = W*rng.uniform(0.012, 0.04)
+    case = "%s X=%s delta=%.4g wf=%s norm=%g" % (cs.desc, lab, delta,
+        "ground" if H2 is None else "of another H", fac)
+    modes = ["ED"] + ([[3], ["python"]][int(rng.integers(2))]
+                      if cs.dmrg_ok else [])
+    for b in modes:
+        ed = b == "ED"
+        v = "ED" if ed else ("v3" if b == 3 else "py")
+        c = m.chain("python" if ed else b, cs.maxm, cs.sector,
+                    ed_only=not cs.dmrg_ok)
+        H = H2 or cs.H
+        e = cs.e if H2 is None else w2[0]
+        c.set_hamiltonian(H.mo)
+        if not solved(cs, rep, c, H, e, v, dmrg=not ed)[0]: continue
+        kw = {}
+        if H2 is not None or fac != 1.:
+            wf = c.get_gs(mode="ED") if ed else c.get_gs()
+            kw["wf"] = wf*fac if fac != 1. else wf
+            if H2 is not None: c.set_hamiltonian(cs.H.mo)
+        if ed: kw.update(mode="ED", scale=1.4*np.max(np.abs(w)))
+        def f():
+            x, y = c.get_distribution(X=X.mo, delta=delta, **kw)
+            return integrated(x, y, w, P, np.pi*delta/3., W, 1.5e-2)
+        rep.chk("distribution/"+v, case, f)
+
+
+def dos(rng, rep):
+    free = rng.random() < 0.5
+    kinds = [["spin"], ["sf"], ["nat", "hub"]][int(rng.choice(3,
+                                               p=[0.55, 0.3, 0.15]))]
+    cs = Case(rng, maxdim=256, kinds=kinds, small=free, sector=0.3)
+    m, s = cs.m, cs.s
+    w, W = cs.w, cs.w[-1]-cs.w[0]
+    delta = s*rng.uniform(0.25, 0.8)
+    ns = int(rng.choice([1, 1, 2]))
+    half, mid = 0.5*W/0.9, 0.5*(w[0]+w[-1])
+    es = np.linspace(mid-0.95*half, mid+0.95*half, 101)
+    ref = chebyshev(es, mid, half, w, np.ones(len(w))/len(w),
+                    npol(half, delta, ns))
+    top = np.max(np.abs(ref))
+    case = "%s delta=%.4g n_scale=%d" % (cs.desc, delta, ns)
+    c = m.chain("python", cs.maxm, cs.sector, ed_only=not cs.dmrg_ok)
+    c.set_hamiltonian(cs.H.mo)
+    c.kpm_n_scale = ns
+    rep.chk("dos/ED", case, lambda: [("", c.get_dos(mode="ED", es=es,
+            delta=delta)[1], ref, top, 1e-6)])
+    if cs.sector or m.dim > 32: return
+    b = 3 if rng.random() < 0.6 else "python"
+    v = "v3" if b == 3 else "py"
+    c = m.chain(b, cs.maxm, None)
+    c.maxm = 64
+    c.kpm_n_scale = ns
+    c.set_hamiltonian(cs.H.mo)
+    if m.kind == "spin" and max(m.sites) == 2:
+        rep.chk("dos_purified/"+v, case, lambda: [("", c.get_dos(es=es,
+                delta=delta)[1], ref, top, 2e-2)])
+    elif m.kind != "spin":
+        def f():
+            x, y, info = c.get_dos(es=es, delta=delta, nsamples=12, info=True)
+            err = (6.*np.asarray(info["stderr"])+0.02*top)
+            return [("in_stderr", (y-ref.real)/err, np.zeros(len(es)), 1.,
+                     1.)]
+        rep.chk("dos_random/"+v, case, f)
+
+
+def run_seed(seed, rep):
+    rng = np.random.default_rng(seed)
+    r = rng.random()
+    if r < 0.66: corr(rng, rep)
+    elif r < 0.80: sect(rng, rep)
+    elif r < 0.92: dist(rng, rep)
+    else: dos(rng, rep)
+
+
+if __name__ == "__main__": main(run_seed)
+````
+```
+FAIL seed=160 check=DMRG_TASK/v3 case=spin22222 noU(1) complex longrange s=0.7229 maxm=7 set_gs(state of another H) pair=++ i=2 j=0 delta=0.1233 pad_bonds=full got=-0.265891-0.327053j expected=-0.041747-0.00811845j dev=3.81 bound=0.01
+FAIL seed=227 check=DMRG_TASK/py case=nat444 U(1) nn s=666.7 const=-1.19 sector={'Nf': 3, 'Sz': 1} maxm=9 set_gs(state of another H) pair=(Ntot0+Sz2/2^dag,same) delta=328.8 pad_bonds=full got=0.0014507 expected=0.000572201 dev=1.25 bound=0.01
+FAIL seed=246 check=DMRG_TASK/v3 case=nat444 noU(1) nn s=1 maxm=9 set_gs(state of another H) pair=(Sz1^dag,same) delta=0.3674 pad_bonds=full got=0.066555 expected=0.0779662 dev=0.136 bound=0.01
+```
+
+### 177. The ground state in a conserved sector can be in a wrong block of a charge that the sector does not fix: 10 of 821 random chains, silent, with errors of the size of H
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; random cases, time evolution
+
+**Status**: FIXED in 436dbf5c for the misses that end above a product state. When
+H conserves a charge that the sector does not fix, the energy is compared with
+the lowest product state that is found in the sector. This is a variational
+bound. A solve above it is done again from that product state, the lower state
+is kept, and it warns. On "python" the first sweep is also done with Lanczos in
+this case. With onsite terms only, 17 of 200 draws missed on v3 and 15 of 200 on
+"python". Now there is no miss in either, with 19 and 10 solves repaired and
+warned. NUMBERS CHANGE for these misses
+(`tests/test_audit_2026_12_23_sector12.py::test_a_solve_that_starts_in_a_wrong_block_reaches_ed`,
+`::test_fields_only_in_a_sector_against_ed`,
+`::test_lowest_product_state_of_a_field_is_exact`,
+`::test_hubbard_in_a_strong_field_at_nf_only_against_ed`).
+
+**Where**: `src/dmrgpy/groundstate.py` `check_product_bound`;
+`src/dmrgpy/pyitensor/chain.py` `_extra_charge_probe`;
+`src/dmrgpy/pyitensor/sector.py` `lowest_product_state`.
+
+An example is a chain of spins with fields only, where every Sz is conserved. The
+sector fixes the total Sz. No local step takes the state from one block of the
+other charges to another one, so the sweeps converge in the block where they
+start. The energy then looks converged. The check costs 26.3 s for 18.8 s on v3
+and 102.0 s for 77.3 s on "python", for the 200 small solves together. A chain
+without such a charge does not take it.
+
+The bound is one-sided. A wrong block that lies below every product state is not
+seen. This is the case of correlated blocks, as in the cold surrogate dimer. A
+Hubbard chain at fixed Nf had no miss in 60 draws on either backend, with the old
+and with the new code. A Kondo chain had none in 60 draws on either backend.
+
+Repro, `fuzzdynamic9/f2.py`:
+
+````python
+"""Random cases for the time evolution of finite chains, against dense
+matrices.
+
+usage: f2.py [seed0] [seconds]; "f2.py <seed> 0" runs one seed with details.
+Needs fcommon.py of the same folder.
+
+A seed draws one of
+  quench: <psi(t)|O|psi(t)> of a product state, of the ground state of
+          another H or of the chain's own one, with evolve_and_measure and
+          evolution_ABA, for the integrators of tevol_method, and on ED;
+  series: the correlator <GS|A e^{i(H-E0)t} B|GS> of evolution_DC, for the
+          same integrators;
+  wave:   evolve_WF, exp(i t h)|psi> at times in any order;
+  imag:   evolve_imaginary_time and its measurements.
+O may be not Hermitian, couplings may skip sites, and a conserved sector is
+set in some cases. The v3 backend draws its own random starts, so a seed
+fixes the case and not every bit of the answer."""
+from fcommon import *
+from dmrgpy import timedependent, timeevolution
+
+# bounds in units of the norm of the operator, at dt times the energy per
+# site = 0.035 (0.05/J on a Heisenberg chain) and the full bond dimension
+BOUND = {"TDVP": 5e-3, "AUTO": 1e-2, "TEBD": 1e-2, "TDVP_CBE": 1e-2,
+         "TDVP_GSE": 2e-2, "MPO": 3e-2}
+METHODS = ["TDVP", "TDVP_GSE", "TDVP_CBE", "TEBD", "AUTO", "MPO"]
+
+
+def product_field(rng, m, flat):
+    """A field whose ground state is a product state: a random occupation
+    or +-z pattern (flat), or spins along random directions"""
+    o, n, h = m.ops, m.n, 0
+    if m.kind == "spin":
+        for i in range(n):
+            u = np.array([0., 0., rng.choice([-1., 1.])]) if flat \
+                else rng.normal(size=3)
+            u = u/np.linalg.norm(u)
+            for k, a in enumerate(("Sx", "Sy", "Sz")):
+                if u[k] != 0.: h = h + float(u[k])*o[a][i]
+    elif m.kind == "sf":
+        for i in range(n):
+            h = h + float(rng.choice([-1., 1.])*rng.uniform(0.5, 1.))*o["N"][i]
+    else:
+        for i in range(n):
+            for s in ("Nup", "Ndn"):
+                h = h + float(rng.choice([-1., 1.])*rng.uniform(0.5, 1.)) \
+                    * o[s][i]
+    return h
+
+
+class Start:
+    """The initial state: Hs, the Hamiltonian whose ground state it is, or
+    None for the chain's own ground state, and the vector v"""
+    def __init__(self, rng, cs, product):
+        m, self.sector = cs.m, cs.sector
+        self.gap = 1.
+        r = rng.random()
+        flat = bool(cs.sector) or rng.random() < 0.7
+        if product or r < 0.6:
+            self.Hs = product_field(rng, m, flat)
+            self.label = "product state" + (" along z" if flat
+                                            and m.kind == "spin" else "")
+            w, self.v = lowest(m, self.Hs, None)
+            self.e, self.gap = w[0], w[1]-w[0]
+            if cs.sector: # the sector of this product state
+                k = int(np.argmax(np.abs(self.v)))
+                self.sector = {q: int(m.charges[q][k]) for q in cs.sector}
+                if np.sum(m.mask(self.sector)) < 2: self.sector = None
+        elif r < 0.85:
+            for _ in range(50):
+                h = draw_h(rng, m, cs.u1, cs.cplx, False)
+                if cs.sector and not m.neutral(h, sorted(cs.sector)): continue
+                w, v = lowest(m, h, cs.sector)
+                if w[1]-w[0] > 0.03: break
+            else: raise RuntimeError("no start was drawn")
+            self.Hs, self.v, self.e, self.gap = h, v, w[0], w[1]-w[0]
+            self.label = "ground state of another H"
+        else:
+            self.Hs, self.v, self.e, self.gap = None, cs.psi, cs.e, cs.gap
+            self.label = "own ground state"
+
+    def on(self, cs, rep, c, v, ed):
+        """The state on the chain c, which then holds H, or None"""
+        H = self.Hs or cs.H
+        u = 1. if self.Hs is not None else cs.s
+        mode = "ED" if ed else "DMRG"
+        c.set_hamiltonian(H.mo)
+        box = [1.]
+        def f():
+            e = c.gs_energy(mode=mode)
+            box[0] = abs(complex(e)-self.e)/u
+            return [("", e, self.e, u, 1e-6)]
+        if not rep.chk("gs_energy/"+v, "%s start=%s" % (cs.desc, self.label),
+                       f): return None, 0.
+        wf = c.get_gs(mode=mode)
+        if self.Hs is not None: c.set_hamiltonian(cs.H.mo)
+        return wf, 4.*np.sqrt(max(box[0]-1e-13, 0.)/(self.gap/u))
+
+
+def closed(cs, st):
+    """A mark in the name of the check: the start has bonds of dimension one
+    and terms of H skip sites, so a two-site sweep need not open the bonds"""
+    return "_closed" if st.label.startswith("product") and (
+        not cs.nn or cs.m.kind == "hub") else ""
+
+
+def evolved(H, v, ts):
+    """e^{-iHt}v at the times ts, one column per time"""
+    h = H.dense()
+    if not np.any(h.imag): h = h.real
+    w, U = np.linalg.eigh(h)
+    return U@(np.exp(-1j*np.outer(w, ts))*(U.conj().T@v)[:, None]), w
+
+
+def expect(O, X):
+    return np.sum(X.conj()*(O.m@X), axis=0)
+
+
+def norm2(O):
+    return max(float(np.linalg.norm(O.dense(), 2)), 1e-300)
+
+
+def methods(rng, cs, count):
+    """integrators for this case; TEBD now and then on a chain where it is
+    refused"""
+    p = np.array([1.6, 1., 1., 1.5 if cs.nn else 0.15, 0.7, 0.5])
+    return [METHODS[int(k)] for k in rng.choice(6, size=count, replace=False,
+                                                p=p/p.sum())]
+
+
+def backends(rng, cs):
+    if not cs.dmrg_ok: return []
+    return [[3], ["python"], [3, "python"]][int(rng.choice(3,
+                                            p=[0.4, 0.3, 0.3]))]
+
+
+def steps(rng, cs, w, method, py):
+    """(dt, nt) for the levels w of the H that evolves"""
+    W = max(w[-1]-w[0], 1e-12)
+    if method == "MPO": # a Taylor step, of the energy of the whole chain
+        return 0.12/max(abs(w[0]), abs(w[-1])), 30
+    return 0.035*len(cs.m.local)/W*float(rng.uniform(0.7, 1.2)), \
+        int(rng.integers(20, 40 if py else 60))
+
+
+def quench(rng, rep):
+    cs = Case(rng, maxdim=256)
+    m, s = cs.m, cs.s
+    st = Start(rng, cs, rng.random() < 0.4)
+    cs.sector = st.sector
+    names = sorted(st.sector or {})
+    H1, passed = cs.H, False # h= given, or the Hamiltonian of the chain
+    if st.Hs is None or rng.random() < 0.2:
+        X = s*draw_h(rng, m, cs.u1, cs.cplx, cs.nn)
+        if m.neutral(X, names): H1, passed = X, True
+    for _ in range(200):
+        O, lab = random_op(rng, m, bool(names))
+        if m.neutral(O, names) and (m.kind == "spin" or all(
+                q[0] % 2 == 0 for q in m.shifts(O, ["Nf"]))): break
+    else: return
+    aba, la = None, ""
+    if rng.random() < 0.3:
+        for _ in range(100):
+            A, la = random_op(rng, m, bool(names))
+            if m.neutral(A, names) and np.linalg.norm(A.m@st.v) > 0.1:
+                aba = A
+                break
+    v0 = st.v if aba is None else aba.m@st.v
+    w = np.linalg.eigvalsh(H1.dense())
+    size = norm2(O)*np.vdot(v0, v0).real
+    case = "%s start=%s%s O=%s h=%s" % (cs.desc, st.label,
+        "" if aba is None else " A="+la, lab, "given" if passed else "chain's")
+    if st.sector: case += " sector->%s" % st.sector
+    jobs = backends(rng, cs) + (["ED"] if rng.random() < 0.6
+                                or not cs.dmrg_ok else [])
+    for b in jobs:
+        ed, v = b == "ED", {"ED": "ED", 3: "v3", "python": "py"}[b]
+        c = m.chain("python" if ed else b, cs.maxm, st.sector,
+                    ed_only=not cs.dmrg_ok)
+        wf, extra = st.on(cs, rep, c, v, ed)
+        if wf is None: continue
+        for me in ["ED"] if ed else methods(rng, cs, 2 if len(jobs) > 1
+                                            else 3):
+            dt, nt = steps(rng, cs, w, me, b == "python")
+            back = not ed and aba is None and rng.random() < 0.4
+            kw = dict(mode="ED") if ed else dict(mode="DMRG")
+            if passed: kw["h"] = H1.mo
+            if st.Hs is not None or rng.random() < 0.5: kw["wf"] = wf
+            if not ed: c.tevol_method = me
+            bound = (1e-6 if ed else BOUND[me]) + extra
+            def f():
+                if aba is None:
+                    if back: kw["return_wf"] = True
+                    out = timedependent.evolve_and_measure(c, operator=O.mo,
+                                                           nt=nt, dt=dt, **kw)
+                else: out = timedependent.evolution_ABA(c, A=aba.mo, B=O.mo,
+                                                        nt=nt, dt=dt, **kw)
+                ts = dt*np.arange(nt)
+                X, _ = evolved(H1, v0, np.append(ts, nt*dt))
+                ref = expect(O, X)
+                r = [("times", out[0], ts, nt*dt, 1e-9),
+                     ("", out[1], ref[:nt], size, bound)]
+                if back:
+                    z = out[2]
+                    r += [("last_state", z.aMb(O.mo, z), ref[nt], size,
+                           bound), ("last_norm", z.dot(z), 1., 1., 1e-5)]
+                return r
+            rep.chk("%s_%s%s/%s" % ("evolve" if aba is None else "ABA", me,
+                    "" if ed else closed(cs, st), v),
+                    case+" dt=%.4g nt=%d" % (dt, nt), f)
+            if not ed and "wf" in kw: # the start is left as it was
+                rep.chk("start_kept/"+v, case+" after "+me, lambda: [("",
+                    wf.aMb(O.mo, wf), np.vdot(st.v, O.m@st.v), norm2(O),
+                    1e-3+extra)])
+
+
+def series(rng, rep):
+    """C(t) = sum_n M_n e^{i D_n t} of the pair (A,B)"""
+    cs = Case(rng, maxdim=256)
+    m, s, psi, e = cs.m, cs.s, cs.psi, cs.e
+    names = sorted(cs.sector or {})
+    for _ in range(300):
+        B, lb = random_op(rng, m, bool(names))
+        if rng.random() < 0.6: A, la = B.dag(), "dag"
+        else: A, la = random_op(rng, m, bool(names))
+        if rng.random() < 0.3:
+            B = complex(np.exp(2j*np.pi*rng.random()))*B
+            lb += "*phase"
+        if not (m.neutral(A, names) and m.neutral(B, names)): continue
+        a, b = A.m.conj().T@psi, B.m@psi
+        size = np.linalg.norm(a)*np.linalg.norm(b)
+        w, U = cs.eig()
+        M = (a.conj()@U)*(U.conj().T@b)
+        if size > 1e-3 and np.sum(np.abs(M)) > 0.05*size: break
+    else: return
+    case = "%s pair=(%s,%s)" % (cs.desc, la, lb)
+    jobs = backends(rng, cs) + (["ED"] if rng.random() < 0.6
+                                or not cs.dmrg_ok else [])
+    for b in jobs:
+        ed, v = b == "ED", {"ED": "ED", 3: "v3", "python": "py"}[b]
+        c = m.chain("python" if ed else b, cs.maxm, cs.sector,
+                    ed_only=not cs.dmrg_ok)
+        c.set_hamiltonian(cs.H.mo)
+        box = [0.]
+        def g():
+            x = c.gs_energy(mode="ED" if ed else "DMRG")
+            box[0] = abs(complex(x)-e)/s
+            return [("", x, e, s, 1e-6)]
+        if not rep.chk("gs_energy/"+v, cs.desc, g): continue
+        extra = 0. if ed else 4.*np.sqrt(max(box[0]-1e-13, 0.)/(cs.gap/s))
+        for me in ["ED"] if ed else methods(rng, cs, 2 if len(jobs) > 1
+                                            else 3):
+            dt, nt = steps(rng, cs, w, me, b == "python")
+            if not ed: c.tevol_method = me
+            def f():
+                c.get_gs(mode="ED" if ed else "DMRG")
+                ts, y = timedependent.evolution_DC(c, name=[A.mo, B.mo],
+                    mode="ED" if ed else "DMRG", nt=nt, dt=dt)
+                t = dt*np.arange(nt)
+                return [("times", ts, t, nt*dt, 1e-9),
+                        ("", y, np.exp(1j*np.outer(t, w-e))@M, size,
+                         (1e-6 if ed else BOUND[me])+extra)]
+            rep.chk("series_%s/%s" % (me, v), case+" dt=%.4g nt=%d" % (dt, nt),
+                    f)
+
+
+def wave(rng, rep):
+    """exp(i t h)|psi> through evolve_WF"""
+    cs = Case(rng, maxdim=256)
+    m, s = cs.m, cs.s
+    st = Start(rng, cs, False)
+    cs.sector = st.sector
+    names = sorted(st.sector or {})
+    for _ in range(200):
+        O, lab = random_op(rng, m, bool(names))
+        if m.neutral(O, names) and (m.kind == "spin" or all(
+                q[0] % 2 == 0 for q in m.shifts(O, ["Nf"]))): break
+    else: return
+    w = np.linalg.eigvalsh(cs.H.dense())
+    T = 8./max(w[-1]-w[0], 1e-12)
+    ts = np.round(rng.uniform(-1, 1, 3), 3)*T
+    X, _ = evolved(cs.H, st.v, -ts)
+    case = "%s start=%s O=%s ts=%s" % (cs.desc, st.label, lab, ts)
+    for b in backends(rng, cs)[:1] + ["ED"]:
+        ed, v = b == "ED", {"ED": "ED", 3: "v3", "python": "py"}[b]
+        c = m.chain("python" if ed else b, cs.maxm, st.sector,
+                    ed_only=not cs.dmrg_ok)
+        wf, extra = st.on(cs, rep, c, v, ed)
+        if wf is None: continue
+        def f():
+            out = timeevolution.evolve_WF(cs.H.mo, wf, ts=ts)
+            b_ = (1e-8 if ed else 1e-3)+extra
+            over = [wf.dot(x) for x in out]
+            val = [x.dot(O.mo*x) for x in out]
+            nn = [x.dot(x) for x in out]
+            return [("overlap", over, st.v.conj()@X, 1., b_),
+                    ("value", val, expect(O, X), norm2(O), b_),
+                    ("norm", nn, np.ones(len(ts)), 1., b_)]
+        rep.chk("evolve_WF/"+v, case, f)
+
+
+def imag(rng, rep):
+    """the normalized e^{-tau H}|psi> on its own grid of times"""
+    cs = Case(rng, maxdim=128, sector=0.)
+    m, s = cs.m, cs.s
+    st = Start(rng, cs, rng.random() < 0.4)
+    w, U = cs.eig()
+    a = U.conj().T@st.v
+    p = np.abs(a)
+    # a level below the ones that the start holds, at an amplitude between
+    # rounding and 1e-3, is the business of the method and not of this test
+    first = int(np.argmax(p > 1e-3))
+    if np.any(p[:first] > 1e-12): return
+    for _ in range(200):
+        O, lab = random_op(rng, m)
+        if m.kind == "spin" or all(q[0] % 2 == 0
+                                   for q in m.shifts(O, ["Nf"])): break
+    else: return
+    tau = float(10**rng.uniform(-0.3, 1.5))/s
+    order, nsteps = [(2, 8), (4, 4), (4, 6)][int(rng.integers(3))]
+    gse = int(rng.choice([0, 0, 3]))
+    W = w[-1]-w[0]
+    case = "%s start=%s O=%s tau=%.4g order=%d nsteps=%d" % (cs.desc,
+        st.label, lab, tau, order, nsteps)
+    for b in backends(rng, cs) + ["ED"]:
+        ed, v = b == "ED", {"ED": "ED", 3: "v3", "python": "py"}[b]
+        c = m.chain("python" if ed else b, cs.maxm)
+        wf, extra = st.on(cs, rep, c, v, ed)
+        if wf is None: continue
+        # weight on lower levels that rounding or the solve left in the MPS
+        # grows as e^{(E_first-E_0) tau}, which no method can avoid
+        if not ed and (w[first]-w[0])*tau > np.log(1e3): continue
+        if not ed: # the shift is the energy of the ground state of H
+            if not rep.chk("gs_energy/"+v, cs.desc, lambda: [("",
+                    c.gs_energy(), cs.e, s, 1e-6)]): continue
+        kw = dict(order=order, nsteps=nsteps)
+        if ed: kw["mode"] = "ED"
+        elif gse: kw["gse_order"] = gse
+        def f():
+            ts, y = c.evolve_imaginary_time_and_measure([cs.H.mo, O.mo], wf,
+                                                        tau, **kw)
+            q = a[:, None]*np.exp(-np.outer(w-w[first], ts))
+            q[:first] = 0.
+            q = q/np.linalg.norm(q, axis=0)
+            X = U@q
+            b_ = 1e-5 if ed else 2e-2
+            y = np.asarray(y)
+            out = [("last_time", ts[-1], tau, tau, 1e-9),
+                   ("energy", y[:, 0], expect(cs.H, X), W, b_+extra),
+                   ("value", y[:, 1], expect(O, X), norm2(O), b_+3*extra)]
+            if rng.random() < 0.3:
+                z = c.evolve_imaginary_time(wf, tau, **kw)
+                out += [("state_norm", z.dot(z), 1., 1., 1e-6),
+                        ("state_energy", z.dot(cs.H.mo*z),
+                         expect(cs.H, X)[-1], W, b_+extra)]
+            return out
+        rep.chk("imaginary%s%s/%s" % ("_gse" if gse and not ed else "",
+                "" if ed else closed(cs, st), v),
+                case, f)
+
+
+def run_seed(seed, rep):
+    rng = np.random.default_rng(seed)
+    r = rng.random()
+    if r < 0.55: quench(rng, rep)
+    elif r < 0.75: series(rng, rep)
+    elif r < 0.85: wave(rng, rep)
+    else: imag(rng, rep)
+
+
+if __name__ == "__main__": main(run_seed)
+````
+```
+FAIL seed=100 check=gs_energy/py case=spin222222 U(1) longrange s=1 sector={'Sz': -4} maxm=11 start=product state along z got=-1 expected=-3 dev=2 bound=1e-06
+FAIL seed=143 check=gs_energy/v3 case=hub444 U(1) longrange s=1 sector={'Nf': 4} maxm=11 start=product state got=0.651346 expected=-0.63378 dev=1.29 bound=1e-06
+FAIL seed=616 check=gs_energy/v3 case=nat444 U(1) complex longrange s=195.7 sector={'Nf': 3, 'Sz': -1} maxm=7 start=product state got=-0.417578 expected=-1.70094 dev=1.28 bound=1e-06
+```
+
+The rate of the misses with the old and the new code, first v3 and then "python":
+
+Repro, `review_sector12/measure.py`:
+
+````python
+"""Miss rate and time of a fresh ground-state solve in a conserved sector
+whose H conserves a charge the sector does not fix, against ED in the sector.
+
+    python3 measure.py [--old] [--backend python|3] [--draws 100] [--case NAME]
+
+--old switches the cure off (first sweep on Davidson, no product-state
+probe); on v3 it switches off the product-state check of groundstate.py,
+which is all that v3 has.
+Cases: signs (the H of the ten leads: +-1 fields on 8 spins or +-(0.5 to 1)
+N_i on 8 spinless sites, in the sector of the ground state), fields (6 spins, fields only, 2Sz = -4, -2, 0, 2), hubbard (4 sites
+at Nf only, a field, long-range hopping), kondo (ysr.kondo_chain(5, J=0.6,
+Delta=0.1) at 2Sz=0), dimer (the cold surrogate dimer of test_ysr_parity.py).
+A miss is a solve more than 1e-6 above ED. Warned misses are counted apart.
+"""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+import sys
+import time
+import argparse
+import warnings
+import numpy as np
+
+sys.path.insert(0, os.environ.get('DMRGPY_SRC') or '<src>')
+from dmrgpy import spinchain, fermionchain, ysr, groundstate
+from dmrgpy.ysrtk import surrogate
+from dmrgpy.pyitensor import chain as pychain
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--old", action="store_true")
+ap.add_argument("--no-lanczos", action="store_true")
+ap.add_argument("--no-probe", action="store_true")
+ap.add_argument("--backend", default="python")
+ap.add_argument("--draws", type=int, default=100)
+ap.add_argument("--case", default="all")
+args = ap.parse_args()
+backend = 3 if args.backend == "3" else args.backend
+if args.old or args.no_lanczos:
+    pychain.EXTRA_CHARGE_LANCZOS = False
+if args.old or args.no_probe:
+    pychain.EXTRA_CHARGE_PROBE = False
+    groundstate.PRODUCT_BOUND_STATES = 0
+
+
+def fields(rng, version):
+    c = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=version)
+    h = rng.uniform(-1, 1, 6)
+    c.set_hamiltonian(sum(float(h[i])*c.Sz[i] for i in range(6)))
+    return c, dict(Sz=int(rng.choice([-4, -2, 0, 2]))), 12
+
+
+def hubbard(rng, version):
+    n = 4
+    c = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=version)
+    H = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            t = float(rng.uniform(-1, 1))/(j - i)
+            H = H + t*(c.Cdagup[i]*c.Cup[j] + c.Cdagdn[i]*c.Cdn[j])
+    H = H + H.get_dagger()
+    for i in range(n):
+        H = H + 2.0*c.Nup[i]*c.Ndn[i] + float(rng.uniform(-1, 1))*c.Sz[i]
+    c.set_hamiltonian(H)
+    return c, dict(Nf=int(rng.choice([2, 3, 4, 5]))), 24
+
+
+def kondo(rng, version):
+    c = ysr.kondo_chain(5, J=0.6, Delta=0.1, itensor_version=version)
+    return c, dict(Sz=0), 60
+
+
+def dimer(rng, version):
+    c = surrogate.surrogate_kondo_chain(2, J=0.671, Delta=0.1, L=3,
+                                        itensor_version=version)
+    return c, dict(Sz=0), 64
+
+
+def signs(rng, version):
+    n, s = 8, rng.choice([-1., 1.], 8)
+    if rng.uniform() < 0.5:
+        c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+        c.set_hamiltonian(sum(float(s[i])*c.Sz[i] for i in range(n)))
+        return c, dict(Sz=int(-np.sum(s))), 19
+    h = s*rng.uniform(0.5, 1., n)
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c.set_hamiltonian(sum(float(h[i])*c.N[i] for i in range(n)))
+    return c, dict(Nf=int(np.sum(h < 0))), 16
+
+
+CASES = dict(signs=signs, fields=fields, hubbard=hubbard, kondo=kondo, dimer=dimer)
+names = list(CASES) if args.case == "all" else [args.case]
+print("backend", backend, "old" if args.old else "new", flush=True)
+for name in names:
+    miss = warned = repaired = 0
+    worst = 0.0
+    tsum = 0.0
+    for d in range(args.draws):
+        ref, sector, maxm = CASES[name](np.random.RandomState(1000 + d), None)
+        ref.set_conserved_sector(**sector)
+        ed = float(np.real(ref.gs_energy(mode="ED")))
+        c, sector, maxm = CASES[name](np.random.RandomState(1000 + d), backend)
+        c.maxm, c.nsweeps = maxm, 20
+        c.set_conserved_sector(**sector)
+        np.random.seed(5000 + d)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            t0 = time.perf_counter()
+            e = float(np.real(c.gs_energy()))
+            tsum += time.perf_counter() - t0
+        told = any("wrong block" in str(x.message)
+                   or "split" in str(x.message)
+                   or "converge" in str(x.message) for x in w)
+        fixed = any("wrong block" in str(x.message) for x in w)
+        if fixed and not e - ed > 1e-6:
+            repaired += 1
+        if e - ed > 1e-6:
+            worst = max(worst, e - ed)
+            if told:
+                warned += 1
+            else:
+                miss += 1
+                print("  MISS %s draw=%d sector=%s got=%.8f ed=%.8f" % (
+                    name, d, sector, e, ed), flush=True)
+    print("%-8s draws=%d silent_misses=%d warned_misses=%d repaired=%d "
+          "worst=%.3g time=%.1fs" % (name, args.draws, miss, warned,
+                                     repaired, worst, tsum), flush=True)
+````
+Observed:
+
+````
+backend 3 old
+  MISS signs draw=0 sector={'Nf': 3} got=-0.96744605 ed=-2.09134204
+  MISS signs draw=10 sector={'Sz': 4} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=21 sector={'Nf': 1} got=0.59628303 ed=-0.82389776
+  MISS signs draw=30 sector={'Nf': 2} got=-0.07715896 ed=-1.29754624
+  MISS signs draw=43 sector={'Sz': -2} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=46 sector={'Nf': 3} got=-1.15361610 ed=-2.37030691
+  MISS signs draw=56 sector={'Nf': 2} got=-0.28229591 ed=-1.72609639
+  MISS signs draw=85 sector={'Nf': 6} got=-3.83150939 ed=-4.89204010
+  MISS signs draw=110 sector={'Sz': -4} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=114 sector={'Nf': 2} got=-0.12130918 ed=-1.33303088
+  MISS signs draw=123 sector={'Nf': 7} got=-3.96326475 ed=-5.18697582
+  MISS signs draw=148 sector={'Sz': -4} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=173 sector={'Nf': 1} got=0.55348232 ed=-0.69325852
+  MISS signs draw=177 sector={'Nf': 3} got=-1.32045992 ed=-2.45096802
+  MISS signs draw=186 sector={'Nf': 1} got=0.65848755 ed=-0.65032677
+  MISS signs draw=191 sector={'Nf': 6} got=-2.99626014 ed=-4.20774252
+  MISS signs draw=197 sector={'Sz': 4} got=-2.00000000 ed=-4.00000000
+signs    draws=200 silent_misses=17 warned_misses=0 repaired=0 worst=2 time=18.8s
+````
+Observed:
+
+````
+backend 3 new
+signs    draws=200 silent_misses=0 warned_misses=0 repaired=19 worst=0 time=26.3s
+````
+Observed:
+
+````
+backend python old
+  MISS signs draw=0 sector={'Nf': 3} got=-0.96744605 ed=-2.09134204
+  MISS signs draw=17 sector={'Nf': 6} got=-3.27316991 ed=-4.59532196
+  MISS signs draw=40 sector={'Nf': 5} got=-2.75809430 ed=-4.04238595
+  MISS signs draw=60 sector={'Sz': -2} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=78 sector={'Sz': 2} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=86 sector={'Nf': 6} got=-3.28538930 ed=-4.54652234
+  MISS signs draw=96 sector={'Sz': 0} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=111 sector={'Sz': 2} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=127 sector={'Sz': -4} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=134 sector={'Sz': 4} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=136 sector={'Nf': 3} got=-0.52822593 ed=-1.66986487
+  MISS signs draw=141 sector={'Sz': 4} got=-2.00000000 ed=-4.00000000
+  MISS signs draw=150 sector={'Nf': 7} got=-3.78857449 ed=-5.00689254
+  MISS signs draw=151 sector={'Nf': 4} got=-1.95931773 ed=-3.18665781
+  MISS signs draw=191 sector={'Nf': 6} got=-3.08235581 ed=-4.20774252
+signs    draws=200 silent_misses=15 warned_misses=0 repaired=0 worst=2 time=77.3s
+````
+Observed:
+
+````
+backend python new
+signs    draws=200 silent_misses=0 warned_misses=0 repaired=10 worst=0 time=102.0s
+````
+### 178. Imaginary time from a product state stays close to the start on a Hubbard chain: energy -4.6 for -44.6, silently, on v3 and "python"
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; random cases, time evolution
+
+**Status**: FIXED in 7ef1d3c7. When a term of H skips a site and the start has
+small bonds, `evolve_imaginary_time` and `evolve_imaginary_time_and_measure`
+expand the bonds before the first two steps, and later while a bond is still
+closed (`timedependent.StartExpansion`). `gse_order=None` is the new default, and
+a number given by hand works as before. `evolve_and_measure` with TDVP takes the
+same rule, where it stopped after two expansions. The six failed seeds pass on
+the fixed tree. NUMBERS CHANGE for starts with small bonds when a term skips a
+site
+(`tests/test_audit_2026_12_23_evol12.py::test_imaginary_time_of_a_hubbard_chain_from_a_product_state`,
+`::test_imaginary_time_carries_an_electron_along_the_chain`,
+`::test_real_time_carries_a_particle_along_the_chain`).
+
+**Where**: `src/dmrgpy/imaginarytime.py` `evolve`;
+`src/dmrgpy/timedependent.py`.
+
+On the interleaved chain up and down electrons sit on different sites, so every
+hopping skips a site. A two-site step on a product state cannot make such a term.
+The real-time routes already had an expansion for this, and the imaginary time
+did not. The failed seeds are 98, 118, 287, 314, 511 and 542.
+
+Two expansions are not enough, because one expansion reaches two applications of
+H only. The first version of the rule counted a bond as open with four states.
+From two full orbitals next to two empty ones it ended 0.108 above ED on both
+backends. The reason is that two electrons of one spin on the other side of the
+bond are one more channel. The rule now asks for 16 states, and it also expands
+during the early times. In the second script the final error of the energy, in
+units of the hopping, goes from 0.21 to below 1e-13 for this start.
+
+Repro: `fuzzdynamic9/f2.py`, given above.
+```
+FAIL seed=118 check=imaginary_closed/v3:energy case=hub444 U(1) complex longrange s=10.86 maxm=9 start=product state O=Ntot2+Sz1/2 tau=0.476 order=4 nsteps=6 got=-4.64141+2.22045e-16j expected=-44.588-2.86342e-16j dev=0.521 bound=0.02
+FAIL seed=287 check=imaginary_closed/py:energy case=hub444 U(1) longrange s=1 maxm=9 start=product state O=Nup1 tau=0.91 order=2 nsteps=8 got=-0.461802 expected=-4.09562 dev=0.54 bound=0.02
+FAIL seed=511 check=imaginary_closed/v3:energy case=hub44 U(1) longrange s=1 const=0.248 maxm=8 start=product state O=Delta0 tau=5.691 order=4 nsteps=6 got=-2.55066+2.66454e-105j expected=-3.3507 dev=0.188 bound=0.02
+```
+
+Repro, `review_evol12/channels.py`:
+
+````python
+"""Does the start rule open enough channels? Hubbard chain on interleaved
+sites from a domain wall and from a Neel state, imaginary and real time,
+against ED, for START_OPEN_STATES = 4 with no early expansions (the author's
+rule), 16 with them (the reviewer's), and always. Columns: backend, start,
+rule, worst error of <H> over the bandwidth (imaginary), worst error of the
+density (real time), seconds.
+    PYTHONPATH=<repo>/src python channels.py [L]"""
+import os, sys, time
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k] = "1"
+import numpy as np, scipy.sparse as sp, scipy.sparse.linalg as sla
+from dmrgpy import fermionchain, timedependent as td
+from dmrgpy.mps import MPS
+L = int(sys.argv[1]) if len(sys.argv) > 1 else 4
+RULES = {"4": (4, 0.), "16+early": (16, 1.), "always": (10**6, 1.)}
+def product(c, s):
+    A = []
+    for x in s:
+        a = np.zeros((1, 2, 1), complex); a[0, x, 0] = 1.; A.append(a)
+    return MPS(c, cpp_handle=c._session.mps_from_site_arrays(A)).copy()
+def dens(M): return sp.csr_matrix(M)
+starts = {"wall": [1]*L + [0]*L, "neel": [1, 0, 0, 1]*(L//2)}
+for backend in (3, "python"):
+    for name, s in starts.items():
+        fc = fermionchain.Spinful_Fermionic_Chain(L, itensor_version=backend)
+        fc.maxm, fc.nsweeps = 64, 12
+        h = sum(2.*fc.Nup[i]*fc.Ndn[i] for i in range(L))
+        for i in range(L-1):
+            for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+                h = h + cd[i]*c[i+1] + cd[i+1]*c[i]
+        fc.set_hamiltonian(h)
+        ed = fc.get_ED_obj()
+        H = dens(ed.MO2matrix(h)); O = dens(ed.MO2matrix(fc.Nup[L-1]))
+        n = [dens(ed.MO2matrix(x)).diagonal().real for x in fc.N]
+        v0 = np.zeros(H.shape[0], complex)
+        v0[np.argmin(sum(abs(a-b) for a, b in zip(n, s)))] = 1.
+        # the connected block of the start, so rounding cannot leave it
+        keep = np.flatnonzero((abs(sum(n[0::2]) - sum(s[0::2])) < .1)
+                              & (abs(sum(n[1::2]) - sum(s[1::2])) < .1))
+        w, U = np.linalg.eigh(H[keep][:, keep].toarray())
+        a = U.conj().T@v0[keep]; Ok = O[keep][:, keep].toarray()
+        for rule, (n_open, phase) in RULES.items():
+            td.START_OPEN_STATES, td.START_OPEN_PHASE = n_open, phase
+            t0 = time.time()
+            ts, e = fc.evolve_imaginary_time_and_measure(h, product(fc, s), 10.)
+            ex = [np.sum(abs(a)**2*np.exp(-2*t*(w-w[0]))*w)
+                  / np.sum(abs(a)**2*np.exp(-2*t*(w-w[0]))) for t in ts]
+            t1 = time.time()
+            tr, y = td.evolve_and_measure(fc, operator=fc.Nup[L-1],
+                                          wf=product(fc, s), nt=61, dt=.1)
+            t2 = time.time()
+            yx = []
+            for t in tr:
+                p = U@(np.exp(-1j*w*t)*a); yx.append(np.vdot(p, Ok@p).real)
+            print(backend, name, rule, "imag %.1e" % (np.max(abs(e-np.array(ex)))
+                  / (w[-1]-w[0])), "final %.1e" % abs(e[-1]-ex[-1]),
+                  "real %.1e" % np.max(abs(y-np.array(yx))),
+                  "s %.1f %.1f" % (t1-t0, t2-t1), flush=True)
+````
+Observed:
+
+````
+3 wall 4 imag 2.1e-02 final 2.1e-01 real 4.1e-07 s 0.6 0.9
+3 wall 16+early imag 4.7e-03 final 2.1e-14 real 4.1e-07 s 0.5 0.9
+3 wall always imag 4.7e-03 final 2.1e-14 real 4.1e-07 s 0.5 0.9
+3 neel 4 imag 1.5e-02 final 1.5e-01 real 7.7e-05 s 0.5 0.9
+3 neel 16+early imag 2.0e-04 final 1.5e-07 real 7.7e-05 s 0.5 0.9
+3 neel always imag 2.0e-04 final 1.5e-07 real 7.7e-05 s 0.5 0.9
+python wall 4 imag 2.1e-02 final 2.1e-01 real 4.9e-07 s 1.4 0.9
+python wall 16+early imag 4.7e-03 final 2.4e-14 real 4.9e-07 s 1.5 0.9
+python wall always imag 4.7e-03 final 2.4e-14 real 4.9e-07 s 1.9 0.9
+python neel 4 imag 1.5e-02 final 1.5e-01 real 4.3e-05 s 1.9 1.2
+python neel 16+early imag 2.0e-04 final 1.5e-07 real 4.3e-05 s 1.5 1.8
+python neel always imag 2.0e-04 final 1.5e-07 real 4.3e-05 s 2.0 0.8
+````
+### 179. The biorthogonal evolution of a non-Hermitian H with long-range terms is up to 1.7e-2 off from a product-like start
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; random cases, non-Hermitian
+
+**Status**: FIXED in 7ef1d3c7. The right and the left state each take the
+expansion of 178, with H and with the adjoint of H. The four failed seeds pass on
+the fixed tree. NUMBERS CHANGE for `evolve_and_measure_biorthogonal` from a start
+with small bonds when a term skips a site
+(`tests/test_audit_2026_12_23_evol12.py::test_biorthogonal_evolution_with_long_range_couplings`).
+
+**Where**: `src/dmrgpy/biorthogonalevolution.py`.
+
+This is the same mechanism as in 178. In the random cases only v3 was above the
+bound, on the seeds 139, 161, 245 and 286. The second script takes six chains on
+both backends, with and without the expansion. Without it the errors are 2.9e-4
+to 1.1e-3 and equal on v3 and "python". With it they are at most 4.2e-9. So the
+missing expansion is the whole cause.
+
+Repro, `fuzzthermal9/f2.py`:
+
+````python
+"""Random cases of the non-Hermitian methods against dense eigenvectors.
+
+    script.py [seed0] [seconds]     (defaults 0 and 1200)
+    script.py <seed> 0              one seed with all details
+    FUZZ_ONLY=nhcorr,lind script.py ...   some families only
+
+Families: nhlev (gs_energy, nhdmrg, get_nh_levels, averages), bioevo
+(evolve_and_measure_biorthogonal), nhcorr (CVM, INV, EX and KPM on ED, CVM
+and KPM on MPS), krylov (get_krylov_spectrum with an explicit dt) and lind
+(Lindblad_Chain). Reference: the matrix of H built in fuzzlib.py, its left
+and right eigenvectors, a dense exponential, a dense resolvent, and a dense
+Liouvillian. The cases keep the level of smallest real part apart from the
+others and not too badly conditioned (kappa = |<l|r>| of the unit vectors).
+Bounds follow the certificates: a relative residual of 1e-4 for the states
+of NH-DMRG, 1e-2 for the CVM weight, 1e-6 for the ED routes.
+"""
+import sys
+
+import fuzzlib as fl
+from fuzzlib import np, sla
+
+
+def nh_case(rng, kinds, dmin, dmax, nmin, nmax, sector_share=0.,
+            longrange=None, rich=True):
+    """A random non-Hermitian chain whose level of smallest real part is
+    alone and well conditioned"""
+    for _ in range(60):
+        m = fl.rand_model(rng, kinds, dmin, dmax, nmin, nmax)
+        sector = fl.rand_sector(m, rng, 6) if rng.random() < sector_share \
+            else None
+        h = fl.rand_nh(m, rng, tuple(sector) if sector else (), rich=rich,
+                       longrange=longrange) + fl.rand_constant(rng)
+        s = fl.rand_scale(rng)
+        h = fl.scaled(h, s)
+        ref = fl.Ref(m, h, sector)
+        if ref.hermitian:
+            continue
+        if ref.e[1].real - ref.e[0].real > 0.02*ref.width and \
+                ref.kappa[0] > .15:
+            return m, sector, h, s, ref
+    raise fl.Skip("no well conditioned case")
+
+
+def pair(ref):
+    """the right and left state of the lowest level, <l|r> = 1, |r| = 1"""
+    r, l = ref.vr[:, 0], ref.vl[:, 0]
+    r = r/np.linalg.norm(r)
+    return r, l/np.conj(np.vdot(l, r))
+
+
+def state_error(ref):
+    """what a relative residual of 1e-4 leaves on an average"""
+    gap = np.min(np.abs(ref.e[1:] - ref.e[0]))
+    return 1e-5 + 1e-4*ref.norm/gap/ref.kappa[0]
+
+
+# ------------------------------------------------- levels and averages
+
+def fam_nhlev(c):
+    rng = c.rng
+    v = fl.rand_backend(rng)
+    m, sector, h, s, ref = nh_case(rng, ["spin", "spinless", "spinful",
+        "native", "boson"], 8, 256, 3, 8, .35)
+    r, l = pair(ref)
+    method = "nhdmrg" if rng.random() < .3 else None
+    sc = m.chain(v, maxm=max(m.full_bond(), 16), nsweeps=20)
+    name = fl.backend_name(sc, v)
+    c.desc = "nhlev %s sector=%s scale=%.3g backend=%s kappa=%.2g gap/width=" \
+        "%.2g method=%s" % (m, sector, s, name, ref.kappa[0],
+                            (ref.e[1].real - ref.e[0].real)/ref.width, method)
+    c.say(c.desc)
+    fl.check_reference(c, m, h)
+    if sector:
+        sc.set_conserved_sector(**sector)
+    if method:
+        sc.nh_gs_method = method
+    H = m.mo(sc, h)
+    sc.set_hamiltonian(H)
+    tag = name + ("_sector" if sector else "")
+    et = "ed" + ("_sector" if sector else "")
+    k0 = ref.kappa[0]
+    ops = [fl.rand_op(m, rng, neutral=bool(sector)) for _ in range(4)]
+    mats = [ref.mat(O) for O in ops]
+    nrm = [fl.opnorm(M) for M in mats]
+    err = state_error(ref)
+    rr = [np.vdot(r, M @ r)/x for M, x in zip(mats, nrm)]
+    lr = [np.vdot(l, M @ r)/x for M, x in zip(mats, nrm)]
+    c.check("nh_gs_" + et, lambda: (sc.gs_energy(mode="ED"), ref.e[0],
+                                    1e-9*ref.norm/k0, ref.norm))
+    c.check("nh_vev_" + et, lambda: (
+        [sc.vev(m.mo(sc, O), mode="ED")/x for O, x in zip(ops, nrm)], rr,
+        1e-7/k0, 1.))
+
+    def excited():
+        n = min(5, ref.dim - 2)
+        got = np.asarray(sc.get_excited(n=n, mode="ED"))
+        # the real parts, since levels of equal real part come in any order
+        return np.sort(got.real), ref.e[:n].real, \
+            1e-7*ref.norm/np.min(ref.kappa[:n + 1]), ref.norm
+    c.check("nh_excited_" + et, excited)
+    c.check("nh_gs_" + tag, lambda: (sc.gs_energy(), ref.e[0],
+                                     1e-5*ref.norm/k0, ref.norm))
+    c.check("nh_vev_" + tag, lambda: (
+        [sc.vev(m.mo(sc, O))/x for O, x in zip(ops, nrm)], rr, err, 1.))
+
+    def biorthogonal():
+        if name.endswith("ED"):
+            return None
+        a, b = sc.nh_left_wf, sc.wf0
+        z = a.dot(b)
+        return ([a.dot(m.mo(sc, O)*b)/z/x for O, x in zip(ops, nrm)], lr,
+                err/k0, 1.)
+    c.check("nh_biorthogonal_" + tag, biorthogonal)
+
+    def nhdmrg():
+        if name.endswith("ED") or method:
+            return None
+        e, a, b = sc.nhdmrg()
+        z = a.dot(b)
+        return (np.array([e/ref.norm] + [a.dot(m.mo(sc, O)*b)/z/x
+                                         for O, x in zip(ops, nrm)]),
+                np.array([ref.e[0]/ref.norm] + lr),
+                np.array([1e-5/k0] + [err/k0]*len(ops)), 1.)
+    c.check("nh_nhdmrg_" + tag, nhdmrg)
+    if sector or name.endswith("ED"):
+        return
+    out = {}
+
+    def levels():
+        """Every level that comes back is an eigenvalue, within its own
+        residual"""
+        es, rs = sc.get_nh_levels()
+        es, rs = np.asarray(es), np.asarray(rs)
+        out["es"] = es
+        k = np.argmin(np.abs(es[:, None] - ref.e[None, :]), axis=1)
+        return es, ref.e[k], ref.norm*(1e-6 + 3*np.abs(rs))/ref.kappa[k], \
+            ref.norm
+    c.check("nh_levels_" + tag, levels)
+
+    def lowest():
+        if "es" not in out or not len(out["es"]):
+            return None
+        es = out["es"]
+        return es[np.argmin(es.real)], ref.e[0], 1e-5*ref.norm/k0, ref.norm
+    c.check("nh_levels_lowest_" + tag, lowest)
+
+
+# --------------------------------------------------- biorthogonal evolution
+
+def fam_bioevo(c):
+    rng = c.rng
+    route = "ED" if rng.random() < .25 else fl.rand_backend(rng)
+    far = bool(rng.random() < .35)
+    n = int(rng.integers(3 + far, 6 if route == "python" else 7))
+    spec = ["S=1/2"]*n
+    if n < 6 and rng.random() < .3:
+        spec[int(rng.integers(n))] = "S=1"
+    m = fl.Model("spin", spec)
+    s = fl.rand_scale(rng)
+    h = fl.rand_nh(m, rng, rich=far, longrange=far) + fl.rand_constant(rng)
+    h = fl.scaled(h, s)
+    H = m.matrix(h)
+    # the start: the ground state of a random field on every site
+    start = []
+    for i in range(n):
+        x = rng.normal(size=3)
+        x = x/np.linalg.norm(x)*rng.uniform(.5, 1.)
+        start += [(float(x[a])*s, [(o, i)])
+                  for a, o in enumerate(("Sx", "Sy", "Sz"))]
+    psi = np.linalg.eigh(m.matrix(start))[1][:, 0].astype(complex)
+    dt, nt = float(rng.uniform(.04, .12))/s, 12
+    O = fl.rand_op(m, rng)
+    M = m.matrix(O)
+    u, w = sla.expm(-1j*dt*H), sla.expm(-1j*dt*H.conj().T)
+    r, l, want, amp = psi.copy(), psi.copy(), [], 1.
+    for _ in range(nt):
+        z = np.vdot(l, r)
+        want.append(np.vdot(l, M @ r)/z)
+        amp = max(amp, np.linalg.norm(l)*np.linalg.norm(r)/abs(z))
+        r, l = u @ r, w @ l
+    name = "v3" if route == 3 else str(route)
+    c.desc = "bioevo %s route=%s scale=%.3g dt*s=%.3g longrange=%s " \
+        "|l||r|/<l|r>=%.3g op=%s" % (m, name, s, dt*s, far, amp,
+                                     fl.describe(O))
+    c.say(c.desc)
+    fl.check_reference(c, m, h)
+    nrm = fl.opnorm(M)
+    if amp > 100.:
+        raise fl.Skip("left and right state nearly orthogonal")
+
+    def go():
+        if route == "ED":
+            sc = m.chain("python", mode="ED")
+        else:
+            sc = m.chain(route, maxm=max(16, m.full_bond()))
+        sc.set_hamiltonian(m.mo(sc, start))
+        wf = sc.get_gs()
+        sc.set_hamiltonian(m.mo(sc, h))
+        _, y, rep = sc.evolve_and_measure_biorthogonal(m.mo(sc, O), wf,
+            nt=nt, dt=dt, info=True)
+        c.say("certificate", rep["certificate"], "route", rep["route"])
+        b = 1e-8 if route == "ED" else (3e-3 if far else 5e-5)
+        return y, want, b*amp*nrm, nrm
+    c.check("bioevo_%s%s" % (name, "_longrange" if far else ""), go)
+
+
+# ------------------------------------------- non-Hermitian correlators
+
+def kpm_plain(H, z, wfa, wfb, E, n):
+    """The density <wfb|delta^2(z-H)|wfa> of a Chebyshev sum of n odd orders
+    without a kernel: 2/(pi E) d/dz* of the function sum_k (-1)^(k-1)
+    T_{2k-1} of the Hermitized (z-H)/E, through its singular values"""
+    def g(x):
+        U, sv, Vh = np.linalg.svd((x*np.eye(len(H)) - H)/E)
+        t = np.arccos(np.clip(sv, 0., 1.))
+        f = sum((-1.)**k*np.cos((2*k + 1)*t) for k in range(n))
+        return np.vdot(wfb, Vh.conj().T @ (f*(U.conj().T @ wfa)))
+    d = 1e-5*E
+    dx = (g(z + d) - g(z - d))/(2*d)
+    dy = (g(z + 1j*d) - g(z - 1j*d))/(2*d)
+    return 2./(np.pi*E)*(dx + 1j*dy)/2
+
+
+def fam_nhcorr(c):
+    rng = c.rng
+    v = fl.rand_backend(rng)
+    m, sector, h, s, ref = nh_case(rng, ["spin", "spinless", "native",
+        "spinful", "boson"], 8, 100, 3, 6, .3)
+    r, l = pair(ref)
+    A, B = fl.rand_pair(m, rng, neutral=bool(sector))
+    a, b = ref.mat(A), ref.mat(B)
+    delta = ref.width*float(rng.uniform(.04, .15))
+    es = np.sort(rng.uniform(-.2, 1., 9))*ref.width
+    one = np.eye(ref.dim)
+
+    def G(z):
+        return np.vdot(r, a @ np.linalg.solve(z*one - ref.H, b @ r))
+
+    def density(x):
+        z = x + ref.e[0]
+        return 1j*(G(z + 1j*delta) - G(z - 1j*delta))/(2*np.pi)
+    want = np.array([density(x) for x in es])
+    size = fl.opnorm(a)*fl.opnorm(b)
+    peak = max(np.max(np.abs(want)), 1e-2*size/np.pi/ref.width)
+    # how much an error of the state or the solve is amplified: the norm of
+    # the resolvent over the one of a pole at distance delta
+    amp = max(1., max(1./np.linalg.norm((x + ref.e[0] + 1j*q)*one - ref.H,
+        -2) for x in es for q in (delta, -delta))*delta)
+    sc = m.chain(v, maxm=max(16, m.full_bond()), nsweeps=20)
+    name = fl.backend_name(sc, v)
+    c.desc = "nhcorr %s sector=%s scale=%.3g backend=%s kappa=%.2g " \
+        "delta/width=%.3g A=%s B=%s amp=%.2g" % (m, sector, s, name,
+            ref.kappa[0], delta/ref.width, fl.describe(A), fl.describe(B), amp)
+    c.say(c.desc)
+    if amp > 30.:
+        raise fl.Skip("a pole of the wrong half plane on the axis")
+    fl.check_reference(c, m, h)
+    for x in ("cvm_maxm", "kpmmaxm"):
+        setattr(sc, x, max(16, m.full_bond()))
+    if sector:
+        sc.set_conserved_sector(**sector)
+    sc.set_hamiltonian(m.mo(sc, h))
+    et = "ed" + ("_sector" if sector else "")
+    tag = name + ("_sector" if sector else "")
+    ab = (m.mo(sc, A), m.mo(sc, B))
+
+    def curve(es=es, **kw):
+        return np.asarray(sc.get_dynamical_correlator(name=ab, es=es,
+                                                      delta=delta, **kw)[1])
+    for sub in ("CVM", "INV"):
+        c.check("nh_dyn_%s_%s" % (sub, et), lambda: (
+            curve(mode="ED", submode=sub), want, 1e-6*amp*peak, peak))
+    c.check("nh_dyn_EX_" + et, lambda: (
+        curve(mode="ED", submode="EX", nex=ref.dim), want,
+        1e-7*amp*peak/np.min(ref.kappa), peak))
+    # the KPM in the complex plane
+    x = es[[2, 5]]
+    z = ref.e[0] + x + 1j*delta
+    E = 1.25*max(fl.opnorm(y*one - ref.H) for y in z)
+    n = int(rng.integers(8, 20))
+    wa, wb = b @ r, a.conj().T @ l
+    kp = 2*n/np.pi/E**2*np.linalg.norm(wa)*np.linalg.norm(wb)
+
+    def kpm():
+        want = [kpm_plain(ref.H, y, wa, wb, E, n) for y in z]
+        k = max(np.max(np.abs(want)), 1e-3*kp)
+        got = curve(x, mode="ED", submode="KPM", E_max=E, n=n, kernel="plain")
+        return got, want, 1e-4*k + 1e-6*kp, k
+    c.check("nh_dyn_KPM_" + et, kpm)
+    if name.endswith("ED"):
+        return
+    err = state_error(ref)
+
+    def kpm_mps():
+        w = curve(x, mode="ED", submode="KPM", E_max=E, n=n)
+        k = max(np.max(np.abs(w)), 1e-3*kp)
+        got = curve(x, submode="KPM", E_max=E, n=n)
+        return got, w, 1e-4*k + err/ref.kappa[0]*kp, k
+    c.check("nh_dyn_KPM_" + tag, kpm_mps)
+
+    def cvm():
+        q = [1, 4, 7]
+        sub = "CVM" if rng.random() < .6 else "CVM_explicit"
+        return curve(es[q], submode=sub), want[q], \
+            (2e-2 + 3*err)*amp*peak, peak
+    c.check("nh_dyn_CVM_" + tag, cvm)
+
+
+# ------------------------------------------------------- Krylov spectrum
+
+def fam_krylov(c):
+    rng = c.rng
+    route = "ED" if rng.random() < .4 else fl.rand_backend(rng)
+    herm = rng.random() < .4
+    if herm:
+        m = fl.rand_model(rng, ["spin", "spinless", "native", "boson"], 12,
+                          130, 3, 6)
+        s = fl.rand_scale(rng)
+        h = fl.scaled(fl.rand_ham(m, rng) + fl.rand_constant(rng), s)
+        ref = fl.Ref(m, h)
+        k0 = 1.
+        r = l = ref.v[:, 0]
+    else:
+        m, _, h, s, ref = nh_case(rng, ["spin", "spinless", "native",
+                                        "boson"], 12, 130, 3, 6)
+        r, l = pair(ref)
+        k0 = ref.kappa[0]
+    dt = float(rng.uniform(1.5, 4.))/ref.width
+    nk = int(rng.integers(16, 24))
+    seed = int(rng.integers(1000))
+    name = "v3" if route == 3 else str(route)
+    gap = (ref.e[1] - ref.e[0]).real
+    c.desc = "krylov %s route=%s hermitian=%s scale=%.3g dt*width=%.3g nk=%d " \
+        "gap/width=%.3g kappa=%.2g" % (m, name, herm, s, dt*ref.width, nk,
+                                       gap/ref.width, k0)
+    c.say(c.desc)
+    fl.check_reference(c, m, h)
+    sc = m.chain("python" if route == "ED" else route,
+                 maxm=max(16, m.full_bond()))
+    sc.set_hamiltonian(m.mo(sc, h))
+    out = {}
+    O = fl.rand_op(m, rng)
+    M = ref.mat(O)
+    kind = "herm" if herm else "nh"
+
+    def lowest():
+        ev, res, obs = sc.get_krylov_spectrum(nk=nk, dt=dt, seed=seed,
+            mode="ED" if route == "ED" else "DMRG")
+        E = -np.asarray(ev)
+        out.update(E=E, obs=obs)
+        c.say("levels", E[:6], "residuals", np.asarray(res)[:6])
+        if gap < .02*ref.width:
+            return None
+        # a Krylov space of dimension 2 nk resolves the edge of the
+        # spectrum; the non-Hermitian test of the library allows 5e-4
+        k = int(np.argmin(np.abs(E - ref.e[0])))
+        return E[k], ref.e[0], (1e-5 if herm else 2e-3/k0)*ref.width, ref.width
+    c.check("krylov_lowest_%s_%s" % (kind, name), lowest)
+
+    def interlace():
+        if not herm or "E" not in out:
+            return None
+        E = np.sort(out["E"].real)[:ref.dim]
+        d = np.minimum(E - ref.e[:len(E)], 0.)
+        return d, 0*d, (1e-9 if route == "ED" else 1e-6)*ref.width, ref.width
+    c.check("krylov_interlacing_%s" % name, interlace)
+
+    def average():
+        if "obs" not in out or gap < .05*ref.width:
+            return None
+        E = out["E"]
+        k = int(np.argmin(np.abs(E - ref.e[0])))
+        x = fl.opnorm(M)
+        return out["obs"](m.mo(sc, O), k), np.vdot(r, M @ r), \
+            (1e-2 if herm else 3e-2/k0)*x, x
+    c.check("krylov_average_%s_%s" % (kind, name), average)
+
+
+# --------------------------------------------------------------- Lindblad
+
+def fam_lind(c):
+    from dmrgpy.lindblad import Lindblad_Chain
+    rng = c.rng
+    u = lambda a, b: float(rng.uniform(a, b))
+    v = fl.rand_backend(rng)
+    m = fl.rand_model(rng, ["spin", "spin", "boson"], 4,
+                      27 if rng.random() < .2 else 16, 2, 4)
+    s = fl.rand_scale(rng)
+    h = fl.scaled(fl.rand_ham(m, rng) + fl.rand_constant(rng), s)
+    phase = lambda: complex(np.exp(1j*rng.uniform(0., 6.)))
+    low = (lambda i: [(1., [("Sx", i)]), (-1j, [("Sy", i)])]) \
+        if m.kind == "spin" else (lambda i: [(1., [("A", i)])])
+    diag = "Sz" if m.kind == "spin" else "N"
+    jumps = []
+    for i in range(m.n):
+        if rng.random() < .8 or i == 0:
+            jumps.append(fl.scaled(low(i), u(.4, 1.)*phase()))
+        if rng.random() < .5:
+            jumps.append(fl.scaled(fl.dagger(low(i)), u(.2, .7)*phase()))
+        if rng.random() < .5:
+            jumps.append([(u(.2, .8), [(diag, i)])])
+    if rng.random() < .4:  # a jump on two sites, or a sum of two kinds
+        i, j = [int(x) for x in rng.choice(m.n, 2, replace=False)]
+        jumps.append(fl.scaled(fl.product(low(i), fl.dagger(low(j))),
+                               u(.3, .8)*phase())
+                     if rng.random() < .5 else
+                     fl.scaled(low(i), .5) + fl.scaled(low(j), .4j))
+    jumps = [fl.scaled(x, np.sqrt(s)) for x in jumps]
+    H = m.matrix(h)
+    D = m.dim
+    one = np.eye(D)
+    # row-major vec: A rho B is kron(A, B^T)
+    L = -1j*(np.kron(H, one) - np.kron(one, H.T))
+    for x in jumps:
+        J = m.matrix(x)
+        n = J.conj().T @ J
+        L = L + np.kron(J, J.conj()) - .5*(np.kron(n, one)
+                                           + np.kron(one, n.T))
+    ev = np.linalg.eigvals(L)
+    ev = ev[np.argsort(-ev.real, kind="stable")]
+    nL = fl.opnorm(L)
+    gap = -ev[1].real/s
+    rho = np.linalg.svd(L)[2][-1].conj().reshape(D, D)
+    c.desc = "lind %s jumps=%d scale=%.3g gap/scale=%.3g backend=%s" % (
+        m, len(jumps), s, gap, v)
+    c.say(c.desc)
+    fl.check_reference(c, m, h)
+    sc = m.chain(v, maxm=64)
+    sc.set_hamiltonian(m.mo(sc, h))
+    lc = c.shared(lambda: Lindblad_Chain(sc, [m.mo(sc, x) for x in jumps]))
+    out = {}
+    ops = [fl.rand_op(m, rng) for _ in range(4)]
+    mats = [m.matrix(O) for O in ops]
+    nrm = [fl.opnorm(M) for M in mats]
+
+    def solve():
+        if "ed" not in out:
+            out["ed"] = c.shared(lambda: lc.get_spectrum(mode="ED"))
+        return out["ed"]
+
+    def spectrum():
+        lam = np.asarray(solve()[0])
+        c.say("number of modes", len(lam), "of", D*D)
+        if len(lam) == D*D:  # power sums, exact also for defective modes
+            p = [np.sum((lam/nL)**k) for k in (1, 2, 3)]
+            q = [np.sum((ev/nL)**k) for k in (1, 2, 3)]
+            return p, q, 1e-8*D*D, 1.
+        k = np.argmin(np.abs(lam[:, None] - ev[None, :]), axis=1)
+        return lam, ev[k], 1e-5*nL, nL
+    c.check("lind_ed_spectrum", spectrum)
+    c.check("lind_ed_slowest", lambda: (
+        np.sort(-np.asarray(solve()[0]).real)[:6], np.sort(-ev.real)[:6],
+        1e-5*nL, nL))
+    if gap < 1e-2:
+        return
+    rho = rho/np.trace(rho)
+    want = [np.trace(M @ rho)/x for M, x in zip(mats, nrm)]
+    c.check("lind_ed_steady", lambda: (
+        [solve()[2](m.mo(sc, O), 0)/x for O, x in zip(ops, nrm)], want,
+        1e-7/min(gap, 1.), 1.))
+
+    def vev():
+        if D > 9:
+            return None
+        return lc.steady_state_vev(m.mo(sc, ops[0]), mode="ED")/nrm[0], \
+            want[0], 1e-7/min(gap, 1.), 1.
+    c.check("lind_ed_steady_vev", vev)
+
+    def dmrg():
+        dt, nk = .5/s, 22
+        if gap*.5*nk < 5. or m.n > 3:
+            return None
+        lam, res, obs = lc.get_spectrum(mode="DMRG", nk=nk, dt=dt,
+                                        seed=int(rng.integers(100)))
+        c.say("modes", np.asarray(lam)[:4], "residuals", np.asarray(res)[:4])
+        return ([lam[0]/nL] + [obs(m.mo(sc, O), 0)/x
+                               for O, x in zip(ops, nrm)], [0.] + want,
+                2e-3, 1.)
+    c.check("lind_%s_steady" % ("v3" if v == 3 else v), dmrg)
+
+
+FAMILIES = [("nhlev", .3, fam_nhlev), ("bioevo", .17, fam_bioevo),
+            ("nhcorr", .25, fam_nhcorr), ("krylov", .13, fam_krylov),
+            ("lind", .15, fam_lind)]
+
+if __name__ == "__main__":
+    fl.run(FAMILIES, "fuzzthermal f2", sys.argv[0])
+````
+```
+FAIL seed=139 check=bioevo_v3_longrange case=bioevo spin[1/2,1/2,1/2,1/2,1/2,1/2] route=v3 scale=1 dt*s=0.11 longrange=True |l||r|/<l|r>=1.22 op=Sy3 got=-0.41890418+0.0426837261j expected=-0.413124105+0.0423558914j dev=0.0116 bound=0.00367 (index 9 of 12, relative to 0.5)
+FAIL seed=245 check=bioevo_v3_longrange case=bioevo spin[1/2,1/2,1/2,1/2,1/2] route=v3 scale=0.0404 dt*s=0.109 longrange=True |l||r|/<l|r>=1.08 op=Sz1*Sz3*Sz4 got=0.00591069673-0.000882208766j expected=0.00385831224-0.000406934953j dev=0.0169 bound=0.00325 (index 6 of 12, relative to 0.125)
+```
+
+Repro, `review_evol12/bioevo_cause.py`:
+
+````python
+"""Is the missing expansion the cause of the biorthogonal errors on v3? Six
+random long-range chains from a tilted product start (as the fuzz) on v3 and
+"python", with and without the start rule. The two backends must agree in
+each column if it is.   PYTHONPATH=<repo>/src python bioevo_cause.py"""
+import os, sys
+for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k] = "1"
+import os; sys.path.insert(0, os.environ['DMRGPY_SRC'])
+import numpy as np, scipy.linalg as sla
+from dmrgpy import spinchain, timedependent as td
+real = td._skips_a_site
+for seed in range(6):
+    r = np.random.default_rng(seed); n = 6
+    f = r.normal(size=(n, 3)); f /= np.linalg.norm(f, axis=1)[:, None]
+    J = r.normal(size=(n, n)); g = r.uniform(-.3, .3, size=n)
+    for backend in (3, "python"):
+        out = []
+        for rule in (False, True):
+            sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=backend)
+            h0 = sum(f[i][0]*sc.Sx[i]+f[i][1]*sc.Sy[i]+f[i][2]*sc.Sz[i]
+                     for i in range(n))
+            h = sum(1j*g[i]*sc.Sz[i] for i in range(n))
+            for i in range(n):
+                for j in range(i+1, n):
+                    h = h + (J[i, j]*sc.Sx[i]*sc.Sx[j] + J[j, i]*sc.Sz[i]*sc.Sz[j]
+                             + .5*sc.Sy[i]*sc.Sy[j])*(1./(j-i))
+            D = lambda o: np.array(sc.get_ED_obj().MO2matrix(o).todense())
+            sc.set_hamiltonian(h0); wf = sc.get_gs(); sc.set_hamiltonian(h)
+            td._skips_a_site = real if rule else (lambda h: False)
+            _, y = sc.evolve_and_measure_biorthogonal(sc.Sz[2], wf, nt=12, dt=.1)
+            td._skips_a_site = real
+            H, O = D(h), D(sc.Sz[2])
+            x = np.linalg.eigh(D(h0))[1][:, 0].astype(complex); l = x.copy()
+            A, B = sla.expm(-.1j*H), sla.expm(-.1j*H.conj().T); ex = []
+            for _ in range(12):
+                ex.append(np.vdot(l, O@x)/np.vdot(l, x)); x, l = A@x, B@l
+            out.append(np.max(abs(y-np.array(ex))))
+        print("seed", seed, backend, "without %.1e with %.1e" % tuple(out),
+              flush=True)
+````
+Observed:
+
+````
+seed 0 3 without 2.9e-04 with 3.9e-10
+seed 0 python without 2.9e-04 with 3.9e-10
+seed 1 3 without 1.1e-03 with 4.3e-10
+seed 1 python without 1.1e-03 with 4.3e-10
+seed 2 3 without 7.4e-04 with 4.2e-09
+seed 2 python without 7.4e-04 with 4.2e-09
+seed 3 3 without 6.6e-04 with 3.6e-10
+seed 3 python without 6.6e-04 with 3.6e-10
+seed 4 3 without 8.6e-04 with 3.9e-10
+seed 4 python without 8.6e-04 with 3.9e-10
+seed 5 3 without 3.3e-04 with 2.4e-09
+seed 5 python without 3.3e-04 with 2.4e-09
+````
+### 180. With `tevol_method="MPO"` the norm of the state drifts, because the step operator is cut at `maxm` where the products use `mpomaxm`
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; random cases, time evolution
+
+**Status**: FIXED in 436dbf5c on v3 and "python". The sum of two MPOs is now cut
+at the larger of `maxm` and `mpomaxm`. In the seeds that were run again the drift
+is at most 8e-4, and mostly 1e-5 to 1e-4. This is the order of the Taylor step.
+For a Hermitian H the evolution and the TD correlator also warn when the norm
+moves by more than 1e-3 over the run. NUMBERS CHANGE for MPO evolutions at a small
+`maxm`, and for sums of operators made by `toMPO`, whose sum needs more than
+`maxm` states
+(`tests/test_audit_2026_12_23_evol12.py::test_taylor_steps_that_lose_the_norm_are_reported`).
+
+**Where**: `src/dmrgpy/pyitensor/chain.py` `_sum_mpo`;
+`src/dmrgpy/mpscpp3/chain_session.h` `sum_mpo`; `src/dmrgpy/timedependent.py`.
+
+The step 1 - iHt - (Ht)^2/2 is a sum of operators. On a short chain `maxm` can be
+small for the state, and the operator needs more. A cut operator does not conserve
+the norm. The evolution, the TD correlator and `evolution_ABA` were wrong by more
+than the bound in some cases for this reason. Of the 18 seeds that were run
+again, 9 still fail the bound of 1e-5 on the norm, since a Taylor step does not
+conserve it exactly. v2 and julia_live are not changed. The script is the one of 178.
+
+```
+FAIL seed=113 check=evolve_MPO_closed/v3:last_norm case=hub44 U(1) longrange s=1 maxm=4 start=product state O=Cdagdn0C1 h=chain's dt=0.04552 nt=30 got=0.940259 expected=1 dev=0.0597 bound=1e-05
+FAIL seed=26 check=evolve_MPO_closed/v3:last_norm case=sf22222 U(1) longrange s=1 maxm=5 start=product state O=hop4,2+N h=chain's dt=0.01855 nt=30 got=0.998727 expected=1 dev=0.00127 bound=1e-05
+FAIL seed=3 check=ABA_MPO/v3 case=spin332 U(1) complex nn s=1 const=0.677 maxm=3 start=product state A=Sp1Sm0 O=Sp1Sm0 h=chain's dt=0.062 nt=30 got=-0.412037-0.435173j expected=-0.377102-0.347117j dev=0.0394 bound=0.03
+```
+
+On the fixed tree the seeds 3 and 26 pass, and the line of seed 113 is
+
+```
+FAIL seed=113 check=evolve_MPO_closed/v3:last_norm case=hub44 U(1) longrange s=1 maxm=4 start=product state O=Cdagdn0C1 h=chain's dt=0.04552 nt=30 got=1.00009 expected=1 dev=9.43e-05 bound=1e-05
+```
+
+### 181. VUMPS on "python" cannot solve a cell whose bonds carry different numbers of terms: "every attempt at D=1 failed" in 51 of 422 random chains
+
+`bug` (crash) &middot; severity **MEDIUM** &middot; CONFIRMED &middot; random cases, infinite chains
+
+**Status**: FIXED in 1daecf8b. The tensors of the MPO are padded with zero
+channels to the largest bond of the cell (`vumps_ms.uniform_automaton`). The
+driver no longer hides an IndexError. A bond dimension below the target whose
+attempts all fail is now skipped, and only the target raises. The 13 seeds that
+were run again pass. No number changes, since the call raised before
+(`tests/test_audit_2026_12_23_inf12.py::test_polarized_cell_with_open_bonds`,
+`::test_free_fermions_with_bonds_of_different_range`,
+`::test_a_failing_smaller_rung_does_not_end_the_run`).
+
+**Where**: `src/dmrgpy/pyitensor/vumps_ms.py`; `src/dmrgpy/pyitensor/vumps.py`.
+
+This is the solver for cells of three or more sites and for terms that reach
+beyond the first neighbor. A bond that more terms cross has a larger MPO tensor.
+The solver took one size for the whole cell and stopped with an IndexError. The
+driver caught every exception and asked for more restarts, which cannot help.
+
+Repro, `fuzzinfinite9/f1.py`:
+
+````python
+"""Random infinite chains: energy, convergence flag, vev, correlators, the
+iMPS algebra (apply_operator, overlap, summps) and the reuse of a chain,
+"python" and v3, VUMPS and iDMRG, against exact references
+(finf_common.py). Usage: f1.py [seed0] [seconds]; f1.py <seed> 0 for one
+seed with all details."""
+import warnings
+
+import numpy as np
+
+import finf_common as fc
+
+LADDER = (1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32)
+
+
+def opnorm(types, name, p):
+    return max(1.0, np.linalg.norm(fc.local_ops(types[p])[name], 2))
+
+
+def pick_D(rng, case):
+    k = case["kind"]
+    if k in ("ff", "xy"):
+        eps = case["eps"]
+        D = next((d for d in LADDER if eps[d] < 1e-9), 24)
+        i = LADDER.index(D)
+        r = rng.random()
+        if r < 0.2 and i > 0:
+            D = LADDER[i - 1]
+        elif r < 0.35 and D < 16:
+            D = LADDER[i + 1]
+        return D, float(eps[D])
+    if k == "cluster":
+        D = case["D"]
+        D += int(rng.choice([0, 0, 0, 1, 2, D]))
+        return min(D, 20), 0.0
+    if k == "polar":
+        return int(rng.integers(1, 5)), 0.0
+    return int(rng.integers(2, 6)), 0.0
+
+
+def settings(rng, ic, case, D):
+    ic.maxm = int(D)
+    if ic.gs_method == "idmrg":
+        ic.etol = 1e-10 * (case["scale"] if rng.random() < 0.7 else 1.0)
+    else:
+        ic.etol = float(rng.choice([1e-10, 1e-10, 1e-9, 1e-11]))
+        if D >= 12 or rng.random() < 0.3:
+            ic.vumps_nrestarts = 2
+        if rng.random() < 0.3:
+            ic.maxiter = 500
+
+
+def bounds(ic, case, eps):
+    """(energy per site in units of W, observables of unit norm)."""
+    if ic.gs_method == "vumps":
+        return (1e-8 + 30 * eps, 1e-6 + 1e3 * ic.etol + 6 * np.sqrt(eps))
+    r = ic.etol / case["W"]
+    return (1e-7 + 30 * eps + 100 * r,
+            3e-4 + 6 * np.sqrt(eps) + 30 * np.sqrt(r))
+
+
+def draw_case(rng, method, kinds=None, probs=None, **kw):
+    kinds = kinds or ["ff", "xy", "cluster", "polar", "mps", "dimer"]
+    probs = probs or [0.33, 0.25, 0.22, 0.07, 0.07, 0.06]
+    k = str(rng.choice(kinds, p=probs))
+    small = method == "idmrg"
+    ns = int(rng.integers(1, 3)) if small else None
+    scale = fc.draw_scale(rng)
+    if k == "ff":
+        return fc.draw_ff(rng, scale, nsites=ns, **kw)
+    if k == "xy":
+        return fc.draw_xy(rng, scale, nsites=ns)
+    if k == "cluster":
+        if small and rng.random() < 0.8:
+            ns = 2
+        near = bool(rng.random() < 0.4)
+        return fc.draw_clusters(rng, scale, nsites=ns, near=near,
+                                Dcap=16 if near else 8)
+    if k == "polar":
+        ns = ns or int(rng.integers(1, 5))
+        return fc.draw_polar(rng, scale, nsites=ns,
+                             reach=2 if ns <= 2 else 1)
+    if k == "mps":
+        return fc.draw_mps(rng, scale, nsites=ns)
+    return fc.draw_dimer(rng, scale, nsites=2 if small else None)
+
+
+def vev_items(rng, ic, case, orc, bound):
+    out = []
+    n = len(case["types"])
+    for p in range(n):
+        names = orc.names(p)
+        for name in rng.permutation(names)[:3]:
+            name = str(name)
+            out.append((ic.vev(name, p, group=str(rng.choice(["L", "C", "R"]))),
+                        orc.vev(name, p),
+                        bound * opnorm(case["types"], name, p)))
+    return out
+
+
+def corr_items(rng, ic, case, orc, bound, rs, count):
+    out = []
+    n = len(case["types"])
+    for _ in range(count):
+        p, r = int(rng.integers(0, n)), int(rng.choice(rs))
+        q = (p + r) % n
+        a, b = (str(x) for x in orc.pairs(rng, p, q))
+        out.append((ic.correlator(a, p, b, r), orc.corr(a, p, b, p + r),
+                    2 * bound * opnorm(case["types"], a, p)
+                    * opnorm(case["types"], b, q)))
+    return out
+
+
+def cluster_form(case):
+    """The ground state as tiled clusters, where it is one."""
+    if case["kind"] == "cluster":
+        return case["cl"]
+    if case["kind"] == "dimer":
+        return case["oracle"]
+    if case["kind"] == "polar":
+        n = len(case["types"])
+        return fc.Clusters(case["types"], [[p] for p in range(n)], [
+            [(-case["Rs"][p][2][i], [(fc.AX[i], p)]) for i in range(3)]
+            for p in range(n)])
+    return None
+
+
+def draw_operator(rng, cl):
+    """(terms of a cell operator, the state after it, eta) for a state of
+    tiled clusters: a product of one-site operators, or any operator of the
+    cell when no cluster leaves it."""
+    types, n = cl.types, cl.n
+    inside = all(m[-1] < n for m in cl.members)
+    if inside and rng.random() < 0.5:
+        # one cluster holds the whole cell
+        order = np.argsort([m[0] for m in cl.members])
+        psi = np.ones(1, dtype=complex)
+        for c in order:
+            psi = np.kron(psi, cl.gs[c])
+        sites = list(range(n))
+        terms = [(complex(rng.normal(), rng.normal()), [])]
+        for _ in range(3):
+            fac = []
+            if n == 2 and rng.random() < 0.7:
+                o = [fc.odd_words(t) for t in types]
+                e = [fc.even_words(t) for t in types]
+                w = o if o[0] and o[1] and rng.random() < 0.5 else e
+                for p in rng.permutation(2):
+                    ws = w[p]
+                    fac += [(x, int(p)) for x in ws[rng.integers(len(ws))]]
+            else:
+                p = int(rng.integers(0, n))
+                ws = fc.even_words(types[p])
+                fac = [(x, p) for x in ws[rng.integers(len(ws))]]
+            terms.append((complex(rng.normal(), rng.normal()), fac))
+        M = fc.dense_sum(terms, sites, types)
+        vec = M @ psi
+        eta = np.vdot(vec, vec).real
+        if eta < 1e-2 * np.linalg.norm(M, 2) ** 2:
+            return None
+        new = fc.Clusters(types, [sites], [[(1.0, [])]],
+                          vecs=[vec / np.sqrt(eta)])
+        fid = abs(np.vdot(psi, vec)) / np.sqrt(eta)
+        return terms, new, eta, fid, True
+    site_terms = []
+    for p in range(n):
+        tt = [(complex(rng.normal(), rng.normal()), [])]
+        for w in fc.even_words(types[p]):
+            if rng.random() < 0.5:
+                tt.append((complex(rng.normal(), rng.normal()),
+                           [(x, p) for x in w]))
+        site_terms.append(tt)
+    vecs, eta, fid = [], 1.0, 1.0
+    for c, mem in enumerate(cl.members):
+        ty = [types[s % n] for s in mem]
+        v = cl.gs[c]
+        for s in mem:
+            M = fc.dense_sum([(a, [(x, s) for x, _p in f])
+                              for a, f in site_terms[s % n]], mem, ty)
+            if np.linalg.norm(M @ v) < 0.1 * np.linalg.norm(M, 2) \
+                    * np.linalg.norm(v):
+                return None
+            v = M @ v
+        e = np.vdot(v, v).real
+        eta *= e
+        vecs.append(v / np.sqrt(e))
+        fid *= abs(np.vdot(cl.gs[c], vecs[-1]))
+    new = fc.Clusters(types, cl.members, cl.terms, vecs=vecs)
+    terms = [(1.0, [])]
+    for tt in site_terms:
+        terms = [(a * b, f + g) for a, f in terms for b, g in tt]
+    return terms, new, eta, fid, False
+
+
+def scaled_case(case, f):
+    """The case with every coupling between two sites times f."""
+    ff = case["ff"]
+    if case["kind"] == "ff":
+        site = [m[0] for m in case["modes"]]
+    else:
+        site = list(range(ff.n))
+
+    def g(a, b, R):
+        return f if (R != 0 or site[a] != site[b]) else 1.0
+    new = fc.FF(ff.n, [(a, b, R, t * g(a, b, R)) for a, b, R, t in ff.hop],
+                [(a, b, R, t * g(a, b, R)) for a, b, R, t in ff.pair], ff.mu)
+    terms = [(c * (f if len({s for _n, s in fac}) == 2 else 1.0), fac)
+             for c, fac in case["terms"]]
+    return dict(case, ff=new, terms=terms)
+
+
+def run_seed(ctx, rng):
+    version = 3 if fc.have_v3() and rng.random() < 0.5 else "python"
+    method = "idmrg" if rng.random() < 0.35 else "vumps"
+    case = draw_case(rng, method)
+    D, eps = pick_D(rng, case)
+    n = len(case["types"])
+    W = case["W"]
+    ctx.case = "%s %s D=%d eps=%.1e | %s" % (version, method, D, eps,
+                                             case["text"])
+    orc = fc.oracle_of(case)
+    ic = fc.make_chain(rng, case, version, method)
+    settings(rng, ic, case, D)
+    eb, ob = bounds(ic, case, eps)
+    ctx.degenerate_ok = bool(case["ordered"]) or (
+        method == "idmrg" and case["kind"] == "mps")
+    ctx.case += " etol=%.0e maxiter=%d nrestarts=%d" % (
+        ic.etol, ic.maxiter, ic.vumps_nrestarts)
+
+    # a chain that was used for something else before
+    how = rng.random()
+    if how < 0.25:
+        ctx.case += " reused=%d" % (1 if how < 0.12 else 2)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                if how < 0.12:           # another bond dimension
+                    keep = ic.maxm, ic.maxiter
+                    ic.maxm, ic.maxiter = 1 if D > 1 else 2, 30
+                    ic.gs_energy()
+                    ic.vev(str(orc.names(0)[0]), 0)
+                    ic.maxm, ic.maxiter = keep
+                else:                    # another Hamiltonian
+                    other = dict(case, terms=[
+                        (c * (0.3 if len({s for _q, s in f}) == 2 else 1.0), f)
+                        for c, f in case["terms"]], const=0.0)
+                    fc.set_h(rng, ic, other)
+                    ic.maxiter, keep = 30, ic.maxiter
+                    ic.gs_energy()
+                    ic.maxiter = keep
+                    fc.set_h(rng, ic, case)
+            except RuntimeError:
+                ic = fc.make_chain(rng, case, version, method)
+                settings(rng, ic, case, D)
+                eb, ob = bounds(ic, case, eps)
+    lazy = rng.random() < 0.2            # a reader solves, not gs_energy
+
+    def solve():
+        if lazy:
+            ic.vev(str(orc.names(0)[0]), 0)
+            e = ic.e0
+        else:
+            e = ic.gs_energy()
+        if not ic.converged:
+            ctx.tainted = "converged=%r" % (ic.converged,)
+        b = eb + 1e-13 * abs(case["const"]) / W
+        return (np.asarray(e) / W, case["e0"] / W, b)
+    ctx.check("energy " + method, solve)
+    if ic.e0 is None:
+        return
+    ctx.note("converged=%r e0=%r exact=%r mismatch=%r" % (
+        ic.converged, ic.e0, case["e0"], getattr(ic, "_gauge_mismatch", None)))
+    if method == "vumps" and ic.converged:
+        def below():
+            e = float(np.real(ic.e0))
+            return (e / W, case["e0"] / W,
+                    3e-10 + 1e-13 * abs(case["const"]) / W,
+                    max(0.0, case["e0"] - e) / W)
+        ctx.check("below exact", below)
+    # one row per solver in the table, since the bounds differ
+    tag = " " + method
+    ctx.check("vev" + tag, lambda: vev_items(rng, ic, case, orc, ob))
+    ctx.check("corr r=0" + tag,
+              lambda: corr_items(rng, ic, case, orc, ob, [0], 3))
+    ctx.check("corr" + tag, lambda: corr_items(
+        rng, ic, case, orc, ob, [1, 1, 2, 2, 3, 4, 5, 7], 8))
+    ctx.check("corr long" + tag, lambda: corr_items(
+        rng, ic, case, orc, ob, [10, 13, 18], 2))
+
+    # ---------------------------------------------------- the iMPS algebra
+    grouped = n <= 2 and case["cells"] <= 1
+    algebra = (method == "idmrg" and version == "python") or (
+        method == "vumps" and grouped)
+    if not algebra or case["ordered"]:
+        return
+    ctx.degenerate_ok = True             # documented for redundant bonds
+    ab = 20 * ob + (1e-5 if method == "vumps" else 1e-3)
+    cl = cluster_form(case)
+    drawn = draw_operator(rng, cl) if cl is not None else None
+    if drawn is not None:
+        terms, new, eta, fid, general = drawn
+        from dmrgpy.multioperator import msum
+        op = msum([c * (fc.op_of(ic, f) if f else ic.get_operator("Id", 0))
+                   for c, f in terms])
+        box = {}
+
+        def apply():
+            kw = dict(maxdim=64) if general or rng.random() < 0.5 else {}
+            box["new"] = ic.apply_operator(op, **kw)
+            return (box["new"].eta / eta, 1.0, ab)
+        name = "apply general" if general else "apply product"
+        ctx.check(name + " eta", apply)
+        if "new" in box:
+            nc = box["new"]
+            nw = dict(case, types=case["types"])
+            ctx.check(name + " vev",
+                      lambda: vev_items(rng, nc, nw, new, ab))
+            ctx.check(name + " corr", lambda: corr_items(
+                rng, nc, nw, new, ab, [0, 1, 2, 3, 5], 5))
+            ctx.check("overlap applied", lambda: [
+                (ic.overlap(nc), fid ** (1.0 / n), ab, abs(
+                    ic.overlap(nc) ** n - fid)),
+                (nc.overlap(ic), fid ** (1.0 / n), ab, abs(
+                    nc.overlap(ic) ** n - fid))])
+    if case["kind"] in ("ff", "xy") and rng.random() < 0.45:
+        case2 = scaled_case(case, float(rng.uniform(0.5, 1.15)))
+        f2 = case2["ff"]
+        fid = case["ff"].fidelity_cell(f2)
+        if (f2.gap > 0.12 * f2.width and fid is not None
+                and f2.parity_per_cell() == case["ff"].parity_per_cell()):
+            eps2 = float(f2.discarded()[D])
+            ic2 = fc.make_chain(rng, case2, version, method)
+            ic2.maxm, ic2.etol = ic.maxm, ic.etol
+            ic2.maxiter, ic2.vumps_nrestarts = ic.maxiter, ic.vumps_nrestarts
+            fb = ab + 6 * np.sqrt(eps2)
+
+            def ovl():
+                got = ic.overlap(ic2)
+                if not ic2.converged:
+                    ctx.tainted = ctx.tainted or "second chain unconverged"
+                return (got, fid ** (1.0 / n), fb)
+            ctx.check("overlap fermions", ovl)
+            if rng.random() < 0.5:
+                def cat():
+                    try:
+                        ic.summps(ic2)
+                    except NotImplementedError:
+                        return (0.0, 0.0, 1.0)
+                    return ("a state", "NotImplementedError", 0.5, 1.0)
+                ctx.degenerate_ok = False
+                ctx.check("summps refuses", cat)
+    elif rng.random() < 0.25:
+        ic2 = fc.make_chain(rng, case, version, method)
+        ic2.maxm = int(D) + int(rng.integers(0, 3))
+        ic2.etol, ic2.maxiter = ic.etol, ic.maxiter
+        ctx.check("overlap itself", lambda: (ic.overlap(ic2), 1.0, ab))
+
+
+if __name__ == "__main__":
+    fc.main(run_seed, fc.selftest, "f1: ground states and iMPS algebra")
+````
+```
+EXC seed=57 check=energy vumps case=python vumps D=3 eps=0.0e+00 | polar types=[2, 2, 2] reach=2 scale=0.23 const=1 etol=1e-10 maxiter=200 nrestarts=4 reused=2 RuntimeError: vumps_ms.ground_state: every attempt at D=1 failed -- try increasing nrestarts
+EXC seed=16 check=energy vumps case=python vumps D=8 eps=1.6e-10 | ff types=[0, 0] reach=3 pair=0 cplx=1 scale=5.4 const=0 gap/W=0.32 etol=1e-10 maxiter=500 nrestarts=4 reused=2 RuntimeError: vumps_ms.ground_state: every attempt at D=1 failed -- try increasing nrestarts
+```
+
+### 182. `apply_operator` on an infinite chain gives a wrong state when the bond dimension is above the one of the state, and on v3 with `n_uc=2` the norm per cell is squared
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; random cases, infinite chains
+
+**Status**: FIXED in 1daecf8b. A VUMPS state is cut to the directions of the bond
+that carry weight before an operator is applied, and before two states are
+summed or overlapped (`vumps.resolved_state`). The state of the chain keeps them,
+so its energy, `vev` and `correlator` do not move. For a VUMPS cell of two sites
+the norm is now that of one cell. The 13 failed seeds pass on the fixed tree.
+NUMBERS CHANGE for the norm `eta`, the averages and the correlators of the new
+state, and for `overlap`
+(`tests/test_audit_2026_12_23_inf12.py::test_apply_operator_to_a_product_state_at_a_larger_bond`,
+`::test_norm_of_an_entangling_operator_on_a_two_site_cell`,
+`::test_apply_operator_to_dimers_across_the_cells`).
+
+**Where**: `src/dmrgpy/infinitechain.py`; `src/dmrgpy/pyitensor/vumps.py`.
+
+There are two causes. A product state solved at D=3 has two directions with a
+Schmidt value of zero. They do not enter an average of the state itself. But an
+operator acts on the left-canonical tensor, where these directions are arbitrary,
+and they can then give the largest eigenvalue of the transfer matrix. The seeds
+62 and 197 on "python" are of this kind. The second cause is on v3. The VUMPS
+tensor is already the whole cell of two sites, and the code raised its norm to
+the second power. An `eta` in these lines is the ratio to the exact one, so 1 is
+right.
+
+Repro: `fuzzinfinite9/f1.py`, given above.
+```
+FAIL seed=62 check=apply general eta case=python vumps D=3 eps=0.0e+00 | cluster types=[3] members=[[0]] D=1 scale=14 const=0 gap/W=0.46 etol=1e-11 maxiter=500 nrestarts=2 got=2.323013848 expected=1 dev=1.32 bound=3.02e-05
+FAIL seed=323 check=apply product corr case=3 vumps D=2 eps=0.0e+00 | dimer (Majumdar-Ghosh) n_uc=2 scale=1 const=0 etol=1e-09 maxiter=200 nrestarts=4 got=0.000388103029 expected=0.1298572104 dev=0.129 bound=0.0001
+FAIL seed=386 check=apply product vev case=3 vumps D=4 eps=0.0e+00 | cluster types=[2, 3] members=[[1, 2]] D=2 scale=1 const=-5.7 gap/W=0.12 etol=1e-09 maxiter=500 nrestarts=2 got=0.4930425873 expected=-0.05702238821 dev=0.55 bound=5e-05
+```
+
+### 183. The variational correction vector ends at `cvm_nsweeps` while the weight still moves: 7.9 percent of the peak off, with no warning
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; random cases, spectra
+
+**Status**: FIXED in a64b51eb on v3, "python" and julia_live. When the last sweep still moves
+the functional W by more than a tenth of `cvm_weight_tol`, the call warns naming
+`cvm_nsweeps`. The info has a new entry `last_change`, and on v3 and "python"
+`converged` is then False. The weights do not change, and the default stays at
+six sweeps. On the fixed tree seed 48 passed its bound of 0.02 of the peak in one
+run, and nothing was changed for the weight, so a weight that is too low can come
+back
+(`tests/test_audit_2026_12_23_task12.py::test_variational_sweeps_that_end_while_moving_warn`).
+
+**Where**: `src/dmrgpy/cvm.py`.
+
+This is `cvm_solver="variational"`. In the random chain of seed 48, a Hubbard
+chain of three orbitals with long-range hopping, W goes down slowly at one
+frequency, and six sweeps are not enough. The script is the one of 176.
+
+```
+FAIL seed=48 check=DMRG_CVM_variational/v3 case=hub444 noU(1) longrange s=1 maxm=8 pair=(Cdn2^dag,same) delta=0.269 got=0.248964 expected=0.270335 dev=0.0791 bound=0.02
+```
+
+### 184. `applyinverse` raises an AttributeError when the operator is a number
+
+`bug` (crash) &middot; severity **LOW** &middot; CONFIRMED &middot; found by the lead next to the random cases
+
+**Status**: FIXED in a64b51eb. A number is that number times the identity, as in
+the other calls, so the state is divided by it. The test covers ED, v3 and
+"python". The number 0 raises ZeroDivisionError. No number changes
+(`tests/test_audit_2026_12_23_task12.py::test_inverse_of_a_number`).
+
+**Where**: `src/dmrgpy/mpsalgebra.py` `applyinverse`;
+`src/dmrgpy/edtk/edchain.py`.
+
+There is no script for it. On an MPS the message was `'float' object has no
+attribute 'to_terms'`, and on ED it was a TypeError.
+
+### 185. In a conserved sector of v3 a sum with a zero state stops the process
+
+`bug` (crash) &middot; severity **MEDIUM** &middot; CONFIRMED &middot; random cases, static and spectra
+
+**Status**: FIXED in 8fd8f029, which was committed after these cases ran. The random cases showed it first. A state
+of zero norm is left out of a sum, and the iterative inverse ends when its
+residual is exactly zero. No number changes
+(`tests/test_audit_2026_12_23_edge10.py::test_a_zero_state_in_a_sector`).
+
+**Where**: `src/dmrgpy/mpscpp3/chain_session.h` `sum_states`,
+`bicstab_truncating`.
+
+A state of zero norm has tensors with no charge, and ITensor refuses to add them
+to tensors with a charge. It does so by ending the process, so Python cannot
+catch it. The seeds 610, 621 and 715 of the static cases stopped in this way. The
+line of ITensor is the one below, from the spectra of 176. The seeds 107, 225 and
+278 of the non-Hermitian cases stopped with the same line. Seed 610 did not stop
+when it was run alone on the same tree, and 621 and 715 stopped again. None of the
+seven seeds was run on the fixed tree. The test covers the mechanism.
+
+```
+CRASH seed=103 check=DMRG_CVM_explicit/v3 case=hub44 noU(1) nn s=9.32 sector={'Nf': 3} maxm=9 pair=(Nup0^dag,same)*5.1^2 delta=2.474 status=6 stderr=From line 927, file itensor.cc div(T1)=QN() must equal div(T2)=QN({"Nf",3,-1}) when adding T1+T2
+```
+
+### 186. A large constant in H freezes the real-time and the biorthogonal evolution of a product state on "python": 0.43 off for a constant of 1e4
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 10, lens `evolution`
+
+**Status**: FIXED in d638ae75. The expansion of the start uses H - <H>
+(`timedependent.expansion_operator`), as the imaginary time and METTS did already.
+NUMBERS CHANGE for these cases
+(`tests/test_audit_2026_12_23_last13.py::test_a_constant_does_not_freeze_an_evolution`).
+
+**Where**: `src/dmrgpy/timedependent.py`, `src/dmrgpy/biorthogonalevolution.py`,
+`evolve_and_measure_tdvp_cbe` in `src/dmrgpy/pyitensor/chain.py`.
+
+When a term of H skips a site, the bonds of a product state are opened by a
+Krylov expansion with H. The vector H|psi> is <H>|psi> plus the new directions. With
+a large <H> the new part is below the cutoff, and the state stays as it was, with no
+warning. On v3 the evolution was right to 3e-8 up to a constant of 1e5.
+
+Repro, `evolution10/c1.py`:
+
+````python
+"""A constant in H freezes the real-time evolution from a product state when a
+term of H skips a site: the expansion of the start (StartExpansion.expand of
+timedependent.py) works with H, not with H-<H> as evolve_imaginary_time and
+METTS do, so its cutoff of 1e-8 drops the new directions of H|psi>, whose
+weight is (Delta H/C)^2. The constant cannot change <O(t)>.
+Reference: expm of the dense matrix. Control 1: the same call with the
+expansion taken with H-<H>. Control 2: a nearest-neighbour chain (no expansion)
+with the same constant, which shows that the TDVP step itself is right."""
+import os, sys, warnings
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import cppext, fermionchain, spinchain, multioperator
+from dmrgpy import timedependent as td
+from dmrgpy.mps import MPS
+
+NT, DT = 21, 0.1
+backends = (["python"] if not cppext.available(3) else [3, "python"])
+
+
+def dense(c, op):
+    M = c.get_ED_obj().MO2matrix(op)
+    return np.array(M.todense() if hasattr(M, "todense") else M)
+
+
+def product(c, states):
+    arrays = []
+    for s in states:
+        A = np.zeros((1, 2, 1), dtype=complex)
+        A[0, s, 0] = 1.
+        arrays.append(A)
+    return MPS(c, cpp_handle=c._session.mps_from_site_arrays(arrays)).copy()
+
+
+def exact(c, h, op, dens, states, hl=None):
+    """<R|O|R>, or <L|O|R>/<L|R> for a non-Hermitian h"""
+    import scipy.linalg as sla
+    H, O = dense(c, h), dense(c, op)
+    d = [np.diag(dense(c, n)).real for n in dens]
+    k0 = np.argmin(sum(np.abs(x-s) for x, s in zip(d, states)))
+    r = np.zeros(len(H), dtype=complex)
+    r[k0] = 1.
+    l = r.copy()
+    UR, UL = sla.expm(-1j*DT*H), sla.expm(-1j*DT*H.conj().T)
+    out = []
+    for _ in range(NT):
+        out.append(np.vdot(l, O@r)/np.vdot(l, r))
+        r, l = UR@r, UL@l
+    return np.array(out)
+
+
+def hubbard(b, L, U):
+    fc = fermionchain.Spinful_Fermionic_Chain(L, itensor_version=b)
+    fc.maxm = 64
+    h = sum(U*fc.Nup[i]*fc.Ndn[i] for i in range(L))
+    for i in range(L-1):
+        for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+            h = h + cd[i]*c[i+1] + cd[i+1]*c[i]
+    return fc, h
+
+
+# ---- the fix, as a patch of this process
+old_init, old_expand = td.StartExpansion.__init__, td.StartExpansion.expand
+
+
+def new_init(self, chain, h, *a, **k):
+    old_init(self, chain, h, *a, **k)
+    self.h_ = h
+
+
+def new_expand(self, H, wf, stacklevel=4):
+    s = self.chain._session
+    # H is h, or its adjoint for the left state of the biorthogonal route;
+    # both hold the same (large, real) constant
+    e = float(np.real(s.overlap_aMb(wf, self.h_.to_terms(), wf)
+                      / s.overlap(wf, wf)))
+    minus = s.build_operator((-e*multioperator.identity()).to_terms())
+    return old_expand(self, s.sum_operators(H, minus), wf,
+                      stacklevel=stacklevel+1)
+
+
+def fixed(on):
+    td.StartExpansion.__init__ = new_init if on else old_init
+    td.StartExpansion.expand = new_expand if on else old_expand
+
+
+worst = control = nn = 0.
+for b in backends:
+    L, st = 3, [1, 0, 0, 1, 1, 0]
+    fc, h = hubbard(b, L, 2.)
+    fc.set_hamiltonian(h)
+    op = fc.Nup[L-1]
+    ref = exact(fc, h, op, fc.N, st)
+    print("backend", b, "real time, swing of the exact <O>: %.3f"
+          % np.ptp(ref.real), flush=True)
+    for C in (0., 1e2, 1e3, 1e4, 1e5):
+        err = []
+        for on in (False, True):
+            fixed(on)
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                _, v = td.evolve_and_measure(fc, operator=op,
+                        wf=product(fc, st), nt=NT, dt=DT, h=h+C)
+            mine = [str(x.message)[:90] for x in w
+                    if issubclass(x.category, RuntimeWarning)]
+            err.append(np.max(np.abs(v-ref)))
+        fixed(False)
+        print("  C=%.0e  max|dev| now %.2e   with H-<H> %.2e   warnings %s"
+              % (C, err[0], err[1], mine), flush=True)
+        worst, control = max(worst, err[0]), max(control, err[1])
+    # biorthogonal evolution: a loss on the first orbital
+    hn = h - 0.3j*fc.Nup[0]
+    refn = exact(fc, hn, op, fc.N, st)
+    for C in (0., 1e5):
+        fc.set_hamiltonian(hn+C)
+        err = []
+        for on in (False, True):
+            fixed(on)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                _, v = fc.evolve_and_measure_biorthogonal(op, product(fc, st),
+                                                          nt=NT, dt=DT)
+            err.append(np.max(np.abs(v-refn)))
+        fixed(False)
+        print("  biorthogonal C=%.0e  max|dev| now %.2e   with H-<H> %.2e"
+              % (C, err[0], err[1]), flush=True)
+    # control 2: neighbours only, no expansion
+    sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=b)
+    sc.maxm = 64
+    hs = sum(sc.Sx[i]*sc.Sx[i+1]+sc.Sy[i]*sc.Sy[i+1]+sc.Sz[i]*sc.Sz[i+1]
+             for i in range(5))
+    sc.set_hamiltonian(hs)
+    ns = [0.5-sc.Sz[i] for i in range(6)]  # basis state 1 is spin down
+    refs = exact(sc, hs, sc.Sz[2], ns, [0, 1]*3)
+    _, v = td.evolve_and_measure(sc, operator=sc.Sz[2],
+                                 wf=product(sc, [0, 1]*3), nt=NT, dt=DT,
+                                 h=hs+1e5)
+    e = np.max(np.abs(v-refs))
+    nn = max(nn, e)
+    print("  nearest-neighbour chain, C=1e5: max|dev| %.2e" % e, flush=True)
+
+print("largest deviation now %.2e, with H-<H> %.2e, neighbours %.2e"
+      % (worst, control, nn))
+# the constant is a pure phase: more than 5e-2 off is the defect
+print("VERDICT:", "BUG" if worst > 5e-2 else "OK")
+````
+Observed:
+
+````
+backend 3 real time, swing of the exact <O>: 0.425
+  C=0e+00  max|dev| now 4.54e-10   with H-<H> 4.54e-10   warnings []
+  C=1e+02  max|dev| now 3.10e-11   with H-<H> 3.10e-11   warnings []
+  C=1e+03  max|dev| now 7.58e-11   with H-<H> 7.50e-11   warnings []
+  C=1e+04  max|dev| now 8.39e-09   with H-<H> 8.28e-09   warnings []
+  C=1e+05  max|dev| now 2.80e-08   with H-<H> 8.91e-09   warnings []
+  biorthogonal C=0e+00  max|dev| now 1.59e-11   with H-<H> 1.59e-11
+  biorthogonal C=1e+05  max|dev| now 2.58e-10   with H-<H> 1.82e-11
+  nearest-neighbour chain, C=1e5: max|dev| 7.17e-06
+backend python real time, swing of the exact <O>: 0.425
+  C=0e+00  max|dev| now 8.47e-12   with H-<H> 8.47e-12   warnings []
+  C=1e+02  max|dev| now 8.44e-12   with H-<H> 8.47e-12   warnings []
+  C=1e+03  max|dev| now 2.47e-10   with H-<H> 8.46e-12   warnings []
+  C=1e+04  max|dev| now 4.25e-01   with H-<H> 9.31e-12   warnings []
+  C=1e+05  max|dev| now 4.25e-01   with H-<H> 3.13e-11   warnings []
+  biorthogonal C=0e+00  max|dev| now 1.59e-11   with H-<H> 1.59e-11
+  biorthogonal C=1e+05  max|dev| now 4.26e-01   with H-<H> 2.27e-11
+  nearest-neighbour chain, C=1e5: max|dev| 6.83e-06
+largest deviation now 4.25e-01, with H-<H> 8.91e-09, neighbours 7.17e-06
+VERDICT: BUG
+````
+### 187. With padded bonds a particle stops after a time of one hopping: the last orbital stays empty for an exact occupation of 0.74
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 10, lens `evolution`
+
+**Status**: FIXED in d638ae75. A padded bond counts as closed in
+`StartExpansion.closed`. NUMBERS CHANGE with `backend.set_pad_bonds` only
+(`tests/test_audit_2026_12_23_last13.py::test_a_particle_travels_along_padded_bonds`).
+
+**Where**: `src/dmrgpy/timedependent.py`, class `StartExpansion`.
+
+The rule of 178 looks at the dimension of each bond to see whether it is still
+closed. A padded bond has always the full width, which does not show its rank. The
+other tests of a bond in the code had this case already.
+
+Repro, `evolution10/c3.py`:
+
+````python
+"""With backend.set_pad_bonds (the GPU setting of the guide, performance.md) the
+later expansions of an evolution stop too early: StartExpansion.closed reads
+the padded bond dimensions, so no bond ever counts as closed, and after a time
+of one over the largest coefficient of H nothing opens the bonds further.
+A particle on the end of a chain with hopping i to i+2 then never arrives.
+Padding is exact, so the padded and the unpadded run must agree.
+Reference: the one-body propagator."""
+import os, sys, time, warnings
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain, timedependent as td
+from dmrgpy.mps import MPS
+from dmrgpy.pyitensor import backend
+
+L, nt, dt, maxm = 12, 71, 0.1, 8
+w, U = np.linalg.eigh(np.eye(L, k=1) + np.eye(L, k=-1))
+exact = np.array([abs(np.sum(U[-1]*np.exp(-1j*w*k*dt)*U[0]))**2
+                  for k in range(nt)])
+
+
+def run(pad, patched=False):
+    old = td.StartExpansion.closed
+    if patched:  # the fix: a padded bond counts as closed
+        td.StartExpansion.closed = lambda self, wf: (
+            True if backend.pad_bonds() else old(self, wf))
+    backend.set_pad_bonds(pad)
+    try:
+        fc = fermionchain.Fermionic_Chain(2*L, itensor_version="python")
+        fc.maxm = maxm
+        h = sum(fc.Cdag[2*i]*fc.C[2*i+2] + fc.Cdag[2*i+2]*fc.C[2*i]
+                for i in range(L-1))
+        fc.set_hamiltonian(h)
+        arrays = []
+        for s in [1] + [0]*(2*L-1):
+            A = np.zeros((1, 2, 1), dtype=complex)
+            A[0, s, 0] = 1.
+            arrays.append(A)
+        wf = MPS(fc, cpp_handle=fc._session.mps_from_site_arrays(arrays)
+                 ).copy()
+        t0 = time.time()
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            _, v = td.evolve_and_measure(fc, operator=fc.N[2*L-2], wf=wf,
+                                         nt=nt, dt=dt)
+        return (np.max(np.abs(np.array(v)-exact)), np.max(np.real(v)),
+                len([x for x in seen if issubclass(x.category,
+                                                   RuntimeWarning)]),
+                time.time()-t0)
+    finally:
+        backend.set_pad_bonds(None)
+        td.StartExpansion.closed = old
+
+
+print("largest exact occupation of the last orbital: %.3f" % np.max(exact))
+out = {}
+for name, args in (("unpadded", (None,)), ("padded", (maxm,)),
+                   ("padded, fixed", (maxm, True))):
+    out[name] = run(*args)
+    print("%-14s max|dev| %.2e  largest <n_last> %.3f  warnings %d  %.1f s"
+          % ((name,)+out[name]), flush=True)
+print("VERDICT:", "BUG" if out["padded"][0] > 5e-2
+      and out["unpadded"][0] < 2e-2 else "OK")
+````
+Observed:
+
+````
+largest exact occupation of the last orbital: 0.740
+unpadded       max|dev| 2.00e-03  largest <n_last> 0.739  warnings 0  6.2 s
+padded         max|dev| 7.40e-01  largest <n_last> 0.000  warnings 0  4.1 s
+padded, fixed  max|dev| 6.50e-03  largest <n_last> 0.734  warnings 0  6.2 s
+VERDICT: BUG
+````
+### 188. The check of a sector solve does not find the product state with one electron per orbital: 7 of 10 solves at 14 and 16 orbitals were above the Neel state, silently
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 10, lens `sectors`
+
+**Status**: FIXED in bdf199ac. The lowest product state of the draws now goes down by
+swaps of two sites with the same charges, 512 swaps per step
+(`sector.lowest_product_state`). In the same script 0 of 10 solves are above the
+Neel state, and 9 of them were repaired and warned. The bound is still one-sided
+(`tests/test_audit_2026_12_23_last13.py::test_product_state_bound_with_one_electron_per_orbital`).
+
+**Where**: `src/dmrgpy/pyitensor/sector.py`, used by
+`groundstate.check_product_bound` and `Chain._extra_charge_probe`.
+
+With exchange and a repulsion and no hopping, the occupation of every orbital is
+conserved. A random state of the sector with n electrons on n orbitals has one on
+each with the probability 2^n/binom(2n,n), which is 4e-4 at n = 14. So the 512 draws
+of 177 did not hold such a state.
+
+Repro, `sectors10/c1.py`:
+
+````python
+"""Bound of a v3 sector solve (groundstate.check_product_bound) on a chain
+with a conserved occupation per orbital: H = J sum S_i S_{i+1} + U sum n_up
+n_dn, no hopping, at Nf = n on the interleaved spinful chain. The Neel state,
+-J(n-1)/4, is a product state of the sector, so a solve above it is in a wrong
+block, which the check is there to catch. Its 512 draws (fixed, seed=0) hold a
+state with one particle per orbital with an expected number of
+512*2^n/binom(2n,n): 0.21 at n=14 and 0.056 at n=16, and the one-site field of
+H is flat, so _lowest_field_state does not help."""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+import sys, time, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+from dmrgpy import fermionchain
+from dmrgpy.multioperatortk.charge import chain_sites
+from dmrgpy.pyitensor import sector as sectortk
+from dmrgpy.pyitensor.autompo import AutoMPO
+from dmrgpy.pyitensor.mpobuilder import _resolve_terms
+from common import heis
+
+J, U = 1.0, 8.0
+library = sectortk.lowest_product_state
+
+
+def chain(version, n):
+    c = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=version)
+    c.maxm, c.nsweeps = 32, 10
+    c.set_hamiltonian(heis(c, n, J) + U*sum(c.Nup[i]*c.Ndn[i]
+                                            for i in range(n)))
+    c.set_conserved_sector(Nf=n)
+    return c
+
+
+def proposed(sites, sector, ampo, k, seed=0):
+    """lowest_product_state, and then a descent: swap the states of two
+    sites of one site type, keep the best of a batch while E goes down"""
+    e, plan = library(sites, sector, ampo, k, seed=seed)
+    terms = [t for t in ampo.terms if t.coef != 0]
+    res, spans = _resolve_terms(terms, sites)
+    diags = [[np.diag(np.asarray(m)) for m in mats[a - 1:b]]
+             for mats, (a, b) in zip(res, spans)]
+    codes = sites.site_codes()
+    pairs = np.array([(i, j) for i in range(len(plan)) for j in range(i)
+                      if codes[i] == codes[j]], dtype=int).reshape(-1, 2)
+    rng = np.random.RandomState(4321 + int(seed))
+    p, still = np.array(plan), 0
+    for _ in range(2*len(plan)):
+        use = pairs[p[pairs[:, 0]] != p[pairs[:, 1]]]
+        if len(use) > 512:
+            use = use[rng.choice(len(use), 512, replace=False)]
+        if len(use) == 0 or still > 2:
+            break
+        P, r = np.repeat(p[None], len(use), axis=0), np.arange(len(use))
+        P[r, use[:, 0]], P[r, use[:, 1]] = p[use[:, 1]], p[use[:, 0]]
+        en = np.zeros(len(P), dtype=complex)
+        for t, d, (first, last) in zip(terms, diags, spans):
+            w = np.full(len(P), t.coef, dtype=complex)
+            for j, x in enumerate(d):
+                w = w*x[P[:, first - 1 + j]]
+            en += w
+        b = int(np.argmin(en.real))
+        if en.real[b] < e:
+            p, e, still = P[b], float(en.real[b]), 0
+        else:
+            still += 1
+    return e, [int(x) for x in p]
+
+
+print("1. the bound itself")
+for n in (8, 12, 14, 16):
+    c = chain(3, n)
+    sites, sec = chain_sites(c), [("Nf", n)]
+    ampo = AutoMPO.from_terms(sites, sectortk.sector_terms(
+        sites, sec, c.hamiltonian.to_terms()))
+    t0 = time.perf_counter()
+    e = library(sites, sec, ampo, 512)[0]
+    t1 = time.perf_counter()
+    e2 = proposed(sites, sec, ampo, 512)[0]
+    t2 = time.perf_counter()
+    print("n=%2d library %8.4f (%.2f s), with descent %8.4f (%.2f s), Neel "
+          "%8.4f" % (n, e, t1 - t0, e2, t2 - t1, -0.25*J*(n - 1)), flush=True)
+
+print("2. gs_energy on v3")
+silent = {}
+for label, f in (("library", library), ("proposed", proposed)):
+    sectortk.lowest_product_state = f
+    silent[label] = 0
+    for n in (14, 16):
+        t0, k = time.perf_counter(), 0
+        while k < 5 and time.perf_counter() - t0 < 18:
+            c = chain(3, n)
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                e = float(np.real(c.gs_energy()))
+            k += 1
+            told = [str(x.message)[:50] for x in w]
+            block = any("wrong block" in str(x.message) for x in w)
+            above = e > -0.25*J*(n - 1) + 1e-6
+            silent[label] += above and not block
+            occ = ""
+            if above:
+                try:
+                    occ = "N_i=%s" % np.round(np.real(c.get_density()), 2)
+                except Exception as err:
+                    occ = type(err).__name__
+            print("%s n=%d draw %d E=%.6f E-E(Neel)=%.4f above Neel: %s, "
+                  "told of the block: %s, warnings %s %s" % (label, n, k, e,
+                  e + 0.25*J*(n - 1), above, block, told, occ), flush=True)
+print("solves above the Neel state with no word of it:", silent)
+print("VERDICT:", "BUG" if silent["library"] else "OK")
+````
+Observed:
+
+````
+1. the bound itself
+n= 8 library  -0.7500 (0.09 s), with descent  -1.2500 (0.09 s), Neel  -1.7500
+n=12 library   0.2500 (0.14 s), with descent  -1.2500 (0.13 s), Neel  -2.7500
+n=14 library   6.2500 (0.15 s), with descent  -1.7500 (0.15 s), Neel  -3.2500
+n=16 library   6.2500 (0.17 s), with descent  -2.2500 (0.18 s), Neel  -3.7500
+2. gs_energy on v3
+library n=14 draw 1 E=3.235874 E-E(Neel)=6.4859 above Neel: True, told of the block: False, warnings [] N_i=[2. 1. 1. 1. 1. 1. 0. 1. 1. 1. 1. 1. 1. 1.]
+library n=14 draw 2 E=3.140397 E-E(Neel)=6.3904 above Neel: True, told of the block: False, warnings [] N_i=[1. 1. 2. 1. 1. 1. 1. 1. 1. 0. 1. 1. 1. 1.]
+library n=14 draw 3 E=2.991965 E-E(Neel)=6.2420 above Neel: True, told of the block: False, warnings [] N_i=[0. 1. 1. 2. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1.]
+library n=14 draw 4 E=2.857909 E-E(Neel)=6.1079 above Neel: True, told of the block: False, warnings [] N_i=[0. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 2.]
+library n=14 draw 5 E=3.263678 E-E(Neel)=6.5137 above Neel: True, told of the block: False, warnings [] N_i=[1. 1. 1. 1. 1. 1. 1. 1. 1. 2. 1. 1. 1. 0.]
+library n=16 draw 1 E=2.485874 E-E(Neel)=6.2359 above Neel: True, told of the block: False, warnings [] N_i=[1. 1. 1. 1. 1. 2. 1. 1. 0. 1. 1. 1. 1. 1. 1. 1.]
+library n=16 draw 2 E=-6.911736 E-E(Neel)=-3.1617 above Neel: False, told of the block: True, warnings ['gs_energy: the solve in the sector ended at 11.625']
+library n=16 draw 3 E=-6.911737 E-E(Neel)=-3.1617 above Neel: False, told of the block: False, warnings []
+library n=16 draw 4 E=-6.911737 E-E(Neel)=-3.1617 above Neel: False, told of the block: True, warnings ['gs_energy: the solve in the sector ended at 11.178']
+library n=16 draw 5 E=2.367907 E-E(Neel)=6.1179 above Neel: True, told of the block: False, warnings [] N_i=[0. 1. 1. 1. 2. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1.]
+proposed n=14 draw 1 E=-6.026722 E-E(Neel)=-2.7767 above Neel: False, told of the block: True, warnings ['gs_energy: the solve in the sector ended at 3.5136']
+proposed n=14 draw 2 E=-6.026725 E-E(Neel)=-2.7767 above Neel: False, told of the block: False, warnings []
+proposed n=14 draw 3 E=-6.026725 E-E(Neel)=-2.7767 above Neel: False, told of the block: False, warnings []
+proposed n=14 draw 4 E=-6.026725 E-E(Neel)=-2.7767 above Neel: False, told of the block: False, warnings []
+proposed n=14 draw 5 E=-6.026722 E-E(Neel)=-2.7767 above Neel: False, told of the block: True, warnings ['gs_energy: the solve in the sector ended at 12.633']
+proposed n=16 draw 1 E=-6.911736 E-E(Neel)=-3.1617 above Neel: False, told of the block: True, warnings ['gs_energy: the solve in the sector ended at 2.1314']
+proposed n=16 draw 2 E=-6.911737 E-E(Neel)=-3.1617 above Neel: False, told of the block: False, warnings []
+proposed n=16 draw 3 E=-6.911735 E-E(Neel)=-3.1617 above Neel: False, told of the block: True, warnings ['gs_energy: the solve in the sector ended at 2.5282']
+proposed n=16 draw 4 E=-6.911737 E-E(Neel)=-3.1617 above Neel: False, told of the block: False, warnings []
+proposed n=16 draw 5 E=-6.911735 E-E(Neel)=-3.1617 above Neel: False, told of the block: True, warnings ['gs_energy: the solve in the sector ended at 2.2590']
+solves above the Neel state with no word of it: {'library': 7, 'proposed': 0}
+VERDICT: BUG
+````
+### 189. `Spinon_Chain` in the sector of one particle per site raises in 6 of 8 solves at 14 sites
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; hunt 10, lens `sectors`
+
+**Status**: FIXED in bdf199ac. A fresh solve in this sector starts from a random state
+with one particle on each orbital, and the script has no miss
+(`tests/test_audit_2026_12_23_last13.py::test_spinon_chain_in_its_sector`, a case
+of 10 sites that the old code also passed).
+
+**Where**: `src/dmrgpy/fermionchain.py`, `Spinon_Chain.gs_energy`.
+
+This is the mechanism of 188 for the projected Hamiltonian. The method checks its
+state, so it raised and gave no wrong number.
+
+Repro, `sectors10/c2.py`:
+
+````python
+"""Spinon_Chain in the sector Nf = n, the one that holds one particle per
+site: gs_energy() on v3 against ED of the spin chain. H' = P H P + w sum(1-P_i)
+conserves the occupation of every orbital, which the sector does not fix, and
+the fresh start of a v3 sector is a sum of at most 48 random product states."""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+import sys, time, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+from dmrgpy import fermionchain, mpsinterop
+from common import heis, exact, one_per_site_arrays
+
+BOUND = 2e-2 # maxm 32 and 10 sweeps; a wrong block costs of order 1
+bad = 0
+
+
+def run(n, how, draw):
+    c = fermionchain.Spinon_Chain(n, itensor_version=3)
+    c.maxm, c.nsweeps = 32, 10
+    c.set_hamiltonian(heis(c, n))
+    kw = {}
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        try:
+            if how != "no sector":
+                c.set_conserved_sector(Nf=n)
+            if how == "sector, proposed start":
+                kw["wf0"] = mpsinterop.from_arrays(
+                    c, one_per_site_arrays(n, seed=draw))
+            e = float(np.real(c.gs_energy(**kw))) - exact(n)
+        except Exception as err:
+            e = "%s: %s" % (type(err).__name__, str(err)[-60:])
+    return e, [str(x.message)[:45] for x in w]
+
+
+for n in (8, 14):
+    for how, draws, budget in (("sector", 8, 25), ("no sector", 2, 8),
+                               ("sector, proposed start", 3, 10)):
+        t0, k = time.perf_counter(), 0
+        while k < draws and time.perf_counter() - t0 < budget:
+            d, told = run(n, how, k)
+            k += 1
+            miss = isinstance(d, str) or abs(d) > BOUND
+            print("n=%d %-23s draw %d E-ED=%s warnings %s%s" % (n, how, k,
+                  d if isinstance(d, str) else "%.2e" % d, told,
+                  "  MISS" if miss else ""), flush=True)
+            bad += miss and how == "sector"
+print("misses in the sector:", bad)
+print("VERDICT:", "BUG" if bad else "OK")
+````
+Observed:
+
+````
+n=8 sector                  draw 1 E-ED=1.37e-07 warnings ['gs_energy: the solve in the sector ended at 3']
+n=8 sector                  draw 2 E-ED=-8.88e-16 warnings []
+n=8 sector                  draw 3 E-ED=-2.22e-15 warnings []
+n=8 sector                  draw 4 E-ED=1.37e-07 warnings ['gs_energy: the solve in the sector ended at 3']
+n=8 sector                  draw 5 E-ED=-8.88e-16 warnings []
+n=8 sector                  draw 6 E-ED=-1.78e-15 warnings []
+n=8 sector                  draw 7 E-ED=1.37e-07 warnings ['gs_energy: the solve in the sector ended at 3']
+n=8 sector                  draw 8 E-ED=1.37e-07 warnings ['gs_energy: the solve in the sector ended at 3']
+n=8 no sector               draw 1 E-ED=1.37e-07 warnings []
+n=8 no sector               draw 2 E-ED=1.37e-07 warnings []
+n=8 sector, proposed start  draw 1 E-ED=-1.33e-15 warnings []
+n=8 sector, proposed start  draw 2 E-ED=-2.66e-15 warnings []
+n=8 sector, proposed start  draw 3 E-ED=-1.78e-15 warnings []
+n=14 sector                  draw 1 E-ED=ValueError: , the space of a Spinon_Chain, or the solve did not reach it warnings []  MISS
+n=14 sector                  draw 2 E-ED=ValueError: , the space of a Spinon_Chain, or the solve did not reach it warnings []  MISS
+n=14 sector                  draw 3 E-ED=3.85e-09 warnings []
+n=14 sector                  draw 4 E-ED=3.85e-09 warnings []
+n=14 sector                  draw 5 E-ED=ValueError: , the space of a Spinon_Chain, or the solve did not reach it warnings []  MISS
+n=14 sector                  draw 6 E-ED=ValueError: , the space of a Spinon_Chain, or the solve did not reach it warnings ['gs_energy: the solve in the sector ended at 6']  MISS
+n=14 sector                  draw 7 E-ED=ValueError: , the space of a Spinon_Chain, or the solve did not reach it warnings []  MISS
+n=14 sector                  draw 8 E-ED=ValueError: , the space of a Spinon_Chain, or the solve did not reach it warnings []  MISS
+n=14 no sector               draw 1 E-ED=1.21e-06 warnings []
+n=14 no sector               draw 2 E-ED=1.21e-06 warnings []
+n=14 sector, proposed start  draw 1 E-ED=4.50e-09 warnings []
+n=14 sector, proposed start  draw 2 E-ED=4.50e-09 warnings []
+n=14 sector, proposed start  draw 3 E-ED=4.50e-09 warnings []
+misses in the sector: 6
+VERDICT: BUG
+````
+### 190. On a one-site cell in a Neel state `correlator("Sm",0,"Sp",0)` reads one of two different sites with no warning: 0.008 for 0.992 and 0.008
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; hunt 10, lens `infinite`
+
+**Status**: PARTIAL, bdf199ac. `correlator` and `td_dynamical_correlator` now also compare the
+densities of the two sites (Sx, Sy, Sz, or N, or Nup and Ndn) and warn, naming
+`n_uc=2`. The centre of the window of `td_dynamical_correlator` still falls on
+one site or on the other when `n_window` changes, with the warning
+(`tests/test_audit_2026_12_23_last13.py::test_a_pair_with_equal_averages_in_a_neel_state_warns`).
+
+**Where**: `src/dmrgpy/infinitechain.py`, `_warn_sublattice_order`.
+
+The warning of 160 compared the averages of the named operators only. <Sm> and <Sp>
+are equal on the two sites, and <Sm Sp> = 1/2 - <Sz> is not.
+
+Repro, `infinite10/c1.py`:
+
+````python
+"""n_uc=1 iDMRG Neel state: vev("Sz") warns that the two sites of the cell
+differ, but correlator("Sm",0,"Sp",0) = 1/2 - <Sz> reads one site without a
+warning, since <Sm> and <Sp> are equal on both; td_dynamical_correlator never
+warns, and jumps with the parity of n_window/2.
+Reference: the n_uc=2 cell, where p = 0 and 1 give both sites (their sum is 1)."""
+import os, sys, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import cppext, infinitechain
+
+DZ, DM, HX = 3.0, 0.5, 0.5        # model of test_audit_2026_12_23_inf11.py
+
+
+def chain(n, version):
+    ic = infinitechain.Infinite_Spin_Chain(["1/2"] * n, itensor_version=version)
+    ic.gs_method, ic.maxm, ic.maxiter = "idmrg", 12, 60
+    x = list(ic.SxC) + [ic.SxR[0]]
+    z = list(ic.SzC) + [ic.SzR[0]]
+    H = 0
+    for i in range(n):
+        H = H + DZ * z[i] * z[i + 1] - HX * x[i]
+        H = H + DM * (z[i] * x[i + 1] - x[i] * z[i + 1])
+    ic.set_hamiltonian(H)
+    return ic
+
+
+def call(f, *a, **k):
+    """The value, and whether the call warned about unequal sites."""
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        v = f(*a, **k)
+    return v, any("inequivalent" in str(m.message)
+                  or "translation invariant" in " ".join(str(m.message).split())
+                  for m in w)
+
+
+def weight(ic, nw):
+    """Local weight of Sm(t)Sp: the integral of S(x=0,w) over w."""
+    es = np.linspace(-20, 30, 1001)
+    (_k, _e, S), warned = call(
+        ic.td_dynamical_correlator, "Sm", 0, "Sp", nw, dt=0.1, nt=80,
+        x_values=[0], maxdim=16, connected=True, ks=np.array([0.0]), es=es,
+        delta=0.5)
+    return float(np.sum(np.asarray(S)[0].real) * (es[1] - es[0])), warned
+
+
+bug = False
+for version in ["python"] + ([3] if cppext.available(3) else []):
+    ic = chain(1, version)
+    _, w_gs = call(ic.gs_energy)
+    m, w_vev = call(ic.vev, "Sz", 0)
+    c, w_c = call(ic.correlator, "Sm", 0, "Sp", 0)
+    m, c = complex(m).real, complex(c).real
+    ref = chain(2, version)
+    call(ref.gs_energy)
+    r = [complex(call(ref.correlator, "Sm", p, "Sp", 0)[0]).real for p in (0, 1)]
+    print("backend", version)
+    print("  gs_energy warned:", w_gs)
+    print("  <Sz> on n_uc=1: %.5f, warned: %s" % (m, w_vev))
+    print("  <Sm Sp> on n_uc=1: %.5f, warned: %s" % (c, w_c))
+    print("  <Sm Sp> on n_uc=2, p=0,1: %.5f %.5f, mean %.5f"
+          % (r[0], r[1], sum(r) / 2))
+    if w_vev and not w_c and abs(c - sum(r) / 2) > 0.3:
+        bug = True
+        print("  -> correlator is silent")
+    if version == 3 or not cppext.available(3):
+        a, wa = weight(ic, 4)
+        b, wb = weight(ic, 6)
+        print("  local weight of S(x=0,w), n_window=4: %.4f, 6: %.4f, "
+              "warned: %s %s" % (a, b, wa, wb))
+        if abs(a - b) > 0.5 * max(abs(a), abs(b)) and not (wa or wb):
+            bug = True
+            print("  -> td_dynamical_correlator is silent")
+print("VERDICT: BUG" if bug else "VERDICT: OK")
+````
+Observed:
+
+````
+backend python
+  gs_energy warned: False
+  <Sz> on n_uc=1: 0.49201, warned: True
+  <Sm Sp> on n_uc=1: 0.00799, warned: False
+  <Sm Sp> on n_uc=2, p=0,1: 0.99201 0.00799, mean 0.50000
+  -> correlator is silent
+backend 3
+  gs_energy warned: False
+  <Sz> on n_uc=1: 0.49201, warned: True
+  <Sm Sp> on n_uc=1: 0.00799, warned: False
+  <Sm Sp> on n_uc=2, p=0,1: 0.99201 0.00799, mean 0.50000
+  -> correlator is silent
+  local weight of S(x=0,w), n_window=4: 0.0005, 6: 0.9793, warned: False False
+  -> td_dynamical_correlator is silent
+VERDICT: BUG
+````
+### 191. A bosonic chain on "python" cannot be pickled
+
+`bug` &middot; severity **LOW** &middot; CONFIRMED &middot; random cases, operators
+
+**Status**: FIXED in bdf199ac. The class of a boson site is found by its name, also in
+a process that has not built it
+(`tests/test_audit_2026_12_23_last13.py::test_a_boson_chain_loaded_in_another_process`).
+
+**Where**: `src/dmrgpy/pyitensor/sites/boson.py`.
+
+The classes of the boson sites are made on demand, one per dimension, so pickle did
+not find them in the module. It raised PicklingError in 8 of 56 cases. A
+`copy` of the chain was right.
+
+Repro, `fuzzoperators9/f2.py`:
+
+````python
+import os
+for _k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+           "NUMBA_NUM_THREADS"):
+    os.environ[_k] = "1"
+import json
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import warnings
+
+SRC = os.path.abspath(os.environ.get("DMRGPY_SRC", "<scratch>"
+                     "scratchpad/snap5/repo/src"))
+sys.path.insert(0, SRC)
+
+HANG_S = 240        # a seed that takes longer is killed and reported
+RSS_LIMIT = 1.6e9   # the worker starts afresh above this
+MAX_LINES = 12      # printed failures of one check by one worker
+RESTART = 17        # exit code of a worker that asks for a new one
+
+
+# ================================================================ harness
+# A parent (standard library only) runs the seeds in a worker process, so
+# that an abort of the C++ extension costs one seed and not the slot.
+
+_REFUSE = re.compile(
+    r"support|cannot|can not|must|need|not implemented|unrecogni|"
+    r"not defined|no such|unknown|refus|outside|conserv|requires|has no|"
+    r"not available|degenerate multiplet|linearly dependent|not determined|"
+    r"moves? only|no charge|defines no|does not know|too many|no states|"
+    r"unreachable|cannot pickle|is not in", re.I)
+_BUG = re.compile(
+    r"operand|broadcast|reshape|aligned|unpack|subscriptable|iterable|"
+    r"not callable|length-1|positional argument|keyword argument|"
+    r"array element|matmul|einsum|concatenat|dimension mismatch|"
+    r"truth value|indices|object has no|infs or nans|could not convert|"
+    r"real number|incompatible function arg|has no len|nonetype", re.I)
+_CONV = re.compile(r"converg|certif|residual|truncat|not accurate|"
+                   r"may be inaccurate|raise maxm|larger maxm|local minimum",
+                   re.I)
+
+
+def is_refusal(e):
+    if not isinstance(e, (ValueError, NotImplementedError, TypeError)):
+        return False
+    s = str(e)
+    return bool(_REFUSE.search(s)) and not _BUG.search(s)
+
+
+def short(x, n=60):
+    s = x if isinstance(x, str) else repr(x)
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[:n-3]+"..."
+
+
+def num(x):
+    try:
+        z = complex(x)
+    except Exception:
+        return short(x, 40)
+    if z.imag == 0:
+        return "%.8g" % z.real
+    return "(%.8g%+.8gj)" % (z.real, z.imag)
+
+
+class Run:
+    """The checks of a worker: every check runs under its own try"""
+    def __init__(self, out, rec, verbose=False):
+        self.out, self.rec, self.verbose = out, rec, verbose
+        self.seed, self.case, self.printed = None, "", {}
+
+    def say(self, line):
+        self.out.write(line+"\n")
+        self.out.flush()
+
+    def record(self, **kw):
+        if self.rec is not None:
+            self.rec.write(json.dumps(kw)+"\n")
+            self.rec.flush()
+
+    def line(self, name, text):
+        k = self.printed.get(name, 0)
+        self.printed[name] = k+1
+        if self.verbose or k < MAX_LINES:
+            self.say(text)
+        elif k == MAX_LINES:
+            self.say("... more lines of check=%s are only counted" % name)
+
+    def _call(self, fn):
+        with warnings.catch_warnings(record=True) as ws:
+            warnings.simplefilter("always")
+            try:
+                val, err = fn(), None
+            except Exception as e:
+                val, err = None, e
+                tb = traceback.format_exc()
+                e._text = tb
+        conv = [short(str(w.message), 160) for w in ws
+                if _CONV.search(str(w.message))]
+        if self.verbose:
+            for w in ws:
+                self.say("    warning: "+short(str(w.message), 300))
+        return val, err, conv
+
+    def _error(self, name, note, err, must):
+        head = "seed=%s check=%s" % (self.seed, name)
+        case = short(self.case+(" | "+note if note else ""), 260)
+        if is_refusal(err) and not must:
+            if self.verbose:
+                self.say("REFUSED %s %s: %s" % (head, type(err).__name__,
+                                                short(str(err), 300)))
+            self.record(k="res", n=name, st="refused", dev=0.,
+                        msg=type(err).__name__+": "+short(str(err), 140))
+            return
+        self.line(name, "EXC %s %s: %s | case=%s" % (
+            head, type(err).__name__, short(str(err), 200), case))
+        if self.verbose:
+            self.say(err._text)
+        self.record(k="res", n=name, st="exc", dev=0.)
+
+    def step(self, name, fn, must=True, note=""):
+        """Something the checks after it need: fn(), or None when it raised"""
+        self.record(k="chk", n=name, c=short(self.case+" | "+note, 260))
+        val, err, _ = self._call(fn)
+        if err is not None:
+            self._error(name, note, err, must)
+        return val
+
+    def check(self, name, fn, must=False, note=""):
+        """fn returns None (nothing to compare) or one or several of cmp().
+        must: a refusal is an error too, since the input is supported.
+        Returns True when nothing failed."""
+        self.record(k="chk", n=name, c=short(self.case+" | "+note, 260))
+        t0 = time.time()
+        val, err, conv = self._call(fn)
+        if err is not None:
+            self._error(name, note, err, must)
+            return False
+        if val is None:
+            return True
+        if isinstance(val, dict):
+            val = [val]
+        bad = [r for r in val if not r["dev"] <= r["bound"]]
+        dev = max([r["dev"] for r in val if r["dev"] == r["dev"]]+[0.])
+        dev = min(dev, 1e300)
+        rel = max([r["dev"]/r["bound"] if r["bound"] > 0 else
+                   (0. if r["dev"] == 0 else 1e300) for r in val
+                   if r["dev"] == r["dev"]]+[0.])
+        if self.verbose:
+            for r in val:
+                self.say("  %-26s %-24s dev=%.3e bound=%.3e %.2fs %s" % (
+                    name, r["what"], r["dev"], r["bound"], time.time()-t0,
+                    "" if r["dev"] <= r["bound"] else "<<<<"))
+        st = "ok"
+        if bad:
+            st = "warned" if conv else "fail"
+            r = max(bad, key=lambda r: r["dev"] if r["dev"] == r["dev"]
+                    else 1e300)
+            text = ("%s seed=%s check=%s case=%s got=%s expected=%s "
+                    "dev=%.3e bound=%.3e" % (
+                        "WARNED" if conv else "FAIL", self.seed, name,
+                        short("; ".join(x for x in (self.case, note,
+                                                    r["what"]) if x), 260),
+                        num(r["got"]), num(r["exp"]), r["dev"], r["bound"]))
+            if conv:
+                text += " warning="+conv[0]
+            self.line(name, text)
+        self.record(k="res", n=name, st=st, dev=dev, rel=min(rel, 1e300))
+        return not bad
+
+
+def cmp(got, exp, bound, what=""):
+    """The largest deviation of two numbers or arrays"""
+    g, e = np.asarray(got), np.asarray(exp)
+    if g.dtype == object:
+        g = np.array(g.tolist(), dtype=complex)
+    if g.shape != e.shape:
+        return dict(what=what+" shape", got=str(g.shape), exp=str(e.shape),
+                    dev=float("inf"), bound=float(bound))
+    if g.size == 0:
+        return dict(what=what, got=0, exp=0, dev=0., bound=float(bound))
+    d = np.abs(g-e)
+    if not np.all(np.isfinite(d)):
+        k = int(np.argmin(np.isfinite(d).reshape(-1)))
+        dev = float("inf")
+    else:
+        k = int(np.argmax(d))
+        dev = float(d.reshape(-1)[k])
+    return dict(what=what, got=g.reshape(-1)[k], exp=e.reshape(-1)[k],
+                dev=dev, bound=float(bound))
+
+
+def says(got, exp, what=""):
+    """A yes/no answer"""
+    return dict(what=what, got=str(got), exp=str(exp),
+                dev=0. if bool(got) == bool(exp) else 1., bound=0.)
+
+
+def rss():
+    try:
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1])*os.sysconf("SC_PAGE_SIZE")
+    except Exception:
+        return 0
+
+
+def quiet():
+    """The prints of the library and of C++ go to /dev/null; returns the
+    stream the checks write to"""
+    sys.stdout.flush()
+    out = os.fdopen(os.dup(1), "w", buffering=1)
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, 1)
+    return out
+
+
+def worker(seed0, deadline, recname, seed_fn):
+    out = quiet()
+    rec = open(recname, "a", buffering=1)
+    run = Run(out, rec)
+    parent = os.getppid()
+    seed = seed0
+    while time.time() < deadline:
+        if os.getppid() != parent:
+            os._exit(0)
+        run.seed, run.case = seed, ""
+        run.record(k="seed", s=seed)
+        try:
+            seed_fn(run, seed)
+        except Exception as e:  # an error of this script, or of a step
+            e._text = traceback.format_exc()
+            run.line("(script)", "EXC seed=%d check=(script) %s: %s | %s" % (
+                seed, type(e).__name__, short(str(e), 200),
+                short(e._text[-400:], 400)))
+            run.record(k="res", n="(script)", st="exc", dev=0.)
+        run.record(k="end", s=seed)
+        seed += 1
+        if rss() > RSS_LIMIT:
+            out.flush()
+            os._exit(RESTART)
+    out.flush()
+    os._exit(0)
+
+
+class Table:
+    def __init__(self):
+        self.t, self.refusals, self.seeds = {}, {}, 0
+
+    def row(self, name):
+        return self.t.setdefault(name, dict(cases=0, fail=0, exc=0, crash=0,
+                                            refused=0, warned=0, dev=0.,
+                                            rel=0.))
+
+    def add(self, r):
+        if r["k"] == "end":
+            self.seeds += 1
+        if r["k"] != "res":
+            return
+        row = self.row(r["n"])
+        row["cases"] += 1
+        if r["st"] in row:
+            row[r["st"]] += 1
+        row["dev"] = max(row["dev"], r.get("dev", 0.))
+        row["rel"] = max(row["rel"], r.get("rel", 0.))
+        if r["st"] == "refused":
+            key = (r["n"], r.get("msg", ""))
+            self.refusals[key] = self.refusals.get(key, 0)+1
+
+    def show(self, t0):
+        print("\n%-26s %6s %5s %5s %5s %7s %6s %10s %10s" % (
+            "check", "cases", "fail", "exc", "crash", "refused", "warned",
+            "max dev", "dev/bound"))
+        for n in sorted(self.t):
+            r = self.t[n]
+            print("%-26s %6d %5d %5d %5d %7d %6d %10.2e %10.2e" % (
+                n, r["cases"], r["fail"], r["exc"], r["crash"], r["refused"],
+                r["warned"], r["dev"], r["rel"]))
+        if self.refusals:
+            print("\nrefusals (count, check, message), the 40 most frequent")
+            for (n, m), k in sorted(self.refusals.items(),
+                                    key=lambda x: -x[1])[:40]:
+                print("%5d %-22s %s" % (k, n, m))
+        bad = [n for n in sorted(self.t) if self.t[n]["fail"]
+               + self.t[n]["exc"]+self.t[n]["crash"] > 0]
+        ncase = sum(r["cases"] for r in self.t.values())
+        print("\n%d seeds, %d checks, %.0f s" % (self.seeds, ncase,
+                                                time.time()-t0))
+        if ncase == 0:
+            print("VERDICT: nothing was checked, the script or the import "
+                  "failed")
+        elif bad:
+            print("VERDICT: failures in "+", ".join(
+                "%s (%d fail, %d exc, %d crash of %d)" % (
+                    n, self.t[n]["fail"], self.t[n]["exc"],
+                    self.t[n]["crash"], self.t[n]["cases"]) for n in bad))
+        else:
+            print("VERDICT: no failure in %d checks of %d seeds" % (
+                ncase, self.seeds))
+        sys.stdout.flush()
+
+
+def parent(seed0, seconds):
+    t0 = time.time()
+    deadline = t0+seconds
+    table, stop = Table(), []
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *a: stop.append(1))
+    tmp = tempfile.mkdtemp(prefix="fuzzop_")
+    recname, errname = os.path.join(tmp, "rec"), os.path.join(tmp, "err")
+    seed, quick = seed0, 0
+    while time.time() < deadline-3 and not stop:
+        open(recname, "w").close()
+        ferr = open(errname, "w")
+        p = subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "--worker",
+             str(seed), repr(deadline), recname], stderr=ferr, cwd=tmp)
+        pos, buf, cur, done, since = 0, "", None, True, time.time()
+        chk = ("(import)", "")
+        start = time.time()
+        killed = None
+
+        def read():
+            nonlocal pos, buf, cur, done, since, chk
+            with open(recname) as f:
+                f.seek(pos)
+                new = f.read()
+                pos = f.tell()
+            buf += new
+            lines = buf.split("\n")
+            buf = lines.pop()
+            for ln in lines:
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if r["k"] == "seed":
+                    cur, done, since = r["s"], False, time.time()
+                    chk = ("(start of a seed)", "")
+                elif r["k"] == "chk":
+                    chk = (r["n"], r["c"])
+                elif r["k"] == "end":
+                    done = True
+                table.add(r)
+
+        while p.poll() is None:
+            time.sleep(0.25)
+            read()
+            now = time.time()
+            if stop or now > deadline+45:
+                killed = "stop"
+            elif now-since > HANG_S:
+                killed = "hang"
+            if killed:
+                p.kill()
+                p.wait()
+                break
+        read()
+        ferr.close()
+        rc = p.returncode
+        if killed == "stop":
+            break
+        if killed == "hang" or rc not in (0, RESTART):
+            with open(errname, errors="replace") as f:
+                err = short(f.read()[-600:], 400)
+            kind = "HANG" if killed else "CRASH"
+            print("%s seed=%s check=%s case=%s exit=%s stderr=%s" % (
+                kind, cur, chk[0], chk[1], rc, err))
+            sys.stdout.flush()
+            table.row(chk[0])["crash"] += 1
+            table.row(chk[0])["cases"] += 1
+            if cur is None:  # it died in the import: nothing to gain
+                quick += 1
+                if quick >= 2:
+                    break
+        seed = (cur+1) if cur is not None else seed
+    table.show(t0)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main(seed_fn):
+    if len(sys.argv) > 1 and sys.argv[1] == "--worker":
+        return worker(int(sys.argv[2]), float(sys.argv[3]), sys.argv[4],
+                      seed_fn)
+    seed0 = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 1200.
+    if seconds > 0:
+        return parent(seed0, seconds)
+    out = quiet()
+    run = Run(out, None, verbose=True)
+    run.seed = seed0
+    seed_fn(run, seed0)
+    out.write("VERDICT: seed %d done, checks with a printed line: %s\n" % (
+        seed0, dict(run.printed) or "none"))
+    out.flush()
+
+
+IS_PARENT = (__name__ == "__main__" and len(sys.argv) < 4
+             and not (len(sys.argv) > 2 and float(sys.argv[2]) <= 0)
+             and not (len(sys.argv) > 1 and sys.argv[1] == "--worker"))
+if not IS_PARENT:   # the parent of the workers never loads the library
+    import numpy as np
+    import scipy.sparse as sp
+    import scipy.linalg as sla
+
+
+# ================================================== the dense reference
+# Site matrices O[out, in] in the site basis of the MPS backends, site 0
+# leftmost in the Kronecker product; spin sites from m=S down to -S,
+# fermion modes (empty, occupied), native electrons (empty, up, down,
+# |up dn> = Cdagup Cdagdn|0>), bosons and clocks by their level.
+
+STRING_NAMES = ("C", "Cdag", "Cup", "Cdagup", "Cdn", "Cdagdn")
+
+
+def spin_site(twoS):
+    d, S = twoS+1, twoS/2.
+    m = S-np.arange(d)
+    Sp = np.zeros((d, d), dtype=complex)
+    for k in range(1, d):
+        Sp[k-1, k] = np.sqrt(S*(S+1)-m[k]*(m[k]+1))
+    Sm = Sp.T.copy()
+    Sx, Sy, Sz = (Sp+Sm)/2, (Sp-Sm)/2j, np.diag(m).astype(complex)
+    proj = [np.diag(np.eye(d)[k]).astype(complex) for k in range(d)]
+    out = dict(Sx=Sx, Sy=Sy, Sz=Sz)
+    if twoS in (1, 2, 4):
+        out.update({"Sp": Sp, "S+": Sp, "Sm": Sm, "S-": Sm, "ISy": 1j*Sy,
+                    "projUp": proj[0], "projDn": proj[-1]})
+    if twoS in (2, 4):
+        out.update(Sx2=Sx@Sx, Sy2=Sy@Sy, Sz2=Sz@Sz, projZ0=proj[twoS//2])
+    out["S2"] = S*(S+1)*np.eye(d, dtype=complex)   # by get_operator
+    return out
+
+
+def mode_site():
+    a = np.array([[0, 1], [0, 0]], dtype=complex)
+    n = np.diag([0., 1.]).astype(complex)
+    F = np.diag([1., -1.]).astype(complex)
+    return dict(C=a, Cdag=a.T, A=a, Adag=a.T, N=n, F=F,
+                projEmp=np.eye(2)-n, projOcc=n)
+
+
+def electron_site():
+    def e(i, j, x=1.):
+        m = np.zeros((4, 4), dtype=complex)
+        m[i, j] = x
+        return m
+    Aup, Adn = e(0, 1)+e(2, 3), e(0, 2)+e(1, 3)
+    nu, nd = np.diag([0., 1, 0, 1])+0j, np.diag([0., 0, 1, 1])+0j
+    Fup, Fdn = np.diag([1., -1, 1, -1])+0j, np.diag([1., 1, -1, -1])+0j
+    Cup, Cdn = Aup, Fup@Adn
+    return {"Cup": Cup, "Cdagup": Cup.T, "Cdn": Cdn, "Cdagdn": Cdn.T,
+            "Aup": Aup, "Adagup": Aup.T, "Adn": Adn, "Adagdn": Adn.T,
+            "Nup": nu, "Ndn": nd, "Ntot": nu+nd, "Nupdn": nu@nd,
+            "F": Fup@Fdn, "Fup": Fup, "Fdn": Fdn, "Sz": (nu-nd)/2,
+            "S+": e(1, 2), "S-": e(2, 1)}
+
+
+def boson_site(d):
+    A = np.diag(np.sqrt(np.arange(1., d)), 1).astype(complex)
+    out = dict(A=A, Adag=A.T, N=np.diag(np.arange(float(d)))+0j,
+               X=A+A.T, P=1j*(A.T-A))
+    for k in range(d):
+        out["N%d" % k] = np.diag(np.eye(d)[k])+0j
+    return out
+
+
+def clock_site(Z):
+    w = np.exp(2j*np.pi/Z)
+    Sig = np.zeros((Z, Z), dtype=complex)
+    for i in range(Z):
+        Sig[i, (i+1) % Z] = 1.
+    Tau = np.diag(w**np.arange(Z))
+    return dict(Sig=Sig, SigDag=Sig.T, Tau=Tau, TauDag=Tau.conj(),
+                N=np.diag(np.arange(float(Z)))+0j,
+                Proj0=np.diag(np.eye(Z)[0])+0j)
+
+
+class Dense:
+    """The many-body matrices of a list of sites"""
+    def __init__(self, locs, ferm):
+        self.locs, self.ferm = locs, ferm
+        self.dims = [next(iter(l.values())).shape[0] for l in locs]
+        self.dim = int(np.prod(self.dims))
+        self.n = len(locs)
+        self.I = sp.identity(self.dim, dtype=complex, format="csr")
+        self.cache, self.norms = {}, {}
+        self.digits = []
+        k = np.arange(self.dim)
+        for i in range(self.n):
+            stride = int(np.prod(self.dims[i+1:]))
+            self.digits.append((k//stride) % self.dims[i])
+
+    def embed(self, mat, i, string=False):
+        left = np.ones(1)
+        for j in range(i):
+            f = np.ones(self.dims[j])
+            if string and self.ferm[j]:
+                f = np.diag(self.locs[j]["F"]).real
+            left = np.kron(left, f)
+        right = int(np.prod(self.dims[i+1:]))
+        return sp.kron(sp.kron(sp.diags(left), sp.csr_matrix(mat)),
+                       sp.identity(right), format="csr").astype(complex)
+
+    def op(self, name, i):
+        """The operator `name` of site i (from 0): a fermion operator has
+        its Jordan-Wigner string, a bare matrix (A, F) has none"""
+        if name == "Id":
+            return self.I
+        key = (name, i)
+        if key not in self.cache:
+            loc = self.locs[i]
+            if name == "F" and "F" not in loc:
+                m = np.eye(self.dims[i])  # the parity of a spin site
+            else:
+                m = loc[name]
+            self.cache[key] = self.embed(m, i, string=self.ferm[i]
+                                         and name in STRING_NAMES)
+            self.norms[key] = float(np.linalg.norm(m, 2))
+        return self.cache[key]
+
+    def of(self, terms):
+        """(matrix, sum of the magnitudes of the terms) of a list of
+        (coefficient, [(name, site from 0), ...])"""
+        rows, cols, data, g = [], [], [], 0.
+        for c, fs in terms:
+            m, w = None, abs(complex(c))
+            for name, i in fs:
+                o = self.op(name, int(i))
+                m = o if m is None else m@o
+                if name != "Id":
+                    w *= self.norms[(name, int(i))]
+            m = (self.I if m is None else m).tocoo()
+            rows.append(m.row)
+            cols.append(m.col)
+            data.append(complex(c)*m.data)
+            g += w
+        if not rows:
+            return sp.csr_matrix((self.dim, self.dim), dtype=complex), 0.
+        out = sp.coo_matrix((np.concatenate(data), (np.concatenate(rows),
+                             np.concatenate(cols))),
+                            shape=(self.dim, self.dim)).tocsr()
+        return out, g
+
+    def of_mo(self, mo):
+        """Of a MultiOperator, read from its term list and nothing else"""
+        return self.of([(t[0], [(f[0], f[1]) for f in t[1:]])
+                        for t in mo.op])
+
+
+def full(m):
+    return m.toarray() if sp.issparse(m) else np.asarray(m)
+
+
+def dag(m):
+    return m.conj().T.tocsr() if sp.issparse(m) else m.conj().T
+
+
+def mcmp(a, b, bound, what=""):
+    """Largest element of the difference of two matrices"""
+    if a.shape != b.shape:
+        return dict(what=what+" shape", got=str(a.shape), exp=str(b.shape),
+                    dev=float("inf"), bound=float(bound))
+    d = sp.coo_matrix(sp.csr_matrix(a)-sp.csr_matrix(b))
+    if d.nnz == 0:
+        return dict(what=what, got=0, exp=0, dev=0., bound=float(bound))
+    x = np.abs(d.data)
+    if not np.all(np.isfinite(x)):
+        return dict(what=what+" not finite", got="nan", exp="finite",
+                    dev=float("inf"), bound=float(bound))
+    k = int(np.argmax(x))
+    i, j = d.row[k], d.col[k]
+    return dict(what=what+"[%d,%d]" % (i, j), got=full(a)[i, j],
+                exp=full(b)[i, j], dev=float(x[k]), bound=float(bound))
+
+
+def isnum(x):
+    return isinstance(x, (int, float, complex, np.number))
+
+
+class P:
+    """A MultiOperator with its dense matrix and a bound g on the sum of
+    the magnitudes of its terms: every operation is made on both"""
+    __slots__ = ("o", "M", "g")
+    __array_ufunc__ = None
+
+    def __init__(self, o, M, g):
+        self.o, self.M, self.g = o, M, float(g)
+
+    def _num(self, x):
+        n = self.M.shape[0]
+        return complex(x)*sp.identity(n, dtype=complex, format="csr")
+
+    def __add__(self, b):
+        if isnum(b):
+            return P(self.o+b, self.M+self._num(b), self.g+abs(b))
+        return P(self.o+b.o, self.M+b.M, self.g+b.g)
+
+    def __radd__(self, b):
+        return P(b+self.o, self.M+self._num(b), self.g+abs(b))
+
+    def __sub__(self, b):
+        if isnum(b):
+            return P(self.o-b, self.M-self._num(b), self.g+abs(b))
+        return P(self.o-b.o, self.M-b.M, self.g+b.g)
+
+    def __rsub__(self, b):
+        return P(b-self.o, self._num(b)-self.M, self.g+abs(b))
+
+    def __mul__(self, b):
+        if isnum(b):
+            return P(self.o*b, self.M*complex(b), self.g*abs(b))
+        return P(self.o*b.o, self.M@b.M, self.g*b.g)
+
+    def __rmul__(self, b):
+        return P(b*self.o, self.M*complex(b), self.g*abs(b))
+
+    def __truediv__(self, b):
+        return P(self.o/b, self.M*(1./complex(b)), self.g/abs(b))
+
+    def __neg__(self):
+        return P(-self.o, -self.M, self.g)
+
+    def dag(self):
+        return P(self.o.get_dagger(), dag(self.M), self.g)
+
+    @property
+    def nt(self):
+        return len(self.o.op)
+
+
+# ============================================================ the models
+
+FAMS = ["spin", "spinless", "interleaved", "native", "boson", "spinboson",
+        "mixed", "para"]
+
+
+class Model:
+    """A chain of one of the families, its dense reference and the names
+    its sites know. new(iv) builds the library's chain."""
+    def __init__(self, rng, fam=None, maxdim=300, mindim=8):
+        self.fam = fam or str(rng.choice(FAMS, p=[.24, .16, .12, .12, .1,
+                                                  .08, .12, .06]))
+        while True:
+            self._draw(rng)
+            if mindim <= self.D.dim <= maxdim:
+                break
+
+    def _draw(self, rng):
+        f = self.fam
+        labels = {1: "S=1/2", 2: "S=1", 3: "S=3/2", 4: "S=2", 5: "S=5/2"}
+
+        def spins(n):
+            if rng.random() < 0.4:
+                return [1]*n
+            return [int(x) for x in rng.choice([1, 2, 3, 4, 5], size=n,
+                                               p=[.45, .27, .1, .12, .06])]
+        qn = None
+        if f == "spin":
+            s = spins(int(rng.integers(3, 9)))
+            self.args = [labels[x] for x in s]
+            locs, ferm = [spin_site(x) for x in s], [False]*len(s)
+            kinds = [("s", x) for x in s]
+        elif f in ("spinless", "interleaved"):
+            n = int(rng.integers(4, 9))
+            if f == "interleaved":
+                n = 2*max(2, n//2)
+            self.args = n if f == "spinless" else n//2
+            locs, ferm = [mode_site() for i in range(n)], [True]*n
+            kinds = [("f", i % 2 if f == "interleaved" else None)
+                     for i in range(n)]
+        elif f == "native":
+            n = int(rng.integers(2, 5))
+            self.args = n
+            locs, ferm = [electron_site() for i in range(n)], [True]*n
+            kinds = [("e", None)]*n
+        elif f == "boson":
+            d = [int(x) for x in rng.integers(2, 6, size=rng.integers(3, 6))]
+            self.args = d
+            locs, ferm = [boson_site(x) for x in d], [False]*len(d)
+            kinds = [("b", x) for x in d]
+        elif f == "spinboson":
+            n = int(rng.integers(3, 6))
+            kinds = [("s", int(rng.choice([1, 1, 2, 3]))) if rng.random() < .5
+                     else ("b", int(rng.integers(2, 6))) for i in range(n)]
+            if len(set(k[0] for k in kinds)) < 2:
+                kinds[0], kinds[1] = ("s", 1), ("b", 3)
+            self.args = [labels[k[1]] if k[0] == "s" else "B%d" % k[1]
+                         for k in kinds]
+            locs = [spin_site(k[1]) if k[0] == "s" else boson_site(k[1])
+                    for k in kinds]
+            ferm = [False]*n
+        elif f == "mixed":
+            n = int(rng.integers(2, 6))
+            logical = ["F" if rng.random() < 0.5 else
+                       int(rng.choice([1, 1, 2, 3])) for i in range(n)]
+            if "F" not in logical:
+                logical[int(rng.integers(n))] = "F"
+            if all(x == "F" for x in logical):
+                logical[int(rng.integers(n))] = 1
+            self.args = ["F" if x == "F" else labels[x][2:] for x in logical]
+            kinds = []
+            for x in logical:
+                kinds += [("f", 0), ("f", 1)] if x == "F" else [("s", x)]
+            locs = [mode_site() if k[0] == "f" else spin_site(k[1])
+                    for k in kinds]
+            ferm = [k[0] == "f" for k in kinds]
+        else:
+            Z = int(rng.choice([2, 3, 4]))
+            n = int(rng.integers(3, 6))
+            self.args = (n, Z)
+            locs, ferm = [clock_site(Z) for i in range(n)], [False]*n
+            kinds = [("z", Z)]*n
+        if len(locs) < 3 and f == "native" and rng.random() < 0.7:
+            return self._draw(rng)
+        self.kinds, self.D, self.ferm = kinds, Dense(locs, ferm), ferm
+        self.n = len(locs)
+        self.desc = "%s%s" % (f, str(self.args).replace(" ", "")
+                              .replace("'", "").replace("S=", ""))
+        self._charges()
+
+    def new(self, iv, **kw):
+        from dmrgpy import (bosonchain, fermionchain, mixedchain,
+                            parafermionchain, spinchain)
+        f, a = self.fam, self.args
+        kw = dict(kw, itensor_version=iv)
+        if f == "spin":
+            return spinchain.Spin_Chain(list(a), **kw)
+        if f == "spinless":
+            return fermionchain.Fermionic_Chain(a, **kw)
+        if f == "interleaved":
+            return fermionchain.Spinful_Fermionic_Chain(a, **kw)
+        if f == "native":
+            return fermionchain.Spinful_Fermionic_Chain_Native(a, **kw)
+        if f == "boson":
+            return bosonchain.Bosonic_Chain(len(a), maxnb=list(a), **kw)
+        if f == "spinboson":
+            return bosonchain.SpinBoson_Chain(list(a), **kw)
+        if f == "mixed":
+            return mixedchain.Mixed_Spin_Fermion_Chain(list(a), **kw)
+        return parafermionchain.Parafermionic_Chain(a[0], Z=a[1], **kw)
+
+    # --------------------------------------------------------- the names
+    def names(self, i, wide=False):
+        """The names of site i that ED and DMRG share, or with wide=True
+        those that the MPS site sets know as well"""
+        k, x = self.kinds[i]
+        if k == "s":
+            out = ["Sx", "Sy", "Sz"]
+            if wide and x in (1, 2, 4):
+                out += ["Sp", "Sm", "S+", "S-"]
+        elif k == "f":
+            out = ["C", "Cdag", "N", "C", "Cdag"]
+            if wide:
+                out += ["A", "Adag", "F"]
+        elif k == "e":
+            out = ["Cup", "Cdagup", "Cdn", "Cdagdn", "Nup", "Ndn", "Ntot"]
+            if wide:
+                out += ["Aup", "Adagup", "Adn", "Adagdn", "F", "Fup", "Fdn",
+                        "Sz", "S+", "S-"]
+        elif k == "b":
+            out = ["A", "Adag", "N", "X", "P", "N0", "N%d" % (x-1)]
+        else:
+            out = ["Sig", "SigDag", "Tau", "TauDag", "N"]
+        return out
+
+    def P1(self, name, i):
+        from dmrgpy import multioperator
+        M = self.D.op(name, i)
+        return P(multioperator.obj2MO([[name, int(i)]]), M,
+                 self.D.norms.get((name, i), 1.))
+
+    # ------------------------------------------------------- the charges
+    def _charges(self):
+        D = self.D
+        self.qn, self.qn_ed_only, z = {}, set(), np.zeros(D.dim, dtype=int)
+        parts = {}
+        for i, (k, x) in enumerate(self.kinds):
+            d = D.digits[i]
+            if k == "s":
+                parts.setdefault("Sz", []).append(x-2*d)
+            elif k == "f":
+                parts.setdefault("Nf", []).append(d)
+                if x is not None:
+                    parts.setdefault("Sz", []).append(d*(1-2*x))
+            elif k == "e":
+                up, dn = d % 2, d//2
+                parts.setdefault("Nf", []).append(up+dn)
+                parts.setdefault("Sz", []).append(up-dn)
+            elif k == "b":
+                parts.setdefault("Nb", []).append(d)
+        if self.fam != "para":
+            self.qn = {k: sum(v, z) for k, v in parts.items()}
+        if self.fam == "interleaved":
+            self.qn_ed_only = {"Sz"}
+        if self.fam in ("mixed", "spinboson"):
+            # no single quantity that every site of these chains carries
+            self.qn_ed_only = set(self.qn)
+
+    def sector(self, rng, ed=False):
+        """(sector, its basis states) with at least two states, or None"""
+        names = [k for k in sorted(self.qn) if ed or k not in
+                 self.qn_ed_only]
+        if not names:
+            return None
+        if len(names) > 1 and rng.random() < 0.35:
+            names = [str(rng.choice(names))]
+        for _ in range(20):
+            k = int(rng.integers(self.D.dim))
+            sec = {q: int(self.qn[q][k]) for q in names}
+            sel = np.ones(self.D.dim, dtype=bool)
+            for q, v in sec.items():
+                sel &= self.qn[q] == v
+            if np.sum(sel) >= 2:
+                return sec, np.nonzero(sel)[0]
+        return None
+
+    # --------------------------------------------------- the ladder terms
+    def ladders(self):
+        """[(raising operator, its charges)] and the diagonal operators,
+        the pieces of a Hamiltonian that conserves every charge"""
+        up, diag = [], []
+        for i, (k, x) in enumerate(self.kinds):
+            o = lambda name: self.P1(name, i)
+            if k == "s":
+                up.append((o("Sx")+1j*o("Sy"), (("Sz", 2),), i))
+                diag += [o("Sz"), o("Sz")*o("Sz")] if x > 1 else [o("Sz")]
+            elif k == "f":
+                q = (("Nf", 1),) if x is None else (("Nf", 1),
+                                                    ("Sz", 1-2*x))
+                up.append((o("Cdag"), q, i))
+                diag.append(o("N"))
+            elif k == "e":
+                up.append((o("Cdagup"), (("Nf", 1), ("Sz", 1)), i))
+                up.append((o("Cdagdn"), (("Nf", 1), ("Sz", -1)), i))
+                diag += [o("Nup"), o("Ndn")]
+            elif k == "b":
+                up.append((o("Adag"), (("Nb", 1),), i))
+                diag += [o("N"), o("N")*o("N")]
+            else:
+                up.append((o("SigDag"), (), i))
+                diag.append(o("Tau")+o("TauDag"))
+        return up, diag
+
+    def rand_H(self, rng, sym=True, scale=1., nterms=None, field=True,
+               real=False):
+        """A random Hermitian H: hoppings or exchanges of any range with
+        complex amplitudes, density interactions, three-operator terms, a
+        constant and random onsite terms that lift degeneracies.
+        sym=True conserves every charge of the chain."""
+        up, diag = self.ladders()
+        nterms = nterms or int(rng.integers(3, 9))
+        H = None
+
+        def add(x):
+            nonlocal H
+            H = x if H is None else H+x
+
+        def amp():
+            z = rng.normal()+(0 if real or rng.random() < .4
+                              else 1j*rng.normal())
+            return complex(z) if np.iscomplexobj(z) else float(z)
+        for i in range(1, len(up)):  # connected: every ladder to one before
+            same = [b for b in up[:i] if b[1] == up[i][1]]
+            if same:
+                b = same[-1] if rng.random() < .6 else same[
+                    int(rng.integers(len(same)))]
+                t = amp()*up[i][0]*b[0].dag()
+                add(t+t.dag())
+        for _ in range(nterms):
+            r = rng.random()
+            a = up[int(rng.integers(len(up)))]
+            if r < .35:
+                same = [b for b in up if b[1] == a[1]]
+                b = same[int(rng.integers(len(same)))]
+                t = amp()*a[0]*b[0].dag()
+            elif r < .55:
+                d = diag[int(rng.integers(len(diag)))]
+                same = [b for b in up if b[1] == a[1]]
+                b = same[int(rng.integers(len(same)))]
+                t = amp()*a[0]*d*b[0].dag()     # three operators
+            else:
+                d, e = [diag[int(k)] for k in rng.integers(len(diag),
+                                                           size=2)]
+                t = float(rng.normal())*d*e
+            add(t+t.dag())
+        if not sym:
+            for _ in range(int(rng.integers(1, 4))):
+                a, b = [up[int(k)][0] for k in rng.integers(len(up), size=2)]
+                if self.kinds[up[0][2]][0] in "sbz" and rng.random() < .5 \
+                        and not any(self.ferm):
+                    t = amp()*a
+                else:
+                    t = amp()*a*b
+                if t.nt:
+                    add(t+t.dag())
+        if field:
+            for d in diag:
+                add(float(rng.uniform(-1, 1))*d)
+        if rng.random() < .5:
+            H = H+float(rng.normal()*3)
+        if scale != 1.:
+            H = float(scale)*H
+        return H
+
+    # ------------------------------------------------ the basis of the ED
+    def ed_perm(self):
+        """The ED index of every state of the MPS basis"""
+        D = self.D
+        idx = np.zeros(D.dim, dtype=np.int64)
+        if self.fam == "spin":
+            stride = 1
+            for i in range(self.n):  # first site fastest, m upwards
+                idx += (D.dims[i]-1-D.digits[i])*stride
+                stride *= D.dims[i]
+            return idx
+        if self.fam in ("spinless", "interleaved"):
+            for i in range(self.n):
+                idx += D.digits[i] << i
+            return idx
+        if self.fam == "native":
+            for i in range(self.n):
+                idx += (D.digits[i] % 2) << (2*i)
+                idx += (D.digits[i]//2) << (2*i+1)
+            return idx
+        return np.arange(D.dim)
+
+    def from_ed(self, A):
+        """A matrix or a vector of the full-space ED in the MPS basis"""
+        p = self.ed_perm()
+        if A.ndim == 1:
+            return np.asarray(A)[p]
+        return sp.csr_matrix(A)[p, :][:, p]
+
+    def to_ed(self, v):
+        out = np.zeros(self.D.dim, dtype=complex)
+        out[self.ed_perm()] = v
+        return out
+
+
+# ================================================================= states
+
+def arrays_of(v, dims):
+    """The site arrays (left, site, right) of a dense vector"""
+    out, left = [], 1
+    m = np.asarray(v, dtype=complex).reshape(1, -1)
+    for d in dims[:-1]:
+        u, s, vh = np.linalg.svd(m.reshape(left*d, -1), full_matrices=False)
+        k = max(1, int(np.sum(s > 1e-15*max(s[0], 1e-300))))
+        out.append(np.ascontiguousarray(u[:, :k].reshape(left, d, k)))
+        m = s[:k, None]*vh[:k]
+        left = k
+    out.append(np.ascontiguousarray(m.reshape(left, dims[-1], 1)))
+    return out
+
+
+def mps_of(chain, m, v):
+    from dmrgpy import mpsinterop, mps
+    w = mpsinterop.from_arrays(chain, arrays_of(v, m.D.dims))
+    if not isinstance(w, mps.MPS):  # a bare handle
+        w = mps.MPS(chain, cpp_handle=w)
+    return w
+
+
+def vec(m, wf):
+    """The dense vector of a state in the MPS basis, whatever solver it is
+    of (an ED state of a sector is scattered to the full space)"""
+    if hasattr(wf, "v"):
+        v = np.asarray(wf.v).reshape(-1)
+        cols = getattr(wf.MBO, "_sector_cols", None)
+        if cols is not None and len(v) != m.D.dim:
+            w = np.zeros(m.D.dim, dtype=complex)
+            w[np.asarray(cols)] = v
+            v = w
+        return m.from_ed(v)
+    from dmrgpy import mpsinterop
+    arrs = [np.asarray(a) for a in mpsinterop.export_arrays(wf)]
+    v = arrs[0][0]
+    for a in arrs[1:]:
+        v = np.tensordot(v, a, axes=(-1, 0))
+    return v.reshape(-1)
+
+
+def rvec(rng, m, cols=None, real=False):
+    """A random vector, on the states cols when given"""
+    v = np.zeros(m.D.dim, dtype=complex)
+    cols = np.arange(m.D.dim) if cols is None else cols
+    x = rng.normal(size=len(cols))
+    if not real:
+        x = x+1j*rng.normal(size=len(cols))
+    v[cols] = x/np.linalg.norm(x)
+    return v
+
+
+def rnum(rng, zero=False):
+    """A number of any type a user could write"""
+    k = int(rng.integers(8 if zero else 7))
+    x = float(np.round(rng.normal(), 3)) or 0.5
+    return [x, int(rng.integers(1, 4)), complex(x, rng.normal()),
+            np.float64(x), np.complex128(x+0.3j), np.int64(2),
+            np.float32(0.5), 0][k]
+
+
+def monomial(rng, m, wide, k):
+    out, i = None, int(rng.integers(m.n))
+    for _ in range(k):
+        if rng.random() < .6:
+            i = int(rng.integers(m.n))
+        f = m.P1(str(rng.choice(m.names(i, wide))), i)
+        out = f if out is None else out*f
+    return out
+
+
+def tree(rng, m, depth, wide=False):
+    """A random expression of operators, numbers, products and daggers"""
+    r = rng.random()
+    if depth == 0 or r < .15:
+        return monomial(rng, m, wide, int(rng.integers(1, 5)))
+    a = tree(rng, m, depth-1, wide)
+    if r < .42:
+        b = tree(rng, m, depth-1, wide)
+        return a+b if rng.random() < .6 else a-b
+    if r < .62:
+        b = tree(rng, m, depth-1, wide)
+        return a*b if a.nt*b.nt <= 40 else a+b
+    if r < .72:
+        x = rnum(rng, zero=rng.random() < .1)
+        return a*x if rng.random() < .4 else (
+            x*a if rng.random() < .6 or x == 0 else a/x)
+    if r < .82:
+        x = rnum(rng)
+        return [lambda: a+x, lambda: x+a, lambda: a-x,
+                lambda: x-a][int(rng.integers(4))]()
+    if r < .9:
+        return a.dag()
+    if r < .93:
+        return -a
+    b = monomial(rng, m, wide, int(rng.integers(1, 3)))
+    return a*b-b*a if a.nt <= 25 else a
+
+
+def pick(rng, xs):
+    return xs[int(rng.integers(len(xs)))]
+
+
+# ============================================ f2: chains, states, bases, fits
+DOC = """Random walks over chains that are solved, copied, pickled, moved to
+the other backend, put in and out of conserved sectors, given states and
+MPOs of each other, each step compared with a dense matrix built here; and
+Gaussian states, Gaussian bases and effective Hamiltonians against dense
+vectors.
+
+usage: f2.py [seed0] [seconds]     (0 1200)
+       f2.py <seed> 0              one seed, every check printed
+
+seed % 4 == 3 is a Gaussian or an effective-Hamiltonian case, the others
+are walks.
+"""
+
+
+def f2_seed(run, seed):
+    rng = np.random.default_rng(seed)
+    if seed % 4 != 3:
+        return Walk(run, rng, seed).go()
+    if rng.random() < .6:
+        return gaussian(run, rng)
+    return effective(run, rng)
+
+
+class Item:
+    """A chain of the walk with what it should answer. state is None when
+    the next read is the ground state of the current space, or the state
+    it holds: v the vector (None when it is not unique), E the energy and
+    the tolerances of both."""
+    count = 0
+
+    def __init__(self, c, iv, H, sym):
+        Item.count += 1
+        self.k = Item.count
+        self.c, self.iv, self.H, self.sym = c, iv, H, sym
+        self.sec, self.cols, self.state = None, None, None
+        self.solved, self.mpo, self.dead = False, False, False
+
+
+class Walk:
+    def __init__(self, run, rng, seed):
+        self.run, self.rng, self.seed = run, rng, seed
+        fam = str(rng.choice(FAMS, p=[.24, .16, .13, .13, .1, .06, .12,
+                                      .06]))
+        while True:
+            self.m = Model(rng, fam=fam, maxdim=260, mindim=8)
+            if self.m.n >= 3:
+                break
+        m = self.m
+        self.scale = 1. if rng.random() < .6 else float(
+            10**rng.uniform(-3, 3))
+        self.cutoff = float(pick(rng, [1e-14, 1e-13, 1e-12]))
+        self.tr = 10*np.sqrt(m.n*self.cutoff)+1e-9
+        self.settings = dict(maxm=100, nsweeps=20, cutoff=self.cutoff)
+        self.ladder_ok = all(k[1] in (1, 2, 4) for k in m.kinds
+                             if k[0] == "s")
+        self.items, self.ops, self.hist, self.nfile = [], [], [], 0
+        self.eigs = {}
+        Item.count = 0
+        run.case = "%s scale=%.3g cutoff=%.0e" % (m.desc, self.scale,
+                                                  self.cutoff)
+
+    # ------------------------------------------------------------ helpers
+    def hist_note(self):
+        return "steps="+",".join(self.hist[-9:])
+
+    def ck(self, name, fn, must=True):
+        ok = self.run.check(name, fn, must=must, note=self.hist_note())
+        return ok
+
+    def fresh(self, iv=None):
+        rng, m = self.rng, self.m
+        iv = iv or (3 if rng.random() < .5 else "python")
+        sym = bool(rng.random() < .75) or not m.qn
+
+        def make():
+            H = m.rand_H(rng, sym=sym, scale=self.scale)
+            c = m.new(iv, **self.settings)
+            c.set_hamiltonian(H.o)
+            return Item(c, iv, H, sym)
+        it = self.run.step("build chain", make, note=self.hist_note())
+        if it is not None:
+            self.items.append(it)
+            self.hist.append("new%d:%s%s" % (it.k, iv, "" if sym else
+                                             "(no charge)"))
+        return it
+
+    def eig(self, it, cols="own"):
+        """(levels, vectors on the full space, spread) of the H of a chain
+        in its sector, or in the full space with cols=None"""
+        if isinstance(cols, str):
+            cols = it.cols
+        key = (id(it.H), None if cols is None else
+               np.asarray(cols).tobytes())
+        if key not in self.eigs:
+            idx = np.arange(self.m.D.dim) if cols is None else cols
+            e, u = np.linalg.eigh(full(it.H.M[idx, :][:, idx]))
+            U = np.zeros((self.m.D.dim, len(e)), dtype=complex)
+            U[idx, :] = u
+            top = max(abs(e[0]), abs(e[-1]), e[-1]-e[0], 1e-3*it.H.g)
+            self.eigs[key] = (e, U, top, it.H)  # H kept alive for its id
+        return self.eigs[key][:3]
+
+    def unique(self, it):
+        """The ground vector of the chain's space, None when the gap is
+        too small for a comparison of states"""
+        e, U, w = self.eig(it)
+        if len(e) == 1:
+            return U[:, 0]
+        return U[:, 0] if e[1]-e[0] > 0.03*w else None
+
+    def expected(self, it):
+        """(energy, tolerance, vector or None, tolerance)"""
+        if it.state is not None:
+            s = it.state
+            return s["E"], s["etol"], s["v"], s["vtol"]
+        e, U, w = self.eig(it)
+        return e[0], 3e-6*w, self.unique(it), 5e-4
+
+    def obs(self, it):
+        """A random operator that conserves every charge"""
+        rng, m = self.rng, self.m
+        up, diag = m.ladders()
+        a = up[int(rng.integers(len(up)))]
+        same = [b for b in up if b[1] == a[1]]
+        b = same[int(rng.integers(len(same)))]
+        return complex(rng.normal(), rng.normal())*a[0]*b[0].dag() \
+            + 0.5*diag[int(rng.integers(len(diag)))]
+
+    def vector(self, it):
+        return rvec(self.rng, self.m, it.cols)
+
+    def other(self, it):
+        xs = [x for x in self.items if x is not it and not x.dead]
+        return pick(self.rng, xs) if xs else it
+
+    # ------------------------------------------------------------ actions
+    def energy(self, it):
+        E, etol, v, vtol = self.expected(it)
+        ok = self.ck("energy", lambda: cmp(it.c.gs_energy(), E, etol,
+                                           "chain %d" % it.k),
+                     must=not it.mpo)
+        it.solved = True
+        return ok
+
+    def vev(self, it):
+        E, etol, v, vtol = self.expected(it)
+        O = self.obs(it)
+
+        def f():
+            out = []
+            e = it.c.vev(it.c.get_hamiltonian()) if not it.mpo and \
+                self.rng.random() < .3 else None
+            if e is not None:
+                out.append(cmp(e, E, etol+self.tr*it.H.g, "vev(H)"))
+            x = it.c.vev(O.o)
+            if v is not None:
+                out.append(cmp(x, np.vdot(v, O.M@v), vtol*O.g,
+                               "vev chain %d" % it.k))
+            return out
+        ok = self.ck("vev", f, must=not it.mpo)
+        it.solved = True
+        return ok
+
+    def state(self, it):
+        E, etol, v, vtol = self.expected(it)
+
+        def f():
+            x = vec(self.m, it.c.get_gs())
+            out = [cmp(np.linalg.norm(x), 1, 1e-6, "norm")]
+            Hx = it.H.M@x
+            out.append(cmp(np.vdot(x, Hx).real, E, etol+self.tr*it.H.g,
+                           "energy of get_gs"))
+            if v is not None:
+                out.append(cmp(abs(np.vdot(v, x)), 1, 1e-4, "overlap"))
+            return out
+        ok = self.ck("get_gs", f, must=not it.mpo)
+        it.solved = True
+        return ok
+
+    def ed(self, it):
+        e, U, w = self.eig(it)
+
+        def f():
+            got = it.c.get_excited(n=min(3, len(e)), mode="ED")
+            return [cmp(it.c.gs_energy(mode="ED"), e[0], 1e-8*w, "E0"),
+                    cmp(np.sort(np.real(got)), e[:min(3, len(e))], 1e-7*w,
+                        "levels")]
+        # an ED object cannot read a Hamiltonian given as an MPO
+        return self.ck("ED of a chain", f, must=not it.mpo)
+
+    def excited(self, it):
+        e, U, w = self.eig(it)
+        n = int(self.rng.integers(2, 5))
+        if it.state is not None or len(e) < n+3:
+            return True
+
+        def f():
+            got = np.sort(np.real(it.c.get_excited(n=n)))
+            return cmp(got, e[:n], 3e-5*w, "n=%d" % n)
+        ok = self.ck("get_excited", f, must=not it.mpo)
+        it.solved = True
+        return ok
+
+    def copy(self, it):
+        from copy import deepcopy
+        how = pick(self.rng, ["copy", "clone", "deepcopy"])
+
+        def f():
+            c = deepcopy(it.c) if how == "deepcopy" else getattr(it.c, how)()
+            x = Item(c, it.iv, it.H, it.sym)
+            x.sec, x.cols, x.mpo = it.sec, it.cols, it.mpo
+            return x
+        x = self.run.step("copy", f, note=self.hist_note())
+        if x is None:
+            return False
+        self.items.append(x)
+        self.hist.append("=%d" % x.k)
+        ok = self.energy(x)
+        if self.rng.random() < .5:  # the original answers as before
+            ok = self.energy(it) and ok
+        x.dead = not ok
+        return True
+
+    def switch(self, it):
+        new = "python" if it.iv == 3 else 3
+        if it.mpo:
+            return True
+        ok = self.ck("switch backend", lambda: (
+            it.c.setup_python() if new == "python"
+            else it.c.setup_cpp(version=3)))
+        it.iv, it.state, it.solved = new, None, False
+        return ok and self.energy(it)
+
+    def sector(self, it):
+        s = self.m.sector(self.rng)
+        if s is None or not self.ladder_ok:
+            return True
+        sec, cols = s
+        self.hist.append(str(sec).replace(" ", ""))
+        if not it.sym:
+            if it.mpo:
+                return True
+            c = self.m.D
+            q = it.H.M.tocoo()
+            ins = np.zeros(c.dim, dtype=bool)
+            ins[cols] = True
+            k = np.abs(q.data) > 1e-7*it.H.g
+            if not np.any(ins[q.row[k]] != ins[q.col[k]]):
+                return True
+
+            def f():
+                x = it.c.copy()
+                x.set_conserved_sector(**sec)
+                try:
+                    x.gs_energy()
+                except ValueError:
+                    return says(True, True, "refused")
+                return says(False, True, "an H that breaks the charge is "
+                            "refused")
+            return self.ck("sector refuses H", f)
+        ok = self.ck("set sector", lambda: it.c.set_conserved_sector(**sec))
+        if not ok:
+            return False
+        it.sec, it.cols, it.state, it.solved = sec, cols, None, False
+        return self.energy(it)
+
+    def clear(self, it):
+        ok = self.ck("clear sector", lambda: it.c.set_conserved_sector())
+        it.sec, it.cols, it.state, it.solved = None, None, None, False
+        return ok and self.energy(it)
+
+    def promote(self, it):
+        if it.sec is None:
+            return True
+        if not it.solved and it.state is None:
+            if not self.energy(it):
+                return False
+        E, etol, v, vtol = self.expected(it)
+        ok = self.ck("promote_to_dense", lambda: it.c.promote_to_dense())
+        it.sec, it.cols = None, None
+        it.state = dict(E=E, etol=etol, v=v, vtol=vtol)
+        it.solved = True
+        if not ok:
+            return False
+        ok = self.energy(it)
+        ok = self.vev(it) and ok
+        if ok and v is not None:  # an operator that the sector forbade
+            up, _ = self.m.ladders()
+            O = up[int(self.rng.integers(len(up)))][0]
+            ok = self.ck("operator after promote", lambda: cmp(
+                np.linalg.norm(vec(self.m, O.o*it.c.get_gs())),
+                np.linalg.norm(O.M@v), 5e-4*O.g))
+        return ok
+
+    def set_gs(self, it):
+        v = self.vector(it)
+        src = self.other(it) if self.rng.random() < .4 else it
+        x = float(10**self.rng.uniform(-1, 1))
+        if src.sec is not None and src is not it:
+            src = it
+
+        def f():
+            it.c.set_gs(mps_of(src.c, self.m, x*v))
+        ok = self.ck("set_gs", f)
+        E = np.vdot(v, it.H.M@v).real
+        it.state = dict(E=E, etol=self.tr*it.H.g, v=v, vtol=3*self.tr)
+        it.solved = True
+        ok = ok and self.energy(it)
+        return ok and self.vev(it)
+
+    def set_H(self, it):
+        rng = self.rng
+        sym = it.sym or it.sec is not None
+        H = self.run.step("build H", lambda: self.m.rand_H(
+            rng, sym=sym, scale=self.scale), note=self.hist_note())
+        if H is None:
+            return False
+        mpo = it.iv == 3 and rng.random() < .45
+        src = self.other(it) if rng.random() < .4 else it
+        if src.iv != 3 or src.sec is not None:
+            src = it
+        if mpo:
+            self.hist.append("MPO of %d" % src.k)
+
+        def f():
+            it.c.set_hamiltonian(src.c.toMPO(H.o) if mpo else H.o)
+        ok = self.ck("set_hamiltonian", f)
+        it.H, it.mpo, it.state, it.solved = H, mpo, None, False
+        return ok and self.energy(it)
+
+    def files(self, it):
+        rng, m = self.rng, self.m
+        dst = self.other(it)
+        self.nfile += 1
+        name = os.path.join(tempfile.gettempdir(), "fuzzop_%d_%d_%d" % (
+            os.getpid(), self.seed, self.nfile))
+        v = self.vector(it)*float(10**rng.uniform(-1, 1))
+        nv = np.linalg.norm(v)
+
+        def f():
+            out = []
+            try:
+                w = mps_of(it.c, m, v)
+                if rng.random() < .5:
+                    it.c.save_state(w, name)
+                else:
+                    w.save(name)
+                y = dst.c.load_state(name)
+                out.append(cmp(vec(m, y), v, 2*self.tr*nv, "MPS file %d->%d"
+                               % (it.k, dst.k)))
+                O = self.obs(dst)
+                inside = dst.cols is None or np.linalg.norm(
+                    v[dst.cols]) > nv*(1-1e-12)
+                if inside:
+                    out.append(cmp(dst.c.vev(O.o, wf=y),
+                                   np.vdot(v, O.M@v)/nv**2, 3*self.tr*O.g,
+                                   "vev of the loaded state"))
+            finally:
+                if os.path.exists(name+".npz"):
+                    os.remove(name+".npz")
+            return out
+        return self.ck("state files", f)
+
+    def ed_files(self, it):
+        from dmrgpy.edtk.edchain import State
+        m, name = self.m, os.path.join(tempfile.gettempdir(), "fuzzed_%d_%d"
+                                       % (os.getpid(), self.seed))
+        if it.mpo:
+            return True
+        v = self.vector(it)
+
+        def f():
+            ed = it.c.get_ED_obj()
+            x = m.to_ed(v)
+            if ed._sector_cols is not None:
+                x = x[np.asarray(ed._sector_cols)]
+            try:
+                it.c.save_state(State(x, ed), name)
+                y = it.c.load_state(name)
+            finally:
+                if os.path.exists(name+".npz"):
+                    os.remove(name+".npz")
+            O = self.obs(it)
+            return [cmp(vec(m, y), v, 1e-12, "ED file"),
+                    cmp(it.c.vev(O.o, wf=y, mode="ED"), np.vdot(v, O.M@v),
+                        1e-9*O.g, "ED vev")]
+        return self.ck("ED state files", f)
+
+    def exchange(self, it):
+        """States of one chain used by another one"""
+        from dmrgpy import mpsinterop
+        m, b = self.m, self.other(it)
+        v, w = self.vector(it), self.vector(b)
+        O = self.obs(b)
+        inside = b.cols is None or np.linalg.norm(v[b.cols]) > 1-1e-12
+
+        def f():
+            x, y = mps_of(it.c, m, v), mps_of(b.c, m, w)
+            tr = 3*self.tr
+            out = [cmp(b.c.overlap(y, x), np.vdot(w, v), tr, "overlap"),
+                   cmp(x.dot(y), np.vdot(v, w), tr, "dot"),
+                   cmp(vec(m, b.c.summps(y, x)), v+w, 2*tr, "sum"),
+                   cmp(vec(m, x-1j*y), v-1j*w, 2*tr, "x-iy")]
+            try:
+                z = b.c.import_mps(x)
+                out.append(says(inside, True, "import accepted"))
+                if inside:
+                    out.append(cmp(vec(m, z), v, 4e-4, "import"))
+                    out.append(cmp(b.c.vev(O.o, wf=x), np.vdot(v, O.M@v),
+                                   1e-3*O.g, "vev of the other's state"))
+                    out.append(cmp(vec(m, O.o*z), O.M@v, 1e-3*O.g, "O*z"))
+            except mpsinterop.SectorWeightError:
+                out.append(says(not inside, True, "import refused"))
+            return out
+        return self.ck("states between chains", f)
+
+    def make_op(self, it):
+        A, B = self.obs(it), self.obs(it)
+        how = int(self.rng.integers(5))
+
+        def f():
+            a, b = it.c.toMPO(A.o), it.c.toMPO(B.o)
+            return [lambda: (a, A), lambda: (a*b, A*B),
+                    lambda: (a+2j*b, A+2j*B),
+                    lambda: ((a*b).get_dagger(), (A*B).dag()),
+                    lambda: (a-b, A-B)][how]()
+        x = self.run.step("build MPO", f, note=self.hist_note())
+        if x is None:
+            return False
+        self.ops.append((x[0], x[1], it))
+        return self.use_op(it)
+
+    def use_op(self, it):
+        """An MPO built some steps ago, on a state of any chain"""
+        if not self.ops:
+            return True
+        m = self.m
+        o, O, owner = pick(self.rng, self.ops)
+        if owner.dead:
+            return True
+        src = owner if owner.sec is not None else pick(self.rng, [
+            x for x in self.items if not x.dead])
+        self.hist.append("op of %d" % owner.k)
+        cols = owner.cols
+        v = rvec(self.rng, m, cols if src is owner else src.cols)
+
+        def f():
+            tr = 6*self.tr
+            out = [cmp(vec(m, o*mps_of(src.c, m, v)), O.M@v, tr*O.g,
+                       "op of %d on a state of %d" % (owner.k, src.k)),
+                   cmp(o.trace(), O.M.diagonal().sum(), tr*O.g*m.D.dim,
+                       "trace")]
+            if self.rng.random() < .4:
+                P2 = self.obs(owner)
+                out.append(cmp(vec(m, (o*o+owner.c.toMPO(P2.o))
+                                   * mps_of(owner.c, m, v)),
+                               O.M@(O.M@v)+P2.M@v, tr*(O.g**2+P2.g),
+                               "o*o+new"))
+            return out
+        return self.ck("old MPO", f)
+
+    def pickled(self, it):
+        import pickle
+        m = self.m
+        O = self.obs(it)
+        v = self.vector(it)
+        if it.iv != "python":
+            return self.ck("pickle operator", lambda: mcmp(
+                m.D.of_mo(pickle.loads(pickle.dumps(O.o)))[0], O.M,
+                1e-12*O.g))
+
+        def f():
+            c = pickle.loads(pickle.dumps(it.c))
+            w = pickle.loads(pickle.dumps(mps_of(it.c, m, v)))
+            x = Item(c, it.iv, it.H, it.sym)
+            x.sec, x.cols, x.mpo = it.sec, it.cols, it.mpo
+            self.new_item = x
+            e = c.gs_energy()
+            lev, _, wd = self.eig(it)
+            E, etol, _, _ = self.expected(it)
+            cand = [(lev[0], 3e-6*wd), (E, etol)]
+            best = min(cand, key=lambda y: abs(e-y[0])/y[1])
+            return [cmp(vec(m, w), v, 2*self.tr, "pickled state"),
+                    cmp(c.vev(O.o, wf=w), np.vdot(v, O.M@v),
+                        3*self.tr*O.g, "vev of both"),
+                    cmp(vec(m, O.o*w), O.M@v, 3*self.tr*O.g, "O*w"),
+                    cmp(it.c.vev(O.o, wf=w), np.vdot(v, O.M@v),
+                        3*self.tr*O.g, "on the original"),
+                    cmp(e, best[0], best[1], "energy")]
+        self.new_item = None
+        return self.ck("pickle a chain", f)
+
+    # ----------------------------------------------------------------- go
+    def go(self):
+        rng = self.rng
+        self.fresh()
+        self.fresh()
+        acts = [("energy", 1.), ("vev", 1.), ("state", 1.), ("ed", 1.),
+                ("excited", .7), ("copy", 1.2), ("switch", 1.3),
+                ("sector", 2.), ("clear", .5), ("promote", 1.2),
+                ("set_gs", 1.2), ("set_H", 1.2), ("files", 1.),
+                ("ed_files", .5), ("exchange", 1.6), ("make_op", 1.2),
+                ("use_op", 1.6), ("pickled", .8)]
+        p = np.array([a[1] for a in acts])
+        t0 = time.time()
+        for _ in range(int(rng.integers(8, 16))):
+            live = [x for x in self.items if not x.dead]
+            if len(live) < 2:
+                self.fresh()
+                live = [x for x in self.items if not x.dead]
+                if not live:
+                    return
+            if len(live) > 4:
+                live[0].dead = True
+                live = live[1:]
+            if time.time()-t0 > 45:
+                break
+            it = pick(rng, live)
+            name = acts[int(rng.choice(len(acts), p=p/p.sum()))][0]
+            self.hist.append("%s(%d)" % (name, it.k))
+            if not getattr(self, name)(it):
+                it.dead = True   # what follows would only repeat it
+                self.ops = [o for o in self.ops if o[2] is not it]
+
+
+# ============================================== Gaussian states and bases
+
+def gaussian(run, rng):
+    fam = str(pick(rng, ["spinless", "interleaved"]))
+    m = Model(rng, fam=fam, maxdim=256, mindim=16)
+    D, N = m.D, m.n
+    iv = 3 if rng.random() < .5 else "python"
+    scale = 1. if rng.random() < .5 else float(10**rng.uniform(-3, 3))
+    cutoff = 1e-14
+    eig = float(pick(rng, [1e-8, 1e-10, 1e-12]))
+    orb = N//2
+    spinful = fam == "interleaved"
+    run.case = "%s iv=%s scale=%.3g eigval_cutoff=%.0e" % (m.desc, iv, scale,
+                                                           eig)
+
+    def herm(k):
+        x = rng.normal(size=(k, k))+1j*rng.normal(size=(k, k))
+        if rng.random() < .5:  # short range and complex
+            x = np.triu(np.tril(x, 1), -1)
+        return scale*(x+x.conj().T)/2
+    byorb = spinful and rng.random() < .6
+    h = herm(orb if byorb else N)
+    hm = np.kron(h, np.eye(2)) if byorb else h
+    Cd = [m.P1("Cdag", i) for i in range(N)]
+    C = [m.P1("C", i) for i in range(N)]
+
+    def quad(a):
+        out = 0*Cd[0]*C[0]
+        for i in range(N):
+            for j in range(N):
+                if a[i, j] != 0:
+                    out = out+complex(a[i, j])*(Cd[i]*C[j])
+        return out
+    H0 = run.step("build H", lambda: quad(hm))
+    fc = run.step("build chain", lambda: m.new(iv, maxm=128, nsweeps=20,
+                                               cutoff=cutoff))
+    if H0 is None or fc is None:
+        return
+    if run.step("set_hamiltonian", lambda: (fc.set_hamiltonian(H0.o),
+                                            1)) is None:
+        return
+    e, u = np.linalg.eigh(hm)
+    nf = int(rng.integers(0, N+1))
+    if byorb:
+        nf = 2*int(rng.integers(0, orb+1))
+    level_ok = nf in (0, N) or e[nf]-e[nf-1] > 1e-5*np.max(np.abs(e))
+    phi = u[:, :nf]
+    cm = phi.conj()@phi.T
+    vac = np.zeros(D.dim, dtype=complex)
+    vac[0] = 1.
+
+    def slater(ph):
+        x = vac
+        for k in range(ph.shape[1]):
+            x = sum(ph[i, k]*(Cd[i].M@x) for i in range(N))
+        return x/np.linalg.norm(x)
+
+    def corr(x):
+        y = [C[i].M@x for i in range(N)]
+        return np.array([[np.vdot(y[i], y[j]) for j in range(N)]
+                         for i in range(N)])
+    dov = 1e-8+100*N*eig+100*N*cutoff   # 1-|overlap|
+    dcm = 20*np.sqrt(N*(eig+cutoff))+1e-9
+    big = np.max(np.abs(e))
+
+    def compare(wf, x, ed, what):
+        a, b = (1e-9, 1e-8) if ed else (dov, dcm)
+        y = vec(m, wf)
+        md = dict(mode="ED") if ed else {}
+        return [cmp(np.linalg.norm(y), 1, 1e-7, what+" norm"),
+                cmp(abs(np.vdot(x, y)), 1, a, what+" overlap"),
+                cmp(fc.get_correlation_matrix(wf=wf, **md), corr(x), b,
+                    what+" correlation matrix"),
+                cmp(fc.vev(H0.o, wf=wf, **md), np.vdot(x, H0.M@x),
+                    b*N*N*big+1e-300, what+" energy")]
+
+    def states():
+        x = slater(phi)
+        out = []
+        for ed in (False, True):
+            kw = dict(eigval_cutoff=eig, mode="ED" if ed else "DMRG")
+            w = " ED" if ed else ""
+            out += compare(fc.get_gaussian_state(h=h, nf=nf, **kw), x, ed,
+                           "h nf"+w)
+            out += compare(fc.get_gaussian_state(cm=cm, **kw), x, ed,
+                           "cm"+w)
+        return out
+    if level_ok:
+        run.check("Slater state", states, must=True, note="nf=%d" % nf)
+
+    def gutz():
+        x = slater(phi)
+        for i in range(orb):
+            a, b = Cd[2*i].M@C[2*i].M, Cd[2*i+1].M@C[2*i+1].M
+            x = x-a@(b@x)
+        nx = np.linalg.norm(x)
+        if nx < 1e-2:
+            return None
+        x = x/nx
+        out = []
+        for ed in (False, True):
+            y = vec(m, fc.get_gaussian_state(
+                h=h, nf=nf, gutzwiller=True, eigval_cutoff=eig,
+                mode="ED" if ed else "DMRG"))
+            out.append(cmp(abs(np.vdot(x, y)), 1, 1e-8 if ed else
+                           dov/nx**2, "gutzwiller ed=%s" % ed))
+        return out
+    if spinful and level_ok:
+        run.check("Gutzwiller state", gutz, must=True, note="nf=%d" % nf)
+
+    def bdg():
+        k = orb if byorb else N
+        d = rng.normal(size=(k, k))+1j*rng.normal(size=(k, k))
+        d = 0.5*scale*(d+d.T if byorb else d-d.T)
+        dm = d
+        if byorb:
+            dm = np.zeros((N, N), dtype=complex)
+            dm[0::2, 1::2] = d
+            dm[1::2, 0::2] = -d.T
+        M = H0.M
+        for i in range(N):
+            for j in range(N):
+                t = 0.5*dm[i, j]*(Cd[i].M@Cd[j].M)
+                M = M+t+dag(t)
+        ev, U = np.linalg.eigh(full(M))
+        if ev[1]-ev[0] < 1e-3*(ev[-1]-ev[0]):
+            return None
+        x = U[:, 0]
+        out = []
+        for ed in (False, True):
+            kw = dict(eigval_cutoff=eig, mode="ED" if ed else "DMRG")
+            w = " ED" if ed else ""
+            out += compare(fc.get_gaussian_state(h=h, delta=d, **kw), x, ed,
+                           "h delta"+w)
+        y = []
+        for i in range(N):
+            y += [C[i].M@x, Cd[i].M@x]
+        G = np.array([[np.vdot(a, b) for b in y] for a in y])
+        G = 0.5*(G+G.conj().T)
+        out += compare(fc.get_gaussian_state(cm=G, eigval_cutoff=eig), x,
+                       False, "generalized cm")
+        return out
+    run.check("BdG state", bdg, must=True)
+
+    # ---- the rotated basis of an interacting impurity
+    if not level_ok:
+        return
+    fixed = [int(x) for x in rng.choice(orb if spinful else N, size=int(
+        rng.integers(1, 3)) if not spinful or orb > 1 else 1, replace=False)]
+    U0 = scale*float(rng.uniform(.5, 4))
+    Hint = H0
+
+    def interacting():
+        H = H0
+        if spinful:
+            for f in fixed:
+                H = H+U0*(Cd[2*f]*C[2*f]*Cd[2*f+1]*C[2*f+1])
+        elif len(fixed) > 1:
+            f, g = fixed
+            H = H+U0*(Cd[f]*C[f]*Cd[g]*C[g])
+        for i in range(N):
+            H = H+scale*float(rng.normal()*.3)*(Cd[i]*C[i])
+        return H+scale*float(rng.normal())
+    Hint = run.step("build H", interacting)
+    mb = pick(rng, [None, None, 3, 4])
+    note = "nf=%d fixed=%s maxblocksize=%s" % (nf, fixed, mb)
+    b = run.step("Gaussian basis", lambda: fc.get_gaussian_basis(
+        h=h, nf=nf, fixed=fixed, eigval_cutoff=eig, maxblocksize=mb),
+        note=note)
+    if b is None or Hint is None:
+        return
+
+    def rotated(V, M0):
+        """Hint with c_i^dag = sum_r conj(V[r,i]) f_r^dag"""
+        c = [sum((np.conj(V[r, i])*Cd[r].M for r in range(N)),
+                 sp.csr_matrix((D.dim, D.dim), dtype=complex))
+             for i in range(N)]
+        out = sp.csr_matrix((D.dim, D.dim), dtype=complex)
+        for t in M0.op:
+            x = D.I
+            for name, i in t[1:]:
+                if name == "Cdag":
+                    x = x@c[i]
+                elif name == "C":
+                    x = x@dag(c[i])
+                elif name != "Id":
+                    raise RuntimeError("script: unexpected name "+name)
+            out = out+complex(t[0])*x
+        return out
+
+    def basis(b_, what):
+        V = b_.V
+        modes = [k for f in fixed for k in ((2*f, 2*f+1) if spinful
+                                            else (f,))]
+        A, _ = D.of_mo(b_.rotate(Hint.o))
+        one = np.eye(N)
+        return [cmp(V@V.conj().T, one, 1e-11, what+" unitary"),
+                cmp(V[modes], one[modes], 1e-12, what+" fixed modes"),
+                cmp(V[:, modes], one[:, modes], 1e-12, what+" fixed col"),
+                mcmp(A, rotated(V, Hint.o), 1e-9*Hint.g, what+" rotate(H)")]
+    run.check("Gaussian basis", lambda: basis(b, "basis")+[
+        cmp(b.correlation_matrix(), b.V@cm@b.V.conj().T, 1e-10,
+            "reference")], must=True, note=note)
+
+    ev, U = np.linalg.eigh(full(Hint.M))
+    wd = max(ev[-1]-ev[0], abs(ev[0]))
+    clear = ev[1]-ev[0] > .02*wd
+
+    def solve():
+        out = []
+        for md in ("ED", "DMRG"):
+            tol = 1e-8 if md == "ED" else 3e-6
+            fc.set_gaussian_basis(b, H=Hint.o)
+            out.append(cmp(fc.gs_energy(mode=md), ev[0], tol*wd,
+                           md+" energy"))
+            if clear:
+                kw = dict(mode="ED") if md == "ED" else {}
+                out.append(cmp(b.original_correlation_matrix(**kw),
+                               corr(U[:, 0]), 1e-6 if md == "ED" else 2e-3,
+                               md+" original correlation matrix"))
+                nb = b.natural_basis(**kw)
+                out += basis(nb, md+" natural")
+                fc.set_gaussian_basis(nb)
+                out.append(cmp(fc.gs_energy(mode=md), ev[0], tol*wd,
+                               md+" energy, natural basis"))
+        return out
+    run.check("solve in the basis", solve, must=True, note=note)
+
+
+# ================================================= effective Hamiltonians
+
+def fit(h, ops):
+    """Real least squares of h on ops: (x, condition number, smallest
+    singular value, residual)"""
+    f = lambda a: np.concatenate([a.real.reshape(-1), a.imag.reshape(-1)])
+    A = np.array([f(o) for o in ops]).T
+    s = np.linalg.svd(A, compute_uv=False)
+    x = np.linalg.lstsq(A, f(h), rcond=None)[0]
+    cond = s[0]/max(s[-1], 1e-300) if A.shape[0] >= A.shape[1] else 1e300
+    return x, cond, s[-1], np.linalg.norm(A@x-f(h))
+
+
+def effective(run, rng):
+    from dmrgpy import effectivehamiltonian as eh
+    hub = rng.random() < .35
+    if hub:
+        while True:
+            m = Model(rng, fam="interleaved", maxdim=64, mindim=16)
+            if m.n in (4, 6):
+                break
+    else:
+        m = Model(rng, fam=str(pick(rng, ["spin", "spin", "spinless",
+                                          "native", "mixed", "boson"])),
+                  maxdim=140, mindim=12)
+        if m.n < 3:
+            return
+    D = m.D
+    iv = 3 if rng.random() < .5 else "python"
+    scale = 1. if rng.random() < .6 else float(10**rng.uniform(-3, 3))
+    run.case = "%s iv=%s scale=%.3g%s" % (m.desc, iv, scale,
+                                          " Hubbard" if hub else "")
+    L = m.n//2
+    if hub:
+        cu = [m.P1("C", 2*i) for i in range(L)]
+        cd = [m.P1("C", 2*i+1) for i in range(L)]
+
+        def model():
+            H, U = 0*cu[0].dag()*cu[0], float(rng.uniform(4, 30))
+            for i in range(L-1):
+                t = complex(1, rng.normal()*.5)
+                s = complex(1, rng.normal()*.5)
+                x = t*cu[i].dag()*cu[i+1]+s*cd[i].dag()*cd[i+1]
+                H = H+x+x.dag()
+            for i in range(L):
+                nu, nd = cu[i].dag()*cu[i], cd[i].dag()*cd[i]
+                H = H+U*(nu-.5)*(nd-.5)+float(rng.normal()*.02)*(nu-nd)
+            return scale*H
+        H = run.step("build H", model)
+    else:
+        H = run.step("build H", lambda: m.rand_H(rng, sym=bool(
+            rng.random() < .5), scale=scale))
+    c = run.step("build chain", lambda: m.new(iv, maxm=100, nsweeps=20,
+                                              cutoff=1e-13))
+    if H is None or c is None:
+        return
+    if run.step("set_hamiltonian", lambda: (c.set_hamiltonian(H.o),
+                                            1)) is None:
+        return
+    ev, U = np.linalg.eigh(full(H.M))
+    wd = max(ev[-1]-ev[0], 1e-300)
+
+    # <w_i|O|w_j> of any states
+    def representation():
+        from dmrgpy.edtk.edchain import State
+        k = int(rng.integers(2, 5))
+        vs = [rvec(rng, m) for _ in range(k)]
+        O = tree(rng, m, 1)
+        W = np.array(vs).T
+        ex = W.conj().T@(O.M@W)
+        ed = c.get_ED_obj()
+        return [cmp(eh.get_representation([mps_of(c, m, v) for v in vs],
+                                          O.o), ex, 1e-5*O.g+1e-300, "MPS"),
+                cmp(eh.get_representation([State(m.to_ed(v), ed) for v in
+                                           vs], O.o), ex, 1e-9*O.g+1e-300,
+                    "ED")]
+    run.check("get_representation", representation, must=True)
+
+    # the operators of the fit
+    ups, diags = m.ladders()
+
+    def herm_op():
+        if hub:
+            i, j = rng.choice(L, size=2, replace=False)
+            f = lambda i: ((cu[i].dag()*cd[i]+cd[i].dag()*cu[i])*.5,
+                           (cu[i].dag()*cd[i]-cd[i].dag()*cu[i])*(-.5j),
+                           (cu[i].dag()*cu[i]-cd[i].dag()*cd[i])*.5)
+            A, B = f(int(i)), f(int(j))
+            a, b = [int(x) for x in rng.integers(3, size=2)]
+            return A[a]*B[b] if rng.random() < .8 else A[2]
+        x = tree(rng, m, 0)
+        return x+x.dag()
+    k = int(rng.integers(1, 4))
+    ops = run.step("operators", lambda: [herm_op() for _ in range(k)])
+    if ops is None:
+        return
+    if hub:
+        n = 2**L
+    else:
+        cuts = [q for q in range(2, 9) if q < len(ev) and
+                ev[q]-ev[q-1] > 1e-2*wd]
+        if not cuts:
+            return
+        n = int(pick(rng, cuts))
+    if ev[n]-ev[n-1] < 1e-2*wd:
+        return
+    W = U[:, :n]
+    proj = None
+    if hub:
+        Q = D.I
+        for i in range(L):
+            nu, nd = cu[i].M.conj().T@cu[i].M, cd[i].M.conj().T@cd[i].M
+            Q = Q@(nu+nd-2*nu@nd)
+        if rng.random() < .7:
+            proj = "single"
+            X = Q@W
+            S = X.conj().T@X
+            s, w = np.linalg.eigh(S)
+            if s[0] < 1e-3:
+                return
+            W = X@(w@np.diag(s**-.5)@w.conj().T)
+    h = np.diag(ev[:n]).astype(complex)
+    mats = [W.conj().T@(o.M@W) for o in ops]+[np.eye(n, dtype=complex)]
+    x, cond, smin, res = fit(h, mats)
+    note = "n=%d nops=%d projector=%s cond=%.1e" % (n, k, proj, cond)
+    if cond > 1e4:
+        return
+    # the default cutoff on a coefficient is 1e-4 in the units of H
+    tol = 1e-4 if scale == 1. else 1e-7*wd
+
+    def heff(md):
+        kw = dict(tol=tol)
+        if proj:
+            kw["projector"] = eh.single_occupancy_projector(c)
+        got = np.array(c.get_heff(mode=md, n=n, operators=[o.o for o in
+                                                           ops], **kw))
+        ex = np.where(np.abs(x[:k]) > tol, x[:k], 0.)
+        near = np.abs(np.abs(x[:k])-tol) < .2*tol
+        got, ex = np.where(near, 0, got), np.where(near, 0, ex)
+        acc = 1e-8 if md == "ED" else 3e-4
+        size = wd+np.max(np.abs(x))*max(np.max(np.abs(a)) for a in mats)
+        return cmp(got, ex, acc*size/smin+(0 if md == "ED" else tol),
+                   md)
+    # below the units of 1 a clean cut can be refused as degenerate (known)
+    run.check("get_heff ED", lambda: heff("ED"), must=scale >= .1, note=note)
+    if D.dim <= 140 and n <= 6:
+        run.check("get_heff DMRG", lambda: heff("DMRG"), must=scale >= .1,
+                  note=note)
+
+    # the couplings between named operators reproduce H on the manifold
+    def couplings(method):
+        names = {"O%d" % i: o.o for i, o in enumerate(ops)}
+        kw = dict(tol=tol)
+        if proj:
+            kw["projector"] = eh.single_occupancy_projector(c)
+        got = eh.get_effective_hamiltonian_couplings(
+            c, mode="ED", n=n, method=method, operators=names, **kw)
+        prod = {}
+        for i in range(k):
+            for j in range(k):
+                prod[("O%d" % i, "O%d" % j)] = (
+                    mats[i]@mats[j] if method == "single" else
+                    W.conj().T@(ops[i].M@(ops[j].M@W)))
+        best = fit(h, list(prod.values())+[np.eye(n, dtype=complex)])[3]
+        rest = h-sum((got[q]*prod[q] for q in got),
+                     np.zeros((n, n), dtype=complex))
+        r = fit(rest, [np.eye(n, dtype=complex)])[3]
+        h0 = np.linalg.norm(h-np.trace(h)/n*np.eye(n))
+        size = max([np.linalg.norm(p) for p in prod.values()]+[0.])
+        return cmp(r, best, .25*h0+2*len(prod)*tol*size,
+                   method+" residual")
+    for method in ("single", "full"):
+        run.check("couplings", lambda: couplings(method), note=note)
+
+
+if __name__ == "__main__":
+    main(f2_seed)
 ````
 ## Refuted by the run
 
@@ -17405,3 +32470,173 @@ found them correct. Only the first bullet was run.
   sets, TEBD, KPM, NH-DMRG, DDMRG and VUMPS.
 - Units: apart from finding 109 the thresholds read in the solvers are
   relative to the scale of H.
+
+## Refuted by the run (hunt 6)
+
+- `atomgauss`: a Newton iteration for the zeros of the bath correlator in `open_wilson_chain` gives no gain. The output of the script was not kept, so there is no number here.
+- `larger`: the real form of the Taylor polynomial in the anneal of the purification is 1.42 to 1.94 times faster on v3 from 14 sites on, but its error is above the bound of the script. The other half of the same candidate is 133.
+
+## Left open (hunts 5 and 6)
+
+Items of the earlier list that are closed now:
+
+- The start expansion of `kondospectrumtk/dmrgtwotime.py` is in ecbf19a4 (136).
+- `gs_energy(maxit=)` on a non-Hermitian chain raises TypeError since e9848ad0 (`tests/test_audit_2026_12_23_hunt5a.py::test_non_hermitian_ground_state_refuses_an_unread_keyword`).
+- Two non-Hermitian levels closer than their residual are separated since e9848ad0 (`nhlevels._refine`, `tests/test_audit_2026_12_23_hunt5b.py::test_levels_closer_than_their_residual_are_separated`). In 48 draws per backend no energy was above the lowest level.
+
+Open, with a number:
+
+- In these 48 draws `<Sz>` of the returned state was still off by up to 3.2e-2 on v3 and 9.7e-3 on "python". The window of `_refine` was changed after the draws, and they were not repeated.
+- The Lindblad spectrum of an XX chain with V=10 has a gap of 0.006, and there `<Sz>` of the steady state is 0.24 off at the default step, as with the old step.
+- v3 VUMPS at D=40 on the Heisenberg cell of two sites stops after 101 s without convergence, at 9.1e-6. "python" takes 115 to 127 s.
+- The Kondo sum over levels has one timing that is slower than the sum over states: a ratio of 0.77 at 10 spins with a Dzyaloshinskii-Moriya coupling, T=4 and 21 biases. The timing with 121 biases was not kept.
+- `Chain::correlation_matrix_sweep` of v3 still contracts each pair twice. The NumPy sweep is 1.5 times faster at 32 sites and 2.9 times at 64.
+- Loose first sweeps of the direct CVM were measured and not taken: 143 s for 170 s at 20 sites, but 1.1 to 1.7 times more products at 10 to 12 sites.
+
+Open, by reading only:
+
+- A `dt` given to `get_krylov_spectrum` that is far from the scale of H is still silent.
+- `_refine` needs both levels among the snapshots. `nhfilter.py` uses `_select_ground` without `_refine`.
+- `evolve_imaginary_time(shift="ground")` can still meet a start without the ground state whose energy moves from the beginning, and the ED route drops overlaps below 1e-12.
+- `dbeta_half_step=0.05` of METTS is absolute and does not follow the units of H. `auto_anneal_method` and `imaginarytime._unit` read the largest coefficient of H, also when it belongs to a constant or to a field.
+- `rootndmrg.py` builds its shared Lanczos basis again for each `nkry`.
+- `_DENSE_EIG_MAX=256` of the infinite excitations and `PAIR_COST` of the ESR lines were not measured again after the faster routes. `ONE_TRAJECTORY_STATES=4` of the two-time Kondo term was not measured.
+- `su2=False` of `leading_log_dIdV` cannot be reached from `get_kondo_spectrum(order="LL")`. With one state per multiplet `info["coupling"]` is a maximum over fewer states, so it can be lower than before.
+- After a stopped flow `leading_log_dIdV` builds an array of biases times energy differences. By an estimate it reaches gigabytes at about 1000 states.
+- `metts_vev` on julia_live still builds one MPO per operator, and METTS builds the right environments again at every step.
+- A long product of MPOs keeps a long recipe, and saving it can meet the recursion limit of Python. An MPO Hamiltonian on a chain moved to julia_live gives an unclear error.
+- The ED of `SpinBoson_Chain` has no conserved sector. `Majorana_Chain` deletes `C`, `Cdag` and `N`, so inherited methods such as `get_density` fail.
+- `get_second_order_correlation_entropy` cuts eigenvalues above 1 to 1 without a warning.
+- The modes other than "scipy" of `edtk/tdtk.py` use `np.int`, which NumPy removed, and `multieigh` of `algebra/parallel.py` reads a name that is not defined. No caller of these routes was found.
+
+For the author:
+
+- The cookbook calls U of the atom the Hubbard interaction, but the model is -U S^2 - J L^2. Which name should the guide use?
+
+## Ruled out (hunt 6)
+
+By reading and by derivation on paper. Nothing in this list was run.
+
+- Kondo kernels: the step functions, F and the thermal kernels, also for kT far from the broadening.
+- Third-order Kondo sum: trace factors, signs of the direct and exchange diagrams, parity in the bias, the average over a degenerate manifold at T=0.
+- Kondo by DMRG: the second-order and potential terms, the two-time kernels, their time indices and phases.
+- Leading-log flow and NRG on the device against the host: exchange index order, dense output, weights.
+- Atoms: the matrices of the real d orbitals, L, S, L.S and the field, and the operator pairs of the tunneling spectra.
+- Gaussian states: the Givens and Bogoliubov-de Gennes circuits, the gates, the Gutzwiller projector, the rotations of the impurity basis.
+- Shared baths, the Kondo screening and cloud formulas, the Wilson chain recursion and its levels.
+- State transfer between chains, backends and files (`mpsinterop`, `statefile`), and the copies of a state.
+- `pyitensor`: matching of indices, truncation of the SVD, sum and application by density matrix.
+- Sums of states, the elementwise product and the disentangler.
+- Site matrices of spins, bosons, Z2 to Z4 parafermions and electrons on "python", v3, julia_live and ED.
+- Jordan-Wigner signs, strings on mixed chains, the splitting of an operator by charge.
+- The METTS estimator of a dynamical correlator, apart from 123.
+- KPM: the window, the doubling formulas and the numbers of the energy filter.
+- `qndmrg.py`, `mposet.py`, the canonical form of operators, the dual function of the maximum entropy method.
+- ESR: driven rate, homodyne signal, Korringa rates, Floquet blocks, units.
+- Berry phase, effective Hamiltonian, mean field, fidelity, participation and mutual entropies, gaps.
+- Infinite excitations: phases of the ansatz, resolvent, string sector, spectral weights and their sum rule.
+- Infinite window dynamics and static correlators on both backends, and the transform to (k, omega).
+- iDMRG: fixed points, transfer matrices, string expectation values.
+- Static sweeps: signs of fermion-odd pairs, the ladder form of S_i.S_j, normalization.
+- The anneal convention, `power_vev`, the pooled error bars of METTS.
+
+## Looked at and left (hunt 7)
+
+- `speedv3`: a stop for the penalized solves of the excited states on v3. The last five sweeps do no work, but without them the solves are only 1.28 times faster and the whole `get_excited(n=2)` 1.23 times, at 40 sites. This is below the bound of 1.3, and nothing was changed.
+- `certificates`: the error estimate of `submode="CVM"` for two distant sites. The claim is not confirmed. No point that was called converged is above the bound of the script. For the two ends of a dimerized chain the error is above the estimate in two of the cases, by a factor of 1.5 and 1.6.
+- `guide`: 133 code blocks of the guide and the README ran and passed. Their numbers were compared with dense matrices, closed formulas or the numbers printed in the page. Many of them were run at a smaller size than in the page. One block of `wilson-chains` did not pass and is in the open list.
+- `guide`, pages where every block passed: `index`, `models`, `operators`, `cookbook`, `ground-state`, `solver`, `starting-states`, `fidelity`, `excited-states`, `correlators`, `post-processing`, `entanglement`, `topology`, `mean-field`, `real-time`, `purification`, `correlator-methods`, `open-systems`, `non-hermitian`, `ysr-width`, `spin-excitations-sc` and `esr-stm`. For `performance` this holds for its first three blocks.
+- `guide`, pages where only a part of the blocks ran, and passed: `dynamical-correlators`, `infinite-chains`, `spin-chains-metal`, `superconductors`, `ysr-chains`, `nrg` and the README. The other blocks were too heavy, had no check, or were stopped by the time limit. `kondo-screening` and `nrg-spectra` were not reached, and `kondo`, `metts` and `thermal-averages` were left out of the lens.
+- `guide`: `open-systems.md` gave the default time steps as fixed numbers. This sentence was already corrected in 603a5781.
+
+## Left open (hunt 7)
+
+Items of the earlier lists that are closed now:
+
+- The Lindblad spectrum of an XX chain with V=10, where `<Sz>` was 0.24 off (155).
+- A `dt` given to `get_krylov_spectrum` that is far from the scale of H now warns (154).
+- `Chain::correlation_matrix_sweep` of v3 builds the closing block of each site once, so a pair costs one step of the environment and one product of two matrices. The new C++ code was not timed (`tests/test_audit_2026_12_23_cpp10.py::test_correlation_matrix_of_free_fermions`).
+
+Open, with a number:
+
+- The page `wilson-chains` prints -0.90 for the spin of the spin-boson chain, and its block gives -0.9068. The ground state of the block warns that it is not converged, with a change of 1.6e-5 in the last sweep. The number of the page or the sweeps of the block should change.
+- The magnons of 154 are still off at B=10 and B=20, with a warning. A possible way is to take the ground state out of the second branch of snapshots, as it is done for the steady state of a Lindbladian. This is a design step.
+- With fields of 20 along x the steady state of a Lindblad chain is 3.6e-2 off after the repetition, with a warning. The first guess of the step still follows such a field.
+- The new warnings can come when the result is right. The Hubbard dimer at U=8 and U=12 gives a `StepWarning` with its first four levels right to 3e-9. An Ising chain with a dephasing of 10 at a given dt=0.3 gives a `SteadyStateWarning` at an error of 7.4e-4.
+- The Hermiticity test of an MPO on v3 reads a Hermitian H as non-Hermitian when its couplings are multiplied by 1e5 at 20 and 60 sites, or by 1e3 at 100 sites. The result stays right, and only the slower Arnoldi steps are taken. A constant of 1e4 in H is read right.
+- `random_state(orthogonal=)` at 20 sites and `maxm=20` keeps an overlap of 7e-4 on "python" and 8.5e-4 on v3, by the truncation of the projected state. A plain random state has 1.4e-3 and 1.0e-3.
+- On "python" the lowest spin level of a Hubbard chain of 4 sites at U=1e4 comes at 2.92e-4 for 2.64e-4. v3 gives 2.64e-4.
+- `submode="CVMimag"` on a fermion chain of v3 was 0.116 of the peak off in one run, with no warning. Over 24 new chains the mean is 0.045 and the largest value 0.096, and the old code gives 0.047 and 0.081. The test now holds the median to 0.1 and each run to 0.2 (`tests/test_audit_2026_12_06_resolvent.py::test_cvmimag_curve_is_at_the_floor_of_the_continuation`).
+
+Open, by reading only:
+
+- A conserved sector of v3 and `tevol_method="TDVP_GSE"` keep the Lanczos steps under a non-Hermitian H. At strong loss they would end unconverged with no Python warning, as in 142.
+- In a conserved sector of v3 the sum of two MPOs still loses a small difference (140). The rescaling of KPM and the conjugate gradient of v3 also use the sum of ITensor, to add a multiple of the identity.
+- It was not checked if v2 has the defect of 140, or julia_live the one of 141.
+- `submode="EX"` has no truncation check for a Hermitian H, so the missing charge spectrum of 145 is probably silent there.
+- `get_spin_spectral_function` and `get_spectral_function` do not warn when a weight is counted twice, as `get_dynamical_correlator` does.
+- When `nex` of `submode="SECTOR"` is smaller than the degeneracy of the ground level, the members that were not found stay in the inelastic total. `captured` is then too low, and it can warn when only weight at zero energy is missing.
+- A charge-changing channel can also have a pole at zero energy, for example S- on a triplet ground state. It is counted in `captured`.
+- The certificate of a Lindblad chain covers the steady state only. The slow modes after it have only `res`. A mode below 1e-6 of the largest eigenvalue found counts as zero, so a very slow mode can be left out of the rate.
+- `steady_state_vev` on a spectrum that is already computed does not warn again. The certificate stays in `lc.certificate`.
+- When a call repeats its run, the warnings of the first run are shown too.
+- Two bounds of `krylovspectrum.py` are chosen and not measured: `KEEP=3`, the time that a shorter step must cover, and `RESOLVE=1`, the limit for a band of close levels.
+- With a diagonal H and a dephasing only, the default step still follows the dephasing.
+- After `gs_energy(maxde=)` on a state set by hand, `gs_certificate` can come without the record of the sweeps. No NRG route uses `maxde` today.
+- The Hermiticity test of the MPO can be done up to three times in one `evolve_and_measure` on v3, when the terms of H do not prove it.
+- Two new tests are weak. `test_biorthogonal_evolution_with_loss` also passes with the Lanczos steps, and `test_strong_fields_do_not_shorten_the_step` accepts any value that comes with a `SteadyStateWarning`.
+- `wfskip=` of the Arnoldi searches in `arnolditk.py` and `arpacktk.py` assumes orthonormal states.
+- A number as an operator still raises in `evolve_and_measure(operator=)`, `is_hermitian`, `operator_norm` and `get_dagger`.
+- The identity of `multioperator.py` sits on the second site. On a bosonic chain of one site the ED refuses it, so `H + 0.5` raises there.
+
+## Looked at and left (hunts 8 to 10)
+
+- `speednrg`, claim 4: the first shell of a cluster, shared by all twists of `impurity_didv`. At T = 0 and `keep=250` it gains 1.57 times. At T > 0 it gains nothing at `keep=500`, and it is slower at `keep=1000` (28.67 s to 31.85 s). It was not taken.
+- `qnmpo`, claim 1: the excited states of a sector on "python" by blocks of charge. The proposed sweep gives the same levels to 1.3e-12, and `get_excited(n=3)` is 1.31 times faster at 24 sites and `maxm=60`, just above the bound of 1.3. It needs a new sweep with its own guards. The starts of these solves are cheaper since 171, so the gain left is probably smaller. It should be timed again at 40 sites or more.
+- `speedpy`, claim 3: taken in part, see 173. The samples that expand their bonds, the implicit route at low T and the dynamical METTS stay with complex numbers.
+- `kondorest`, claim 4: at `order=2` the Krylov route needs only one column of the spin matrices. The whole call gains 1.11 times. It was not taken.
+- `windowalg`, claim 2: the growth of the iDMRG on "python" in float64. It is 1.37 times faster, which is 0.03 to 0.05 s per solve. It has no small bond dimension where the real and the complex solve can be compared, so the mixture of 170 would not be seen. It was not taken, and only the MPO of a real H is real now.
+- The random cases at finite temperature had no failure in 202 seeds: averages on ED, purification, METTS, the Kondo spectrum and ESR. Some of these checks never had a completed case, among them the DMRG routes of ESR.
+- `submode="CVMimag"` was above its bound of 0.1 of the peak in four random cases on v3. Three of them, with 0.104, 0.108 and 0.108, are at the known spread of this method. The fourth is in the open list.
+- The static cases raised 96 times. Nine are the reduced density matrix of a spin above 3/2 on ED, which is refused on purpose. The other 87 are calls of `get_correlation_matrix`. Of those that are printed, most are the refusal of `dmmode="full"` for operators that are not the C of the chain, and the rest is in the open list.
+
+## Left open (hunts 8 to 10)
+
+Items of the earlier lists that are closed now:
+
+- S+ and S- on spins 3/2 and 5/2, so an XY coupling on them runs in a conserved sector (175).
+- The quadratures of the two-time Kondo kernel, a lead of the audit of November (164).
+- The passes of `channel_thermo` without multiplets, a lead of this night (168).
+
+Open, with a number:
+
+- The cold surrogate dimer in its sector ends in a wrong block in 21 of 100 solves on "python", at most 3.4e-3 above ED. This was measured before the change of 177. In a second measurement with 60 draws the code before 177 misses 4 and the code after it misses 6, each time with the warning of the cold solve. The block is below every product state, so the check of 177 does not see it.
+- Two excited levels on "python" are 1.7e-3 and 2.6e-3 off (static cases, `f2.py`, seeds 174 and 232), also on the final tree. The first one is in a sector and the second one is not. The cause is not known.
+- `submode="SECTOR"` and `get_spectral_function` on "python" raised "the converged state is not in the requested sector" for the seeds 56 and 232 of the spectra. Both seeds pass on the fixed tree. Nothing was changed for them on purpose, so the case is not understood.
+- `submode="CVMimag"` on v3 is 0.218 of the peak off for the seed 107 of the spectra. It was not looked at.
+- For the seed 112 of the static cases `is_zero` and `is_hermitian` say yes for an operator that is not zero in the whole space. In the sector Nf = 0 there is one state, and the operator is zero there, so this is not a defect.
+- The variational correction vector can still be low by several percent at the default `cvm_nsweeps=6`, with a warning now (183). It was 7.9 percent for the seed 48 in the first run, and within 2 percent in the run on the fixed tree.
+- Three checks of iDMRG on "python" failed: the energy of seed 178 is 4.9e-6 off, and the correlators of the seeds 178 and 224 are 9.3e-4 and 4.1e-3 off. They were not looked at.
+- `get_correlation_matrix` on ED with `dmmode="full"` raises "'MBFermion' object has no attribute '_session'" on fermion chains (static cases, `f1.py`, for instance seed 101).
+- A real solve of VUMPS that ends in the mixture of 170 can be recognized. In the script `mixture.py` the transfer matrix has a second eigenvalue 1 there, to 7e-15, and it is at least 0.05 away from 1 in the other chains. This test is not built. Until then an order along y that appears only above D=16 comes back with `<Sy>` = 0 and no warning.
+- The Krylov route of 165 has no gain at T = 0 without the spin symmetry, when the members of a degenerate level come as mixtures of sectors. They take the one block.
+
+Open, by reading only:
+
+- On v3 a bond dimension of VUMPS below the target whose attempts all fail still ends the run. This is fixed on "python" only (181). No random case showed it.
+- The sum of two MPOs on v2 and on julia_live is still cut at `maxm` (180).
+- The check of 177 runs on "python" for a fresh start only. On v3 it also runs for a warm start. With bond expansion and with padded bonds "python" skips it.
+- `applyinverse` of a number on julia_live takes the same line as v3 (184), and it was not tested there.
+- METTS, `submode="TDZ"`, the split evolution, the loops inside the sessions and the real-time loops of julia_live still stop after two expansions of the start (178). This matters for product states only.
+- The two numbers of the expansion rule, 16 states and the time of the early expansions, come from an argument. They were checked on two starts of a four-site Hubbard chain.
+- `get_excited` of `Spinon_Chain` uses H as it is given. For an H that moves charge its levels are not those of P H P. Which one it should be is a choice for the author.
+- A set state that is almost an eigenstate can lose the warning about the rounds of TASK, which a solved state would give (176).
+- The cut of 182 keeps Schmidt values above 1e-7 of the largest one. This floor is not measured. A state whose extra directions are exact copies of the physical one is not cut, and the call then raises.
+- `josephson_current` gives the parity on each mesh, but it does not warn when the meshes differ among themselves.
+- A spin that couples to no channel, for example the middle one of a trimer with a bath on each end, keeps the slower pass of `channel_thermo`. An argument for the total S+ would cover it.
+- `kondo_nrg` gives no warning when a shell is truncated too hard. A decoupled spin at `keep=300`, `Lambda=4.7` and a small twist has S = 0.28 for 0.69 on one shell.
+- `channel_poles` and `channel_thermo` raise an IndexError for two channels on chains of `n=2` sites (NRG cases, for instance seeds 68 and 304).
+- The junction of two leads at `keep=900` is up to 0.28 off in the resolvent (`fuzznrg9/f2.py`, seeds 21, 77 and 203), where the default is larger. It was not looked at.
+- An operator with ten factors Sx or Sy takes minutes to split into its charges (operator cases, seed 34).
+- The two-time Kondo term needs only three of its six overlaps when the state has a definite S^z. The gain is 1.24 times at a grid of 20 and 1.37 times at 40, with the same numbers. It was not taken (hunt 10, lens `nrgkondo`).
+- With `tevol_method="MPO"` a claim of hunt 10 said that the error grows below a step of 3e-3. The script did not confirm it: 3.4e-6 at 0.002 and 7.8e-6 at 0.001, against 2.3e-5 at 0.01.

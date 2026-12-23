@@ -11,6 +11,7 @@ paths:
   - "tests/test_audit_2026_12_23_metts9.py"
   - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_audit_2026_12_23_edge10.py"
+  - "tests/test_audit_2026_12_23_sector12.py"
 ---
 
 # The in-process pybind11 extension (the C++ DMRG backend, v2 and v3)
@@ -315,6 +316,12 @@ of the target are the same set of files, so add a new header folder to both
     (`tests/test_sector_start.py`, xfail): at n=6, Nf=5, U=2, B=1,
     2Sz=-5 and 2Sz=-3 are 3.3e-4 apart, and 8 of 26 draws were more
     than 2e-5 off after 20 sweeps, each with a convergence warning.
+    Neither the start nor the full `maxm` is a guarantee: with onsite
+    terms only, 17 of 200 draws ended in a wrong block, silently. So the
+    Python layer compares the solve, warm or cold, with the lowest
+    product state of the sector, and sweeps again from it when the solve
+    is above (`groundstate.check_product_bound`,
+    `.claude/rules/session.md`, `test_audit_2026_12_23_sector12.py`).
   - Building a non-QN-definite operator (`Sx` on Sz-conserving sites)
     aborts the process inside `ITensor::set`, and AutoMPO aborts on a
     flux-violating term even when its coefficient cancels exactly ("Index
@@ -531,6 +538,9 @@ of the target are the same set of files, so add a new header folder to both
   both operands is put on site 1. Do NOT go back to ITensor's `sum()`, whose
   squared weights lose the difference of two close operators
   (`.claude/rules/mps-algebra.md`). In a conserved sector `sum()` stays.
+  Both are cut at the larger of `maxm_` and `mpomaxm_`, never at `maxm_`
+  alone, which cut the step operator of `tevol_method="MPO"`. v2 still cuts
+  at `maxm_`, which is open.
 - **A sum of states goes through `sum_states`.** In a conserved sector a
   zero state has tensors with no charge, and ITensor's `sum()` then stops
   the process ("div(T1) must equal div(T2)"). `sum_states` leaves such a

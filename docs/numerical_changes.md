@@ -5474,6 +5474,45 @@ exception, also when the first call was `vev`
 (`tests/test_audit_2026_12_23_cpp10.py::test_idmrg_refuses_what_it_cannot_solve`).
 No number moves.
 
+`td_dynamical_correlator(connected=True)` on a one-site cell reads the
+background at each of the two sites of the cell that iDMRG uses. It took
+the value of the first site for every x, on `"python"` and v3. A Neel
+state then kept a static error of 0.48 at every odd x. This is a false
+peak at k = pi and zero frequency, 1.357 for 0.0003 on an Ising-like
+chain. A state with the same average on every site does not move
+(`tests/test_audit_2026_12_23_inf11.py::test_connected_window_correlator_of_a_neel_state`).
+`vev` and `correlator` read only the first site of that cell. They keep
+their numbers, and give a RuntimeWarning when the two sites differ by more
+than 1e-2 (`::test_a_neel_state_on_a_one_site_cell_warns`).
+
+`apply_operator` with `gs_method="vumps"` gave wrong states in two cases.
+The first one is a two-site cell on v3, with an operator that changes the
+norm. Its `.eta` was the square of the norm per cell, and the correlators
+of the returned chain lost one factor of `eta` for every cell boundary
+that they cross. A `vev` and a unitary operator were right
+(`tests/test_audit_2026_12_23_inf12.py::test_norm_of_an_entangling_operator_on_a_two_site_cell`).
+The second one is a state solved at a `maxm` above the bond dimension that
+it needs, as a product state or a chain of dimers, on both backends. Bond
+directions without weight entered the transfer matrix, and `.eta`, `vev`,
+`correlator` and `overlap` of the returned chain could be wrong. On a
+product state at `maxm=3` the ratio of `.eta` to the exact one was 2.32.
+These directions are now cut first, also for `overlap` and `summps`
+(`::test_apply_operator_to_a_product_state_at_a_larger_bond`). The ground
+state that the chain holds does not change.
+
+VUMPS on `"python"` solves cells of three or more sites, and couplings
+beyond the next cell, when their bonds carry different numbers of terms.
+It raised a RuntimeError at the first bond dimension
+(`::test_free_fermions_with_bonds_of_different_range`). A bond dimension
+below `maxm` that fails no longer ends the run on `"python"`, since it
+only gives a start.
+
+VUMPS on `"python"` solves a real H in real numbers from `maxm=32` on,
+after the real and the complex solve agreed at the small bond dimensions.
+The state is not the old one bit for bit. On the Heisenberg chain with two
+sites per cell at `maxm=32` the energy moved by at most 1.2e-12 in two
+draws, and by 7e-7 in a third one that did not converge.
+
 ## The 2026-12-23 real-time, TDZ and imaginary-time results
 
 The default step of `submode="TD"` and `"TDZ"` follows the energy of the
@@ -5632,6 +5671,47 @@ and at losses of 1, 2 and 4 its error does not change. A conserved sector and
 (`::test_strong_loss_in_real_time`,
 `::test_biorthogonal_evolution_with_loss`).
 
+`evolve_imaginary_time` and `evolve_imaginary_time_and_measure` expand
+their start when a term of H skips a site and a bond of the start is not
+full, on v3, `"python"` and `julia_live`. From a product state the
+evolution stayed in a wrong subspace with no warning. On a Hubbard chain
+of three orbitals, where the hopping skips a site, `<H>` was -4.64 where
+the exact value is -44.59. The six random chains that failed agree with ED
+now
+(`tests/test_audit_2026_12_23_evol12.py::test_imaginary_time_of_a_hubbard_chain_from_a_product_state`).
+A given `gse_order` keeps its meaning. Chains with couplings between
+neighbors only, and starts with full bonds, do not move.
+
+`evolve_and_measure` from such a start, with TDVP on v3 and `"python"`,
+repeats this expansion while a bond that a long term crosses has few
+states. It stopped after two steps before, and a particle could then stop
+a few sites away from its start
+(`::test_real_time_carries_a_particle_along_the_chain`).
+
+`evolve_and_measure_biorthogonal` takes the same expansion for its two
+states. On five spins 1/2 with long-range couplings v3 gave 0.0059 for a
+`<Sz_1 Sz_3 Sz_4>` of 0.0039. In a check with six random chains the error
+goes from between 2.9e-4 and 1.1e-3 to at most 4.2e-9, on both backends
+(`::test_biorthogonal_evolution_with_long_range_couplings`).
+
+On `"python"` both evolutions also move when H holds a large constant. With
+a constant of 1e4 next to a hopping of 1 the particle stayed on its site,
+0.43 off, and v3 was right. With `backend.set_pad_bonds` a particle stopped after
+some sites, 0.74 off at the end of a chain
+(`tests/test_audit_2026_12_23_last13.py::test_a_constant_does_not_freeze_an_evolution`,
+`::test_a_particle_travels_along_padded_bonds`).
+
+`tevol_method="MPO"` keeps the norm better at a small `maxm`, on v3 and
+`"python"`. The sums that build the operator of the step were cut at
+`maxm`, and they are now cut at the larger of `maxm` and `mpomaxm`. In
+the random chains run again the squared norm drifted by up to 6e-2 in 30
+steps, and drifts by at most 8e-4 now, mostly by 1e-5 to 1e-4. Any sum of
+two MPOs whose bond is above `maxm` moves too. v2 and `julia_live` still
+have the old cut. With a Hermitian H,
+`evolve_and_measure` and the TD correlator give a RuntimeWarning when the
+squared norm changes by more than 1e-3 over the run
+(`::test_taylor_steps_that_lose_the_norm_are_reported`).
+
 ## The 2026-12-23 correction vector and the resolvent spectra
 
 `submode="CVM"` on v3 and `"python"` takes `cvm_solver="direct"` by
@@ -5739,6 +5819,25 @@ sweeps were enough at each frequency, and the curve moved by at most
 1.4e-7 of its peak, where the truncation error is 6.6e-4. The change can
 be larger at a small `cvm_maxm`
 (`tests/test_audit_2026_12_23_cpp10.py::test_correction_vector_stop_is_the_full_schedule`).
+
+The same solver warns when `cvm_nsweeps` ends the sweeps while W still
+moves by more than a tenth of `cvm_weight_tol`. `info` gives this change
+as `last_change`, and on v3 and `"python"` `converged` is False there. No
+weight moves. In one random chain the weight at the default
+6 sweeps was 7.9% too low, and the call was silent
+(`tests/test_audit_2026_12_23_task12.py::test_variational_sweeps_that_end_while_moving_warn`).
+
+`submode="TASK"` is right for a state set with `set_gs()` that is not an
+eigenstate of H, on every backend that has it. The state was taken as an
+eigenstate, and the curve was 0.14 to 3.8 of the peak off at
+`pad_bonds="full"`, with no warning. The state itself now enters the
+Krylov space, and the curve follows the dense sum
+(`::test_task_on_a_state_that_is_not_an_eigenstate`). In
+`taskdmrg.get_poles(delta=)` its elastic weight is 0 and the poles hold
+all of <AB>. The new entry `eigenstate` says which case was taken. Without
+`delta` the state is still taken as an eigenstate, with a warning, and
+`get_kondo_spectrum` with TASK warns in the same way. A chain in its own
+ground state does not move.
 
 The KPM of a real H in a conserved sector runs in real numbers on
 `"python"` and moves by 1.4e-11 of the peak. The energy filter of the
@@ -5875,6 +5974,49 @@ The other changes of the Kondo curves are rounding:
   `info["n_columns"]` says how many they are.
 - `get_esr_spectrum` solves the steady state by iteration from 128
   states up (1e-14 of the peak).
+- The two-time term of `mode="DMRG"` forms each overlap once. For a real H
+  and a real ground state it takes the states of negative time as the
+  conjugates of those of positive time. Its time kernel is averaged once
+  for all the biases (1.4e-12 of the peak, on spin and Hubbard chains at
+  `maxm=6` too).
+- `mode="ED", submode="KRYLOV"` builds one Krylov space per sector of the
+  total S^z when H conserves it. On 12 spins the curve moves by at most
+  8.0e-9 of the peak, at `nkry=100`.
+- The third order of `mode="ED"` at B = 0 sums over one state per spin
+  multiplet (2.7e-15 of the peak).
+
+The certificates `basis_change`, `handover_change` and `tail_against_task`
+of the cluster NRG with an MPS head are read at T = 0 above the scale of
+the last shell, as the curve is. A pole of the finite chain close to zero
+was taken for the peak before. On a symmetric level with n = 28 at
+`maxm=24` this peak was 181 times the unitarity bound. In the window above
+the last shell `basis_change` is 0.523 there, where 1.0 was reported, and
+`handover_change` is 0.267, where 0.829 was reported. The poles and the
+curves do not move, but `converged` can
+(`tests/test_audit_2026_12_23_certs11.py::test_the_certificates_read_the_spectrum_above_the_last_shell`).
+
+`E_sub_mean`, `E_sub_spread` and `keep_change_sub` of
+`nrgpairing.pairing_spectrum` and `junction_spectrum` are formed from the
+signed E_odd - E_even. They move only when the meshes lie on two sides of
+the transition between the two ground states. At Jz = 2.942932 and a gap
+of 1e-3 the two meshes sit at -2.095e-3 and +2.095e-3 of the gap, and the
+reported spread was 2.0e-8 of the gap. This case warns now and is not
+converged, and so is a ground state whose parity changes between keep and
+keep/2 (`::test_the_subgap_level_of_meshes_on_two_sides_of_the_crossing`).
+
+`josephson_current` with `n=` or `wilson=` warns, and returns
+`converged=False`, when its chains end above the gap. The current does not
+move. With 2, 4 and 6 sites per lead and a gap of 1e-3 it is 11 to 13%
+off, and it was called converged
+(`::test_a_current_on_chains_above_the_gap_is_not_converged`).
+
+`nrgspectral.channel_thermo` and `channel_critical_coupling` take
+`su2="auto"` by default, and run on spin multiplets when the impurity has
+the spin symmetry. The numbers agree with the old ones to rounding, and
+the entry `su2` of the result of `channel_thermo` says which pass ran. The
+cells of adaptive broadening and the sums with one width run in compiled
+loops, and move the curves by at most 5e-14 of the peak
+(`tests/test_audit_2026_12_23_nrgspeed11.py`).
 
 ## The 2026-12-23 spectra of non-Hermitian Hamiltonians
 
@@ -5983,6 +6125,12 @@ TDZ, and is expanded too.
 
 `metts_vev` with a list of operators measures them in one sweep, and the
 averages are the same (9.7e-16).
+
+The static METTS averages on `"python"` run in real numbers when H and
+the bases of the collapse are real and no sample is expanded. The averages
+at a fixed seed move by at most 2e-14 at 24 and 32 sites, and by 1.9e-12
+with padded bonds
+(`tests/test_audit_2026_12_23_pychain11.py::test_metts_in_real_arithmetic_gives_the_same_samples`).
 
 ## The 2026-12-23 entropies and density matrices
 
@@ -6103,6 +6251,45 @@ on a chain at 2Sz = -2, gave `<Sz_tot>` = -1 for +1
 (`tests/test_audit_2026_12_23_edge10.py::test_an_evolution_keeps_the_charge_of_the_state_or_refuses_it`,
 `::test_an_operator_of_another_sector_is_refused`).
 
+A ground state in a conserved sector is checked when H conserves one more
+charge that the sector does not fix, on v3 and `"python"`. For H made of
+terms on one site only, 17 of 200 random chains on v3 and 15 of 200 on
+`"python"` came back in a wrong block of that charge, up to 2 above the
+ground state, with no warning. The energy is now compared with the lowest
+product state found in the sector. A solve that ends above it is solved
+again from that state, with a RuntimeWarning. No chain fails now, and 19
+and 10 of them were repaired
+(`tests/test_audit_2026_12_23_sector12.py::test_a_solve_that_starts_in_a_wrong_block_reaches_ed`).
+The check does not see a wrong block whose energy is below every product
+state. Such a miss can still happen in a cold solve of two spins on the
+surrogate bath of a superconductor.
+
+The search for this product state now also goes down by swaps of two sites.
+Before, a Heisenberg exchange with a repulsion on 14 or 16 orbitals of a
+spinful chain, at one electron per orbital, ended about 6 J above the Neel state
+in 7 of 10 solves on v3, with no warning. Now all 10 end at the same energy,
+below the Neel state
+(`tests/test_audit_2026_12_23_last13.py::test_product_state_bound_with_one_electron_per_orbital`).
+`Spinon_Chain` in the sector of one particle per site raised in 6 of 8
+solves at 14 sites on v3, and solves now
+(`::test_spinon_chain_in_its_sector`).
+
+On `"python"` such a chain, for instance a Kondo chain at fixed Sz or a
+Hubbard chain at fixed Nf, now runs a real H in real numbers. The
+converged energies are the same to rounding. The random start is another
+one at the same seed, so a solve that is not converged gives slightly
+other numbers
+(`tests/test_audit_2026_12_23_pychain11.py::test_kondo_chain_over_several_starts`).
+
+`Spinon_Chain` gives the lowest state of P H P for every H, with P the
+projector on one particle per site. With a hopping of 0.3 on a Heisenberg
+chain of 4 sites `gs_energy()` was -2.158948, below the exact -1.616025.
+`mode="ED"` answers for the projected state too. `bandwidth` and
+`lowest_eigenvalue` are those of the whole space, and a sector with no
+state of one particle per site raises a ValueError. An H that commutes
+with P, and whose ground state has one particle per site, does not move
+(`tests/test_audit_2026_12_23_certs11.py::test_the_ground_state_of_a_spinon_chain_is_that_of_php`).
+
 `random_state(orthogonal=)` is orthogonal to the given states whatever
 their norm, also when they are not orthogonal to each other. On ED the
 keyword was not read, and the overlap was 0.36 on 4 sites. On MPS a state
@@ -6167,6 +6354,15 @@ Small tools:
   products of operators are the same matrix on the manifold and share a
   coupling. Which of the two got the coupling (0.4 in the example) was
   decided by the order of the list.
+- `tol=` of `get_effective_hamiltonian_couplings` and
+  `get_effective_hamiltonian` is relative to the largest coupling. It was
+  an energy in the unit of the caller. An exchange of 3.85e-4 was printed
+  as `H = 0`, and with energies of 1e-8 the call refused a clean cut as a
+  degenerate one. At the default 1e-4, a coupling between 1e-5 and 1e-4
+  now appears when the largest one is 0.1. On DMRG, couplings that are all
+  below 1e-7 of the scale of H are returned with a warning, since they can
+  be numerical noise
+  (`tests/test_audit_2026_12_23_certs11.py::test_effective_couplings_scale_with_the_hamiltonian`).
 - `gap.sector_gap` reads the energy without the penalty that selects the
   sector, which entered with up to 0.01 times `lagrange`. It warns when
   the ground state is not an eigenstate of the charge.
@@ -6230,8 +6426,17 @@ Only its rounding can change. The test holds it to 1e-11 of the route pair
 by pair
 (`tests/test_audit_2026_12_23_cpp10.py::test_correlation_matrix_of_free_fermions`).
 
+Spins 3/2 and 5/2 have the operators S+ and S- on v3, `"python"` and
+`julia_live`. A coupling of the XY kind on them was refused in a conserved
+Sz sector, and it runs now, with the energies of ED in the sector
+(`tests/test_sector_conservation.py::test_xy_coupling_of_large_spins_in_a_sector`).
+v2 does not have them. No number moves.
+
 These calls raised and now answer:
 
+- `applyinverse` with a number, which divides the state by it, on MPS and
+  on ED
+  (`tests/test_audit_2026_12_23_task12.py::test_inverse_of_a_number`);
 - the names `"+-"` and `"-+"` on the interleaved spinful chain and on
   the mixed chains (IndexError);
 - an operator with a constant on an ED state of a parafermion chain

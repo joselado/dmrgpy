@@ -17,6 +17,8 @@ paths:
   - "tests/test_audit_2026_12_23_julia.py"
   - "tests/test_audit_2026_12_23_pytdvp.py"
   - "tests/test_audit_2026_12_23_hunt5b.py"
+  - "tests/test_audit_2026_12_23_pychain11.py"
+  - "tests/test_audit_2026_12_23_evol12.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -70,6 +72,21 @@ below.
   (`test_audit_2026_12_23_metts9.py::test_magnon_hopping_over_a_site`, the
   `julia_live` case in the full suite only,
   `::test_magnon_hopping_over_a_site_with_padded_bonds`).
+- `evolve_imaginary_time` expands its start by default when a term of H
+  skips a site, and goes on after the first two steps while a bond is closed
+  (`timedependent.StartExpansion`, `.claude/rules/dynamics.md`); an integer
+  `gse_order` is taken as given. Do NOT drop the later expansions: from a
+  product state a Hubbard chain stays in a wrong subspace, silently.
+  METTS still takes two, which is open
+  (`test_audit_2026_12_23_evol12.py::test_imaginary_time_of_a_hubbard_chain_from_a_product_state`,
+  `::test_imaginary_time_carries_an_electron_along_the_chain`).
+- A static METTS chain on `"python"` hands the right environments from step
+  to step and reads the energy of the shift and the norm on site 1. It runs
+  in float64 only when H, the start and every collapse basis are real, on
+  plain TDVP steps; do NOT turn it on for a basis with Sy
+  (`metts._real_hamiltonian`,
+  `test_audit_2026_12_23_pychain11.py::test_a_metts_sample_equals_the_plain_evolution`,
+  `::test_metts_in_real_arithmetic_gives_the_same_samples`).
 - `metts_vev` reads a list of one- and two-site operators off one sweep per
   sample (`metts.LocalSweep`, `Chain::metts_local_sweep`), when this folds
   fewer site tensors than one MPO per operator; the rule is the same on

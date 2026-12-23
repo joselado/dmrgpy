@@ -1199,7 +1199,12 @@ every cell at once. It must stay inside the cell: a factor on another
 cell (`SxR`, `SxL`) raises `ValueError`, since the operator is repeated
 cell by cell. The returned chain holds the state normalized, and its
 `eta` is <psi|W^dag W|psi>/<psi|psi> per unit cell, the factor by which
-the operator changed the squared norm. A gate that entangles
+the operator changed the squared norm. A VUMPS state is first cut to the
+bond directions that carry weight (`vumps.resolved_state`), on both
+backends, for `apply_operator`, `overlap` and `summps`; the stored state
+keeps them. The grouped VUMPS tensor is one unit cell, so its transfer
+eigenvalue is already the norm per cell, and only the iDMRG cell takes the
+power `n_uc/n_cell` (`_cell_norm`). A gate that entangles
 neighbouring sites grows the bond dimension. Truncating it back to
 `maxdim` (default `ic.maxm`) raises `RuntimeError` when it discards more
 than about 1e-4 of the weight, so pass a `maxdim` larger than `ic.maxm`.
@@ -2007,6 +2012,20 @@ C++ one did -- a bounded extra attempt budget spent only when a rung lands
 above the best smaller-`D` energy, which a variational method cannot
 legitimately do. Subspace expansion is still not ported to either C++
 driver; they noise-pad.
+
+**The ramp on `"python"`** (since 2026-12-23). `vumps._climb_ramp` runs the
+bond dimensions of both solvers. A rung below the target that fails keeps
+the state of the rung before it, and only the target raises; on v3 a
+smaller rung that fails still ends the run. For a target D of at least 32
+(`_REAL_MIN_D`) a real H runs in float64 on the rungs above D = 16, when the
+real energy was as low as the complex one on the rungs up to D = 16. A real
+state cannot carry an order that breaks complex conjugation (an order along
+y, a chirality). Such an order
+that sets in only above D = 16 comes back as the mixture of the state and
+its conjugate, with no warning. The sequential solver takes one MPO bond
+dimension for the whole cell, so `vumps_ms.uniform_automaton` pads the
+tensors with zero channels
+(`tests/test_audit_2026_12_23_inf11.py`, `tests/test_audit_2026_12_23_inf12.py`).
 
 **Per-bond subspace expansion** (`vumps_ms.subspace_expand`,
 `h_two_site_action`). `vumps.py`'s `_subspace_expand` warm-starts each rung
@@ -3694,8 +3713,19 @@ Notable, deliberate implementation details (not bugs to "fix"):
   and in the `applyinverse` sweeps (`start_expand` of
   `mpsjulialive/tdvp.jl`, `tests/test_audit_2026_12_23_julia.py`). Without
   it Cdag_0|GS> of a `Spinful_Fermionic_Chain` never left its start (the
-  2026-12-18b audit;
-  the rule is in `.claude/rules/dynamics.md`).
+  2026-12-18b audit; the rule is in `.claude/rules/dynamics.md`).
+  `evolve_and_measure` with TDVP on v3 and `"python"`,
+  `evolve_imaginary_time` and the biorthogonal evolution follow
+  `timedependent.StartExpansion`, which goes on after the first two steps.
+  The operator of these expansions is H - <H>
+  (`timedependent.expansion_operator`), and a padded bond counts as closed.
+  One expansion reaches two applications of H, however
+  long the step is. So it is repeated while a bond that such a term
+  crosses has fewer than `START_OPEN_STATES` = 16 states. For a start with
+  such a bond it is also repeated up to a time of one over the largest
+  coefficient of H, while a bond is below full. With 4 states a channel can
+  still be closed: from a start with two full orbitals the imaginary time
+  ended 0.108 above ED (`tests/test_audit_2026_12_23_evol12.py`).
 - `tevol_method="TEBD"` (`itensor_version="python"` via
   `pyitensor/tebd.py`'s `TEBDEvolver`, `itensor_version=3` via
   `mpscpp3/tebd.h` -- a from-scratch C++ port, not a shared code path --
@@ -3886,7 +3916,8 @@ Notable, deliberate implementation details (not bugs to "fix"):
   backend already had internally as a private `sum_mpo()` helper used by
   `custom_exp()`/`evoloperator()`) is a compressed direct sum at the
   tensor-network level: an exact direct sum, truncated once by an SVD
-  sweep (on v3 `cbe::direct_sum_right_canonical`, after the norm of both
+  sweep, at the larger of `maxm` and `mpomaxm` on v3 and `"python"` and at
+  `maxm` on v2 and `julia_live` (on v3 `cbe::direct_sum_right_canonical`, after the norm of both
   operands is put on site 1). A sum by the density matrix, as ITensor's
   `sum()`, squares the weights and loses the difference of two close
   operators. v2, and v3 in a conserved sector, still take `sum()`. This is
@@ -4352,10 +4383,12 @@ by `chain._real_mpo`, which refuses a bond whose real span is smaller than
 its dimension rather than cutting it, so no weak channel is lost, and the
 state is made complex128 again before it leaves the solve, so nothing
 downstream sees a float64 array. A complex H, operator or state keeps the
-complex route, the dense ground-state solve of a sector stays complex (its
-start has complex coefficients), while the excited states, the band edges
-and the KPM recursion of a sector run in float64 when its ground state is
-real, as the block-sparse route leaves it, and
+complex route. The ground state of a sector runs in float64 on the dense
+and on the block-sparse route; the dense one takes a real penalty MPO, and
+settles the state in its sector before it is made complex. The excited
+states, the band edges and the KPM recursion of a sector run in float64
+when that state is real, and so do the static METTS samples on plain TDVP
+steps when the bases of the collapse are real.
 `chain.REAL_ARITHMETIC = False` turns the route off. Two rules keep
 it safe: real arithmetic is turned on only where every
 input of the sweep is real, and a store that may receive the values of
@@ -4873,7 +4906,10 @@ The consequences of the dense choice:
   `sector_state_plan` (greedy dead-ends on a Hubbard chain at fixed `Nf`
   *and* `Sz`), and half are drawn uniformly from the sector by the counts
   of that program (`sector_state_arrangements`), so that the start
-  reaches every charge H conserves and the sector does not fix. A single product
+  reaches every charge H conserves and the sector does not fix. The sum
+  is compressed in one left-to-right sweep of block SVDs by charge. The
+  distinct right parts of the product states are orthonormal as they
+  stand, so no direct sum is formed, and the state comes out graded. A single product
   state would be a poor start for the same reason `default_mps()` avoids
   one: this backend's DMRG has noise only on the first sweep of a fresh
   start (a random part in each Lanczos start, `dmrg.py`'s `_noisy_start`,
@@ -4894,8 +4930,7 @@ together with preimages of the sector charges (`mettsvev._Lattice`)
 whether a diagonal charge prod_k u_k(n_k) is left beyond the sector's: the
 impurity occupation of a Kondo chain, the S^z of a Hubbard chain at
 fixed Nf only. The fresh start of the route has bond dimension
-min(maxm, 64), since `sector.sector_mps` costs about maxm^3, and its
-split keeps a group of degenerate Schmidt weights whole, as v3's
+min(maxm, 64), and its split keeps a group of degenerate Schmidt weights whole, as v3's
 RespectDegenerate does. The reason it was off is the start: a solve that keeps every charge of H exactly
 cannot leave a start with no amplitude in a charge that H conserves, and
 on the 4-site Kondo chain of `ysr.kondo_chain` at $S^z=0$ it returned
@@ -4962,6 +4997,24 @@ the site set of every wavefunction handed to `vev`/`apply_operator`/
 `overlap`/`set_wavefunction` and raises instead. METTS refuses in sector
 mode on both backends, for the physical reason on this one: it averages
 over an ensemble sampled from every sector at once.
+
+**The check of a solve whose H has a charge that the sector does not
+fix** (since 2026-12-23). No local solve leaves a block of such a charge,
+so a sweep that starts in a wrong block stays there. The lowest product
+state of the sector is a variational bound
+(`sector.lowest_product_state`): the best of 512 drawn states, going
+down by swaps of two sites with the same charges (`DESCENT_SWAPS`), and the
+exact lowest state of the one-site terms of H. A solve above it by more
+than 1e-8 of the sum of the coefficients of H is in a wrong block. It is
+solved again from that product state, the lower state is kept, and a
+RuntimeWarning says so. On v3 this is `groundstate.check_product_bound`,
+after every solve, a warm one too. On `"python"` it is
+`Chain._extra_charge_probe`, after a fresh solve only, whose first sweep
+is then Lanczos (`EXTRA_CHARGE_LANCZOS`). For H of one-site terms only, the
+misses go from 17 to 0 of 200 on v3 and from 15 to 0 of 200 on
+`"python"`. The bound is one-sided. A wrong block below every product
+state, as the cold surrogate dimer of 4.8g, is not seen
+(`tests/test_audit_2026_12_23_sector12.py`).
 
 **Spectrum from time-evolved snapshots (`pyitensor/clik.py`,
 `krylovspectrum.py`).** `Many_Body_Chain.get_krylov_spectrum` is the
@@ -7253,6 +7306,15 @@ What to know before touching it:
 - The elastic term $\langle A\rangle\langle B\rangle$ at $\omega=0$ is
   added explicitly, since the tangent space is orthogonal to the ground
   state.
+- A state that the caller set and that is not an eigenstate of $H$
+  (`taskdmrg._is_eigenstate`, an energy spread above 1e-3 delta) runs in
+  `task.StateAndTangent`, the span of the state and its tangent space.
+  There $H-E_0$ is $[[0,h^\dagger],[h,P(H-E_0)P]]$ with
+  $h=PH|\psi\rangle$, and there is no elastic term. A solve of $H$ is
+  never tested. `get_poles` without `delta` and `session_spectrum` still
+  take the state as an eigenstate and warn (`_warn_mixed_state`), since
+  the parity probe of `ysr` reads the elastic weight
+  (`tests/test_audit_2026_12_23_task12.py`).
 - For $A\neq B^\dagger$ (`canonical.is_dagger_pair` false) the weights are
   $\overline{\langle\alpha|a\rangle}\langle\alpha|b\rangle$ with
   $|a\rangle=PA^\dagger|\mathrm{GS}\rangle$ expanded in the Krylov basis
@@ -8132,7 +8194,10 @@ of coefficients are blocks over the index that both diagrams share
 (`_kondo_hub_blocks`), built once per call. The sums run over levels: the
 states of one level share every step function, so their weights are added
 first (`_merged_levels`), and a spectrum with few equal levels keeps the
-sum over states (`LEVEL_SHARE`); the rules are in
+sum over states (`LEVEL_SHARE`). With the full spin symmetry, checked on
+the spectrum from 64 states of the shared index up (`SU2_HUBS`), one state
+per multiplet stands there for its 2S+1 members (`_multiplet_weights`).
+The rules are in
 `.claude/rules/kondo.md`.
 
 **`mode="ED", submode="KRYLOV"`** (2026-11-12) is the one submode of
@@ -8143,8 +8208,11 @@ whole Hamiltonian (`kondospectrumtk/krylovkondo.py`): the initial states
 come from `EDchain.get_hamiltonian()` through a sparse eigensolver, and
 each one gets one block Krylov space started from `S_x|i>`, `S_y|i>`,
 `S_z|i>` together, orthogonal to `|i>`, so that `[i] + Ritz states` is an
-orthonormal basis. In that basis it builds a `KondoSpectrum`-shaped object
-with `p` one-hot on `i` (`krylovkondo.StateSpectrum`), as
+orthonormal basis. When H conserves S^z_tot and `|i>` has a definite
+S^z_tot, this space is the direct sum of one space in each of three
+sectors, and it is built that way (`_sector_spectrum`), with one budget,
+one drop threshold and one residual stop for the three. In that basis it
+builds a `KondoSpectrum`-shaped object with `p` one-hot on `i` (`krylovkondo.StateSpectrum`), as
 `TaskKondoSpectrum` does, and the three sums of `conductance.py` run
 unchanged and are added with the Boltzmann weights. `order="LL"` with it
 raises `NotImplementedError`. The derivation and the checks are in
@@ -8169,10 +8237,12 @@ requires:
   at every step -- reusing the single-step `tdvp_step` primitive
   `tdz.py` already drives manually the same way), then converted to a
   frequency-domain quantity via two closed-form time-domain kernels
-  (`Theta0`'s Cauchy-principal-value kernel, computed via an FFT-based
-  Hilbert transform; `F0`'s kernel, closed-form in sine/cosine
-  integrals and log-singular at `t2=0`, where the Riemann sum takes
-  cell averages) rather than
+  (`Theta0`'s Cauchy-principal-value kernel, the row at `tau=0` of the
+  discrete Hilbert transform, applied as one weighted sum; `F0`'s kernel,
+  closed-form in sine/cosine integrals and log-singular at `t2=0`, where
+  the Riemann sum takes cell averages. The bias enters it as a phase, so
+  its real part is evaluated once for all biases, `_kernel_table`)
+  rather than
   by evaluating those functions pointwise on a discrete frequency grid --
   an initial FFT-grid attempt at the same physics did not converge
   robustly (a discontinuous step function and a log singularity both
@@ -8202,7 +8272,12 @@ requires:
   the larger of the two steps is a multiple of the smaller one, all these
   states are entries of one trajectory `exp(-iHt) Sl|GS>` per spin
   component (`_one_trajectory_batches`), and the rows serve the other
-  grids (`_one_trajectory_grid`). When a term of H skips a site, a step
+  grids (`_one_trajectory_grid`). Both diagrams are entries of one
+  function S(a,b) of two times with S(b,a) = -conj S(a,b), so each value
+  is formed once. For a real H and a ground state that is real up to a
+  phase, the states of negative time are the conjugates of those of
+  positive time (`_conjugation_factors`), and only one direction is
+  evolved. When a term of H skips a site, a step
   close to t=0 is preceded by a subspace expansion (`_needs_expansion`).
   This holds also for a row that comes back to t=0, whose bonds are cut
   there to those of the start.
@@ -9138,7 +9213,9 @@ with the half width `delta_sub`, whose default is that of `delta` on the
 ED route (0.02 of the range of es), and `delta=` of the public call is
 taken as `delta_sub`. `pairing_spectrum(keep_check=True)`, the default,
 runs again at keep/2 (with `keep_check=False`, the same twists) and warns
-above `KEEP_SUB_TOL` on the change of E_sub_mean; the change of the curve
+above `KEEP_SUB_TOL` on the change of the signed mean of E_parity, and
+when the parity of the ground state differs between keep and keep/2
+(`parity_change`) or between the meshes (`crossing`); the change of the curve
 is only reported, since the continuum converges in windows of keep. A
 run with no coupling in its arguments (`coupled` in the certificate,
 from JK, Jz or tD) has E_sub None and skips the checks of the edge.
@@ -9309,7 +9386,9 @@ at keep 1600. Keep 3200 was not measured: two runs of two leads at keep
 time limit. The keep check of `josephson_current` also
 compares the parity of the ground state at keep and keep/2
 (`parity_change`), since near a 0-pi transition the current is small and
-a change relative to the largest current does not see its sign. The
+a change relative to the largest current does not see its sign. It also
+checks that every chain reaches the stop at `stop_gap` times the gap
+(`reached`) and warns naming n, except where the current is rounding. The
 keep change is taken mesh by mesh and lead by lead: on three leads at
 the defaults its mean over the meshes was 0.061, below `CURRENT_TOL`,
 while mesh by mesh it is 0.18 (the sum of the currents 0.11), and on two
@@ -9800,12 +9879,14 @@ less with the twist and is narrower. Three pieces carry it.
   by integer key (`_Cells`): sum W, sum |W|, sum |W| ln|w| and sum |W| ln r.
   A cell is one pole at the |W|-weighted mean of ln|w| with r the
   |W|-weighted mean of ln r, so all r = 1 gives r = 1 exactly, and summed
-  over r the cells hold the bins of the fixed route. `cell_index` gives a
-  `_CellIndex` (the distinct keys of a block pair, found on the range of
-  the keys without a sort, the cell of each pole, ln|w| and ln r), which
-  the operators of a block pair share, as they share `index` on the
-  fixed route. `_Lean` bins the discarded pairs at T > 0 in the forward
-  pass with the slopes of their shell (`cells=True`), and `absorb` maps
+  over r the cells hold the bins of the fixed route. `cell_set` gives the
+  cells of a block pair, which its operators share, as they share `index`
+  on the fixed route. By default it is a `_CellPoles`, and a numba loop
+  (`cell_sum` of `ysrtk/cellkernel.py`) adds the poles to a dense table of
+  the collector, which `_Cells.flush` turns into keys and sums. With
+  `CELL_LOOP = False`, or on a mesh with a gap, it is the `_CellIndex` of
+  `cell_index`, the NumPy route, with the same bins. `_Lean` bins the
+  discarded pairs at T > 0 in the forward pass with the slopes of their shell (`cells=True`), and `absorb` maps
   the cells of a growing collector onto the mesh. Without dz, or without
   adaptive, every collector is the fixed one and the route is that of
   before bit for bit.
@@ -9814,8 +9895,10 @@ less with the twist and is narrower. Three pieces carry it.
   `KERNEL_CUT` of its widths (`_sparse_half_line_density`, in chunks of
   `SPARSE_ENTRIES`), with the entries of the fixed kernel at the width
   of that pole, its crossover h included; `_half_line_kernel` keeps one
-  width. `broaden`, `thermal_didv`, `curve` and `curves` take `sens` and
-  `b_min` (`adaptive_widths`); `curves` takes the union of the pairs
+  width, and from `NUMBA_ENTRIES` points times poles on it is summed
+  within the same cut (`window_sum` of `ysrtk/sparsekernel.py`), equal to
+  the full kernel to rounding. `broaden`, `thermal_didv`, `curve` and
+  `curves` take `sens` and `b_min` (`adaptive_widths`); `curves` takes the union of the pairs
   (omega, sens). `thermal_didv` convolves every pole with -f' below
   `THERMAL_FAR` T, as the fixed kernel does. Above it, it convolves only
   the poles with b_k < b and a width below
@@ -9956,7 +10039,9 @@ plan only.
   route, `sens_by_operator` and `residual_by_operator` on the cluster
   route. The gate is applied where the poles are broadened at b
   (`nrgmps.get_stm_spectrum`, `stm_spectrum`, `_didv_from_twists`, the
-  certificates of `_phase_b`). `window_sens` is the |W|-weighted
+  certificates of `_phase_b`). At T = 0 those certificates read the curves
+  with omega_N of the tail and the floor min(FLOOR omega_N, 0.1 omega_k0)
+  (`_read_scales`). `window_sens` is the |W|-weighted
   geometric mean of r of the tail and of the TASK poles in the window of
   the join (`nrgmps.window_sensitivity`), a certificate with no reference
   and no bound. The gate and the widths read one b_min, the one the call
@@ -11634,7 +11719,10 @@ and the route warns when solves of its last sweep end at the cap;
 the cost. The sweeps stop when no local solve of the last one ended at the
 cap and $W$ moved in it by at most the larger of $10^{-6}|W|$ and a tenth
 of the mean truncation loss of a half sweep. `cvm_nsweeps` (6) is the
-largest number of sweeps. The rule is written three times, in
+largest number of sweeps. Sweeps that end there with $W$ still moving by
+more than a tenth of `cvm_weight_tol` warn. `info` gives the change as
+`last_change`, and `converged` is False on v3 and `"python"` (`julia_live`
+does not report `converged`). The rule is written three times, in
 `ddmrg._settled`, in `Chain::ddmrg_correction_vector` and in
 `mpsjulialive/ddmrg.jl`. The unit scale `hscale_up_` of the old v3 route is gone: no
 absolute threshold of ITensor is met here.
@@ -11963,6 +12051,9 @@ with its own truncation. The coupled cross-Gram scheme is not built.
   two MPOs, H and H^dagger, built once from the MultiOperator
   (`get_dagger()`). The left ket is evolved forward. This is not the transposed left state of
   NH-DMRG.
+- When a term of H skips a site and a bond of the start is below full, R
+  and L each take the expansions of `timedependent.StartExpansion`, with
+  their own operator, H for R and H^dagger for L.
 - The last argument of `tdvp_step` is `normalize=0`. v3's step normalizes
   after a real dt by default, which is right only for a Hermitian H, and
   `tdvp_arnoldi_step` never normalizes. The loop puts

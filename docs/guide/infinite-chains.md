@@ -126,7 +126,8 @@ They work with both solvers. A good check of `maxm` needs no reference
 value: the sum of the bond correlators of one unit cell must be equal to
 `n_uc` times the energy per site. On a dimerized one-site cell of iDMRG
 (see [Two solvers](#two-solvers)), `ic.correlator("Sz", 0, "Sz", 1)`
-gives only one of the two bonds.
+gives only one of the two bonds. In the same way `vev` reads only the
+first of the two sites of a Néel state there. Take a two-site cell then.
 
 The right panel of the figure in [Two solvers](#two-solvers) shows
 $|\langle S^z_0S^z_r\rangle|$ of the Heisenberg chain on a two-site

@@ -76,10 +76,10 @@ over the random sketch, from the plan `docs/sketch_plan.md`: all fixed,
 one in part on v3). The night of 2026-12-22 added
 `docs/audit_2026_12_23_hole_hunt.md`, a chain of hunts over the whole code,
 bugs and speed together: hunters and fixers that ran nothing, every repro
-run by the lead, every fix read by a second agent (commits e28db13b to
-f7f260ac).
-The full suite was not run on them, and the last hunts of that night go into
-the record in a second pass. Its durable rules are in the rule files, each
+run by the lead, and every fix except the last ones (findings of hunt 10)
+read by a second agent. Hunt 9 of it compared random models and random
+calls with ED, and found what no reader had. The full suite was not run on
+these commits. Its durable rules are in the rule files, each
 with its test in `tests/test_audit_2026_12_23_*.py`. One more record is not
 a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
@@ -172,9 +172,8 @@ Left open on 2026-12-23, by part of the code:
   and the cost grows with the reach silently; the spline of `factor` > 1
   filters the curve; the test of the growing ROOTN basis is weak;
   `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
-  truncates after its expansion; the start expansion is missing in
-  `kondospectrumtk/dmrgtwotime.py`, and `start_expand` in `tdvp.jl` aborts
-  on an exception instead of keeping the start.
+  truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
+  exception instead of keeping the start.
 - **NRG and Kondo.** The thermal TASK near a Coulomb step fails its
   weight check and has no route of its own, `JOINED_WEIGHT_TOL` has no
   calibration, and `joined_weight` is not in `info`; the exact head of
@@ -183,7 +182,8 @@ Left open on 2026-12-23, by part of the code:
   `charge_scan`; the memory of `bcsperturbative`.
 - **Thermal and non-Hermitian.** The T = 0 average of a non-Hermitian H is
   not the limit T to 0 of the thermal one (a question for the author);
-  METTS does not run in reals; the steady state of a Lindbladian on ED is a
+  METTS runs in reals on `"python"` only, for static averages on plain TDVP
+  steps (`.claude/rules/thermal.md`); the steady state of a Lindbladian on ED is a
   dense `eig`; `nsteps=16` at an imaginary time of 100 leaks 1e-4 into
   the ground state of another sector with no warning.
 - **Infinite chains.** The window refuses the topological phase, its sign
