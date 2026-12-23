@@ -50,6 +50,7 @@ paths:
   - "tests/test_audit_2026_12_23_lindblad10.py"
   - "tests/test_audit_2026_12_23_evol12.py"
   - "tests/test_audit_2026_12_23_task12.py"
+  - "tests/test_audit_2026_12_23_last13.py"
   - "src/dmrgpy/biorthogonalevolution.py"
   - "src/dmrgpy/pyitensor/kpm_energy_truncation.py"
   - "src/dmrgpy/multioperatortk/charge.py"
@@ -927,7 +928,8 @@ below.
   the real-time loops of `julia_live` (`test_audit_2026_12_23_evol12.py`).
   Two things keep an expansion from doing nothing in silence. It uses
   H - <H> (`timedependent.expansion_operator`), since with a constant of 1e4
-  in H the new directions of H|psi> fall below its cutoff on `"python"`. And
+  in H the new directions of H|psi> fall below its cutoff (`"python"`, and
+  `TDVP_CBE` on v3). And
   a padded bond counts as closed, since its width does not show its rank. Do
   NOT expand with the bare H
   (`test_audit_2026_12_23_last13.py::test_a_constant_does_not_freeze_an_evolution`,

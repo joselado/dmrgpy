@@ -29618,7 +29618,8 @@ CRASH seed=103 check=DMRG_CVM_explicit/v3 case=hub44 noU(1) nn s=9.32 sector={'N
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 10, lens `evolution`
 
-**Status**: FIXED in d638ae75. The expansion of the start uses H - <H>
+**Status**: FIXED in d638ae75, and in ae52f9a5 for `TDVP_CBE` on v3, which had the same
+defect. The expansion of the start uses H - <H>
 (`timedependent.expansion_operator`), as the imaginary time and METTS did already.
 NUMBERS CHANGE for these cases
 (`tests/test_audit_2026_12_23_last13.py::test_a_constant_does_not_freeze_an_evolution`).
@@ -29629,7 +29630,7 @@ NUMBERS CHANGE for these cases
 When a term of H skips a site, the bonds of a product state are opened by a
 Krylov expansion with H. The vector H|psi> is <H>|psi> plus the new directions. With
 a large <H> the new part is below the cutoff, and the state stays as it was, with no
-warning. On v3 the evolution was right to 3e-8 up to a constant of 1e5.
+warning. On v3 the default evolution was right to 3e-8 up to a constant of 1e5.
 
 Repro, `evolution10/c1.py`:
 
@@ -30066,9 +30067,11 @@ VERDICT: BUG
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; hunt 10, lens `sectors`
 
-**Status**: FIXED in bdf199ac and ae52f9a5. When the solve ends outside the space of one
-particle per site, it is done again from a random state with one particle on each
-orbital, and the script has no miss. The first form took this start for every solve,
+**Status**: FIXED in bdf199ac and ae52f9a5. The script has no miss. What cures its
+cases is the check of 188, which finds the Neel state and solves again from it. If a
+solve still ends outside the space of one particle per site, it is done again from a
+random state with one particle on each orbital. No run needed this second way, so it
+was forced in 10 runs on 6 sites, on both backends, and gave ED each time. The first form took this start for every solve,
 and the second reader found that `reconverge=False` then returned the energy of a
 random state and that a non-Hermitian H raised
 (`tests/test_audit_2026_12_23_last13.py::test_spinon_chain_in_its_sector`, a case
@@ -32276,7 +32279,7 @@ def effective(run, rng):
 if __name__ == "__main__":
     main(f2_seed)
 ````
-### 192. The repair of a sector solve on "python" stays at the product state it starts from: `Spinon_Chain` with 10 sites is 2.0 above the ground state in 2 of 20 draws
+### 192. The repair of a sector solve on "python" stays at the product state it starts from: -1.25 for -2.49 on 6 orbitals with exchange
 
 `bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; second read of 189
 
@@ -32286,7 +32289,9 @@ H skips a site, with H minus the energy of the product state. NUMBERS CHANGE for
 
 **Where**: `Chain._extra_charge_probe` in `src/dmrgpy/pyitensor/chain.py`.
 
-This defect came in with the fix of 177. A solve above the lowest product state is
+The number is that of the test on the commit bdf199ac. During the fix of 189 a
+`Spinon_Chain` of 10 sites was 2.0 too high in 2 of 20 draws for this reason. The
+defect came in with the fix of 177. A solve above the lowest product state is
 done again from that state. On the interleaved spinful chain the exchange of two
 neighbors moves four sites at once, and no two-site update can do this from a product
 state. So the second solve returned the Neel state, with the warning of the repair,
@@ -32695,6 +32700,10 @@ Open, by reading only:
 - `josephson_current` gives the parity on each mesh, but it does not warn when the meshes differ among themselves.
 - A spin that couples to no channel, for example the middle one of a trimer with a bath on each end, keeps the slower pass of `channel_thermo`. An argument for the total S+ would cover it.
 - With padded bonds (`backend.set_pad_bonds`) and a term that skips a site, the evolutions expand the state during the whole run, since a padded bond does not show its rank (187). This costs time only, and it was not measured.
+- `Spinon_Chain` and an exchange with a repulsion, at one particle per orbital, are now solved twice in many draws (13 of 20 on v3 at 12 orbitals), with a warning whose advice, a sector for the other charge, cannot be followed there, since the charge is the occupation of each orbital. A first start inside this space is a choice for the author.
+- The repair on v3 sweeps the bare product state, with noise. There is no miss in 120 solves (192). The second start of `Spinon_Chain` on "python" is not checked against the product state.
+- The search of the lowest product state takes 3.7 s on 100 sites with 4950 couplings, after every solve in a sector on v3 where a charge is left free.
+- The correlator of Sx with Sx in a Neel state on a one-site cell warns now, although a spin flip maps the two sites onto each other, so its value is right (190).
 - `kondo_nrg` gives no warning when a shell is truncated too hard. A decoupled spin at `keep=300`, `Lambda=4.7` and a small twist has S = 0.28 for 0.69 on one shell.
 - `channel_poles` and `channel_thermo` raise an IndexError for two channels on chains of `n=2` sites (NRG cases, for instance seeds 68 and 304).
 - The junction of two leads at `keep=900` is up to 0.28 off in the resolvent (`fuzznrg9/f2.py`, seeds 21, 77 and 203), where the default is larger. It was not looked at.

@@ -215,8 +215,9 @@ below.
   (`test_audit_2026_12_23_certs11.py::test_the_ground_state_of_a_spinon_chain_is_that_of_php`,
   `::test_every_ed_reader_starts_from_the_projected_state`,
   `::test_the_lowest_eigenvalue_of_an_operator_is_not_projected`). A fresh
-  solve in the sector Nf = n that ends outside the space of P is done again
-  from a state with one particle on each orbital (`_one_per_site_start`). Do
+  solve in the sector Nf = n that still ends outside the space of P, after
+  the check of the product state, is done again from a state with one
+  particle on each orbital (`_one_per_site_start`). Do
   NOT start the first solve from it: `reconverge=False` then returned the
   energy of a random state
   (`test_audit_2026_12_23_last13.py::test_spinon_chain_in_its_sector`,

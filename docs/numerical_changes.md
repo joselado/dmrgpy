@@ -5696,7 +5696,8 @@ goes from between 2.9e-4 and 1.1e-3 to at most 4.2e-9, on both backends
 
 On `"python"` both evolutions also move when H holds a large constant. With
 a constant of 1e4 next to a hopping of 1 the particle stayed on its site,
-0.43 off, and v3 was right. With `backend.set_pad_bonds` a particle stopped after
+0.43 off. On v3 the default evolution was right, and `tevol_method="TDVP_CBE"` had
+the same defect. With `backend.set_pad_bonds` a particle stopped after
 some sites, 0.74 off at the end of a chain
 (`tests/test_audit_2026_12_23_last13.py::test_a_constant_does_not_freeze_an_evolution`,
 `::test_a_particle_travels_along_padded_bonds`).
@@ -6270,6 +6271,10 @@ spinful chain, at one electron per orbital, ended about 6 J above the Neel state
 in 7 of 10 solves on v3, with no warning. Now all 10 end at the same energy,
 below the Neel state
 (`tests/test_audit_2026_12_23_last13.py::test_product_state_bound_with_one_electron_per_orbital`).
+On `"python"` this second solve now leaves the product state also where a term
+of H moves more than two neighboring sites. It returned the energy of the Neel state
+before, -1.25 for -2.49 on 6 orbitals with a Heisenberg exchange
+(`::test_a_repaired_solve_leaves_the_product_state`).
 `Spinon_Chain` in the sector of one particle per site raised in 6 of 8
 solves at 14 sites on v3, and solves now
 (`::test_spinon_chain_in_its_sector`).

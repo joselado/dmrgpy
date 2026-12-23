@@ -16,6 +16,7 @@ paths:
   - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_audit_2026_12_23_inf11.py"
   - "tests/test_audit_2026_12_23_inf12.py"
+  - "tests/test_audit_2026_12_23_last13.py"
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
 ---

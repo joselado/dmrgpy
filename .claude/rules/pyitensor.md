@@ -14,6 +14,7 @@ paths:
   - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_audit_2026_12_23_pychain11.py"
   - "tests/test_audit_2026_12_23_sector12.py"
+  - "tests/test_audit_2026_12_23_last13.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
