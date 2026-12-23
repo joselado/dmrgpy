@@ -383,9 +383,9 @@ def test_julia_live_total_sz_sector_matches_ed(version, two_sz):
 def test_julia_live_higher_spin_sz_sectors_match_ed(version):
     """S=3/2, 2 and 5/2 sites carry Sz on julia_live too (the QN spaces of
     sites_custom.jl): sectors of short mixed chains against ED restricted
-    to them. Only S=1/2, 1 and 2 define S+/S- in the shared bookkeeping
-    (pyitensor/sites/spin.py), so the Heisenberg coupling is on S=2 and
-    S=1/2 sites, and S=3/2 and S=5/2 get an Sz-diagonal model."""
+    to them, a Heisenberg coupling on S=2 and S=1/2 sites and an
+    Sz-diagonal model on S=3/2 and S=5/2 (their XY coupling is in
+    test_xy_coupling_of_large_spins_in_a_sector)."""
     sc = spinchain.Spin_Chain(["S=2", "S=1/2", "S=2", "S=1/2"])
     h = 0
     for i in range(3):
@@ -657,3 +657,26 @@ def test_a_sector_that_fixes_only_nf_reaches_every_sz(version):
         if ref is None:
             ref = fc.gs_energy(mode="ED")
         assert fc.gs_energy() == pytest.approx(ref, abs=1e-8)
+
+
+@pytest.mark.parametrize("version", [
+    pytest.param(3, marks=pytest.mark.skipif(
+        not cppext.available(3), reason="v3 not compiled")), "python"] + JL)
+def test_xy_coupling_of_large_spins_in_a_sector(version):
+    """Spins 3/2 and 5/2 with an XY coupling, a Dzyaloshinskii-Moriya term
+    and an anisotropy, in the sector one flip below the polarized state
+    and at the lowest Sz, against ED in the sector"""
+    sc = spinchain.Spin_Chain(["S=3/2", "S=5/2", "S=1/2", "S=3/2"])
+    if version == "julia_live": _jl(sc)
+    elif version == "python": sc.setup_python()
+    else: sc.setup_cpp(version=version)
+    h = 0
+    for i in range(3):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+        h = h + 0.4*sc.Sz[i]*sc.Sz[i+1] - 0.3*sc.Sz[i]*sc.Sz[i]
+        h = h + 0.2*(sc.Sx[i]*sc.Sy[i+1] - sc.Sy[i]*sc.Sx[i+1])
+    sc.set_hamiltonian(h)
+    for sz in (10, 0):
+        sc.set_conserved_sector(Sz=sz)
+        assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"),
+                                               abs=1e-6)

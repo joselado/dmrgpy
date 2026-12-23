@@ -307,11 +307,10 @@ def test_parafermions_keep_the_per_term_route():
     assert correlator.sweep_vevs(pc, pc.N) is None
 
 
-def test_a_name_the_site_type_lacks_keeps_the_per_term_route():
-    """The pyitensor spin-3/2 site has no S+, so the sweep leaves it to
-    the per-term vev, which raises as it did before (v3 has none either)."""
+def test_the_ladder_operator_of_a_large_spin_in_the_sweep():
+    """S+ of a spin 3/2 is Sx + i Sy, in the sweep and term by term"""
     c = spins("higher")
     sp = c.get_operator("S+", 2)
-    assert correlator.sweep_vevs(c, [c.Sz[0], sp]) is None
-    with pytest.raises(RuntimeError, match=r"S\+"):
-        c.vev(sp)
+    ref = c.vev(c.Sx[2]) + 1j*c.vev(c.Sy[2])
+    assert correlator.sweep_vevs(c, [c.Sz[0], sp])[1] == pytest.approx(ref)
+    assert c.vev(sp) == pytest.approx(ref)

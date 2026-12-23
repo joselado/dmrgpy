@@ -70,6 +70,10 @@ class SpinThreeHalfSite(SiteType):
                                 (3, 4, _VAL1), (4, 3, _VAL1)]),
         "Sy": build_matrix(4, [(1, 2, _VAL1 * 1j), (2, 1, -_VAL1 * 1j), (2, 3, 1.0j), (3, 2, -1.0j),
                                 (3, 4, _VAL1 * 1j), (4, 3, -_VAL1 * 1j)]),
+        "Sp": build_matrix(4, [(2, 1, 2 * _VAL1), (3, 2, 2.0), (4, 3, 2 * _VAL1)]),
+        "S+": build_matrix(4, [(2, 1, 2 * _VAL1), (3, 2, 2.0), (4, 3, 2 * _VAL1)]),
+        "Sm": build_matrix(4, [(1, 2, 2 * _VAL1), (2, 3, 2.0), (3, 4, 2 * _VAL1)]),
+        "S-": build_matrix(4, [(1, 2, 2 * _VAL1), (2, 3, 2.0), (3, 4, 2 * _VAL1)]),
     }
 
 
@@ -93,6 +97,14 @@ class SpinFiveHalfSite(SiteType):
                                 (3, 4, _VAL3 * 1j), (4, 3, -_VAL3 * 1j),
                                 (4, 5, _VAL2 * 1j), (5, 4, -_VAL2 * 1j),
                                 (5, 6, _VAL1 * 1j), (6, 5, -_VAL1 * 1j)]),
+        "Sp": build_matrix(6, [(2, 1, 2 * _VAL1), (3, 2, 2 * _VAL2), (4, 3, 2 * _VAL3),
+                                (5, 4, 2 * _VAL2), (6, 5, 2 * _VAL1)]),
+        "S+": build_matrix(6, [(2, 1, 2 * _VAL1), (3, 2, 2 * _VAL2), (4, 3, 2 * _VAL3),
+                                (5, 4, 2 * _VAL2), (6, 5, 2 * _VAL1)]),
+        "Sm": build_matrix(6, [(1, 2, 2 * _VAL1), (2, 3, 2 * _VAL2), (3, 4, 2 * _VAL3),
+                                (4, 5, 2 * _VAL2), (5, 6, 2 * _VAL1)]),
+        "S-": build_matrix(6, [(1, 2, 2 * _VAL1), (2, 3, 2 * _VAL2), (3, 4, 2 * _VAL3),
+                                (4, 5, 2 * _VAL2), (5, 6, 2 * _VAL1)]),
     }
 
 

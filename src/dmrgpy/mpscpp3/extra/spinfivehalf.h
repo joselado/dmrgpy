@@ -152,6 +152,22 @@ class SpinFiveHalfSite
             Op.set(Dni,DnP,val1*Cplx_i);
             Op.set(Dn,DniP,-val1*Cplx_i);
             }
+        else if (opname == "S+" || opname == "Sp")
+            {
+            Op.set(Upi,UpP,2.0*val1);
+            Op.set(Upii,UpiP,2.0*val2);
+            Op.set(Dnii,UpiiP,2.0*val3);
+            Op.set(Dni,DniiP,2.0*val2);
+            Op.set(Dn,DniP,2.0*val1);
+            }
+        else if (opname == "S-" || opname == "Sm")
+            {
+            Op.set(Up,UpiP,2.0*val1);
+            Op.set(Upi,UpiiP,2.0*val2);
+            Op.set(Upii,DniiP,2.0*val3);
+            Op.set(Dnii,DniP,2.0*val2);
+            Op.set(Dni,DnP,2.0*val1);
+            }
         else
             {
             throw ITError("Operator " + opname + " name not recognized");

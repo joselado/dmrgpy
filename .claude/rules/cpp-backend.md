@@ -513,7 +513,7 @@ of the target are the same set of files, so add a new header folder to both
   storage is (in, out), so they are transposed; do NOT take them from a
   one-term v3 MPO, which was off by order one in the prototype. A site
   type outside `SERVED_CODES` (the parafermions) and a name the pyitensor
-  site type lacks (S+ on spin 3/2 and 5/2) keep the per-term route
+  site type lacks keep the per-term route
   (`tests/test_v3_sweep_vevs.py`). The export (`bindings.cc`'s
   `tensor_to_array`, behind `mps_site_arrays` and `mpo_site_arrays`) reads
   dense storage in one strided pass at the offsets `eltC()` computes, with

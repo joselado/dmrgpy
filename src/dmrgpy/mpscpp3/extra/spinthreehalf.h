@@ -130,6 +130,18 @@ class SpinThreeHalfSite
             Op.set(Dni,DnP,val1*Cplx_i);
             Op.set(Dn,DniP,-val1*Cplx_i);
             }
+        else if (opname == "S+" || opname == "Sp")
+            {
+            Op.set(Upi,UpP,2.0*val1);
+            Op.set(Dni,UpiP,2.0*1.0);
+            Op.set(Dn,DniP,2.0*val1);
+            }
+        else if (opname == "S-" || opname == "Sm")
+            {
+            Op.set(Up,UpiP,2.0*val1);
+            Op.set(Upi,DniP,2.0*1.0);
+            Op.set(Dni,DnP,2.0*val1);
+            }
         else
             {
             throw ITError("Operator " + opname + " name not recognized");

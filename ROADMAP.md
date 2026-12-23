@@ -197,9 +197,8 @@ model-specific rows:
      spinful sites), and `ctmode="full"` spinless and native spinful
      fermions. Conserved sectors cover every site type the
      other backends grade; the Z_n parafermions have a sector on no
-     backend, and S=3/2 and S=5/2 define no S+/S- in the shared sector
-     bookkeeping (`pyitensor/sites/spin.py`), so an XY coupling on them
-     cannot be written in a sector on any backend.
+     backend. Since 2026-12-23 S=3/2 and S=5/2 have S+/S- on every
+     backend but v2, so an XY coupling on them works in a sector.
 2. **Julia: real time and finite temperature.** Done. TDVP, TDVP_GSE,
    TEBD (`mpsjulialive/tebd.jl`, Jordan-Wigner threaded off the raw
    `"C"/"Cdag"` term list, gates exponentiated by ITensors.jl's own
