@@ -135,6 +135,11 @@ def test_hamiltonian_as_an_mpo(version):
     assert np.abs(np.array(out[0]) - np.array(out[1])).max() < 1e-4
     M = sc.hamiltonian
     assert sc.is_zero_operator(M - h) and not sc.is_zero_operator(M - h + A)
+    es = np.linspace(-0.5, 3., 9)
+    y = [c.get_dynamical_correlator(mode=mode, name=(A, A), es=es, delta=0.3,
+                                    submode=sub)[1]
+         for c, mode, sub in ((ref, "ED", "ED"), (sc, "DMRG", "SECTOR"))]
+    assert np.abs(y[0] - y[1]).max() < 1e-4*np.abs(y[0]).max()
     xs = np.linspace(e[0], e[0] + 3., 7)
     rho = [sc.get_distribution(X=X, wf=v, xs=xs, delta=0.5)[1] for X in (h, M)]
     assert np.abs(rho[0] - rho[1]).max() < 1e-4*np.abs(rho[0]).max()
