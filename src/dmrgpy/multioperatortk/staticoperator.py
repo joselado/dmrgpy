@@ -69,6 +69,29 @@ def _build(recipe,chain):
     finally: push_sweep_params(chain) # the chain's own values again
 
 
+def _sector_trace(chain,arrays):
+    """The trace of an MPO over the product states of the conserved sector
+    of the chain, from its site arrays (left link, bra, ket, right link):
+    one left environment per charge of the sites passed so far"""
+    import numpy as np
+    from .charge import chain_sites
+    items = sorted(chain.conserved_sector.items())
+    names = tuple(name for name,_ in items)
+    sites = chain_sites(chain)
+    envs = {(0,)*len(names):np.ones((1,),dtype=np.complex128)}
+    for i,W in enumerate(arrays,1):
+        W,new = np.asarray(W),{}
+        for s in range(W.shape[1]):
+            dq = sites.state_charge(i,s+1,names)
+            for q,v in envs.items():
+                k = tuple(a+b for a,b in zip(q,dq))
+                x = v@W[:,s,s,:]
+                new[k] = new[k]+x if k in new else x
+        envs = new
+    out = envs.get(tuple(int(q) for _,q in items))
+    return 0j if out is None else complex(out[0])
+
+
 def symbolic(h):
     """h as a MultiOperator, also when it is an MPO of toMPO(). For a route
     that reads the terms of H or shifts H by a number."""
@@ -274,8 +297,16 @@ class StaticOperator():
     def __deepcopy__(self,memo):
         return self.copy()
     def trace(self):
+        """The trace over the space of the chain: the sector alone when the
+        chain has one, as on ED"""
         A = self.cpp_handle
-        return self.MBO._session.trace_operator(A)
+        session = self.MBO._session
+        if getattr(self.MBO,"conserved_sector",None):
+            if self.MBO.itensor_version=="python":
+                from ..pyitensor.task import mpo_arrays
+                return _sector_trace(self.MBO,mpo_arrays(A))
+            return _sector_trace(self.MBO,session.mpo_site_arrays(A))
+        return session.trace_operator(A)
     def aMb(self,wf1,wf2):
         from .. import mpsinterop
         A = self.cpp_handle

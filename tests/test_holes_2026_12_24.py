@@ -71,6 +71,20 @@ def test_imaginary_time_in_a_sector(name, version):
 
 
 @pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("name", sorted(SECTORS))
+def test_trace_in_a_sector(name, version):
+    """Tr H^2 over the states of the sector, from the ED matrix"""
+    make, kw = SECTORS[name]
+    mc, h, A, B = make(version, **kw)
+    M = mc.get_ED_obj().MO2matrix(h).toarray()
+    assert mc.trace(h*h) == pytest.approx(np.trace(M@M), rel=1e-7)
+    hm = mc.toMPO(h)
+    # the product of two MPOs is truncated at the cutoff
+    assert (hm*hm).trace() == pytest.approx(np.trace(M@M), rel=1e-6)
+    assert mc.trace(1) == pytest.approx(len(M), rel=1e-9)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
 def test_nh_levels_in_a_sector(version):
     """The level of smallest real part of the sector, for hoppings of
     different strength to the left and to the right"""
