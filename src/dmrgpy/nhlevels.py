@@ -77,25 +77,28 @@ LOCAL_TOL = 1e-6
 
 
 def available(self):
-    """True when the imaginary-time route can run on this chain: a v3
-    (3 sites or more) or "python" (2 or more) session with
-    implicit_step_with, and no conserved sector, which the implicit steps
-    refuse. Everything else stays on NH-DMRG."""
+    """True when gs_energy may take the imaginary-time route by itself:
+    where it runs (_runs), and with no conserved sector, where the ground
+    state stays on NH-DMRG."""
+    return _runs(self) and not getattr(self, "conserved_sector", None)
+
+
+def _runs(self):
+    """True when the imaginary-time levels run on this chain: a v3 (3
+    sites or more) or "python" (2 or more) session with
+    implicit_step_with. In a conserved sector they are its levels."""
     if self.itensor_version not in (3, "python"): return False
-    if getattr(self, "conserved_sector", None): return False
     if self.itensor_version == 3 and self.ns < 3: return False
     if self.ns < 2: return False
     return hasattr(getattr(self, "_session", None), "implicit_step_with")
 
 
 def _require(self):
-    if not available(self):
+    if not _runs(self):
         raise NotImplementedError(
             "the imaginary-time levels need an itensor_version=3 (3 sites or "
-            "more) or 'python' (2 or more) chain without a conserved sector "
-            "(got itensor_version=%r, %d sites, sector %r)"
-            % (self.itensor_version, self.ns,
-               getattr(self, "conserved_sector", None)))
+            "more) or 'python' (2 or more) chain (got itensor_version=%r, %d "
+            "sites)" % (self.itensor_version, self.ns))
 
 
 def _unit(H):

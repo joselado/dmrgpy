@@ -50,8 +50,12 @@ import numpy as np
 
 from . import backend as bk
 from .tensor import ITensor, contract_many, dag
-from .mpsalgebra import _fresh_link_copy, inner, applyMPO
+from .index import Index
+from .mpsalgebra import inner, applyMPO
 from .mpsalgebra import sum as mps_sum
+from .grading import LOSS_TOL, _site_array, block_svd
+from .svd import thin_svd
+from .nhdmrg import _sector_bond
 from .dmrg import (two_site_heff, _apply_local_update, _extend_left,
                    _extend_right, _all_right_environments)
 
@@ -59,9 +63,20 @@ from .dmrg import (two_site_heff, _apply_local_update, _extend_left,
 def _fresh_copy(chain):
     """The same MPS with every Link index freshly minted, so that overlap
     environments between it and the original do not contract the links
-    (ddmrg.py's _fresh_copy)."""
+    (ddmrg.py's _fresh_copy). A link that carries the charge labels of a
+    sector keeps them."""
     cls = type(chain)
-    out = cls(list(_fresh_link_copy(chain)))
+    new = {}
+
+    def fresh(ind):
+        if not ind.hastags("Link"):
+            return ind
+        if ind not in new:
+            new[ind] = (Index(ind.dim, tags=ind.tags, qnnames=ind.qnnames,
+                              qn=ind.qn) if ind.hasqns() else ind.sim())
+        return new[ind]
+    out = cls([ITensor(tuple(fresh(ind) for ind in chain.A(i).inds),
+                       chain.A(i).array) for i in range(1, chain.length() + 1)])
     out.center = chain.center
     return out
 
@@ -244,7 +259,7 @@ def lanczos_fom(matvec_h, z, rhs, x0, tol=1e-10, maxiter=2000, check=10):
 
 
 def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
-                    maxiter, stats=None, hermitian=False):
+                    maxiter, stats=None, hermitian=False, grading=None):
     """One two-site sweep (a right and a left half sweep) of x, in place,
     towards the solution of
 
@@ -261,10 +276,18 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
     then its cap of Lanczos steps). stats, a dict, is incremented in place
     with "solves", "matvecs", "at_cap" (local solves that stopped above
     tol) and "discarded" (the sum of the discarded weights of the two-site
-    splits)."""
+    splits).
+
+    grading: the conserved sector. x and psi are then graded (grading.py),
+    every local problem is kept to the entries of the sector and every
+    split is taken inside the charge blocks, so that x stays graded. A
+    dense split that truncates leaves weight in the other sectors, and a
+    factor amplifies the part of it that lies below the shift, without
+    bound at its pole."""
     n = x.length()
     mixed = d0 != 0
     lanczos = hermitian and c0 != 0
+    bond = {}  # the charge labels of the bond that is solved, in a sector
 
     def local(i, L, Lbra, R, Rbra, Lm, Lmb, Rm, Rmb, Lov, Rov):
         # the plan that never transposes the vector, for the Lanczos
@@ -272,6 +295,12 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
         # callers keep theirs to the bit
         matvec_h, order_in, shape, xflat = two_site_heff(
             L, Lbra, H, x, i, R, Rbra, in_place=lanczos)
+        if grading is not None:
+            bond["order"] = order_in
+            bond["ok"], bond["rows"], bond["cols"] = _sector_bond(
+                grading, order_in, i)
+            allowed = bk.xp().asarray(bond["ok"])
+            xflat = bk.xp().where(allowed, xflat, 0.0)
         rhs = b0 * _local_overlap(Lov, Rov, psi, i, order_in)
         if mixed:
             s_i, s_j = [ind for ind in order_in if ind.hastags("Site")]
@@ -280,6 +309,8 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
                          ([Rmb] if Rmb is not None else []))
             rhs = rhs + d0 * _local_hpsi(Lm, Lmb, Rm, Rmb, H, psi, i,
                                          order_out)
+        if grading is not None:
+            rhs = bk.xp().where(allowed, rhs, 0.0)
 
         if lanczos:
             # a0 + c0 H = -c0 (z - H) with z = -a0/c0
@@ -294,6 +325,8 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
             theta, res = gmres(matvec, rhs, xflat, tol=tol, krylov=krylov,
                                maxiter=maxiter)
             nmv = count[0]
+        if grading is not None:
+            theta = bk.xp().where(allowed, theta, 0.0)
         if stats is not None:
             stats["solves"] = stats.get("solves", 0) + 1
             stats["matvecs"] = stats.get("matvecs", 0) + nmv
@@ -301,8 +334,12 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
         return ITensor(tuple(order_in), theta.reshape(shape))
 
     def update(i, theta, direction):
-        d = _apply_local_update(x, i, theta, cutoff, maxdim,
-                                direction).truncerr
+        if grading is not None:
+            d = _graded_update(x, i, theta, cutoff, maxdim, direction,
+                               grading, bond["rows"], bond["cols"])
+        else:
+            d = _apply_local_update(x, i, theta, cutoff, maxdim,
+                                    direction).truncerr
         if stats is not None:
             stats["discarded"] = stats.get("discarded", 0.0) + float(d)
 
@@ -340,12 +377,114 @@ def _galerkin_sweep(x, psi, H, a0, c0, b0, d0, cutoff, maxdim, tol, krylov,
         right_ov[i + 1] = _overlap_right(right_ov[i + 2], x, psi, i + 1)
 
 
+# A direction of a bond basis with less than this in one charge is rounding
+_BASIS_ZERO = 1e-7
+
+
+def _graded_copy(chain, grading):
+    """chain in the graded form of its sector, with its orthogonality
+    centre on site 1 and its bond bases kept: from the last site to the
+    left, the right-orthonormal rows of every tensor are replaced by an
+    orthonormal basis of each of their charge blocks. Grading.project
+    sorts the basis by the weight of the state, and so drops the
+    directions of zero weight that a global subspace expansion put there
+    for the next step to use. The entries of the first tensor outside the
+    sector are set to zero, with a warning when they hold more than
+    grading.LOSS_TOL of the weight."""
+    if grading.is_graded(chain):
+        out = chain.copy()
+        if out.center == 1:
+            return out
+    else:
+        out = chain.copy()
+    xp = bk.xp()
+    n = grading.n
+    out.position(1)
+    arrs = [_site_array(out, i) for i in range(1, n + 1)]
+    phys = [a[2] for a in arrs]
+    M = [a[0] for a in arrs]
+    labels, links = grading.target, [None]*(n + 1)
+    nq = labels.shape[1]
+    for j in range(n - 1, 0, -1):
+        r, d, b = M[j].shape
+        cols = (labels[None, :, :] - grading.site_q[j][:, None, :]).reshape(-1, nq)
+        keys = grading._key(cols)
+        mat = M[j].reshape(r, d*b)
+        rows, new = [], []
+        for key in np.unique(keys):
+            c = np.nonzero(keys == key)[0]
+            _, S, Vh = thin_svd(mat[:, c])
+            keep = int(np.sum(np.asarray(bk.to_host(S)).real > _BASIS_ZERO))
+            if keep == 0:
+                continue
+            V = bk.setblock(bk.zeros_for((keep, d*b), [Vh]),
+                            (slice(None), c), Vh[:keep])
+            rows.append(V)
+            new += [cols[c[0]]]*keep
+        V = xp.concatenate(rows, axis=0)
+        G = mat @ V.conj().T
+        M[j] = V.reshape(len(new), d, b)
+        M[j - 1] = xp.tensordot(M[j - 1], G, axes=(2, 0))
+        labels = np.asarray(new, dtype=np.int64).reshape(-1, nq)
+        links[j] = grading._link(labels, "Link,l={}".format(j))
+    ok = xp.asarray(grading._allowed(np.zeros_like(grading.target), 1, labels))
+    total = float(bk.to_host(xp.linalg.norm(M[0])))**2
+    off = float(bk.to_host(xp.linalg.norm(xp.where(ok, 0.0, M[0]))))**2
+    if off > LOSS_TOL*total:
+        import warnings
+        warnings.warn("implicit step in the sector %s: %.1e of the weight of "
+                      "the state was outside the sector, and was removed"
+                      % (dict(zip(grading.names, grading.target[0].tolist())),
+                         off/total), RuntimeWarning, stacklevel=2)
+    M[0] = xp.where(ok, M[0], 0.0)
+    for j in range(n):
+        inds = ([links[j]] if j > 0 else []) + [phys[j]] \
+            + ([links[j + 1]] if j < n - 1 else [])
+        out.set_A(j + 1, ITensor(tuple(inds), M[j].reshape(
+            tuple(ind.dim for ind in inds))))
+    out.center = 1
+    return out
+
+
+def _graded_update(x, i, theta, cutoff, maxdim, direction, grading, rows,
+                   cols):
+    """_apply_local_update inside the charge blocks: theta, in the order
+    (left link, s_i, s_{i+1}, right link), split by block_svd, whose bond
+    carries the charge left of it. rows and cols are the labels of the two
+    sides (nhdmrg._sector_bond). Returns the discarded weight."""
+    xp = bk.xp()
+    inds = list(theta.inds)
+    k = 1 + int(not inds[0].hastags("Site"))
+    left, right = inds[:k], inds[k:]
+    U, Vh, s, keep, lost, rep = block_svd(
+        theta.array.reshape(len(rows), len(cols)), grading._key(rows),
+        grading._key(cols), cutoff=cutoff, maxdim=maxdim)
+    link = grading._link(rows[rep], "Link,l={}".format(i))
+    S = xp.asarray(s[:keep])
+    if direction == "right":
+        Vh = S[:, None] * Vh
+    else:
+        U = U * S[None, :]
+    x.set_A(i, ITensor(tuple(left) + (link,), U.reshape(
+        tuple(ind.dim for ind in left) + (keep,))))
+    x.set_A(i + 1, ITensor((link,) + tuple(right), Vh.reshape(
+        (keep,) + tuple(ind.dim for ind in right))))
+    x.center = i + 1 if direction == "right" else i
+    return lost
+
+
 def implicit_factor(psi, H, beta, shift, cutoff, maxdim, nsweeps=1,
-                    tol=1e-10, krylov=10, maxiter=100, x0=None):
+                    tol=1e-10, krylov=10, maxiter=100, x0=None,
+                    grading=None):
     """x = (1 + beta(H - shift))^-1 (1 - beta(H - shift)) psi by two-site
     sweeps (see the module docstring). One sweep is a right and a left
     half sweep. The result has its orthogonality centre on site 1 and is
-    not normalized. x0 optionally replaces psi as the start."""
+    not normalized. x0 optionally replaces psi as the start. grading keeps
+    the state in a conserved sector (_galerkin_sweep)."""
+    if grading is not None:
+        psi = _graded_copy(psi, grading)
+        if x0 is not None:
+            x0 = _graded_copy(x0, grading)
     beta = complex(beta)
     a0 = 1.0 - beta * shift      # theta coefficient of the local operator
     b0 = 1.0 + beta * shift      # psi coefficient of the right-hand side
@@ -353,7 +492,7 @@ def implicit_factor(psi, H, beta, shift, cutoff, maxdim, nsweeps=1,
     x.position(1)
     for _ in range(nsweeps):
         _galerkin_sweep(x, psi, H, a0, beta, b0, -beta, cutoff, maxdim,
-                        tol, krylov, maxiter)
+                        tol, krylov, maxiter, grading=grading)
     return x
 
 
@@ -437,19 +576,21 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
 
 
 def implicit_step(psi, H, betas, shift, cutoff, maxdim, nsweeps=1,
-                  tol=1e-10, krylov=10, maxiter=100, shift_energy=False):
+                  tol=1e-10, krylov=10, maxiter=100, shift_energy=False,
+                  grading=None):
     """One imaginary-time step: the factors of `betas` applied in turn
     (implicit_factor), then the state normalized. shift_energy=True
     replaces `shift` by the energy <psi|H|psi>/<psi|psi> of the input
     state, the choice the paper makes for the Anderson model; a fixed
     shift at or below the ground-state energy keeps every factor
-    A-stable."""
+    A-stable. grading: the conserved sector (grading.Grading), see
+    implicit_factor."""
     if shift_energy:
         shift = (inner(psi, H, psi) / inner(psi, psi)).real
     x = psi
     for beta in betas:
         x = implicit_factor(x, H, beta, shift, cutoff, maxdim,
                             nsweeps=nsweeps, tol=tol, krylov=krylov,
-                            maxiter=maxiter)
+                            maxiter=maxiter, grading=grading)
     x.normalize()
     return x

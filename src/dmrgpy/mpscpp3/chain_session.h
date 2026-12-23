@@ -3494,14 +3494,14 @@ class Chain
     // the session's own: nhlevels.py steps the left state under H^dagger
     // (built with build_operator) as pyitensor/implicit.py's implicit_step
     // takes any H. H need not be Hermitian: the local systems are GMRES
-    // solves, and the shift is the real part of <psi|H|psi>/<psi|psi>.
+    // solves, and the shift is the real part of <psi|H|psi>/<psi|psi>. In a
+    // conserved sector the QN blocks of psi and H hold the charge.
     MPS
     implicit_step_with(MPO const& H, MPS const& psi,
                        std::vector<Cplx> const& betas, double shift,
                        bool shift_energy, int nsweeps, double tol,
                        int krylov, int maxiter) const
         {
-        reject_sector("implicit_step");
         if (length(psi)<3) throw std::invalid_argument("Chain::implicit_step needs at least 3 sites");
         if (nsweeps<1 || krylov<1 || maxiter<1)
             throw std::invalid_argument("Chain::implicit_step: nsweeps, krylov and maxiter must be >= 1");

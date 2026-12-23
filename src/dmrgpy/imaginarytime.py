@@ -298,16 +298,17 @@ def _check_dmrg(self):
             "evolve_imaginary_time is implemented for itensor_version=3, "
             "'python' and 'julia_live' (got itensor_version=%r); use "
             "mode='ED' for a small chain" % (self.itensor_version,))
-    if getattr(self, "conserved_sector", None):
-        raise ValueError("conserved-sector mode (%s): evolve_imaginary_time "
-                "works on dense sites only; clear the sector with "
-                "set_conserved_sector()" % (self.conserved_sector,))
     if self.itensor_version == 3 and self.ns < 3:
         raise NotImplementedError("evolve_imaginary_time with "
                 "itensor_version=3 needs at least 3 sites; use "
                 "itensor_version='python' or mode='ED'")
     if self.itensor_version == "julia_live":
         # no session: the steps are mpsjulialive/implicit.jl's
+        if getattr(self, "conserved_sector", None):
+            raise NotImplementedError("evolve_imaginary_time in a conserved "
+                    "sector (%s) needs itensor_version=3 or 'python'; or "
+                    "clear the sector with set_conserved_sector()"
+                    % (self.conserved_sector,))
         if self.ns < 2:
             raise NotImplementedError("evolve_imaginary_time with "
                     "itensor_version='julia_live' needs at least 2 sites; "

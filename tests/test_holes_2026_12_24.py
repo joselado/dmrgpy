@@ -1,0 +1,87 @@
+"""Combinations of settings and methods that raised, or gave a wrong
+number, though the physics allows them (2026-12-24). Every reference is ED
+or a dense matrix."""
+import numpy as np
+import pytest
+
+from dmrgpy import bosonchain, cppext, fermionchain, spinchain
+
+BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="needs the ITensor v3 extension"))]
+
+
+def _spins(version, n=6, reach=1, field=0., **sector):
+    """XXZ chain with couplings 1/r^2 up to the distance reach"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    sc.maxm, sc.nsweeps = 30, 12
+    h = field*sum(sc.Sz) + 0.4*sc.Sz[0]
+    for i in range(n):
+        for j in range(i+1, min(n, i+1+reach)):
+            h = h + (sc.Sx[i]*sc.Sx[j] + sc.Sy[i]*sc.Sy[j]
+                     + 0.8*sc.Sz[i]*sc.Sz[j])/(j-i)**2
+    sc.set_hamiltonian(h)
+    if sector: sc.set_conserved_sector(**sector)
+    return sc, h, sc.Sz[0], sc.Sz[1]
+
+
+def _hubbard(version, n=3, **sector):
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(n, itensor_version=version)
+    fc.maxm, fc.nsweeps = 30, 12
+    h = sum(2.*fc.Nup[i]*fc.Ndn[i] + 0.15*i*fc.Ntot[i] for i in range(n))
+    for i in range(n-1):
+        for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+            h = h + cd[i]*c[i+1] + cd[i+1]*c[i]
+    fc.set_hamiltonian(h)
+    if sector: fc.set_conserved_sector(**sector)
+    return fc, h, fc.Ntot[0], fc.Sz[1]
+
+
+def _bosons(version, n=4, **sector):
+    bc = bosonchain.Bosonic_Chain(n, maxnb=[3]*n, itensor_version=version)
+    bc.maxm, bc.nsweeps = 30, 12
+    h = sum(bc.N[i]*bc.N[i] - (1.5 + 0.1*i)*bc.N[i] for i in range(n))
+    h = h + sum(bc.Adag[i]*bc.A[i+1] + bc.Adag[i+1]*bc.A[i]
+                for i in range(n-1))
+    bc.set_hamiltonian(h)
+    if sector: bc.set_conserved_sector(**sector)
+    return bc, h, bc.N[0], bc.N[1]
+
+
+SECTORS = {"spins": (_spins, dict(reach=5, field=3., Sz=2)),
+           "hubbard": (_hubbard, dict(Nf=3, Sz=1)),
+           "bosons": (_bosons, dict(Nb=3))}
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("name", sorted(SECTORS))
+def test_imaginary_time_in_a_sector(name, version):
+    """The energy and two densities along e^{-tau H}, against ED in the
+    sector. The spins feel a field that puts the ground state of the chain
+    in another sector, 9 units below, so any weight there would take over."""
+    make, kw = SECTORS[name]
+    mc, h, A, B = make(version, **kw)
+    out = []
+    for mode in ("ED", "DMRG"):
+        wf = (A + 0.6*B + 0.3)*mc.get_gs(mode=mode)
+        taus, vals = mc.evolve_imaginary_time_and_measure(
+            [h, A, B], wf, 40., mode=mode, nsteps=8)
+        out.append(vals.real)
+    assert np.abs(out[0]-out[1]).max() < 3e-4
+    assert np.abs(out[0]-out[1])[-1].max() < 1e-7
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_nh_levels_in_a_sector(version):
+    """The level of smallest real part of the sector, for hoppings of
+    different strength to the left and to the right"""
+    n = 5
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.maxm, fc.nsweeps = 32, 12
+    h = sum(1.3*fc.Cdag[i]*fc.C[i+1] + 0.8*fc.Cdag[i+1]*fc.C[i]
+            + 0.6*fc.N[i]*fc.N[i+1] for i in range(n-1))
+    h = h + sum((0.2*i - 2.)*fc.N[i] for i in range(n))
+    fc.set_hamiltonian(h)
+    fc.set_conserved_sector(Nf=2)
+    e = np.linalg.eigvals(fc.get_ED_obj().MO2matrix(h).toarray())
+    levels, residuals = fc.get_nh_levels()
+    assert levels[0] == pytest.approx(e[np.argmin(e.real)], abs=1e-5)
