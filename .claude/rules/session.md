@@ -26,6 +26,27 @@ paths:
   - "src/dmrgpy/entanglement.py"
   - "src/dmrgpy/bosonchain.py"
   - "tests/test_audit_2026_12_13_entangle.py"
+  - "src/dmrgpy/densitymatrix.py"
+  - "src/dmrgpy/manybodydos.py"
+  - "src/dmrgpy/fermionchain.py"
+  - "src/dmrgpy/fermionicparity.py"
+  - "src/dmrgpy/operatornames.py"
+  - "src/dmrgpy/edtk/sectorbuild.py"
+  - "src/dmrgpy/edtk/eigenblocks.py"
+  - "src/dmrgpy/pyfermion/mbfermion.py"
+  - "src/dmrgpy/gap.py"
+  - "src/dmrgpy/degeneracy.py"
+  - "src/dmrgpy/topology.py"
+  - "src/dmrgpy/meanfield.py"
+  - "src/dmrgpy/effectivehamiltonian.py"
+  - "tests/test_audit_2026_12_23_ed.py"
+  - "tests/test_audit_2026_12_23_esrent.py"
+  - "tests/test_audit_2026_12_23_gslayer.py"
+  - "tests/test_audit_2026_12_23_models.py"
+  - "tests/test_audit_2026_12_23_pyreal.py"
+  - "tests/test_audit_2026_12_23_readers*.py"
+  - "tests/test_audit_2026_12_23_scaling.py"
+  - "tests/test_audit_2026_12_23_smallmods.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -57,7 +78,11 @@ below.
 - `minimum_energy()` never sweeps a state the session holds without its
   energy (`test_audit_2026_09_24c_session.py`).
 - An energy variance is `vev.energy_variance`, never `<H^2>-<H>^2` through
-  `vev(npow=2)` (`test_audit_2026_09_24c_fluctuation.py`).
+  `vev(npow=2)`; for the chain's own H on v3 and `"python"` it is read
+  from the session's MPO (`groundstate.session_energy_variance`), and by
+  the applied residual where that is at the rounding of E^2; do NOT drop
+  this fallback (`test_audit_2026_09_24c_fluctuation.py`,
+  `test_audit_2026_12_23_scaling.py`).
 - A chain constructor keyword is a setting of the allowlist
   `sites.SETTINGS`, assigned after `initialize()`; anything else raises
   (`test_audit_2026_09_25_construction.py`,
@@ -69,6 +94,23 @@ below.
 - `gs_energy_generalized` refuses a metric it cannot use, by a Python
   exception on every backend, and the entropy of a site or a pair is that
   of the normalized state (`test_audit_2026_10_23_leads.py`).
+- `gs_energy_generalized` starts from a random state and certifies lambda
+  by the lowest eigenvalue of H - lambda*A from an independent cold solve,
+  going on from that state while it is negative; do NOT warm-start it from
+  the state of the session, and do NOT drop the certificate
+  (`test_audit_2026_12_23_gslayer.py::test_generalized_eigenvalue_of_a_solved_chain`,
+  `::test_generalized_certificate_leaves_a_wrong_sector`).
+- Whatever changes the conserved sector or H drops the ED object
+  (`_drop_ED_obj` or `restart()`), since it carries both
+  (`test_audit_2026_12_23_gslayer.py::test_ed_leaves_the_sector_with_promote_to_dense`).
+- `get_gs(best=True, n=k)` always makes k solves from fresh random starts,
+  whatever state the chain holds
+  (`test_audit_2026_12_23_gslayer.py::test_best_of_n_solves_replaces_a_stored_state`).
+- An expectation value on a state is the sandwich <n|O|n> (`wf.aMb`),
+  never <n|(O|n>) through a product truncated to maxm; the purified
+  excited states read <i|H|j> with one MPO built once
+  (`test_audit_2026_12_23_gslayer.py::test_excited_vev_is_the_exact_sandwich`,
+  `test_audit_2026_12_23_scaling.py::test_purified_levels_are_the_ed_ones`).
 - `julia_live` starts every DMRG solve from a random MPS, so its solves
   vary run to run by solver noise (`test_audit_2026_09_25b_julia.py`).
 - A Hermitian ground-state solve on v3 and `"python"` checks the energy
@@ -100,6 +142,49 @@ below.
 - The Nambu correlation entropy is -Tr G ln G (half the two-term sum),
   `get_correlation_matrix` with wf= refuses a keyword it does not read,
   and a boson maxnb outside 1..99 raises (`test_audit_2026_12_13_entangle.py`).
+- `get_correlation_entropy_density` has one entry per site on every
+  fermionic chain and basis, and its sum is `get_correlation_entropy`; do
+  NOT read the number of modes off the class
+  (`entanglement._modes_per_site`,
+  `test_audit_2026_12_23_esrent.py::test_the_entropy_density_of_electrons_has_one_entry_per_site`).
+- Entanglement readers on `"python"` and v3 take one contraction of the
+  exported site arrays, with nothing truncated: the entropies of all bonds
+  (`entropy.ONE_SWEEP`), and the one- and two-site density matrices
+  (`densitymatrix.site_and_pair_dms`). Do NOT shorten the second with
+  `psi.center`, which an uncompressed sum sets without being canonical, and
+  keep the string to the left end for the parity-odd elements
+  (`test_audit_2026_12_23_readers2.py::test_bond_entropies_of_a_v3_state_from_one_sweep`,
+  `test_audit_2026_12_23_pyreal.py::test_density_matrices_of_fermions`).
+- The four-point tensor on v3 is by default the batched `pyitensor` engine
+  on the exported arrays, on chains of one fermionic site type; "sweep" and
+  "fold" are the reference
+  (`test_audit_2026_12_23_esrent.py::test_v3_four_point_tensor_is_that_of_the_cpp_routes`).
+- The two-particle density matrix of the chain's own C is read off the
+  four-point tensor by one anticommutation, with wf= as its ray; do NOT
+  bring `get_correlation_matrix` in, it refuses a spin sector on native
+  sites (`test_audit_2026_12_23_readers2.py::test_two_particle_density_matrix_in_a_spin_sector`).
+- An operator given by name is built from the site types: the fermionic
+  parity never from the attribute `F`, `S2` of a spin as S(S+1) times the
+  identity (the vendored spin-2 headers have a wrong last entry), a list
+  with one entry per entry of `Sx`, `Id` on every ED class, and `F` on the
+  fermion ED as the parity of the levels of its site, refused when the
+  chain did not say how many those are (`test_audit_2026_12_23_models.py`).
+- The full-space matrix of an operator on ED comes from
+  `sectorbuild.place_terms`, so a new ED class describes its operators by
+  `local_operator` or `create_operator`; the static correlators of the
+  fermion ED go through `EDchain.vev`, so they take T= and wf=, and
+  `get_dos(mode="ED")` takes its spectrum by symmetry blocks
+  (`test_audit_2026_12_23_ed.py::test_operator_matrix_equals_the_product_of_site_matrices`,
+  `test_audit_2026_12_23_models.py`, `test_audit_2026_12_23_scaling.py`).
+- The small tools (`test_audit_2026_12_23_smallmods.py`): a closed contour
+  or loop is sampled without its end point; a Berry phase is
+  -Im ln prod <u_j|u_j+1>; `eigenvalue_degeneracy` counts within delta of
+  the level nearest the target; a penalty gap is read as <h0>, not as the
+  energy of the penalized H; the fit of effective couplings refuses when
+  a product it dropped shares a nonzero coupling; the matrix of an operator
+  in n states takes n applications; the mean field of free spins iterates
+  the closed form, and keeps the loop of solves for a vanishing field or
+  in a sector.
 - An excited-state variance is the exact <(H-<H>)^2>, never read off a
   truncated H|psi> (`test_excited_state_variance.py`). The window of
   `get_gs_degeneracy` is relative to the energy scale per site and to the
@@ -150,7 +235,13 @@ below.
   `||(H-<H>)|psi>||^2` with the `maxm` cap lifted. `<H^2>-<H>^2` through
   `vev(npow=2)` is a small difference of two numbers of order E0^2 whose
   error is set by the truncation of H|psi>, and H^2 as an MPO is O(L^3) on
-  `"python"` (`test_audit_2026_09_24c_fluctuation.py`).
+  `"python"` (`test_audit_2026_09_24c_fluctuation.py`). For the chain's own
+  H on v3 and `"python"` the MPO of the session is contracted in two
+  uncompressed layers, with no build and no apply (4.4 s to 0.33 s at 40
+  sites on v3, 3.4 s to 0.71 s on `"python"`). That number has the rounding
+  of E^2, so at or below `VARIANCE_ROUND_TOL` = 1e-13 times the squared
+  scale of H, constant included, the applied residual is taken
+  (`test_audit_2026_12_23_scaling.py`).
 - **A chain constructor keyword is a setting assigned after `initialize()`**,
   exactly as an assignment afterwards, `mode` included (`sites.check_settings`,
   the explicit allowlist `sites.SETTINGS`); anything else, a Hamiltonian
@@ -173,6 +264,15 @@ below.
   (`groundstate.warn_unconverged`). Entropies of a site or a pair are those
   of the normalized state, with a relative eigenvalue floor
   (`test_audit_2026_10_23_leads.py`).
+- **`gs_energy_generalized` certifies its lambda.** With A = 1 + a*Sz the lowest lambda
+  can sit in another charge than the ground state of H, and no sweep
+  leaves the charge of its start. From the solved state of 6 Heisenberg
+  spins at a = 0.3 the answer was -2.4936 for -2.8600, silent on both
+  backends, and a cold start alone still missed it on v3. So the
+  certificate is needed: lambda is the lowest one exactly when the lowest
+  eigenvalue of H - lambda*A is zero. It missed in 0 of 40 draws per model
+  and backend on 6 to 10 sites, and the call takes 1 to 4.4 times a
+  `gs_energy()` there (`test_audit_2026_12_23_gslayer.py`).
 - **The DMRG `vev` has no `**kwargs`**: an unknown keyword raises, and
   `T>0` raises naming `mode="ED"` and `metts_vev()`
   (`test_audit_2026_10_23.py`). The ED readers follow it: `EDchain.vev`

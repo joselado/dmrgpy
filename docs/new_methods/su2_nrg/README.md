@@ -462,9 +462,10 @@ Jordan-Wigner order of the abelian route, the order of addition. Then:
 Everything else is section 4 unchanged: the truncation (no cut after
 the A site on "pair"), the density matrix, the backward pass with
 (2S+1)/(2S_l+1) per site, the weights 4^(N-n) per site at T > 0, and the
-pole weights. The stop by `stop_omega` is read after a pair only on
-"pair", and the mesh of the binned poles at T > 0 follows it
-(`_last_omega` with the cut of each shell). `stop_tol` and the device
+pole weights. The stop by `stop_omega` is read after a pair only on "pair"
+and needs every later hopping at or below it, and the mesh of the binned
+poles at T > 0 follows it (`_last_omega` with the cut of each shell).
+`stop_tol` and the device
 stay refused with two channels, as on the abelian route.
 
 `impurity_poles` builds the chains of the two baths as before (both

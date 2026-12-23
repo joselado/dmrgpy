@@ -73,8 +73,15 @@ of the night). The night of 2026-12-17 added
 night, 10 fixed, one in part, and one withdrawn). The same day added
 `docs/audit_2026_12_18b_hole_hunt.md` (7 findings of a three-lens hunt
 over the random sketch, from the plan `docs/sketch_plan.md`: all fixed,
-one in part on v3). One more record is not a
-hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
+one in part on v3). The night of 2026-12-22 added
+`docs/audit_2026_12_23_hole_hunt.md`, a chain of hunts over the whole code,
+bugs and speed together: hunters and fixers that ran nothing, every repro
+run by the lead, every fix read by a second agent (commits e28db13b to
+f7f260ac).
+The full suite was not run on them, and the last hunts of that night go into
+the record in a second pass. Its durable rules are in the rule files, each
+with its test in `tests/test_audit_2026_12_23_*.py`. One more record is not
+a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below).
 
@@ -108,11 +115,14 @@ whose error left is that of the local filter, and whose full recursion
 and cross pairs are read only through their first two moments
 (`docs/known_issue_kpm_energy_truncation_window.md`); the sliver just below
 `kpm_scale=1/2` where the elastic line is distorted while the moments are
-still under the bound; the truncated CVM regime (warned, about 2x the cost,
-still unconverged); `Thermal_Spin_Chain`'s cost and its variational band
+still under the bound; the truncated regime of the conjugate gradient of
+CVM (warned, about 2x the cost, still unconverged), which only
+`cvm_solver="cg"` and the fallback in a sector reach since 2026-12-23;
+`Thermal_Spin_Chain`'s cost and its variational band
 width; the MPO-set Hamiltonian and small-unit real-time evolution; v3's
-Krylov exponentiator's absolute error goal (`applyExp`) and v3's run-to-run
-`emax` noise, which is the whole of the ED-against-v3 KPM residual;
+Krylov exponentiator's absolute error goal (`applyExp`; METTS and CLIK
+evolve under H minus the energy of the state since 2026-12-23) and v3's
+run-to-run `emax` noise, which is the whole of the ED-against-v3 KPM residual;
 `kpm_finite`'s `window_chain_kwargs` check; the reason for `julia_live`'s
 slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the short `nt` defaults
 of `td_dynamical_correlator`. The variational correction vector
@@ -125,8 +135,9 @@ and stays experimental, as a check of `submode="CVM_explicit"`, the direct
 solve of the resolvent that is the working route since 2026-12-02
 (`docs/known_issue_ddmrg_compressed_operator.md`, `docs/development.md` 4.13
 and 4.14). `julia_live` still squares a compressed MPO there, and its
-`CVM_explicit` still goes through `applyinverse`, which can return its
-start. The fixes of `docs/audit_2026_11_21_hole_hunt.md` left open: the ESR
+`CVM_explicit` still goes through `applyinverse`, with the expansion of its
+start since 2026-12-23. The fixes of `docs/audit_2026_11_21_hole_hunt.md`
+left open: the ESR
 DMRG guard runs only when H conserves a charge that S^+_k changes; the ESR
 Krylov routes keep the free-spin band and neither grow nor warn; the
 `julia_live` side of the exact BiCGSTAB check was not measured; the cost of
@@ -134,8 +145,8 @@ the exact check and of the ESR closing stage at real size was not measured;
 and v3's exact `bicstab` recurrence costs 2 to 4 times more where `maxm`
 limits the solve, with the divergence under truncation still open. The fixes of
 `docs/audit_2026_12_18b_hole_hunt.md` left open (v3's
-`global_subspace_expand` above `maxm` was closed the same day):
-`julia_live` was not checked for the trap of a start that skips a site;
+`global_subspace_expand` above `maxm` was closed the same day, and the trap
+of a start that skips a site on `julia_live` on 2026-12-23):
 the floor of the exact NH certificate, 5 sqrt(cutoff), was measured to
 30 sites only; and the "python" `TDVP_GSE` expansion, TDZ on the MPO
 route, CLIK-MPS and a loop of `A*wf` written by the user still draw seed
@@ -149,4 +160,36 @@ fails then. The rate is the same with and without the exact-sandwich
 energy of that day (4 of 30 each, D22), so the flake is older. It is the
 near-tie selection that the filter route fixed for itself on 2026-12-19
 (`docs/development.md`, the filter subsection), still open in
-`nhlevels.ground_pair`, whose lower-Ritz-value notice is still a `print`.
+`nhlevels.ground_pair`, whose lower-Ritz-value notice is still a `print`. No
+seed repeats a v3 run, since its random starts come from
+`std::random_device`: that test fails in about 1 of 16 draws there, also on
+the code before 2026-12-22.
+
+Left open on 2026-12-23, by part of the code:
+
+- **Correlators.** `REACH_PHASE` of the default time step was measured on
+  one truncated chain only; `nt` alone shortens the total time silently,
+  and the cost grows with the reach silently; the spline of `factor` > 1
+  filters the curve; the test of the growing ROOTN basis is weak;
+  `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
+  truncates after its expansion; the start expansion is missing in
+  `kondospectrumtk/dmrgtwotime.py`, and `start_expand` in `tdvp.jl` aborts
+  on an exception instead of keeping the start.
+- **NRG and Kondo.** The thermal TASK near a Coulomb step fails its
+  weight check and has no route of its own, `JOINED_WEIGHT_TOL` has no
+  calibration, and `joined_weight` is not in `info`; the exact head of
+  `nrgmps.get_stm_spectrum` is abelian; the sums over pairs of states in
+  `rediagonalize`; the rotated pass of `junction_poles`; an easy-axis
+  `charge_scan`; the memory of `bcsperturbative`.
+- **Thermal and non-Hermitian.** The T = 0 average of a non-Hermitian H is
+  not the limit T to 0 of the thermal one (a question for the author);
+  METTS does not run in reals; the steady state of a Lindbladian on ED is a
+  dense `eig`; `nsteps=16` at an imaginary time of 100 leaks 1e-4 into
+  the ground state of another sector with no warning.
+- **Infinite chains.** The window refuses the topological phase, its sign
+  test on v3 is indirect and its vacuum branch doubles the cost
+  (`.claude/rules/infinite-chain.md`, "Open").
+- **Others.** the value of `VARIANCE_ROUND_TOL`; an MPO builder
+  that compresses from both sides; the entropies and the density matrices
+  of `julia_live` from the site arrays (not timed); the name of the
+  `charge_gap` example.

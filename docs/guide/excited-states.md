@@ -170,7 +170,9 @@ A = fc.Id + 0.5*sum(fc.N)           # for example
 lam = fc.gs_energy_generalized(A)   # smallest lambda
 ```
 
-DMRG solves this directly, with no inverse of $A$. After this call the
+DMRG solves this directly, with no inverse of $A$, and then checks that
+$\lambda$ is the smallest one: the lowest eigenvalue of $H-\lambda A$ has
+to be zero. A warning says when it is not. After this call the
 chain stores the generalized eigenstate as its ground state, and
 `fc.gs_energy()` returns its energy
 $\langle\psi|H|\psi\rangle/\langle\psi|\psi\rangle$, which is not
@@ -226,7 +228,8 @@ string. The keywords are:
   the $m$ eigenstates themselves. This is right for a spin chain, but on a
   Hubbard chain $J$ then comes out too large at small $U$.
 - `operators`: the operators of the fit. They must be linearly independent
-  in the model space, otherwise the couplings are not unique.
+  in the model space. Otherwise the couplings are not unique, and the call
+  stops.
 - `mode="ED"`: exact eigenstates, for small systems.
 
 See `examples/groundstate/effective_hamiltonian`, which fits the twisted

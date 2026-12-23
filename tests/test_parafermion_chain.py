@@ -1,18 +1,7 @@
 """Functional coverage for parafermionchain.Parafermionic_Chain,
 distilled from examples/parafermion_energy down to a small, fast, and
 deterministic system, comparing ED against DMRG on both ITensor v2 and
-v3 (see _helpers.py).
-
-Note: the Hamiltonian below is deliberately built without ever adding
-a plain Python int/float "0" as the initial accumulator (unlike the
-"h = 0; h = h + term" idiom used everywhere else in this codebase). A
-bare 0 promotes to a MultiOperator term tagged with a literal "Id"
-operator (multioperator.py's scalar-promotion path), and the ED
-backend for this chain (pyparafermion/parafermion.py) never registers
-an "Id" operator for any site -- so any Hamiltonian that ends up
-carrying that placeholder term hits a KeyError in ED. Starting the
-accumulation from the first real term avoids ever creating it.
-"""
+v3 (see _helpers.py)."""
 import numpy as np
 import pytest
 

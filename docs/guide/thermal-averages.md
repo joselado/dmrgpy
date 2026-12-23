@@ -48,15 +48,14 @@ correlator returns the frequencies `es` and the thermal spectral function
 The
 [correlation matrix](entanglement.md#single-particle-correlation-matrix),
 here $\langle S^z_iS^z_j\rangle_T$ for the list of operators we give, is
-computed with exact eigenstates too. The sum uses the full spectrum when
-the Hilbert space has at most about 2000 states. Above that, only the
-`n=` lowest states are used, and the call stops if the last one still has
-a large Boltzmann weight. The dynamical correlator diagonalizes $H$ block
-by block when it conserves $S_z$ or the electron number, so there the
-limit is 2000 states per block. The ED dynamical correlator is the exact
-reference for `metts_dynamical_correlator` (see
+computed with exact eigenstates too. $H$ is diagonalized block by block
+when it conserves $S^z$ or the electron number, and the sum uses the full
+spectrum when each block has at most 2000 states. Above that, the two
+static averages use only the `n=` lowest states, and the call stops if the
+last one still has a large Boltzmann weight. The ED dynamical correlator is
+the exact reference for `metts_dynamical_correlator` (see
 `examples/finite_temperature/dynamical_metts_VS_ED`). The keywords are:
 
 - `T`: the temperature, in the units of $H$ (default 0).
-- `n`: the number of lowest eigenstates in the sum, when the Hilbert
-  space is too large for the full spectrum.
+- `n`: the number of lowest eigenstates in the sum of the static averages,
+  when a block is too large for the full spectrum.

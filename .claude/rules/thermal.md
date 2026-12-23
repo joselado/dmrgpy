@@ -10,6 +10,12 @@ paths:
   - "tests/test_metts*.py"
   - "tests/test_thermal*.py"
   - "tests/test_audit_2026_12_18b_session.py"
+  - "src/dmrgpy/imaginarytime.py"
+  - "src/dmrgpy/edtk/eigenblocks.py"
+  - "tests/test_audit_2026_12_23_ed.py"
+  - "tests/test_audit_2026_12_23_evolve.py"
+  - "tests/test_audit_2026_12_23_julia.py"
+  - "tests/test_audit_2026_12_23_pytdvp.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -53,9 +59,36 @@ below.
   conditional moves; do NOT label classes by distinct eigenvalues only,
   and do NOT read a move piece by piece (`test_audit_2026_12_06c_metts.py`).
 - A METTS sample takes a global subspace expansion before each of its
-  first two steps when a term of H skips a site, on `"python"` and v3,
-  and the guard sums a large piece sparsely; do NOT expand a
-  nearest-neighbour chain (`test_audit_2026_12_10_metts.py`).
+  first two steps when a term of H skips a site, on `"python"`, v3 and
+  `julia_live`, and the guard sums a large piece sparsely; do NOT expand a
+  nearest-neighbour chain (`test_audit_2026_12_10_metts.py`,
+  `test_audit_2026_12_23_julia.py`, the latter in the full suite only).
+- A METTS sample, its expansion included, evolves under H minus the energy
+  of the state, since a constant in H otherwise stops the local
+  exponential or empties the expansion; do NOT hand it H itself
+  (`test_audit_2026_12_23_pytdvp.py::test_one_metts_sample_with_a_constant`,
+  `::test_expansion_of_a_metts_sample_with_a_constant`,
+  `test_audit_2026_12_23_julia.py::test_metts_average_does_not_see_a_constant`).
+- METTS refuses a non-Hermitian H on every backend: its samples give the
+  average of e^{-H^dagger/2T} A e^{-H/2T}, not the thermal one
+  (`test_audit_2026_12_23_pytdvp.py::test_metts_refuses_a_non_hermitian_hamiltonian`).
+- A dynamical METTS sample that B annihilates counts as zero and is not
+  evolved, the test being relative to the mean square of B, and the others
+  evolve at unit norm; do NOT compare with an absolute number
+  (`test_audit_2026_12_23_pytdvp.py::test_a_sample_that_the_operator_annihilates_counts_as_zero`).
+- A static thermal average on ED is Tr(rho O), with rho built per symmetry
+  block (`eigenblocks.full_trace`) and the cap on the largest block; do NOT
+  sum over the right eigenvectors of a non-Hermitian H
+  (`test_audit_2026_12_23_ed.py::test_thermal_average_of_a_non_hermitian_hamiltonian`,
+  `::test_thermal_average_above_the_dense_cap`).
+- The solves of a purification that do not depend on T are kept per
+  Hamiltonian and solver settings, and an MPS start is handed out as a copy
+  (`test_audit_2026_12_23_ed.py::test_temperature_sweep_of_one_purified_chain`).
+- `evolve_imaginary_time` with shift="ground" follows the lowest level that
+  the start shows, not E0 alone; do NOT take long trapezoid steps at E0 for
+  a start outside the ground sector
+  (`test_audit_2026_12_23_evolve.py::test_imaginary_time_ends_in_the_lowest_level_of_the_start`,
+  `::test_imaginary_time_leaves_a_state_with_a_small_admixture`).
 
 ## The rules in full
 
@@ -183,3 +216,25 @@ below.
   states, or a product too dense to sum) says that it cannot show the
   basis connected and names the cap, never a kinetic constraint
   (`test_audit_2026_12_10_metts.py`).
+- **A METTS sample evolves under H - E.** The local exponential stops on
+  an error goal, and with a constant C in H the factor exp(-tau C) makes
+  the vector smaller than that goal. On 6 spins at T = 1 a sample at
+  C = 800 stayed at its start (<H> - C = -1.25 for -2.03) on `"python"`,
+  and v3 was off from C = 400. `"python"` has a goal relative to the
+  result now (`tdvp._krylov_verdict`); v3's `applyExp` and KrylovKit in
+  Julia are absolute, so there only the subtraction helps
+  (`test_audit_2026_12_23_pytdvp.py`).
+- **The thermal average of a non-Hermitian H on ED is a trace.** A sum of
+  <R_n|O|R_n> over right eigenvectors gave <N_0> = 0.758 for 0.458 on a
+  6-site chain, 0.30 off, silent. Note that vev at T = 0 is still
+  <R|O|R> with the normalized right ground state, while the trace goes to
+  <L|O|R>/<L|R> as T goes to 0, so the two do not join: a question for the
+  author (`test_audit_2026_12_23_ed.py`).
+- **The shift of the imaginary time.** The trapezoid step at E0 does not
+  damp a level far above E0, so a start in another charge sector did not
+  end in the lowest level of its sector: at tau = 1000 it returned +1.97
+  for -3.05 on 6 fermions. `imaginarytime._GroundShift` moves to the level
+  where <H> stands still, and goes on with damped steps, so that a lower
+  level with a small weight in the start still grows. A plain trapezoid
+  step at the upper level is wrong too, since E0 meets the pole at
+  dtau (E1 - E0) = 2 (`test_audit_2026_12_23_evolve.py`).

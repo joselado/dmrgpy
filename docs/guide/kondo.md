@@ -181,6 +181,8 @@ excitation that this spin does not reach is not checked.
   without a field. `mode="ED"` averages over a degenerate ground level,
   and DMRG does it only with `n_gs`
   ([Degenerate ground states](correlator-methods.md#degenerate-ground-states)).
+  The value at zero bias depends on this degeneracy, and a warning says
+  when `maxm` is too small to tell a degenerate level from a split one.
 - `submode="KPM"`: a second route at $T=0$ only, through a dynamical
   correlator and a two-time evolution. Its broadening `delta`, its
   frequency grid `es` and the two time grids, $t_2$ and $\tau$, set by

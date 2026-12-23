@@ -5,6 +5,8 @@ paths:
   - "tests/test_audit_*pyitensor*.py"
   - "tests/test_audit_*mpobuilder*.py"
   - "tests/test_*gpu*.py"
+  - "tests/test_audit_2026_12_23_pyreal.py"
+  - "tests/test_audit_2026_12_23_pytdvp.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -32,7 +34,26 @@ below.
   (`backend.real_arithmetic`, `chain._real_mpo` refuses rather than cuts),
   and the state leaves the solve complex128; a store that may receive the
   values of several arrays is `backend.zeros_for`, never a dtype taken from
-  one of them (`test_python_real_arithmetic.py`).
+  one of them (`test_python_real_arithmetic.py`). The excited states of a
+  sector, the state-averaged solve, the four-point tensor, TASK and the
+  conjugate gradient of CVM follow the same rule
+  (`test_audit_2026_12_23_pyreal.py`, `test_audit_2026_12_23_task.py`,
+  `test_audit_2026_12_23_resolvent.py::test_real_conjugate_gradient_equals_the_complex_one`).
+- The four-point tensor computes one of each pair of conjugate entries,
+  which holds only because Cdag is the adjoint of C; do NOT halve it for
+  other operators (`_dagger_names`,
+  `test_audit_2026_12_23_pyreal.py::test_four_point_tensor`).
+- The Hermitian TDVP half sweep skips a forward and backward pair of
+  exponentials at a full end of the chain, where they cancel
+  (`tdvp.SKIP_FULL_ENDS`); do NOT extend it to a truncated or padded bond
+  nor to a non-Hermitian generator
+  (`test_audit_2026_12_23_pytdvp.py::test_skipping_the_full_ends_is_exact`).
+- The factors of a term are sorted by site, with the fermionic sign, before
+  terms are collected for a sector, so both orders of one hopping or
+  exchange term cancel what breaks the charge
+  (`pyitensor/sector.py::combine_terms`, and `mo_terms.h` on v3;
+  `test_audit_2026_12_23_models.py::test_dzyaloshinskii_moriya_term_in_a_sector`,
+  `::test_hopping_written_in_both_orders_in_a_sector`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
 - The block-sparse ground state of a `"python"` sector (`qndmrg.py`, on
@@ -100,8 +121,10 @@ outside it they pass None, which is seed 0. So a call still repeats bit
 for bit, and so does a single `A*wf`. The calls that open a stream:
 `thermal.anneal`, `rootndmrg._seed_basis` and each `rootn_resolvent`
 (one per frequency and sign of eta, so that a value does not depend on
-the grid and the -eta pass stays the conjugate of the +eta one), and the
-session methods `exponential_apply`, `quench` and `evolve_and_measure`.
+the grid and the -eta pass stays the conjugate of the +eta one),
+`mpsalgebra.exponential_dmrg` since 2026-12-23, and the session methods
+`exponential_apply` (Python no longer calls it), `quench` and
+`evolve_and_measure`.
 v3 opens the same in C++ (`Chain::SketchStream`), there also in the two
 `TDVP_GSE` evolutions, whose expansion draws from it. Not on the stream,
 on purpose: KPM, NH-KPM and the sketched BiCGSTAB carry a generator of
@@ -280,8 +303,9 @@ MPO construction is not one of the simplifications `"python"` takes:
 `pyitensor/mpobuilder.py`'s `to_mpo` assembles the finite-state machine over the terms' partial products directly (the shape ITensor's
 own `toMPO(...,{"Exact",true})` produces), O(L^2) instead of the old
 O(L^4) sum-and-compress, keeping two sweeps afterwards purely to honour
-`cutoff`/`maxdim`, the first exact and only the return one truncating (a
-truncating first sweep compressed any operator whose coefficients were
+`cutoff`/`maxdim`, the first exact, by QR, and only the return one
+truncating (a truncating first sweep compressed any operator whose
+coefficients were
 all below about 2e-7 into a different one), and an operator whose largest
 coefficient is below 1 is built at unit scale and scaled back, like
 v2/v3's `to_mpo_unit()`. Two rules in there are load-bearing and easy to
@@ -322,10 +346,11 @@ downstream ever sees a float64 array. Two rules keep it safe: only turn
 real arithmetic on where every input of the sweep is real, and allocate a
 store that may receive their values with `backend.zeros_for(shape,
 arrays)`, never with a dtype taken from one input, since NumPy drops the
-imaginary part of a complex value written into a real array. A dense sector
-solve stays complex (its start, `sector.sector_mps`, has complex
-coefficients); the block-sparse ground state of a sector (below) runs a
-real H in float64 from a real start. `pyitensor.chain.REAL_ARITHMETIC =
+imaginary part of a complex value written into a real array. The dense
+ground-state solve of a sector stays complex (its start,
+`sector.sector_mps`, has complex coefficients); the block-sparse one (below)
+and the excited states of a sector run a real H in float64 from a real
+start. `pyitensor.chain.REAL_ARITHMETIC =
 False` turns both off
 (`tests/test_python_real_arithmetic.py`).
 

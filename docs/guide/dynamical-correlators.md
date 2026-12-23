@@ -174,7 +174,8 @@ hc.set_conserved_sector(Nf=n, Sz=0)               # half-filled Hubbard chain
 
 The chemical potential $\mu=(E_0^{N+1}-E_0^{N-1})/2$ is subtracted by
 default, so the gap is centered at $\omega=0$. Pass `shift=None` to keep
-the raw frequencies. `info` also gives the charge gap
+the raw frequencies. On an empty or a full band $\mu$ is not defined, so
+`shift=None` is needed there. `info` also gives the charge gap
 $E_0^{N+1}+E_0^{N-1}-2E_0^N$ and the two halves separately. On a spinful
 chain `spin="up"` or `spin="dn"` selects the spin, and the local density
 of states is the sum of the two.

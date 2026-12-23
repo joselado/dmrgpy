@@ -76,9 +76,11 @@ T > 0 the result is dI/dV with the Fermi function of the tip
 linear pass with -f' at gamma = T/10 to get A(w). Our pass with -f' at
 the true T is that step with the physical width, so the order is
 already right. The floor b_k |w_k| >= omega0 = T/4 keeps every kernel
-resolved by the grid of `thermal_didv` (T/64) and adds at most 0.5% to
-the thermal width. Above THERMAL_FAR T the fixed kernel reads A_b
-itself, since it changes there on the scale b|w| >> T; a narrow line
+resolved by the grid of `thermal_didv` (T/64) and adds at most 0.5% to the
+thermal width. At an omega0 far below T a pole narrower than about one step
+of the grid is taken in closed form instead. Above THERMAL_FAR T the fixed
+kernel reads A_b itself, since it changes there on the scale b|w| >> T; a
+narrow line
 does not, so every bias near a pole of width below THERMAL_FAR b T is
 convolved with -f' too (phase 2). A(w) at T > 0 without the tip stays
 as it is.

@@ -11,6 +11,10 @@ paths:
   - "tests/test_nh_*.py"
   - "src/dmrgpy/lindblad.py"
   - "tests/test_audit_2026_12_13_lindblad.py"
+  - "tests/test_audit_2026_12_23_nonherm.py"
+  - "src/dmrgpy/algebra/kpm.py"
+  - "src/dmrgpy/algebra/arpacktk.py"
+  - "src/dmrgpy/algebra/arnolditk.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -53,6 +57,28 @@ below.
   MPS arithmetic decides only the retries and the route. Do NOT store or
   warn on the truncated one, and do NOT route by the exact one
   (`test_audit_2026_12_18b_nhcert.py`).
+- The non-Hermitian KPM returns the density per area of the complex plane,
+  with integral <psi_L|A B|psi_R>, through the factor 2/(pi E_max^2) of
+  `kpm.spec_from_moments_nh`; E_max sets the resolution only. Do NOT drop
+  the factor to match NHKPM.jl, which leaves it out: the weight was 39.4
+  and 157.8 at E_max = 10 and 20 for 0.25
+  (`test_audit_2026_12_23_nonherm.py::test_nh_kpm_is_a_density_in_the_complex_plane`).
+- On ED a non-Hermitian correlator measures a state given with wf0= or
+  `set_gs()` from its own complex <x|H|x>, and the non-Hermitian KPM
+  refuses it, as on DMRG; do NOT take the real part of that energy
+  (`test_audit_2026_12_23_nonherm.py::test_ed_correlator_measures_the_given_state`,
+  `::test_ed_nh_kpm_refuses_a_state_with_no_left_partner`). That KPM keeps
+  H and H^dagger sparse (`::test_nh_kpm_sparse_dagger_is_the_dense_one`).
+- The recursive generalized Arnoldi search deflates in the inner product
+  of M, with <s|M|s> = 1; do NOT normalize <s|s> = 1 there, which returned
+  one level three times for 0.01*M
+  (`test_audit_2026_12_23_nonherm.py::test_generalized_levels_do_not_depend_on_the_scale_of_m`).
+- `mpsarnoldi` returns <wf|H|wf> of the H it was given in every mode, so a
+  shift goes into its operator only
+  (`test_audit_2026_12_23_nonherm.py::test_mpsarnoldi_returns_the_energy_of_the_given_operator`).
+- A new boson or spin operator name needs its transpose in
+  `lindblad._TRANSPOSE` or `lindblad._SYMMETRIC`
+  (`test_audit_2026_12_23_models.py::test_lindbladian_of_the_quadratures`).
 
 ## The rules in full
 

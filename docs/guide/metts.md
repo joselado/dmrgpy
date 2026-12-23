@@ -45,9 +45,11 @@ ground-state energy $E_0$. With `mode="ED"` and a start from
 - `nsteps`: the number of equal steps in each panel of the grid, the
   panels doubling in length (default 4). The error falls as
   $1/n_{\rm steps}^2$.
-- `shift`: the energy subtracted from $H$, by default the ground-state
-  energy. It must be the ground-state energy: with a lower shift the long
-  steps stop projecting.
+- `shift`: the energy subtracted from $H$. By default it is the
+  ground-state energy, or the lowest level of the sector of the start when
+  the start has another charge or $S^z$ than the ground state. A number
+  given here must be that energy: with a lower shift the long steps stop
+  projecting.
 
 It works for a Hermitian $H$. See
 `examples/finite_temperature/imaginary_time_log_grid`.
@@ -88,9 +90,9 @@ are:
 - `basis_ops`: the two bases used in turn for the collapse (default
   `("Sz","Sx")`). Alternating them reduces autocorrelation.
 
-METTS is for spin and boson chains. A fermion chain is refused, so a
-fermion model is written as a spin chain through the Jordan-Wigner
-transformation. A collapse basis whose samples
+METTS is for spin and boson chains with a Hermitian $H$. A fermion chain
+is refused, so a fermion model is written as a spin chain through the
+Jordan-Wigner transformation. A collapse basis whose samples
 cannot leave a sector of a charge that $H$ conserves is refused, and the
 error message names a basis that works; the default `("Sz","Sx")` works
 on a spin chain. On a boson chain use `basis_ops=("N","X")`, with the

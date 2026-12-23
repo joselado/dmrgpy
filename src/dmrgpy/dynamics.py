@@ -160,7 +160,10 @@ an FFT grid of spacing 2*pi/(nt*dt) = 1.05*delta, shared with TD at
 predict=False; since the damped sum is evaluated at each requested
 frequency (2026-09-24 audit, finding 7) TDZ and TD at predict=False sit
 at the 5.4e-04 finite-window floor, and the contour's own share,
-max|y_TDZ - y_TD(predict=False)|, is about 1e-06. sxt_to_skomega, left on
+max|y_TDZ - y_TD(predict=False)|, is about 1e-06 at the large delta of
+these two cases. It is set by alpha0*D*T/(2 pi), D the energy of the
+lines and T the total time, so at a fixed alpha0 it grows as delta falls
+(tdz._default_alpha0 caps the default angle for this). sxt_to_skomega, left on
 the FFT stage then, came onto the direct sum with the 2026-09-24b audit's
 finding 7. The mode="ED" row moved further than the others
 because that route additionally read the operator pair in the opposite

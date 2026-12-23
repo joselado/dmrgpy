@@ -411,8 +411,11 @@ bra, but `algebra/kpm.py::get_spec_kpm_nh` evaluates a kernel of $z-H$
 that sharpens with the number of moments, not the resolvent difference of
 the other submodes: on that chain with `E_max=20` it gives 218, 649 and
 786 at `n=50`, 100 and 200, against at most 0.685 for the exact sum with
-the left bra. Its tests compare it only with the same recursion. Measured
-on 2026-12-01 (`nh_conventions.py` and its `.out`).
+the left bra. These three numbers carried the factor $\pi E_{max}^2/2=628$,
+removed on 2026-12-23. The KPM is a density per area of the complex plane,
+so its peak still grows with the number of moments. Its tests compare it
+only with the same recursion. Measured on 2026-12-01 (`nh_conventions.py`
+and its `.out`).
 
 #### The cost of the Arnoldi route, 2026-12-01
 

@@ -38,7 +38,7 @@ that $\chi_{\text{imp}}$ cannot be read from a ground state:
 $S^z_{\text{tot}}$ commutes with $H$, so a uniform field moves every
 level linearly. So we compute it with the NRG: `nrgthermo.kondo_nrg`
 builds the Wilson chain of `kondo_chain` with the same keywords and
-diagonalizes it site by site in blocks of charge and $S^z$, keeping the
+diagonalizes it site by site in blocks of charge and spin, keeping the
 lowest states. Site $N$ gives the temperature $T_N = \omega_N/\bar\beta$,
 with $\omega_N$ the last hopping and $\bar\beta$ of order 1.
 
@@ -207,7 +207,9 @@ The arguments after the cluster are `v`, $\Gamma$, the tips and $T$;
 
 - `v`: the orbital that hybridizes, as real weights, one per orbital.
 - `Gamma`, `T`: the hybridization and the temperature of the tip and of
-  the metal. The half bandwidth `D` is 0.5 by default.
+  the metal. The half bandwidth `D` is 0.5 by default. `T` must be far
+  below the energy of the next charge or spin state of the cluster. Near a
+  Coulomb step the call warns that a part of the weight is missing.
 - `tips`: `{name: orbital}`, the orbitals under the tip; the curves come
   back as `name + "_up"`.
 - `mu`: the Fermi level of the metal in the energies of the cluster.

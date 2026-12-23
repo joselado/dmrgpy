@@ -257,8 +257,10 @@ _ROWS_SINCE_GATE = (
                      "tests/test_many_body_dos.py::"
                      "test_free_fermion_dos")),
     # 2. The two-particle density matrix of a fermion chain, a thin chain
-    # method over entropytk.correlationentropy (2026-12-15). julia_live has
-    # the code path (vev of four operators), no run.
+    # method over entropytk.correlationentropy (2026-12-15), read off the
+    # four-point tensor for the chain's own C. julia_live has the code path
+    # (the four-point sweep of mpsjulialive/fourpoint.jl on spinless sites),
+    # no run.
     Capability("correlator.two_particle_dm", 2, (_Y, _Y, _U),
                ("get_two_particle_density_matrix",),
                gate=("tests/test_pairing_and_two_particle_dm.py::"

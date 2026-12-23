@@ -29,6 +29,18 @@ paths:
   - "tests/test_task*.py"
   - "tests/test_audit_2026_12_18b_start.py"
   - "tests/test_audit_2026_12_18b_session.py"
+  - "src/dmrgpy/sectordc.py"
+  - "src/dmrgpy/kpmsector.py"
+  - "src/dmrgpy/krylovspectrum.py"
+  - "src/dmrgpy/rootndmrg.py"
+  - "src/dmrgpy/algebra/rootn.py"
+  - "src/dmrgpy/mpsjulialive/tdvp.jl"
+  - "tests/test_audit_2026_12_23_evolve.py"
+  - "tests/test_audit_2026_12_23_gslayer.py"
+  - "tests/test_audit_2026_12_23_julia.py"
+  - "tests/test_audit_2026_12_23_resolvent.py"
+  - "tests/test_audit_2026_12_23_spectral2.py"
+  - "tests/test_audit_2026_12_23_task.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -70,9 +82,23 @@ below.
   H^dagger with v3's `tdvp_step(normalize=0)`, keeping the norms, since
   its certificate is the conserved <L|R>; do NOT let it take the default
   normalization of a real dt (`test_biorthogonal_evolution.py`).
-- `mode="ED"` real-time routes are `expm_multiply` and start from the
-  cached ground state when called without `wf=`
-  (`test_audit_2026_09_24c_realtime.py`).
+- `mode="ED"` real-time routes start from the cached ground state when
+  called without `wf=`. They are `expm_multiply` steps, except `"TD"` of a
+  Hermitian H, which is one Chebyshev series for all times
+  (`test_audit_2026_09_24c_realtime.py`,
+  `test_audit_2026_12_23_ed.py::test_ed_time_series_is_the_eigenbasis_sum`).
+- The default `dt` of `"TD"`/`"TDZ"` is the largest 0.1/2^m that resolves
+  the highest lines of B|GS> (`timedependent.time_step`,
+  `excitation_reach`), and a given `dt` that folds them warns; do NOT fix
+  it at 0.1, and do NOT bound it by the norm of H
+  (`test_audit_2026_12_23_spectral2.py::test_td_at_its_default_step_does_not_depend_on_the_units`,
+  `::test_an_elastic_line_does_not_hide_the_high_ones`).
+- The default angle of `"TDZ"` follows the total time and the reach, and the last order of its series is checked; do NOT go
+  back to a fixed angle
+  (`test_audit_2026_12_23_spectral2.py::test_tdz_keeps_the_high_lines_at_its_default_angle`).
+- A finer time grid of nt points and factor f has (nt-1)*f intervals, so
+  that its last time is the last time of the data
+  (`test_audit_2026_12_23_spectral2.py::test_oversampling_keeps_the_line_in_place`).
 - TASK's error bar is two numbers: the two-site variance of a pole and
   `missing_weight`, the part of `B|GS>` outside the one-site tangent space
   (`test_audit_2026_10_task.py`).
@@ -95,6 +121,19 @@ below.
   `EXPAND_TOL` (`task.krylov_change`); do NOT normalize the guard per
   site or by delta^2, and do NOT read the change as an error bound
   (`test_task_ritz_rounds.py`).
+- `submode="CVM"` takes the direct solve of `CVM_explicit` by default
+  (`cvm_solver="direct"`) wherever `cvmexplicit.applies`: v3 and
+  `"python"`, outside a sector, for operators given as terms. The
+  conjugate gradient runs only by name (`"cg"`) or as the warned fallback,
+  and `cvm_tol` belongs to it; do NOT make it the default again
+  (`test_audit_2026_12_23_resolvent.py::test_cvm_default_is_accurate_at_a_truncated_bond`,
+  `::test_cvm_in_a_sector_takes_the_conjugate_gradient_and_says_so`).
+- `submode="ROOTN"` grows its Krylov dimension until the complex G agrees
+  at two dimensions, and warns at its cap; it takes one pass where
+  conjugation proves the second. Do NOT judge it by the norm of the
+  vector, and keep each frequency independent of the grid
+  (`test_audit_2026_12_23_resolvent.py::test_rootn_on_mps_grows_until_converged_or_warns`,
+  `::test_rootn_one_pass_equals_two`).
 - `submode="CVM_explicit"` on v3 and `"python"` is the direct solve of
   the resolvent with its own bond dimension `cvm_maxm` and a certificate
   from the discarded weight; do NOT go back to a stop on the residual of
@@ -148,6 +187,49 @@ below.
   or the strip of the padding, once before a cold solve and before each
   of the first two steps; do NOT move it before the canonicalization, and
   do NOT expand a nearest-neighbour chain (`test_audit_2026_12_18b_start.py`).
+  `julia_live` follows the same rule since 2026-12-23, with the cap inside
+  the expansion sweep and never a `truncate!` after it
+  (`test_audit_2026_12_23_julia.py::test_end_orbital_spectrum_matches_ed`,
+  full suite only).
+- A route that runs at its own bond dimension takes the ground state once
+  before it changes `maxm` and hands it down; do NOT call `get_gs()` inside
+  `cvm._cvm_sweep_params`, where `julia_live` solved again and the
+  correction vector came back with the wrong sign
+  (`test_audit_2026_12_23_julia.py::test_cvm_at_its_own_bond_dimension_has_the_right_sign`).
+- KPM extrapolation works on moments in units of ||vi|| ||vj|| and leaves
+  the computed ones untouched; do NOT clip them at 1, which lost 81% of a
+  weight of 6.15
+  (`test_audit_2026_12_23_evolve.py::test_extrapolated_kpm_keeps_the_weight`).
+- TASK of a real H and a real state runs its Lanczos in float64, whatever
+  the phase of the state, and its real MPO refuses a weak channel rather
+  than cutting it; a round of `expand_rounds="auto"` that adds nothing
+  keeps its Lanczos
+  (`test_audit_2026_12_23_task.py::test_a_real_h_runs_in_reals_and_gives_ed`,
+  `::test_the_real_mpo_of_a_correlator_loses_no_weak_channel`,
+  `::test_a_round_that_adds_nothing_keeps_its_lanczos`). A single
+  correlator applies H through the fused kernel of the block route
+  (`::test_the_fused_apply_gives_the_curve_of_the_plain_one`).
+- A TASK correlator below the rounding of the operator scale is zero and
+  silent; do NOT measure its weight relative to itself
+  (`test_audit_2026_12_23_task.py::test_a_vanishing_correlator_is_zero_and_silent`).
+- `submode="EX"` caches the excited basis and H only, and forms the
+  elements of A and B with the current ground state, so each member of a
+  degenerate manifold gets its own curve
+  (`test_audit_2026_12_23_task.py::test_ex_from_each_member_of_a_degenerate_ground_state`).
+- In `submode="SECTOR"` a channel whose target sector is empty adds zero to
+  a sum over channels (`sectordc.EmptyTargetSector`), so a full or an empty
+  band has a spectral function
+  (`test_audit_2026_12_23_gslayer.py::test_spectral_function_of_an_empty_and_a_full_band`).
+- The solve that finds the reference sector of `"SECTOR"` is kept per
+  Hamiltonian and solver settings, on the cache object and not as an entry
+  of it
+  (`test_audit_2026_12_23_esrent.py::test_the_reference_sector_is_solved_once_and_follows_the_hamiltonian`).
+- `obs()` of `get_krylov_spectrum` reads one matrix built by batched
+  sweeps, not one overlap per pair of levels
+  (`test_audit_2026_12_23_spectral2.py::test_the_matrix_of_an_observable_is_the_one_of_single_overlaps`).
+- The default window of `submode="maxent"` follows the ratio of its last
+  two moments, so it has the units of H; do NOT fix it
+  (`test_audit_2026_12_23_smallmods.py::test_maxent_curve_does_not_depend_on_the_units`).
 
 ## The rules in full
 
@@ -332,7 +414,9 @@ below.
   `sxt_to_skomega` on the raw transform, since it never sees the pair
   (`test_audit_2026_09_24_realtime.py`).
 - **Real-time evolution on `"python"`** (`tdvp._lanczos_expm_multiply`)
-  stops on `|coeff|*beta_k*|c_k| < 1e-10` relative to the vector, with
+  stops on `|coeff|*beta_k*|c_k| < 1e-10` relative to the result (since
+  2026-12-23; relative to the start before, which a constant in H or an
+  imaginary time spoils, `test_audit_2026_12_23_pytdvp.py`), with
   sub-stepping when `niter` runs out; the host loop and the device path
   share one test, `_krylov_verdict`, and return their basis rather than a
   vector, so the sub-stepping above them cannot drift between the two. Keep
@@ -399,7 +483,8 @@ below.
   2026-12-06): 1.05x to 1.10x, results moved by rounding; the Lindbladian
   keeps the transposing plan bit for bit (`test_tdvp_reuse.py`,
   `test_matvec_vector_in_place.py`).
-- **`mode="ED"` real-time routes are `expm_multiply`**, start from the
+- **`mode="ED"` real-time routes are `expm_multiply`** (`"TD"` of a
+  Hermitian H is one Chebyshev series since 2026-12-23), start from the
   cached ground state when called without `wf=`, and
   `evolve_and_measure`/`evolution_ABA` raise on an unknown keyword on DMRG,
   take `h=` on ED and default to `nt=1000` on both
@@ -580,7 +665,38 @@ below.
   working route (`test_direct_correction_vector.py`).
   Its keywords are checked before any solve, the same on both backends:
   `delta` > 0, `inverse_nsweeps` and `cvm_maxm` integers >= 1, and
-  `cvm_solver` "cg" or "variational" (`test_audit_2026_12_06_resolvent.py`).
+  `cvm_solver` "direct", "cg" or "variational"
+  (`test_audit_2026_12_06_resolvent.py`).
+- **`submode="CVM"` is the same direct solve by default** (2026-12-23). The
+  conjugate gradient solves the squared equation, and where `maxm` cuts
+  its vectors it does not converge: on 12 sites at `maxm=30`, for the pair
+  on one site next to the centre, it was 1.1 of the peak off ED, with a
+  warning, and the direct sweeps 9.4e-6. At
+  full bond on 10 sites the two agree and the direct one took 0.23 s
+  against 7.21 s. The accuracy of the default is set by `cvm_maxm`,
+  `cvm_weight_tol` and `inverse_nsweeps`. Do NOT fuse the apply and the
+  sum of the conjugate gradient into one truncation: it then ran to 1000
+  iterations at the truncated bond. A real H with a real B|GS> runs it in
+  float64 on `"python"` (`cvm.REAL_CG`)
+  (`test_audit_2026_12_23_resolvent.py`).
+- **The time step resolves the lines of B|GS>, not the band of H.** A
+  line at frequency w needs dt*w below pi, or it is folded into the window
+  with no warning. At J = 30 the fixed `dt=0.1` gave a curve 0.92 of the
+  peak off, and it is 1.2e-3 off now. The reach is the cube root of the
+  norm of (H-E0)^3 B|GS> over the norm of B|GS>, with the elastic part
+  taken out, and dt*reach stays at or below `REACH_PHASE` = 1. The norm of H
+  grows with the length
+  of the chain and the lines of a local operator do not, so a bound by the
+  norm would cost steps for nothing. A given `dt` warns above
+  `REACH_WARN` = 1.5 over the reach. Open: `REACH_PHASE` was measured on
+  one truncated chain only (`test_audit_2026_12_23_spectral2.py`).
+- **The angle of `"TDZ"` is min(0.1, x*omega0/reach)**, omega0 = 2pi/T
+  with T the total time and x = (factorial(n)/24)^(1/n) at order n
+  (`tdz._default_alpha0`). At a fixed angle the series diverges on the high
+  lines once T is long: the error at delta = 0.1, 0.05 and 0.025 was
+  2.9e-3, 1.4e-2 and 1.0e-1 of the peak, and it is 2.7e-3, 2.6e-3 and
+  2.2e-3 now. The size of the last order against the curve is checked at
+  `LAST_ORDER_TOL` = 3e-2 (`test_audit_2026_12_23_spectral2.py`).
 - **`submode="CVMimag"` continues inputs solved to 1e-10**, by the same
   sweeps (`cvm.CONTINUATION_TOL`), for any pair: a pair that is not proven
   adjoint takes the second continuation of TD/TDZ. Do NOT feed it BiCGSTAB

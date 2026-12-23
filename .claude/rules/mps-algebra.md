@@ -16,6 +16,7 @@ paths:
   - "src/dmrgpy/randommps.py"
   - "tests/test_mpssum.py"
   - "tests/test_audit_2026_12_06_mpssum.py"
+  - "tests/test_audit_2026_12_23_evolve.py"
 ---
 
 # MPS algebra: the linear solves
@@ -49,6 +50,17 @@ below.
   by the setter; in a sector only the `"python"` KPM recursion takes it,
   since it projects every vector; do NOT drop its last sweep
   (`test_sketched_sum.py`).
+- `exponential()` of an MPS on `"python"` and v3 takes a few steps of a
+  factorized polynomial of order 8, their number from the bandwidth of H,
+  and a given number that is too small warns and is raised; do NOT go back
+  to many second-order steps, whose MPO loses the weak bonds of H
+  (`test_audit_2026_12_23_evolve.py::test_exponential_keeps_a_weak_bond`,
+  `::test_exponential_at_a_loose_cutoff`, `::test_too_few_steps_are_raised`).
+- The sum of two MPOs on `julia_live` is the direct sum compressed by SVD,
+  like that of two MPS; do NOT take `add(alg="densitymatrix")`, which gave
+  the difference of two close operators 26% off
+  (`test_audit_2026_12_23_julia.py::test_difference_of_two_close_mpos`,
+  full suite only).
 
 ## The rules in full
 
@@ -93,7 +105,8 @@ below.
 - **MPS arithmetic sends the chain's truncation at the point of use.**
   The sessions keep the `maxm`, `cutoff` and `mpomaxm` they were last
   sent, and their MPS sum, StaticOperator*MPS, MPO sum and product and
-  `exponential_apply` truncate at those, and `random_mps()` draws its
+  `exponential_apply` (not called from Python since 2026-12-23) truncate at
+  those, and `random_mps()` draws its
   bond dimension from them. Every Python entry that reaches
   them calls `mpsalgebra.push_sweep_params` first, as `applyoperator`
   always did; before, a fresh v3 session truncated at 30 and a chain set
@@ -124,3 +137,11 @@ below.
   at 100 sites). In the sketched BiCGSTAB the solution x is summed exactly:
   sketched too, the residual at 100 sites was 6 times the old one, since the
   error of a sketch is in random directions, which A amplifies.
+- **The exponential keeps the weak bonds.** A second-order step
+  1 + z h + ... of a small z is compressed as an MPO against the identity,
+  so a bond whose z J is below the cutoff is cut. On a chain with one weak
+  link of J' = 0.005 nothing crossed the link, where the exact transfer is
+  1.695e-5, and a uniform chain at `cutoff=1e-8` did not move at all,
+  silently. With few steps, |z (E-e)| at most 1/2 each, the terms are not
+  small. `julia_live` still takes the second-order steps
+  (`test_audit_2026_12_23_evolve.py`).

@@ -8,6 +8,9 @@ paths:
   - "tests/test_idmrg*.py"
   - "tests/test_vumps*.py"
   - "tests/test_audit_2026_12_13_infinite.py"
+  - "tests/test_audit_2026_12_23_infexc.py"
+  - "tests/test_audit_2026_12_23_infperf.py"
+  - "tests/test_audit_2026_12_23_window.py"
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
 ---
@@ -305,11 +308,11 @@ The iDMRG static observables on v3 are dense arrays, not ITensors: the
 reasons) as the VUMPS `vx_*` ones next to them. Two deliberate departures
 from a literal transcription of `idmrg.py`, both pure performance and
 neither changing a returned number: the measurement-independent part
-(transfer tensors + both families of fixed points) is built once per
+(both families of fixed points) is built once per
 ground-state run and cached (`ic_build_cache`) rather than recomputed inside
 every `vev`/`correlator` call the way `idmrg.py` does; and a two-point
 correlator applies the operator string to the right fixed point one site at
-a time (O(chi^4) per site) instead of composing transfer matrices (O(chi^6)
+a time (O(chi^3 d) per site) instead of composing transfer matrices (O(chi^6)
 per site). Measured on a critical Heisenberg chain at `maxm=24`: a single
 `r=3` correlator went from ~4.1s to ~0.01s. Above `ic_dense_eig_max_` (=64,
 matching `idmrg.py`'s own `_DENSE_EIG_MAX`) the transfer-matrix
@@ -370,13 +373,94 @@ None` alone, which served the state of maxm = 2 after maxm = 16. The
 grouped VUMPS correlator of "python" walks the transfer of each cell with
 two tensordots and never forms a (D, D, D, D) tensor (860 MB at D = 72
 before), and `overlap` takes its spectral radius by Arnoldi above the
-dense size (`tests/test_audit_2026_12_13_infinite.py`).
+dense size (`tests/test_audit_2026_12_13_infinite.py`). The v3 one does the
+same since 2026-12-23 (next section).
+
+## No rank-4 tensor above the dense size (audit of 2026-12-23)
+
+The energy sources, the environments and the grouped correlator of VUMPS
+walk the site tensors on both backends (`_transfer_action`,
+`vms_push_left`/`vms_push_right`). A (D, D, D, D) tensor is formed only
+where the solve is dense, D <= 8 on `"python"` and D <= 16 on v3
+(`vms_dense_solve_max_` = 256 = D^2), or as the fallback of an iterative
+solve that did not converge. The cell of the v3 iDMRG is held as site
+tensors too, and the closure of its window pushes the left cap one site at
+a time, where the ket and bra bonds may differ. Do NOT build a transfer
+matrix per operator
+(`tests/test_audit_2026_12_23_infperf.py::test_vumps_above_the_dense_size_matches_the_exact_ising_chain`,
+`::test_python_environments_match_the_dense_transfer_matrix`,
+`::test_v3_idmrg_static_observables_match_free_fermions`,
+`::test_v3_window_closure_matches_free_fermions`,
+`tests/test_idmrg_window_v3.py`). In the noisy split of iDMRG both factors
+are eigenvectors in the (ket, bra) order of theta, for a complex theta too
+(`tests/test_audit_2026_12_23_infperf.py::test_noise_split_keeps_the_leading_states_of_both_density_matrices`,
+`"python"` only).
+
+## Fermionic excitations have two parity sectors (audit of 2026-12-23)
+
+An excitation that changes the fermion parity carries the parity P of every
+cell on its left, so the tensor to the left of B is P.AL and not AL. The
+tangent space has therefore an even and an odd sector
+(`idmrg_excitations.py`, "Fermionic chains"). Without the string the band
+of a chain comes out at k + pi: the SSH chain gave 0.7 for a level of 1.3,
+and the gap of the Kitaev chain was 4 for 2, on both backends, silently. Do
+NOT drop the string of the odd sector
+(`tests/test_audit_2026_12_23_infexc.py::test_ssh_levels_are_the_band_at_their_own_momentum`,
+`::test_kitaev_topological_band_is_the_quasiparticle`).
+
+- The parity of a bond state is read off the ground state, and the state
+  is cut to the bond directions that its solver resolves BEFORE that
+  reading (`_resolved_state`, `_SCHMIDT_FLOORS`), not only when the reading
+  fails. At `maxm=3` on v3 a full band gave a spurious level of 2.0003 at
+  k = 0 for 5 (`::test_bond_dimension_above_what_the_state_needs`).
+- Where P.AL is another ground state and not a gauge transform of AL, the
+  parity is broken (the topological phase in the spin language) and both
+  spaces are kept in full.
+- `spectral_weights` returns the branches of the parity sector of its
+  operator, odd for C and even for N
+  (`::test_ssh_spectral_weights_by_parity`).
+- The action of H_eff goes site by site, and `_h_eff_action_reference` is
+  the list of its three terms as written; keep it
+  (`::test_fast_action_is_the_reference_action`).
+- v3 runs the Python kernels on its own exported ground state
+  (`environment_from_mixed_gauge`). The C++ functions `vumps_excitation_*`
+  and `vumps_spectral_*` are not on the public route and have no string
+  sector, so do NOT route a fermionic chain to them.
+- `kpm_finite` refuses a window that `mode.py` would send to ED
+  (`::test_kpm_finite_refuses_a_window_that_dmrg_cannot_solve`).
+
+## The window of an iDMRG state (audit of 2026-12-23)
+
+- **The string of a fermionic operator goes through the frozen left
+  block.** With P_L the parity of that block, the perturbed branch evolves
+  with P_L H P_L, which is H with the parity-odd MPO channels of the left
+  environment negated (`_parity_conjugated_left_env`,
+  `idmrg_window_parity_env` on v3). The vacuum branch keeps the plain
+  environment. Do NOT stop the string at the edge of the window: the Green
+  function was then off linearly in t, 3.4e-2 at t = 0.4, and it is 3e-8 at
+  maxm 20 and a window of 6 now
+  (`tests/test_audit_2026_12_23_window.py::test_the_sign_of_the_channels_is_the_parity_of_the_block`,
+  `::test_kitaev_chain_window_matches_bogoliubov_de_gennes`).
+- **The window is the state in the orthonormal bases of its two blocks.**
+  Its last tensor carries Y, the square root of the right fixed point, and
+  an overlap that ends at the edge closes with Y, never by a division. An
+  XX window of 4 cells at t = 1.5 was 3.3e-3 off and is 3.8e-8 off now
+  (`::test_small_window_stays_exact_at_long_times`,
+  `::test_truncation_below_the_bond_dimension_cuts_schmidt_values`).
+- The second level of a local block comes from `_lowest_two_eigenvalues`,
+  never from P H P, whose zero mode is below a positive block energy
+  (`::test_local_gap_of_a_wider_block_does_not_move_with_a_constant`), and
+  iDMRG reports the last density it computed, also after two iterations
+  (`::test_a_short_growth_reports_its_energy`).
 
 ## Open
 
-The v3 grouped correlator (`Chain::vx_op_transfer_matrix`) still forms a
-rank-4 transfer tensor, 8.6 GB at D = 128: a memory limit, not a wrong
-number (audit_2026_12_13).
+On v3 the gauge steps of `apply_operator` and `summps`
+(`vx_canonicalize_n1`, `vumps_complete_mixed_gauge`) and the C++ excitation
+functions still form rank-4 tensors: a memory limit, not a wrong number.
+The window refuses the topological phase of the Kitaev chain, the sign of
+its odd channels on v3 is tested only through the Green function, and its
+vacuum branch doubles the cost.
 
 `pyitensor/idmrg_excitations.py::_deflated_lanczos_run`'s `max(1,|lam|)`
 reference is still absolute (2026-09-25b, left open). `"python"`'s Lanczos

@@ -367,8 +367,19 @@ of the target are the same set of files, so add a new header folder to both
   times more and diverges in the same cases as the old one, so the
   divergence under truncation is not from the route of the apply; going
   back to the old routes only brings the floor back.
-  `cvm_dynamical_correlator` (v3 `submode="CVM"`) takes the same
+  `cvm_dynamical_correlator` (v3 `submode="CVM"` with
+  `cvm_solver="cg"`, no longer the default since 2026-12-23) takes the same
   recurrence.
+- **`applyExp` has an absolute error goal**, so a METTS sample is evolved
+  at unit norm under H minus the energy of the state
+  (`Chain::metts_tdvp_step`). Do NOT give it H with a large constant
+  (`test_audit_2026_12_23_pytdvp.py::test_metts_average_does_not_see_a_constant`,
+  `.claude/rules/thermal.md`).
+- **The factors of a term are sorted by site before terms are collected**
+  (`mo_terms.h`'s `sort_by_site`, v3 only), with the fermionic sign, so
+  that Sy_j Sx_i and Sx_i Sy_j are one term and what breaks the charge of a
+  sector cancels; the same rule is in `pyitensor/sector.py`
+  (`test_audit_2026_12_23_models.py::test_dzyaloshinskii_moriya_term_in_a_sector`).
 - **A recursion of sketched operations carries one generator.**
   `apply_mpo`, `sum_mps_weighted`, `mult_mpo` and the companions of
   `global_subspace_expand` draw from `sketch_stream_` between
@@ -475,6 +486,8 @@ of the target are the same set of files, so add a new header folder to both
 - **The iDMRG and VUMPS helpers in `chain_session.h`** (`idmrg_*`, `ic_*`,
   `vx_*`, `vms_*`) are covered in `.claude/rules/infinite-chain.md`, which
   loads together with this file when `mpscpp3/chain_session.h` is edited.
+  The public excitations of a v3 infinite chain run in Python on its
+  exported state, not in `vumps_excitation_*`.
 - **Static profiles and pairs on v3 go through one NumPy sweep**
   (`v3sweep.py`, reached from `correlator.sweep_vevs`, since 2026-12-06):
   the site arrays are read once with `mps_site_arrays` (after

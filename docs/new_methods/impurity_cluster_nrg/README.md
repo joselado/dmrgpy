@@ -634,21 +634,28 @@ The route certifies itself, since a large cluster has no reference.
 certificates of the section "How we test convergence of the head
 route" of the plan: `basis_change` (the curve at maxm against maxm/2),
 `handover_change` (k0 against k0 + 1), `ecut_next` of every shell of the tail, the tail weight of each tip,
-the weight TASK misses (`task_missing`, the part of a^dag|GS> outside
-the one-site tangent space, a question of maxm and not of `nkry`) and
+the weight TASK misses (`task_missing`, the part of a^dag|GS> outside the
+one-site tangent space, a question of maxm and not of `nkry`) and
 `task_krylov`, the certificate of the Krylov stop of TASK per tip: the
 blocks of each spin, the last change of the curve, the largest residual
 ratio and whether it converged. `cost` gives the wall seconds of the
-charge scan (`scan`), of the result and of the two checks. The
-result carries `head_scan`, the record of the charge scan, whose
-`solves` keep the sweep record of every sector solve, so a production
+charge scan (`scan`), of the result and of the two checks. The result
+carries `joined_weight`, the weight of the joined poles of each tip against
+the sum rule 1. It is not in `info`, and it is checked with `info=False`
+too, against `JOINED_WEIGHT_TOL` = 0.05, a provisional bound. The result
+also carries `head_scan`, the record of the charge scan, whose `solves`
+keep the sweep record of every sector solve, so a production
 run tells at which sweep the solves converged. `cluster_didv` adds the scatter of the twists,
 the standard deviation of the zero-bias value over its mean, together
 with the lowest sector of the head of each twist. A scatter with one
 sector says keep or maxm; a scatter with a change of sector is a
 property of the discretized model, and then Lambda or nz is the
 keyword, or `sector` to solve every twist in one sector. It warns
-above 0.05. None of these bounds is calibrated yet.
+above 0.05. None of these bounds is calibrated yet. At T > 0 TASK reads the
+lowest state of the head only. Near a Coulomb step another charge lies
+within a few T, its lines above `w_join` are missing, and the joined weight
+falls below 1. The route then warns, and `converged` is False. Lower T, or
+use the exact shell when the cluster is small enough.
 
 How is the head at maxm/2 of `basis_change` built? Since 2026-12-17 it
 starts from the full head, the author's pick. Before, it was a second
@@ -1136,8 +1143,9 @@ es, didv, info = nrgspectral.impurity_didv(es, start, (Gamma1, Gamma2), T,
   go to `spectral_poles` directly, interleaved: eps = (A0, B0, A1, ...)
   and t = (tD1, tD2, tA0, tB0, tA1, ...). The tests use this with two
   different twists z.
-- `stop_omega` is read after a pair only. `stop_tol`, the stop at the
-  fixed point, and `device` are refused before any work: the period of
+- `stop_omega` is read after a pair only, and needs every later hopping at
+  or below it. `stop_tol`, the stop at the fixed point, and `device` are
+  refused before any work: the period of
   the fixed point of two chains was not measured, and the device route
   was not extended to the second annihilator.
 

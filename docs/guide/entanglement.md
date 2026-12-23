@@ -68,8 +68,9 @@ s0 = wf.get_site_entropy(0)          # S_i of site 0
 s05 = wf.get_pair_entropy(0, 5)      # S_ij of sites 0 and 5
 ```
 
-They are available for spin-1/2 chains and spinless fermionic chains.
-With `mode="ED"`, we call them on the chain with an ED state:
+They are available for spin chains and spinless fermionic chains.
+With `mode="ED"`, where the spins go up to $S=3/2$, we call them on the
+chain with an ED state:
 
 ```python
 wfe = sc.get_gs(mode="ED")           # exact, small chains only
@@ -194,7 +195,7 @@ na = fc.get_correlation_eigenvalues()     # n_alpha
 se = fc.get_correlation_entropy()         # S
 orb = fc.get_correlated_orbitals()        # |orbital|^2, most correlated first
 dens = fc.get_correlated_density(n=2)     # weight of the 2 most correlated orbitals
-sd = fc.get_gs().get_correlation_entropy_density()   # S resolved by site
+sd = fc.get_gs().get_correlation_entropy_density()   # S resolved by site, spins summed
 ```
 
 The most correlated orbitals are those with $n_\alpha$ closest to $1/2$.

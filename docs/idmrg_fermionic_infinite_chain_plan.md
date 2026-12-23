@@ -216,8 +216,9 @@ tens of minutes.
 
 - `n_uc ≤ 2` stays — lifting it is the redesign `infinitechain.py`'s own constructor comment
   describes, unrelated to this issue.
-- Fermionic **tangent-space excitations** (`idmrg_excitations.py`, `vumps_excitation_
-  energies`) stay untested and out of scope.
+- Fermionic **tangent-space excitations** were a non-goal here. They have
+  their Jordan-Wigner string since 2026-12-23 (two parity sectors,
+  `tests/test_audit_2026_12_23_infexc.py`).
 - **Fermionic cross-site two-point correlators are out of scope and are currently silently
   wrong on both backends.** Checked directly: `pyitensor/vumps.py::two_point_correlator`,
   `pyitensor/idmrg.py::two_point_correlator` and `Chain::vumps_two_point_correlator`

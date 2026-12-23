@@ -44,6 +44,10 @@ paths:
   - "tests/test_audit_2026_12_13_ysr.py"
   - "tests/test_sector_graded_bonds.py"
   - "src/dmrgpy/pyitensor/task.py"
+  - "tests/test_audit_2026_12_23_clusternrg.py"
+  - "tests/test_audit_2026_12_23_esrent.py"
+  - "tests/test_audit_2026_12_23_nrgflip.py"
+  - "tests/test_audit_2026_12_23_nrgside.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -131,6 +135,8 @@ below.
   an exact `is_zero` proof);
   do NOT replace it by a tolerance on energies or vevs
   (`test_nrg_pairing_stm.py::test_a_chain_changed_after_its_build_raises`).
+  The DMRG head with an NRG tail refuses it too
+  (`test_audit_2026_12_23_nrgside.py::test_a_dmrg_head_refuses_a_hamiltonian_its_tail_does_not_know`).
 
 - An NRG operator that keeps the fermion parity (a spin) takes the
   commutator, with its particle and hole halves kept apart, keyed on
@@ -174,7 +180,79 @@ below.
   by more than the phase dependence; the sum of the lead currents is
   the sum of their errors on a truncated run (`current_sum`), a lower
   bound of them, and the keep/2 run of `josephson_current` is the main
-  check (`test_nrg_junction.py`).
+  check (`test_nrg_junction.py`). An absolute floor `CURRENT_ZERO` = 1e-12
+  of the largest tunneling scale lets a current that vanishes pass
+  (`test_audit_2026_12_23_nrgside.py::test_a_current_that_vanishes_is_converged`).
+- `josephson_current` rotates a junction to a real pass only where the
+  charge generator is found on the shell (`_charge_signs`) and the bands
+  are flat; do NOT decide it from eps_d = -U/2
+  (`test_audit_2026_12_23_nrgside.py::test_the_charge_rotation_is_found_where_it_exists`,
+  `::test_the_rotated_junction_is_the_complex_pass`).
+- The partner pole of a doublet in TASK is snapped to zero inside
+  `taskkondo.zero_window`, set by the energy variance of the state over the
+  gap, also for an H set as an MPO, and a pole that stays unresolved warns;
+  do NOT take a fixed fraction of the bandwidth
+  (`test_audit_2026_12_23_kondotk.py::test_zero_bias_of_a_truncated_doublet`,
+  `::test_a_field_that_the_solve_resolves_keeps_its_splitting`,
+  `::test_the_doublet_of_an_mpo_hamiltonian`).
+- A dI/dV over a bias grid is summed over the distinct biases
+  (`folded_dIdV`) by the caller; do NOT fold inside the three sums
+  (`test_audit_2026_12_23_kondotk.py::test_sums_over_the_distinct_biases`).
+  The leading-log flow takes one energy per group equal to rounding too
+  (`::test_leading_log_flow_over_the_distinct_energies`).
+- `get_kondo_screening` in the site basis is one sweep of the two-site
+  terms 4 Sz_imp Sz_n; do NOT write it with Nup*Ndn*Sz, which the sweep
+  does not serve
+  (`test_audit_2026_12_23_kondotk.py::test_screening_by_one_sweep`).
+- The flip average of the NRG needs the spin flip to be a symmetry of the
+  shell together with its bath orbitals (`nrgspectral._flip_defect`), with
+  one phase for all baths; do NOT decide it on equal spectra of 2Sz and
+  -2Sz alone
+  (`test_audit_2026_12_23_nrgflip.py::test_a_staggered_field_with_the_bath_on_one_orbital`,
+  `::test_two_baths_need_one_flip_for_both`).
+- `stop_omega` ends a chain only when every later hopping is below it too,
+  since a weakly coupled bath has a small first hopping
+  (`test_audit_2026_12_23_nrgflip.py::test_a_weakly_coupled_bath_does_not_end_the_chain`).
+- The bins of a block pair depend on the mesh only, so that the two
+  operators of a cross spectrum share them
+  (`test_audit_2026_12_23_nrgflip.py::test_binned_cross_spectra_at_zero_temperature`).
+- `chain_poles`, `stm_spectrum` and `kondo_nrg` at B = 0 run on multiplets
+  by default too. A test of an abelian internal passes `su2=False`, and
+  `nrgthermo._abelian_shells` is the reference of `kondo_nrg`
+  (`test_audit_2026_12_23_nrgflip.py::test_the_spin_chain_runs_on_multiplets_by_default`,
+  `test_audit_2026_12_23_nrgside.py::test_the_multiplet_pass_is_the_abelian_one`).
+- A pole too narrow for the grid of the thermal convolution enters
+  `thermal_didv` through the closed form of the Fermi function, and only when no share of it is wide;
+  do NOT put it on the energy grid
+  (`test_audit_2026_12_23_nrgflip.py::test_a_narrow_pole_through_the_fermi_function_of_the_tip`,
+  `::test_a_pole_with_a_wide_gaussian_share_is_not_a_line`).
+- On a gapped bath every bias of the thermal continuum has its own
+  integral, zero when all are far inside the gap
+  (`test_audit_2026_12_23_nrgside.py::test_a_bias_grid_inside_the_gap_reads_the_same_curve`).
+- A star of M levels has a Wilson chain of at most M sites; do NOT return
+  the sites beyond, which are levels the band does not have
+  (`test_audit_2026_12_23_nrgside.py::test_a_star_of_m_levels_has_a_chain_of_m_sites`).
+- `ysr.tip_convolution` integrates the BCS edge of the tip exactly in each
+  cell of the grid; do NOT sample it
+  (`test_audit_2026_12_23_nrgside.py::test_tip_convolution_is_the_integral_over_the_bcs_edge`).
+- The joined poles of a cluster head must add up to 1 within
+  `JOINED_WEIGHT_TOL` = 0.05 (provisional), or the run is not converged:
+  at T > 0 the TASK part reads the lowest state only
+  (`test_audit_2026_12_23_clusternrg.py::test_the_joined_weight_shows_the_lines_of_the_other_charge`).
+- `head_tail_poles(task=False)` has no TASK window, so it equals
+  join="cut"
+  (`test_audit_2026_12_23_clusternrg.py::test_the_tail_alone_with_the_default_join`).
+- The certificates of a cluster head read a grid that reaches its poles,
+  by points appended to the grid of the caller; do NOT space it again
+  (`test_audit_2026_12_23_clusternrg.py::test_the_certificates_read_the_lines_above_the_band`).
+- The TASK runs of an STM curve that a symmetry makes equal are run once
+  (`ysr.stm_twins`), only where the record, the unchanged H and the vevs
+  show it
+  (`test_audit_2026_12_23_clusternrg.py::test_a_broken_symmetry_keeps_its_runs`).
+- The driven rate equation of ESR has two forms, on the kept states and on
+  the driven pairs, chosen by cost (`lineshape.PAIR_COST`); both are the
+  null vector of the dense equation
+  (`test_audit_2026_12_23_esrent.py::test_both_forms_of_the_rate_equation_are_the_dense_null_vector`).
 
 ## The notes in full
 
@@ -257,7 +335,8 @@ non-increasing `es` both moved numbers when they were fixed, 2026-09-24
 finding 13 and second-pass finding 17). `submode="CVM"`'s CG tolerance used
 to be absolute, so the Kondo route at its default broadening returned a flat
 curve of about 1e-8 where ED has a peak; it is relative to ||b|| since the
-2026-09-25b pass.
+2026-09-25b pass. Since 2026-12-23 that solver is `cvm_solver="cg"`, and the
+default of `"CVM"` is the direct solve (`dynamics.md`).
 
 **`submode="TASK"` (2026-10-22)** is a third T=0 DMRG route for all three
 terms: `kondospectrumtk/taskkondo.py` builds a `KondoSpectrum`-shaped
@@ -275,6 +354,18 @@ state. It is in `_N_GS_SUBMODES`, checked on a Kramers doublet. A Ritz
 energy below the snapping window means the state handed over is not the
 ground state (DMRG stopped at a mixture of a near-degenerate doublet), and
 `TaskKondoSpectrum` warns (2026-10 audit, finding 3).
+
+**The zero window of the TASK poles (2026-12-23).** A Kramers partner has
+to sit at exactly zero energy, or the zero-bias value loses its elastic
+part. On a truncated state the partner comes out at an energy set by the
+error of the state, not at rounding: at 9 sites and `maxm=10` it sat at
+1.55e-9 with a snapping window of 5.7e-12, and dI/dV at zero bias was 0.386
+where ED gives 1.159. `zero_window(sigma, gap)` is the smallest of
+`PARTNER_ERROR` sigma^2/gap, 0.1 sigma and 0.1 gap, with sigma^2 the energy
+variance of the state (`taskkondo.energy_spread`). A field that the solve
+resolves lies outside it and keeps its splitting. A pole between the window
+and sigma cannot be decided, so it warns
+(`tests/test_audit_2026_12_23_kondotk.py`).
 
 **The TASK spectrum is batched and cached (2026-11-10).** Four changes,
 none of which moves a number (1.7e-10 on a 24-site chain, 117 s to 28 s):
@@ -1465,7 +1556,13 @@ gate to that warning without re-tuning it on spin heads
 (`tests/test_audit_2026_12_13_spinroute.py`). `fermion_impurity_shell`
 switches its flip average off, with a warning, when the spectra of 2Sz
 and -2Sz differ by more than `FLIP_SPECTRUM_TOL` = 1e-8 of their spread
-(`tests/test_audit_2026_12_13_tail.py`). The NRG tail bins its poles
+(`tests/test_audit_2026_12_13_tail.py`), or when the flip does not map the
+bath orbitals on each other (`_flip_defect` above `FLIP_BATH_TOL` = 1e-8,
+since 2026-12-23): in a staggered field two orbitals exchange under the
+flip, so the spectra are equal while the bath sits on one of them, and the
+averaged resolvent was 0.96 to 0.99 off in relative terms, with symmetric
+controls at 5.6e-14 (`tests/test_audit_2026_12_23_nrgflip.py`). The NRG tail
+bins its poles
 once per block pair for all tips, and `nrgspectral.curves` broadens
 several tips with one kernel (`tests/test_audit_2026_12_13_tailcost.py`).
 `_start_spread` is None when no two solves of a sector share a bond
@@ -1473,8 +1570,8 @@ dimension, and charge_scan warns naming starts when the head rests on one
 solve at maxm; do NOT report such a spread as 0, since sector solves of
 a 34-site head land in local minima up to 1e-2 apart
 (`tests/test_audit_2026_12_13_scanspread.py`). `broaden_poles` fills
-w = 0 at gap 0 with the mean of both sides, `tip_convolution` gives
-w = 0 half weight, and `subgap_energies` refuses several spins
+w = 0 at gap 0 with the mean of both sides, `tip_convolution` ends its
+integral exactly at w = 0, and `subgap_energies` refuses several spins
 (`tests/test_audit_2026_12_13_ysr.py`).
 
 **TASK in reals on a "python" head (2026-12-13).** `nrgmps._task_state`
@@ -1560,7 +1657,10 @@ of H moves charge on or off an impurity site: S > 1/2 (`ysr.py`,
 `_seed_impurity_charge`) and several surrogate spins
 (`surrogate._warm_sector_solve`) first solve with a weak hopping onto the
 impurity, and both raise when a solved state is not singly occupied there.
-Do not remove the warm stage.
+Do not remove the warm stage. That hopping of `_seed_impurity_charge` is
+`SEED_HOPPING` = 0.1 of the band scale of the chain (`fc.band_scale`), not
+an absolute number
+(`tests/test_audit_2026_12_23_clusternrg.py::test_the_seed_hopping_scales_with_the_band`).
 
 **The block charges of a surrogate chain with t_b = 0 (2026-12-18).**
 With no hopping between the baths each block [spin i, bath i] keeps its

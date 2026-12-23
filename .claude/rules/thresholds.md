@@ -26,6 +26,8 @@ paths:
   - "tests/test_audit_2026_11_21_nrg.py"
   - "tests/test_excited_state_variance.py"
   - "tests/test_excited_variance_bound.py"
+  - "tests/test_audit_2026_12_23_ed.py"
+  - "tests/test_audit_2026_12_23_scaling.py"
 ---
 
 # Thresholds are relative to a scale of the problem
@@ -60,6 +62,11 @@ below.
   tridiagonal matrix, and the v3 excited-state variance and the
   `"python"` Davidson stop leave out the constant of H; do NOT read a
   scale that carries the constant (`test_audit_2026_12_10_low.py`).
+- ARPACK never gets a matrix with a level at zero (`algebra._off_zero`,
+  `algebra.hermitian_edge`), and the deflated levels of ED are parked above
+  a bound of the spectrum; do NOT call `eigsh` on H itself for an edge
+  (`test_audit_2026_12_23_ed.py::test_a_level_at_zero_is_not_lost_by_the_sparse_searches`,
+  `::test_levels_above_a_large_gap`).
 
 ## The rules in full
 
@@ -72,7 +79,7 @@ below.
   three session backends, so do NOT also scale inside `Chain::nhdmrg`) and
   ED's deflated eigensolver. The others: `multioperator.clean_threshold` is
   1e-12 relative to the largest coefficient (in `canonical_dict`, to the
-  larger of that and the summed signature magnitudes); CVM stops relative
+  larger of that and the summed signature magnitudes); the `"cg"` of CVM stops relative
   to `||b||` and its early exits read the CG functional; NH-DMRG's Ritz tie
   window is `1e-6*(max Re - min Re) + 100*eps*max|ev|` with `<=`,
   identically in `pyitensor/nhdmrg.py`, in both `arnoldi_select_kbest`
@@ -144,3 +151,14 @@ below.
   Var(H) exactly, so do NOT judge a variance with the constant in it. An
   H set as an MPO keeps the session's number, open (2026-12-10 audit,
   `test_audit_2026_12_10_low.py::test_v3_variance_does_not_see_a_constant_in_h`).
+  On `"python"` the constant enters the threshold `VARIANCE_ROUND_TOL`
+  instead, so a large one sends the state to the exact apply
+  (`test_audit_2026_12_23_scaling.py`).
+- **A level at exactly zero energy is lost by ARPACK**, silently: `eigsh`
+  on H returned 0.960 as the lowest level where the ground state is at 0,
+  and on H - 30 the right one. An integer spin with D Sz^2 and a chain
+  whose reference state has energy 0 have such levels. So every search for
+  an edge goes through `algebra.hermitian_edge` or `algebra.lowest_states`,
+  which shift H first; the Krylov Kondo and ESR routes, the density of
+  states and the Gaussian states called `eigsh` on H before 2026-12-23
+  (`test_audit_2026_12_23_ed.py`).

@@ -131,9 +131,8 @@ those of `run_case.py --list`.
 
 Not done: a bound of the spectrum cache in bytes (it stays a count of 8,
 since a bound in bytes is more than a one-line change); the real gauge for
-`get_poles` and `dynamical_correlator` with `submode="TASK"`, which go
-through `taskdmrg.session_poles` and would move their numbers too; and
-the timings on Triton.
+`get_poles` and `dynamical_correlator` with `submode="TASK"`, which was
+done on 2026-12-23 (`taskdmrg.session_poles`); and the timings on Triton.
 
 Item 8 gives 1.06 to 1.22 on the build alone and less on a call, and
 item 9 1.10 to 1.15 on the block Krylov space and 1.12 on case 4; both

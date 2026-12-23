@@ -196,8 +196,9 @@ the reviewer the author named for the night:
   TASK raises (three of the four maxm 256 chain runs stopped there).
 
 The correction vector is not a safe reference here either. With the
-default conjugate gradient (`cvm_solver="cg"`) the correction vector of
-these vertices stopped with residuals of 1e-2 to 5e-2 at positive bias
+conjugate gradient, the default at that time (`cvm_solver="cg"`), the
+correction vector of these vertices stopped with residuals of 1e-2 to 5e-2
+at positive bias
 even on 8 sites at saturation (maxm 128, no truncation), and dI/dV was
 0.115 of the peak off ED; `cvm_solver="variational"` (dynamical DMRG,
 valid since the pair is (X, X^dag)) was 5.8e-9 off and 2.8 times

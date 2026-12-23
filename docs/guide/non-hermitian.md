@@ -151,14 +151,17 @@ truncated on its own.
 ## Dynamical correlators
 
 For a non-Hermitian $H$ the ground state is a pair of left and
-right eigenstates with energy $E_0$, and the correlator is
-$\langle\psi_L|A\,\delta(z-H)\,B|\psi_R\rangle$ at
-$z=E_0+\omega+i\delta$, with the delta function smoothed by the KPM
-kernel. `submode="KPM"` then uses the
-non-Hermitian KPM of [PRL 130, 100401](https://doi.org/10.1103/PhysRevLett.130.100401),
-which needs `E_max`, an upper bound on the spectral radius of $H$. It
-recomputes the moments at every frequency, so it is much slower.
-`"CVM"`, `"CVM_explicit"` and `"EX"` also work.
+right eigenstates with energy $E_0$, and the levels are points in the
+complex plane. `submode="KPM"` gives the density in that plane,
+
+$$C(z)=\langle\psi_L|A\,\delta^2(z-H)\,B|\psi_R\rangle,\qquad
+\int d^2z\,C(z)=\langle\psi_L|AB|\psi_R\rangle,$$
+
+at $z=E_0+\omega+i\delta$, with the delta function smoothed by the KPM
+kernel. It is the non-Hermitian KPM of
+[PRL 130, 100401](https://doi.org/10.1103/PhysRevLett.130.100401). It
+recomputes the moments at every frequency, so it is much slower than the
+Hermitian KPM.
 
 ```python
 import numpy as np
@@ -166,6 +169,16 @@ omegas = np.linspace(0., 4., 20)                # frequencies
 w, d = fc.get_dynamical_correlator(name=(fc.N[0], fc.N[0]), submode="KPM",
                                    E_max=10, delta=0.3, es=omegas)
 ```
+
+- `E_max`: an upper bound on the spectral radius of $H$, always needed.
+  It does not change the weight of the density, only its resolution.
+- `n`: the number of moments (default 200). The resolution in the plane is
+  about $\pi E_\mathrm{max}/2n$, so a larger `E_max` needs more moments.
+
+`"CVM"`, `"CVM_explicit"` and `"EX"` also work. They give a density per
+unit of frequency along the real axis, as for a Hermitian $H$, with the
+conjugate of the right ground state $|\psi_R\rangle$ in the place of
+$\langle\psi_L|$. So their heights are not those of the KPM.
 
 See `examples/non_hermitian/nhkpm_v3_VS_ED`.
 
@@ -187,6 +200,12 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
   [Real-time evolution](#real-time-evolution) above.
 - `get_dynamical_correlator` ([Dynamical correlators](dynamical-correlators.md)):
   with the submodes of [Dynamical correlators](#dynamical-correlators) above.
+- `vev(O, mode="ED", T=T)` and `get_correlation_matrix(T=T)`
+  ([Thermal averages](thermal-averages.md#exact-diagonalization)): the
+  full trace $\mathrm{Tr}\,[e^{-H/T}O]/\mathrm{Tr}\,e^{-H/T}$, on small
+  chains. For $T\to0$ it goes to $\langle\psi_L|O|\psi_R\rangle$, while
+  `T=0` gives the average in the right ground state, so the two do not
+  join. [METTS](metts.md#metts) needs a Hermitian $H$.
 - `get_krylov_spectrum()`
   ([Spectrum from time evolution](open-systems.md#spectrum-from-time-evolution)):
   several complex levels of smallest real part at once.

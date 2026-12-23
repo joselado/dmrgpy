@@ -665,7 +665,7 @@ def stm_poles(fc, imp=None, site=None, U=0.0, nkry=300, operators=None,
                 w, x, taskdmrg.weight_shares(w, x, width_of(w)), width_of(w)))
     om, wt, var, missing, elastic, rule = [], [], [], 0.0, 0.0, 0.0
     sl, res, seconds, kseconds = [], [], 0.0, 0.0
-    scale = 0.0 # of the weights, for the floor of the check
+    scale = 0.0 # operator_scale of the vertices, for the floor of the check
     extra = {} if derivative is None else dict(derivative=derivative)
     done = {}
     for s, X in enumerate(operators):

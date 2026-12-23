@@ -25,12 +25,14 @@ es = np.linspace(-0.5, 3.5, 60)   # the frequencies; CVM solves once per frequen
   $\langle\mathrm{GS}\vert A\,T_k(H)B\vert\mathrm{GS}\rangle$ of the Chebyshev
   vectors $T_k(H)B\vert\mathrm{GS}\rangle$, and gives the whole frequency
   range at once, at a cost that grows as $1/\delta$. For broad spectra.
-- `"CVM"`: the correction-vector method, one linear system per frequency.
-  It is accurate at each $\omega$, and the cost grows with the number of
-  points in `es`. For a narrow window or a sharp peak.
-- `"CVM_explicit"`: the resolvent equation
-  $(E_0+\omega+i\delta-H)\vert y\rangle=B\vert\mathrm{GS}\rangle$ solved
-  directly by sweeps, for any pair, with an estimate of its own error.
+- `"CVM"`: the correction-vector method, the linear system
+  $(E_0+\omega+i\delta-H)\vert y\rangle=B\vert\mathrm{GS}\rangle$ solved by
+  sweeps at each frequency, for any pair, with an estimate of its own
+  error. It is accurate at each $\omega$, and the cost grows with the
+  number of points in `es`. For a narrow window or a sharp peak.
+- `"CVM_explicit"`: the same solve under its older name. In a conserved
+  sector the two take different iterative solvers, without the error
+  estimate, and a warning says so.
 - `"ROOTN"`: the root-$N$ Krylov correction vector of Nocera and Alvarez
   ([arXiv:2204.03165](https://arxiv.org/abs/2204.03165)), the resolvent in
   `N` smaller steps. For high frequencies; the most expensive method.
@@ -54,8 +56,10 @@ es = np.linspace(-0.5, 3.5, 60)   # the frequencies; CVM solves once per frequen
 - `"maxent"`: the smoothest spectrum with the first six moments of $H-E_0$
   (keyword `n`, not the number of sites), the envelope without separate
   peaks and without `delta` ([Post-processing tools](post-processing.md)).
+  `bnds=(a, b)` is the energy interval that holds the spectrum, in the
+  units of $H$; by default it is taken from the last two moments.
 - `"CVMimag"`: experimental, the resolvent continued to the real axis from
-  above it. Prefer `"CVM_explicit"`.
+  above it. Prefer `"CVM"`.
 
 As a rule: KPM for the full spectrum, CVM or TD for a narrow window at
 high resolution, TDZ when TD needs too large a bond dimension, EX or
@@ -108,7 +112,7 @@ The accuracy of every method also depends on the ground state itself, so
   vectors need the larger bond, so the cheap way to an accurate curve is to
   converge the ground state at the `maxm` it needs, and to raise only
   `kpmmaxm`.
-- `sc.compress_method` (KPM and CVM): how the vectors are truncated to
+- `sc.compress_method` (KPM): how the vectors are truncated to
   their bond dimension. The default `"auto"` is the fast one, which samples
   the vector with random states. Set `"deterministic"` to check that a
   curve does not depend on it.
@@ -132,23 +136,27 @@ The accuracy of every method also depends on the ground state itself, so
 
 - `sc.cvm_maxm` (CVM, CVM_explicit and CVMimag): the bond dimension of the
   correction vector. By default it follows `sc.maxm`.
-- `sc.cvm_tol` (CVM): the relative tolerance of the solver (default
-  $10^{-5}$). If a frequency point warns that it did not converge,
-  increase `cvm_maxm`.
-- `sc.cvm_weight_tol` (CVM_explicit, default $10^{-2}$): the relative
+- `sc.cvm_solver` (CVM): `"direct"` (default), the sweeps above, or
+  `"cg"`, a conjugate gradient with the relative tolerance `sc.cvm_tol`
+  (default $10^{-5}$). The second is less accurate when `cvm_maxm` is
+  small.
+- `sc.cvm_weight_tol` (CVM and CVM_explicit, default $10^{-2}$): the relative
   error accepted on the spectral weight, estimated from the truncation; a
   warning names `cvm_maxm` when the estimate is larger.
-- `sc.inverse_nsweeps` (CVM_explicit, default 10): the largest number of
+- `sc.inverse_nsweeps` (CVM and CVM_explicit, default 10): the largest number of
   sweeps. A warning names it when the weight still changes at the end.
 
 ### ROOTN, TD and TDZ
 
-- `N` and `nkry` (ROOTN, defaults 8 and 20): the number of steps and the
-  Krylov dimension. Larger `N` helps at high frequency when `nkry` is
-  small.
+- `N` and `nkry` (ROOTN): the number of steps (default 8) and the Krylov
+  dimension of each step. By default `nkry` grows at each frequency until
+  the result is converged, and a warning names it when it is not. Larger
+  `N` helps at high frequency when `nkry` is small.
 - `dt` and `damping_periods` (TD and TDZ): the time step, and the total
   time $T$ in units of $1/\delta$ (default 6). The resolution is set by
-  $T$.
+  $T$. By default `dt` is 0.1, and shorter when $B\vert\mathrm{GS}\rangle$
+  has excitations above an energy of about 10, in the units of $H$. A
+  given `dt` that is too long for them gives a warning.
 - `damping` and `predict` (TD): the time window, `"exp"` (default, a
   Lorentzian line), `"gaussian"` (faster decaying tails, line 1.2 times
   wider) or `"parzen"`, and linear prediction of $C(t)$ to longer times
@@ -166,9 +174,12 @@ The accuracy of every method also depends on the ground state itself, so
   to the full time. On a spinful fermion chain at a bond dimension too
   small for either route it was the less wrong of the two; there the cure
   is a larger `maxm`.
-- `alpha0` and `n_max` (TDZ, defaults 0.1 and 4): the angle of the time
-  contour and the order of the expansion back to real time. A larger
-  `alpha0` needs a smaller bond dimension but a larger `n_max`, at most 4.
+- `alpha0` and `n_max` (TDZ): the angle of the time contour and the order
+  of the expansion back to real time (default 4, the largest). A larger
+  `alpha0` needs a smaller bond dimension, but the expansion holds only
+  while $\alpha_0\,\Delta\,T/2\pi$ is about 1 or less, with $\Delta$ the
+  energy of the excitations. By default `alpha0` is the smaller of 0.1 and
+  this limit. A warning names `alpha0` when the expansion is not converged.
 
 ### EX, SECTOR and TASK
 

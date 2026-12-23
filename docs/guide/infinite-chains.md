@@ -155,8 +155,14 @@ ek = ict.excitation_energies(k, n=1)   # n lowest energies at momentum k
 gap = ict.excitation_gap()             # minimum over k
 ```
 
-$k$ is in radians per unit cell. It needs `gs_method="vumps"`, `n_uc` of
-1 or 2, and couplings to the neighboring cell only. A cheaper and rougher
+$k$ is in radians per unit cell. On a fermionic chain the levels of both
+fermion parities are returned. A level with one more fermion is at the
+momentum $k$ of $\sum_ne^{ikn}c^\dagger_n|\mathrm{GS}\rangle$, and one with
+one fermion less at that of $\sum_ne^{ikn}c_n|\mathrm{GS}\rangle$. So the
+lowest level of a band insulator follows its band, and that of a
+superconductor its quasiparticle energy $E_k$. The calculation needs
+`gs_method="vumps"`, `n_uc` of 1 or 2, and couplings to the neighboring
+cell only. A cheaper and rougher
 estimate, `local_excitation_gap()` with `gs_method="idmrg"`, comes
 out about 10 per cent too high.
 
@@ -179,8 +185,11 @@ factor $\sum_re^{ikr}(\langle O_0O_r\rangle-\langle O\rangle^2)$, so
 `w.sum()/total` is the fraction of the weight in the computed branches.
 When it is close to 1, a single-mode picture is valid at that $k$. In
 `dynamical_structure_factor`, `delta` is a Lorentzian broadening for
-plotting. Both need `gs_method="vumps"` and an operator that does not
-change the fermion parity.
+plotting. Both need `gs_method="vumps"`. On a fermionic chain a density or
+a spin operator gives the branches of even fermion parity. A fermionic
+operator (`"C"`, `"Cdag"`) gives the single-particle branches, the peaks
+of the spectral function $A(k,\omega)$ measured by ARPES. For `"Cdag"`,
+`total` is then $1-n(k)$, with $n(k)$ the occupation of momentum $k$.
 
 ![Excitation bands and structure factors of infinite chains](img/infinite-chains_excitations.png#only-light)
 ![Excitation bands and structure factors of infinite chains](img/infinite-chains_excitations-dark.png#only-dark)

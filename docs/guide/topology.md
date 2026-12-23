@@ -26,7 +26,7 @@ Let the Hamiltonian depend on a parameter
 $\phi$ that goes around a closed loop, here the flux $\phi$ through the
 ring. The discrete Berry phase of the ground state is
 
-$$\gamma=\arg\prod_{k}\langle\psi(\phi_k)|\psi(\phi_{k+1})\rangle,$$
+$$\gamma=-\arg\prod_{k}\langle\psi(\phi_k)|\psi(\phi_{k+1})\rangle,$$
 
 with the last state connected to the first one. With inversion symmetry
 $\gamma$ is quantized to $0$ or $\pi$, and the two values are two
@@ -41,7 +41,7 @@ for phi in phis:
     sc.set_hamiltonian(h_of(phi))
     wfs.append(sc.get_gs())
 prod = np.prod([wfs[i].dot(wfs[(i+1) % len(wfs)]) for i in range(len(wfs))])
-gamma = np.angle(prod)        # 0 or pi
+gamma = -np.angle(prod)       # 0 or pi, modulo 2 pi
 ```
 
 Here the twisted bond is a weak bond, so $\gamma=0$. The left panel of the
@@ -54,7 +54,7 @@ script.
 The non-interacting reference is the Zak phase of the occupied bands of a
 Bloch Hamiltonian $H(k)$, the phase of the Wilson loop,
 
-$$\gamma=\arg\det\prod_j U(k_j,k_{j+1}),\qquad
+$$\gamma=-\arg\det\prod_j U(k_j,k_{j+1}),\qquad
 U_{mn}(k_j,k_{j+1})=\langle u_m(k_j)|u_n(k_{j+1})\rangle,$$
 
 with $k_j$ a mesh of the Brillouin zone, closed at the end, and $m,n$
