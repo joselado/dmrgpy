@@ -17,6 +17,9 @@ it is used here as a *library* rather than as a backend -- an ungraded
 backend actually runs the DMRG. `pyitensor/sector.py`'s own `op_charge`,
 `expand_xy_terms` and `combine_terms` are reused verbatim, so a term list
 is judged by the same rules that decide whether a sector will accept it.
+The one exception is a term with more Sx and Sy than `expand_xy_terms`
+takes: its charge is found here (`reduce_spin_terms`), while a session in a
+sector still refuses the term.
 
 The Sx/Sy expansion matters more than it looks: the textbook Heisenberg
 Hamiltonian Sx.Sx+Sy.Sy+Sz.Sz has terms whose individual charge is not
@@ -94,6 +97,111 @@ class _OperatorCharges:
                      if n in self._tables else x for n, x in zip(names, q))
 
 
+# Largest number of strings that one term may expand into: a product of Sx
+# on 12 sites passes.
+MAX_STRINGS = 2**17
+
+
+def _too_many_strings(n):
+    return ValueError(
+        "a term with Sx or Sy on many sites expands into more than %d strings "
+        "of definite charge (%d); write it with S+ and S-, or clear the "
+        "conserved sector" % (MAX_STRINGS, n))
+
+
+def _is_xy(sites, name, site):
+    from ..pyitensor.sector import _site_has_ladder_ops
+    return name in ("Sx", "Sy") and _site_has_ladder_ops(sites, site)
+
+
+def _crowded(sites, factors):
+    """True for a term with more Sx and Sy factors than expand_xy_terms
+    takes, sites 1-based"""
+    from ..pyitensor.sector import MAX_XY_FACTORS
+    return len(factors) > MAX_XY_FACTORS and sum(
+        1 for name, site in factors if _is_xy(sites, name, site)) \
+        > MAX_XY_FACTORS
+
+
+def _is_spin_site(sites, site):
+    return tuple(sites.site_type(site).qn_names()) == ("Sz",)
+
+
+def _spin_strings(t, names):
+    """The product of the operators names on one spin site of type t, as a
+    list of (coefficient, m, k), each the string S+^m Sz^k, or S-^|m| Sz^k
+    for m < 0. The part of a d x d matrix that raises by m is its m-th
+    diagonal, S+^m p(Sz) with one polynomial p of degree below d - |m|. The
+    strings are linearly independent, so the terms of a sum that cancel do so
+    string by string."""
+    # the site tables are stored as (in, out)
+    op = lambda name: np.asarray(t.matrix(name), dtype=complex).T
+    M, size = np.eye(t.dim, dtype=complex), 1.
+    for name in names:
+        A = op(name)
+        M, size = M @ A, size*max(np.linalg.norm(A, 2), 1e-300)
+    sz = np.real(np.diag(op("Sz")))
+    out = []
+    for m in range(-t.dim+1, t.dim):
+        L = np.linalg.matrix_power(op("S+" if m > 0 else "S-"), abs(m))
+        rows, cols = np.nonzero(np.abs(L) > 1e-12) # one entry per column
+        p = M[rows, cols]/L[rows, cols] # p(Sz) on the states cols
+        # below the rounding of the product there is no such part
+        if np.max(np.abs(M[rows, cols])) <= 1e-14*size:
+            continue
+        V = np.vander(sz[cols], len(cols), increasing=True)
+        x = np.linalg.solve(V, p)
+        big = np.max(np.abs(x)*np.max(np.abs(V), axis=0))
+        out += [(complex(c), m, k) for k, c in enumerate(x)
+                if abs(c)*np.max(np.abs(V[:, k])) > 1e-13*big]
+    return out
+
+
+def reduce_spin_terms(sites, terms):
+    """The term list with the factors of every spin site multiplied into one
+    matrix and written in the strings S+^m Sz^k and S-^m Sz^k
+    (_spin_strings), for terms with any number of Sx and Sy on a site. The
+    factors come out sorted by site."""
+    from ..pyitensor.autompo import HTerm
+    made, out = {}, []
+    for coef, factors in terms:
+        term = HTerm.from_factors(coef, factors)
+        by_site = {}
+        for name, site in term.ops:
+            if name == "Id":
+                continue
+            by_site.setdefault(site, []).append(name)
+        partial = [(term.coef, [])]
+        for site, names in by_site.items():
+            if _is_spin_site(sites, site):
+                t = sites.site_type(site)
+                key = (t, tuple(names))
+                if key not in made:
+                    made[key] = _spin_strings(t, names)
+                options = [(c, ["S+" if m > 0 else "S-"]*abs(m) + ["Sz"]*k)
+                           for c, m, k in made[key]]
+            else:
+                options = [(1., names)]
+            if len(partial)*len(options) > MAX_STRINGS:
+                raise _too_many_strings(len(partial)*len(options))
+            partial = [(c*x, fs + [(name, site) for name in string])
+                       for c, fs in partial for x, string in options]
+        out += [(c, fs or [("Id", 1)]) for c, fs in partial]
+    return out
+
+
+def normal_terms(sites, terms):
+    """The term list with Sx and Sy written in S+ and S-, and the equal
+    strings summed, the ones that cancel dropped. When a term has more Sx
+    and Sy than expand_xy_terms takes, every term goes through
+    reduce_spin_terms, so that equal operators are spelled the same."""
+    from ..pyitensor.sector import combine_terms, expand_xy_terms
+    terms = list(terms)
+    if any(_crowded(sites, factors) for _, factors in terms):
+        terms = reduce_spin_terms(sites, terms)
+    return combine_terms(expand_xy_terms(sites, terms))
+
+
 def offered_qn_names(chain):
     """Every conserved quantity some site of this chain can carry, in a
     stable order. Empty for a chain with no sector support at all (the
@@ -122,13 +230,15 @@ def terms_charge(sites, terms, names):
     conserves a quantity only as a sum of terms is recognized as conserving
     it, whatever the order its products are written in.
     """
-    from ..pyitensor.sector import combine_terms, expand_xy_terms, op_charge
+    from ..pyitensor.sector import op_charge
     names = tuple(names)
     zero = tuple(0 for _ in names)
     found = None
-    for _, factors in combine_terms(expand_xy_terms(sites, terms)):
+    for _, factors in normal_terms(sites, terms):
         total = zero
         for opname, site in factors:
+            if opname == "Id":  # of no site
+                continue
             q = op_charge(sites, opname, site, names)
             if q is None:  # e.g. a surviving Sx: raises and lowers at once
                 return None
@@ -256,6 +366,55 @@ _XY_PIECES = {
 }
 
 
+def _spin_pieces(sites, site, ops, names):
+    """[(coefficient, charge, native names)] of the product of the operators
+    ops on one spin site, with S+ = Sx + i Sy and S- = Sx - i Sy written out,
+    since the ED of a spin chain knows no S+ and S-"""
+    from itertools import product
+    from ..pyitensor.sector import op_charge
+    out = []
+    for c, m, k in _spin_strings(sites.site_type(site), ops):
+        q = op_charge(sites, "S+" if m > 0 else "S-", site, names)
+        q = tuple(abs(m)*x for x in q)
+        phase = 1j if m > 0 else -1j
+        for word in product(("Sx", "Sy"), repeat=abs(m)):
+            out.append((c*phase**word.count("Sy"), q, word + ("Sz",)*k))
+    return out
+
+
+def _crowded_components(sites, term, names):
+    """charge_components of one term with many Sx and Sy factors, as
+    {(charge, factors): coefficient}, or None. The factors of a spin site
+    are first one matrix; they commute with those of every other site."""
+    from ..pyitensor.sector import op_charge
+    spin, rest, total = {}, (), tuple(0 for _ in names)
+    for (name, i) in term[1:]:
+        if name == "Id":
+            continue
+        if _is_spin_site(sites, i + 1):
+            spin.setdefault(i, []).append(name)
+            continue
+        q = op_charge(sites, name, i + 1, names)
+        if q is None:
+            return None
+        rest += ((name, i),)
+        total = tuple(a + b for a, b in zip(total, q))
+    partial = {(total, rest): complex(term[0])}
+    for i in sorted(spin):
+        pieces = _spin_pieces(sites, i + 1, spin[i], names)
+        if len(partial)*len(pieces) > MAX_STRINGS:
+            raise _too_many_strings(len(partial)*len(pieces))
+        grown = {}
+        for (charge, factors), coef in partial.items():
+            for c, q, word in pieces:
+                key = (tuple(a + b for a, b in zip(charge, q)),
+                       factors + tuple((name, i) for name in word))
+                grown[key] = grown.get(key, 0.) + coef*c
+        partial = grown
+    return {(q, factors or (("Id", 0),)): c
+            for (q, factors), c in partial.items()}
+
+
 def charge_components(chain, MO, names):
     """Split a MultiOperator into parts of definite charge:
     `{charge_tuple: MultiOperator}`, summing exactly back to the original.
@@ -279,12 +438,23 @@ def charge_components(chain, MO, names):
     zero = tuple(0 for _ in names)
     groups = {}
     for term in MO.op:
+        if _crowded(sites, [(name, i + 1) for (name, i) in term[1:]]):
+            parts = _crowded_components(sites, term, names)
+            if parts is None:
+                return None
+            for (charge, factors), coef in parts.items():
+                if coef != 0:
+                    groups.setdefault(charge, []).append([coef]
+                                                         + list(factors))
+            continue
         # (coefficient, factors so far, charge so far); one entry per way
         # of choosing a charge piece for each factor seen so far
         partial = [(complex(term[0]), [], zero)]
         for (opname, i) in term[1:]:
             site = i + 1
-            if opname in _XY_PIECES and _site_has_ladder_ops(sites, site):
+            if opname == "Id":  # of no site
+                options = [(zero, [(1.0, opname)])]
+            elif opname in _XY_PIECES and _site_has_ladder_ops(sites, site):
                 ladder = {+1: "S+", -1: "S-"}
                 options = []
                 for sign, pieces in _XY_PIECES[opname].items():
@@ -391,12 +561,14 @@ def charged_terms(sites, names, terms, dq):
     ones that cancel dropped), then every surviving term must carry the
     charge `dq` on the quantum numbers `names`. Raises ValueError naming
     the first term that does not, or a factor with no definite charge."""
-    from ..pyitensor.sector import expand_xy_terms, combine_terms, op_charge
+    from ..pyitensor.sector import op_charge
     dq = tuple(int(x) for x in dq)
-    out = combine_terms(expand_xy_terms(sites, terms))
+    out = normal_terms(sites, terms)
     for coef, factors in out:
         total = tuple(0 for _ in names)
         for name, site in factors:
+            if name == "Id":
+                continue
             q = op_charge(sites, name, site, names)
             if q is None:
                 raise ValueError(

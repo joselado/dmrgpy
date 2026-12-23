@@ -331,6 +331,11 @@ def _gr_dmrg(self,es,delta,i,j):
 
 
 class Majorana_Chain(Fermionic_Chain):
+    """n Majorana operators G, built from (n+1)//2 fermions, at least two:
+    C[j] = (G[2j] - i G[2j+1])/sqrt(2). C, Cdag and N are those of the
+    fermions, so the inherited get_density() is their occupation. For an
+    odd n the last fermion, and for n<3 also the second one, holds
+    Majoranas that are not in G and that no Hamiltonian of G fixes."""
     def __init__(self,n,**kwargs):
         """ Rewrite the init method to take twice as many sites"""
         nf = (n+1)//2 # number of conventional fermions
@@ -341,10 +346,7 @@ class Majorana_Chain(Fermionic_Chain):
         for jf in range(nf): # loop over fermions
             G[2*jf] = (self.C[jf] + self.Cdag[jf])/np.sqrt(2)
             G[2*jf+1] = 1j*(self.C[jf] - self.Cdag[jf])/np.sqrt(2)
-        self.G = [G[i] for i in range(n)] # sotre those operators
-        del self.C  # clean
-        del self.Cdag  # clean
-        del self.N # clean
+        self.G = [G[i] for i in range(n)] # store those operators
 
 
 

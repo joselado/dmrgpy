@@ -74,6 +74,13 @@ def edoperator_matrix(MBO,op):
     return op.SO
 
 
+def is_mpo(op):
+    """Whether op is an MPO operator of the DMRG backends (toMPO()), which
+    the ED builds from its recipe (StaticOperator.ed_matrix)"""
+    from ..multioperatortk.staticoperator import StaticOperator
+    return isinstance(op,StaticOperator)
+
+
 def _check_excited_keywords(name,method,solver):
     """The keywords of the DMRG excited-state search that an exact solve
     accepts and does not need: scale= and noise= of the penalty search,
@@ -369,7 +376,9 @@ class EDchain():
     def get_hamiltonian(self):
         """Return the Hamiltonian"""
         if self.EDHamiltonian is None:
-            out = self.get_operator(self.hamiltonian) # return operator
+            h = self.hamiltonian
+            if is_mpo(h): out = h.ed_matrix(self)
+            else: out = self.get_operator(h) # return operator
             self.EDHamiltonian = out
             return out
         else: return self.EDHamiltonian
@@ -602,6 +611,7 @@ class EDchain():
     def get_ED_obj(self): return self
     def MO2matrix(self,m): 
         if type(m)==EDOperator: return edoperator_matrix(self,m)
+        if is_mpo(m): return m.ed_matrix(self)
         if multioperator.isnumber(m): # a number times the identity
             m = multioperator.MultiOperator(c=m)
         return self.operator_matrix(m)

@@ -138,6 +138,29 @@ class StaticOperator():
             if kind=="scale": return known[0] and complex(node[2]).imag==0.0
             return all(known) # a sum, a dagger
         return _walk(self._recipe,step)
+    def ed_matrix(self,ed):
+        """The matrix of this operator for the ED object ed, from the
+        recipe: the exact operator, without the truncation of the MPO. In a
+        conserved sector the steps are taken in it, or on the full space
+        when one of them leaves the sector (the S^2 of a total spin, whose
+        factors Sx and Sy change Sz), and the result is then restricted;
+        one that changes the charge is refused, as a MultiOperator is."""
+        from ..multioperator import MO2matrix
+        def evaluate(build):
+            def step(node,m):
+                kind = node[0]
+                if kind=="terms": return build(node[1])
+                if kind=="product": return m[0]@m[1]
+                if kind=="sum": return m[0]+m[1]
+                if kind=="scale": return node[2]*m[0]
+                if kind=="dagger": return m[0].conj().T
+                raise RuntimeError("unknown step %r of an operator" % (kind,))
+            return _walk(self._recipe,step)
+        if ed._sector_cols is None: return evaluate(ed.operator_matrix)
+        try: return evaluate(ed.operator_matrix)
+        except ValueError: # a step leaves the sector
+            full = evaluate(lambda MO: MO2matrix(MO,ed)).tocsr()
+            return ed.sector_restrict(full,"an MPO")
     def __mul__(self,v):
         from ..multioperator import MultiOperator, isnumber
         # the session truncates at the values it was last sent, so send

@@ -5,6 +5,7 @@ from .algebra import algebra
 from .manybodychain import Many_Body_Chain
 from .pyboson import boson
 from . import correlator
+from . import multioperator
 
 
 # The only boson site mpscpp2 (ITensor v2) knows is ITensor's own
@@ -224,6 +225,23 @@ class SpinBoson_Chain(Many_Body_Chain):
         if self.mode=="ED": return # no session is built at all
         _check_backend_supports_maxnb(self.itensor_version,self.maxnb)
         return Many_Body_Chain.initialize(self,**kwargs)
+    def get_sector_charge_operators(self):
+        """The total boson number Nb of the boson sites and the total Sz of
+        the spin sites, in 2*Sz units, each when the chain has such sites"""
+        out = dict()
+        if any(m is not None for m in self.maxnb):
+            out["Nb"] = multioperator.msum(self.N)
+        if any(m is None for m in self.maxnb):
+            out["Sz"] = 2*multioperator.msum(self.Sz)
+        return out
+    def _ed_only_quantum_numbers(self):
+        """On a chain with both kinds of sites, Nb or Sz alone: a DMRG site
+        set needs a charge on every site. Both together are carried by it,
+        Nb on the boson sites and Sz on the spin sites."""
+        both = {"Sz" if m is None else "Nb" for m in self.maxnb}
+        sector = getattr(self,"conserved_sector",None) or {}
+        if len(both)<2 or both<=set(sector): return set()
+        return both
     def get_ED_obj(self):
         """Return the associated ED object"""
         # same caching protocol as Bosonic_Chain.get_ED_obj above

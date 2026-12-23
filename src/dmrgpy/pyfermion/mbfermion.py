@@ -146,9 +146,10 @@ class MBFermion(edchain.EDchain):
         return identity(self.nMB,dtype=np.complex128,format="csc")
     def add_multioperator(self,m):
         """
-        Add a multioperator Hamiltonian
+        Add a multioperator Hamiltonian, or one given as an MPO
         """
-        m.op # not a MultiOperator (no Hamiltonian set) fails here, not later
+        if not edchain.is_mpo(m):
+            m.op # not an operator (no Hamiltonian set) fails here, not later
         self._h_mos.append(m)
         self.hamiltonian = m
         self.EDHamiltonian = None
@@ -163,7 +164,8 @@ class MBFermion(edchain.EDchain):
             else:
                 m = self._h_mos[0]
                 for mi in self._h_mos[1:]: m = m + mi
-                H = self.operator_matrix(m,"the Hamiltonian")
+                if edchain.is_mpo(m): H = m.ed_matrix(self)
+                else: H = self.operator_matrix(m,"the Hamiltonian")
             self.EDHamiltonian = H
         return self.EDHamiltonian
     def get_cd(self,i):

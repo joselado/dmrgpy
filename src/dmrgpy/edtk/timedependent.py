@@ -27,11 +27,11 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     way, <N_1>(t=1.5) = 0.1024 against 0.8413 (2026-09-24b audit,
     finding 9)."""
     nt = int(nt)
-    Aop = self.get_operator(A) # get operator
-    Bop = self.get_operator(B) # get operator
-    Cop = self.get_operator(C) # get operator
+    Aop = self.MO2matrix(A) # get operator
+    Bop = self.MO2matrix(B) # get operator
+    Cop = self.MO2matrix(C) # get operator
     ts = np.array([dt*ii for ii in range(nt)]) # times
-    Hop = self.get_operator(h) # get Hamiltonian
+    Hop = self.MO2matrix(h) # get Hamiltonian
     if wf is None: # the cached ground state, see evolution_DC below
         wf = self.get_gs_array()
     else: # the state provided, refused when it is of another sector
@@ -155,9 +155,9 @@ def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs)
     For a Hermitian H the whole series is one Chebyshev expansion
     (_series); a non-Hermitian H, and the device route, step in time."""
     (A,B) = name[1],name[0] # get the operators, bra first
-    Hop = self.get_operator(h) # return Hamiltonian
-    Aop = self.get_operator(A) # return operator
-    Bop = self.get_operator(B) # return operator
+    Hop = self.MO2matrix(h) # return Hamiltonian
+    Aop = self.MO2matrix(A) # return operator
+    Bop = self.MO2matrix(B) # return operator
     ts = np.array([dt*ii for ii in range(nt)]) # times
     gs = self.get_gs_array() # cached; this is also what sets self.e0
     if wf0 is None: wf0 = gs

@@ -37,6 +37,7 @@ class BosonChain(EDchain):
             return p
         return None
     def local_operator(self,name,i):
+        if name=="Id": return [[]] # of no site
         if not isinstance(i,(int,np.integer)) or not 0<=i<self.nsites:
             raise ValueError("no boson site %r" % (i,))
         M = self._local(name,int(i))
@@ -46,6 +47,7 @@ class BosonChain(EDchain):
         """A MultiOperator or an EDOperator as a (sector) matrix, or a
         single-site name at site i on the full space, built on first read"""
         if isinstance(name,str):
+            if name=="Id": return self.get_identity()
             key = (name,i)
             if key not in self.operators:
                 lo = self.local_operator(name,i)

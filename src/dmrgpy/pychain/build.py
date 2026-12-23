@@ -35,7 +35,7 @@ class Spin_chain(edchain.EDchain):
     self._full = dict() # (component, site) -> full-space matrix
     self.wf0 = None # ground state
     self.e0 = None # ground state energy
-    self.hamiltonian = None # Hamiltonian, as a multioperator
+    self.hamiltonian = None # Hamiltonian, a MultiOperator or an MPO
   def digit_strides(self):
     """The first spin runs fastest"""
     self.check_index_range()
