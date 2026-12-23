@@ -82,6 +82,15 @@ from .twotime import kondo_term_from_two_time
 # with |t| <= n_t2_half*dt2 + n_tau_half*dtau. _one_trajectory_batches then
 # runs three trajectories for the whole grid, and the rest is overlaps. The
 # rows above serve every other grid (_one_trajectory_grid).
+#
+# Both diagrams read one function of two times,
+#   S(a,b) = sum_jkl eps_jkl <psi_l(a)|Sk|psi_j(b)>,
+#   G(t2,tau) = S(-tau,t2),  Gx(s,tau) = S(-s-tau,-s).
+# Sk is Hermitian and eps odd under j <-> l, so S(b,a) = -conj S(a,b) for any
+# H. For a real H and a ground state real up to a phase, K psi_l(t) is
+# psi_l(-t) up to a factor (_conjugation_factors), and since one Sy is in
+# every product S(-a,-b) = -conj S(a,b): the states of negative time are
+# conjugates and take no TDVP step.
 
 _AXES = ("Sx", "Sy", "Sz")
 
@@ -133,7 +142,26 @@ def _expand(chain, Hop, wf):
     return mpsmod.MPS(chain, cpp_handle=handle).copy()
 
 
-def _tdvp_trajectory(chain, Hop, wf0, dt, n_half, t0=0.):
+def _conjugation_factors(chain, site, gs):
+    """{l: c_l} with psi_l(-t) = c_l K psi_l(t) for psi_l(t) =
+    exp(-iH't) Sl|GS> and K the complex conjugation in the site basis, or
+    None when that is not known: H not proven real, given with no terms (an
+    MPO) or on julia_live, or a ground state that is not real up to a phase
+    (a complex mixture of a degenerate level). With K S_l K = s_l S_l and
+    |GS> = e^{ia}|r>, r real, c_l = s_l e^{2ia}."""
+    if chain.itensor_version not in (3, "python"): return None
+    if not hasattr(chain.hamiltonian, "to_terms"): return None
+    from ..multioperatortk import canonical
+    from ..timedependent import _conjugation_phase
+    if canonical.conjugation_sign(chain.hamiltonian) != 1: return None
+    sign = {l: canonical.conjugation_sign(getattr(chain, l)[site]) for l in _AXES}
+    if None in sign.values() or np.prod(list(sign.values())) != -1: return None
+    phase = _conjugation_phase(chain._session, gs.cpp_handle)
+    if phase is None: return None
+    return {l: sign[l]*phase for l in _AXES}
+
+
+def _tdvp_trajectory(chain, Hop, wf0, dt, n_half, t0=0., twin=None):
     """(times, wfs): 2*n_half+1 checkpoints of wf0 evolved under Hop,
     spanning t in [-n_half*dt, +n_half*dt] in steps of dt, via repeated
     single-step tdvp_step calls (the same primitive tdz.py's
@@ -159,7 +187,10 @@ def _tdvp_trajectory(chain, Hop, wf0, dt, n_half, t0=0.):
     t0: the time of wf0 since its start Sl|GS>. The steps that begin less
     than START_GSE_STEPS steps from the start, on either side, may need an
     expansion (_needs_expansion): a trajectory that comes back to t=0 is
-    there the start again, and its bonds are cut back to those of it."""
+    there the start again, and its bonds are cut back to those of it.
+
+    twin: the factor c of a wf0 whose states obey psi(-t) = c K psi(t)
+    (_conjugation_factors). Only the forward half is then evolved."""
     from .. import mps as mpsmod
     norm0 = np.sqrt(wf0.dot(wf0).real)
     wf0_unit = wf0*(1./norm0) if norm0 > 1e-12 else wf0
@@ -197,7 +228,11 @@ def _tdvp_trajectory(chain, Hop, wf0, dt, n_half, t0=0.):
         return out_t, out_wf
 
     fwd_t, fwd_wf = _walk(dt)
-    bwd_t, bwd_wf = _walk(-dt)
+    if twin is None:
+        bwd_t, bwd_wf = _walk(-dt)
+    else:
+        bwd_t = [-t for t in fwd_t]
+        bwd_wf = [twin*wf.get_conjugate() for wf in fwd_wf]
     times = np.array(bwd_t[::-1] + [0.0] + fwd_t)
     wfs = bwd_wf[::-1] + [wf0_unit] + fwd_wf
     wfs = [norm0*wf for wf in wfs]
@@ -228,37 +263,48 @@ def _one_trajectory_grid(dt2, n_t2_half, dtau, n_tau_half):
 
 def _one_trajectory_batches(chain, site, dt2, n_t2_half, dtau, n_tau_half, grid):
     """The rows of _levi_civita_coeff_G_batches_dmrg from one trajectory
-    psi_l(t) = exp(-iH't) Sl|GS> per l at the smaller of the two steps:
-        G(t2,tau)  = <psi_l(-tau)|Sk|psi_j(t2)>,
-        Gx(s,tau)  = <psi_l(-s-tau)|Sk|psi_j(-s)>.
-    The kets Sk|psi_j(t)> at t and -t serve the rows of both, so the two
-    rows are made together and only their numbers are kept."""
+    psi_l(t) = exp(-iH't) Sl|GS> per l at the smaller of the two steps. Both
+    rows are entries of the function S(a,b) of the module docstring, with a
+    and b in units of that step, and each value is formed once: the others
+    follow from S(b,a) = -conj S(a,b) and, for a real H, from
+    S(-a,-b) = -conj S(a,b)."""
     step, r2, rt = grid
-    ops = {name: getattr(chain, name) for name in _AXES}
+    ops = [getattr(chain, l)[site] for l in _AXES]
     E0 = chain.gs_energy()
     Hop = chain.toMPO(chain.hamiltonian - E0)
     gs = chain.get_gs()
+    twin = _conjugation_factors(chain, site, gs)
     c = r2*n_t2_half + rt*n_tau_half # the entry of t=0
-    psi = [_tdvp_trajectory(chain, Hop, ops[l][site]*gs, step, c)[1] for l in _AXES]
-    taus = np.arange(-n_tau_half, n_tau_half + 1)
-    pairs = [(j, k, 3 - j - k) for j in range(3) for k in range(3) if j != k]
+    psi = [_tdvp_trajectory(chain, Hop, op*gs, step, c,
+                            twin=None if twin is None else twin[l])[1]
+           for l, op in zip(_AXES, ops)]
+    triples = [(j, k, 3 - j - k) for j in range(3) for k in range(3) if j != k]
+    table = {}
 
-    def contract(kets, shift):
-        """sum_jkl eps_jkl <psi_l(-shift-tau)|Sk psi_j> on the tau grid"""
-        row = np.zeros((1, len(taus)), dtype=complex)
-        for j, k, l in pairs:
-            row[0] += _EPS3[j, k, l]*np.array(
-                [psi[l][c - shift - rt*t].dot(kets[(j, k)]) for t in taus])
-        return row
-    rows = {}
-    for m in range(n_t2_half + 1):
-        signs = (m, -m) if m else (0,)
-        kets = {n: {(j, k): ops[_AXES[k]][site]*psi[j][c + r2*n]
-                    for j, k, _ in pairs} for n in signs}
-        for n in signs:
-            rows[n] = contract(kets[n], 0), contract(kets[-n], r2*n)
-    for n in range(-n_t2_half, n_t2_half + 1):
-        yield np.array([dt2*n]), dtau*taus, rows[n][0], rows[n][1]
+    def known(a, b):
+        """S(a,b) from the values formed so far, or None"""
+        if (a, b) in table: return table[(a, b)]
+        if (b, a) in table: return -np.conj(table[(b, a)])
+        if twin is not None:
+            if (-a, -b) in table: return -np.conj(table[(-a, -b)])
+            if (-b, -a) in table: return table[(-b, -a)]
+        return None
+
+    times2 = [r2*n for n in range(-n_t2_half, n_t2_half + 1)]
+    shifts = [rt*n for n in range(-n_tau_half, n_tau_half + 1)]
+    for b in times2:
+        kets = None # Sk|psi_j(b)>, formed when a value needs them
+        for a in sorted({-t for t in shifts} | {b - t for t in shifts}):
+            if known(a, b) is not None: continue
+            if kets is None:
+                kets = [ops[k]*psi[j][c + b] for j, k, _ in triples]
+            table[(a, b)] = sum(_EPS3[j, k, l]*psi[l][c + a].dot(ket)
+                                for (j, k, l), ket in zip(triples, kets))
+    for n, b in zip(range(-n_t2_half, n_t2_half + 1), times2):
+        G = np.array([[known(-t, b) for t in shifts]], dtype=complex)
+        Gx = np.array([[known(-b - t, -b) for t in shifts]], dtype=complex)
+        yield (np.array([dt2*n]), dtau*np.arange(-n_tau_half, n_tau_half + 1),
+               G, Gx)
 
 
 def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
@@ -277,7 +323,9 @@ def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
     vectorized array the way the ED case does.
 
     Where the two time steps are commensurate the same rows come from one
-    trajectory per l (_one_trajectory_grid, _one_trajectory_batches)."""
+    trajectory per l (_one_trajectory_grid, _one_trajectory_batches). For a
+    real H (_conjugation_factors) the rows at t2 > 0 are those at -t2, by
+    G(-t2,-tau) = -conj G(t2,tau) and the same for Gx."""
     grid = _one_trajectory_grid(dt2, n_t2_half, dtau, n_tau_half)
     if grid is not None:
         yield from _one_trajectory_batches(chain, site, dt2, n_t2_half, dtau,
@@ -289,6 +337,7 @@ def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
                                                # e[0]=0 convention used
                                                # throughout kondospectrumtk
     gs = chain.get_gs()
+    twin = _conjugation_factors(chain, site, gs) or dict.fromkeys(_AXES)
 
     ref_wf = {l: ops[l][site]*gs for l in _AXES} # <GS|Sl, i.e. Sl|GS> (l fixed)
 
@@ -299,20 +348,28 @@ def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
     # the dot product.
     bra_G = {}
     for l in _AXES:
-        _, wfs = _tdvp_trajectory(chain, Hop, ref_wf[l], dtau, n_tau_half)
+        _, wfs = _tdvp_trajectory(chain, Hop, ref_wf[l], dtau, n_tau_half,
+                                  twin=twin[l])
         bra_G[l] = wfs[::-1]
     tau_grid_row = dtau*np.arange(-n_tau_half, n_tau_half + 1)
 
     t2_times, t2_wfs_by_j = {}, {}
     for j in _AXES:
         psi_j0 = ops[j][site]*gs
-        times, wfs = _tdvp_trajectory(chain, Hop, psi_j0, dt2, n_t2_half)
+        times, wfs = _tdvp_trajectory(chain, Hop, psi_j0, dt2, n_t2_half,
+                                      twin=twin[j])
         t2_times[j] = times
         t2_wfs_by_j[j] = wfs
 
     n_t2 = len(t2_times[_AXES[0]])
+    done = [] # the rows at t2 <= 0
     for it2 in range(n_t2):
         t2 = t2_times[_AXES[0]][it2]
+        if it2 > n_t2_half and twin[_AXES[0]] is not None:
+            G_row, Gx_row = done[n_t2 - 1 - it2]
+            yield (np.array([t2]), tau_grid_row, -np.conj(G_row[:, ::-1]),
+                   -np.conj(Gx_row[:, ::-1]))
+            continue
         G_row = np.zeros((1, 2*n_tau_half + 1), dtype=complex)
         for jj, j in enumerate(_AXES):
             psi_j_t2 = t2_wfs_by_j[j][it2]
@@ -342,6 +399,7 @@ def _levi_civita_coeff_G_batches_dmrg(chain, site, dt2, n_t2_half, dtau,
                     if c == 0.: continue
                     Gx_row[0, :] += c*np.array([b.dot(kets[(j, k)])
                                                 for b in bras])
+        done.append((G_row, Gx_row))
         yield np.array([t2]), tau_grid_row, G_row, Gx_row
 
 

@@ -1,3 +1,4 @@
+from functools import lru_cache
 import numpy as np
 
 # T=0 third-order Kondo term via a two-time correlator, avoiding explicit
@@ -44,11 +45,12 @@ import numpy as np
 # so that integral K_theta(tau;eV) h(tau) dtau
 #   = 0.5*h(0) + (i/2) * HilbertTransform[exp(i*eV*tau)*h(tau)](tau=0)
 # via the standard identity PV integral h(tau)/tau dtau = -pi*Hilbert[h](0).
-# The Hilbert transform is computed via the standard FFT method (multiply
-# the FFT by -i*sign(frequency)) -- this converges to machine precision
-# even on coarse grids, unlike a naive principal-value trapezoidal
-# quadrature (which needs impractically fine grids for the same accuracy:
-# confirmed directly, see PR history).
+# The Hilbert transform is the discrete one (multiply the FFT by
+# -i*sign(frequency)) -- this converges to machine precision even on coarse
+# grids, unlike a naive principal-value trapezoidal quadrature (which needs
+# impractically fine grids for the same accuracy: confirmed directly, see PR
+# history). Only its value at tau=0 is read, which is one weighted sum over
+# tau (_theta0_weights), so the filter at many biases is a matrix product.
 #
 # K_F(t;eV) = (1/2) exp(i*eV*t) * { exp(-Gamma0*|t|)/|t|
 #                 - (2/(pi*|t|)) [sin(z) Ci(z) - cos(z) si(z)] },  z = omega0*|t|
@@ -79,18 +81,21 @@ import numpy as np
 # module's default parameters.
 
 
-def hilbert_transform_at_zero(signal, dt):
-    """Hilbert transform of `signal` (array, last axis = the time
-    coordinate, uniformly spaced with step dt, symmetric about 0),
-    evaluated at the t=0 grid point (assumed to be the array's midpoint
-    for an odd-length, endpoint-excluded symmetric grid -- see callers).
-    FFT-based (multiply the spectrum by -i*sign(frequency)); exact to
-    machine precision for a periodic-boundary approximation of a
-    sufficiently long/damped window."""
-    n = signal.shape[-1]
-    freqs = np.fft.fftfreq(n, d=dt)
-    kernel = -1j*np.sign(freqs)
-    return np.fft.ifft(np.fft.fft(signal, axis=-1)*kernel, axis=-1)
+def _theta0_weights(tau_grid):
+    """The row w with theta0_filter(tau_grid, G, eV) = sum_tau w(tau)
+    exp(i*eV*tau) G(tau): half the delta at tau=0, and i/2 times the row at
+    tau=0 of the discrete Hilbert transform, ifft(-i*sign(freq)*fft(.)), a
+    circular convolution. tau_grid must be uniform and symmetric about (and
+    include) tau=0, at its midpoint."""
+    n = len(tau_grid)
+    dtau = tau_grid[1] - tau_grid[0]
+    idx0 = n//2
+    if abs(tau_grid[idx0]) > 1e-6*dtau:
+        raise ValueError("tau_grid must include tau=0 at its midpoint")
+    c = np.fft.ifft(-1j*np.sign(np.fft.fftfreq(n, d=dtau)))
+    w = 0.5j*c[(idx0 - np.arange(n)) % n]
+    w[idx0] += 0.5
+    return w
 
 
 def theta0_filter(tau_grid, G_of_tau, eV):
@@ -98,47 +103,17 @@ def theta0_filter(tau_grid, G_of_tau, eV):
     Theta0(eV-H) filter applied along the last (tau) axis of G_of_tau
     (any leading shape, e.g. a batch of t2 rows). tau_grid must be
     uniform and symmetric about (and include) tau=0."""
-    dtau = tau_grid[1] - tau_grid[0]
-    idx0 = len(tau_grid)//2
-    if abs(tau_grid[idx0]) > 1e-6*dtau:
-        raise ValueError("tau_grid must include tau=0 at its midpoint")
-    h = np.exp(1j*eV*tau_grid)*G_of_tau
-    Hh0 = hilbert_transform_at_zero(h, dtau)[..., idx0]
-    return 0.5*G_of_tau[..., idx0] + (1j/2.)*Hh0
+    tau_grid = np.asarray(tau_grid, dtype=float)
+    return np.asarray(G_of_tau) @ (_theta0_weights(tau_grid)*np.exp(1j*eV*tau_grid))
 
 
-def K_F(t, eV, omega0, Gamma0, dt=None, n_avg=8):
-    """Closed-form time-domain kernel of F0(eV-.), complex (see module
-    docstring): integral K_F(t;eV) exp(-i*b*t) dt = F0(eV-b). Applied to
-    G's t2 axis it gives the direct diagram's F0(eV-eps_m0), and to Gx's s
-    axis the exchange diagram's F0(eV-(e_f-e_m)). Log-singular
-    (integrably) at t=0, so on a uniform grid of spacing `dt` the points
-    within n_avg cells of it (t=0 included) are returned as cell
-    averages, (1/dt) int_{t-dt/2}^{t+dt/2} K_F -- what a Riemann sum wants
-    of a kernel that is not smooth on the cell scale there (measured on a
-    pure cosine: the plain midpoint values left a 0.9% error at
-    omega0*dt=0.5, the cell averages 0.02%). A t array containing an
-    exact 0 requires dt."""
+def _K_F_even(t, omega0, Gamma0):
+    """K_F(t;eV) exp(-i*eV*t): real, even in t and the same for every bias."""
     from scipy.special import sici
-    from scipy.integrate import quad
-    t = np.asarray(t, dtype=float)
-    out = np.zeros(t.shape, dtype=complex)
-    if dt is not None:
-        near = np.abs(t) < (n_avg + 0.5)*dt
-        if near.any():
-            far = ~near
-            out[far] = K_F(t[far], eV, omega0, Gamma0)
-            for i in np.nonzero(near)[0]:
-                a, b = t[i] - dt/2., t[i] + dt/2.
-                pts = [0.] if a < 0. < b else None
-                re, _ = quad(lambda u: K_F(np.array([u]), eV, omega0, Gamma0)[0].real,
-                             a, b, points=pts, limit=200)
-                im, _ = quad(lambda u: K_F(np.array([u]), eV, omega0, Gamma0)[0].imag,
-                             a, b, points=pts, limit=200)
-                out[i] = (re + 1j*im)/dt
-            return out
-    nz = np.abs(t) > 1e-300
-    ta = np.abs(t[nz])
+    ta = np.abs(np.asarray(t, dtype=float))
+    if np.any(ta <= 1e-300):
+        raise ValueError("K_F diverges (logarithmically) at t=0: pass "
+                         "dt, the grid spacing, to get its cell average")
     z = omega0*ta
     small = z < 1e-4
     band = np.empty_like(ta)
@@ -153,11 +128,80 @@ def K_F(t, eV, omega0, Gamma0, dt=None, n_avg=8):
     band[small] = 1./ts + (2*omega0/np.pi)*(gamma - 1. + np.log(omega0*ts)) - omega0**2*ts/2.
     main = np.exp(-Gamma0*ta)/ta
     main[small] = 1./ts - Gamma0 + Gamma0**2*ts/2.
-    out[nz] = 0.5*np.exp(1j*eV*t[nz])*(main - band)
-    if not nz.all():
-        raise ValueError("K_F diverges (logarithmically) at t=0: pass "
-                         "dt, the grid spacing, to get its cell average")
+    return 0.5*(main - band)
+
+
+# The cell averages of K_F next to t=0 take a Gauss-Legendre rule of
+# GAUSS_NODES nodes on panels over which the phase exp(i*eV*t) of the largest
+# bias turns by at most PANEL_PHASE. A panel closer to t=0 than NEAR_LOG of
+# its width sees the log: its integral is the one from 0 to its far end minus
+# the one from 0 to its near end, each in the variable t = c*y^4, where the
+# integrand y^3*log(y) is smooth enough for the rule.
+GAUSS_NODES = 64
+PANEL_PHASE = 30.
+NEAR_LOG = 0.1
+
+
+@lru_cache(maxsize=None)
+def _gauss():
+    """Nodes and weights of GAUSS_NODES points on (0,1)"""
+    x, w = np.polynomial.legendre.leggauss(GAUSS_NODES)
+    return 0.5*(x + 1.), 0.5*w
+
+
+def _cell_nodes(a, b, npanel):
+    """(u, w): the nodes and weights of the integral over (a,b) of a
+    function with a log at 0, see GAUSS_NODES"""
+    y, wy = _gauss()
+    edges = np.linspace(a, b, npanel + 1)
+    u, w = [], []
+    for p, q in zip(edges[:-1], edges[1:]):
+        if p*q < 0. or min(abs(p), abs(q)) < NEAR_LOG*(q - p):
+            for c, sign in ((q, 1.), (p, -1.)):
+                if c != 0.:
+                    u.append(c*y**4)
+                    w.append(sign*c*4.*y**3*wy)
+        else:
+            u.append(p + (q - p)*y)
+            w.append((q - p)*wy)
+    return np.concatenate(u), np.concatenate(w)
+
+
+def _kernel_table(t, eVs, omega0, Gamma0, dt, n_avg=8):
+    """K_F(t;eV) for every eV (rows) and t (columns) on a grid of spacing
+    dt, cell averages next to t=0 (see K_F). The bias enters as a phase only,
+    so the even part is evaluated once for all of them."""
+    out = np.empty((len(eVs), len(t)), dtype=complex)
+    near = np.abs(t) < (n_avg + 0.5)*dt
+    far = ~near
+    if far.any():
+        out[:, far] = np.exp(1j*np.outer(eVs, t[far]))*_K_F_even(t[far], omega0, Gamma0)
+    # a NaN or infinite bias gives NaN at that bias only
+    top = np.max(np.abs(eVs[np.isfinite(eVs)]), initial=0.)
+    npanel = 1 + int(top*dt/PANEL_PHASE)
+    for i in np.nonzero(near)[0]:
+        u, w = _cell_nodes(t[i] - dt/2., t[i] + dt/2., npanel)
+        out[:, i] = np.exp(1j*np.outer(eVs, u)) @ (w*_K_F_even(u, omega0, Gamma0))/dt
     return out
+
+
+def K_F(t, eV, omega0, Gamma0, dt=None, n_avg=8):
+    """Closed-form time-domain kernel of F0(eV-.), complex (see module
+    docstring): integral K_F(t;eV) exp(-i*b*t) dt = F0(eV-b). Applied to
+    G's t2 axis it gives the direct diagram's F0(eV-eps_m0), and to Gx's s
+    axis the exchange diagram's F0(eV-(e_f-e_m)). Log-singular
+    (integrably) at t=0, so on a uniform grid of spacing `dt` the points
+    within n_avg cells of it (t=0 included) are returned as cell
+    averages, (1/dt) int_{t-dt/2}^{t+dt/2} K_F -- what a Riemann sum wants
+    of a kernel that is not smooth on the cell scale there (measured on a
+    pure cosine: the plain midpoint values left a 0.9% error at
+    omega0*dt=0.5, the cell averages 0.02%). A t array containing an
+    exact 0 requires dt."""
+    t = np.asarray(t, dtype=float)
+    if dt is None:
+        return np.exp(1j*eV*t)*_K_F_even(t.ravel(), omega0, Gamma0).reshape(t.shape)
+    return _kernel_table(t.ravel(), np.array([float(eV)]), omega0, Gamma0, dt,
+                         n_avg)[0].reshape(t.shape)
 
 
 def kondo_term_from_two_time(t2_grid, tau_grid, G_batches, eVs, omega0, Gamma0):
@@ -204,10 +248,15 @@ def kondo_term_from_two_time(t2_grid, tau_grid, G_batches, eVs, omega0, Gamma0):
     them at -eV as well (eq. "sym_z": the Kondo term's two directions add,
     giving a result even in eV) -- G(t2,tau), the expensive part, is still
     built in a single pass over G_batches regardless of how many eV
-    points are swept."""
+    points are swept, and each chunk takes every bias in one matrix
+    product."""
     eVs = np.atleast_1d(np.asarray(eVs, dtype=float))
-    nev = len(eVs)
-    totals = np.zeros(2*nev, dtype=complex) # t->s, then s->t
+    total = np.zeros(len(eVs), dtype=complex)
+    tau_grid = np.asarray(tau_grid, dtype=float)
+    hilbert = _theta0_weights(tau_grid)
+    phase = np.exp(1j*np.outer(eVs, tau_grid))
+    # the Theta0 filter of the t->s and of the s->t direction, (eV, tau)
+    filters = hilbert*phase, hilbert*np.conj(phase)
     dt2 = float(t2_grid[1] - t2_grid[0])
     t2_first, t2_last = t2_grid[0], t2_grid[-1]
     for batch in G_batches:
@@ -223,15 +272,10 @@ def kondo_term_from_two_time(t2_grid, tau_grid, G_batches, eVs, omega0, Gamma0):
         weights[np.isclose(t2_chunk, t2_last)] *= 0.5
         # the Theta0 filter is linear and both diagrams share the t kernel,
         # so filter the sum once rather than each diagram separately
-        GG = np.asarray(G_chunk) + np.asarray(Gx_chunk)
-        for i, eV in enumerate(eVs):
-            # K_F(t;-eV) = conj(K_F(t;eV)) (the braces are real), so the
-            # s->t direction reuses the t->s kernel: its cell averages next
-            # to t=0 are adaptive quadratures of an oscillating log and
-            # were most of the cost
-            kf = K_F(t2_chunk, eV, omega0, Gamma0, dt=dt2)
-            totals[i] += np.sum(kf*theta0_filter(tau_grid, GG, eV)*weights)
-            totals[nev+i] += np.sum(np.conj(kf)*theta0_filter(tau_grid, GG, -eV)
-                                    *weights)
-    out = np.imag(totals)/2. # SA factor 2 -- see conductance.py's docstring
-    return out[:nev] + out[nev:]
+        GG = (np.asarray(G_chunk) + np.asarray(Gx_chunk)).T # (tau, t)
+        # K_F(t;-eV) = conj(K_F(t;eV)): its even part is real
+        kf = _kernel_table(np.asarray(t2_chunk, dtype=float), eVs, omega0,
+                           Gamma0, dt2)*weights
+        for filt, k in zip(filters, (kf, np.conj(kf))):
+            total += np.sum(k*(filt @ GG), axis=1)
+    return np.imag(total)/2. # SA factor 2 -- see conductance.py's docstring

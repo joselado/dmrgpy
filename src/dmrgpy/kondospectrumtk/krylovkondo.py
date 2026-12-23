@@ -28,6 +28,15 @@ roundoff an eigensolver leaves in other sectors, about 1e-14, is not below
 DROP_TOL once the sectors are spanned, and it would keep the space growing
 past its exhausted size.
 
+An initial state of definite S^z_tot = m then has a block space that is the
+direct sum of three single-vector spaces, from S-|i>, Sz|i> and S+|i> in the
+sectors m-1, m and m+1, and KrylovKondoSpectrum._sector_spectrum builds it
+that way, on the blocks of H between the states of each sector. The three
+recursions run side by side, with the budget of 3*nkry states, the drop
+threshold and the residual stop of the one block, so this is the same space.
+Every other initial state (a field that breaks S^z_tot, a mixture of sectors
+in a degenerate level) takes the one block on the whole Hilbert space.
+
 The initial state is projected out of the starting block, and the space
 stays orthogonal to it. So [i] + Ritz states is an orthonormal basis with
 i at its own energy, and for each initial state the code builds an object
@@ -203,6 +212,113 @@ def initial_states(H, kT, p_cut=P_CUT, degeneracy_tol=1e-9):
     return E[keep], V[:, keep], w/np.sum(w)
 
 
+class _KrylovSpace():
+    """One block Krylov space of H from the columns of starts, orthogonal to
+    psi (None: nothing to project), grown one block at a time by
+    _grow_spaces; see block_krylov for the recurrences. V is the block to
+    orthogonalize next, B the one that orth() kept of it, and W the part of
+    H@(last block) outside the space, before the DROP_TOL cut."""
+    def __init__(self, H, starts, psi, cap):
+        dim = starts.shape[0]
+        dtype = np.result_type(H.dtype, starts.dtype,
+                               starts.dtype if psi is None else psi.dtype)
+        self.H, self.psi, self.V = H, psi, starts
+        # the complement of psi holds dim - 1 directions
+        self.size = min(cap, dim if psi is None else dim - 1)
+        self.Q = np.empty((dim, self.size), dtype=dtype, order="F")
+        self.Hk = np.zeros((self.size, self.size), dtype=dtype)
+        self.n = self.k = 0 # columns of the space and of its last block
+
+    def scale(self):
+        """The largest column norm of the block to orthogonalize"""
+        return float(np.max(np.linalg.norm(self.V, axis=0))) if self.V.size else 0.
+
+    def orth(self, scale):
+        """V projected on the complement of psi and of the space: the
+        directions kept (singular value above DROP_TOL of scale), their mask
+        and the factor s Vh of the SVD before the cut. The coefficients on
+        the space are the last column block of Hk."""
+        V, n = self.V, self.n
+        if scale == 0.:
+            self.B, self.keep = V[:, :0], np.zeros(0, dtype=bool)
+            self.W = np.zeros((0, V.shape[1]))
+            return
+        Qn = self.Q[:, :n]
+        c = np.zeros((n, V.shape[1]), dtype=self.Hk.dtype)
+        for _ in range(2):
+            if self.psi is not None:
+                V = V - np.outer(self.psi, self.psi.conj() @ V)
+            d = Qn.conj().T @ V
+            V = V - Qn @ d
+            c += d
+        U, s, Vh = np.linalg.svd(V, full_matrices=False)
+        self.keep = s > DROP_TOL*scale
+        self.B, self.W = U[:, self.keep], s[:, None]*Vh
+        if n: self.Hk[:n, n-self.k:n] = c
+
+    def open(self):
+        """Whether the space has a next block"""
+        return 0 < self.B.shape[1] <= self.size - self.n
+
+    def take(self):
+        """Append the block B, and set H@B as the one to orthogonalize"""
+        n, k = self.n, self.B.shape[1]
+        if n: # coupling of the new block to the previous one
+            self.Hk[n:n+k, n-self.k:n] = self.W[self.keep]
+        self.Q[:, n:n+k] = self.B
+        self.n, self.k = n + k, k
+        self.V = self.H @ self.B
+
+    def ritz(self):
+        """(theta, y, residual) of the space so far"""
+        n = self.n
+        if n == 0:
+            return np.zeros(0), np.zeros((0, 0)), np.zeros(0)
+        Hk = self.Hk[:n, :n]
+        theta, y = np.linalg.eigh((Hk + Hk.conj().T)/2.)
+        return theta, y, np.linalg.norm(self.W @ y[n-self.k:], axis=0)
+
+
+def _grow_spaces(spaces, cap, tol=None, top=None):
+    """Grow Krylov spaces that are orthogonal to each other side by side, a
+    block of each at a time, up to cap states in all, and return ritz() of
+    each. They stop together, by the rule of block_krylov on the states of
+    all of them, and the DROP_TOL cut reads the largest column of all: this
+    is the recursion of one block that holds every start."""
+    def orth(group):
+        scale = max(s.scale() for s in group)
+        for s in group: s.orth(scale)
+
+    def ready():
+        """The spaces with a next block, none when the blocks pass cap"""
+        group = [s for s in spaces if s.open()]
+        total = sum(s.n for s in spaces) + sum(s.B.shape[1] for s in group)
+        return group if total <= cap else []
+
+    orth(spaces)
+    nblocks, check = 0, CHECK_EVERY # blocks so far, and the count at the next check
+    group = ready()
+    while group:
+        for s in group: s.take()
+        orth(group)
+        nblocks += 1
+        group = ready()
+        if tol is not None and nblocks >= check and group:
+            out = [s.ritz() for s in spaces]
+            theta = np.concatenate([o[0] for o in out])
+            r = np.concatenate([o[2] for o in out])
+            # a Ritz state is in the window when its residual interval
+            # reaches it: a Ritz value above top can still have a final
+            # state of the window under it, and the stop waits for it
+            win = r if top is None else r[theta - r <= top]
+            converged = 1. if win.size == 0 else float(np.mean(win < tol))
+            if converged == 1.:
+                return out
+            growth = CHECK_GROWTH if converged >= 0.5 else 2.
+            check = max(nblocks + CHECK_EVERY, int(np.ceil(growth*nblocks)))
+    return [s.ritz() for s in spaces]
+
+
 def block_krylov(H, starts, psi, nkry, tol=None, top=None):
     """(theta, y, Q, residual): the Ritz values of H in the block Krylov
     space started from the columns of starts, orthogonal to psi, of
@@ -232,63 +348,9 @@ def block_krylov(H, starts, psi, nkry, tol=None, top=None):
     once the coefficients of the last block are in, so a check is one eigh
     of the matrix a stop returns, and the result is then the one of a fixed
     size equal to the size it stopped at."""
-    dim, cap = len(psi), 3*nkry
-    dtype = np.result_type(H.dtype, starts.dtype, psi.dtype)
-    size = min(cap, dim) # the space never holds more than dim columns
-    Q = np.empty((dim, size), dtype=dtype, order="F")
-    Hk = np.zeros((size, size), dtype=dtype)
-
-    def orth(V, n):
-        """V projected on the complement of psi and of Q[:, :n]: the
-        directions kept, their mask, the coefficients on Q[:, :n] and the
-        factor s Vh of the SVD before the cut."""
-        c = np.zeros((n, V.shape[1]), dtype=dtype)
-        scale = float(np.max(np.linalg.norm(V, axis=0))) if V.size else 0.
-        if scale == 0.:
-            return V[:, :0], np.zeros(0, dtype=bool), c, np.zeros((0, V.shape[1]))
-        Qn = Q[:, :n]
-        for _ in range(2):
-            V = V - np.outer(psi, psi.conj() @ V)
-            d = Qn.conj().T @ V
-            V = V - Qn @ d
-            c += d
-        U, s, Vh = np.linalg.svd(V, full_matrices=False)
-        keep = s > DROP_TOL*scale
-        return U[:, keep], keep, c, s[:, None]*Vh
-
-    B, keep, _, W = orth(starts, 0)
-    n = k = 0
-    nblocks, check = 0, CHECK_EVERY # blocks so far, and the count at the next check
-    ritz = None # (theta, y) of the check that stopped the space
-    while B.shape[1] > 0 and n + B.shape[1] <= size:
-        if n: # coupling of the new block to the previous one
-            Hk[n:n+B.shape[1], n-k:n] = W[keep]
-        k = B.shape[1]
-        Q[:, n:n+k] = B
-        n += k
-        nblocks += 1
-        B, keep, c, W = orth(H @ B, n)
-        Hk[:n, n-k:n] = c
-        if (tol is not None and nblocks >= check
-                and B.shape[1] > 0 and n + B.shape[1] <= size):
-            theta, y = np.linalg.eigh((Hk[:n, :n] + Hk[:n, :n].conj().T)/2.)
-            r = np.linalg.norm(W @ y[n-k:], axis=0)
-            # a Ritz state is in the window when its residual interval
-            # reaches it: a Ritz value above top can still have a final
-            # state of the window under it, and the stop waits for it
-            win = r if top is None else r[theta - r <= top]
-            converged = 1. if win.size == 0 else float(np.mean(win < tol))
-            if converged == 1.:
-                ritz = theta, y
-                break
-            growth = CHECK_GROWTH if converged >= 0.5 else 2.
-            check = max(nblocks + CHECK_EVERY, int(np.ceil(growth*nblocks)))
-    if n == 0:
-        return (np.zeros(0), np.zeros((0, 0)), Q[:, :0], np.zeros(0))
-    Hk = Hk[:n, :n]
-    theta, y = ritz if ritz is not None else np.linalg.eigh((Hk + Hk.conj().T)/2.)
-    residual = np.linalg.norm(W @ y[n-k:], axis=0)
-    return theta, y, Q[:, :n], residual
+    space = _KrylovSpace(H, starts, psi, 3*nkry)
+    (theta, y, residual), = _grow_spaces([space], 3*nkry, tol=tol, top=top)
+    return theta, y, space.Q[:, :space.n], residual
 
 
 def _project(M, psi, Q, y):
@@ -506,6 +568,7 @@ class KrylovKondoSpectrum():
         # the diagonal of S^z_tot when H conserves it (None otherwise), so
         # that each Krylov space can be kept in its sectors (_start_block)
         self._sz_tot = conserved_sz(chain, edobj, H)
+        self._set_sectors()
         kT = kB*self.T
         self.scale = onenorm(H)
         self.tol_degenerate = degeneracy_tol*2.*self.scale
@@ -527,6 +590,39 @@ class KrylovKondoSpectrum():
             self.spins = None
         if self.real:
             self.V = np.real(self.V)
+
+    def _set_sectors(self):
+        """Set up _sector_spectrum: 2 S^z_tot of every basis state as an
+        integer in self._two_m, or None when S^z_tot is not conserved or the
+        S+ and Sz of the tip site do not change it by exactly 1 and 0"""
+        self._two_m, self._blocks = None, {}
+        if self._sz_tot is None: return
+        two_m = np.round(2*self._sz_tot).astype(int)
+        if np.max(np.abs(self._sz_tot - two_m/2.)) > SZ_LABEL_TOL: return
+        if self.real:
+            Sp, Sz = self._ladder[0], self._ladder[2]
+        else:
+            Sp, Sz = self._S[0] + 1j*self._S[1], self._S[2]
+        for M, step in ((Sp, 2), (Sz, 0)):
+            c = sp.coo_matrix(M)
+            off = c.data[two_m[c.row] - two_m[c.col] != step]
+            if off.size and np.max(np.abs(off)) > 1e-12: return
+        self._two_m = two_m
+        self._sector_ops = {"H": self.H, "+": Sp, "z": Sz}
+
+    def _sector_index(self, t):
+        """The basis states of 2 S^z_tot = t"""
+        if t not in self._blocks:
+            self._blocks[t] = np.flatnonzero(self._two_m == t)
+        return self._blocks[t]
+
+    def _sector_block(self, name, a, b):
+        """The block of H, S+ or Sz from the sector 2 S^z_tot = b to a, kept"""
+        key = (name, a, b)
+        if key not in self._blocks:
+            M = self._sector_ops[name]
+            self._blocks[key] = M[self._sector_index(a)][:, self._sector_index(b)]
+        return self._blocks[key]
 
     def window(self, emax):
         """The largest e_f - e_i of an open final state at the bias range
@@ -576,6 +672,9 @@ class KrylovKondoSpectrum():
         Ritz state."""
         psi = self.V[:, n]
         psi = psi/np.linalg.norm(psi)
+        sectors = self._sector_spectrum(psi, emax)
+        if sectors is not None:
+            return sectors
         psi, starts = self._start_block(psi)
         Ei = float(np.real(psi.conj() @ (self.H @ psi)))
         tol = None if self.tol is None else self.tol*self.scale
@@ -599,6 +698,59 @@ class KrylovKondoSpectrum():
         e[np.abs(e) <= self.tol_degenerate] = 0.
         res0 = float(np.linalg.norm(self.H @ psi - Ei*psi))
         return StateSpectrum(e, mats, self.T, self.kB, np.concatenate([[res0], residual]))
+
+    def _sector_spectrum(self, psi, emax):
+        """state_spectrum of a state psi of definite S^z_tot = m (up to
+        SECTOR_LEAK), from one Krylov space in each of the sectors m-1, m and
+        m+1; None for any other state. S-|i>, Sz|i> and S+|i> span what the
+        starting block of _start_block does, for a complex H too."""
+        if self._two_m is None: return None
+        t = int(self._two_m[int(np.argmax(np.abs(psi)))])
+        inside = self._sector_index(t)
+        if np.linalg.norm(psi[self._two_m != t]) > SECTOR_LEAK: return None
+        psi = psi[inside]/np.linalg.norm(psi[inside])
+        H0 = self._sector_block("H", t, t)
+        Ei = float(np.real(psi.conj() @ (H0 @ psi)))
+        starts = {t: self._sector_block("z", t, t) @ psi}
+        if len(self._sector_index(t - 2)):
+            starts[t - 2] = self._sector_block("+", t, t - 2).conj().T @ psi
+        if len(self._sector_index(t + 2)):
+            starts[t + 2] = self._sector_block("+", t + 2, t) @ psi
+        labels = sorted(starts)
+        cap = 3*self.nkry
+        spaces = [_KrylovSpace(self._sector_block("H", x, x), starts[x][:, None],
+                               psi if x == t else None, cap) for x in labels]
+        tol = None if self.tol is None else self.tol*self.scale
+        w = self.window(emax)
+        ritz = _grow_spaces(spaces, cap, tol=tol, top=None if w is None else Ei + w)
+        # the states of each sector in its own basis, |i> first in sector m
+        F = {x: s.Q[:, :s.n] @ y for x, s, (_, y, _) in zip(labels, spaces, ritz)}
+        F[t] = np.column_stack([psi, F[t]])
+        # their places in the whole basis: |i>, then the Ritz states by energy
+        theta = np.concatenate([o[0] for o in ritz])
+        order = np.argsort(theta, kind="stable")
+        place = np.empty(len(theta), dtype=int)
+        place[order] = np.arange(1, len(theta) + 1)
+        at, n = {}, 0
+        for x, s in zip(labels, spaces):
+            at[x] = place[n:n+s.n]
+            n += s.n
+        at[t] = np.concatenate([[0], at[t]])
+        dim = len(theta) + 1
+        dtype = np.result_type(self.H.dtype, psi.dtype)
+        Ap, Az = np.zeros((dim, dim), dtype=dtype), np.zeros((dim, dim), dtype=dtype)
+        for x in labels:
+            Az[np.ix_(at[x], at[x])] = F[x].conj().T @ (self._sector_block("z", x, x) @ F[x])
+            if x + 2 in F:
+                Ap[np.ix_(at[x + 2], at[x])] = (F[x + 2].conj().T
+                                                @ (self._sector_block("+", x + 2, x) @ F[x]))
+        Am = Ap.conj().T
+        e = np.concatenate([[0.], theta[order] - Ei])
+        e[np.abs(e) <= self.tol_degenerate] = 0. # as in state_spectrum
+        res0 = float(np.linalg.norm(H0 @ psi - Ei*psi))
+        residual = np.concatenate([o[2] for o in ritz])[order]
+        return StateSpectrum(e, ((Ap + Am)/2., (Ap - Am)/2j, Az.astype(complex)),
+                             self.T, self.kB, np.concatenate([[res0], residual]))
 
     def spectra(self, emax=None):
         for n, w in enumerate(self.weights):

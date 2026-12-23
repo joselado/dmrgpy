@@ -655,6 +655,68 @@ def _kondo_one_block_transposed(ks, eVs, eps_if, eps_im, e_fm, fin, pc, Fcall):
     return out
 
 
+# The hub sums take one member of each spin multiplet when H has the full
+# spin symmetry (_multiplet_weights). The check forms two operators over the
+# whole spectrum, so it is made from SU2_HUBS hubs on, and only when at most
+# LEVEL_SHARE of the energies are distinct to SU2_GAP of the largest one: a
+# field along z leaves no equal levels, and the check is skipped there.
+SU2_HUBS = 64
+SU2_GAP = 1e-10
+
+
+def _multiplet_weights(ks):
+    """2S+1 on the member of each spin multiplet at S^z_tot = 0 (integer S)
+    or +1/2 (half-integer S) and 0 on every other state, or None when the
+    hubs have to be taken one by one.
+
+    For one hub h both diagrams are <h|O|h> with O invariant under rotations
+    when H is, so every member of a multiplet gives the same number.
+    Measured in the eigenbasis of ks, with the tolerances of
+    leadinglog._multiplet_columns: S^z_tot diagonal, [H, S^+_tot] = 0 (a
+    field or an anisotropy fails it), equal populations inside a multiplet,
+    a tip spin that is a vector under S_tot (on one random state), a
+    definite S of each member (two spins mixed in one level fail it), and
+    multiplets that add up to the whole spectrum."""
+    from .leadinglog import LABEL_TOL, SU2_TOL, SU2_TOL_KT
+    reader = getattr(ks, "eigenbasis_operator", None)
+    chain = getattr(ks, "chain", None)
+    if reader is None or not all(hasattr(chain, a) for a in ("Sx", "Sy", "Sz")):
+        return None
+    e, p = np.asarray(ks.e, dtype=float), np.asarray(ks.p, dtype=float)
+    s = np.sort(e)
+    if (1 + np.count_nonzero(np.diff(s) > SU2_GAP*np.max(np.abs(s)))
+            > LEVEL_SHARE*len(s)):
+        return None
+    Mz = np.asarray(reader(sum(chain.Sz)))
+    M = np.real(np.diag(Mz))
+    if np.max(np.abs(Mz - np.diag(M))) > LABEL_TOL: return None
+    Sp = np.asarray(reader(sum(chain.Sx) + 1j*sum(chain.Sy)))
+    tol = SU2_TOL*np.ptp(e)
+    if ks.T > 0.: tol = min(tol, SU2_TOL_KT*ks.kB*ks.T)
+    if np.max(np.abs((e[:, None] - e[None, :])*Sp)) > tol: return None
+    if np.max(np.abs((p[:, None] - p[None, :])*Sp)) > LABEL_TOL*np.max(p): return None
+    Sx, Sy, Sz = (np.asarray(a) for a in (ks.Sx, ks.Sy, ks.Sz))
+    v = np.random.default_rng(1).standard_normal(len(e))
+    v /= np.linalg.norm(v)
+    x, y, z, t = Sx @ v, Sy @ v, Sz @ v, Sp @ v
+    raised = x + 1j*y # S^+ of the tip on v
+    # [S^+_tot, S^+] = 0, [S^+_tot, S^z] = -S^+ and [S^+_tot, S^-] = 2 S^z
+    for a, b, c in ((Sp @ raised, Sx @ t + 1j*(Sy @ t), 0.),
+                    (Sp @ z, Sz @ t, -raised),
+                    (Sp @ (x - 1j*y), Sx @ t - 1j*(Sy @ t), 2.*z)):
+        if np.linalg.norm(a - b - c) > LABEL_TOL: return None
+    cols = np.nonzero((np.abs(M) < LABEL_TOL) | (np.abs(M - 0.5) < LABEL_TOL))[0]
+    C = Sp[:, cols].conj().T @ Sp[:, cols] # S^-S^+ = S(S+1) - M(M+1)
+    c = np.real(np.diag(C))
+    if np.max(np.abs(C - np.diag(c)), initial=0.) > LABEL_TOL: return None
+    size = np.sqrt(np.maximum(1. + 4.*(c + M[cols]*(M[cols] + 1.)), 0.)) # 2S+1
+    if np.max(np.abs(size - np.round(size)), initial=0.) > LABEL_TOL: return None
+    if int(np.sum(np.round(size))) != len(e): return None
+    w = np.zeros(len(e))
+    w[cols] = np.round(size)
+    return w
+
+
 def _hub_sum(R, Th, F):
     """sum_{h,f,m} R[h,f,m] Th[e,h,f] F[e,h,m] for every e: R (h,f,m), Th
     (e,h,f) and F (e,h,m). The index h is in all three, so np.einsum can
@@ -699,13 +761,14 @@ def _kondo_hub_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
 
 
 def _hub_terms(ks, e, p, eVs, occ, fo, hub_occ, hub_fin, S, real, Fcall, even,
-               numba):
+               numba, weight=None):
     """The body of _kondo_hub_blocks on the states of e (the index space of
     S, e and p, the whole spectrum or a part of it): occ the occupied
     partners, fo the final partners with the occupied ones first, hub_occ
     the occupied hubs (both diagrams) and hub_fin the final hubs that are
     not occupied (the exchange diagram). The hubs are cut into blocks of at
-    most COEFF_BYTES of coefficients. ks gives T and kB only.
+    most COEFF_BYTES of coefficients. ks gives T and kB only. weight (over
+    the states of e, None for 1) multiplies the terms of each hub.
 
     F, Theta and p depend on the partners f and m through their energy, so
     at B=0 the coefficients are summed over the members of each level
@@ -732,6 +795,7 @@ def _hub_terms(ks, e, p, eVs, occ, fo, hub_occ, hub_fin, S, real, Fcall, even,
             R = _levi_civita_levels(S, real, H, fo if occupied else occ,
                                     f0 if occupied else f0[:no], m0, numba)
         R *= 0.5 # SA factor (see the module docstring), exact
+        if weight is not None: R *= weight[H][:, None, None]
         e_hm = e[H, None] - em[None, :] # e_h - e_m, the exchange log
         if occupied:
             x_hf = ef[None, :] - e[H, None] # e_f - e_h, the direct step
@@ -798,15 +862,21 @@ def _kondo_level_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
     grouping gives the same terms. Each (i,f,m) is still counted once, at
     its occupied i for the direct diagram and at its final f for the
     exchange one, as in _kondo_hub_blocks; nothing depends on the basis
-    inside a level."""
+    inside a level.
+
+    With the full spin symmetry one hub per multiplet stands for its 2S+1
+    members (_multiplet_weights); the partners f and m still run over every
+    state."""
     label = np.asarray(ks.level_block)
     isocc = np.zeros(ks.dim, dtype=bool)
     isocc[occ] = True
     isfin = np.zeros(ks.dim, dtype=bool)
     isfin[fin] = True
     out = np.zeros(len(eVs))
-    for b in np.unique(label[fin]):
-        hubs = np.nonzero(isfin & (label == b))[0]
+    weight = _multiplet_weights(ks) if len(fin) >= SU2_HUBS else None
+    ishub = isfin if weight is None else isfin & (weight > 0.)
+    for b in np.unique(label[ishub]):
+        hubs = np.nonzero(ishub & (label == b))[0]
         reach = _reach(S, hubs)
         # every term holds one occupied state, a hub (direct diagram) or a
         # partner (exchange diagram); without either the group adds nothing
@@ -825,7 +895,8 @@ def _kondo_level_blocks(ks, eVs, occ, fin, S, real, Fcall, even):
         numba = ((len(hub_occ)*len(fo) + len(hub_fin)*len(o))*len(L)
                  >= NUMBA_ENTRIES)
         out += _hub_terms(ks, ks.e[L], ks.p[L], eVs, o, fo, hub_occ, hub_fin,
-                          SL, real, Fcall, even, numba)
+                          SL, real, Fcall, even, numba,
+                          None if weight is None else weight[L])
     return out
 
 
