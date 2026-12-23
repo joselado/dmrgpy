@@ -1213,8 +1213,8 @@ class _Lean(object):
                                      if sh.omega < self.floor_omega else
                                      nrgspectral._pair_sens(
                                          sh.d[lo][ko:], sh.d[li][ki:], w))
-                                idx[(lo, li)] = col.cell_index(w.ravel(),
-                                                               r.ravel())
+                                idx[(lo, li)] = col.cell_set(w.ravel(),
+                                                             r.ravel())
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
                         for key, Wk in Ws.items():
@@ -1394,8 +1394,8 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                         if (lo, li) not in idx or len(idx[(lo, li)]) != W.size:
                             if cells:
                                 r = sens(d, n, lo, li, w, slopes)
-                                idx[(lo, li)] = col.cell_index(w.ravel(),
-                                                               r.ravel())
+                                idx[(lo, li)] = col.cell_set(w.ravel(),
+                                                             r.ravel())
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
                         col.add_indexed(idx[(lo, li)], W.ravel())
@@ -1468,7 +1468,7 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                     rr = np.concatenate([r1.ravel(), r2.ravel()])
                 col = by_op[name]
                 if binned:
-                    idx[key] = (col.cell_index(w, rr) if cells
+                    idx[key] = (col.cell_set(w, rr) if cells
                                 else col.index(w))
                     for k, Wk in Ws.items():
                         by_op[k].add_indexed(idx[key], Wk)

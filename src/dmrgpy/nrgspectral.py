@@ -449,7 +449,7 @@ def _matrix_shift(M, lab):
 
 @capabilities.experimental("stm.nrg_cluster")
 def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0,
-                       omega=1.0, info=None):
+                       omega=1.0, info=None, _Splus=None):
     """The exact start shell of an impurity with K = 1 or 2 bath channels:
     the impurity, the first Wilson site a0 of each channel a, and
 
@@ -471,7 +471,11 @@ def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0,
     With K = 2 the shell starts two channels (StartShell.F2) and the
     sites of the chains go to spectral_poles interleaved (channel_poles).
     With K = 1, a spin of S = 1/2 and the tips of tunneling_tips(U, 1)
-    this is cluster_shell."""
+    this is cluster_shell.
+
+    _Splus (channel_thermo): the total S^+ of the impurity, m x m; the
+    shell then holds the total S^+ of the impurity and the sites (Sp),
+    which nrgsu2.multiplets reads. The rest of it is unchanged."""
     Hc = np.asarray(Hc, dtype=float)
     m = Hc.shape[0]
     if Hc.shape != (m, m):
@@ -549,8 +553,16 @@ def channel_spin_shell(Hc, labels, spins, J, tips=None, eps0=0.0,
     labels = [(q + sum(_NLOC[x] for x in loc), s2 + sum(_S2LOC[x] for x in loc))
               for q, s2 in lab for loc in locs]
     out = dict(info or {}, channels=K)
-    return _shell_from_dense(H, labels, c[0], ops, shift, omega, info=out,
-                             c2=c[1] if K == 2 else None)
+    c2 = c[1] if K == 2 else None
+    if _Splus is None:
+        return _shell_from_dense(H, labels, c[0], ops, shift, omega, info=out,
+                                 c2=c2)
+    from . import nrgsu2
+    Splus = np.kron(np.asarray(_Splus, dtype=float), np.eye(nloc))
+    for x in c: # s^+ = f^dag_up f_dn of each site
+        Splus = Splus + x[1].T @ x[-1]
+    return nrgsu2._dense_spin_shell(H, labels, c[0], ops, shift, Splus, omega,
+                                    out, c2=c2)
 
 
 def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
@@ -1653,6 +1665,10 @@ def _means(start, R0):
 
 R_BINS = 32 # geometric bins of r between R_MIN and R_MAX (adaptive)
 CELL_FLUSH = 1 << 20 # _Cells sums its pending cells past this many
+CELL_ROWS = 1 << 17 # rows of the dense table of _Cells on a growing mesh
+CELL_LOOP = True # the cells are summed by the compiled loop of
+# ysrtk.cellkernel (_CellPoles); False is the NumPy route (_CellIndex),
+# with the same bins and sums that differ by rounding
 
 
 class _CellIndex(object):
@@ -1669,25 +1685,88 @@ class _CellIndex(object):
         return len(self.inv)
 
 
+class _CellPoles(object):
+    """The poles of a block pair for the compiled loop (cell_sum of
+    ysrtk.cellkernel), in the place of a _CellIndex: the energies w, the
+    sensitivities r and the mesh (lw0, nper, w_min, nb, with nb = -1 for
+    one that grows). key, lw and lr, the cell, ln|w| and ln r of each
+    pole, are filled by the loop the first time the pole has a weight
+    (key = -1 before), and serve the other operators of the pair."""
+
+    def __init__(self, w, r, mesh):
+        self.w = np.ascontiguousarray(w, dtype=float)
+        self.r = np.ascontiguousarray(r, dtype=float)
+        self.mesh = mesh
+        n = len(self.w)
+        self.key = np.full(n, -1, dtype=np.int64)
+        self.lw, self.lr = np.empty(n), np.empty(n)
+
+    def __len__(self):
+        return len(self.w)
+
+
 class _Cells(object):
     """Sparse sums over the (frequency, r) cells of adaptive broadening,
     by integer key: sum W, sum |W|, sum |W| ln|w| and sum |W| ln r, so a
     cell's pole sits at the |W|-weighted mean of ln|w| and its r is the
     |W|-weighted mean of ln r (all r = 1 gives r = 1 exactly). Cells come
-    in pending groups and are summed past CELL_FLUSH of them."""
+    in pending groups and are summed past CELL_FLUSH of them. The compiled
+    loop (add_poles) adds to a dense table instead, one row per key, which
+    then takes the groups too, until flush reads its filled rows."""
 
     def __init__(self):
         self.keys = np.zeros(0, dtype=np.int64)
         self.vals = np.zeros((4, 0))
         self.pend, self.npend = [], 0
+        self.tab = None
+
+    def table(self, rows):
+        """The dense table, grown to at least rows rows."""
+        old = self.tab
+        if old is None:
+            self.tab = np.zeros((max(rows, 1), 4))
+        elif len(old) < rows:
+            self.tab = np.zeros((max(rows, 2*len(old)), 4))
+            self.tab[:len(old)] = old
+        return self.tab
+
+    def add_poles(self, idx, W):
+        """Add the poles of idx (_CellPoles) with the weights W."""
+        from .ysrtk.cellkernel import cell_sum
+        W = np.ascontiguousarray(W, dtype=float)
+        nb = idx.mesh[3]
+        tab = self.table(CELL_ROWS if nb < 0 else (1 + 2*nb)*R_BINS)
+        lrmin, rs = np.log(R_MIN), R_BINS/np.log(R_MAX/R_MIN)
+        i = 0
+        while True: # it stops at a pole above the table, which then grows
+            i = cell_sum(idx.w, idx.r, W, idx.key, idx.lw, idx.lr, i,
+                         *idx.mesh, R_MIN, R_MAX, lrmin, rs, R_BINS, tab)
+            if i == len(W):
+                return
+            tab = self.table(int(idx.key[i]) + 1)
 
     def add(self, keys, vals):
+        if self.tab is not None:
+            if len(keys):
+                tab = self.table(int(np.max(keys)) + 1)
+                if np.all(keys[1:] > keys[:-1]):
+                    tab[keys] += vals.T
+                else: # cells clipped to the top bin (absorb)
+                    np.add.at(tab, keys, vals.T)
+            return
         self.pend.append((keys, vals))
         self.npend += len(keys)
         if self.npend > CELL_FLUSH:
             self.flush()
 
     def flush(self):
+        if self.tab is not None:
+            k = np.flatnonzero(self.tab[:, 1]) # |W| > 0
+            v, self.tab = self.tab[k].T.copy(), None
+            if not self.pend and not len(self.keys):
+                self.keys, self.vals = k, v
+                return
+            self.pend.append((k, v))
         if not self.pend:
             return
         keys = np.concatenate([self.keys] + [k for k, v in self.pend])
@@ -1741,7 +1820,7 @@ class _Collector(object):
         w, W = w[sel], W[sel]
         if self.cells is not None:
             r = np.ones(len(w)) if r is None else r[sel]
-            self.add_indexed(self.cell_index(w, r), W)
+            self.add_indexed(self.cell_set(w, r), W)
             return
         if self.raw:
             self.w.append(w)
@@ -1787,6 +1866,16 @@ class _Collector(object):
         np.clip(i, 0, None if self.nb is None else self.nb - 1, out=i)
         return np.where(z, 0, 1 + 2*i + (w < 0))
 
+    def cell_set(self, w, r):
+        """The cells of the poles w with sensitivities r for add_indexed,
+        which the operators of a block pair share: a _CellPoles for the
+        compiled loop, or the _CellIndex of cell_index (CELL_LOOP)."""
+        if CELL_LOOP and self.gap == 0.0:
+            return _CellPoles(w, r, (float(self.lw0), self.nper,
+                                     float(self.w_min),
+                                     -1 if self.nb is None else self.nb))
+        return self.cell_index(w, r)
+
     def cell_index(self, w, r):
         """The _CellIndex of the poles w with sensitivities r: the
         frequency bin of index times R_BINS plus the bin of r, clipped to
@@ -1813,7 +1902,11 @@ class _Collector(object):
     def add_indexed(self, idx, W):
         """add of the poles of weights W at the bins idx (index), with one
         bincount: the same bins to the order of the sums. With cells, idx
-        is a _CellIndex, and the sums go to the cells of the set."""
+        is that of cell_set, and the sums go to the cells of the set."""
+        if self.cells is not None and isinstance(idx, _CellPoles):
+            self.cells.add_poles(idx, W)
+            self._done = None
+            return
         if self.cells is not None:
             aW = np.abs(W)
             n = len(idx.keys)
@@ -2231,8 +2324,8 @@ class _Lean(object):
                                      if sh.omega < self.floor_omega else
                                      _pair_sens(sh.d[lo][ko:], sh.d[li][ki:],
                                                 w))
-                                idx[(lo, li)] = col.cell_index(w.ravel(),
-                                                               r.ravel())
+                                idx[(lo, li)] = col.cell_set(w.ravel(),
+                                                             r.ravel())
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
                         for key, Wk in Ws.items():
@@ -2488,8 +2581,8 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                             w = sh.e[lo][:, None] - sh.e[li][None, :]
                             if cells:
                                 r = _sens(dN, n, lo, li, w, slopes)
-                                idx[(lo, li)] = col.cell_index(w.ravel(),
-                                                               r.ravel())
+                                idx[(lo, li)] = col.cell_set(w.ravel(),
+                                                             r.ravel())
                             else:
                                 idx[(lo, li)] = col.index(w.ravel())
                         col.add_indexed(idx[(lo, li)], W.ravel())
@@ -2560,7 +2653,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     rr = np.concatenate([r1.ravel(), r2.ravel()])
                 col = by_op[name]
                 if binned:
-                    idx[key] = (col.cell_index(w, rr) if cells
+                    idx[key] = (col.cell_set(w, rr) if cells
                                 else col.index(w))
                     for k, Wk in Ws.items():
                         by_op[k].add_indexed(idx[key], Wk)
@@ -3632,10 +3725,44 @@ def channel_poles(Hc, labels, spins, J, tips=None, n=20, Lambda=4.0, D=1.0,
     return r
 
 
+def _impurity_raising(spins):
+    """The total S^+ of an impurity made of the spins that couple to the
+    channels: the sum of the distinct S^+ of spins (two channels may
+    couple to one spin)."""
+    parts = []
+    for _, p in spins:
+        p = np.asarray(p, dtype=float)
+        if not any(np.array_equal(p, q) for q in parts):
+            parts.append(p)
+    return sum(parts)
+
+
+def _impurity_symmetric(Hc, spins, Splus):
+    """Whether Hc commutes with the total S^+ of the impurity, Splus, and
+    every pair (S^z, S^+) of spins is a vector under it ([S^+, S_a^z] =
+    -S_a^+, [S^+, S_a^+] = 0 and [S^+, S_a^-] = 2 S_a^z; the last one
+    fails for an exchange with S^+ scaled against S^z), to the rounding of
+    the products. The tolerance of nrgsu2.multiplets, relative to the
+    spread of the shell, does not decide this: a field far below it still
+    polarizes a free moment on a long chain."""
+    def commutator_is(A, B, C):
+        scale = np.max(np.abs(A))*np.max(np.abs(B))
+        return np.max(np.abs(A @ B - B @ A - C)) <= (
+            8.0*len(A)*np.finfo(float).eps*scale)
+    if not commutator_is(Splus, np.asarray(Hc, dtype=float), 0.0):
+        return False
+    for z, p in spins:
+        z, p = np.asarray(z, dtype=float), np.asarray(p, dtype=float)
+        if not (commutator_is(Splus, z, -p) and commutator_is(Splus, p, 0.0)
+                and commutator_is(Splus, p.T, 2.0*z)):
+            return False
+    return True
+
+
 @capabilities.experimental("stm.nrg_cluster")
 def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
                    mesh="mean", wilson=None, keep=800, beta_bar=0.75,
-                   flip=False, step="pair"):
+                   flip=False, step="pair", su2="auto"):
     """Thermodynamics of the impurity of channel_spin_shell on K = 1 or 2
     Wilson chains, as nrgthermo.kondo_nrg does it for one spin: at each
     NRG step N (one site of every chain) the temperature
@@ -3653,7 +3780,16 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
     site just added, and the free part that of the two chains as long as
     the shell holds them; channel is the chain of the site just added
     (-1 for the start shell). The rows then have a period of four sites,
-    two of each chain, which shell_average(T, O, 4) averages."""
+    two of each chain, which shell_average(T, O, 4) averages.
+
+    su2="auto" (the default) runs the pass on spin multiplets (nrgsu2, the
+    same levels and the same kept states, about 4 times faster) when the
+    impurity has the spin symmetry with the sum of the distinct spins as
+    its total spin, and the pass over the blocks (Q, 2Sz) otherwise: a
+    field or an anisotropy in Hc, or an impurity with a spin that couples
+    to no channel. flip acts on the second one only, since a multiplet has
+    one energy. True takes the multiplets or raises, False the blocks
+    (Q, 2Sz). su2 of the result says which ran."""
     from .nrgthermo import _free_chain_levels, _free_thermo
     if beta_bar <= 0.0:
         raise ValueError("beta_bar must be positive")
@@ -3662,10 +3798,32 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
                                                wilson, step)
     t0 = chains[0][1]
     omega = np.sqrt(Lambda)*abs(t0[0]) if n > 1 and t0[0] != 0 else D
+    Splus = None if su2 is False else _impurity_raising(spins)
     start = channel_spin_shell(Hc, labels, spins, J, tips={},
-                               eps0=[e[0] for e, _ in chains], omega=omega)
-    shells = iterate(start, eps, t, keep=keep, flip=flip, _lean=_Lean(0.0),
-                     step=step, channels=chan)
+                               eps0=[e[0] for e, _ in chains], omega=omega,
+                               _Splus=Splus)
+    conv = _su2_route(start, su2, {})[0]
+    if conv is not None and not _impurity_symmetric(Hc, spins, Splus):
+        if su2 is True:
+            raise ValueError("su2=True needs an impurity with the spin "
+                             "symmetry: Hc or the spins break it")
+        conv = None
+    if conv is None:
+        shells = iterate(start, eps, t, keep=keep, flip=flip,
+                         _lean=_Lean(0.0), step=step, channels=chan)
+        nkept = [sum(sh.nk.values()) for sh in shells]
+
+        def by_label(sh):
+            return sh.e
+    else:
+        from . import nrgsu2
+        shells = nrgsu2.iterate(conv, eps, t, keep=keep, step=step,
+                                channels=chan, _lean=nrgsu2._Lean(0.0))
+        nkept = [sum(k*(lab[1] + 1) for lab, k in sh.nk.items())
+                 for sh in shells]
+
+        def by_label(sh):
+            return nrgsu2.member_levels(sh.e)
     free = [_free_chain_levels(e, tt) for e, tt in chains]
     if chan is None: # one channel or the pair step: one row per step
         plan = [(K*N, [N]*K, -1) for N in range(n)]
@@ -3680,7 +3838,7 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
         sh = shells[N]
         beta = beta_bar/sh.omega
         Z = m1 = m2 = eav = 0.0
-        for lab, e in sh.e.items():
+        for lab, e in by_label(sh).items():
             w = np.exp(-beta*e)
             sz = 0.5*lab[1]
             Z += np.sum(w)
@@ -3697,12 +3855,9 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
         rows["channel"].append(c)
     out = {k: np.array(v) for k, v in rows.items()}
     last = shells[-1]
-    out["levels"] = {lab: e/last.omega for lab, e in last.e.items()}
-    if chan is None:
-        out["nkept"] = np.array([sum(sh.nk.values()) for sh in shells[::K]])
-    else:
-        out["nkept"] = np.array([sum(sh.nk.values()) for sh in shells])
-    out["chains"], out["step"] = chains, step
+    out["levels"] = {lab: e/last.omega for lab, e in by_label(last).items()}
+    out["nkept"] = np.array(nkept[::K] if chan is None else nkept)
+    out["chains"], out["step"], out["su2"] = chains, step, conv is not None
     return out
 
 
@@ -3735,7 +3890,8 @@ CRITICAL_GAP = 0.1 # the two end spectra of the bracket differ by more
 def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
                               D=1.0, z=0.0, mesh="mean", wilson=None,
                               keep=300, step="interleaved", detune=0.05,
-                              rounds=30, rtol=1e-9, nlev=16, beta_bar=1.5):
+                              rounds=30, rtol=1e-9, nlev=16, beta_bar=1.5,
+                              su2="auto"):
     """The coupling J2c of channel 1 at which the impurity of
     channel_spin_shell, on the chains of channel_thermo(..., step=step),
     sits between screening by channel 0 and screening by channel 1: the
@@ -3769,9 +3925,9 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
     or below it: take n so that the chain ends well below the energies
     that are read (a curve at w has a correction of about
     sqrt(T_FL/w)). J2c depends on the mesh (z, Lambda, the step) and on
-    keep, so it is tuned for each twist and each keep. Returns J2c and
-    info: the bracket, the trials with their side and the distance of
-    the two end spectra."""
+    keep, so it is tuned for each twist and each keep. su2 is that of
+    channel_thermo. Returns J2c and info: the bracket, the trials with
+    their side and the distance of the two end spectra."""
     J = np.asarray(J, dtype=float)
     if len(spins) != 2 or J.shape != (2,):
         raise ValueError("channel_critical_coupling needs two channels and "
@@ -3779,7 +3935,7 @@ def channel_critical_coupling(Hc, labels, spins, J, n=40, Lambda=8.0,
     if not 0.0 < detune < 1.0:
         raise ValueError("detune must be in (0, 1), got %r" % (detune,))
     kw = dict(n=n, Lambda=Lambda, D=D, z=z, mesh=mesh, wilson=wilson,
-              keep=keep, step=step, beta_bar=beta_bar)
+              keep=keep, step=step, beta_bar=beta_bar, su2=su2)
 
     def _levels_at(JJ):
         th = channel_thermo(Hc, labels, spins, list(JJ), **kw)

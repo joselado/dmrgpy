@@ -133,10 +133,9 @@ def log_gaussian(x, xp, b):
 def crossover(xp, b, omega0):
     """h of the module docstring at the poles xp >= 0: 1 at or above
     omega0, exp(-(ln(xp/omega0)/b)^2) below, b one width or one per pole.
-    It is the expression of _half_line_kernel and
-    _sparse_half_line_density; a change goes into the three
-    (nrgspectral.spin_curve reads it for the Gaussian part of a
-    commutator)."""
+    It is the expression of _half_line_kernel and _pole_windows; a change
+    goes into the three (nrgspectral.spin_curve reads it for the Gaussian
+    part of a commutator)."""
     xp = np.asarray(xp, dtype=float)
     with np.errstate(divide="ignore"):
         return np.where(xp >= omega0, 1.0,
@@ -150,8 +149,9 @@ def _half_line_kernel(xg, xp, b, omega0):
     (the poles at or above omega0) takes lg alone and h == 0 (far below
     omega0) gauss alone, the entries of the full form bit for bit, since
     the other part is finite and multiplied by an exact zero. One width
-    b for all poles; with one per pole _half_line_density takes
-    _sparse_half_line_density instead."""
+    b for all poles, in a small sum; _half_line_density takes
+    _window_half_line_density in a large one, and with one width per pole
+    _sparse_half_line_density."""
     with np.errstate(divide="ignore"):
         h = np.where(xp >= omega0, 1.0,
                      np.exp(-(np.log(np.maximum(xp, 1e-300)/omega0)/b)**2))
@@ -177,12 +177,14 @@ def _half_line_kernel(xg, xp, b, omega0):
     return K
 
 
-KERNEL_CUT = 8.0 # with one width per pole, a pole is summed only within
-# KERNEL_CUT of its widths (the log-Gaussian in ln x, the Gaussian in x),
-# where the kernel is above exp(-KERNEL_CUT^2) of its peak
+KERNEL_CUT = 8.0 # with one width per pole, and in a large sum with one
+# width for all, a pole is summed only within KERNEL_CUT of its widths (the
+# log-Gaussian in ln x, the Gaussian in x), where the kernel is above
+# exp(-KERNEL_CUT^2) of its peak
 SPARSE_ENTRIES = 1 << 22 # entries of the kernel per chunk of poles
-NUMBA_ENTRIES = 1 << 16 # a sum of at least this many entries runs as the
-# numba loop of sparsekernel, a smaller one on NumPy. The value follows
+NUMBA_ENTRIES = 1 << 16 # a sum of at least this many entries runs as a
+# numba loop of sparsekernel, a smaller one on NumPy. With one width for
+# all the poles the entries are the points times the poles. The value follows
 # the calls of thermal_didv, which cut the grid into pieces: 99.5% of the
 # entries of a default T > 0 call are in calls above 2^16, 57% above 2^20.
 # A process that makes only small calls stays on NumPy; one that makes a
@@ -196,7 +198,9 @@ def _half_line_density(x, xp, wp, b, omega0):
     (n, m), the curves of several sets of weights on the same poles from
     one kernel; the result is then (len(x), m)). b: one width, or one per
     pole; with one per pole each pole is summed over the points within
-    KERNEL_CUT of its widths only (_sparse_half_line_density)."""
+    KERNEL_CUT of its widths only (_sparse_half_line_density), and with
+    one width too at NUMBA_ENTRIES points times poles or more
+    (_window_half_line_density)."""
     x = np.asarray(x, dtype=float)
     wp = np.asarray(wp, dtype=float)
     out = np.zeros((len(x),) + wp.shape[1:])
@@ -209,22 +213,21 @@ def _half_line_density(x, xp, wp, b, omega0):
                                               np.asarray(b, dtype=float),
                                               omega0)
         return out
+    if len(x)*len(xp) >= NUMBA_ENTRIES:
+        out[good] = _window_half_line_density(x[good], xp, wp, float(b),
+                                              omega0)
+        return out
     K = _half_line_kernel(x[good][:, None], xp, b, omega0)
     out[good] = K @ wp
     return out
 
 
-def _sparse_half_line_density(x, xp, wp, b, omega0, numba=None):
-    """_half_line_density with one width per pole, summed pole by pole
-    over the points x where its kernel is above exp(-KERNEL_CUT^2) of its
-    peak: the log-Gaussian part where |ln(x/xp)/b - b/4| < KERNEL_CUT, the
-    Gaussian part (h < 1) where |x - xp| < KERNEL_CUT omega0. The entries
-    are those of _half_line_kernel. numba (None: at NUMBA_ENTRIES entries
-    or more) sums them with the loop of sparsekernel, which makes the same
-    operations in the same order without building the list of entries;
-    False is the NumPy route."""
-    order = np.argsort(x, kind="stable")
-    xs = x[order]
+def _pole_windows(xs, xp, b, omega0):
+    """(h, i0, cnt) of the poles xp with the widths b, one per pole, on the
+    sorted points xs: the crossover weight h of each pole, and the
+    points xs[i0:i0 + cnt] where its kernel is above exp(-KERNEL_CUT^2) of
+    its peak, the log-Gaussian part where |ln(x/xp)/b - b/4| < KERNEL_CUT
+    and the Gaussian part (h < 1) where |x - xp| < KERNEL_CUT omega0."""
     c = KERNEL_CUT
     with np.errstate(divide="ignore"):
         h = np.where(xp >= omega0, 1.0,
@@ -239,7 +242,40 @@ def _sparse_half_line_density(x, xp, wp, b, omega0, numba=None):
     hi[gp] = np.maximum(hi[gp], xp[gp] + c*omega0)
     i0 = np.searchsorted(xs, lo, side="left")
     i1 = np.searchsorted(xs, hi, side="right")
-    cnt = np.maximum(i1 - i0, 0)
+    return h, i0, np.maximum(i1 - i0, 0)
+
+
+def _window_half_line_density(x, xp, wp, b, omega0):
+    """_half_line_density with one width b for all the poles, summed pole
+    by pole over its window (_pole_windows) by the numba loop window_sum
+    of sparsekernel, with ln(x/xp) from the logarithms of the points and
+    of the poles. It is the sum of _half_line_kernel to rounding."""
+    from .sparsekernel import window_sum
+    order = np.argsort(x, kind="stable")
+    xs = x[order]
+    xp = np.ascontiguousarray(xp, dtype=float)
+    bk = np.full(len(xp), b)
+    h, i0, cnt = _pole_windows(xs, xp, bk, omega0)
+    W = np.ascontiguousarray(wp if wp.ndim == 2 else wp[:, None], dtype=float)
+    acc = np.zeros((len(xs), W.shape[1]))
+    window_sum(xs, np.log(xs), 1.0/xs, xp, np.log(np.maximum(xp, 1e-300)),
+               bk, h, W, i0.astype(np.int64), (i0 + cnt).astype(np.int64),
+               float(omega0), acc)
+    res = np.empty_like(acc)
+    res[order] = acc
+    return res if wp.ndim == 2 else res[:, 0]
+
+
+def _sparse_half_line_density(x, xp, wp, b, omega0, numba=None):
+    """_half_line_density with one width per pole, summed pole by pole
+    over the points x where its kernel is above exp(-KERNEL_CUT^2) of its
+    peak (_pole_windows). The entries are those of _half_line_kernel.
+    numba (None: at NUMBA_ENTRIES entries or more) sums them with the loop
+    of sparsekernel, which makes the same operations in the same order
+    without building the list of entries; False is the NumPy route."""
+    order = np.argsort(x, kind="stable")
+    xs = x[order]
+    h, i0, cnt = _pole_windows(xs, xp, b, omega0)
     W = wp if wp.ndim == 2 else wp[:, None]
     acc = np.zeros((len(xs), W.shape[1]))
     norm = 1.0/(omega0*np.sqrt(np.pi))
