@@ -4,7 +4,8 @@ or a dense matrix."""
 import numpy as np
 import pytest
 
-from dmrgpy import bosonchain, cppext, fermionchain, spinchain
+from dmrgpy import (bosonchain, cppext, fermionchain, mixedchain,
+                    parafermionchain, spinchain)
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the ITensor v3 extension"))]
@@ -146,3 +147,84 @@ def test_thermal_average_of_a_hamiltonian_as_an_mpo(version):
         out.append([x[0] for x in sc.metts_vev([A, h], 0.8, nsamples=4,
                                                nwarmup=1, seed=1)])
     assert np.abs(np.array(out[0]) - np.array(out[1])).max() < 1e-8
+
+
+def _spinful(version, n=3, **sector):
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=version)
+    fc.maxm, fc.nsweeps = 30, 12
+    h = sum(2.*fc.Nup[i]*fc.Ndn[i] + 0.15*i*fc.Ntot[i] + 0.3*fc.Sz[i]
+            for i in range(n))
+    for i in range(n-1):
+        for c, cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
+            h = h + cd[i]*c[i+1] + cd[i+1]*c[i]
+    fc.set_hamiltonian(h - 0.9*sum(fc.Ntot))
+    return fc, h, fc.Ntot[0], fc.Sz[1]
+
+
+def _parafermions(version):
+    pc = parafermionchain.Parafermionic_Chain(3, itensor_version=version)
+    h = sum(pc.Sig[i]*pc.Sigd[i+1] for i in range(2)) + 0.7*sum(pc.Tau)
+    h = h + 0.2*pc.Sig[0]
+    pc.set_hamiltonian(-1*(h + h.get_dagger()))
+    return pc, h, None, None
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("make", [_hubbard, _bosons, _parafermions],
+                         ids=lambda f: f.__name__[1:])
+def test_entropy_of_two_sites_is_that_of_the_rest(make, version):
+    """In a pure state of three sites S_02 = S_1 and S_01 is the entropy of
+    the cut, for electrons with the Jordan-Wigner string of site 1"""
+    mc = make(version, n=3)[0] if make is _bosons else make(version)[0]
+    for wf in (mc.get_gs(mode="DMRG"), mc.get_gs(mode="ED")):
+        S = [mc.get_site_entropy(wf, i) for i in range(3)]
+        assert S[1] > 1e-2
+        for (i, j), k in (((0, 2), 1), ((2, 0), 1), ((0, 1), 2)):
+            assert mc.get_pair_entropy(wf, i, j) == pytest.approx(S[k], abs=1e-6)
+        assert mc.get_mutual_information(wf, 0, 2) == pytest.approx(
+            S[0] + S[2] - S[1], abs=1e-6)
+    wf = mc.get_gs(mode="DMRG")
+    assert wf.get_bond_entropy(0, 1) == pytest.approx(S[0], abs=1e-6)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_entropy_of_two_modes_of_a_spinful_chain(version):
+    """The interleaved Hubbard chain against the same model on a chain of
+    spinless modes in ED"""
+    fc, _, _, _ = _spinful(version)
+    n = 6
+    ref = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    C, Cd, N = ref.C, ref.Cdag, ref.N
+    h = sum(2.*N[2*i]*N[2*i+1] + (0.15*i - 0.9)*(N[2*i] + N[2*i+1])
+            + 0.15*(N[2*i] - N[2*i+1]) for i in range(3))
+    h = h + sum(Cd[i]*C[i+2] + Cd[i+2]*C[i] for i in range(4))
+    ref.set_hamiltonian(h)
+    w0 = ref.get_gs(mode="ED")
+    # the second state mixes the fermion parities
+    w1 = (0.8 + 0.5*Cd[2] + 0.3*C[4])*w0
+    wfs = [fc.get_gs(mode=m) for m in ("DMRG", "ED")]
+    P = 0.8 + 0.5*fc.Cdagup[1] + 0.3*fc.Cup[2]
+    for wf, w in [(x, w0) for x in wfs] + [(P*x, w1) for x in wfs]:
+        for i, j in ((0, 2), (0, 5), (4, 1)):
+            assert fc.get_mutual_information(wf, i, j) == pytest.approx(
+                ref.get_mutual_information(w, i, j), abs=1e-6)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_entropy_across_a_spin_between_two_electrons(version):
+    """A Kondo spin between two electron sites, five sites of the chain in
+    all: DMRG against the vector of ED"""
+    mc = mixedchain.Mixed_Spin_Fermion_Chain(["F", "S=1/2", "F"],
+                                             itensor_version=version)
+    mc.maxm, mc.nsweeps = 30, 12
+    h = 0.2*mc.Sz[1] + 0.1*mc.Sz[0]
+    for c, cd in ((mc.Cup, mc.Cdagup), (mc.Cdn, mc.Cdagdn)):
+        h = h + cd[0]*c[2] + cd[2]*c[0]
+    for i in (0, 2):
+        h = h + 0.8*(mc.Sx[i]*mc.Sx[1] + mc.Sy[i]*mc.Sy[1] + mc.Sz[i]*mc.Sz[1])
+        h = h + mc.Nup[i]*mc.Ndn[i] - (0.6 + 0.1*i)*mc.Ntot[i]
+    mc.set_hamiltonian(h)
+    wfs = [mc.get_gs(mode=m) for m in ("DMRG", "ED")]
+    for i, j in ((0, 3), (1, 2), (4, 0)):
+        a, b = [mc.get_mutual_information(w, i, j) for w in wfs]
+        assert a == pytest.approx(b, abs=1e-6)
