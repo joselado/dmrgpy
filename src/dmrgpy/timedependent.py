@@ -323,7 +323,12 @@ def bonds_below_full(site_dims,link_dims,cap):
 
 def _below_full_bonds(self,wf):
     """Whether some bond of the MPS wf is below its full dimension,
-    min(maxm, product of the local dimensions on either side)."""
+    min(maxm, product of the local dimensions on either side). Bonds
+    padded to a fixed width on "python" (backend.set_pad_bonds) do not show
+    their rank, and count as below full."""
+    if self.itensor_version=="python":
+        from .pyitensor import backend
+        if backend.pad_bonds(): return True
     arrays = self._session.mps_site_arrays(wf)
     return bonds_below_full([int(np.shape(a)[1]) for a in arrays],
                             [int(np.shape(a)[2]) for a in arrays[:-1]],

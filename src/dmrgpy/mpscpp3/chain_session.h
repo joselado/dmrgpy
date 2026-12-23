@@ -1366,9 +1366,22 @@ class Chain
     // assembled this way in units where its coefficients are well below 1
     // still meets davidson()'s absolute 1E-10 (see solver_hamiltonian()),
     // while the pieces it was built from are unit-scaled by build_mpo().
+    //
+    // An MPO on other site indices (of another chain, of the chain this one
+    // is a copy of, of another conserved sector) is refused here: the next
+    // solve would abort the process inside ITensor.
     void
     set_hamiltonian_mpo(MPO const& H)
         {
+        bool same = (length(H)==sites_.length());
+        for (int j=1; same && j<=length(H); ++j)
+            same = hasIndex(H(j),sites_(j)) && hasIndex(H(j),prime(sites_(j)));
+        if (!same)
+            throw std::invalid_argument("Chain::set_hamiltonian_mpo: this "
+                "operator belongs to a different site set than the chain "
+                "currently has (an operator of another chain, of the chain "
+                "this one is a copy of, or of another conserved-sector "
+                "setting). Build it again on this chain with toMPO().");
         H_ = H;
         hscale_up_ = 1.0;
         have_H_ = true;
@@ -3346,25 +3359,46 @@ class Chain
     // state, under the rule of metts_tdvp_step: H phi = E phi + (H-E) phi,
     // and the relative cutoff on H phi drops the second part, which holds
     // every new direction, once its weight (Delta H/E)^2 is below 1E-8.
+    static constexpr int METTS_GSE_STEPS = 2;
+
+    MPS
+    metts_expand(MPS const& x, Cplx dt, int gse_order, int maxdim) const
+        {
+        double const gse_cutoff = 1E-8;
+        double E = innerC(x,H_,x).real()/innerC(x,x).real();
+        if (!(std::abs(dt)*std::abs(E)>1.0))
+            return global_subspace_expand(H_,x,gse_order,gse_cutoff,maxdim);
+        MPO HmE = sum(H_,(-E)*MPO(sites_),{"Cutoff",0.0});
+        return global_subspace_expand(HmE,x,gse_order,gse_cutoff,maxdim);
+        }
+
+    // The same before a real-time step, where some bond of x is below full.
+    // An expansion that throws is skipped and counted, as in expand_start.
+    MPS
+    metts_expand_real_time(MPS const& x, Cplx dt, int gse_order) const
+        {
+        if (!bonds_below_full(x,maxm_)) return x;
+        try
+            {
+            return metts_expand(x,dt,gse_order,maxm_);
+            }
+        catch (std::exception const&)
+            {
+            ++gse_rejections_;
+            return x;
+            }
+        }
+
     MPS
     metts_imaginary_evolve(MPS phi, int nsteps, Cplx dt, int niter,
                            ImplicitPlan const& plan, int gse_order) const
         {
-        int const nexpand = gse_order>1 ? 2 : 0;
-        double const gse_cutoff = 1E-8;
-        auto expand = [&](MPS const& x) -> MPS
-            {
-            double E = innerC(x,H_,x).real()/innerC(x,x).real();
-            if (!(std::abs(dt)*std::abs(E)>1.0))
-                return global_subspace_expand(H_,x,gse_order,gse_cutoff,0);
-            MPO HmE = sum(H_,(-E)*MPO(sites_),{"Cutoff",0.0});
-            return global_subspace_expand(HmE,x,gse_order,gse_cutoff,0);
-            };
+        int const nexpand = gse_order>1 ? METTS_GSE_STEPS : 0;
         if (plan.steps.empty())
             {
             for (int s=0; s<nsteps; ++s)
                 {
-                if (s<nexpand) phi = expand(phi);
+                if (s<nexpand) phi = metts_expand(phi,dt,gse_order,0);
                 phi = metts_tdvp_step(phi,dt,niter);
                 phi /= sqrt(innerC(phi,phi).real());
                 }
@@ -3373,7 +3407,7 @@ class Chain
         int k = 0;
         for (auto const& betas : plan.steps)
             {
-            if (k++<nexpand) phi = expand(phi);
+            if (k++<nexpand) phi = metts_expand(phi,dt,gse_order,0);
             phi = implicit_step(phi,betas,plan.shift,plan.shift_energy,
                                 plan.nsweeps,plan.tol,plan.krylov,plan.maxiter);
             }
@@ -3427,7 +3461,8 @@ class Chain
     // every requested op (rather than resampling once per op) is the
     // whole point of taking a list here instead of a single op (mirrors
     // pyitensor/metts.py's metts_thermal_average, which already worked
-    // this way).
+    // this way). Operators of one-site and two-site terms are read off one
+    // sweep over each sample (metts_local_sweep) where that is cheaper.
     std::pair<std::vector<Cplx>,std::vector<double>>
     metts_vev(std::vector<std::vector<MOTerm>> const& terms_ops, double T, int nsamples,
               int nwarmup, double dbeta_half_step,
@@ -3441,10 +3476,11 @@ class Chain
         if (basis_ops.empty()) Error("Chain::metts_vev: basis_ops must be non-empty");
         if (nsamples<1) Error("Chain::metts_vev: nsamples must be >= 1");
         if (terms_ops.empty()) Error("Chain::metts_vev: terms_ops must be non-empty");
-        std::vector<MPO> ops;
-        ops.reserve(terms_ops.size());
-        for (auto const& terms_op : terms_ops) ops.push_back(mpo_from_terms(terms_op));
-        int nops = (int)ops.size();
+        int nops = (int)terms_ops.size();
+        MettsLocalSweep const sweep = metts_local_sweep(terms_ops);
+        std::vector<MPO> ops(nops); // empty where the sweep measures it
+        for (int k=0; k<nops; ++k)
+            if (!sweep.served[k]) ops[k] = mpo_from_terms(terms_ops[k]);
         double beta_half = 1.0/(2.0*T);
         int nsteps = std::max(1,(int)std::ceil(beta_half/dbeta_half_step));
         Cplx dt = Cplx(0.0,-1.0)*(beta_half/double(nsteps));
@@ -3462,7 +3498,10 @@ class Chain
             MPS phi = metts_imaginary_evolve(cps,nsteps,dt,niter,plan,gse_order);
             if (it>=nwarmup)
                 {
-                for (int k=0; k<nops; ++k) samples[k].push_back(innerC(phi,ops[k],phi));
+                auto const local = metts_measure_local(sweep,phi);
+                for (int k=0; k<nops; ++k)
+                    samples[k].push_back(sweep.served[k]
+                            ? local[k] : innerC(phi,ops[k],phi));
                 }
             cps = collapse_to_cps(phi,basis_ops[it % nbasis],rng,eigcache);
             }
@@ -3514,6 +3553,11 @@ class Chain
     // METTS sample converges to C_AB(t), for the same reason
     // metts_vev()'s own plain average converges to <A>_beta -- see that
     // method's comment above.
+    //
+    // With gse_order>1 the first METTS_GSE_STEPS steps in real time take
+    // the expansion of the imaginary-time leg, on both states: where every
+    // term that moves the excitation of B|phi> skips a site, the two-site
+    // step never moves it off the site of B.
     //
     // Returns (means,stderrs), each a length-nt array over
     // t=0,dt,...,(nt-1)*dt -- same (means,stderrs) convention as
@@ -3583,11 +3627,17 @@ class Chain
                 double normv0 = std::sqrt(innerC(v,v).real());
                 v /= normv0;
                 MPS w = phi;
+                int const nexpand = gse_order>1 ? METTS_GSE_STEPS : 0;
                 for (int k=0; k<nt; ++k)
                     {
                     samples[k].push_back(normv0*innerC(w,A,v));
                     if (k<nt-1)
                         {
+                        if (k<nexpand)
+                            {
+                            v = metts_expand_real_time(v,dtr,gse_order);
+                            w = metts_expand_real_time(w,dtr,gse_order);
+                            }
                         v = tdvp_step(H_,v,dtr,2,tdvp_niter);
                         v.normalize();
                         w = tdvp_step(H_,w,dtr,2,tdvp_niter);
@@ -8517,6 +8567,156 @@ class Chain
                 cache[key] = MettsEigBasis{U,uniqueIndex(U,opT)};
                 }
         return cache;
+        }
+
+    // <phi|A|phi> of many operators from one sweep over phi, the port of
+    // pyitensor/metts.py's LocalSweep. The served operators are sums of
+    // terms on at most two sites, and their values are read off the
+    // transfer environments of phi, with no MPO. A key is the one-site
+    // operators of a term by ascending site, each one its names in written
+    // order, so in the map the pairs of one left operator follow each other
+    // by ascending right site. Dense sites only, as METTS.
+    using MettsSiteOp = std::pair<int,std::vector<std::string>>;
+    using MettsKey = std::vector<MettsSiteOp>;
+    struct MettsLocalSweep
+        {
+        std::vector<bool> served;
+        std::vector<std::vector<std::pair<int,Cplx>>> weights; // value, coefficient
+        std::map<MettsKey,int> values;
+        std::map<MettsSiteOp,std::vector<ITensor>> tensors; // in the order they act
+        };
+
+    // The sweep of the operators of terms_ops it can measure: it serves
+    // none when one MPO each folds fewer site tensors, N per operator
+    // (local_sweep() there). A fermionic name (it starts with C) keeps the
+    // MPO, whose builder threads the string.
+    MettsLocalSweep
+    metts_local_sweep(std::vector<std::vector<MOTerm>> const& terms_ops) const
+        {
+        int N = sites_.length();
+        MettsLocalSweep sw;
+        sw.served.assign(terms_ops.size(),false);
+        sw.weights.resize(terms_ops.size());
+        long nserved = 0;
+        for (size_t k=0; k<terms_ops.size(); ++k)
+            {
+            std::vector<std::pair<MettsKey,Cplx>> found;
+            bool local = true;
+            for (auto const& t : terms_ops[k])
+                {
+                std::map<int,std::vector<std::string>> by_site;
+                for (auto const& f : t.factors)
+                    {
+                    if (f.name.empty() || f.name[0]=='C' || f.site<1 || f.site>N)
+                        local = false;
+                    else if (f.name!="Id") by_site[f.site].push_back(f.name);
+                    }
+                if (by_site.size()>2) local = false;
+                if (!local) break;
+                MettsKey key;
+                for (auto const& s : by_site)
+                    key.push_back(MettsSiteOp(s.first,s.second));
+                found.push_back(std::make_pair(key,t.coef));
+                }
+            if (!local) continue;
+            sw.served[k] = true;
+            ++nserved;
+            for (auto const& f : found)
+                {
+                int next = (int)sw.values.size();
+                int v = sw.values.insert(std::make_pair(f.first,next)).first->second;
+                sw.weights[k].push_back(std::make_pair(v,f.second));
+                }
+            }
+        std::map<MettsSiteOp,int> last; // the last right site of each left one
+        for (auto const& kv : sw.values)
+            {
+            for (auto const& o : kv.first) sw.tensors[o];
+            if (kv.first.size()==2) last[kv.first[0]] = kv.first[1].first;
+            }
+        long folds = 2L*N+(long)sw.tensors.size();
+        for (auto const& l : last) folds += l.second-l.first.first;
+        if (nserved<2 || folds>N*nserved)
+            {
+            sw.served.assign(terms_ops.size(),false);
+            sw.values.clear();
+            sw.tensors.clear();
+            return sw;
+            }
+        for (auto& o : sw.tensors)
+            {
+            auto const& names = o.first.second;
+            for (int j=(int)names.size()-1; j>=0; --j)
+                o.second.push_back(op(sites_,names[j],o.first.first));
+            }
+        return sw;
+        }
+
+    std::vector<Cplx>
+    metts_measure_local(MettsLocalSweep const& sw, MPS const& phi) const
+        {
+        std::vector<Cplx> out(sw.served.size(),Cplx(0.0,0.0));
+        if (sw.values.empty()) return out;
+        int N = length(phi);
+        // bras with their links primed; the site index stays shared
+        std::vector<ITensor> bra(N+1);
+        for (int i=1; i<=N; ++i)
+            {
+            bra[i] = dag(phi(i));
+            if (i>1) bra[i] = prime(bra[i],commonIndex(phi(i-1),phi(i)));
+            if (i<N) bra[i] = prime(bra[i],commonIndex(phi(i),phi(i+1)));
+            }
+        // Fold site i into an environment on either side (an empty one is
+        // the edge of the chain), with the operators of `on` on the ket.
+        auto fold = [&](ITensor const& E, int i,
+                        std::vector<ITensor> const* on) -> ITensor
+            {
+            ITensor T = phi(i);
+            if (on)
+                for (auto const& M : *on)
+                    {
+                    T = T*M;
+                    T.noPrime(TagSet("Site"));
+                    }
+            if (E) T = E*T;
+            return T*bra[i];
+            };
+        std::vector<ITensor> L(N+2), R(N+2); // L[i]: sites 1..i, R[i]: i..N
+        for (int i=1; i<N; ++i) L[i] = fold(L[i-1],i,nullptr);
+        for (int i=N; i>=1; --i) R[i] = fold(R[i+1],i,nullptr);
+        std::map<MettsSiteOp,ITensor> blocks; // closed on their right
+        auto close = [&](ITensor const& E, MettsSiteOp const& o) -> Cplx
+            {
+            ITensor& B = blocks[o];
+            if (!B) B = fold(R[o.first+1],o.first,&sw.tensors.at(o));
+            if (!E) return eltC(B);
+            return eltC(E*B);
+            };
+        std::vector<Cplx> values(sw.values.size());
+        MettsSiteOp const* left = nullptr;
+        ITensor run;
+        int at = 0;
+        for (auto const& kv : sw.values)
+            {
+            auto const& key = kv.first;
+            if (key.empty()) values[kv.second] = eltC(R[1]);
+            else if (key.size()==1)
+                values[kv.second] = close(L[key[0].first-1],key[0]);
+            else
+                {
+                if (!left || *left!=key[0])
+                    {
+                    left = &key[0];
+                    at = key[0].first;
+                    run = fold(L[at-1],at,&sw.tensors.at(key[0]));
+                    }
+                while (at+1<key[1].first) { ++at; run = fold(run,at,nullptr); }
+                values[kv.second] = close(run,key[1]);
+                }
+            }
+        for (size_t k=0; k<sw.weights.size(); ++k)
+            for (auto const& w : sw.weights[k]) out[k] += w.second*values[w.first];
+        return out;
         }
 
     // A random CPS: at each site, uniformly picks one eigenstate of the

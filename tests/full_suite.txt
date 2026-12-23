@@ -683,3 +683,4 @@ tests/test_ysr_spin.py::test_stm_spectrum_dmrg_against_ed[3/2--0.04-3-python]
 tests/test_ysr_surrogate.py::test_four_spins_sector_solves_hold_one_electron_per_spin
 tests/test_ysr_zaverage.py::test_subgap_pole_is_the_parity_gap
 tests/test_ysr_zaverage.py::test_task_poles_are_the_bdg_poles_at_zero_coupling
+tests/test_audit_2026_12_23_metts9.py::test_magnon_hopping_over_a_site[julia_live]

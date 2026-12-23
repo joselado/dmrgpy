@@ -274,8 +274,9 @@ def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None):
     the error is set by the dimensionless step and the order alone, and it
     converges as step^k. The polynomial is applied as its k linear factors
     (1 - dtau*(H-E_ref)/r_j) over its complex roots, i.e. k applications
-    of a MultiOperator per step and nothing else, so this runs on every
-    backend. dbeta, if given, is an additional cap on dtau in the
+    of an operator per step and nothing else, so this runs on every
+    backend; each factor is built once for all the steps. dbeta, if given,
+    is an additional cap on dtau in the
     Hamiltonian's own units (what dbeta alone used to be).
 
     What this replaced, and why each part had to go (2026-09-25b audit,
@@ -313,15 +314,20 @@ def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None):
     dtau = beta_half/nst # the step actually taken
     eref = 0.5*(emin+emax) # middle of the spectrum, see above
     coefs = [dtau/r for r in taylor_exp_roots(order)]
-    # (1 - a*(H-eref)) as one operator per root. On the ED backend each is
-    # assembled into a matrix once, rather than on every application
+    # (1 - a*(H-eref)) as one operator per root, assembled once, into a
+    # matrix on ED and into an MPO on DMRG, rather than on every application
     from .edtk.edchain import State
     if isinstance(wf,State):
         import scipy.sparse as sp
         hm = sp.csr_matrix(wf.MBO.MO2matrix(h))
         one = sp.identity(hm.shape[0],dtype=complex,format="csr")
         factors = [(1.+a*eref)*one - a*hm for a in coefs]
-    else: factors = [(1.+a*eref) - a*h for a in coefs]
+    else:
+        if sc.itensor_version in (2,3,"python"):
+            # the session builds at the mpomaxm it was last sent
+            from .mpsalgebra import push_sweep_params
+            push_sweep_params(sc)
+        factors = [sc.toMPO((1.+a*eref) - a*h) for a in coefs]
     # One generator for the sketched applies of all the steps
     # (sketchstream.py): with a draw of seed 0 at every factor the error of
     # the sketch was correlated from step to step, and on 10 spins

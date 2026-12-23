@@ -118,6 +118,8 @@ class Mixed_Spin_Fermion_Chain(Many_Body_Chain):
         Many_Body_Chain.__init__(self, phys_types, **kwargs)
         self.kind = kinds # "spin" or "fermion" per logical location
         self.phys_index = phys_index
+        # orbitals per logical location, for the one-sweep correlators
+        self.site_cells = tuple(2 if k=="fermion" else 1 for k in kinds)
         self.use_ampo_hamiltonian = True # use ampo
         n = len(sitesin)
         # per-physical-site fermionic operators (only meaningful at the

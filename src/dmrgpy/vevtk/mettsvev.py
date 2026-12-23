@@ -1133,7 +1133,9 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
         expensive part of this method, and every backend's metts_vev
         already samples every requested operator off the same chain of
         METTS states, so measuring several operators this way is far
-        cheaper than calling metts_vev once per operator.
+        cheaper than calling metts_vev once per operator. On "python" and
+        v3 a list of one- and two-site operators (a profile, all pairs) is
+        read off one sweep over each sample.
     njobs: run njobs independent METTS Markov chains in parallel worker
         processes and pool their statistics -- itensor_version="python"
         only (see pyitensor.metts.metts_thermal_average's own docstring

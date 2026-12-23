@@ -60,7 +60,7 @@ import numpy as np
 
 from . import backend as bk
 from .index import Index, reseed_id_counter_past
-from .mpscontainer import MPO, MPS
+from .mpscontainer import MPO, MPS, _link_at
 from .mpsalgebra import applyMPO, inner, mpo_is_hermitian
 from .mpsalgebra import sum as chain_sum
 from .tdvp import tdvp_step
@@ -232,7 +232,9 @@ def collapse_to_cps(psi, sites, opname, rng, eigcache=None):
     return new_cps, outcomes
 
 
-GSE_STEPS = 2 # leading steps of a METTS sample preceded by an expansion
+# leading steps preceded by an expansion, of each sample in imaginary time
+# and of both of its states in real time
+GSE_STEPS = 2
 GSE_CUTOFF = 1e-8 # cutoff of that expansion, the tdvp_gse_cutoff default
 
 
@@ -258,6 +260,41 @@ def _minus_constant(H, e):
         tensors.append(ITensor(inds, bk.eye(phys[0].dim).reshape(
             tuple(ind.dim for ind in inds))))
     return chain_sum(H, MPO(tensors) * (-e))
+
+
+def _expand(psi, H, dt, order, maxdim):
+    """psi with its bonds enlarged by a global subspace expansion of Krylov
+    order `order` (gse.py), the same state. The Krylov vectors are those of
+    H minus the energy of psi under the rule of _step_shift for a step dt:
+    H psi = E psi + (H - E) psi, and the relative cutoff on H psi drops the
+    second part, which holds every new direction, once its weight
+    (Delta H/E)^2 is below the cutoff. v3's Chain::metts_expand is the
+    same."""
+    from .gse import global_subspace_expand
+    e = _step_shift(psi, H, dt)
+    K = H if e == 0.0 else _minus_constant(H, e)
+    with bk.pad_bonds_suspended():
+        return global_subspace_expand(K, psi, order, GSE_CUTOFF,
+                                      maxdim=maxdim, bond_maxdim=maxdim,
+                                      route="METTS")
+
+
+def _expand_real_time(psi, H, dt, order, maxdim):
+    """_expand before a real-time step, where it is needed: some bond of
+    psi is below min(maxdim, the local space on either side). Under
+    backend.set_pad_bonds every bond has the pad width, whatever its rank,
+    so there the expansion always runs (it drops the padding first). A zero
+    state has no Krylov vector and is returned as it is."""
+    from ..timedependent import bonds_below_full
+    n = psi.length()
+    links = [_link_at(psi, b, b + 1).dim for b in range(1, n)]
+    dims = [next(ind.dim for ind in psi.A(i).inds if ind.hastags("Site"))
+            for i in range(1, n + 1)]
+    if not bk.pad_bonds() and not bonds_below_full(dims, links, maxdim):
+        return psi
+    if not abs(inner(psi, psi)) > 0.0:
+        return psi
+    return _expand(psi, H, dt, order, maxdim)
 
 
 def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
@@ -290,19 +327,9 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     on v3 the expansion at the chain's cutoff of 1e-12 kept directions
     of rounding size at the ends of the chain, where the bond already
     holds the whole space, and changed the state (fidelity 0.95 on the
-    spin-1 star). The Krylov vectors are those of H minus the energy of
-    psi under the rule of _step_shift: H psi = E psi + (H - E) psi, and
-    the relative cutoff on H psi drops the second part, which holds every
-    new direction, once its weight (Delta H/E)^2 is below the cutoff.
-    v3's Chain::metts_imaginary_evolve does the same."""
+    spin-1 star). v3's Chain::metts_imaginary_evolve does the same."""
     def expand(psi):
-        from .gse import global_subspace_expand
-        e = _step_shift(psi, H, dbeta_half / nsteps)
-        K = H if e == 0.0 else _minus_constant(H, e)
-        with bk.pad_bonds_suspended():
-            return global_subspace_expand(K, psi, gse_order, GSE_CUTOFF,
-                                          maxdim=maxdim, bond_maxdim=maxdim,
-                                          route="METTS")
+        return _expand(psi, H, dbeta_half / nsteps, gse_order, maxdim)
     nexpand = GSE_STEPS if gse_order > 1 else 0
     if implicit is not None:
         # the implicit steps of a logarithmic grid (implicit.py,
@@ -329,14 +356,151 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     return psi
 
 
+class LocalSweep:
+    """<phi|A|phi> of many operators from one sweep over phi. The served
+    operators are sums of terms on at most two sites; their one-site and
+    two-site values are read off the transfer environments of phi, with no
+    MPO. values are those of <phi|A|phi> as inner() gives them, phi not
+    renormalized. Every step takes the namespace of backend.py, and the
+    values come to the host in one transfer per sample.
+
+    terms: {position of the operator in the list: its _local_terms}; nops:
+    the length of that list, for which measure() returns one entry each,
+    zero for an operator that is not served."""
+
+    def __init__(self, sites, terms, nops):
+        self.served = frozenset(terms)
+        self.nops = nops
+        self.keys = sorted({key for t in terms.values() for _, key in t})
+        where = {key: v for v, key in enumerate(self.keys)}
+        entries = [(k, where[key], c) for k, t in terms.items() for c, key in t]
+        self.rows = np.array([e[0] for e in entries], dtype=int)
+        self.cols = np.array([e[1] for e in entries], dtype=int)
+        self.coefs = np.array([e[2] for e in entries], dtype=complex)
+        self.mats = {}
+        for i, names in {op for key in self.keys for op in key}:
+            M = np.eye(sites.dim(i), dtype=complex)
+            for name in names:  # the written order, the last acts first
+                M = M @ _site_operator_matrix(sites, name, i)
+            self.mats[(i, names)] = bk.asarray(M)
+
+    def folds(self, n):
+        """Site tensors that one sweep over n sites folds: both families of
+        environments, a block per one-site operator, and the walk from the
+        left operator of the pairs to their last right one."""
+        last = {}
+        for key in self.keys:
+            if len(key) == 2:
+                last[key[0]] = key[1][0]  # the keys are sorted
+        return 2 * n + len(self.mats) + sum(b - op[0] for op, b in last.items())
+
+    def measure(self, phi):
+        xp = bk.xp()
+        n = phi.length()
+        A = [None] * (n + 1)  # (left link, site, right link)
+        for i in range(1, n + 1):
+            left, right = _link_at(phi, i, i - 1), _link_at(phi, i, i + 1)
+            s = next(ind for ind in phi.A(i).inds if ind.hastags("Site"))
+            arr = phi.A(i).transpose_to(
+                tuple(ind for ind in (left, s, right) if ind is not None))
+            A[i] = arr.reshape(left.dim if left is not None else 1, s.dim,
+                               right.dim if right is not None else 1)
+
+        # environments and blocks are (ket link, bra link); an operator
+        # matrix is (out, in) and acts on the ket
+        def fold_left(E, i, op=None):
+            T = xp.tensordot(E, A[i], (0, 0))  # bra link, site, ket link
+            if op is None:
+                return xp.tensordot(T, A[i].conj(), ([0, 1], [0, 1]))
+            T = xp.tensordot(T, self.mats[op], (1, 1))  # bra, ket, site
+            return xp.tensordot(T, A[i].conj(), ([0, 2], [0, 1]))
+
+        def fold_right(E, i, op=None):
+            T = xp.tensordot(A[i], E, (2, 0))  # ket link, site, bra link
+            if op is None:
+                return xp.tensordot(T, A[i].conj(), ([1, 2], [1, 2]))
+            T = xp.tensordot(T, self.mats[op], (1, 1))  # ket, bra, site
+            return xp.tensordot(T, A[i].conj(), ([2, 1], [1, 2]))
+
+        one = bk.asarray(np.ones((1, 1), dtype=complex))
+        L, R = [one] * (n + 1), [one] * (n + 1)  # L[i]: 1..i, R[i]: i+1..n
+        for i in range(1, n):
+            L[i] = fold_left(L[i - 1], i)
+        for i in range(n, 0, -1):
+            R[i - 1] = fold_right(R[i], i)
+        blocks = {}  # an operator on site i closed on its right
+
+        def block(op):
+            if op not in blocks:
+                blocks[op] = fold_right(R[op[0]], op[0], op)
+            return blocks[op]
+
+        out, left, at, run = [], None, 0, None
+        for key in self.keys:
+            if len(key) == 0:  # a constant
+                out.append(R[0][0, 0])
+            elif len(key) == 1:
+                out.append(xp.sum(L[key[0][0] - 1] * block(key[0])))
+            else:  # the pairs of one left operator follow each other
+                if key[0] != left:
+                    left, at = key[0], key[0][0]
+                    run = fold_left(L[at - 1], at, left)
+                while at + 1 < key[1][0]:
+                    at += 1
+                    run = fold_left(run, at)
+                out.append(xp.sum(run * block(key[1])))
+        values = np.zeros(self.nops, dtype=complex)
+        if out:
+            np.add.at(values, self.rows,
+                      self.coefs * bk.to_host(xp.stack(out))[self.cols])
+        return values
+
+
+def _local_terms(terms, n):
+    """The terms (MultiOperator.to_terms()) of an operator on n sites as
+    [(coefficient, ((site, names), ...))], sites ascending, when each acts
+    on at most two sites, and None otherwise, or when a factor is fermionic
+    (its name starts with C) and the MPO builder threads its string."""
+    out = []
+    for coef, factors in terms:
+        by_site = {}
+        for name, i in factors:
+            if name.startswith("C") or not 1 <= i <= n:
+                return None
+            if name != "Id":
+                by_site.setdefault(i, []).append(name)
+        if len(by_site) > 2:
+            return None
+        out.append((complex(coef), tuple((i, tuple(names)) for i, names
+                                         in sorted(by_site.items()))))
+    return out
+
+
+def local_sweep(sites, terms_ops):
+    """The LocalSweep of the operators of terms_ops that it can measure,
+    or None when one MPO each folds fewer site tensors, n per operator: a
+    single operator, or a few that hold all pairs. v3's
+    Chain::metts_local_sweep has the same rule."""
+    n = sites.length()
+    local = {k: _local_terms(terms, n) for k, terms in enumerate(terms_ops)}
+    local = {k: terms for k, terms in local.items() if terms is not None}
+    if len(local) < 2:
+        return None
+    sweep = LocalSweep(sites, local, len(terms_ops))
+    return sweep if sweep.folds(n) <= n * len(local) else None
+
+
 def _metts_single_chain(H, sites, ops, beta, nsamples, nwarmup,
                          dbeta_half_step, cutoff, maxdim, basis_ops,
-                         initial_cps, seed, niter, implicit=None, gse_order=3):
+                         initial_cps, seed, niter, implicit=None, gse_order=3,
+                         sweep=None):
     """One full METTS Markov chain (nwarmup discarded + nsamples retained
     iterations), sequential -- the body metts_thermal_average() always ran
     before njobs= was added. Returns (means, stderrs, nsamples) -- the
     trailing nsamples is only needed by _pool_chain_results() below, to
-    weight/combine several independent chains' statistics correctly."""
+    weight/combine several independent chains' statistics correctly.
+    `sweep` (local_sweep()) measures the operators whose entry in ops is
+    None."""
     rng = np.random.default_rng(seed)
     beta_half = beta / 2.0
     nsteps = max(1, int(np.ceil(beta_half / dbeta_half_step)))
@@ -353,8 +517,9 @@ def _metts_single_chain(H, sites, ops, beta, nsamples, nwarmup,
                                     hermitian=herm, implicit=implicit,
                                     gse_order=gse_order)
         if it >= nwarmup:
+            local = sweep.measure(phi) if sweep is not None else None
             for j, A in enumerate(ops):
-                samples[j].append(inner(phi, A, phi))
+                samples[j].append(local[j] if A is None else inner(phi, A, phi))
         basis = basis_ops[it % nbasis]
         cps, _ = collapse_to_cps(phi, sites, basis, rng, eigcache)
 
@@ -380,7 +545,7 @@ def _max_index_id(sites, H, ops, initial_cps=None):
     max_id = -1
     for i in range(1, sites.length() + 1):
         max_id = max(max_id, sites.si(i).id)
-    chains = [H] + list(ops)
+    chains = [H] + [A for A in ops if A is not None]
     if initial_cps is not None:
         chains.append(initial_cps)
     for chain in chains:
@@ -439,9 +604,11 @@ def _pool_chain_results(results, nops):
 def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
                            dbeta_half_step=0.05, cutoff=1e-10, maxdim=200,
                            basis_ops=("Sz",), initial_cps=None, seed=None,
-                           niter=30, njobs=1, implicit=None, gse_order=3):
+                           niter=30, njobs=1, implicit=None, gse_order=3,
+                           sweep=None):
     """Estimate Tr[A e^{-beta H}]/Tr[e^{-beta H}] for each MPO A in `ops`
-    via METTS sampling (arXiv:1002.1305).
+    via METTS sampling (arXiv:1002.1305). An entry of `ops` is None where
+    `sweep`, a LocalSweep over the same list, measures the operator.
 
     beta: inverse temperature (1/T).
     nsamples: number of retained METTS samples, after nwarmup discarded
@@ -510,7 +677,7 @@ def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
         means, stderrs, _ = _metts_single_chain(
             H, sites, ops, beta, nsamples, nwarmup, dbeta_half_step,
             cutoff, maxdim, basis_ops, initial_cps, seed, niter, implicit,
-            gse_order)
+            gse_order, sweep)
         return means, stderrs
 
     if initial_cps is not None:
@@ -523,13 +690,14 @@ def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
         means, stderrs, _ = _metts_single_chain(
             H, sites, ops, beta, chunk_sizes[0], nwarmup, dbeta_half_step,
             cutoff, maxdim, basis_ops, None, seed, niter, implicit,
-            gse_order)
+            gse_order, sweep)
         return means, stderrs
 
     seeds = np.random.SeedSequence(seed).spawn(len(chunk_sizes))
     tasks = [
         (H, sites, ops, beta, n_local, nwarmup, dbeta_half_step, cutoff,
-         maxdim, basis_ops, None, seeds[k], niter, implicit, gse_order)
+         maxdim, basis_ops, None, seeds[k], niter, implicit, gse_order,
+         sweep)
         for k, n_local in enumerate(chunk_sizes)
     ]
     # 'spawn', not the Linux default 'fork': confirmed directly this
@@ -602,6 +770,11 @@ def _metts_dynamical_single_chain(H, sites, A, B, beta, nt, dt, nsamples,
     kept = 0
     total_iters = nwarmup + nsamples
     herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
+    # The two-site step sees a term of H only through the two sites it
+    # updates, so where the terms that move the excitation of B|phi> skip a
+    # site, it never leaves the site of B. The first steps in real time are
+    # preceded by the expansion of the imaginary-time leg.
+    nexpand = GSE_STEPS if gse_order > 1 else 0
     for it in range(total_iters):
         phi = imaginary_time_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, niter=niter,
                                     hermitian=herm, implicit=implicit,
@@ -613,6 +786,9 @@ def _metts_dynamical_single_chain(H, sites, A, B, beta, nt, dt, nsamples,
             for k in range(nt):
                 samples[kept, k] = inner(w, A, v)
                 if k < nt - 1:
+                    if k < nexpand:
+                        v = _expand_real_time(v, H, dt, gse_order, tdvp_maxdim)
+                        w = _expand_real_time(w, H, dt, gse_order, tdvp_maxdim)
                     v = tdvp_step(v, H, dt, cutoff=tdvp_cutoff, maxdim=tdvp_maxdim, niter=tdvp_niter,
                                   hermitian=herm)
                     w = tdvp_step(w, H, dt, cutoff=tdvp_cutoff, maxdim=tdvp_maxdim, niter=tdvp_niter,
@@ -692,7 +868,8 @@ def metts_dynamical_correlator(H, sites, A, B, beta, nt, dt, nsamples,
     njobs: as in metts_thermal_average() above -- run njobs independent
         Markov chains in parallel worker processes and pool statistics
         (itensor_version="python" only).
-    gse_order: as in metts_thermal_average() above.
+    gse_order: as in metts_thermal_average() above; the first GSE_STEPS
+        real-time steps of |v_i> and |w_i> take the expansion too.
 
     Returns (means, stderrs): means[k] is the sample-averaged C_AB(k*dt)
     (complex), stderrs[k] its naive iid standard error over nsamples --

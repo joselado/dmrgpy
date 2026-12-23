@@ -106,7 +106,7 @@ def get_onsite_pairing_spinful(self,**kwargs):
     """
     pairs = [(2*i,2*i+1) for i in range(self.ns//2)]
     # an exact zero in a conserved Nf sector (correlator.sector_part)
-    return correlator.sector_vevs(self,[self.C[i]*self.C[j]
+    return correlator.profile_vevs(self,[self.C[i]*self.C[j]
             for (i,j) in pairs],**kwargs)
 
 

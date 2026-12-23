@@ -24,8 +24,9 @@ from .mpobuilder import to_mpo
 from .mpsalgebra import applyMPO, inner, nmultMPO, BatchedBras
 from .mpsalgebra import sum as mps_sum
 from .mpsalgebra import randomMPS, traceC, mpo_dagger, mpo_is_hermitian
-from .mpsalgebra import _fresh_link_copy, sum_many
+from .mpsalgebra import _fresh_link_copy, _mps_arrays_lpr_device, sum_many
 from .mpsalgebra import real_copy, complex_copy_inplace, overlap_matrix
+from .metts import local_sweep as _metts_local_sweep
 from .metts import metts_thermal_average as _metts_thermal_average
 from .metts import imaginary_time_evolve as _metts_imaginary_time_evolve
 from .metts import metts_dynamical_correlator as _metts_dynamical_correlator
@@ -45,7 +46,7 @@ from .tebd import TEBDEvolver as _TEBDEvolver
 from .gse import global_subspace_expand as _global_subspace_expand_fn
 from .cbe import dmrg_cbe as _dmrg_cbe, tdvp_cbe_step as _tdvp_cbe_step_fn
 from .kpm_energy_truncation import energy_truncate as _kpm_energy_truncate
-from .tensor import ITensor, commonIndex, contract_many, dag, delta, noPrime, prime, swapPrime
+from .tensor import ITensor, commonIndex, contract_arrays, contract_many, dag, delta, noPrime, prime, swapPrime
 from . import backend as _bk
 
 _BUILD_CUTOFF = 1e-14  # mo_terms.h's build_mpo() never exposes a cutoff knob at all
@@ -440,6 +441,255 @@ def _odd(names):
     is_fermionic, the rule AutoMPO threads its Jordan-Wigner string by."""
     return sum(1 for x in names if is_fermionic(x)) % 2 == 1
 
+
+class SweepCells:
+    """The one-cell operators of a sweep (sweep_values).
+
+    A cell is one site, or, when `cells` gives the number of sites of every
+    cell from the left, a run of neighbouring sites whose tensors are merged
+    into one: the two spinless sites of an orbital, where a spin operator
+    c^dag_up c_dn is then a one-cell operator. An operator is a tuple of
+    (name, offset) factors multiplied in the written order, the offset
+    counted inside the cell; without `cells` it is given as in _op_names. A
+    fermionic name carries its Jordan-Wigner string over the sites of the
+    cell before it, so an operator odd in total follows the rule of an odd
+    one-site operator, with the parity of the whole cell as the string."""
+
+    def __init__(self, sites, cells=None):
+        n = sites.length()
+        sizes = (1,)*n if cells is None else tuple(int(c) for c in cells)
+        if sum(sizes) != n or min(sizes) < 1:
+            raise ValueError("sweep_measure: cells of %s sites do not cover "
+                             "the %d sites of the chain" % (sizes, n))
+        self.sites, self.sizes = sites, sizes
+        self.merged = cells is not None
+        self.first = [0]  # first site of every cell, 0-based
+        for c in sizes:
+            self.first.append(self.first[-1] + c)
+        codes = tuple(sites.site_codes())
+        self.kind = [codes[self.first[k]:self.first[k + 1]]
+                     for k in range(len(sizes))]
+        self._mats, self._adjoint = {}, {}
+
+    def length(self):
+        return len(self.sizes)
+
+    def operator(self, op):
+        if not self.merged:
+            return tuple((x, 0) for x in _op_names(op))
+        return tuple((str(x), int(o)) for x, o in op)
+
+    def site_factors(self, op, k):
+        """The factors of op on cell k as (name, 1-based site)."""
+        return [(x, self.first[k] + o + 1) for x, o in op]
+
+    @staticmethod
+    def odd(op):
+        return _odd([x for x, _ in op])
+
+    def _factor(self, name, offset, k):
+        if not 0 <= offset < self.sizes[k]:
+            raise IndexError("sweep_measure: no site %d in a cell of %d sites"
+                             % (offset, self.sizes[k]))
+        M = np.ones((1, 1))
+        for l in range(self.sizes[k]):
+            site = self.first[k] + l + 1
+            if l == offset:
+                m = self.sites.site_type(site).matrix(name)
+            elif l < offset and is_fermionic(name):
+                m = self.sites.site_type(site).matrix("F")
+            else:
+                m = np.eye(self.sites.dim(site))
+            M = np.kron(M, m.T)  # (out, in); sites/base.py stores (in, out)
+        return M
+
+    def matrix(self, op, k, string=False):
+        """The (out, in) matrix of op on cell k, times the parity of the
+        cell on its right (which acts first) when `string` is set. Real
+        when no element has an imaginary part."""
+        key = (op, self.kind[k], string)
+        M = self._mats.get(key)
+        if M is None:
+            M = self._factor(*op[0], k)
+            for x, o in op[1:]:
+                M = M @ self._factor(x, o, k)
+            if string:
+                M = M @ np.asarray(self.parity(k))
+            if not np.any(np.imag(M)):
+                M = np.real(M)
+            M = self._mats[key] = _bk.xp().asarray(np.ascontiguousarray(M))
+        return M
+
+    def parity(self, k):
+        """F on every site of cell k, the string of an odd pair."""
+        return self.matrix(tuple(("F", o) for o in range(self.sizes[k])), k)
+
+    def adjoint(self, a, b, k):
+        """Whether b = a^dagger on cell k. When it holds on cells i and j,
+        <a_i b_j> = conj(<a_j b_i>) exactly. False when cell k does not
+        define one of the two, as in a pair of a spin and a boson, or of a
+        spin site and an orbital of two sites."""
+        key = (a, b, self.kind[k])
+        if key not in self._adjoint:
+            try:
+                ma = np.asarray(self.matrix(a, k))
+                mb = np.asarray(self.matrix(b, k))
+            except (ValueError, IndexError):
+                self._adjoint[key] = False
+                return False
+            scale = max(1.0, float(np.max(np.abs(ma))))
+            self._adjoint[key] = bool(np.allclose(mb, ma.conj().T, rtol=0.0,
+                                                  atol=1e-14*scale))
+        return self._adjoint[key]
+
+
+def sweep_requests(ops, ones, twos):
+    """The `ones` and `twos` of a sweep_measure call with their operators in
+    the form of `ops` (a SweepCells), checked: every cell is in the chain,
+    and no odd one-cell operator and no pair of one odd and one even
+    operator, whose string runs to the end of the chain."""
+    n = ops.length()
+    ones = [(ops.operator(a), [int(s) for s in where]) for a, where in ones]
+    twos = [(ops.operator(a), ops.operator(b),
+             [(int(i), int(j)) for i, j in pairs]) for a, b, pairs in twos]
+
+    def text(op):
+        return "*".join(x for x, _ in op)
+
+    def in_chain(s):
+        if not 0 <= s < n:
+            raise IndexError("sweep_measure: site %d outside the chain's "
+                             "sites 0..%d" % (s, n - 1))
+    for a, where in ones:
+        if ops.odd(a):
+            raise ValueError(
+                "sweep_measure: %s is odd under fermion parity, so its "
+                "Jordan-Wigner string runs to the end of the chain; "
+                "take it from the per-term vev" % (text(a),))
+        for s in where:
+            in_chain(s)
+    for a, b, pairs in twos:
+        if ops.odd(a) != ops.odd(b):
+            raise ValueError(
+                "sweep_measure: the pair %s, %s mixes a fermion-odd and "
+                "an even operator, whose string runs to the end of the "
+                "chain; take it from the per-term vev" % (text(a), text(b)))
+        for i, j in pairs:
+            in_chain(i)
+            in_chain(j)
+    return ones, twos
+
+
+def _sweep_fold(L, A, O=None):
+    """The left environment L (ket link, bra link) moved over one site, with
+    the (out, in) operator O on it when given."""
+    T = contract_arrays(L, A, [0], [0])  # (bra link, s, r)
+    if O is None:
+        return contract_arrays(T, A.conj(), [0, 1], [0, 1])
+    T = contract_arrays(T, O, [1], [1])  # (bra link, r, s out)
+    return contract_arrays(T, A.conj(), [0, 2], [0, 1])
+
+
+def sweep_values(ops, arrays, ones, twos):
+    """The values of the `ones` and `twos` of sweep_requests from one walk
+    over the site arrays of a state: (list of arrays for ones, list of
+    arrays for twos, <wf|wf>). `arrays` is a function that returns the
+    arrays (left link, site, right link), in any gauge; it is called after
+    every operator matrix is built, so that a name without one raises first.
+
+    What does not depend on the left end of a pair is built once: a pass
+    from the right makes, for every cell b and every operator that ends
+    there, the block of cell b with that operator, closed on the rest of the
+    chain, chi^2 numbers. The walk from a left end then costs one fold of
+    O(chi^3 d) per cell, and each value a sum over the block. A state with
+    no imaginary part at all runs in float64. The arrays are those of
+    backend.py's namespace, so this runs on a device as well."""
+    xp = _bk.xp()
+    # The plan. A slot is (output array, index, how): how is 0 for the
+    # value, 1 for minus it, 2 for its conjugate.
+    out1 = [np.zeros(len(where), dtype=complex) for _, where in ones]
+    out2 = [np.zeros(len(pairs), dtype=complex) for _, _, pairs in twos]
+    local = {}  # cell -> {operator: [slot]}, one-cell values and pairs i = j
+    walks = {}  # left cell -> {left operator: {right cell: {right: [slot]}}}
+    for (a, where), arr in zip(ones, out1):
+        for k, s in enumerate(where):
+            local.setdefault(s, {}).setdefault(a, []).append((arr, k, 0))
+    for (na, nb, pairs), arr in zip(twos, out2):
+        # how of a lower entry with its own walk: minus when both are odd
+        low = 1 if ops.odd(na) else 0
+        for k, (i, j) in enumerate(pairs):
+            if i == j:
+                local.setdefault(i, {}).setdefault(na + nb, []).append(
+                    (arr, k, 0))
+                continue
+            if i < j:
+                a, left, b, right, how = i, na, j, nb, 0
+            elif ops.adjoint(na, nb, i) and ops.adjoint(na, nb, j):
+                a, left, b, right, how = j, na, i, nb, 2
+            else:
+                a, left, b, right, how = j, nb, i, na, low
+            walks.setdefault(a, {}).setdefault(left, {}).setdefault(
+                b, {}).setdefault(right, []).append((arr, k, how))
+    ends = {k: dict.fromkeys(items) for k, items in local.items()}
+    for a, lefts in walks.items():
+        for left, targets in lefts.items():
+            ops.matrix(left, a, ops.odd(left))
+            for b, rights in targets.items():
+                ends.setdefault(b, {}).update(dict.fromkeys(rights))
+    for b, items in ends.items():
+        for x in items:
+            ops.matrix(x, b)
+
+    A = [xp.asarray(a) for a in arrays()]
+    if not any(xp.iscomplexobj(a) and bool(xp.any(a.imag != 0)) for a in A):
+        A = [a.real for a in A]
+    if not _bk.is_device():
+        A = [np.ascontiguousarray(a) for a in A]
+    if ops.merged:
+        cells = []
+        for k in range(ops.length()):
+            T = A[ops.first[k]]
+            for B in A[ops.first[k] + 1:ops.first[k + 1]]:
+                T = contract_arrays(T, B, [2], [0])  # (l, s, s', r)
+                T = T.reshape(T.shape[0], -1, T.shape[3])
+            cells.append(T)
+        A = cells
+
+    blocks = {}  # (cell, operator) -> (ket link, bra link) array
+    R = xp.ones((1, 1), dtype=A[-1].dtype)
+    for k in range(len(A) - 1, -1, -1):
+        bra = A[k].conj()
+        X = contract_arrays(A[k], R, [2], [0])  # (ket link, s, bra r)
+        for x in ends.get(k, ()):
+            T = contract_arrays(X, ops.matrix(x, k), [1], [1])
+            blocks[k, x] = contract_arrays(T, bra, [2, 1], [1, 2])
+        R = contract_arrays(X, bra, [1, 2], [1, 2])
+    norm = complex(R[0, 0])
+
+    def put(L, block, slots):
+        val = complex(L.reshape(-1) @ block.reshape(-1))
+        for arr, k, how in slots:
+            arr[k] = val if how == 0 else (-val if how == 1 else np.conj(val))
+
+    last = max(set(local) | set(walks), default=-1)
+    L = xp.ones((1, 1), dtype=A[0].dtype)
+    for a in range(last + 1):
+        for x, slots in local.get(a, {}).items():
+            put(L, blocks[a, x], slots)
+        for left, targets in walks.get(a, {}).items():
+            string = ops.odd(left)
+            run = _sweep_fold(L, A[a], ops.matrix(left, a, string))
+            pos = a  # run holds the cells up to pos
+            for b in sorted(targets):
+                while pos < b - 1:
+                    pos += 1
+                    run = _sweep_fold(run, A[pos],
+                                      ops.parity(pos) if string else None)
+                for right, slots in targets[b].items():
+                    put(run, blocks[b, right], slots)
+        if a < last:
+            L = _sweep_fold(L, A[a])
+    return out1, out2, norm
 
 
 def kpm_doubling_gap(doubled, direct):
@@ -1989,11 +2239,15 @@ class Chain:
         off on 4 to 6 sites (2026-12-18b audit). Read off the terms and
         the bond dimensions, so a nearest-neighbour chain keeps its numbers
         bit for bit. mpscpp3/chain_session.h's start_takes_expansion is the
-        same rule."""
+        same rule. Bonds padded to a fixed width (backend.set_pad_bonds)
+        do not show their rank and count as below full; the expansion drops
+        the padding first."""
         from ..timedependent import terms_skip_a_site, bonds_below_full
         n = psi.length()
         if n < 2 or not terms_skip_a_site(terms):
             return False
+        if _bk.pad_bonds():
+            return True
         return bonds_below_full([self.site_dim(i) for i in range(1, n + 1)],
                                 _bond_dims(psi), int(cap))
 
@@ -2495,37 +2749,16 @@ class Chain:
 
     # -- one-sweep measurements ------------------------------------------
     #
-    # The algorithm of ITensorMPS.jl's expect and correlation_matrix(psi,
-    # A, B) (ITensorMPS.jl 0.4.2, src/mps.jl): move the orthogonality
-    # centre along the chain once, measure a one-site operator on the
-    # centre tensor alone, and walk an environment to the right of each
-    # site i for the pairs (i, j). Nothing builds an MPO, so a profile
-    # costs n position moves instead of n MPO builds and n contractions of
-    # the whole chain. The Jordan-Wigner convention is that of the
-    # per-term path, AutoMPO's (autompo.HTerm.add and resolve), so every
-    # entry is the inner(wf, MPO, wf) of expect_per_site and
-    # correlation_per_pair, the references these are checked against.
-
-    def _sweep_matrix(self, names, site, string=False):
-        """Host matrix, in the (in, out) storage of sites/base.py, of the
-        product names[0]*names[1]*... on one site, times F on the right
-        (F acts first) when `string` is set: the "A * F" AutoMPO puts on
-        the left end of a fermionic pair."""
-        st = self.sites.site_type(site)
-        mat = st.matrix(names[0])
-        for x in names[1:]:
-            mat = st.matrix(x) @ mat  # storage of a product is reversed
-        if string:
-            mat = st.matrix("F") @ mat
-        return mat
-
-    def _sweep_adjoint(self, names_a, names_b, site):
-        """Whether B = A^dagger as site matrices at this site. When it
-        holds at sites i and j, <A_i B_j> = conj(<A_j B_i>) exactly."""
-        ma = self._sweep_matrix(names_a, site)
-        mb = self._sweep_matrix(names_b, site)
-        scale = max(1.0, float(np.max(np.abs(ma))))
-        return bool(np.allclose(mb, ma.conj().T, rtol=0.0, atol=1e-14*scale))
+    # The walk of ITensorMPS.jl's expect and correlation_matrix(psi, A, B)
+    # (ITensorMPS.jl 0.4.2, src/mps.jl), an environment to the right of
+    # each site i for the pairs (i, j), with the closing site of a pair
+    # built once for every i (sweep_values, which v3sweep.py shares).
+    # Nothing builds an MPO, so a profile costs a few folds per site
+    # instead of n MPO builds and n contractions of the whole chain. The
+    # Jordan-Wigner convention is that of the per-term path, AutoMPO's
+    # (autompo.HTerm.add and resolve), so every entry is the
+    # inner(wf, MPO, wf) of expect_per_site and correlation_per_pair, the
+    # references these are checked against.
 
     def _sector_key(self, factors):
         codes = self.sites.site_codes()
@@ -2559,9 +2792,9 @@ class Chain:
                                   [(1.0, list(factors))])
             done.add(key)
 
-    def sweep_measure(self, wf, ones=(), twos=()):
+    def sweep_measure(self, wf, ones=(), twos=(), cells=None):
         """Several one-site profiles and two-point entries of one state in
-        one sweep of its orthogonality centre.
+        one sweep.
 
         `ones` is a list of (name, sites): <wf|O_s|wf> for each 0-based
         site s. `twos` is a list of (nameA, nameB, pairs): <wf|A_i B_j|wf>
@@ -2569,6 +2802,10 @@ class Chain:
         tuple of names multiplied on one site. Returns (list of arrays for
         ones, list of arrays for twos), in the order given. Not
         renormalized: these are the raw inner(wf, MPO, wf).
+
+        `cells`, the number of sites of every cell from the left, merges
+        neighbouring sites into one (SweepCells). The positions then count
+        cells, and an operator is a tuple of (name, offset in the cell).
 
         Conventions, all those of AutoMPO. A one-site product is the
         product in the written order; on the diagonal i = j of a pair it
@@ -2584,149 +2821,21 @@ class Chain:
         as the per-term path checks it, and an operator that breaks the
         sector raises the same ValueError.
 
-        The one-site entries come from the centre tensor alone,
-        O(chi^2 d^2) each after the move; the walk of one left site and
-        one left operator serves every pair that starts there, one fold of
-        O(chi^3 d) per site it crosses. Every step is an ITensor
-        contraction, so it runs on the JAX backend; the site matrices are
-        built on the host and only the scalars come back."""
+        The walk of one left site and one left operator serves every pair
+        that starts there, one fold of O(chi^3 d) per site it crosses, and
+        each value is then a sum of chi^2 products (sweep_values). It runs
+        on the JAX backend; the site matrices are built on the host and
+        only the scalars come back."""
         self._check_wf_sites(wf, "sweep_measure")
-        n = self.sites.length()
-        ones = [(_op_names(a), [int(s) for s in sites]) for a, sites in ones]
-        twos = [(_op_names(a), _op_names(b), [(int(i), int(j)) for i, j in pairs])
-                for a, b, pairs in twos]
-
-        def in_chain(s):
-            if not 0 <= s < n:
-                raise IndexError("sweep_measure: site %d outside the chain's "
-                                 "sites 0..%d" % (s, n - 1))
-        for names, sites in ones:
-            if _odd(names):
-                raise ValueError(
-                    "sweep_measure: %s is odd under fermion parity, so its "
-                    "Jordan-Wigner string runs to the end of the chain; "
-                    "take it from the per-term vev" % ("*".join(names),))
-            for s in sites:
-                in_chain(s)
-        for na, nb, pairs in twos:
-            if _odd(na) != _odd(nb):
-                raise ValueError(
-                    "sweep_measure: the pair %s, %s mixes a fermion-odd and "
-                    "an even operator, whose string runs to the end of the "
-                    "chain; take it from the per-term vev"
-                    % ("*".join(na), "*".join(nb)))
-            for i, j in pairs:
-                in_chain(i)
-                in_chain(j)
+        ops = SweepCells(self.sites, cells)
+        ones, twos = sweep_requests(ops, ones, twos)
         if self.sector:
             self._check_sweep_sector(
-                [[(x, s + 1) for x in names]
-                 for names, sites in ones for s in sites]
-                + [[(x, i + 1) for x in na] + [(x, j + 1) for x in nb]
-                   for na, nb, pairs in twos for i, j in pairs])
-
-        # The plan. A slot is (output array, index, how): how is 0 for the
-        # value, 1 for minus it, 2 for its conjugate.
-        out1 = [np.zeros(len(sites), dtype=complex) for _, sites in ones]
-        out2 = [np.zeros(len(pairs), dtype=complex) for _, _, pairs in twos]
-        local = {}  # 1-based site -> [(names, slot)], centre tensor alone
-        diag = {}   # 1-based site -> [(names, slot)], pairs with i = j
-        walks = {}  # (left site, left names) -> {right site: {right names: [slot]}}
-        for (names, sites), arr in zip(ones, out1):
-            for k, s in enumerate(sites):
-                local.setdefault(s + 1, []).append((names, (arr, k, 0)))
-        for (na, nb, pairs), arr in zip(twos, out2):
-            # how of a lower entry with its own walk: minus when both are odd
-            low = 1 if _odd(na) else 0
-            adjoint = {}
-
-            def adj(site):
-                code = self.sites.site_codes()[site - 1]
-                if code not in adjoint:
-                    adjoint[code] = self._sweep_adjoint(na, nb, site)
-                return adjoint[code]
-            for k, (i, j) in enumerate(pairs):
-                a, b = i + 1, j + 1
-                if a == b:
-                    diag.setdefault(a, []).append((na + nb, (arr, k, 0)))
-                    continue
-                if a < b:
-                    key, right, how = (a, na), nb, 0
-                elif adj(a) and adj(b):
-                    key, right, how, a, b = (b, na), nb, 2, b, a
-                else:
-                    key, right, how, a, b = (b, nb), na, low, b, a
-                walks.setdefault(key, {}).setdefault(b, {}).setdefault(
-                    right, []).append((arr, k, how))
-
-        def put(slot, val):
-            arr, k, how = slot
-            arr[k] = val if how == 0 else (-val if how == 1 else np.conj(val))
-
-        psi = wf.copy()  # position() changes the gauge in place
-        if psi.center is None:
-            # _shift_left's SVD is exact from any gauge (see _strip_sweep),
-            # so a sweep to site 1 makes every other site right-orthogonal
-            psi.center = n
-            psi.position(1)
-        opcache = {}
-
-        def op(names, site, string=False):
-            key = (names, site, string)
-            T = opcache.get(key)
-            if T is None:
-                s = self.sites.si(site)
-                T = ITensor((s, s.prime(1)),
-                            self._sweep_matrix(names, site, string))
-                opcache[key] = T
-            return T
-
-        def fold(E, bra, site, O):
-            T = psi.A(site)
-            if O is not None:
-                T = noPrime(T * O, "Site")
-            pieces = [p for p in (E, T, dag(bra[site - 1])) if p is not None]
-            return contract_many(pieces)
-
-        def close(E, bra, site):
-            if site < n:
-                E = E * delta(commonIndex(psi.A(site), psi.A(site + 1)),
-                              commonIndex(bra[site - 1], bra[site]))
-            return complex(E.scalar())
-
-        by_start = {}
-        for (a, left), targets in walks.items():
-            by_start.setdefault(a, []).append((left, targets))
-        for a in sorted(set(local) | set(diag) | set(by_start)):
-            psi.position(a)
-            T = psi.A(a)
-            for names, slot in local.get(a, ()):
-                # left and right of the centre are identities, so the
-                # centre tensor carries the whole expectation value
-                put(slot, complex((dag(T) * noPrime(T * op(names, a),
-                                                    "Site")).scalar()))
-            if a not in diag and a not in by_start:
-                continue
-            bra = _fresh_link_copy(psi)
-            lbase = None
-            if a > 1:
-                lbase = delta(commonIndex(psi.A(a - 1), psi.A(a)),
-                              commonIndex(bra[a - 2], bra[a - 1]))
-            for names, slot in diag.get(a, ()):
-                put(slot, close(fold(lbase, bra, a, op(names, a)), bra, a))
-            for left, targets in by_start.get(a, ()):
-                string = _odd(left)
-                run = fold(lbase, bra, a, op(left, a, string))
-                pos = a  # run holds the sites a..pos
-                for b in sorted(targets):
-                    while pos < b - 1:
-                        pos += 1
-                        run = fold(run, bra, pos,
-                                   op(("F",), pos) if string else None)
-                    for right, slots in targets[b].items():
-                        val = close(fold(run, bra, b, op(right, b)), bra, b)
-                        for slot in slots:
-                            put(slot, val)
+                [ops.site_factors(a, s) for a, where in ones for s in where]
+                + [ops.site_factors(a, i) + ops.site_factors(b, j)
+                   for a, b, pairs in twos for i, j in pairs])
+        out1, out2, _ = sweep_values(
+            ops, lambda: _mps_arrays_lpr_device(wf), ones, twos)
         return out1, out2
 
     def expect_sweep(self, wf, name, sites=None):
@@ -2785,16 +2894,14 @@ class Chain:
     def correlation_matrix_sweep(self, wf):
         """<Cdag_i C_j> for every pair by one environment walk per i, the
         algorithm of ITensorMPS.jl's correlation_matrix, as
-        correlation_sweep(wf, "Cdag", "C"): with the orthogonality centre
-        on site i, the environment carries Cdag_i (Cdag F is Cdag on a
-        spinless site), then an F on every site it crosses, and each j
-        closes it with C_j and the identity of the right-orthogonal tail;
+        correlation_sweep(wf, "Cdag", "C"): the environment carries Cdag_i
+        (Cdag F is Cdag on a spinless site), then an F on every site it
+        crosses, and each j closes it with C_j on the rest of the chain;
         the lower triangle is the conjugate, since C = Cdag^dagger. About
         n^2/2 one-site folds against the n^2/2 MPO builds and full
         contractions of correlation_matrix_per_pair, the reference it is
-        checked against. Not renormalized: <wf|O|wf>, as there. Every step
-        is an ITensor contraction, so it runs on the JAX backend; only the
-        scalars come to the host."""
+        checked against. Not renormalized: <wf|O|wf>, as there. It runs on
+        the JAX backend; only the scalars come to the host."""
         return self.correlation_sweep(wf, "Cdag", "C")
 
     def correlation_matrix(self, wf):
@@ -3333,13 +3440,18 @@ class Chain:
         if not self.have_H:
             raise RuntimeError("Chain.metts_vev called before set_hamiltonian")
         self._reject_sector("metts_vev")
-        ops = [self._mpo(terms_op) for terms_op in terms_ops]
+        # one- and two-site terms are read off one sweep over each sample,
+        # where that folds fewer tensors than one MPO per operator
+        sweep = _metts_local_sweep(self.sites, terms_ops)
+        served = sweep.served if sweep is not None else ()
+        ops = [None if k in served else self._mpo(terms_op)
+               for k, terms_op in enumerate(terms_ops)]
         beta = 1.0 / T
         return _metts_thermal_average(
             self.H, self.sites, ops, beta, nsamples, nwarmup=nwarmup,
             dbeta_half_step=dbeta_half_step, cutoff=self.cutoff, maxdim=self.maxm,
             basis_ops=basis_ops, seed=seed, niter=niter, njobs=njobs,
-            implicit=implicit, gse_order=gse_order)
+            implicit=implicit, gse_order=gse_order, sweep=sweep)
 
     def metts_evolve(self, wf, T, dbeta_half_step=0.05, niter=30,
                      implicit=None, gse_order=3):

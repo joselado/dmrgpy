@@ -411,6 +411,9 @@ function metts_dynamical_correlator(H, sites, Aop, Bop, T, nt, dt, nsamples,
 			for k in 1:nt
 				push!(samples[k], normv0 * inner(w', Aop, v))
 				if k < nt
+					# two-site steps miss a term of H that skips a site
+					v = metts_expand(v, H, k, gse_order, tdvp_maxdim)
+					w = metts_expand(w, H, k, gse_order, tdvp_maxdim)
 					v = tdvp_step(H, v, dt, tdvp_cutoff, tdvp_maxdim)
 					w = tdvp_step(H, w, dt, tdvp_cutoff, tdvp_maxdim)
 				end

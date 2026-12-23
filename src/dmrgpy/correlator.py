@@ -5,7 +5,7 @@ import numpy as np
 # On itensor_version="python" and 3 the profiles and the two-point loops
 # below go through one sweep of the state (pyitensor/chain.py's
 # sweep_measure, the algorithm of ITensorMPS.jl's expect and
-# correlation_matrix, and its NumPy port over the v3 site arrays in
+# correlation_matrix, and the same kernel over the v3 site arrays in
 # v3sweep.py) instead of one MPO and one contraction of the whole chain
 # per vev. Set to False to take the per-term vev on every backend: that is
 # the reference the sweep is checked against
@@ -17,8 +17,8 @@ def _route(self, kwargs):
     """(session, state) for the one-sweep route, or None when the per-term
     vev answers: another backend, mode="ED" (asked or forced), a chain too
     short for DMRG, a keyword other than mode= and wf= (npow=, T=, or one
-    vev() refuses), or on v3 a site type the sweep does not serve
-    (v3sweep.SERVED_CODES)."""
+    vev() refuses), an ED state in wf=, or on v3 a site type the sweep does
+    not serve (v3sweep.SERVED_CODES)."""
     version = getattr(self, "itensor_version", None)
     if not ONE_SWEEP or version not in ("python", 3):
         return None
@@ -41,20 +41,27 @@ def _route(self, kwargs):
     else:
         from . import mpsinterop
         wf = mpsinterop.native(self, wf)  # as multi_vev does
+        if getattr(wf, "cpp_handle", None) is None:
+            return None  # an ED state, which vev() sends to the ED reader
     return session, wf.cpp_handle
 
 
-def _pieces(op):
+def _pieces(op, cells=None):
     """op as a sum of products on one or two sites: [(c, groups)], groups
     a tuple of (0-based site, names) in the written order, names the tuple
     of one-site names multiplied there. An empty groups is a constant.
     None when a term touches three sites or more, or comes back to a site
     it has left. The names are those the operator was built with, before
     the Jordan-Wigner transform of to_terms(), since the sweep threads the
-    string as AutoMPO does."""
+    string as AutoMPO does. With `cells`, the number of sites of every cell
+    from the left (the orbitals of the interleaved spinful chain), the
+    products are on one or two cells, and a name is (name, offset in the
+    cell)."""
     from . import multioperator
     if type(op) != multioperator.MultiOperator:
         return None
+    if cells is not None:
+        where = [(k, o) for k, size in enumerate(cells) for o in range(size)]
     out = []
     for c, factors in op.to_terms(jordan_wigner_transform=False):
         groups = []
@@ -62,6 +69,9 @@ def _pieces(op):
             if name == "Id":
                 continue
             s = site - 1
+            if cells is not None:
+                s, offset = where[s]
+                name = (name, offset)
             if groups and groups[-1][0] == s:
                 groups[-1][1].append(name)
             elif len(groups) == 2 or any(g[0] == s for g in groups):
@@ -140,7 +150,12 @@ def sweep_vevs(self, ops, **kwargs):
     string runs to the end of the chain), and, in a conserved sector, a
     term that does not conserve the sector on its own (vev() then raises,
     or answers a sum such as Sx Sx + Sy Sy that conserves it as a sum),
-    and on v3 a name the pyitensor site type does not define."""
+    and on v3 a name the pyitensor site type does not define.
+
+    On a chain with several sites per orbital (its site_cells, the number
+    of sites of every orbital), a list with a term on three sites or more
+    is measured orbital by orbital: S_i.S_j is on four spinless sites and on
+    two orbitals."""
     ops = list(ops)
     if not ops:
         return None
@@ -148,17 +163,29 @@ def sweep_vevs(self, ops, **kwargs):
     if route is None:
         return None
     session, wf = route
+    cells = None
     split = [_pieces(op) for op in ops]
     if any(p is None for p in split):
-        return None
+        cells = getattr(self, "site_cells", None)
+        if cells is None or sum(cells) != self.ns:
+            return None
+        split = [_pieces(op, cells) for op in ops]
+        if any(p is None for p in split):
+            return None
+        first = np.cumsum([0] + list(cells))
     from .pyitensor.sites.base import is_fermionic
     def odd(names):
+        if cells is not None: names = [x for x, _ in names]
         return sum(1 for x in names if is_fermionic(x)) % 2 == 1
     serves = getattr(session, "serves", None)
     ones, twos = {}, {}
     for pieces in split:
         for c, groups in pieces:
-            factors = [(x, s+1) for s, names in groups for x in names]
+            if cells is None:
+                factors = [(x, s+1) for s, names in groups for x in names]
+            else:
+                factors = [(x, int(first[k])+o+1)
+                           for k, names in groups for x, o in names]
             if not session.conserves_sector(factors):
                 return None
             if serves is not None and not serves(factors):
@@ -175,7 +202,7 @@ def sweep_vevs(self, ops, **kwargs):
                 twos.setdefault((p, q), {})[(i, j)] = None
     ones = [(p, list(sites)) for p, sites in ones.items()]
     twos = [(p, q, list(pairs)) for (p, q), pairs in twos.items()]
-    v1, v2 = session.sweep_measure(wf, ones=ones, twos=twos)
+    v1, v2 = session.sweep_measure(wf, ones=ones, twos=twos, cells=cells)
     one = {(p, s): v for (p, sites), vals in zip(ones, v1)
            for s, v in zip(sites, vals)}
     two = {(p, q, i, j): v for (p, q, pairs), vals in zip(twos, v2)

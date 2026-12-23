@@ -224,8 +224,8 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
     # S_i is a sum over all pairs of rotated modes, so one vev each.
     from .kondoscreening import original_orbitals
     rotate = original_orbitals(self, imps, "get_kondo_cloud")
-    # One sweep on "python" when every term sits on one or two sites (the
-    # native chain, and the connected form on both), else one vev each.
+    # One sweep on "python" and v3, over the orbitals on the interleaved
+    # chain (correlator.sweep_vevs), else one vev each.
     from . import correlator
     m = len(lead)
     if rotate is not None:
