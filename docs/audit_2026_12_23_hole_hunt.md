@@ -23105,7 +23105,7 @@ fixes of 157 to 184. It had seven claims, and the runs confirmed five of them, 1
 `fcommon.py`, `fuzzlib.py` and `finf_common.py` are not printed here. The failed
 seeds of hunt 9 were run again on the fixed tree. Findings 157 to 174 are those of
 hunt 8, 175 is a missing operator, 176 to 185 and 191 come from the random cases,
-and 186 to 190 from hunt 10.
+186 to 190 from hunt 10, and 192 from the second read of its fixes.
 
 ### 157. At T = 0 the certificates of the cluster NRG are divided by a peak that is 68 to 182 times the unitarity bound: the pole of the zero mode of the finite chain
 
@@ -30066,8 +30066,11 @@ VERDICT: BUG
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; hunt 10, lens `sectors`
 
-**Status**: FIXED in bdf199ac. A fresh solve in this sector starts from a random state
-with one particle on each orbital, and the script has no miss
+**Status**: FIXED in bdf199ac and ae52f9a5. When the solve ends outside the space of one
+particle per site, it is done again from a random state with one particle on each
+orbital, and the script has no miss. The first form took this start for every solve,
+and the second reader found that `reconverge=False` then returned the energy of a
+random state and that a non-Hermitian H raised
 (`tests/test_audit_2026_12_23_last13.py::test_spinon_chain_in_its_sector`, a case
 of 10 sites that the old code also passed).
 
@@ -32273,6 +32276,63 @@ def effective(run, rng):
 if __name__ == "__main__":
     main(f2_seed)
 ````
+### 192. The repair of a sector solve on "python" stays at the product state it starts from: `Spinon_Chain` with 10 sites is 2.0 above the ground state in 2 of 20 draws
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; second read of 189
+
+**Status**: FIXED in ae52f9a5. The start of the second solve is expanded when a term of
+H skips a site, with H minus the energy of the product state. NUMBERS CHANGE for these misses
+(`tests/test_audit_2026_12_23_last13.py::test_a_repaired_solve_leaves_the_product_state`).
+
+**Where**: `Chain._extra_charge_probe` in `src/dmrgpy/pyitensor/chain.py`.
+
+This defect came in with the fix of 177. A solve above the lowest product state is
+done again from that state. On the interleaved spinful chain the exchange of two
+neighbors moves four sites at once, and no two-site update can do this from a product
+state. So the second solve returned the Neel state, with the warning of the repair,
+which did not say this. The table is after the fix, with 20 draws per row, ten of
+them with random couplings.
+
+Repro, `../rv15/spin2.py`:
+
+````python
+import os,sys,warnings,time
+sys.path.insert(0,os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain,fermionchain
+def heis(f,n,J): return sum(J[i]*(f.Sx[i]*f.Sx[i+1]+f.Sy[i]*f.Sy[i+1]+f.Sz[i]*f.Sz[i+1]) for i in range(n-1))
+for v in sys.argv[1].split(","):
+  v=int(v) if v=="3" else v
+  for kind in ("spinon","U"):
+   for n in (8,10,12):
+    out=[]; t=time.time()
+    for k in range(20):
+        np.random.seed(k); J=np.ones(n) if k<10 else np.random.uniform(0.3,1.5,n)
+        s=spinchain.Spin_Chain(["1/2"]*n,itensor_version="python"); s.set_hamiltonian(heis(s,n,J)); ref=s.gs_energy(mode="ED")
+        f=(fermionchain.Spinon_Chain if kind=="spinon" else fermionchain.Spinful_Fermionic_Chain)(n,itensor_version=v); f.maxm=50; f.nsweeps=14
+        H=heis(f,n,J)
+        if kind=="U": H=H+8*sum(f.Nup[i]*f.Ndn[i] for i in range(n))
+        f.set_hamiltonian(H); f.set_conserved_sector(Nf=n)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always"); e=f.gs_energy()
+        out.append((e-ref,len([x for x in w if "Solved again" in str(x.message)]),len([x for x in w if "older" not in str(x.message)])))
+    print(v,kind,n,"max %.1e"%max(x for x,_,_ in out),"repaired",sum(b for _,b,_ in out),"above 1e-4:",[(round(float(x),5),m) for x,_,m in out if x>1e-4],round(time.time()-t),"s",flush=True)
+````
+```
+3 spinon 8 max 2.7e-07 repaired 8 above 1e-4: []
+3 spinon 10 max 4.7e-06 repaired 7 above 1e-4: []
+3 spinon 12 max 1.9e-06 repaired 13 above 1e-4: []
+3 U 8 max 2.7e-07 repaired 6 above 1e-4: []
+3 U 10 max 1.3e-06 repaired 8 above 1e-4: []
+3 U 12 max 6.0e-06 repaired 11 above 1e-4: []
+python spinon 8 max 6.7e-15 repaired 3 above 1e-4: []
+python spinon 10 max 8.4e-11 repaired 3 above 1e-4: []
+python spinon 12 max 2.6e-10 repaired 7 above 1e-4: []
+python U 8 max 4.4e-14 repaired 1 above 1e-4: []
+python U 10 max 8.4e-11 repaired 2 above 1e-4: []
+python U 12 max 3.0e-10 repaired 3 above 1e-4: []
+```
+
 ## Refuted by the run
 
 These claims of hunts 3 to 5 did not hold when their script was run, or the
@@ -32634,6 +32694,7 @@ Open, by reading only:
 - The cut of 182 keeps Schmidt values above 1e-7 of the largest one. This floor is not measured. A state whose extra directions are exact copies of the physical one is not cut, and the call then raises.
 - `josephson_current` gives the parity on each mesh, but it does not warn when the meshes differ among themselves.
 - A spin that couples to no channel, for example the middle one of a trimer with a bath on each end, keeps the slower pass of `channel_thermo`. An argument for the total S+ would cover it.
+- With padded bonds (`backend.set_pad_bonds`) and a term that skips a site, the evolutions expand the state during the whole run, since a padded bond does not show its rank (187). This costs time only, and it was not measured.
 - `kondo_nrg` gives no warning when a shell is truncated too hard. A decoupled spin at `keep=300`, `Lambda=4.7` and a small twist has S = 0.28 for 0.69 on one shell.
 - `channel_poles` and `channel_thermo` raise an IndexError for two channels on chains of `n=2` sites (NRG cases, for instance seeds 68 and 304).
 - The junction of two leads at `keep=900` is up to 0.28 off in the resolvent (`fuzznrg9/f2.py`, seeds 21, 77 and 203), where the default is larger. It was not looked at.

@@ -76,8 +76,8 @@ over the random sketch, from the plan `docs/sketch_plan.md`: all fixed,
 one in part on v3). The night of 2026-12-22 added
 `docs/audit_2026_12_23_hole_hunt.md`, a chain of hunts over the whole code,
 bugs and speed together: hunters and fixers that ran nothing, every repro
-run by the lead, and every fix except the last ones (findings of hunt 10)
-read by a second agent. Hunt 9 of it compared random models and random
+run by the lead, and every fix but the very last commit read by a second
+agent. Hunt 9 of it compared random models and random
 calls with ED, and found what no reader had. The full suite was not run on
 these commits. Its durable rules are in the rule files, each
 with its test in `tests/test_audit_2026_12_23_*.py`. One more record is not

@@ -5007,7 +5007,8 @@ down by swaps of two sites with the same charges (`DESCENT_SWAPS`), and the
 exact lowest state of the one-site terms of H. A solve above it by more
 than 1e-8 of the sum of the coefficients of H is in a wrong block. It is
 solved again from that product state, the lower state is kept, and a
-RuntimeWarning says so. On v3 this is `groundstate.check_product_bound`,
+RuntimeWarning says so. On `"python"` the product state is expanded first
+when a term of H skips a site, since a two-site sweep cannot leave it. On v3 this is `groundstate.check_product_bound`,
 after every solve, a warm one too. On `"python"` it is
 `Chain._extra_charge_probe`, after a fresh solve only, whose first sweep
 is then Lanczos (`EXTRA_CHARGE_LANCZOS`). For H of one-site terms only, the

@@ -215,9 +215,12 @@ below.
   (`test_audit_2026_12_23_certs11.py::test_the_ground_state_of_a_spinon_chain_is_that_of_php`,
   `::test_every_ed_reader_starts_from_the_projected_state`,
   `::test_the_lowest_eigenvalue_of_an_operator_is_not_projected`). A fresh
-  solve in the sector Nf = n starts from a state with one particle on each
-  orbital (`_one_per_site_start`), which a random state of the sector misses
-  (`test_audit_2026_12_23_last13.py::test_spinon_chain_in_its_sector`).
+  solve in the sector Nf = n that ends outside the space of P is done again
+  from a state with one particle on each orbital (`_one_per_site_start`). Do
+  NOT start the first solve from it: `reconverge=False` then returned the
+  energy of a random state
+  (`test_audit_2026_12_23_last13.py::test_spinon_chain_in_its_sector`,
+  `::test_spinon_chain_without_a_new_sweep_is_not_a_random_state`).
 - The fit of effective couplings has no absolute energy in it: the cut of
   the manifold follows its spread and the accuracy of the levels
   (`LEVEL_ACCURACY`), and `tol=` follows the largest coupling. Couplings
@@ -479,6 +482,9 @@ below.
   weight of 4e-4 in the sector and 512 draws miss it: 7 of 10 solves at 14
   and 16 orbitals ended above the Neel state, silently
   (`test_audit_2026_12_23_last13.py::test_product_state_bound_with_one_electron_per_orbital`).
+  On `"python"` the product state is expanded before the second solve when a
+  term of H skips a site; do NOT sweep it bare, since the sweep returns it
+  (`::test_a_repaired_solve_leaves_the_product_state`).
 
 ## States of another backend, chain or storage (2026-12-19)
 
