@@ -1427,13 +1427,16 @@ def idmrg_ground_state(site_types, h_intra_op, h_inter_op, n_uc, maxm=30,
     # IDMRGResult's own docstring.
     env_window_boundary = (None,) * 8
 
-    # Noise is capped well short of maxiter so a short run still gets a
-    # clean tail: a caller who asks for maxiter=10 must not spend 8 of them
-    # perturbed and then report whatever the last one happened to be.
-    noise_iters_eff = min(noise_iters, max(0, maxiter - 2))
-    noise_left, noise_spent = 0, 0
+    # The last two macro-iterations are always clean, and a run converges
+    # only on the second clean one in a row. The unit cell sits between the
+    # bonds of the iteration before it, and the two factors of a noisy split
+    # are cut independently, so those bonds can differ in dimension and there
+    # is then no cell (`_theta_cell`).
+    noise_left, noise_spent, noise_now = 0, 0, 0.0
     for macro_iter in range(maxiter):
-        noise_now = (noise if (noise_left > 0 and noise_spent < noise_iters_eff)
+        noise_before = noise_now
+        noise_now = (noise if (noise_left > 0 and noise_spent < noise_iters
+                               and macro_iter < maxiter - 2)
                      else 0.0)
         if noise_now > 0.0:
             noise_spent += 1
@@ -1596,7 +1599,7 @@ def idmrg_ground_state(site_types, h_intra_op, h_inter_op, n_uc, maxm=30,
             noise_left -= 1
 
         if (density is not None and prev_density is not None
-                and noise_now == 0.0
+                and noise_now == 0.0 and noise_before == 0.0
                 and abs(density - prev_density) < etol):
             prev_energy, prev_density = energy, density
             converged = True

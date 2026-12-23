@@ -198,6 +198,8 @@ start from the last iteration; the run ends only on an iteration that solved
 them at their final tolerance (`_InnerTolerance`).
 """
 
+import warnings
+
 import numpy as np
 from scipy.linalg import polar as _polar
 from scipy.linalg import null_space
@@ -242,14 +244,134 @@ def _real_copies(arrays):
     return [np.real(a).copy() for a in arrays]
 
 
-def _climb_ramp(rungs, rung, real_rung, energy, unit):
+# A state whose transfer matrix has a further eigenvalue this close to 1 is
+# taken as a mixture (`_is_mixture`). In the mixture of a state and its
+# conjugate it is 1 to about 1e-14, and at D=16 it is at least 0.05 below 1 in
+# the uniform states of Heisenberg, XX and Ising chains.
+_MIXTURE_TOL = 1e-4
+
+
+def _same_branches(action, rho, X, real):
+    """True when the branches of a state that its further fixed point X tells
+    apart are copies of one state, on a bond dimension above what the state
+    needs. `action` is the transfer map of `_is_mixture` without the
+    projection, `rho` the diagonal of its fixed point.
+
+    X rho^-1 is block diagonal in the branches, so its extreme eigenvectors
+    lie in one branch each. An operator v1 v2^dag from one branch to another
+    keeps its size under the map when the two are the same state, and decays
+    with their overlap per cell when not. A real state X tells v1 from its
+    conjugate, which is then the second branch."""
+    H = 1j * X if real else max(X + X.conj().T, 1j * (X - X.conj().T),
+                                key=np.linalg.norm)
+    # the floor keeps the error of X out of the directions of small weight,
+    # and does not mix two different states, since rho has no term between them
+    s = np.sqrt(rho + 1e-3 * np.max(rho))
+    w, V = np.linalg.eigh(H / np.outer(s, s))
+    near = 1e-3 * np.max(np.abs(w))
+    top, bottom = V[:, w > w[-1] - near], V[:, w < w[0] + near]
+    draws = np.random.default_rng(1).standard_normal((8, len(rho)))
+    for g in draws:
+        v1 = top @ (top.conj().T @ g)
+        v2 = v1.conj() if real else bottom @ (bottom.conj().T @ g)
+        Z = np.outer(v1, v2.conj())
+        Z = Z / np.linalg.norm(Z)
+        for _ in range(200):
+            Z = action(Z)
+        half = np.linalg.norm(Z)
+        if half < 1e-2:
+            continue
+        for _ in range(200):
+            Z = action(Z)
+        if np.linalg.norm(Z) > 0.5 * half:
+            return True
+    return False
+
+
+def _is_mixture(A_list, C):
+    """True when the left-canonical cell `A_list` is an equal mixture of two
+    states: of a state and its complex conjugate for real tensors, of any two
+    for complex ones. `C` is the bond matrix at the end of the cell.
+
+    The transfer map X -> sum_p A_p X A_p^dag has the fixed point C C^dag, and
+    in a mixture a second one. For real tensors it keeps symmetric and
+    antisymmetric X apart. The mixture of B and conj(B) is there, in a real
+    basis, [[Re B, -Im B], [Im B, Re B]], which commutes with
+    J = [[0, -1], [1, 0]], so J r is an antisymmetric fixed point next to
+    each r. A mixture of two real states, up and down in an Ising chain for
+    example, has only symmetric ones and does not count, and a state of
+    period two, whose translate is its conjugate, has the antisymmetric
+    eigenvalue -1. For complex tensors the map is deflated by C C^dag.
+
+    Only the bond directions that carry weight are kept, since the map can do
+    anything in the others. They are the range of `C`, which the map leaves
+    invariant (AL C = C AR). A state with spare copies of itself on the bond
+    has further fixed points too and is no mixture (`_same_branches`).
+    Returns None when the eigensolve fails."""
+    from scipy.sparse.linalg import ArpackError, LinearOperator, eigs
+
+    from . import vumps_ms
+    U, S, _Vh = np.linalg.svd(np.asarray(C))
+    k = int(np.count_nonzero(S > _RESOLVED_FLOOR * S[0]))
+    if k < 2:
+        return False
+    U = U[:, :k]
+    dtype = _dtype_of(U, *A_list)
+    rho = np.diag(S[:k] ** 2 / np.sum(S[:k] ** 2))
+
+    def project(X):
+        if dtype == np.float64:
+            return 0.5 * (X - X.T)
+        return X - np.trace(X) * rho
+
+    def transfer(X):
+        X = vumps_ms._cell_transfer_action_right(U @ X @ U.conj().T, A_list)
+        return U.conj().T @ X @ U
+
+    def action(x):
+        return project(transfer(project(x.reshape(k, k)))).reshape(-1)
+
+    if k <= 8:
+        w, x = np.linalg.eig(np.column_stack(
+            [action(e) for e in np.eye(k * k)]))
+    else:
+        # the largest real part: 1 is the edge of the spectrum
+        X = np.random.default_rng(0).standard_normal((k, k)).astype(dtype)
+        v0 = project(X).reshape(-1)
+        # a fixed point keeps its part of v0, and most states end here. The
+        # map can also be nilpotent (dimers), where ARPACK fails.
+        v = v0
+        for _ in range(40):
+            v = action(v)
+        if np.linalg.norm(v) < 1e-6 * np.linalg.norm(v0):
+            return False
+        try:
+            w, x = eigs(LinearOperator((k * k, k * k), matvec=action,
+                                       dtype=dtype),
+                        k=1, which="LR", v0=v0, tol=1e-6)
+        except ArpackError:
+            return None
+    i = int(np.argmax(np.real(w)))
+    if not np.real(w[i]) > 1.0 - _MIXTURE_TOL:
+        return False
+    X = project(x[:, i].reshape(k, k))
+    if dtype == np.float64:  # the eigenvector of 1 is real up to a phase
+        X = X * np.exp(-1j * np.angle(X.flat[np.argmax(np.abs(X))]))
+        X = X.real
+    return not _same_branches(transfer, np.diag(rho).real, X,
+                              dtype == np.float64)
+
+
+def _climb_ramp(rungs, rung, real_rung, energy, unit, tensors):
     """The state of the last bond dimension of `rungs`.
 
     `rung(D, prev, low)` solves one rung from the state `prev` of the rung
-    before it, `low` being the lowest energy so far, and `energy(state)` reads
-    its energy. A rung below the last one that fails returns `prev`, None at
-    the start of the ramp, and the next one goes on from there. `real_rung`
-    does the same in float64 for a real H, and is None for any other.
+    before it, `low` being the lowest energy so far, `energy(state)` reads
+    its energy and `tensors(state)` its left-canonical cell and the bond
+    matrix at the end of it. A rung below the last one that fails returns
+    `prev`, None at the start of the ramp, and the next one goes on from
+    there. `real_rung` does the same in float64 for a real H, and is None for
+    any other.
 
     A real start stays real, so in float64 a state is its own complex
     conjugate. The ground state of a real H can break this symmetry (order
@@ -261,8 +383,15 @@ def _climb_ramp(rungs, rung, real_rung, energy, unit):
     what that rung gained. The mixture loses all of that gain, and at D=1 it
     does not exist. The complex ramp goes on from its own last state otherwise,
     and also when the last real rung fails or one comes out above a smaller
-    one. An order that sets in only above `_REAL_CHECK_D` is not seen by this
-    check and comes back as the mixture, with its order parameter zero."""
+    one.
+
+    An order that sets in only above `_REAL_CHECK_D` passes this check, so
+    the last real state is tested for the mixture itself (`_is_mixture`).
+    When it is one, the complex ramp is solved too and gives the answer,
+    unless its energy comes out above the real one. An answer that is still a
+    mixture comes with a warning. What is not seen is an order that the
+    complex state has at the target bond dimension and not at half of it,
+    since the real state has no room for the mixture there."""
     def climb(rungs, solve, state=None, known=(), accept=None):
         energies = list(known)
         for D in rungs:
@@ -295,9 +424,28 @@ def _climb_ramp(rungs, rung, real_rung, energy, unit):
                 real, _ = climb(large, real_rung, real, energies, accept=lower)
     except (RuntimeError, np.linalg.LinAlgError):
         real = None
-    if real is not None:
+    if real is None:
+        return climb(large, rung, state, ref)[0]
+    mixture = _is_mixture(*tensors(real))
+    if mixture is False:
         return real
-    return climb(large, rung, state, ref)[0]
+    try:
+        best = climb(large, rung, state, ref)[0]
+    except (RuntimeError, np.linalg.LinAlgError):
+        best = None
+    # an undecided test needs a lower energy, a mixture not a higher one
+    margin = _AGREE_TOL * unit * (1 if mixture else -1)
+    if best is None or energy(best) > energy(real) + margin:
+        best = real
+    else:
+        mixture = _is_mixture(*tensors(best))
+    if mixture:
+        warnings.warn(
+            "vumps: the state found is an equal mixture of two ground states, "
+            "so an order parameter that has opposite signs in them, along y "
+            "or a chirality for example, reads zero. Raise vumps_nrestarts to "
+            "find one of the two", RuntimeWarning, stacklevel=2)
+    return best
 
 
 def _hamiltonian_unit(h_intra_op, h_inter_op, sites_uc, n_uc):
@@ -1647,7 +1795,8 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
     W_real = _real_copies([W])
     best = _climb_ramp(_d_ramp(D), solver(W),
                        None if W_real is None else solver(W_real[0]),
-                       lambda res: res.e0, hunit)
+                       lambda res: res.e0, hunit,
+                       lambda res: ([res.AL], res.C))
     if W_real is not None:
         # the rest of the engine holds complex128 arrays
         for name in ("AL", "AR", "C", "AC", "GL", "GR"):

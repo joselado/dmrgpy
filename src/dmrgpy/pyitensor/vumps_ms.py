@@ -560,7 +560,7 @@ def h_ac_action(X, GLn, GRn, Wn):
     and the accumulated background on either side) is a single contraction
     rather than the four separate diagrams the reach-1 special case needs."""
     Dw = Wn.shape[0]
-    Y = np.zeros_like(X)
+    Y = np.zeros(X.shape, dtype=np.result_type(X, GLn, GRn, Wn))
     for a in range(Dw):
         if not GLn[a].any():
             continue
@@ -586,7 +586,7 @@ def h_c_action(C, GL_right_of_n, GR_n):
     channel index closes on both sides, which is what makes this a plain
     sum of outer products."""
     Dw = GL_right_of_n.shape[0]
-    Y = np.zeros_like(C)
+    Y = np.zeros(C.shape, dtype=np.result_type(C, GL_right_of_n, GR_n))
     for a in range(Dw):
         L, R = GL_right_of_n[a], GR_n[a]
         if not L.any() or not R.any():
@@ -617,7 +617,8 @@ def h_two_site_action(theta, GLn, GRm, Wn, Wm):
     that use entirely, since it would contribute `c*theta`, whose overlap
     with the two null spaces is exactly zero."""
     Dw = Wn.shape[0]
-    Y = np.zeros_like(theta)
+    Y = np.zeros(theta.shape, dtype=np.result_type(
+        theta, GLn, GRm, Wn, Wm))
     for a in range(Dw):
         if not GLn[a].any():
             continue
@@ -1095,7 +1096,8 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
     W_real = _real_copies(W_list)
     best = _climb_ramp(_d_ramp(D), solver(W_list),
                        None if W_real is None else solver(W_real),
-                       lambda res: res["e_cell"], unit)
+                       lambda res: res["e_cell"], unit,
+                       lambda res: (res["AL"], res["C"][-1]))
     if W_real is not None:
         # the rest of the engine holds complex128 arrays
         for name in ("AL", "AR", "C", "AC", "GL", "GR"):
