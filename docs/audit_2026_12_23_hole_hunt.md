@@ -113,6 +113,13 @@ kept.
 | 10 | `sectors` | the repair of a solve in a wrong block, the real starts, large spins, `Spinon_Chain` |
 | 10 | `infinite` | the fixes of VUMPS and of the one-site cell |
 | 10 | `nrgkondo` | the kernels of the NRG and of the two-time Kondo term |
+| 11 | `stateful` | random sequences of calls on one finite chain, against the dense matrix |
+| 11 | `truncated` | random chains at a bond dimension that truncates, with the errors the library reports |
+| 11 | `models2` | random models of the special chains |
+| 11 | `thermal2` | random thermal and non-Hermitian cases |
+| 11 | `nrg2` | random NRG cases: meshes, pairing, junctions, spin channels |
+| 11 | `infinite2` | random infinite chains against free fermions, the Bethe ansatz and finite chains |
+| 11 | `lastfix` | the last fixes of hunt 10 |
 
 ## Scope
 
@@ -32338,6 +32345,757 @@ python U 10 max 8.4e-11 repaired 2 above 1e-4: []
 python U 12 max 3.0e-10 repaired 3 above 1e-4: []
 ```
 
+## Findings of hunt 11
+
+Hunt 11 ran on 2026-12-23 from 11:05 to 14:05. Its scripts draw random cases where the earlier ones did not reach, and one reader went through the last fixes. The scripts of hunt 9 ran again on new seeds. Four agents fixed the open list, one more designed the check of the blocks, and four agents read the fixes. The observed outputs are from `d5e53609`.
+
+### 193. `tevol_method="TDVP_GSE"` does not move a product state next to a large constant in H: 0.17 off at a constant of 100 and 0.54 at 1000
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 11, lens `lastfix`
+
+**Status**: FIXED in df5e6048. The state is expanded under H - <H>, as in the other evolutions (186). In a v3 sector the expansion stops at a Krylov vector that is zero, since such a state has no block there and the call raised (second read, `tests/test_audit_2026_12_23_constant16.py::test_expansion_of_an_eigenstate_of_a_sector`, `tests/test_audit_2026_12_23_constant16.py::test_expansion_of_a_hopping_that_goes_one_way`). NUMBERS CHANGE for this method next to a constant (`tests/test_audit_2026_12_23_constant16.py::test_expanded_evolution_next_to_a_constant`).
+
+**Where**: `evolve_and_measure_tdvp_gse` in `src/dmrgpy/pyitensor/chain.py` and in `src/dmrgpy/mpscpp3/chain_session.h`.
+
+One-site TDVP takes all its bonds from the expansion. The new directions of (H + C)|psi> have a weight (Delta H/C)^2, which falls below the cutoff.
+
+Repro, `lastfix11/c1.py`:
+
+````python
+"""tevol_method="TDVP_GSE" still expands its start with the bare H
+(pyitensor/chain.py evolve_and_measure_tdvp_gse and the same loop of
+mpscpp3/chain_session.h), where d638ae75 and ae52f9a5 moved the other loops to
+H - <H>. One-site TDVP takes all its bonds from that expansion, so with a
+constant in H a product state stays a product state, also for a
+nearest-neighbor H. One particle from site 0 of 7, <N_2(t)> against the
+one-particle matrix. "minus <H>" is the same call with h - C, which gives the
+same <N_2(t)> exactly (the start has <hopping> = 0)."""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+import sys, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain, timedependent
+
+n, nt, dt = 7, 30, 0.05
+
+
+def hopping(fc, step):
+    return sum(fc.Cdag[i]*fc.C[i+step] + fc.Cdag[i+step]*fc.C[i]
+               for i in range(n - step))
+
+
+def exact(step, ts):
+    m = n - step
+    w, U = np.linalg.eigh(np.diag(np.ones(m), step) + np.diag(np.ones(m), -step))
+    return np.array([abs((U@(np.exp(-1j*w*t)*U[0]))[2])**2 for t in ts])
+
+
+def run(version, method, step, C):
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.maxm = 20
+    fc.set_hamiltonian(sum((1.0 if i else -1.0)*fc.N[i] for i in range(n)))
+    wf = fc.get_gs()
+    fc.tevol_method = method
+    h = hopping(fc, step)
+    if C: h = h + C
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        ts, y = timedependent.evolve_and_measure(fc, operator=fc.N[2], h=h,
+                                                 wf=wf, nt=nt, dt=dt)
+    err = np.max(np.abs(np.asarray(y) - exact(step, np.real(ts))))
+    return err, [str(x.message)[:60] for x in w]
+
+
+worst, base, silent = 0., 0., True
+for version in ("python", 3):
+    for step in (1, 2):
+        ref, _ = run(version, "TDVP_GSE", step, 0)  # the same as minus <H>
+        base = max(base, ref)
+        for C in (1e2, 1e3, 1e4, 1e5):
+            e, w = run(version, "TDVP_GSE", step, C)
+            t, _ = run(version, "TDVP", step, C)
+            worst = max(worst, e)
+            if e > 0.05 and w: silent = False
+            print("%6s hop to +%d C=%.0e: error TDVP_GSE %.2e, minus <H> %.2e, "
+                  "TDVP %.2e, warnings %s" % (version, step, C, e, ref, t, w),
+                  flush=True)
+print("largest error with C %.3e, without C %.3e, silent %s"
+      % (worst, base, silent))
+# bound: 0.05 of an occupation with C, where the same call without it is
+# below 5e-3
+print("VERDICT:", "BUG" if worst > 0.05 and base < 5e-3 else "OK")
+````
+
+Observed:
+
+```
+python hop to +1 C=1e+02: error TDVP_GSE 1.71e-01, minus <H> 9.87e-06, TDVP 4.36e-06, warnings []
+python hop to +1 C=1e+03: error TDVP_GSE 3.63e-01, minus <H> 9.87e-06, TDVP 4.36e-06, warnings []
+python hop to +1 C=1e+04: error TDVP_GSE 3.63e-01, minus <H> 9.87e-06, TDVP 4.36e-06, warnings []
+python hop to +1 C=1e+05: error TDVP_GSE 3.63e-01, minus <H> 9.87e-06, TDVP 4.36e-06, warnings []
+python hop to +2 C=1e+02: error TDVP_GSE 5.26e-02, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+python hop to +2 C=1e+03: error TDVP_GSE 5.38e-01, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+python hop to +2 C=1e+04: error TDVP_GSE 5.19e-01, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+python hop to +2 C=1e+05: error TDVP_GSE 5.19e-01, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+     3 hop to +1 C=1e+02: error TDVP_GSE 1.71e-01, minus <H> 9.88e-06, TDVP 4.36e-06, warnings []
+     3 hop to +1 C=1e+03: error TDVP_GSE 3.63e-01, minus <H> 9.88e-06, TDVP 4.36e-06, warnings []
+     3 hop to +1 C=1e+04: error TDVP_GSE 3.63e-01, minus <H> 9.88e-06, TDVP 4.36e-06, warnings []
+     3 hop to +1 C=1e+05: error TDVP_GSE 3.63e-01, minus <H> 9.88e-06, TDVP 4.36e-06, warnings []
+     3 hop to +2 C=1e+02: error TDVP_GSE 5.26e-02, minus <H> 1.62e-05, TDVP 9.73e-05, warnings []
+     3 hop to +2 C=1e+03: error TDVP_GSE 5.38e-01, minus <H> 1.62e-05, TDVP 9.73e-05, warnings []
+     3 hop to +2 C=1e+04: error TDVP_GSE 5.19e-01, minus <H> 1.62e-05, TDVP 9.73e-05, warnings []
+     3 hop to +2 C=1e+05: error TDVP_GSE 5.19e-01, minus <H> 1.62e-05, TDVP 9.73e-05, warnings []
+largest error with C 5.384e-01, without C 1.617e-05, silent True
+VERDICT: BUG
+```
+
+After the fix, on "python":
+
+```
+python hop to +1 C=1e+02: error TDVP_GSE 9.88e-06, minus <H> 9.86e-06, TDVP 4.36e-06, warnings []
+python hop to +1 C=1e+03: error TDVP_GSE 9.88e-06, minus <H> 9.86e-06, TDVP 4.36e-06, warnings []
+python hop to +1 C=1e+04: error TDVP_GSE 9.88e-06, minus <H> 9.86e-06, TDVP 4.36e-06, warnings []
+python hop to +1 C=1e+05: error TDVP_GSE 9.87e-06, minus <H> 9.86e-06, TDVP 4.36e-06, warnings []
+python hop to +2 C=1e+02: error TDVP_GSE 1.09e-05, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+python hop to +2 C=1e+03: error TDVP_GSE 1.13e-05, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+python hop to +2 C=1e+04: error TDVP_GSE 1.62e-05, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+python hop to +2 C=1e+05: error TDVP_GSE 1.38e-05, minus <H> 1.09e-05, TDVP 9.73e-05, warnings []
+```
+
+### 194. The resolvent on "python" is 0.70 off next to a constant of 1e4 in H, silently
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 11, lens `lastfix`
+
+**Status**: FIXED in df5e6048. The cold starts of the sweeps are expanded under H - <H> on both backends. NUMBERS CHANGE for `CVM_explicit`, `CVM` through the resolvent and `get_gr` next to a large constant (`tests/test_audit_2026_12_23_constant16.py::test_resolvent_next_to_a_constant`).
+
+**Where**: the start of the resolvent sweeps in `src/dmrgpy/pyitensor/chain.py`.
+
+The mechanism is that of 193. v3 passed this script before the fix and was changed in the same way.
+
+Repro, `lastfix11/c2.py`:
+
+````python
+"""The direct resolvent sweeps (submode CVM_explicit, the default solver of
+CVM, get_gr, CVMimag) expand their start b = B|GS> with the bare H on
+"python" (Chain.resolvent_correlator, _expand_start(H, y, ...)). Hb =
+<H>b + (H-<H>)b, and the cutoff 1e-8 on Hb drops the second part once a
+constant C in H is about 1e4 times the hopping. Then no sweep opens the first
+bond, the trap that the expansion is there for. The other loops take H - <H>
+since d638ae75. A constant moves nothing in the spectrum. v3 caps the Krylov
+vectors by the bond dimension and not by this cutoff, and runs as a second
+backend. Hubbard chain of 4 orbitals (t=1, U=2), end orbital, against ED at
+C=0. "proposed": _expand_start with H - <H>."""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+import sys, warnings
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain
+from dmrgpy.pyitensor.chain import Chain
+from dmrgpy.pyitensor.metts import _minus_constant
+from dmrgpy.pyitensor.mpsalgebra import inner
+
+L, DELTA, ES = 4, 0.3, np.linspace(-1., 4., 11)
+
+
+def hubbard(version, C=0.):
+    fc = fermionchain.Spinful_Fermionic_Chain(L, itensor_version=version)
+    h = 0
+    for i in range(L - 1):
+        h = h - (fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagup[i+1]*fc.Cup[i])
+        h = h - (fc.Cdagdn[i]*fc.Cdn[i+1] + fc.Cdagdn[i+1]*fc.Cdn[i])
+    for i in range(L):
+        h = h + 2.0*(fc.Nup[i] - 0.5)*(fc.Ndn[i] - 0.5)
+    fc.set_hamiltonian(h + C if C else h)
+    fc.maxm, fc.nsweeps = 64, 20
+    return fc
+
+
+def spectrum(fc, submode, **kw):
+    _, y = fc.get_dynamical_correlator(submode=submode, es=ES, delta=DELTA,
+                                       name=(fc.C[0], fc.Cdag[0]), **kw)
+    return np.asarray(y)
+
+
+ed = hubbard("python")
+E_ED = float(np.real(ed.gs_energy(mode="ED")))
+ref = np.real(spectrum(ed, "ED", mode="ED"))
+ref_g = np.asarray(ed.get_gr(es=ES, delta=DELTA, i=0, j=0, mode="ED")[1])
+library = Chain._expand_start
+
+
+def shifted(self, H, psi, route):
+    e = complex(inner(psi, H, psi)).real/complex(inner(psi, psi)).real
+    return library(self, _minus_constant(H, e), psi, route)
+
+
+err = {}
+for label, version, f in (("library", "python", library),
+                          ("proposed", "python", shifted),
+                          ("library", 3, library)):
+    Chain._expand_start = f
+    for C in (0., 1e3, 1e4, 1e5):
+        fc = hubbard(version, C)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            e0 = float(np.real(fc.gs_energy())) - C
+            a = np.real(spectrum(fc, "CVM_explicit"))
+            b = np.real(spectrum(fc, "CVM"))
+            g = np.asarray(fc.get_gr(es=ES, delta=DELTA, i=0, j=0)[1])
+        off = [np.max(np.abs(a - ref))/np.max(np.abs(ref)),
+               np.max(np.abs(b - ref))/np.max(np.abs(ref)),
+               np.max(np.abs(g - ref_g))/np.max(np.abs(ref_g))]
+        err[(label, version, C)] = max(off)
+        print("%-8s %6s C=%.0e E0-C-ED %.1e; relative error CVM_explicit %.2e, "
+              "CVM %.2e, get_gr %.2e; warnings %s"
+              % ((label, version, C, e0 - E_ED) + tuple(off)
+                 + (sorted({str(x.message)[:70] for x in w}),)), flush=True)
+Chain._expand_start = library
+worst = max(err[("library", "python", C)] for C in (1e3, 1e4, 1e5))
+base = err[("library", "python", 0.)]
+fixed = max(err[("proposed", "python", C)] for C in (1e3, 1e4, 1e5))
+print("python: no constant %.2e, with one %.2e, proposed %.2e"
+      % (base, worst, fixed))
+# bound: 5 percent of the peak with a constant, 1e-3 without
+print("VERDICT:", "BUG" if worst > 0.05 and base < 1e-3 else "OK")
+````
+
+Observed:
+
+```
+library  python C=0e+00 E0-C-ED -2.7e-15; relative error CVM_explicit 4.72e-12, CVM 4.72e-12, get_gr 5.60e-11; warnings []
+library  python C=1e+03 E0-C-ED 6.5e-13; relative error CVM_explicit 1.34e-10, CVM 1.34e-10, get_gr 1.17e-10; warnings []
+library  python C=1e+04 E0-C-ED -1.1e-11; relative error CVM_explicit 7.02e-01, CVM 7.02e-01, get_gr 6.58e-01; warnings []
+library  python C=1e+05 E0-C-ED -7.1e-10; relative error CVM_explicit 7.02e-01, CVM 7.02e-01, get_gr 6.58e-01; warnings []
+proposed python C=0e+00 E0-C-ED -8.0e-15; relative error CVM_explicit 4.79e-12, CVM 4.79e-12, get_gr 5.60e-11; warnings []
+proposed python C=1e+03 E0-C-ED 3.0e-13; relative error CVM_explicit 4.84e-12, CVM 4.84e-12, get_gr 5.38e-11; warnings []
+proposed python C=1e+04 E0-C-ED -3.8e-12; relative error CVM_explicit 1.62e-11, CVM 1.62e-11, get_gr 6.01e-11; warnings []
+proposed python C=1e+05 E0-C-ED -6.9e-10; relative error CVM_explicit 2.92e-10, CVM 2.92e-10, get_gr 2.76e-10; warnings []
+library       3 C=0e+00 E0-C-ED 4.4e-15; relative error CVM_explicit 2.97e-12, CVM 2.97e-12, get_gr 5.43e-11; warnings []
+library       3 C=1e+03 E0-C-ED 5.3e-13; relative error CVM_explicit 8.77e-11, CVM 8.77e-11, get_gr 2.43e-10; warnings []
+library       3 C=1e+04 E0-C-ED 7.1e-12; relative error CVM_explicit 2.43e-10, CVM 2.43e-10, get_gr 2.19e-10; warnings []
+library       3 C=1e+05 E0-C-ED -1.7e-10; relative error CVM_explicit 3.52e-10, CVM 3.52e-10, get_gr 8.53e-10; warnings []
+python: no constant 5.60e-11, with one 7.02e-01, proposed 2.92e-10
+VERDICT: BUG
+```
+
+After the fix:
+
+```
+library  python C=0e+00 E0-C-ED -1.8e-15; relative error CVM_explicit 4.78e-12, CVM 4.78e-12, get_gr 5.31e-11; warnings []
+library  python C=1e+03 E0-C-ED 4.2e-13; relative error CVM_explicit 5.20e-12, CVM 5.20e-12, get_gr 5.60e-11; warnings []
+library  python C=1e+04 E0-C-ED -3.8e-12; relative error CVM_explicit 4.07e-11, CVM 4.07e-11, get_gr 5.94e-11; warnings []
+library  python C=1e+05 E0-C-ED -8.8e-10; relative error CVM_explicit 9.32e-10, CVM 9.32e-10, get_gr 7.60e-10; warnings []
+library       3 C=0e+00 E0-C-ED -4.4e-15; relative error CVM_explicit 1.76e-12, CVM 1.76e-12, get_gr 5.40e-11; warnings []
+library       3 C=1e+03 E0-C-ED 3.0e-13; relative error CVM_explicit 1.60e-10, CVM 1.60e-10, get_gr 2.12e-10; warnings []
+library       3 C=1e+04 E0-C-ED -3.8e-12; relative error CVM_explicit 3.04e-10, CVM 3.04e-10, get_gr 3.06e-10; warnings []
+library       3 C=1e+05 E0-C-ED -1.2e-10; relative error CVM_explicit 2.81e-10, CVM 2.81e-10, get_gr 2.90e-10; warnings []
+VERDICT: OK
+```
+
+### 195. A sector solve can end in a wrong block that lies below every product state, silently: -2.27 for -3.87 on two spinful orbitals with one electron
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; hunt 11, random static cases
+
+**Status**: FIXED in df5e6048 for blocks that a short solve can tell apart. `groundstate.check_sector_blocks` starts a short solve in each of the 6 blocks of lowest product energy, and a lower one is solved on with a warning. NUMBERS CHANGE for these misses (`tests/test_audit_2026_12_23_blocks15.py`).
+
+**Where**: `groundstate.check_product_bound` in `src/dmrgpy/groundstate.py`.
+
+The check of 177 compares a solve with the lowest product state. Here H conserves a further charge, the particle number of two groups of sites that no term connects. The ground level of the wrong group is below every product state, so that bound says nothing. On 96 random chains v3 missed one, and none of 93 after the fix. "python" missed none of 132 before.
+
+Observed in the random static cases:
+
+```
+FAIL seed=5044 check=bandwidth/bandwidth DMRG case=Spinful_Fermionic_Chain(3) backend=3 sector={'Nf': 2} scale=0.0581 const=0 maxm=15 cutoff=None got=0.4180316907+0j expected=0.4651021671+0j dev=0.0471 bound=2e-06
+FAIL seed=5161 check=two_hamiltonians/second H case=Spinful_F_Fermionic_Chain(2) backend=3 sector={'Nf': 1} scale=1 const=0 maxm=15 cutoff=1e-16 got=-2.268638132+0j expected=-3.86683849+0j dev=1.6 bound=4.75e-06
+```
+
+Repro, `sec15/miss.py`, called as `miss.py 3 0 50`:
+
+````python
+# random particle-conserving H on short chains: gs_energy in a sector against dense diagonalization of the script
+import os,sys,time,warnings,itertools
+sys.path.insert(0,os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain
+iv={"3":3,"python":"python"}[sys.argv[1]]; s0=int(sys.argv[2]); T=float(sys.argv[3]); extra=dict(a.split("=") for a in sys.argv[4:])
+def exact(n,hop,V,mu,nf):
+    st=[sum(1<<i for i in c) for c in itertools.combinations(range(n),nf)]; ix={s:k for k,s in enumerate(st)}
+    H=np.zeros((len(st),)*2,complex)
+    for s in st:
+        k=ix[s]; o=[(s>>i)&1 for i in range(n)]
+        H[k,k]+=sum(mu[i]*o[i] for i in range(n))+sum(v*o[i]*o[j] for i,j,v in V)
+        for i,j,t in hop:
+            for a,b,c in ((i,j,t),(j,i,np.conj(t))):   # c * Cdag_a C_b
+                if o[b] and not o[a]:
+                    lo,hi=min(a,b),max(a,b); sg=(-1)**sum(o[lo+1:hi]); H[ix[s^(1<<b)^(1<<a)],k]+=c*sg
+    return H
+def comps(H):
+    n=len(H); seen=-np.ones(n,int); c=0
+    for a in range(n):
+        if seen[a]<0:
+            st=[a]; seen[a]=c
+            while st:
+                x=st.pop()
+                for y in np.nonzero(abs(H[:,x])>1e-12)[0]:
+                    if seen[y]<0: seen[y]=c; st.append(y)
+            c+=1
+    return seen,c
+t0=time.time(); N=miss=silent=0; s=s0; stat={}
+while time.time()-t0<T:
+    r=np.random.default_rng(s); s+=1
+    n=int(r.integers(4,9)); nf=int(r.integers(1,n)); p=r.uniform(.2,.9)
+    pairs=[(i,j) for i in range(n) for j in range(i+1,n)]
+    hop=[(i,j,complex(r.normal(),r.normal()*(r.random()<.5))) for i,j in pairs if r.random()<p*(1 if j-i<3 else .4)]
+    V=[(i,j,r.normal()*2) for i,j in pairs if r.random()<.3]; mu=r.normal(size=n)*r.choice([0,1,3])
+    H=exact(n,hop,V,mu,nf); lab,nc=comps(H); e,v=np.linalg.eigh(H); e0=e[0]
+    fc=fermionchain.Fermionic_Chain(n,itensor_version=iv); h=0
+    for i,j,t in hop: h=h+t*fc.Cdag[i]*fc.C[j]+np.conj(t)*fc.Cdag[j]*fc.C[i]
+    for i,j,x in V: h=h+x*fc.N[i]*fc.N[j]
+    for i in range(n): h=h+mu[i]*fc.N[i]
+    fc.set_hamiltonian(h); fc.maxm=30
+    for k,x in extra.items(): setattr(fc,k,type(getattr(fc,k))(float(x)))
+    fc.set_conserved_sector(Nf=nf)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always"); e1=fc.gs_energy(mode="DMRG")
+    N+=1; bad=abs(e1-e0)>1e-5*max(1,np.ptp(e)); 
+    if bad:
+        miss+=1; ww=[str(x.message)[:60] for x in w if "older" not in str(x.message)]; silent+=not ww
+        near=np.argmin(abs(e-e1)); print("MISS seed",s-1,"n",n,"nf",nf,"dim",len(e),"blocks",nc,"got",round(e1,5),"exact",round(e0,5),"nearest level",near,round(e[near]-e1,6),"same block",lab[np.argmax(abs(v[:,near]))]==lab[np.argmax(abs(v[:,0]))],"warned" if ww else "SILENT",flush=True)
+print("VERDICT",sys.argv[1:],N,"solves",miss,"missed",silent,"silent")
+````
+
+Observed:
+
+```
+MISS seed 29 n 8 nf 1 dim 8 blocks 2 got -1.10795 exact -2.52545 nearest level 1 -0.0 same block False SILENT
+VERDICT ['3', '0', '50'] 96 solves 1 missed 1 silent
+```
+
+After the fix:
+
+```
+VERDICT ['3', '0', '50'] 93 solves 0 missed 0 silent
+```
+
+The cost is 2.2 s to 4.5 s on a Hubbard chain of 8 orbitals with only Nf fixed. A Heisenberg chain of 40 sites in an Sz sector does not change, since its H has no further charge.
+
+### 196. The levels of a boson sector on "python" leave the sector, and the call raises
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 11, random cases
+
+**Status**: FIXED in df5e6048. The charge penalty follows sum |c| ||A||..., with the norms of the site operators and not only the coefficients (`sector.terms_scale`, `tests/test_audit_2026_12_23_penalty15.py`). The second read found that the stronger penalty cut the upper band edge of such a sector short by 20 percent of the bandwidth, which narrows the window of KPM. This solve takes Davidson steps with the penalty in the preconditioner now, and the edge is right to 1e-12 (`tests/test_audit_2026_12_23_penalty15.py::test_upper_band_edge_of_a_boson_sector`).
+
+**Where**: `terms_scale` in `src/dmrgpy/pyitensor/sector.py`.
+
+The penalty was four times the sum of the coefficients of H. The operator N of a boson site with five levels has the norm 4, so an interaction N N is 16 times its coefficient, and a state of another sector came below the levels asked for. The ground states were right in all cases tried. The higher levels raised "the converged state is not in the requested sector".
+
+Repro, `sec15/levels.py`, called as `levels.py python boson 30 0`:
+
+````python
+# every level of a small sector by get_excited against ED, random boson and fermion chains
+import os,sys,time,warnings
+sys.path.insert(0,os.environ["DMRGPY_SRC"]); warnings.simplefilter("ignore")
+import numpy as np
+from dmrgpy import bosonchain,fermionchain
+iv={"3":3,"python":"python"}[sys.argv[1]]; kind=sys.argv[2]; T=float(sys.argv[3]); s=int(sys.argv[4]); t0=time.time(); N=bad=0
+while time.time()-t0<T:
+    r=np.random.default_rng(s); s+=1; n=int(r.integers(3,5)); 
+    if kind=="boson":
+        mb=[int(x) for x in r.integers(2,6,size=n)]; c=bosonchain.Bosonic_Chain(n,maxnb=mb,itensor_version=iv); C=c.A; D=c.Adag; Q="Nb"; q=int(r.integers(1,4))
+    else: c=fermionchain.Fermionic_Chain(n+2,itensor_version=iv); n+=2; C=c.C; D=c.Cdag; Q="Nf"; q=int(r.integers(1,3)); mb=n
+    h=0
+    for i in range(n):
+        h=h+r.normal()*c.N[i]+(r.normal()*c.N[i]*c.N[i] if kind=="boson" else 0)
+        for j in range(i+1,n):
+            if j==i+1 or r.random()<.4: t=r.normal(); h=h+t*(D[i]*C[j]+D[j]*C[i])
+    c.set_hamiltonian(h); c.maxm=30; c.set_conserved_sector(**{Q:q})
+    ex=None
+    for k in (14,10,7,5,4,3,2):
+        try: ex=np.sort(np.real(c.get_excited(n=k,mode="ED"))); break
+        except Exception as e: pass
+    if ex is None: continue
+    k=len(ex)
+    try: got=np.sort(np.real(c.get_excited(n=k,mode="DMRG")))
+    except Exception as e: print("EXC",s-1,mb,q,k,type(e).__name__,str(e)[:150]); continue
+    N+=1; d=np.max(np.abs(got-ex)) if len(got)==k else 99
+    if d>1e-4: bad+=1; print("BAD seed",s-1,mb,q,"n",k,"dev %.2e"%d,"at",int(np.argmax(np.abs(got-ex))),"got",np.round(got,4),"ED",np.round(ex,4),flush=True)
+print("VERDICT",sys.argv[1:],N,"chains",bad,"bad")
+````
+
+Observed:
+
+```
+EXC 4 [5, 5, 4, 5] 3 14 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 6 [4, 4, 3] 3 7 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 7 [4, 4, 5, 4] 3 14 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 10 [5, 3, 2, 5] 3 14 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 13 [5, 5, 5, 2] 3 14 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 24 [3, 5, 3] 3 7 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 28 [5, 2, 5, 5] 3 14 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 29 [2, 4, 4, 2] 2 7 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 32 [2, 5, 4, 3] 2 7 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 33 [3, 3, 4, 5] 3 14 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+EXC 40 [4, 2, 4, 3] 3 14 RuntimeError excited_states: the converged state is not in the requested sector (<(Q-q)^2> = 1). When H conserves the charge, raise the charge penalty with set_sec
+VERDICT ['python', 'boson', '30', '0'] 31 chains 0 bad
+```
+
+After the fix:
+
+```
+VERDICT ['python', 'boson', '30', '0'] 33 chains 0 bad
+```
+
+### 197. With `noise=0.0` the excited levels of a v3 sector are wrong when a term of H skips a site
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; second read of the fix of 192
+
+**Status**: FIXED in df5e6048. Every fresh start of a sector without noise is drawn at half of maxm and expanded under H - <H> (`Chain::fresh_start`), in the ground state, the generalized solve and the excited states (`tests/test_audit_2026_12_23_constant16.py::test_levels_of_a_sector_without_noise`, `tests/test_audit_2026_12_23_sectors14.py`).
+
+**Where**: `gs_energy`, `gs_energy_generalized` and `excited_states` in `src/dmrgpy/mpscpp3/chain_session.h`.
+
+The exchange of two neighbors on the interleaved spinful chain moves four sites at once. On v3 the noise of the sweeps opens these bonds. Without noise the ground state of 8 orbitals was off in 17 to 18 of 20 solves, which was open after 192. The first fix covered the ground state only, and its reader found the excited levels.
+
+Repro, `review14/c2.py`:
+
+````python
+"""Excited states of a conserved sector on v3 without noise, on the interleaved
+spinful chain (every exchange term skips sites). gs_energy() now expands its
+start, Chain::excited_states still takes default_mps() as it is.
+Reference: dense Heisenberg chain; at one electron per orbital and U=6 the
+lowest levels of the sector Nf=n are its levels."""
+import os, sys, warnings, io, contextlib
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import fermionchain, cppext
+
+n, nlev = 6, 3
+if not cppext.available(3):
+    print("v3 not compiled"); print("VERDICT: OK"); raise SystemExit
+s = [np.array([[0, .5], [.5, 0]]), np.array([[0, -.5j], [.5j, 0]]), np.diag([.5, -.5])]
+op = lambda o, i: np.kron(np.kron(np.eye(2**i), o), np.eye(2**(n-1-i)))
+H = sum(op(o, i)@op(o, i+1) for i in range(n-1) for o in s)
+ref = np.linalg.eigvalsh(H)[:nlev]
+print("reference levels", np.round(ref, 6))
+
+
+def levels(noise):
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=3)
+    fc.maxm, fc.nsweeps = 40, 12
+    if noise is not None:
+        fc.noise = noise
+    h = sum(6.0*fc.Nup[i]*fc.Ndn[i] for i in range(n))
+    for i in range(n-1):
+        h = h + fc.Sx[i]*fc.Sx[i+1] + fc.Sy[i]*fc.Sy[i+1] + fc.Sz[i]*fc.Sz[i+1]
+    fc.set_hamiltonian(h)
+    fc.set_conserved_sector(Nf=n)
+    with warnings.catch_warnings(record=True) as ws, \
+            contextlib.redirect_stdout(io.StringIO()):
+        warnings.simplefilter("always")
+        e0 = float(np.real(fc.gs_energy()))
+        es = np.sort(np.real(fc.get_excited_states(n=nlev, purify=False)[0]))
+    print("noise", noise, "gs error %.1e" % (e0-ref[0]), "level errors",
+          np.array2string(es-ref, precision=2), "warnings", len(ws),
+          [str(m.message)[:70] for m in ws][:2])
+    return e0-ref[0], np.max(np.abs(es-ref))
+
+
+off = [levels(0.0) for _ in range(4)]
+ctl = [levels(None) for _ in range(2)]
+bad = [g for g in off if abs(g[0]) < 1e-4 and g[1] > 1e-3]
+good = all(c[1] < 1e-3 for c in ctl)
+print("solves with a right ground state and wrong levels at noise 0:", len(bad), "of", len(off))
+print("VERDICT:", "BUG" if bad and good else "OK",
+      "(a level off by more than 1e-3 at noise 0, none at the default noise)")
+````
+
+After the fix:
+
+```
+reference levels [-2.493577 -2.001995 -2.001995]
+noise 0.0 gs error 3.1e-15 level errors [1.78e-15 1.78e-15 1.78e-15] warnings 0 []
+noise 0.0 gs error -4.0e-15 level errors [-4.00e-15  0.00e+00  4.44e-16] warnings 0 []
+noise 0.0 gs error -4.4e-16 level errors [-4.44e-16  8.88e-16 -4.44e-16] warnings 0 []
+noise 0.0 gs error 2.7e-15 level errors [2.22e-15 8.88e-16 0.00e+00] warnings 0 []
+noise None gs error 3.1e-15 level errors [ 2.66e-15 -4.44e-16  8.88e-14] warnings 0 []
+noise None gs error -1.3e-15 level errors [-1.33e-15 -1.33e-15 -2.66e-15] warnings 0 []
+solves with a right ground state and wrong levels at noise 0: 0 of 4
+VERDICT: OK (a level off by more than 1e-3 at noise 0, none at the default noise)
+```
+
+### 198. The spin profile of a spinful chain at finite temperature is wrong for a non-Hermitian H on ED: -0.0536 for -0.0596
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; hunt 11, random thermal cases
+
+**Status**: FIXED in df5e6048. Both <cdag_up c_dn> and <cdag_dn c_up> are measured when T > 0. A first fix measured the second one only when the first is not zero, and the second read found that an H which flips the spin one way then still gave Sx = Sy = 0. NUMBERS CHANGE for `get_magnetization` of a spinful chain with a non-Hermitian H at T > 0 (`tests/test_audit_2026_12_23_constant16.py`, last test).
+
+**Where**: `get_magnetization_spinful` in `src/dmrgpy/fermionchaintk/staticcorrelator.py`.
+
+The profile took the second average as the complex conjugate of the first one. This holds in a pure state and for a Hermitian density matrix. The matrix e^{-H/T} of a non-Hermitian H is not Hermitian.
+
+Observed, `fuzzthermal9/f1.py`, seed 5000:
+
+```
+FAIL seed=5000 check=ed_profile_nh case=edT spinful3 sector=None nonherm=True scale=1 T/width=0.145 dim=64 backend=python got=-0.0535850107 expected=-0.0595712013 dev=0.00299 bound=1e-08 (index 2 of 9, relative to 2)
+```
+
+### 199. `channel_thermo` with two channels at the default temperatures reads the entropy at a scale that the truncation spoils: 0.16 off
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; second read of the NRG certificates
+
+**Status**: FIXED in df5e6048. `beta_bar` is 0.75 for one channel and 1.5 for two by default, and `cut_entropy` in the result bounds the entropy that the discarded states would add, with a warning above 3e-3. NUMBERS CHANGE for `channel_thermo` with two channels at the default `beta_bar` (`tests/test_audit_2026_12_23_nrg14.py`).
+
+**Where**: `channel_thermo` and `kondo_nrg` in `src/dmrgpy/nrgthermo.py`.
+
+The temperature of shell N is omega_N/beta_bar. Two channels have twice the density of levels, so at 0.75 the discarded states of the shells before are still populated. The rows of two free channels, where the exact entropy is known, are (`fix14/cuts.py thermo`):
+
+```
+two channels pair keep=800 Lambda=4 beta_bar=0.75: cut_entropy=1.3e-01 dS=1.6e-01 warned=1 5.1s
+two channels pair keep=800 Lambda=4 beta_bar=1.5: cut_entropy=7.0e-04 dS=6.9e-03 warned=0 6.4s
+two channels pair keep=300 Lambda=8 beta_bar=1.5: cut_entropy=2.4e-06 dS=5.9e-04 warned=0 3.1s
+two channels pair keep=800 Lambda=8 beta_bar=1.5: cut_entropy=7.7e-09 dS=4.9e-05 warned=0 7.7s
+two channels interleaved keep=800 Lambda=4 beta_bar=0.75: cut_entropy=8.3e-01 dS=1.5e+00 warned=1 0.9s
+two channels interleaved keep=800 Lambda=4 beta_bar=1.5: cut_entropy=8.5e-02 dS=3.0e-01 warned=1 0.9s
+two channels interleaved keep=300 Lambda=8 beta_bar=1.5: cut_entropy=1.9e-01 dS=3.2e-01 warned=1 0.4s
+two channels interleaved keep=800 Lambda=8 beta_bar=1.5: cut_entropy=2.7e-02 dS=5.5e-02 warned=1 0.9s
+```
+
+Over the 218 free cases of this script nine were silent and more than 1e-2 off at a bound of 1e-2, so the bound is 3e-3. A single number per shell is not a strict bound for the sum over the shells.
+
+### 200. On "python" the ground state of an easy-axis ferromagnet in a sector is a wrong pattern of domains in 27 of 31 solves: -13.65 for -20.05, silently
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; hunt 11, a test of 196 that failed
+
+**Status**: FIXED in df5e6048. Every fresh sector solve on "python" is compared with the lowest product state of the sector, on the dense and on the block-sparse route and with CBE sweeps, and is solved again from it when it ends above (`tests/test_audit_2026_12_23_penalty15.py::test_a_wrong_pattern_of_domains_is_solved_again`). NUMBERS CHANGE for these misses.
+
+**Where**: `Chain.gs_energy` and `Chain._extra_charge_probe` in `src/dmrgpy/pyitensor/chain.py`.
+
+Away from full polarization the ground state of an easy-axis ferromagnet has two domains. The sweeps of a sector solve start from many product states. They can settle in the state with the domains in other places, and two-site steps without noise do not leave it. The comparison of 177 ran only where H conserves a further charge, and never on the block-sparse route. The two domains are a product state of energy -20, so the comparison sees all of these misses. v3 has noise in its sweeps and missed none of 44. The second read found the same misses with `dmrg_method='CBE'` (8 of 18, now 0 of 24 in two chains) and in the upper band edge of an easy-axis antiferromagnet, where -H is the ferromagnet. The edge was short by more than the margin of the KPM window, and it is within 0.3 percent of the bandwidth now (`review17/edge_kpm.py`). The comparison costs 0.3 s at 40 sites and 0.6 s at 100 sites.
+
+Repro, `sec15/ferro.py`, called as `ferro.py python 60`:
+
+````python
+# how often a sector solve of an easy-axis ferromagnet away from full polarization ends in an excited domain pattern
+import os,sys,time,warnings
+sys.path.insert(0,os.environ["DMRGPY_SRC"])
+import numpy as np
+from dmrgpy import spinchain
+iv={"3":3}.get(sys.argv[1],sys.argv[1]); T=float(sys.argv[2])
+cases=[("S=2",4,0),("S=1",6,0),("S=1/2",8,0),("S=3/2",4,0)]; t0=time.time(); st={c:[0,0,0] for c in cases}
+def h_of(c,S,n):
+    h=0
+    for i in range(n-1): h=h-1.*(c.Sz[i]*c.Sz[i+1]+.3*(c.Sx[i]*c.Sx[i+1]+c.Sy[i]*c.Sy[i+1]))
+    if S!="S=1/2":
+        for i in range(n): h=h-1.*c.Sz[i]*c.Sz[i]
+    return h
+ref={}
+k=0
+while time.time()-t0<T:
+    k+=1
+    for q in cases:
+        S,n,s=q; np.random.seed(k)
+        c=spinchain.Spin_Chain([S]*n,itensor_version=iv); c.maxm=30; c.set_hamiltonian(h_of(c,S,n)); c.set_conserved_sector(Sz=s)
+        if q not in ref: ref[q]=float(np.real(c.gs_energy(mode="ED")))
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            try: e=float(np.real(c.gs_energy(mode="DMRG")))
+            except Exception as x: e=1e9
+        m=e>ref[q]+1e-4; st[q][0]+=1; st[q][1]+=m; st[q][2]+=m and not [x for x in w if "older" not in str(x.message)]
+for q in cases: print("VERDICT",sys.argv[1],q,"ED %.4f"%ref[q],"solves %d missed %d silent %d"%tuple(st[q]),flush=True)
+````
+
+Observed:
+
+```
+VERDICT python ('S=2', 4, 0) ED -20.0522 solves 31 missed 27 silent 27
+VERDICT python ('S=1', 6, 0) ED -9.0304 solves 31 missed 27 silent 0
+VERDICT python ('S=1/2', 8, 0) ED -1.2730 solves 31 missed 0 silent 0
+VERDICT python ('S=3/2', 4, 0) ED -11.2912 solves 31 missed 29 silent 1
+```
+
+After the fix:
+
+```
+VERDICT python ('S=2', 4, 0) ED -20.0522 solves 19 missed 0 silent 0
+VERDICT python ('S=1', 6, 0) ED -9.0304 solves 19 missed 0 silent 0
+VERDICT python ('S=1/2', 8, 0) ED -1.2730 solves 19 missed 0 silent 0
+VERDICT python ('S=3/2', 4, 0) ED -11.2912 solves 19 missed 0 silent 0
+```
+
+### 201. On "python" the excited levels of a boson chain in a sector skip a level in 5 of 6 solves, silently
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; hunt 11, random static cases (seed 5059)
+
+**Status**: FIXED in df5e6048. The first sweep of each excited state mixes the noise of the schedule into its local starts, as the fresh ground-state solve does since 2026-10-23. NUMBERS CHANGE for these misses (`tests/test_audit_2026_12_23_levels17.py`).
+
+**Where**: `dmrg_excited` in `src/dmrgpy/pyitensor/dmrg.py`.
+
+A Krylov space grown from a vector without weight on a level never reaches this level. The ground-state solve has a small random part in its first sweep for this reason, and the excited states had none. Without it 6 of 6 solves of this chain missed a level. At a noise of 1e-7, the default, 1e-3, 1e-2 and 0.1 none missed, and the time is the same at 1e-7.
+
+Repro, `sec15/boson5059.py`:
+
+````python
+import os,sys,warnings
+sys.path.insert(0,os.environ["DMRGPY_SRC"]); sys.path.insert(0,"/tmp/claude-3291340/s/262349515933/scratchpad/hunt/fuzzstatic9")
+import numpy as np, f1,f2
+rng=np.random.default_rng([5059,2]); model=f1.MODELS[rng.integers(len(f1.MODELS))]; c=f2.Case(rng,model=model,maxdim=400)
+e,U=c.spectrum(); print("ED",np.round(e[:6],6),"S",c.S)
+bad=0
+for k in range(6):
+    ch=c.new_chain()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        l=np.sort(np.real(ch.get_excited(n=3,mode="DMRG")))
+    b=np.max(np.abs(l-e[:3]))>1e-4*c.S; bad+=b
+    print(np.round(l,6),"BAD" if b else "ok",[str(x.message)[:90] for x in w if "older" not in str(x.message)],flush=True)
+print("VERDICT bad",bad)
+````
+
+Observed:
+
+```
+ED [2.595134 3.464645 4.620127 5.128303 5.203044 5.51037 ] S 61.16819674886935
+[ 2.595134  4.620127 10.477401] BAD []
+[2.595134 4.620127 5.128303] BAD []
+[2.595134 4.620127 5.128303] BAD []
+[ 2.595134  5.128303 10.477401] BAD []
+[2.595134 3.464645 4.620127] ok []
+[ 2.595134  5.128303 10.477401] BAD []
+VERDICT bad 5
+```
+
+After the fix:
+
+```
+ED [2.595134 3.464645 4.620127 5.128303 5.203044 5.51037 ] S 61.16819674886935
+[2.595134 3.464645 4.620127] ok []
+[2.595134 3.464645 4.620127] ok []
+[2.595134 3.464645 4.620127] ok []
+[2.595134 3.464645 4.620127] ok []
+[2.595134 3.464645 4.620127] ok []
+[2.595134 3.464645 4.620127] ok []
+VERDICT bad 0
+```
+
+### 202. The non-Hermitian ground state of a sector can be that of a wrong block, silently: 4 of 59 random chains, -2.74 for -3.01
+
+`bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; second read of the fixes of hunt 11
+
+**Status**: FIXED in df5e6048. When H conserves a charge that the sector does not fix, NH-DMRG draws four certified pairs (`nhdmrg.NH_BLOCK_STARTS`) and takes the one of smallest real part, on "python" and v3. NUMBERS CHANGE for these misses, and such a call takes about four times as long (`tests/test_audit_2026_12_23_levels17.py::test_non_hermitian_ground_state_of_two_unconnected_groups`).
+
+**Where**: `nhdmrg` in `src/dmrgpy/nhdmrg.py`.
+
+The certificate is a residual, and the lowest level of a wrong block has a residual of zero. Its noise is made from H and does not leave the block either. The reference is exact: open groups with hoppings a and b have the levels of the Hermitian chain with sqrt(ab). This is not a certificate: at a rate of 7 percent per draw, four draws miss with a probability of about 2e-5.
+
+Repro, `review17/nh_blocks.py`:
+
+````python
+"""Non-Hermitian ground state (NH-DMRG) in a sector, with two unconnected groups
+of sites, each with its own particle number. The certificate is a residual only.
+    python nh_blocks.py [python|3]
+Exact limit: hoppings a (right) and b (left), a*b>0, on open groups are
+similar to the Hermitian chain with sqrt(a*b), so the spectrum is that of
+this chain, taken from ED in the sector.
+BUG: E differs from the lowest level by more than BOUND with no warning."""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("MKL_NUM_THREADS", "1")
+import sys
+sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import time, warnings
+import numpy as np
+from dmrgpy import bosonchain, fermionchain, spinchain
+
+T0 = time.time()
+IV = {"3": 3}.get(sys.argv[1], sys.argv[1]) if len(sys.argv) > 1 else "python"
+
+
+def call(f):
+    """(value or None, texts of the warnings of the solve, error)"""
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        try: out, err = f(), None
+        except Exception as x: out, err = None, "%s: %s" % (type(x).__name__, str(x)[:160])
+    skip = ("older", "compiled", "deprecat")
+    msgs = [str(x.message)[:160] for x in w if issubclass(x.category, (UserWarning, RuntimeWarning))
+            and not any(s in str(x.message).lower() for s in skip)]
+    return out, msgs, err
+
+BOUND, NF = 1e-3, 3
+
+
+def chain(seed, hermitian):
+    r = np.random.default_rng(seed)
+    c = fermionchain.Fermionic_Chain(8, itensor_version=IV); h = 0
+    for i in range(7):
+        t = r.uniform(.4, 1.2)
+        if i == 3: continue # no term joins the sites 0-3 with the sites 4-7
+        a, b = (t, t) if hermitian else (1.25 * t, .8 * t)
+        h = h - a * c.Cdag[i] * c.C[i + 1] - b * c.Cdag[i + 1] * c.C[i] + .5 * c.N[i] * c.N[i + 1]
+    for i in range(8): h = h + r.normal() * .5 * c.N[i]
+    c.set_hamiltonian(h); c.maxm = 30; c.set_conserved_sector(Nf=NF) # every bond is exact at 16
+    return c
+
+
+n = miss = silent = nerr = 0; seed = 0
+while time.time() - T0 < 45:
+    ex = np.sort(np.real(chain(seed, True).get_excited(n=4, mode="ED")))
+    if ex[1] - ex[0] > 10 * BOUND:
+        np.random.seed(seed); c = chain(seed, False); n += 1
+        e, w, err = call(lambda: complex(c.gs_energy(mode="DMRG")))
+        if err: nerr += 1; print("ERROR", seed, err, flush=True)
+        elif abs(e - ex[0]) > BOUND:
+            miss += 1; silent += not w
+            print("MISS seed", seed, "E", np.round(e, 5), "exact levels", ex.round(5), "nearest level", int(np.argmin(abs(ex - e))),
+                  "residual, tol", getattr(c, "_nh_last_residual", None), "warned" if w else "SILENT", flush=True)
+    seed += 1
+print("chains %d missed %d silent %d errors %d" % (n, miss, silent, nerr), "at least 6:", n >= 6)
+print("VERDICT: BUG" if silent else "VERDICT: OK")
+````
+
+Observed:
+
+```
+MISS seed 14 E (-2.74299+0j) exact levels [-3.00771 -2.74299 -2.1455  -2.05435] nearest level 1 residual, tol (4.2626346824107096e-15, 0.0001) SILENT
+MISS seed 33 E (-3.28901-0j) exact levels [-3.81041 -3.28901 -2.54863 -2.4519 ] nearest level 1 residual, tol (2.7860203227473144e-15, 0.0001) SILENT
+MISS seed 35 E (-3.00186+0j) exact levels [-3.23425 -3.00186 -2.551   -2.351  ] nearest level 1 residual, tol (3.480371109421727e-15, 0.0001) SILENT
+MISS seed 53 E (-2.2301+0j) exact levels [-2.5485  -2.2301  -1.80194 -1.64393] nearest level 1 residual, tol (3.4505930038789338e-15, 0.0001) SILENT
+chains 59 missed 4 silent 4 errors 0 at least 6: True
+VERDICT: BUG
+```
+
+After the fix, on "python" and on v3:
+
+```
+chains 19 missed 0 silent 0 errors 0 at least 6: True
+VERDICT: OK
+```
+```
+chains 13 missed 0 silent 0 errors 0 at least 6: True
+VERDICT: OK
+```
+
+### 203. Smaller defects of hunt 11 and of the open list, fixed together
+
+`bug` &middot; severity **LOW** &middot; hunt 11 and the open lists of the hunts before
+
+**Status**: FIXED in df5e6048, each with the test named in its line.
+
+- Real time under strong loss in a v3 sector, with `TDVP_GSE` and in the biorthogonal evolution of a sector took Lanczos steps, which do not converge there. They take Arnoldi steps (`tests/test_audit_2026_12_23_sectors14.py::test_strong_loss_in_real_time`).
+- The sum of two MPOs in a v3 sector lost a small difference. It is a direct sum now (`tests/test_audit_2026_12_23_sectors14.py::test_difference_of_two_close_mpos_in_a_sector`).
+- `submode="SECTOR"` warns when `nex` is below the degeneracy of the ground level (`tests/test_audit_2026_12_23_sectors14.py::test_one_state_of_a_doublet`).
+- ED of a chain whose H is an MPO raised. The matrix is built from the recipe of the MPO, in the time evolution too (`tests/test_audit_2026_12_23_operators14.py::test_ed_of_a_hamiltonian_given_as_an_mpo`).
+- The charges of a term with many Sx and Sy took minutes. Each spin site is reduced to one matrix first (`tests/test_audit_2026_12_23_operators14.py::test_charge_components_of_a_long_product`).
+- `SpinBoson_Chain` has the sectors Nb and Sz, on ED also one of them alone (`tests/test_audit_2026_12_23_operators14.py::test_sectors_of_spins_and_bosons_on_ed`). `Majorana_Chain` keeps C, Cdag and N.
+- `channel_poles` and `channel_thermo` raised an IndexError for two channels on chains of two sites (`tests/test_audit_2026_12_23_nrg14.py::test_a_channel_left_with_one_site`).
+- The spectra of the NRG warn when a shell discards states close to the hoppings that follow (`cut_ratio`, `CUT_RATIO_MIN` = 3). This is an alarm and not a certificate, see the open list.
+- `josephson_current` marks the phases where the meshes of the average have ground states of different parity, `info["crossing"]` (`tests/test_audit_2026_12_23_nrg14.py::test_the_mean_current_of_a_0_and_a_pi_junction_warns`).
+- The unit cell of iDMRG needs two iterations without noise, on both backends. Before, a polarized chain in large units had no cell and its window raised (`tests/test_audit_2026_12_23_infinite14.py::test_window_of_a_polarized_chain_in_large_units`).
+- VUMPS in real arithmetic recognizes that it ended in the mixture of a state and its conjugate, and solves in complex arithmetic (`tests/test_audit_2026_12_23_infinite14.py`, three tests). A state with spare copies of itself on a larger bond is not taken for one.
+- A smaller bond dimension of VUMPS whose attempts all fail does not end the run on v3 (by reading, with no test).
+
 ## Refuted by the run
 
 These claims of hunts 3 to 5 did not hold when their script was run, or the
@@ -32712,3 +33470,33 @@ Open, by reading only:
 - An operator with ten factors Sx or Sy takes minutes to split into its charges (operator cases, seed 34).
 - The two-time Kondo term needs only three of its six overlaps when the state has a definite S^z. The gain is 1.24 times at a grid of 20 and 1.37 times at 40, with the same numbers. It was not taken (hunt 10, lens `nrgkondo`).
 - With `tevol_method="MPO"` a claim of hunt 10 said that the error grows below a step of 3e-3. The script did not confirm it: 3.4e-6 at 0.002 and 7.8e-6 at 0.001, against 2.3e-5 at 0.01.
+
+## Refuted or not a defect (hunt 11)
+
+- `get_correlation_matrix` on ED with `dmmode="full"`, an open item of the last list, was already fixed by 5ea18b65. A test holds it now (`tests/test_audit_2026_12_23_operators14.py::test_full_correlation_matrix_on_ed`).
+- KPM on ED with `kernel="lorentz"` returns 0 at an energy outside its interval (seed 5090 of the spectra). This is the documented window.
+- Four calls of the random NRG cases raised "Matrix dimension 4096 exceeds the maximum 2000". This is the refusal of the dense reference.
+- The error estimate of `mps_sum` was 3.4e-6 at seed 5 of `truncated11/f1.py`, above the 1e-8 that the script expected. The numbers are within this estimate.
+- The Kondo temperature differs by 15 percent between two meshes at two seeds (14 and 17 of `nrg211/f2.py`, Lambda 3.1 to 3.3), above the bound of 12 percent. T_K is exponential in 1/(rho J), so this is a change of 2 percent in the coupling, which is the accuracy of a discretization at this Lambda.
+- The random infinite chains `infinite211/f1.py` compared correlators with a finite chain at a site next to its open end, where both of its lengths have the same error (seeds 17, 21, 23 and 37). With sites next to that end left out, seeds 15, 17, 21, 23, 37, 42 and 45 pass.
+- The energy of a junction differs from its reference in one case (seed 37 of `nrg211/f2.py`, -94.8 for -114.0). The difference is the pairing energy of the sites that the NRG leaves out at the end of the chain. It does not depend on the phase, and the current is right to 5e-4.
+- The second read of the last fixes expected misses in two more routes, and the runs show none: the excited states without a sector (0 of 74 chains), and `method="state_averaged"` (0 of 114). The generalized solve in a sector has none either (0 of 42), and padded bonds lose no level.
+
+## Left open (hunt 11)
+
+Items of the list before that are closed now: `dmmode="full"` on ED; the mixture of a VUMPS state and its conjugate; a failing smaller bond dimension on v3; the warning of `josephson_current` when the meshes differ; `noise=0.0` in a v3 sector; the repair on v3 from a bare product state; the warning of `kondo_nrg` for a shell truncated too hard; the IndexError on chains of two sites; the junction at `keep=900` (it is the truncation, see below); the operator with ten factors Sx or Sy.
+
+Open, with a number:
+
+- `cut_ratio` does not separate good NRG curves from bad ones. The junction of seed 21 is 19 percent off in the resolvent at `keep=900` with a ratio of 3.32, and 10 percent at `keep=1600` with 3.53, while other curves are good at 3.6. A run at keep/2 for the twist with the smallest ratio would be a real check. Its cost is about 2 percent of a call with `nz=8`, by a count of states and not measured.
+- `cut_ratio` counts the start shell when an integer `keep0` cuts it, and its warning then names `keep`.
+- `tevol_method="MPO"` lets the norm drift by 2e-5 to 5e-4 at a truncated bond, in about ten random cases without a warning.
+- A solve without a sector can depend on its start when H conserves a charge (seed 5054 of the static cases). The comparison of the blocks does not run there, since every Heisenberg chain would pay for it.
+
+Open, by reading only:
+
+- After a repair that does not win, the certificate describes the solve that was dropped.
+- The probes of 195 could stop early, and an SU(2) symmetric H needs one of them only. Neither is done.
+- The upper band edge of a v3 sector without noise takes the bare start.
+- A session in a sector refuses a term with more than four factors Sx or Sy. Only the functions that read charges reduce it.
+- `submode="TD"` on v3 takes Lanczos steps whatever H is. Whether a non-Hermitian H reaches it was not checked.

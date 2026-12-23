@@ -6,6 +6,7 @@ paths:
   - "tests/test_audit_2026_09_24c_hermiticity.py"
   - "tests/test_audit_2026_09_24_operators.py"
   - "examples/algebra/operator_canonical_form/**"
+  - "tests/test_audit_2026_12_23_operators14.py"
 ---
 
 # The canonical form of a `MultiOperator` and the Hermiticity proof
@@ -52,3 +53,16 @@ only `ISy` -> `-ISy`) and such an operator would otherwise cancel against
 its own "dagger". See `docs/development.md` 4.2a,
 `tests/test_multioperator_canonical.py` and
 `examples/algebra/operator_canonical_form`.
+
+## An H given as an MPO, and long products of Sx and Sy (2026-12-23)
+
+- ED takes an H that was set as an MPO from its recipe
+  (`StaticOperator.ed_matrix`), exactly, and restricts it to a sector only as
+  a whole, since one factor can leave the sector where the product does not
+  (`test_audit_2026_12_23_operators14.py::test_ed_of_a_hamiltonian_given_as_an_mpo`).
+- A term with more than four factors Sx or Sy is reduced to one matrix per spin
+  site before its charge is read, and all terms of the list together, so that
+  what cancels between terms cancels exactly
+  (`::test_charge_components_of_a_long_product`,
+  `::test_charge_of_a_sum_whose_long_terms_do_not_conserve`). A DMRG session in
+  a sector still refuses such a term.

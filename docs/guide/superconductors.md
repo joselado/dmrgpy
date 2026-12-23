@@ -292,7 +292,10 @@ $U_d=0$ it is positive, $0.0107$ at $\phi=\pi/2$: a 0 junction, whose $F$
 has its minimum at $\phi=0$. With $U_d=0.25$ the level carries a local
 moment, the ground state is the odd doublet (`info["parity"]` is 1 at
 every phase), and the current is negative, $-0.0016$ at $\phi=\pi/2$: a
-$\pi$ junction. The spectral function of the level, with its Andreev
+$\pi$ junction. Close to the transition the meshes of the average can have
+ground states of different parity. The mean is then the current of neither
+phase, a warning says so, and `info["I_z"]` and `info["parity"]` give each
+mesh. The spectral function of the level, with its Andreev
 levels inside the gap, is
 `nrgpairing.junction_spectrum(es, st, Delta_j, Gamma_j)` on a grid `es`
 of a few gaps. This route is experimental.

@@ -77,7 +77,8 @@ one in part on v3). The night of 2026-12-22 added
 `docs/audit_2026_12_23_hole_hunt.md`, a chain of hunts over the whole code,
 bugs and speed together: hunters and fixers that ran nothing, every repro
 run by the lead, and every fix read by a second agent. Hunt 9 of it compared random models and random
-calls with ED, and found what no reader had. The full suite was not run on
+calls with ED, and found what no reader had. Hunt 11 did the same on 2026-12-23
+where the earlier scripts had not reached. The full suite was not run on
 these commits. Its durable rules are in the rule files, each
 with its test in `tests/test_audit_2026_12_23_*.py`. One more record is not
 a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
@@ -185,6 +186,15 @@ Left open on 2026-12-23, by part of the code:
   steps (`.claude/rules/thermal.md`); the steady state of a Lindbladian on ED is a
   dense `eig`; `nsteps=16` at an imaginary time of 100 leaks 1e-4 into
   the ground state of another sector with no warning.
+- **Sectors.** The comparison of the blocks sees 6 blocks at maxm 12, no plain
+  solve, no excited state and no start of the caller; after a repair that does
+  not win, the certificate describes the solve that was dropped; the cost of
+  the probes has two cuts that were not taken (an early stop, one probe for an
+  SU(2) symmetric H); a session in a sector refuses a term with more than four
+  factors Sx or Sy.
+- **NRG certificates.** `cut_ratio` does not separate good curves from bad
+  ones. A run at keep/2 of the twist with the smallest ratio would, at about 2
+  percent of a call with `nz=8` by a count of states, not measured.
 - **Infinite chains.** The window refuses the topological phase, its sign
   test on v3 is indirect and its vacuum branch doubles the cost
   (`.claude/rules/infinite-chain.md`, "Open").

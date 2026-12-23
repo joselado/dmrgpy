@@ -19,6 +19,7 @@ paths:
   - "tests/test_audit_2026_12_23_last13.py"
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
+  - "tests/test_audit_2026_12_23_infinite14.py"
 ---
 
 # Infinite chains: iDMRG and VUMPS
@@ -81,11 +82,18 @@ is consulted for the finite algorithms.
   (`test_audit_2026_12_23_inf11.py::test_real_route_equals_the_complex_one`,
   `::test_order_along_y_stays_on_the_complex_route`,
   `::test_a_field_along_y_keeps_the_complex_route`). An order that sets in
-  only above D=16 is not seen, and comes back with its order parameter zero
-  and no warning.
+  only above D=16 passes this check, so the last real state is tested for the
+  mixture itself (`vumps._is_mixture`: an antisymmetric eigenvalue 1 of its
+  transfer map between different states), and the complex ramp is solved too
+  when it is one. Do NOT count symmetric fixed points, which are ordinary cat
+  states, nor spare copies of one state on a larger bond. An order that the
+  complex state has at the target D and not at half of it is still not seen
+  (`test_audit_2026_12_23_infinite14.py::test_order_along_y_above_the_checked_bond_dimensions`,
+  `::test_mixture_of_a_state_and_its_conjugate_is_recognized`,
+  `::test_spare_copies_of_a_state_are_no_mixture`).
 - On `"python"` a rung below the last one gives only a start, so only the
-  last one may raise. v3 still raises at any rung
-  (`test_audit_2026_12_23_inf12.py::test_a_failing_smaller_rung_does_not_end_the_run`).
+  last one may raise. v3 does the same (by reading there;
+  `test_audit_2026_12_23_inf12.py::test_a_failing_smaller_rung_does_not_end_the_run`).
 - The sequential solver of `"python"` takes one automaton size for the whole
   cell, and `vumps_ms.uniform_automaton` pads the smaller bonds with zero
   channels; do NOT catch `Exception` in its driver, which hid the shape
@@ -509,6 +517,10 @@ NOT drop the string of the odd sector
   XX window of 4 cells at t = 1.5 was 3.3e-3 off and is 3.8e-8 off now
   (`::test_small_window_stays_exact_at_long_times`,
   `::test_truncation_below_the_bond_dimension_cuts_schmidt_values`).
+- The unit cell of iDMRG needs two iterations without noise in a row, on
+  both backends, since a noisy split cuts its two bonds independently and they
+  can differ in dimension; there is then no cell
+  (`test_audit_2026_12_23_infinite14.py::test_window_of_a_polarized_chain_in_large_units`).
 - The second level of a local block comes from `_lowest_two_eigenvalues`,
   never from P H P, whose zero mode is below a positive block energy
   (`::test_local_gap_of_a_wider_block_does_not_move_with_a_constant`), and

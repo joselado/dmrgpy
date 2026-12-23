@@ -15,6 +15,7 @@ paths:
   - "tests/test_audit_2026_12_23_hunt5a.py"
   - "tests/test_audit_2026_12_23_hunt5b.py"
   - "tests/test_audit_2026_12_23_lindblad10.py"
+  - "tests/test_audit_2026_12_23_levels17.py"
   - "src/dmrgpy/algebra/kpm.py"
   - "src/dmrgpy/algebra/arpacktk.py"
   - "src/dmrgpy/algebra/arnolditk.py"
@@ -38,6 +39,11 @@ below.
 - NH-DMRG sweeps the transposed left state, H^T|wl> = E|wl>, on v2, v3 and
   `"python"`; do not go back to the adjoint left state
   (`test_audit_2026_11_15_nh.py`).
+- A certified pair of NH-DMRG can sit in a wrong block of a charge that H
+  conserves and the sector does not fix, with a residual of zero. There
+  `nhdmrg` compares `NH_BLOCK_STARTS` = 4 certified pairs and takes the smallest
+  real part; do NOT stop at the first one, which missed in 4 of 59 chains
+  (`test_audit_2026_12_23_levels17.py::test_non_hermitian_ground_state_of_two_unconnected_groups`).
 - A non-Hermitian `gs_energy()` on DMRG is imaginary time first
   (`nh_gs_method`, `nhlevels.py`), with its pair checked by the certificate
   of `nhdmrg()` (`test_audit_2026_11_21_nh.py`, `test_nh_levels.py`).

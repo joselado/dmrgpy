@@ -15,6 +15,9 @@ paths:
   - "tests/test_audit_2026_12_23_pychain11.py"
   - "tests/test_audit_2026_12_23_sector12.py"
   - "tests/test_audit_2026_12_23_last13.py"
+  - "tests/test_audit_2026_12_23_penalty15.py"
+  - "tests/test_audit_2026_12_23_blocks15.py"
+  - "tests/test_audit_2026_12_23_constant16.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -32,7 +35,10 @@ below.
 
 - `"python"` DMRG mixes noise into its Lanczos starts (`_noisy_start`), on
   the first sweep of a fresh start only; do NOT remove it and do NOT widen
-  it (`test_audit_2026_10_23_leads.py`).
+  it (`test_audit_2026_10_23_leads.py`). Each excited state is a fresh start
+  too: without the noise in its first sweep a level in another block of a
+  charge that the sector does not fix was absent in 6 of 6 solves, silently
+  (`test_audit_2026_12_23_levels17.py`).
 - The first sweep of a fresh plain `"python"` solve is Lanczos
   (`dmrg.FRESH_SWEEP_LANCZOS`); do NOT go back to Davidson there. On every
   session backend a plain solve that leaves a site of `fc.penalized` empty
@@ -62,9 +68,9 @@ below.
   (`test_audit_2026_12_23_pychain11.py::test_the_start_of_a_sector_is_the_truncated_sum`,
   `::test_the_start_of_a_sector_with_padded_bonds`).
 - A fresh sector solve whose H conserves a charge the sector does not fix
-  takes a Lanczos first sweep (`chain.EXTRA_CHARGE_LANCZOS`) and is checked
-  against the lowest product state of the sector
-  (`chain.EXTRA_CHARGE_PROBE`); do NOT read the check as a certificate of
+  takes a Lanczos first sweep (`chain.EXTRA_CHARGE_LANCZOS`). Every fresh
+  sector solve is checked against the lowest product state of the sector
+  (`chain.EXTRA_CHARGE_PROBE`), on both routes; do NOT read the check as a certificate of
   the block, it is one-sided (`.claude/rules/session.md`,
   `test_audit_2026_12_23_sector12.py`).
 - The ids of `Index` start at a random number in each process, a forked one
@@ -90,6 +96,15 @@ below.
   (`pyitensor/sector.py::combine_terms`, and `mo_terms.h` on v3;
   `test_audit_2026_12_23_models.py::test_dzyaloshinskii_moriya_term_in_a_sector`,
   `::test_hopping_written_in_both_orders_in_a_sector`).
+- The charge penalty of a sector follows the sum of |c| times the norms of the
+  site operators (`sector.terms_scale`), never of |c| alone: N of a boson site
+  with five levels has the norm 4, and the levels of such a chain left their
+  sector (`test_audit_2026_12_23_penalty15.py`). A solve with it passes
+  `penalty=` and takes Davidson steps, the upper band edge included: 20
+  Lanczos steps left that edge 20 percent of the bandwidth short
+  (`::test_upper_band_edge_of_a_boson_sector`). The edge is also bounded by
+  the highest product state, since -H of an antiferromagnet is a ferromagnet
+  (`::test_upper_band_edge_of_an_easy_axis_antiferromagnet`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
 - The block-sparse ground state of a `"python"` sector (`qndmrg.py`, on

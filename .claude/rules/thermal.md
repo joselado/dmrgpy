@@ -19,6 +19,7 @@ paths:
   - "tests/test_audit_2026_12_23_hunt5b.py"
   - "tests/test_audit_2026_12_23_pychain11.py"
   - "tests/test_audit_2026_12_23_evol12.py"
+  - "tests/test_audit_2026_12_23_constant16.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -35,6 +36,10 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- At T > 0 the average of an operator is not the conjugate of that of its
+  adjoint when H is non-Hermitian, so both are measured
+  (`get_magnetization_spinful`,
+  `test_audit_2026_12_23_constant16.py::test_thermal_spin_profile_of_a_non_hermitian_chain`).
 - `Thermal_Spin_Chain.anneal()` is order-8 Taylor steps at `dtau*W <= 2`
   (`test_audit_2026_09_25b_thermal.py`).
 - `Thermal_Spin_Chain.get_gs()` returns its stored state only under

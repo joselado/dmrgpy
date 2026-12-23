@@ -39,7 +39,8 @@ $S^z_{\text{tot}}$ commutes with $H$, so a uniform field moves every
 level linearly. So we compute it with the NRG: `nrgthermo.kondo_nrg`
 builds the Wilson chain of `kondo_chain` with the same keywords and
 diagonalizes it site by site in blocks of charge and spin, keeping the
-lowest states. Site $N$ gives the temperature $T_N = \omega_N/\bar\beta$,
+lowest states. It warns when the discarded states would still be populated,
+and then `keep` has to be larger. Site $N$ gives the temperature $T_N = \omega_N/\bar\beta$,
 with $\omega_N$ the last hopping and $\bar\beta$ of order 1.
 
 ```python

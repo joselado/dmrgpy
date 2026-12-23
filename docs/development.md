@@ -346,8 +346,10 @@ abort the process.
 The ED object of `bosonchain.SpinBoson_Chain` is
 `pyboson/boson.py::SpinBosonChain`, a `BosonChain` whose spin sites take
 the matrices of `edtk/mixededchain.spin_matrices`. It has the cap of
-`BosonChain`, 10000 states, and carries no charges, so a conserved sector
-on this ED is refused. A spin can also be written as a two-level boson
+`BosonChain`, 10000 states, applied to the sector when one is set. The chain
+has `Nb` on its boson sites and `Sz` on its spin sites. Both together are a
+sector on ED and on DMRG. One of them alone is a sector on ED only, since a
+DMRG site set needs a charge on every site. A spin can also be written as a two-level boson
 site of a `Bosonic_Chain`, as `spin_boson_chain()` does (section 4.8e).
 
 ### 4.1b Infinite chains (`infinitechain.py`, `pyitensor/idmrg.py`)
@@ -2015,14 +2017,15 @@ driver; they noise-pad.
 
 **The ramp on `"python"`** (since 2026-12-23). `vumps._climb_ramp` runs the
 bond dimensions of both solvers. A rung below the target that fails keeps
-the state of the rung before it, and only the target raises; on v3 a
-smaller rung that fails still ends the run. For a target D of at least 32
+the state of the rung before it, and only the target raises; v3 does the same. For a target D of at least 32
 (`_REAL_MIN_D`) a real H runs in float64 on the rungs above D = 16, when the
 real energy was as low as the complex one on the rungs up to D = 16. A real
 state cannot carry an order that breaks complex conjugation (an order along
-y, a chirality). Such an order
-that sets in only above D = 16 comes back as the mixture of the state and
-its conjugate, with no warning. The sequential solver takes one MPO bond
+y, a chirality). When
+such an order sets in only above D = 16, the real solve ends in the mixture of
+the state and its conjugate. The transfer matrix of the last state shows it
+(`vumps._is_mixture`, which tells it from spare copies of one state), and the
+complex ramp is then solved too. A mixture that remains gives a warning. The sequential solver takes one MPO bond
 dimension for the whole cell, so `vumps_ms.uniform_automaton` pads the
 tensors with zero channels
 (`tests/test_audit_2026_12_23_inf11.py`, `tests/test_audit_2026_12_23_inf12.py`).
@@ -3920,7 +3923,7 @@ Notable, deliberate implementation details (not bugs to "fix"):
   `maxm` on v2 and `julia_live` (on v3 `cbe::direct_sum_right_canonical`, after the norm of both
   operands is put on site 1). A sum by the density matrix, as ITensor's
   `sum()`, squares the weights and loses the difference of two close
-  operators. v2, and v3 in a conserved sector, still take `sum()`. This is
+  operators. v2 still takes `sum()`. This is
   not a MultiOperator-level symbolic sum
   (which already existed, see §4.2, and remains the preferred way to
   combine Hamiltonians before ever building an MPO). It exists for
@@ -5007,15 +5010,34 @@ down by swaps of two sites with the same charges (`DESCENT_SWAPS`), and the
 exact lowest state of the one-site terms of H. A solve above it by more
 than 1e-8 of the sum of the coefficients of H is in a wrong block. It is
 solved again from that product state, the lower state is kept, and a
-RuntimeWarning says so. On `"python"` the product state is expanded first
+RuntimeWarning says so. The product state is expanded first
 when a term of H skips a site, since a two-site sweep cannot leave it. On v3 this is `groundstate.check_product_bound`,
 after every solve, a warm one too. On `"python"` it is
-`Chain._extra_charge_probe`, after a fresh solve only, whose first sweep
-is then Lanczos (`EXTRA_CHARGE_LANCZOS`). For H of one-site terms only, the
+`Chain._extra_charge_probe`, after every fresh solve of a sector, on the
+dense and on the block-sparse route. With a further charge its first sweep
+is Lanczos (`EXTRA_CHARGE_LANCZOS`). The comparison also finds a local
+minimum in one block, such as the wrong pattern of domains of an easy-axis
+ferromagnet. For H of one-site terms only, the
 misses go from 17 to 0 of 200 on v3 and from 15 to 0 of 200 on
-`"python"`. The bound is one-sided. A wrong block below every product
-state, as the cold surrogate dimer of 4.8g, is not seen
-(`tests/test_audit_2026_12_23_sector12.py`).
+`"python"`. The bound is one-sided, and a wrong block below every product state is not
+seen by it (`tests/test_audit_2026_12_23_sector12.py`).
+
+So the blocks are also compared with each other
+(`groundstate.check_sector_blocks`, on v3 and `"python"`). Two product states
+are in one block when their difference is in the lattice of the moves of H
+(`sector.product_state_blocks`). The lowest product state is searched in
+every block (`sector.lowest_product_states_by_block`), and the 6 blocks of
+lowest product energy each start a short solve, 4 sweeps at `maxm` 12, on a
+copy of the chain (`BLOCK_PROBES`, `BLOCK_PROBE_SWEEPS`,
+`BLOCK_PROBE_MAXM`). When one ends below the solve, the solve goes on from
+its state with the settings of the chain, the lower state is kept, and a
+RuntimeWarning says so. This finds a wrong block whose error is larger than
+that of a solve at `maxm` 12. The cold surrogate dimer of 4.8g, 3.4e-3 above
+ED, can still be missed. Plain solves, excited states and a start given by
+the caller are not checked (`tests/test_audit_2026_12_23_blocks15.py`).
+NH-DMRG has no such bound, so with a further charge it compares four
+certified pairs from fresh starts and takes the smallest real part
+(`nhdmrg.NH_BLOCK_STARTS`, `tests/test_audit_2026_12_23_levels17.py`).
 
 **Spectrum from time-evolved snapshots (`pyitensor/clik.py`,
 `krylovspectrum.py`).** `Many_Body_Chain.get_krylov_spectrum` is the
@@ -7259,7 +7281,10 @@ other members of a degenerate ground level are left out of both sides,
 since the line is most of the weight of a density and would hide a missing
 spectrum. A level belongs to the ground level by its energy
 (`_elastic_tolerance`) or by its overlap with the reference state. An
-inelastic weight below `INELASTIC_FLOOR` counts as nothing missing.
+inelastic weight below `INELASTIC_FLOOR` counts as nothing missing. When all
+the states found are in the ground level, `nex` can be below its degeneracy.
+The weight left is then counted in that level if its mean energy above E_0 is
+zero, and `ground_level_open` is True.
 `captured_total` is the share with the line, `inelastic_total` the
 denominator and `elastic` the mask of the poles left out. The channels of
 an assembled spectrum are averaged with their inelastic weights.
@@ -9323,7 +9348,10 @@ at keep 40 to 390 in the second read, 0.1 to 0.24% for two leads at
 keep 1600, 3e-3 for three leads at keep 1600 where the errors were 2 to
 9%). `current_sum` reports it and warns above `CURRENT_SUM_TOL`, a
 lower bound of the errors; the main check is the run at keep/2 of
-`josephson_current` (`CURRENT_TOL`). Both are 0 when the sum or the change
+`josephson_current` (`CURRENT_TOL`). `cut_ratio`, the lowest discarded energy
+of a shell over the largest hopping after it, warns below
+`nrgspectral.CUT_RATIO_MIN` where no run at keep/2 was made, and `crossing`
+marks the phases where the meshes have ground states of different parity. Both are 0 when the sum or the change
 is below `CURRENT_ZERO` (1e-12) of the largest tD, since the exact current
 vanishes at the phases 0 and pi, for a phase common to all leads and for
 one lead. For a particle-hole symmetric cluster on flat bands

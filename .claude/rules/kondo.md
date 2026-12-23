@@ -54,6 +54,7 @@ paths:
   - "tests/test_audit_2026_12_23_nrgspeed11.py"
   - "src/dmrgpy/atom.py"
   - "src/dmrgpy/atomtk/**"
+  - "tests/test_audit_2026_12_23_nrg14.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -68,6 +69,23 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- `channel_thermo` takes beta_bar = 0.75 for one channel and 1.5 for two, and
+  `cut_entropy` bounds the entropy at T_N that the discarded states of the
+  shells before would add (`nrgthermo.CUT_ENTROPY_TOL` = 3e-3). Do NOT read it
+  as a strict bound: the losses of the shells add
+  (`test_audit_2026_12_23_nrg14.py::test_a_free_moment_that_loses_its_entropy_warns`).
+- `cut_ratio`, the lowest discarded energy of a shell over the largest LATER
+  hopping, warns below `nrgspectral.CUT_RATIO_MIN` = 3. It is an alarm and not
+  a certificate: junctions 10 to 19 percent off were at 3.3 to 3.5. Where a run
+  at keep/2 exists, that run decides `converged`
+  (`::test_a_cut_without_separation_of_scales_warns`).
+- `josephson_current` marks the phases where the meshes of the average have
+  ground states of different parity (`info["crossing"]`) and is not converged
+  there; the current to read is `I_z` of each mesh
+  (`::test_the_mean_current_of_a_0_and_a_pi_junction_warns`).
+- The scale of a two-channel start shell comes from the first chain that has a
+  second site; do NOT read `chains[0][1][0]`
+  (`::test_a_channel_left_with_one_site`).
 - The NRG tail of `nrgmps` has the same number of sites at every band D,
   and its hand-over check is relative to the largest hopping of the head
   (`test_audit_2026_11_21_nrg.py`).

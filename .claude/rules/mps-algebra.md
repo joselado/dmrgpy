@@ -22,6 +22,7 @@ paths:
   - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_audit_2026_12_23_edge10.py"
   - "tests/test_audit_2026_12_23_task12.py"
+  - "tests/test_audit_2026_12_23_sectors14.py"
 ---
 
 # MPS algebra: the linear solves
@@ -72,8 +73,9 @@ below.
   (`add(alg="densitymatrix")`, ITensor's `sum()`), whose squared weights
   lose the difference of two close operators: 26% off on `julia_live` at a
   relative difference of 1e-6, and 7.5e-4 on v3, 3.1e-2 at 1e-7. A v3
-  conserved sector still takes `sum()`, and so do the sums inside the v3
-  solvers that shift H, as in the KPM rescaling and the conjugate gradient
+  conserved sector does the same on QN indices (`sector_direct_sum`,
+  `test_audit_2026_12_23_sectors14.py::test_difference_of_two_close_mpos_in_a_sector`).
+  `sum()` stays in the sums inside the v3 solvers that shift H, as in the KPM rescaling and the conjugate gradient
   (`test_audit_2026_12_23_cpp10.py::test_difference_of_two_close_mpos`,
   and `test_audit_2026_12_23_julia.py::test_difference_of_two_close_mpos`,
   full suite only). On v3 and `"python"` it is cut at the larger of `maxm`

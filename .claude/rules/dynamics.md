@@ -54,6 +54,8 @@ paths:
   - "src/dmrgpy/biorthogonalevolution.py"
   - "src/dmrgpy/pyitensor/kpm_energy_truncation.py"
   - "src/dmrgpy/multioperatortk/charge.py"
+  - "tests/test_audit_2026_12_23_sectors14.py"
+  - "tests/test_audit_2026_12_23_constant16.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -97,11 +99,14 @@ below.
   its certificate is the conserved <L|R>; do NOT let it take the default
   normalization of a real dt (`test_biorthogonal_evolution.py`).
 - v3 real time under a non-Hermitian H takes Arnoldi local steps in
-  `"TDVP"` and in the biorthogonal evolution, decided before the first step
+  `"TDVP"`, `"TDVP_GSE"` and the biorthogonal evolution, in a conserved
+  sector too, decided before the first step
   from the operator (`cbe::mpo_is_hermitian`, or the proof on the terms), since
-  the Lanczos ones stop unconverged when the loss is strong; a conserved
-  sector and `TDVP_GSE` keep Lanczos, which is open
-  (`test_audit_2026_12_23_cpp10.py::test_strong_loss_in_real_time`,
+  the Lanczos ones stop unconverged when the loss is strong; do NOT test
+  Hermiticity on QN indices with a sum of H and H^dagger, whose links run in
+  opposite directions
+  (`test_audit_2026_12_23_sectors14.py::test_strong_loss_in_real_time`,
+  `test_audit_2026_12_23_cpp10.py::test_strong_loss_in_real_time`,
   `::test_biorthogonal_evolution_with_loss`).
 - `tevol_method="AUTO"` goes straight to TDVP on v3 in a conserved sector,
   since `tebd.h` has no gates on quantum-number indices; `"TEBD"` by name
@@ -301,6 +306,17 @@ below.
   (`test_audit_2026_12_23_cert10.py::test_captured_weight_is_the_inelastic_share`,
   `::test_missing_charge_spectrum_of_a_mott_chain_warns`,
   `::test_captured_weight_from_a_degenerate_ground_level`).
+  When every state found is in the ground level, the missing weight counts as
+  elastic if its mean energy above E_0 is zero, and the call warns that `nex`
+  can be below the degeneracy
+  (`test_audit_2026_12_23_sectors14.py::test_one_state_of_a_doublet`).
+- Every expansion of a state under H takes H - <H>: `TDVP_GSE`, `TDVP_CBE`,
+  the cold starts of the resolvent sweeps, the start of a sector solve and an
+  explicit `gse_order` of the imaginary time. Next to a constant C the new
+  directions of (H + C)|psi> have weight (Delta H/C)^2 and fall below the
+  cutoff, so the state stays in its bonds: do NOT expand with H itself
+  (`test_audit_2026_12_23_constant16.py::test_expanded_evolution_next_to_a_constant`,
+  `::test_resolvent_next_to_a_constant`).
 - A warning on the accuracy of a result is given once per call and is never
   remembered per chain, process or `id()`; the conjugate gradient of CVM
   warns once per curve, with its worst frequency

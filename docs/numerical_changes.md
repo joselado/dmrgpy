@@ -5667,8 +5667,9 @@ strong. On 8 sites with a loss of 10 and 15 the error was 0.991 and 0.996,
 and is 1.26e-4 and 1.63e-4 now, equal to that of `"python"`. At a loss of
 2 it stays 3.51e-5. The biorthogonal evolution on v3 takes the same steps,
 and at losses of 1, 2 and 4 its error does not change. A conserved sector and
-`tevol_method="TDVP_GSE"` keep the Lanczos steps
+`tevol_method="TDVP_GSE"` take them too
 (`::test_strong_loss_in_real_time`,
+`tests/test_audit_2026_12_23_sectors14.py::test_strong_loss_in_real_time`,
 `::test_biorthogonal_evolution_with_loss`).
 
 `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` expand
@@ -5712,6 +5713,11 @@ have the old cut. With a Hermitian H,
 `evolve_and_measure` and the TD correlator give a RuntimeWarning when the
 squared norm changes by more than 1e-3 over the run
 (`::test_taylor_steps_that_lose_the_norm_are_reported`).
+
+`tevol_method="TDVP_GSE"` moves a product state next to a large constant in
+H. One particle on 7 sites was 0.17 off in the occupation at a constant of
+100 and 0.36 to 0.54 off from 1000, silently. It is 1e-5 off now, as without
+the constant (`tests/test_audit_2026_12_23_constant16.py::test_expanded_evolution_next_to_a_constant`).
 
 ## The 2026-12-23 correction vector and the resolvent spectra
 
@@ -5844,6 +5850,10 @@ The KPM of a real H in a conserved sector runs in real numbers on
 `"python"` and moves by 1.4e-11 of the peak. The energy filter of the
 KPM reuses the environments of the pass before, and moves the curve by
 1.1e-7 of the peak.
+
+The resolvent on `"python"` (`CVM`, `CVM_explicit`, `get_gr`) was 0.70 off
+in relative error next to a constant of 1e4 in H, silently, and is 1e-9 off
+at 1e5 now (`tests/test_audit_2026_12_23_constant16.py::test_resolvent_next_to_a_constant`).
 
 ## The 2026-12-23 NRG spectra and STM curves
 
@@ -6019,6 +6029,15 @@ cells of adaptive broadening and the sums with one width run in compiled
 loops, and move the curves by at most 5e-14 of the peak
 (`tests/test_audit_2026_12_23_nrgspeed11.py`).
 
+`nrgspectral.channel_thermo` with two channels takes `beta_bar=1.5` by default,
+where it was 0.75. The temperatures of the curve are half of the old ones, and
+the entropy of two free channels at `Lambda=4` and `keep=800` is 7e-3 off
+instead of 0.16. One channel keeps 0.75. The NRG routes warn when a shell is
+truncated too hard, and `converged` of the pairing and junction routes is then
+False where no run at keep/2 was made. `converged` of `josephson_current` is
+also False at a phase where the meshes have ground states of different parity.
+No current moves (`tests/test_audit_2026_12_23_nrg14.py`).
+
 ## The 2026-12-23 spectra of non-Hermitian Hamiltonians
 
 `submode="KPM"` of a non-Hermitian H is now a density per area of the
@@ -6132,6 +6151,10 @@ the bases of the collapse are real and no sample is expanded. The averages
 at a fixed seed move by at most 2e-14 at 24 and 32 sites, and by 1.9e-12
 with padded bonds
 (`tests/test_audit_2026_12_23_pychain11.py::test_metts_in_real_arithmetic_gives_the_same_samples`).
+
+`get_magnetization` of a spinful chain at T > 0 with a non-Hermitian H, on ED,
+measures both spin-flip averages, also when one of them is zero. A component went from -0.0536 to -0.0596 on
+3 orbitals (`tests/test_audit_2026_12_23_constant16.py::test_thermal_spin_profile_of_a_non_hermitian_chain`).
 
 ## The 2026-12-23 entropies and density matrices
 
@@ -6383,6 +6406,47 @@ Small tools:
   take an ED state in `wf=`, where they raised an AttributeError.
   `get_onsite_pairing` takes one sweep and moves by rounding.
 
+A solve in a conserved sector is also compared with short solves in the other
+blocks of a charge that H conserves and the sector does not fix. A solve that
+ended in a wrong block now returns the lower level, with a RuntimeWarning: one
+particle on 8 sites in two unconnected groups went from -1.108 to -2.525, and
+one electron on two spinful orbitals from -2.269 to -3.867. `bandwidth` of
+such a chain moves too, 0.4180 to 0.4651 for two electrons on 3 orbitals. A
+small Hubbard chain with only Nf fixed takes about twice the time
+(`tests/test_audit_2026_12_23_blocks15.py`).
+
+On `"python"` every fresh solve in a sector is compared with the lowest product
+state of the sector, and a solve above it is done again from that state with a
+RuntimeWarning. The ground state of an easy-axis ferromagnet away from full
+polarization ended with its domains in wrong places in most solves. On four
+spins S=2 at Sz=0 the energy went from -13.650 to -20.052. The comparison takes
+0.3 s at 40 sites and 0.6 s at 100 sites, and it runs with
+`dmrg_method="CBE"` too, which missed in 8 of 18 solves of that chain
+(`tests/test_audit_2026_12_23_penalty15.py::test_a_wrong_pattern_of_domains_is_solved_again`).
+
+The excited states on `"python"` take a small noise in their first sweep, as the
+ground state does. In a sector with a further conserved charge a level could be
+absent: the levels 2.595, 4.620 and 5.128 of a boson chain are 2.595, 3.465 and
+4.620 now (`tests/test_audit_2026_12_23_levels17.py`). All excited energies on
+`"python"` move by the tolerance of the solver.
+
+The upper band edge of a sector on `"python"`, which sets the window of KPM,
+comes from Davidson steps and is never below the highest product state that is
+found. On an easy-axis antiferromagnet it could be short by more than the margin
+of the window. A KPM curve moves with its window, within the error of the method
+(`tests/test_audit_2026_12_23_penalty15.py::test_upper_band_edge_of_a_boson_sector`,
+`::test_upper_band_edge_of_an_easy_axis_antiferromagnet`).
+
+The non-Hermitian ground state of a sector, on `"python"` and v3, is the lowest
+of four certified pairs when H conserves a charge that the sector does not fix.
+One of them alone was in a wrong block in 4 of 59 random chains, -2.743 for
+-3.008 in one of them, silently. Such a call takes about four times as long
+(`tests/test_audit_2026_12_23_levels17.py::test_non_hermitian_ground_state_of_two_unconnected_groups`).
+
+With `noise=0.0` on v3, the levels of a sector of the interleaved spinful
+chain with exchange agree with ED. They were too high in most solves
+(`tests/test_audit_2026_12_23_constant16.py::test_levels_of_a_sector_without_noise`).
+
 ## The 2026-12-23 models and operators
 
 The total spin `S2` of a site is S(S+1). On a spin-2 site it was wrong
@@ -6424,7 +6488,8 @@ lost its accuracy before. On 8 sites the error of [(H + eps V) - H]/eps
 goes from 7.5e-4 to 1.4e-9 at eps = 1e-6, and from 3.1e-2 to 1.5e-8 at
 1e-7
 (`tests/test_audit_2026_12_23_cpp10.py::test_difference_of_two_close_mpos`).
-A chain in a conserved sector on v3 keeps the old sum.
+A chain in a conserved sector on v3 takes the same sum
+(`tests/test_audit_2026_12_23_sectors14.py::test_difference_of_two_close_mpos_in_a_sector`).
 
 The correlation matrix by one sweep on v3 builds its closing blocks once.
 Only its rounding can change. The test holds it to 1e-11 of the route pair
@@ -6457,6 +6522,14 @@ These calls raised and now answer:
   0 of an empty sum included
   (`::test_a_number_is_that_number_times_the_identity`);
 - `sum()` over a list of ED states.
+
+These calls raised and now answer: excited levels of a boson sector on
+`"python"`, whose charge penalty was too weak (`tests/test_audit_2026_12_23_penalty15.py`); the ED
+readers and the ED time evolution of a chain whose H is an MPO; the sectors
+`Nb` and `Sz` of `SpinBoson_Chain` on ED; `C`, `Cdag` and `N` of a
+`Majorana_Chain`; and `channel_poles` and `channel_thermo` with two channels on
+chains of two sites (`tests/test_audit_2026_12_23_operators14.py`, `tests/test_audit_2026_12_23_nrg14.py`). The ground states of
+the boson sectors were right and do not move.
 
 ## The 2026-12-23 results of `julia_live`
 

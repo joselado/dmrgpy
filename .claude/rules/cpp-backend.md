@@ -12,6 +12,8 @@ paths:
   - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_audit_2026_12_23_edge10.py"
   - "tests/test_audit_2026_12_23_sector12.py"
+  - "tests/test_audit_2026_12_23_sectors14.py"
+  - "tests/test_audit_2026_12_23_constant16.py"
 ---
 
 # The in-process pybind11 extension (the C++ DMRG backend, v2 and v3)
@@ -487,6 +489,15 @@ of the target are the same set of files, so add a new header folder to both
   step**, as every `quench_*` loop always did; v3's copy scales by
   `norm0/nrm` rather than calling `MPS::normalize()`, which aborts below an
   absolute 1e-20 (2026-09-26 review).
+- **On QN indices the expansion stops at a Krylov vector that is zero.** A
+  zero state has no block, and the apply throws "IQTensor has no blocks". This
+  is an eigenstate under H - <H>, or a hopping that goes one way. The bound is
+  1e-15 of <H^2>, the rounding of the density matrix of the apply; at 1e-26 the
+  call still threw. The test is
+  in `gse_add_basis`, for every caller; do NOT move it into the evolution loops,
+  since the split route and TDZ call the expansion themselves
+  (`test_audit_2026_12_23_constant16.py::test_expansion_of_an_eigenstate_of_a_sector`,
+  `::test_expansion_of_a_hopping_that_goes_one_way`).
 - **`Chain::global_subspace_expand` never truncates the expanded state
   by a sweep.** The directions it adds carry zero weight in the state, so
   any SVD of it keeps the nonzero part of a bond and completes it by
@@ -537,7 +548,9 @@ of the target are the same set of files, so add a new header folder to both
   (`Chain::sum_mpo`, `cbe::direct_sum_right_canonical`), after the norm of
   both operands is put on site 1. Do NOT go back to ITensor's `sum()`, whose
   squared weights lose the difference of two close operators
-  (`.claude/rules/mps-algebra.md`). In a conserved sector `sum()` stays.
+  (`.claude/rules/mps-algebra.md`). In a conserved sector the direct sum is
+  `sector_direct_sum`, and `sum()` stays only when the links of the two
+  operands run in different directions.
   Both are cut at the larger of `maxm_` and `mpomaxm_`, never at `maxm_`
   alone, which cut the step operator of `tevol_method="MPO"`. v2 still cuts
   at `maxm_`, which is open.

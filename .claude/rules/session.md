@@ -59,6 +59,10 @@ paths:
   - "src/dmrgpy/correlator.py"
   - "src/dmrgpy/multioperatortk/staticoperator.py"
   - "src/dmrgpy/pyboson/boson.py"
+  - "tests/test_audit_2026_12_23_blocks15.py"
+  - "tests/test_audit_2026_12_23_sectors14.py"
+  - "tests/test_audit_2026_12_23_constant16.py"
+  - "tests/test_audit_2026_12_23_operators14.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -197,16 +201,31 @@ below.
   on the ramp (`test_sector_start.py`,
   `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`,
   `test_audit_2026_12_10_dense_miss.py`).
-- Where H conserves a charge that the sector does not fix, the solve is
+- Where H conserves a charge that the sector does not fix, and on `"python"`
+  after every fresh solve, on the block-sparse route and with CBE too, the solve is
   compared with the lowest product state of the sector, a variational
   bound (`sector.lowest_product_state`; `groundstate.check_product_bound`
-  on v3, `Chain._extra_charge_probe` on `"python"`). A solve above it runs
+  on v3, `Chain._extra_charge_probe` on `"python"`). Do NOT limit it to a
+  further charge there: the domains of an easy-axis ferromagnet stayed in
+  wrong places in 27 of 31 solves, silently
+  (`test_audit_2026_12_23_penalty15.py::test_a_wrong_pattern_of_domains_is_solved_again`).
+  A solve above it runs
   again from that product state and warns. Do NOT read a silent check as a
   certificate: it is one-sided and sees only a solve that ends above a
   product state of the sector
   (`test_audit_2026_12_23_sector12.py::test_a_solve_that_starts_in_a_wrong_block_reaches_ed`,
   `::test_fields_only_in_a_sector_against_ed`,
   `::test_lowest_product_state_of_a_field_is_exact`).
+- After that comparison the blocks themselves are compared: short solves on a
+  copy of the chain start from the lowest product state of the 6 blocks of
+  lowest product energy (`groundstate.check_sector_blocks`,
+  `sector.lowest_product_states_by_block`), and a lower one is solved on with
+  a warning. Do NOT run them on the session of the chain, which would lose its
+  energy and its sweep record, and do NOT read a silent check as a
+  certificate: it sees 6 blocks at maxm 12, and no plain solve, excited state
+  or start the caller gave
+  (`test_audit_2026_12_23_blocks15.py::test_one_particle_in_two_unconnected_groups`,
+  `::test_bandwidth_of_one_particle_in_two_unconnected_groups`).
 - `Spinon_Chain` solves P H P, written as a spin Hamiltonian with a penalty
   on empty and double sites, and hands the state over next to H; do NOT
   sweep H itself, and do NOT leave the penalty in `chain.hamiltonian`,
@@ -475,7 +494,7 @@ below.
   repaired and warned. The bound says nothing about a wrong block that lies
   below every product state. The split of the uncoupled surrogate dimer is
   of this kind, 3.4e-3 above ED, and its misses stay open. v3 also checks a
-  warm start. `"python"` checks a fresh start only, and not with CBE or
+  warm start. `"python"` checks a fresh start only, and not with
   padded bonds. An H given as an MPO is not checked on v3
   (`test_audit_2026_12_23_sector12.py`). The lowest product state of the
   draws also goes down by swaps of two sites with the same charges
@@ -483,11 +502,14 @@ below.
   weight of 4e-4 in the sector and 512 draws miss it: 7 of 10 solves at 14
   and 16 orbitals ended above the Neel state, silently
   (`test_audit_2026_12_23_last13.py::test_product_state_bound_with_one_electron_per_orbital`).
-  On `"python"` the product state is expanded before the second solve when a
-  term of H skips a site; do NOT sweep it bare, since the sweep returns it
-  (`::test_a_repaired_solve_leaves_the_product_state`). On v3 the noise of
-  the sweeps does this, so with `noise=0.0` the repair returns the product
-  state, which is open.
+  The product state is expanded before the second solve when a term of H
+  skips a site, on both backends; do NOT sweep it bare, since the sweep
+  returns it (`::test_a_repaired_solve_leaves_the_product_state`,
+  `test_audit_2026_12_23_sectors14.py::test_second_solve_from_a_product_state_reaches_ed`).
+  On v3 the noise of the sweeps opens these bonds, so with `noise=0.0` every
+  fresh start of a sector, of the excited states too, is drawn at half of
+  maxm and expanded (`Chain::fresh_start`,
+  `test_audit_2026_12_23_constant16.py::test_levels_of_a_sector_without_noise`).
 
 ## States of another backend, chain or storage (2026-12-19)
 
