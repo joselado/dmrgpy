@@ -293,3 +293,24 @@ def test_density_of_states_of_fermions_by_purification(version):
         h = h + t*(fc.Cdag[i]*fc.C[j] + fc.Cdag[j]*fc.C[i])
     fc.set_hamiltonian(h)
     _check_dos(fc, h, method="purification")
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_correlation_matrix_of_a_hubbard_sector(version):
+    """In a sector of Nf and Sz the up and the down electrons do not mix.
+    The reference is the sector of Nf with a field, whose ground state is the
+    one of this Sz, and the operators themselves are not in the sector"""
+    fc, h, _, _ = _hubbard(version, Nf=3, Sz=1)
+    ref = _hubbard("python")[0]
+    ref.set_hamiltonian(h - 0.5*sum(fc.Sz))
+    ref.set_conserved_sector(Nf=3)
+    wfs = [fc.get_gs(mode=m) for m in ("DMRG", "ED")]
+    for basis in ("electron", "Nambu"):
+        C = ref.get_correlation_matrix(basis=basis, wf=ref.get_gs(mode="ED"),
+                                       dmmode="explicit") \
+            if basis == "electron" else None
+        out = [fc.get_correlation_matrix(basis=basis, wf=w) for w in wfs]
+        assert np.abs(out[0] - out[1]).max() < 1e-6
+        if C is not None: assert np.abs(out[0] - C).max() < 1e-6
+        assert np.trace(out[0]).real == pytest.approx(
+            3. if basis == "electron" else 6., abs=1e-6)
