@@ -45,6 +45,11 @@ below.
   `nhdmrg` compares `NH_BLOCK_STARTS` = 4 certified pairs and takes the smallest
   real part; do NOT stop at the first one, which missed in 4 of 59 chains
   (`test_audit_2026_12_23_levels17.py::test_non_hermitian_ground_state_of_two_unconnected_groups`).
+- `nhdmrg_generalized` solves again from a cold start at the lambda of its
+  certified pair, until no lower real part comes out: a pair of a wrong charge
+  has a residual of zero. Do NOT drop this solve, and do NOT read it as a proof
+  where A does not commute with H
+  (`test_audit_2026_12_23_keys21.py::test_lowest_generalized_eigenvalue_of_a_lossy_chain`).
 - Every second one of these starts has 90 percent of its weight on the lowest
   product state of one block (`nhdmrg._free_charge`, `plans=` of the session),
   since one random start missed a polarized block in 4 (v3) and 7 (`"python"`)

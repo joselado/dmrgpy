@@ -6501,6 +6501,12 @@ where they kept the first answer. Two of the four starts of a non-Hermitian solv
 in a sector come from the lowest product states of its blocks
 (`tests/test_audit_2026_12_23_keys21.py`).
 
+`gs_energy_generalized` of a non-Hermitian H solves again at the lambda it found
+and goes on while a lower real part comes out. On `"python"` 6 of 12 fermion
+chains with A = 1 + N/2 gave the level of another charge, for instance -0.417 for
+-0.529. A call takes about twice the time
+(`tests/test_audit_2026_12_23_keys21.py::test_lowest_generalized_eigenvalue_of_a_lossy_chain`).
+
 `get_charge_gap` starts its penalty at the size of the hoppings of H and not at
 1. In units of 1e-3 the gap on v3 was 0.4034 for 0.2713, silently, and in units
 of 1000 the call took 21 solves for 3. `lagrange=` gives the penalty by hand as

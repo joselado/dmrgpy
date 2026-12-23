@@ -34999,6 +34999,67 @@ bad 0 of 297 []
 ```
 
 
+### 227. The generalized eigenvalue of a non-Hermitian H is that of a wrong charge on "python" in 6 of 12 chains, silently: -0.417 for -0.529
+
+`bug` &middot; severity **HIGH** &middot; CONFIRMED &middot; the examples after hunt 15
+
+**Status**: FIXED in 2d7ed71d for a metric A that commutes with H. After a certified pair the problem is solved again from a cold start at its lambda, until no lower real part comes out (`tests/test_audit_2026_12_23_keys21.py::test_lowest_generalized_eigenvalue_of_a_lossy_chain`). Where A does not commute with H a miss stays possible, see "Left open". NUMBERS CHANGE for the chains that missed, and a call takes about twice the time. `julia_live` is not changed.
+
+**Where**: `nhdmrg_generalized` in `src/dmrgpy/nhdmrg.py`.
+
+The first sweep goes to the lowest charge of H - lambda A at the lambda of a random start, and no sweep leaves a charge that H and A conserve. The pair is exact, so its residual is zero. The Hermitian route has this check already. The example `non_hermitian/nhdmrg_generalized_benchmark` printed the difference, 0.21 and 0.18, in both sweeps over the examples.
+
+Repro, `inf16/c6.py`:
+
+````python
+"""gs_energy_generalized of non-Hermitian fermion chains against the dense pencil (lowest real part).
+c6.py: the seeds of the example at n=4 (RandomState(2)) and 11 more, one call each, maxm=60, 20 sweeps."""
+import os, sys, warnings; sys.path.insert(0, os.environ["DMRGPY_SRC"])
+import numpy as np, scipy.linalg as sla
+from dmrgpy import fermionchain
+for b in ("python", 3):
+  for metric in ("1+0.5N", "1"):
+    miss = silent = 0; tot = 0
+    for seed in range(2, 14):
+        n = 4; rng = np.random.RandomState(seed); fc = fermionchain.Fermionic_Chain(n, itensor_version=b); h = 0
+        for i in range(n-1):
+            h = h + rng.random()*(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]); h = h + rng.random()*(fc.N[i]-0.5)*(fc.N[i+1]-0.5)
+        for i in range(n): h = h + 1j*(-1)**i*0.3*fc.N[i]
+        a = 1 + (0.5 if metric != "1" else 0.)*sum(fc.N); fc.set_hamiltonian(h); fc.maxm = 60; fc.nsweeps = 20
+        ed = fc.get_ED_obj(); w = sla.eig(ed.MO2matrix(h).toarray(), ed.MO2matrix(a).toarray(), right=False); e = np.sort(w.real)[0]
+        with warnings.catch_warnings(record=True) as W:
+            warnings.simplefilter("always"); l = complex(fc.gs_energy_generalized(a)); g = l if metric != "1" else complex(fc.gs_energy())
+        m = abs(g.real-e) > 1e-5; tot += 1; miss += m; silent += m and not W
+        if m: print(b, metric, "seed", seed, "got", np.round(g, 5), "exact", round(e, 5), "distance to the spectrum %.0e" % abs(w-g).min(), "warned" if W else "silent", flush=True)
+    print(b, "metric", metric, "(gs_energy)" if metric == "1" else "(generalized)", "missed", miss, "silent", silent, "of", tot, flush=True)
+````
+
+Before:
+
+```
+python 1+0.5N seed 2 got (-0.4169+0.12701j) exact -0.52946 distance to the spectrum 2e-16 silent
+python 1+0.5N seed 4 got (-0.97263-0j) exact -1.03729 distance to the spectrum 7e-16 silent
+python 1+0.5N seed 6 got (-0.66368+0.15385j) exact -0.76663 distance to the spectrum 2e-15 silent
+python 1+0.5N seed 7 got (-0.67946+0.17492j) exact -0.68815 distance to the spectrum 7e-16 silent
+python 1+0.5N seed 10 got (-0.57437-0.0394j) exact -0.72729 distance to the spectrum 2e-15 silent
+python 1+0.5N seed 13 got (-0.98473-0j) exact -0.9933 distance to the spectrum 3e-16 silent
+python metric 1+0.5N (generalized) missed 6 silent 6 of 12
+python metric 1 (gs_energy) missed 0 silent 0 of 12
+3 metric 1+0.5N (generalized) missed 0 silent 0 of 12
+3 metric 1 (gs_energy) missed 0 silent 0 of 12
+```
+
+After:
+
+```
+python metric 1+0.5N (generalized) missed 0 silent 0 of 12
+python metric 1 (gs_energy) missed 0 silent 0 of 12
+3 metric 1+0.5N (generalized) missed 0 silent 0 of 12
+3 metric 1 (gs_energy) missed 0 silent 0 of 12
+```
+
+**Second read**: the change holds for a commuting A. The first form ended at one bad draw, and it accepted a lower pair on its truncated residual. A bad draw is repeated now, and a lower pair must pass the exact residual. The reader also gave a chain of two sites where the metric does not commute with H, H = -0.5 N0 + N1 - s (Cdag0 C1 - Cdag1 C0) with s = 0.707 and A = 1 + 3 N1. The exact value is -0.25, and v3 returns 0 in 12 of 12 calls, `"python"` in 7 of 12.
+
 ## Refuted by the run
 
 These claims of hunts 3 to 5 did not hold when their script was run, or the
@@ -35417,6 +35478,7 @@ Open, by reading only:
 
 Open, with a number:
 
+- `gs_energy_generalized` of a non-Hermitian H with a metric that does not commute with H can return a level that is not the lowest, silently: 1 of 44 random chains, and the two-site chain of finding 227. A solve that comes from a lambda below could catch it. In a sector with a further charge the check has one draw only.
 - The charge gap of a Hubbard chain at U = 100 to 1000 is 0.006 to 0.16 off on v3, whatever `lagrange` is. The solves with the penalty are not converged there.
 - `anneal` can take Chebyshev steps in place of Taylor steps of order 8: 1.6 times faster on v3 and 1.3 times on `"python"` for a scan of three temperatures, and ten times closer to the exact energy (`speedmps14/c4.py`). The rule of `.claude/rules/thermal.md` asks for Taylor steps, so this is a question for the author.
 - `get_gs_degeneracy` solves two levels more than it returns. Without them it is 1.8 times faster (`speedmps14/c3.py`), but they also catch a member of the level that a solve missed, and the script had no time to test that.
