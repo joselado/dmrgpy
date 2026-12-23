@@ -559,7 +559,11 @@ of the target are the same set of files, so add a new header folder to both
   the process ("div(T1) must equal div(T2)"). `sum_states` leaves such a
   state out (`state_vanishes`), and `bicstab_truncating` ends when a
   residual is exactly zero
-  (`test_audit_2026_12_23_edge10.py::test_a_zero_state_in_a_sector`).
+  (`test_audit_2026_12_23_edge10.py::test_a_zero_state_in_a_sector`). It also
+  brings the link arrows of the states to one direction (`arrows_differ`,
+  `common_arrows`), since `sum()` stops the process on arrows that differ, as
+  the energy truncation of KPM leaves them
+  (`test_audit_2026_12_23_levels18.py::test_energy_truncation_of_kpm_in_a_sector`).
 - **`cbe::mpo_is_hermitian` can read a Hermitian H with large couplings as
   non-Hermitian** at its tolerance of 1e-12: couplings multiplied by 1e3 at
   100 sites, and by 1e5 at 20 and 60 sites. The answer stays right and the

@@ -20,6 +20,7 @@ paths:
   - "tests/test_audit_2026_12_23_pychain11.py"
   - "tests/test_audit_2026_12_23_evol12.py"
   - "tests/test_audit_2026_12_23_constant16.py"
+  - "tests/test_audit_2026_12_23_carry20.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -40,6 +41,11 @@ below.
   adjoint when H is non-Hermitian, so both are measured
   (`get_magnetization_spinful`,
   `test_audit_2026_12_23_constant16.py::test_thermal_spin_profile_of_a_non_hermitian_chain`).
+- The band edges of a purification are those of the physical sites
+  (`thermal.purified_band_edges`), since H does not act on the ancillas, and its
+  start is the product of singlets in closed form (`singlet_product`); do NOT
+  solve them on the doubled chain
+  (`test_audit_2026_12_23_carry20.py::test_purified_state_of_mixed_spins`).
 - `Thermal_Spin_Chain.anneal()` is order-8 Taylor steps at `dtau*W <= 2`
   (`test_audit_2026_09_25b_thermal.py`).
 - `Thermal_Spin_Chain.get_gs()` returns its stored state only under

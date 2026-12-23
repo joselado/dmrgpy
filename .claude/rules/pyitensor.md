@@ -18,6 +18,8 @@ paths:
   - "tests/test_audit_2026_12_23_penalty15.py"
   - "tests/test_audit_2026_12_23_blocks15.py"
   - "tests/test_audit_2026_12_23_constant16.py"
+  - "tests/test_audit_2026_12_23_levels18.py"
+  - "tests/test_audit_2026_12_23_mpo19.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -38,7 +40,15 @@ below.
   it (`test_audit_2026_10_23_leads.py`). Each excited state is a fresh start
   too: without the noise in its first sweep a level in another block of a
   charge that the sector does not fix was absent in 6 of 6 solves, silently
-  (`test_audit_2026_12_23_levels17.py`).
+  (`test_audit_2026_12_23_levels17.py`). That sweep takes Lanczos local solves
+  too (`FRESH_SWEEP_LANCZOS`), for the same reason as a ground state; do NOT
+  give it Davidson steps
+  (`test_audit_2026_12_23_levels18.py::test_levels_of_groups_that_h_does_not_join`).
+- The overlap penalty of the excited states has a floor, 1e-3 of the largest
+  coefficient of H, on `"python"` and v3. With one energy for every state of
+  a sector the bandwidth is zero, and the states came out as random vectors
+  that overlap
+  (`test_audit_2026_12_23_mpo19.py::test_levels_of_a_sector_with_one_energy_are_orthogonal`).
 - The first sweep of a fresh plain `"python"` solve is Lanczos
   (`dmrg.FRESH_SWEEP_LANCZOS`); do NOT go back to Davidson there. On every
   session backend a plain solve that leaves a site of `fc.penalized` empty
@@ -131,7 +141,8 @@ below.
 - A `"python"` KPM recursion in a sector projects every Chebyshev vector
   into its sector (`chain.KPM_SECTOR_PROJECT`, `Grading.project`, which
   neither restores the norm nor refuses); do NOT drop it, since the leak
-  sits outside the window and grows (`test_python_sector_kpm_leak.py`).
+  sits outside the window and grows (`test_python_sector_kpm_leak.py`). The
+  non-Hermitian recursion does the same (`non-hermitian.md`).
 - The KPM recursion on a device (`kpmdevice.py`, `kpm_device.jl`) makes
   one truncation per step, times the eigh on the host and on the card, and
   asks for full float32 products; do NOT fix the place of the eigh from

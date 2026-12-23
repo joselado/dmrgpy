@@ -5378,6 +5378,12 @@ free moment no longer names an empty spin.
 
 ## The 2026-12-23 excitations and windows of infinite chains
 
+`vev` of an odd number of fermionic operators is 0 on an infinite chain. In
+the topological phase of the Kitaev chain it was 0.496 for C, since the solver
+ends in a superposition of the two parities. `overlap` of two states that
+differ only by the fermion parity is 1 there, where it was between 0 and 0.23
+(`tests/test_audit_2026_12_23_parity18.py`).
+
 The excitations of a fermionic infinite chain that change the fermion
 parity now carry the Jordan-Wigner string, in `excitation_energies`,
 `excitation_gap`, `spectral_weights` and `dynamical_structure_factor`,
@@ -5430,6 +5436,9 @@ quotient of the evolved state (`tests/test_audit_2026_12_23_window.py`).
 
 Smaller changes of the infinite chains:
 
+- The excitations of a fermionic chain whose ground state did not converge
+  are read on fewer bond directions. A hole of energy 5 came out at 3.07 to
+  4.93 in about 1 percent of the starts of a full band at `maxm=3`.
 - `local_excitation_gap(window>0)` on `"python"` gave -15.11 when the
   energy of the block was positive (a transverse-field Ising chain with
   a constant of 4 per site), and gives 2.0728 now, the value without the
@@ -6446,6 +6455,66 @@ One of them alone was in a wrong block in 4 of 59 random chains, -2.743 for
 With `noise=0.0` on v3, the levels of a sector of the interleaved spinful
 chain with exchange agree with ED. They were too high in most solves
 (`tests/test_audit_2026_12_23_constant16.py::test_levels_of_a_sector_without_noise`).
+
+The lowest product state of a sector, with which every sector solve is
+compared, is exact now, and v3 makes the comparison in every sector. An
+easy-axis ferromagnet in random fields ended above it in 23 of 24 solves on
+v3 and in 16 of 24 on `"python"`, most of them silently: on one chain
+-3.8769 and -4.6356, where the product state has -4.9270. Such a solve is
+repeated from that state with a RuntimeWarning
+(`tests/test_audit_2026_12_23_levels18.py::test_domains_of_a_ferromagnet_in_random_fields`).
+
+The excited states on `"python"` take Lanczos steps in their first sweep. In a
+sector that H splits into several blocks a level was absent in 7 of 27 solves,
+silently. On one chain -2.0129 was missing and -1.6694 came in its place
+(`::test_levels_of_groups_that_h_does_not_join`). All excited energies on
+`"python"` move by the tolerance of the solver.
+
+The levels of a sector in which H is a constant, such as one electron on
+orbitals with one energy and no hopping, are orthogonal now, on `"python"` and
+v3. They overlapped, and so the weights of `submode="SECTOR"` and
+`get_spectral_function` did not add up to the sum rule
+(`tests/test_audit_2026_12_23_mpo19.py::test_levels_of_a_sector_with_one_energy_are_orthogonal`).
+
+A level that a sector solve found twice in `get_excited` is solved again. With
+fields only, one chain in two on `"python"` had a level twice and another one
+absent, silently (`::test_levels_of_a_sector_with_fields_only` of the same
+file).
+
+A chain whose H is Hermitian in one sector and not in another, such as an
+imaginary field at Sz = 0 and at Sz = 2, kept the first answer. The energy lost
+its imaginary part, 0 for 0.47. On `"python"`, `promote_to_dense()` after a
+change of `maxm` returned the energy of the old `maxm`, and
+`set_initial_wf(None)` after a read kept the state that was dropped. An ED state
+of a chain with its sites in another order now raises ValueError
+(`tests/test_audit_2026_12_23_carry20.py`).
+
+On `"python"`, the non-Hermitian KPM in a conserved sector stays in its sector.
+Bosonic chains gave numbers of 1e6 to 1e10 for a density below 1, silently.
+`evolve_and_measure` with a non-Hermitian H gives the normalized average on ED
+and with `tevol_method="MPO"` on `"python"` and v3, as it did with TDVP; it gave
+the average of the decaying state (v2 still does). `get_charge_gap` next to pairing no longer takes a mixture
+of the sectors N-1 and N+1 for the sector N, 0.05 for 0.437 on ED and in 5 of 14
+runs on v3. The correlators with `submode="EX"` and `submode="SECTOR"` solve
+again when a keyword of the search, `mpomaxm` or another solver setting changes,
+where they kept the first answer. Two of the four starts of a non-Hermitian solve
+in a sector come from the lowest product states of its blocks
+(`tests/test_audit_2026_12_23_keys21.py`).
+
+`get_charge_gap` starts its penalty at the size of the hoppings of H and not at
+1. In units of 1e-3 the gap on v3 was 0.4034 for 0.2713, silently, and in units
+of 1000 the call took 21 solves for 3. `lagrange=` gives the penalty by hand as
+before (`tests/test_audit_2026_12_23_levels18.py::test_charge_gap_does_not_depend_on_the_units`).
+
+`exponential(mode="ED")` works above 2000 states, where it raised, and a time
+evolution, a fluctuation or `submode="TD"` with H set as an MPO works on v3,
+where it raised (`tests/test_audit_2026_12_23_mpo19.py`). So do CVM,
+`submode="TDZ"`, `get_gr` and `get_charge_gap`, and `"python"` takes an MPO as
+its H too.
+
+New warnings: when the effective couplings leave out more than 10 percent of H,
+when `get_excited` finds a level below the stored ground-state energy, and when
+two of its states overlap.
 
 ## The 2026-12-23 models and operators
 

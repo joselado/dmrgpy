@@ -267,7 +267,9 @@ f = ict.overlap(flipped)                     # fidelity per site, 0 to 1
   with `flipped.eta` the change of the norm per cell; give `maxdim=` for
   a gate that entangles neighboring sites.
 - `overlap(other)`: the fidelity per site, 1 for the same state, the
-  infinite-chain version of [Fidelity susceptibility](fidelity.md).
+  infinite-chain version of [Fidelity susceptibility](fidelity.md). On a
+  fermionic chain two states that differ by the total fermion parity count
+  as the same state.
 - `summps(other)`: the direct sum, refused for two normalized states,
   since a cat state has no uniform MPS.
 

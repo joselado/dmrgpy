@@ -5005,14 +5005,19 @@ over an ensemble sampled from every sector at once.
 fix** (since 2026-12-23). No local solve leaves a block of such a charge,
 so a sweep that starts in a wrong block stays there. The lowest product
 state of the sector is a variational bound
-(`sector.lowest_product_state`): the best of 512 drawn states, going
-down by swaps of two sites with the same charges (`DESCENT_SWAPS`), and the
-exact lowest state of the one-site terms of H. A solve above it by more
+(`sector.lowest_product_state`). It is found by one sweep over the sites
+(`sector._lowest_diagonal_state`), which keeps the lowest energy for each
+charge and each configuration of the sites that later terms still read. The
+result is exact as long as these are at most `SWEEP_STATES` = 4096. Above it
+the best ones are kept, and the best of 512 drawn states, going down by swaps
+of two sites with the same charges (`DESCENT_SWAPS`), is compared with it.
+Among product states of one energy the sweep takes the one that the
+off-diagonal terms couple to most others. A solve above it by more
 than 1e-8 of the sum of the coefficients of H is in a wrong block. It is
 solved again from that product state, the lower state is kept, and a
 RuntimeWarning says so. The product state is expanded first
 when a term of H skips a site, since a two-site sweep cannot leave it. On v3 this is `groundstate.check_product_bound`,
-after every solve, a warm one too. On `"python"` it is
+after every solve of a sector, a warm one too. On `"python"` it is
 `Chain._extra_charge_probe`, after every fresh solve of a sector, on the
 dense and on the block-sparse route. With a further charge its first sweep
 is Lanczos (`EXTRA_CHARGE_LANCZOS`). The comparison also finds a local
@@ -5037,7 +5042,9 @@ ED, can still be missed. Plain solves, excited states and a start given by
 the caller are not checked (`tests/test_audit_2026_12_23_blocks15.py`).
 NH-DMRG has no such bound, so with a further charge it compares four
 certified pairs from fresh starts and takes the smallest real part
-(`nhdmrg.NH_BLOCK_STARTS`, `tests/test_audit_2026_12_23_levels17.py`).
+(`nhdmrg.NH_BLOCK_STARTS`, `tests/test_audit_2026_12_23_levels17.py`). Every
+second start has most of its weight on the lowest product state of one block
+(`nhdmrg._free_charge`, the argument `plans` of the session's `nhdmrg`).
 
 **Spectrum from time-evolved snapshots (`pyitensor/clik.py`,
 `krylovspectrum.py`).** `Many_Body_Chain.get_krylov_spectrum` is the

@@ -63,6 +63,10 @@ paths:
   - "tests/test_audit_2026_12_23_sectors14.py"
   - "tests/test_audit_2026_12_23_constant16.py"
   - "tests/test_audit_2026_12_23_operators14.py"
+  - "tests/test_audit_2026_12_23_levels18.py"
+  - "tests/test_audit_2026_12_23_mpo19.py"
+  - "tests/test_audit_2026_12_23_carry20.py"
+  - "tests/test_audit_2026_12_23_keys21.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -190,7 +194,37 @@ below.
   `StaticOperator` carries, never by |e0| unless the origin is unknown;
   `get_charge_gap` refuses an unreachable target, solves the shifted
   sector in a sector and bounds its penalty at 4 times the scale of H
-  (`test_audit_2026_12_06_misc.py`).
+  (`test_audit_2026_12_06_misc.py`). Its first penalty is the median over the
+  sites of the largest term that moves something (`gap._penalty_start`); do NOT
+  take a number, which has a unit, nor the largest coefficient, which a high
+  barrier sets, nor the median of all, which a 1/r^3 tail makes tiny
+  (`test_audit_2026_12_23_levels18.py::test_charge_gap_does_not_depend_on_the_units`).
+- A route that builds operators from the terms of H, or shifts H by a number,
+  or reads its scale, takes `staticoperator.symbolic(H)`, which writes the recipe
+  of an MPO out; do NOT call `to_terms()` of the chain's H without it. `"python"`
+  takes an MPO as its H the same way
+  (`test_audit_2026_12_23_mpo19.py::test_evolution_with_the_hamiltonian_as_an_mpo`).
+- A stored answer that depends on the sector has the sector in its key, and one
+  that depends on a solver setting has the setting: `is_hermitian` probes a
+  random state of the sector, and `promote_to_dense` keeps an energy only for the
+  settings it was solved at. `set_initial_wf(None)` clears the state of the
+  session too
+  (`test_audit_2026_12_23_carry20.py::test_loss_that_vanishes_in_the_first_sector`,
+  `::test_promotion_after_a_change_of_maxm`,
+  `::test_a_dropped_state_is_not_the_start_of_the_next_solve`).
+- The key of a stored spectrum or basis takes the whole
+  `groundstate.solver_key` and the keywords of its solver, not a list of its own
+  (`sectordc._reference_key`, `kpmsector._window_key`, `dcex`, `lindblad`)
+  (`test_audit_2026_12_23_keys21.py::test_sector_poles_after_a_change_of_mpomaxm`).
+- The penalty route of `get_charge_gap` refuses a mixture of the sectors N-1 and
+  N+1, which has <A> = N (`gap._is_mixture`). Do NOT test the variance of A
+  alone: H of a superconductor does not conserve N, and its state has one
+  (`test_audit_2026_12_23_keys21.py::test_charge_gap_next_to_pairing`).
+- An excited state that ends in a state already found is solved again from a new
+  start (`chain.TRAPPED_WEIGHT`, the same in `chain_session.h`): where H
+  conserves a charge that the sector does not fix, the penalty lifts that state
+  but no local solve leaves it
+  (`test_audit_2026_12_23_mpo19.py::test_levels_of_a_sector_with_fields_only`).
 - The start of a sector solve mixes permutations of one plan with
   product states drawn from the sector, on `"python"` and on v3, so it
   reaches every charge H conserves that the sector does not fix; a fresh
@@ -201,12 +235,15 @@ below.
   on the ramp (`test_sector_start.py`,
   `test_sector_conservation.py::test_a_sector_that_fixes_only_nf_reaches_every_sz`,
   `test_audit_2026_12_10_dense_miss.py`).
-- Where H conserves a charge that the sector does not fix, and on `"python"`
-  after every fresh solve, on the block-sparse route and with CBE too, the solve is
+- Every fresh sector solve, on v3 and on `"python"`, on the block-sparse route
+  and with CBE too, is
   compared with the lowest product state of the sector, a variational
   bound (`sector.lowest_product_state`; `groundstate.check_product_bound`
-  on v3, `Chain._extra_charge_probe` on `"python"`). Do NOT limit it to a
-  further charge there: the domains of an easy-axis ferromagnet stayed in
+  on v3, `Chain._extra_charge_probe` on `"python"`). That state is exact by a sweep over the sites
+  (`sector._lowest_diagonal_state`,
+  `test_audit_2026_12_23_levels18.py::test_lowest_product_state_against_all_of_them`,
+  `::test_domains_of_a_ferromagnet_in_random_fields`). Do NOT limit the comparison to a
+  further charge: the domains of an easy-axis ferromagnet stayed in
   wrong places in 27 of 31 solves, silently
   (`test_audit_2026_12_23_penalty15.py::test_a_wrong_pattern_of_domains_is_solved_again`).
   A solve above it runs

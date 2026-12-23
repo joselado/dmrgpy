@@ -20,6 +20,7 @@ paths:
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
   - "tests/test_audit_2026_12_23_infinite14.py"
+  - "tests/test_audit_2026_12_23_parity18.py"
 ---
 
 # Infinite chains: iDMRG and VUMPS
@@ -482,7 +483,11 @@ NOT drop the string of the odd sector
   is cut to the bond directions that its solver resolves BEFORE that
   reading (`_resolved_state`, `_SCHMIDT_FLOORS`), not only when the reading
   fails. At `maxm=3` on v3 a full band gave a spurious level of 2.0003 at
-  k = 0 for 5 (`::test_bond_dimension_above_what_the_state_needs`).
+  k = 0 for 5 (`::test_bond_dimension_above_what_the_state_needs`). The cut is
+  at 10 times the gauge error of the solve while this is below 1e-3, and never
+  below that error; do NOT put it at the gauge error itself. A solve that
+  did not converge left a spare direction at 1.3 times that error, and the level
+  was 3.07 (`::test_spare_direction_of_a_solve_that_did_not_converge`).
 - Where P.AL is another ground state and not a gauge transform of AL, the
   parity is broken (the topological phase in the spin language) and both
   spaces are kept in full.
@@ -555,6 +560,13 @@ NOT drop the string of the odd sector
   iDMRG takes the power n_uc/n_cell. With that power at n_uc=2, `eta` came
   out squared
   (`::test_norm_of_an_entangling_operator_on_a_two_site_cell`).
+- **The average of an odd number of fermionic operators is zero**, and
+  `vev` returns 0 without a contraction. A topological Kitaev chain gave
+  |<C>| = 0.496, since VUMPS ends in one of its two parity-broken states.
+  For the same reason `overlap` is the larger of the fidelities with and
+  without the fermion parity on one of the states; two solves of one phase
+  gave 0.23 for 1. Do NOT take the parity as a gauge choice of the solver
+  (`tests/test_audit_2026_12_23_parity18.py::test_kitaev_chain_and_its_parity`).
 
 ## Open
 

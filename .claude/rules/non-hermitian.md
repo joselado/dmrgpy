@@ -19,6 +19,7 @@ paths:
   - "src/dmrgpy/algebra/kpm.py"
   - "src/dmrgpy/algebra/arpacktk.py"
   - "src/dmrgpy/algebra/arnolditk.py"
+  - "tests/test_audit_2026_12_23_keys21.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -44,6 +45,18 @@ below.
   `nhdmrg` compares `NH_BLOCK_STARTS` = 4 certified pairs and takes the smallest
   real part; do NOT stop at the first one, which missed in 4 of 59 chains
   (`test_audit_2026_12_23_levels17.py::test_non_hermitian_ground_state_of_two_unconnected_groups`).
+- Every second one of these starts has 90 percent of its weight on the lowest
+  product state of one block (`nhdmrg._free_charge`, `plans=` of the session),
+  since one random start missed a polarized block in 4 (v3) and 7 (`"python"`)
+  of 20 draws. Do NOT put all blocks into one start with random weights: v3 then
+  missed in 12 of 20 (`test_audit_2026_12_23_keys21.py::test_polarized_ground_state_of_a_lossy_chain`).
+- The vectors of the non-Hermitian KPM are projected into their sector on
+  `"python"`, as those of the Hermitian one (`pyitensor.md`); `E_max` bounds H in
+  the sector only
+  (`test_audit_2026_12_23_keys21.py::test_nh_kpm_of_bosons_in_a_sector`).
+- `evolve_and_measure` under a non-Hermitian H keeps the norm of its start on
+  every route, ED and `tevol_method="MPO"` included
+  (`test_audit_2026_12_23_keys21.py::test_average_along_a_no_jump_trajectory`).
 - A non-Hermitian `gs_energy()` on DMRG is imaginary time first
   (`nh_gs_method`, `nhlevels.py`), with its pair checked by the certificate
   of `nhdmrg()` (`test_audit_2026_11_21_nh.py`, `test_nh_levels.py`).

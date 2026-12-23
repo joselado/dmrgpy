@@ -78,7 +78,10 @@ one in part on v3). The night of 2026-12-22 added
 bugs and speed together: hunters and fixers that ran nothing, every repro
 run by the lead, and every fix read by a second agent. Hunt 9 of it compared random models and random
 calls with ED, and found what no reader had. Hunt 11 did the same on 2026-12-23
-where the earlier scripts had not reached. The full suite was not run on
+where the earlier scripts had not reached. Hunt 12 changed a problem in ways
+that must not change the answer (units, order of the sites, gauge), hunts 13
+and 14 followed states and chains through a sequence of calls, and hunt 15 read
+every stored answer and its key. The full suite was not run on
 these commits. Its durable rules are in the rule files, each
 with its test in `tests/test_audit_2026_12_23_*.py`. One more record is not
 a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
