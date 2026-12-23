@@ -104,6 +104,17 @@ REAL_ARITHMETIC = True
 # dimer in a wrong split in 35 of 400 solves (this rule alone: 3 of 400),
 # so it was not kept.
 SECTOR_FULL_MAXM = True
+# A fresh sector solve whose H conserves a charge the sector does not fix
+# (qndmrg.extra_charge): the first sweep is Lanczos, as that of a fresh
+# plain solve (dmrg.FRESH_SWEEP_LANCZOS), and the solve is checked against
+# the lowest diagonal energy of product states of the sector,
+# EXTRA_CHARGE_STATES draws and the lowest one of the one-site terms, a
+# variational bound (Chain._extra_charge_probe). groundstate.py's
+# check_product_bound does the same for v3.
+EXTRA_CHARGE_LANCZOS = True
+EXTRA_CHARGE_PROBE = True
+EXTRA_CHARGE_STATES = 512
+EXTRA_CHARGE_TOL = 1e-8
 # The Chebyshev step of the KPM recursion tells the density-matrix sum that
 # its first input, the output of the density-matrix apply, is
 # right-orthogonal (_chebyshev_step). False sends it through mps_sum.
@@ -1478,6 +1489,8 @@ class Chain:
             finally:
                 if real:
                     complex_copy_inplace(self.wf0)
+            if fresh and self.sector:
+                self._extra_charge_probe(sweeps, record)
         if self.sector:
             # The solve minimized H + the charge penalty; report <H>, which
             # is the sector's own energy (the penalty is identically zero
@@ -1517,7 +1530,71 @@ class Chain:
             return dmrg(self.wf0, Hs, sweeps,
                         quiet=not self.verbose, noisy_start=fresh,
                         penalty=penalty, record=record,
-                        shift=self._h_constant())
+                        shift=self._h_constant(),
+                        fresh_lanczos=bool(fresh and EXTRA_CHARGE_LANCZOS
+                                           and self._has_extra_charge()))
+
+    def _has_extra_charge(self):
+        """True in a sector when H conserves a charge the sector does not
+        fix, or when the guard cannot tell (qndmrg.extra_charge)."""
+        return bool(self.sector) and not _qndmrg._no_extra_charge(self)
+
+    def _extra_charge_probe(self, sweeps, record):
+        """The check of a fresh sector solve whose H conserves a charge
+        the sector does not fix. No local solve leaves a block of such a
+        charge, and the first sweep keeps the block its environments
+        represent best, which need not hold the ground state. The lowest
+        diagonal energy of many product states of the sector is a
+        variational bound: when it is below the energy of the solve, the
+        solve is in a wrong block, and it runs again from that product
+        state, in complex arithmetic, which is kept when it ends lower,
+        with a RuntimeWarning. self.wf0 holds the state kept."""
+        if not (EXTRA_CHARGE_PROBE and self._has_extra_charge()
+                and self.dmrg_method != "CBE" and _bk.pad_bonds() is None):
+            return
+        psi = self.wf0.copy()
+        psi.normalize()
+        e_main = inner(psi, self.H, psi).real
+        bound, plan = sectortk.lowest_product_state(
+            self.sites, self.sector, self._ampo(self._h_terms),
+            EXTRA_CHARGE_STATES, seed=self._sector_seed())
+        # relative to H, with no floor: H may be in small units
+        tol = EXTRA_CHARGE_TOL*sum(abs(c) for c, _ in self._h_terms)
+        if not bound < e_main - tol:
+            return
+        import warnings
+        head = ("gs_energy: the solve in the sector ended at %.10g, above "
+                "the product state of the sector at %.10g: H conserves a "
+                "charge that the sector does not fix, and the sweeps stayed "
+                "in a wrong block of it. " % (e_main, bound))
+        main, main_record = self.wf0, list(record)
+        self.wf0 = complex_copy_inplace(sectortk.sector_product_mps(
+            self.sites, [x + 1 for x in plan]))
+        del record[:]
+        try:
+            self._gs_sweeps(self._solve_H(), sweeps, True, record,
+                            self._penalty_mpo())
+            self._settle_in_sector(self.wf0, "gs_energy", record)
+            psi = self.wf0.copy()
+            psi.normalize()
+            e_new = inner(psi, self.H, psi).real
+        except RuntimeError:
+            e_new = np.inf # the second solve left the sector: not kept
+        if not e_new < e_main - tol:
+            self.wf0 = main
+            record[:] = main_record
+            warnings.warn(head + "A second solve from that product state did "
+                          "not end lower, and the first one is returned: it "
+                          "is not the ground state of the sector; raise "
+                          "nsweeps or maxm", RuntimeWarning, stacklevel=4)
+            return
+        warnings.warn(
+            head + "Solved again from that product state, which gives %.10g, "
+            "and that state is returned%s; set_conserved_sector on the other "
+            "charge too when H has one" % (e_new, "" if e_new <= bound + tol
+                else ", still above the product state, so it is not the "
+                     "ground state of the sector"),
+            RuntimeWarning, stacklevel=4)
 
     def gs_sweep_record(self):
         """The sweep record of the solve that produced the state held, one
@@ -3896,7 +3973,7 @@ class Chain:
         return dd < 1e-10 * ref
 
     def _sum_mpo(self, A1, A2):
-        return mps_sum(A1, A2, cutoff=self.cutoff, maxdim=self.maxm)
+        return mps_sum(A1, A2, cutoff=self.cutoff, maxdim=max(self.maxm, self.mpomaxm))
 
     def _mult_mpo(self, A1, A2):
         """The MPO of A2*A1: A1 acts on the ket first. Only H*H-type

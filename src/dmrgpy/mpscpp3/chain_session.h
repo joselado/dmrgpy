@@ -15993,7 +15993,7 @@ class Chain
     MPO
     sum_mpo(MPO const& A1, MPO const& A2) const
         {
-        auto args = Args("MaxDim",maxm_,"Cutoff",cutoff_);
+        auto args = Args("MaxDim",std::max(maxm_,mpomaxm_),"Cutoff",cutoff_);
         if (has_sector_) return sum(A1,A2,args);
         MPO a = A1, b = A2;
         a.position(1);

@@ -98,6 +98,8 @@ MAX_XY_FACTORS = 4  # 2^4 = 16 expanded terms worst case, as in mo_terms.h
 # A Schmidt value of the start state below this, relative to the largest of
 # its bond, is a zero of the factorization (sector_mps).
 _START_ZERO = 1e-14
+# _lowest_field_state gives up above this many partial charges in all.
+FIELD_STATE_MAX = 40000
 
 
 # -- term-list normalization (mo_terms.h's expand_xy_terms/combine_terms) --
@@ -446,6 +448,81 @@ def sector_state_arrangements(sites, sector, k, seed=0):
         out = out + _uniform_arrangements(sites, sector, k - h + 1,
                                           seed=seed)[1:]
     return out
+
+
+def _lowest_field_state(sites, sector, field):
+    """The product state of the sector (0-based site states) of least
+    sum_i field[i][state of site i], exactly, layer by layer over the
+    partial charges as sector_state_plan(). None when the layers hold more
+    than FIELD_STATE_MAX partial charges in all (long chains with several
+    conserved quantities)."""
+    names = tuple(k for k, _ in sector)
+    target = tuple(v for _, v in sector)
+    n, nq = sites.length(), len(names)
+    q = [[sites.state_charge(i, st, names)
+          for st in range(1, sites.dim(i) + 1)] for i in range(1, n + 1)]
+    lo, hi = [[0]*nq], [[0]*nq]  # the range of the charge right of a site
+    for c in reversed(q):
+        lo.append([lo[-1][k] + min(x[k] for x in c) for k in range(nq)])
+        hi.append([hi[-1][k] + max(x[k] for x in c) for k in range(nq)])
+    lo, hi = lo[::-1], hi[::-1]
+    layers, held = [{tuple([0]*nq): (0.0, None, None)}], 0
+    for i in range(n):
+        layer = {}
+        for part, (e, _, _) in layers[-1].items():
+            for st, c in enumerate(q[i]):
+                new = tuple(a + b for a, b in zip(part, c))
+                if any(new[k] + lo[i + 1][k] > target[k]
+                       or new[k] + hi[i + 1][k] < target[k]
+                       for k in range(nq)):
+                    continue
+                en = e + float(field[i][st])
+                if new not in layer or en < layer[new][0]:
+                    layer[new] = (en, part, st)
+        held += len(layer)
+        if held > FIELD_STATE_MAX:
+            return None
+        layers.append(layer)
+    at, plan = target, []
+    for layer in reversed(layers[1:]):
+        if at not in layer:
+            return None
+        _, at, st = layer[at]
+        plan.append(st)
+    return plan[::-1]
+
+
+def lowest_product_state(sites, sector, ampo, k, seed=0):
+    """(E, plan): the lowest <p|H|p> found over product states p of the
+    sector, H the operator of ampo, and the state (0-based site states). E
+    is a variational bound on the lowest energy of the sector. The states
+    are k draws of sector_state_arrangements() and the lowest state of the
+    one-site part of H (_lowest_field_state), which is the ground state of
+    the sector when H is a sum of diagonal one-site terms."""
+    from .mpobuilder import _resolve_terms
+    n = sites.length()
+    terms = [t for t in ampo.terms if t.coef != 0]
+    resolved, spans = _resolve_terms(terms, sites)
+    diags = [[np.diag(np.asarray(m)) for m in mats[first - 1:last]]
+             for mats, (first, last) in zip(resolved, spans)]
+    field = [np.zeros(sites.dim(i)) for i in range(1, n + 1)]
+    for t, d, (first, last) in zip(terms, diags, spans):
+        if first == last:
+            field[first - 1] = field[first - 1] + np.real(t.coef*d[0])
+    plans = [[s - 1 for s in plan] for plan in
+             sector_state_arrangements(sites, sector, k, seed=seed)]
+    low = _lowest_field_state(sites, sector, field)
+    if low is not None:
+        plans.append(low)
+    plans = np.unique(np.array(plans, dtype=int), axis=0)
+    e = np.zeros(len(plans), dtype=complex)
+    for t, d, (first, last) in zip(terms, diags, spans):
+        w = np.full(len(plans), t.coef, dtype=complex)
+        for j, x in enumerate(d):
+            w = w*x[plans[:, first - 1 + j]]
+        e += w
+    best = int(np.argmin(e.real))
+    return float(e.real[best]), [int(x) for x in plans[best]]
 
 
 def sector_product_mps(sites, states):

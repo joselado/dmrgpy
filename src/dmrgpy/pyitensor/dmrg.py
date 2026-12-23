@@ -941,7 +941,7 @@ def _start_at_site_one(psi, penalty=None):
 
 
 def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
-         penalty=None, record=None, shift=0.0):
+         penalty=None, record=None, shift=0.0, fresh_lanczos=False):
     """Two-site ground-state DMRG. Mutates psi in place and returns the
     final energy -- mirrors ITensor's own dmrg(psi,H,sweeps,args) signature
     (minus the Args bag, which this package uses explicit kwargs for
@@ -979,7 +979,11 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     It costs nothing: the numbers are the sweep's own.
 
     shift is the constant of H, which the Davidson stop of the local
-    solves leaves out of its scale (_davidson_ground_state)."""
+    solves leaves out of its scale (_davidson_ground_state).
+
+    fresh_lanczos takes the Lanczos first sweep of a fresh start with a
+    penalty too, for a sector solve whose H conserves a charge the sector
+    does not fix (Chain._gs_sweeps)."""
     global _NOISE_RNG
     _NOISE_RNG = np.random.default_rng(0) # the same solve twice, bit for bit
     _start_at_site_one(psi, penalty)
@@ -990,8 +994,8 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
         floor = niter_floor
-        if (noisy_start and sweep_i == 0 and penalty is None
-                and niter_floor is None):
+        if (noisy_start and sweep_i == 0 and niter_floor is None
+                and (penalty is None or fresh_lanczos)):
             # a fresh plain solve, first sweep (0 or None: Davidson)
             floor = FRESH_SWEEP_LANCZOS or None
         bonds = [] if record is not None else None

@@ -537,6 +537,93 @@ def check_sector_solve(self,out):
     warnings.warn(msg,RuntimeWarning,stacklevel=5)
 
 
+# Draws of check_product_bound, and how far below the solve a product state
+# must be, relative to the sum of the coefficients of H, to prove a miss.
+# 0 draws turn the check off.
+PRODUCT_BOUND_STATES = 512
+PRODUCT_BOUND_TOL = 1e-8
+
+
+def _sector_product_bound(self):
+    """(E, plan, tol): the lowest product state found in the conserved
+    sector (pyitensor/sector.py's lowest_product_state) and the tolerance
+    of the comparison, or None when H conserves no charge that the sector
+    does not fix, or is an MPO without terms. Cached on the terms."""
+    from .multioperator import MultiOperator
+    if not isinstance(self.hamiltonian,MultiOperator): return None
+    sector = sorted((str(k),int(v)) for k,v in self.conserved_sector.items())
+    terms = self.hamiltonian.to_terms()
+    c = getattr(self,"_product_bound_cache",None)
+    if c is not None and c[0]==sector and c[1]==terms: return c[2]
+    from .multioperatortk.charge import chain_sites
+    from .pyitensor import sector as sectortk
+    from .pyitensor.autompo import AutoMPO
+    from .pyitensor.qndmrg import extra_charge
+    sites = chain_sites(self)
+    ampo = AutoMPO.from_terms(sites,sectortk.sector_terms(sites,sector,terms))
+    out = None
+    if extra_charge(sites,sector,ampo) is not None:
+        e,plan = sectortk.lowest_product_state(sites,sector,ampo,
+                                               PRODUCT_BOUND_STATES)
+        out = (e,plan,PRODUCT_BOUND_TOL*sum(abs(complex(x)) for x,_ in terms))
+    self._product_bound_cache = (sector,terms,out)
+    return out
+
+
+def check_product_bound(self,out):
+    """Check a v3 solve in a conserved sector whose H conserves a charge
+    the sector does not fix, against the lowest product state found in the
+    sector, a variational bound (_sector_product_bound). No local solve
+    leaves a block of such a charge, so a solve above the bound is in a
+    wrong one: it is solved again from that product state, the lower state
+    is kept, and a RuntimeWarning says so. Returns the energy. The bound
+    is one-sided: a wrong block below every product state is not seen.
+    "python" does the same inside its session, on a fresh start
+    (pyitensor/chain.py's _extra_charge_probe)."""
+    if (self.itensor_version!=3 or not PRODUCT_BOUND_STATES
+            or not getattr(self,"conserved_sector",None)): return out
+    bound = _sector_product_bound(self)
+    if bound is None: return out
+    e,plan,tol = bound
+    out0 = float(np.real(out))
+    if not e<out0-tol: return out
+    from . import mpsinterop
+    from .multioperatortk.charge import chain_sites
+    sites = chain_sites(self)
+    arrays = []
+    for i,x in enumerate(plan):
+        a = np.zeros((1,sites.dim(i+1),1),dtype=complex)
+        a[0,x,0] = 1.0
+        arrays.append(a)
+    old = self.wf0
+    start = mpsinterop.from_arrays(self,arrays)
+    self._session.set_wavefunction(start.cpp_handle)
+    new = self._session.gs_energy(skip_dmrg=False)
+    msg = ("gs_energy: the solve in the sector ended at %.10g, above the "
+        "product state of the sector at %.10g: H conserves a charge that "
+        "the sector does not fix, and the sweeps stayed in a wrong block "
+        "of it. " % (out0,e))
+    if float(np.real(new))<out0-tol:
+        out = new
+        self.e0 = out
+        self.wf0 = mps.MPS(MBO=self,
+                cpp_handle=self._session.gs_wavefunction()).copy()
+        msg += ("Solved again from that product state, which gives %.10g, "
+            "and that state is returned" % float(np.real(new)))
+        if float(np.real(new))>e+tol:
+            msg += (", still above the product state, so it is not the "
+                    "ground state of the sector")
+    else: # the state of the first solve goes back
+        self._session.set_wavefunction(detached_copy(old).cpp_handle)
+        msg += ("A second solve from that product state did not end lower, "
+            "and the first one is returned: it is not the ground state of "
+            "the sector; raise nsweeps or maxm")
+    # a seed does not warn; stacklevel 5: the caller of gs_energy()
+    if not getattr(self,"_gs_seed",False):
+        warnings.warn(msg,RuntimeWarning,stacklevel=5)
+    return out
+
+
 def check_frozen_charge(self,out):
     """Check the frozen spins of the state a DMRG solve just left
     (frozen_sites()): one electron on each, to FROZEN_CHARGE_TOL. A state
@@ -1259,6 +1346,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             # the frozen spins first: a miss is solved again, and the sweep
             # check below then reads the solve whose state is kept
             out = check_frozen_charge(self,out)
+            out = check_product_bound(self,out)
             check_sector_solve(self,out)
             if maxde is None: check_gs_convergence(self)
             else:
