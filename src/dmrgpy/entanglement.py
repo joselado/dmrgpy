@@ -2,7 +2,7 @@ import numpy as np
 import scipy.linalg as lg
 from .entropytk.correlationentropy import get_correlation_matrix
 from .entropytk.correlationentropy import get_four_correlation_tensor
-from .entropytk.correlationentropy import _is_own_C
+from .entropytk.correlationentropy import _is_own_C,nambu_operators
 
 
 def _modes_per_site(self):
@@ -36,7 +36,8 @@ def get_correlation_entropy_density(self,**kwargs):
     so that the sum is get_correlation_entropy. The modes of one site (the
     two spins, the particle and the hole part of basis="Nambu") are added.
     With operators= other than the chain's own C, whose entries have no
-    site, it is one entry per operator."""
+    site, it is one entry per operator, and in basis="Nambu" the part of a
+    dagger that is not in the list goes to its operator."""
     cm = _hermitian_correlation_matrix(self,**kwargs)
     ce,ws = lg.eigh(cm) # return eigenvalues
     ws = ws.T # transpose
@@ -59,6 +60,11 @@ def get_correlation_entropy_density(self,**kwargs):
     if operators is None and kwargs.get("basis") == "Nambu":
         # the operators are every C and then every Cdag
         out = out.reshape(2,-1).sum(axis=0)
+    elif kwargs.get("basis") == "Nambu": # the daggers that were added
+        n = len(operators)
+        partner = nambu_operators(operators)[1]
+        out,added = out[:n].copy(),out[n:]
+        for i,s in zip(partner,added): out[i] = out[i] + s
     if operators is None or _is_own_C(self,operators):
         out = out.reshape(-1,_modes_per_site(self)).sum(axis=1)
     return np.array(out) # return the density

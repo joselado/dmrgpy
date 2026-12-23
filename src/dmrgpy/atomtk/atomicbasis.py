@@ -43,6 +43,17 @@ from .. import fermionchain
 from .. import multioperator
 
 
+def _filling_penalty(h1,U,J):
+    """lamb such that 2*lamb*(N-Ne)^2 puts every state of N != Ne above all
+    those of Ne, for the one-body matrix h1 of the ten spin orbitals of a d
+    shell and the interaction -U S^2 - J L^2. The interaction spans at most
+    V = |U| 35/4 + |J| 42 (S up to 5/2, L up to 6), and the one-body
+    energies of N and Ne electrons differ by at most (10 + |N-Ne|)*|h1|,
+    so 2*lamb = 2 V + 20 |h1| is enough."""
+    lamb = 8.75*abs(U) + 42.*abs(J) + 10.*np.linalg.norm(h1,2)
+    return lamb if lamb>0. else 1.
+
+
 def generate_atom(orbs=None, # orbitals
                   tij=None,  # single particle spinless hopping
                           U=4., # interaction 
@@ -51,9 +62,17 @@ def generate_atom(orbs=None, # orbitals
                           soc=0., # SOC
                           J=0.5, # Hund's coupling
                           Ne = 5, # number of electrons
-                          lamb_Ne = 200, # lagrange multiplier
+                          lamb_Ne = None, # penalty of the filling
                           ):
-    """Build the Hamiltonian"""
+    """The chain of an atom with five d orbitals, one site per orbital:
+
+        H = sum tij c^dag_i c_j + soc sum l.s + B.(2 S + L) + Js.S
+            - U S^2 - J L^2 + 2 lamb_Ne (N - Ne)^2,
+
+    with the energies in any one unit. The last term fixes the number of
+    electrons and is zero for N = Ne. By default lamb_Ne follows the scale of
+    the other terms, so that every state of another N lies above all those
+    of Ne (_filling_penalty)."""
     # first some initial checks
     if tij is None: 
         raise ValueError("Hopping matrix must be provided")
@@ -116,6 +135,8 @@ def generate_atom(orbs=None, # orbitals
         terms = [] # individual contributions
         if ml is None: ml = np.identity(n) # identity matrix
         if ms is None: ms = np.identity(2) # identity matrix
+        # relative, so that the unit of the energies does not matter
+        cut = 1e-12*np.max(np.abs(ml))*np.max(np.abs(ms))
         for io in range(n): # loop over spinful orbitals
             cas = [fc.Cdagup[io],fc.Cdagdn[io]] # first operator, depends only on io
             for jo in range(n): # loop over spinful orbitals
@@ -123,7 +144,7 @@ def generate_atom(orbs=None, # orbitals
                 for si in range(2): # loop over spin
                     for sj in range(2): # loop over spin
                         coeff = ml[io,jo]*ms[si,sj] # orbital times spin
-                        if abs(coeff)>1e-6: # if non-zero
+                        if abs(coeff)>cut: # if non-zero
                             terms.append(coeff*cas[si]*cbs[sj]) # this contribution
         return multioperator.msum(terms) # return
 
@@ -131,6 +152,13 @@ def generate_atom(orbs=None, # orbitals
     h = 0
 
     # constrain the density
+    if lamb_Ne is None: # one-body matrix of the atom, orbital times spin
+        one, s0 = np.identity(n), np.identity(2)
+        h1 = np.kron(np.array(tij),s0)
+        for l,s,b,js in zip((lx,ly,lz),(sigma_x,sigma_y,sigma_z),B,Js):
+            h1 = h1 + soc*np.kron(l,s) + b*(np.kron(l,s0) + 2*np.kron(one,s))
+            h1 = h1 + js*np.kron(one,s)
+        lamb_Ne = _filling_penalty(h1,U,J)
     N_tot = sum(fc.N) # total electron operator
     h += lamb_Ne*(N_tot-Ne)*(N_tot-Ne) # force a filling
     h = h + h.get_dagger() # Lagrange multiplier for the total electron number

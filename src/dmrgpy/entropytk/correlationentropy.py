@@ -9,6 +9,27 @@ DM_BASES = ("electron","Nambu")
 CT_MODES = ("explicit","full","sweep","fold","batched")
 
 
+def nambu_operators(operators):
+    """(X, partner): the list closed under the dagger that basis="Nambu"
+    stands for, the given operators and then the dagger of each one whose
+    dagger is not in the list; partner[a] is the index of the operator that
+    the a-th added one is the dagger of. The eigenvalues of the correlation
+    matrix come in pairs (nu, 1 - nu) on a closed list only."""
+    from ..multioperator import MultiOperator
+    operators = list(operators)
+    if not all(isinstance(o,MultiOperator) for o in operators):
+        raise TypeError("get_correlation_matrix: basis=\"Nambu\" adds the "
+                "daggers of operators=, which must be operators of the "
+                "chain (such as fc.C[i]), not MPOs")
+    added,partner = [],[]
+    for i,o in enumerate(operators):
+        d = o.get_dagger()
+        if any((d-p).is_zero() for p in operators): continue
+        added.append(d)
+        partner.append(i)
+    return operators+added,partner
+
+
 def get_correlation_matrix(self,T=0.,**kwargs):
     """Compute the correlation matrix of a finite temperature state"""
     if T==0.: return get_correlation_matrix_zeroT(self,**kwargs)
@@ -80,6 +101,7 @@ def _thermal_pairs(self,ed,rho,operators=None,basis="electron",dmmode=None,
     elif dmmode=="full" and not _is_own_C(self,operators):
         raise ValueError("get_correlation_matrix: dmmode=\"full\" is the "
                 "matrix of the chain's own C operators; leave dmmode unset")
+    elif basis=="Nambu": operators = nambu_operators(operators)[0]
     if getattr(ed,"_sector_cols",None) is None: # each operator once
         X = [ed.obj2matrix(o) for o in operators]
         Xd = [dagger(x) for x in X]
@@ -112,6 +134,8 @@ def get_correlation_matrix_zeroT(self,operators=None,
         raise ValueError("get_correlation_matrix: basis=%s is not "
                 "recognized; expected one of %s"
                 %(repr(basis),", ".join(repr(m) for m in DM_BASES)))
+    if operators is not None and basis=="Nambu":
+        operators = nambu_operators(operators)[0]
     if dmmode is not None and dmmode not in DM_MODES:
         # checked here, before get_gs(), so a misspelling doesn't cost a
         # full ground-state solve before it is reported

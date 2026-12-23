@@ -57,8 +57,8 @@ import numpy as np
 
 from . import backend as bk
 
-from .dmrg import (_all_left_environments, _all_right_environments,
-                    _extend_left, _extend_right, one_site_heff)
+from .dmrg import (_all_right_environments, _extend_left, _extend_right,
+                    one_site_heff)
 from .mpsalgebra import inner
 from .tensor import ITensor
 
@@ -71,7 +71,11 @@ def _local_krylov_projection(matvec, x0, dK, threshold):
     component whose Krylov-subspace energy has |eigenvalue| >= threshold
     projected out. Returns (new_x0, truncated_weight_sq) -- the latter is
     the squared norm of the removed part, i.e. one site's contribution to
-    Eq. (40)."""
+    Eq. (40).
+
+    One application of `matvec` per basis vector: the upper triangle of the
+    projected matrix is the overlaps of the Gram-Schmidt passes, and the
+    lower one follows since `matvec` is Hermitian. Real data stays real."""
     # Device/host split, mirroring dmrg.py's Lanczos: the Krylov vectors are
     # O(dim) and stay wherever x0 lives, while the projected matrix Hk, its
     # eigendecomposition and the coefficient vector are all k x k or k with
@@ -84,20 +88,25 @@ def _local_krylov_projection(matvec, x0, dK, threshold):
     if nrm == 0.0:
         return x0, 0.0
     dK_eff = max(1, min(dK, dim))
-    vs = [x0 / nrm]
-    for _ in range(1, dK_eff):
-        w = matvec(vs[-1])
+    v = x0 / nrm
+    w = matvec(v)
+    dtype = np.result_type(v.dtype, w.dtype)
+    V = bk.setrow(_xp.zeros((dK_eff, dim), dtype=dtype), 0, v) # rows
+    Hk = np.zeros((dK_eff, dK_eff), dtype=dtype)
+    k = 1
+    while True:
+        # w = H v_(k-1), to be projected out of the k rows of V
         w0 = float(bk.to_host(_xp.linalg.norm(w)))
         # Two orthogonalization passes, not one -- see the module
         # docstring: a single pass loses orthogonality completely by
         # d_K~30 and corrupts the projection. Mirrors mpscpp3/
         # chain_session.h's kpm_local_krylov_projection.
-        for _pass in range(2):
-            for v in vs:
-                # the overlap stays on the device: it is multiplied straight
-                # back into a device vector, so fetching it would be a round
-                # trip for nothing
-                w = w - _xp.vdot(v, w) * v
+        c1, w = bk.project_rows(V, w, k)
+        c2, w = bk.project_rows(V, w, k)
+        # k numbers (k <= 30), the only device -> host traffic in here
+        Hk[:k, k - 1] = bk.to_host(c1 + c2)[:k]
+        if k == dK_eff:
+            break
         wn = float(bk.to_host(_xp.linalg.norm(w)))
         # Absolute *and* relative breakdown test: after two passes a
         # linearly dependent extension is left at round-off level
@@ -111,30 +120,24 @@ def _local_krylov_projection(matvec, x0, dK, threshold):
         # unscaled Hamiltonian, where 1e-12 would be far too loose.
         if wn < 1e-12 or wn < 1e-8 * w0:
             break  # invariant subspace found; fewer than dK vectors is fine
-        vs.append(w / wn)
-    k = len(vs)
-    V = _xp.column_stack(vs)
-    Hk = np.empty((k, k), dtype=complex)
-    for j in range(k):
-        # each column is k numbers (k <= 30), so this is the whole of the
-        # device -> host traffic in this routine
-        Hk[:, j] = bk.to_host(V.conj().T @ matvec(vs[j]))
-    Hk = (Hk + Hk.conj().T) / 2  # Hermitize away floating-point asymmetry
-    evals, evecs = np.linalg.eigh(Hk)
+        v = w / wn
+        V = bk.setrow(V, k, v)
+        k += 1
+        w = matvec(v)
+    # eigh reads the upper triangle, and the diagonal as real
+    evals, evecs = np.linalg.eigh(Hk[:k, :k], UPLO="U")
 
-    c_v = np.zeros(k, dtype=complex)
-    c_v[0] = nrm  # x0 == nrm * vs[0] == nrm * V[:, 0] by construction
-    c_e = evecs.conj().T @ c_v
+    c_e = nrm * evecs[0].conj()  # x0 == nrm * V[0] by construction
     keep = np.abs(evals) < threshold
     truncated_weight_sq = float(np.sum(np.abs(c_e[~keep]) ** 2))
-    c_e = np.where(keep, c_e, 0.0)
     # one small host -> device transfer of k coefficients, then the O(dim)
     # reconstruction happens on the device
-    new_x0 = V @ bk.asarray(evecs @ c_e)
+    coef = np.asarray(evecs @ np.where(keep, c_e, 0.0), dtype=dtype)
+    new_x0 = _xp.asarray(coef) @ V[:k]
     return new_x0, truncated_weight_sq
 
 
-def _truncate_half_sweep(psi, H, dK, threshold, direction):
+def _truncate_half_sweep(psi, H, dK, threshold, direction, env):
     """One directional pass over every site of psi (mutated in place),
     projecting each site's local tensor via _local_krylov_projection and
     moving the orthogonality center losslessly (cutoff=0, maxdim=None) in
@@ -142,18 +145,19 @@ def _truncate_half_sweep(psi, H, dK, threshold, direction):
     truncation" shift the paper calls for, so this sweep's own site-to-
     site moves never counteract the energy truncation it just did.
     Requires psi.center to already sit at the pass's starting site (site
-    1 for "right", site N for "left"). Returns this pass's average
-    truncated weight per site, Eq. (40)."""
+    1 for "right", site N for "left"). `env` holds the environments of the
+    sites ahead: _all_right_environments for "right", the left ones for
+    "left". Returns (this pass's average truncated weight per site,
+    Eq. (40); the environments it built behind it, which are the `env` of a
+    pass in the other direction, since it leaves those tensors alone)."""
     n = psi.length()
     total_truncated_sq = 0.0
     if direction == "right":
-        env = _all_right_environments(H, psi)
         side_env = {0: (None, None)}
         sites = range(1, n + 1)
         extend = _extend_left
         get_lr = lambda i, side: (side[i - 1][0], side[i - 1][1], env[i + 1][0], env[i + 1][1])
     else:
-        env = _all_left_environments(H, psi)
         side_env = {n + 1: (None, None)}
         sites = range(n, 0, -1)
         extend = _extend_right
@@ -175,7 +179,7 @@ def _truncate_half_sweep(psi, H, dK, threshold, direction):
             else:
                 side_env[i] = extend(R, Rbra, H, psi, i)
 
-    return (total_truncated_sq / n) ** 0.5
+    return (total_truncated_sq / n) ** 0.5, side_env
 
 
 def energy_truncate(psi, H, dK=30, n_sweeps=10, threshold=1.0):
@@ -208,8 +212,10 @@ def energy_truncate(psi, H, dK=30, n_sweeps=10, threshold=1.0):
 
     avg_truncated_weight = 0.0
     direction = "right"
+    env = _all_right_environments(H, psi) if n_sweeps > 0 else None
     for _ in range(n_sweeps):
-        avg_truncated_weight = _truncate_half_sweep(psi, H, dK, threshold, direction)
+        avg_truncated_weight, env = _truncate_half_sweep(
+            psi, H, dK, threshold, direction, env)
         direction = "left" if direction == "right" else "right"
 
     state_change_norm = (inner(psi_before, psi_before).real

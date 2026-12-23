@@ -362,7 +362,10 @@ _ITERATIVE_SOLVE_RTOL = 1e-13
 _RESOLVENT_DENSE_MAX = 2048
 
 # `excitation_energies` builds H_eff(k) densely at or below this dimension
-# (dim = D*D*(d_g-1)) and uses an iterative eigensolver above it. Below it,
+# (dim = D*D*(d_g-1)) and uses an iterative eigensolver above it. The
+# timings below are for a matrix built one column at a time; it is built
+# from stacks of columns (`_build_H_eff_dense`), about twice as fast at
+# dim=144, so the crossover is higher than they say. Below the threshold,
 # assembling the matrix costs `dim` applications of `_h_eff_action` plus a
 # dim^3 diagonalization, which is genuinely cheaper -- and exact -- for the
 # small cases the test suite is full of; above it the assembly is what
@@ -608,6 +611,10 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D,
     def dense_solve(source):
         if not lu_cache:
             lu_cache.append(lu_factor(dense_matrix()))
+        if source.ndim == 3:  # a stack of sources, solved together
+            m = len(source)
+            return lu_solve(lu_cache[0],
+                            source.reshape(m, -1).T).T.reshape(m, D, D)
         return lu_solve(lu_cache[0], source.reshape(-1)).reshape(D, D)
 
     if D * D <= _RESOLVENT_DENSE_MAX:
@@ -626,6 +633,8 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D,
                          matvec=lambda x: action(x.reshape(D, D)).reshape(-1))
 
     def solve(source):
+        if source.ndim == 3:  # a stack, as in dense_solve
+            return np.array([solve(s) for s in source])
         rhs = source.reshape(-1)
         try:
             x, info = gmres(op, rhs, rtol=_ITERATIVE_SOLVE_RTOL, atol=0.0,
@@ -923,6 +932,22 @@ class ExcitationEnvironment:
         if self.mask is None:
             return np.asarray(X).reshape(-1)
         return (self.Uq.conj().T @ X @ self.Uw)[self.mask]
+
+    def unpack_many(self, x):
+        """`unpack` of every row of x (m, dim)."""
+        Xs = np.zeros((len(x), self.D * (self.d_g - 1), self.D),
+                      dtype=complex)
+        if self.mask is None:
+            Xs[:] = x.reshape(Xs.shape)
+            return Xs
+        Xs[:, self.mask] = x
+        return self.Uq @ Xs @ self.Uw.conj().T
+
+    def pack_many(self, Xs):
+        """`pack` of every matrix of the stack Xs, one row each."""
+        if self.mask is None:
+            return Xs.reshape(len(Xs), -1)
+        return (self.Uq.conj().T @ Xs @ self.Uw)[:, self.mask]
 
     def apply(self, k, x):
         """H_eff(k) in the coordinates of the sector."""
@@ -1561,15 +1586,82 @@ def _h_eff_action_reference(k, X, env):
     return env.V_L.conj().T @ Y_mat
 
 
+def _h_eff_action_many(k, Xs, env):
+    """`_h_eff_action` on a stack Xs of shape (m, D*(d_g-1), D), every
+    contraction and both resolvents taken for all of it at once. It gains
+    with factorized resolvents only, D*D <= `_RESOLVENT_DENSE_MAX`."""
+    p = _pieces(env)
+    m, D, d_g = len(Xs), env.D, env.d_g
+    resolve_L, resolve_R = _resolvents_for(env, k)
+    phase = np.exp(1j * k)
+    B = (env.V_L @ Xs).reshape(m, D, d_g, D)
+
+    # As _cap_right and _cap_left, where either factor may be one array or
+    # a stack of m of them.
+    def cap_right(T, R):
+        return (T.reshape(T.shape[:-3] + (D * d_g, D)) @ R).reshape(
+            m, D, d_g, D)
+
+    def cap_left(L, T):
+        return (np.swapaxes(L, -1, -2)
+                @ T.reshape(T.shape[:-3] + (D, d_g * D))).reshape(
+            m, D, d_g, D)
+
+    def close_left(T):
+        return np.swapaxes(T.reshape(m, D * d_g, D), 1, 2) @ p.cAL
+
+    def close_right(T):
+        return T.reshape(m, D, d_g * D) @ p.cART
+
+    aB = [_apply_op_ket(a, B) for a, _b in env.pending]
+    bB = [_apply_op_ket(b, B) for _a, b in env.pending]
+    Z = _apply_op_ket(env.h1, B) + cap_left(p.GL, B)
+    for L, T in zip(p.Lp, bB):
+        Z = Z + cap_left(L, T)
+    # B in the center
+    Y = Z + cap_right(B, p.GR)
+    for T, R in zip(aB, p.Rp):
+        Y = Y + cap_right(T, R)
+    # B to the left
+    T = Z
+    for Ta, bAR in zip(aB, p.bAR):
+        q = cap_left(close_left(Ta) / phase, bAR)
+        Y = Y + q
+        T = T + q
+    Y = Y + cap_left(resolve_L(close_left(T) / phase), env.AR)
+    # B to the right
+    G_F = resolve_R(close_right(B) * phase)
+    Y = Y + cap_right(p.WL, G_F)
+    for aAL, bAL, Tb in zip(p.aAL, p.bAL, bB):
+        Y = Y + cap_right(aAL, close_right(cap_right(bAL, G_F) + Tb) * phase)
+    return env.V_L.conj().T @ Y.reshape(m, D * d_g, D)
+
+
+# Memory of one stack of columns in `_build_H_eff_dense`, about 20 complex
+# tensors (D, d_g, D) per column.
+_DENSE_BUILD_BYTES = 2 ** 28
+
+
 def _build_H_eff_dense(k, env):
     """Dense (Dx*D, Dx*D) matrix representing H_eff(k), Dx=D*(d_g-1) --
-    built one basis vector at a time, same style as `_dense_linear_map`.
+    built from stacks of basis vectors (`_h_eff_action_many`), and one
+    vector at a time where the resolvents are not factorized.
     No metric reduction is needed (unlike the now-superseded uniform-gauge
     version of this module) -- see this module's own docstring, algorithm
     step 1, for why the mixed-gauge tangent-space norm is already the
     trivial Euclidean one in this (Dx, D)-shaped X basis."""
     n = env.dim
+    D = env.D
     H = np.zeros((n, n), dtype=complex)
+    if D * D <= _RESOLVENT_DENSE_MAX:
+        step = max(1, _DENSE_BUILD_BYTES // (320 * D * D * env.d_g))
+        for j in range(0, n, step):
+            cols = np.arange(j, min(j + step, n))
+            x = np.zeros((len(cols), n), dtype=complex)
+            x[np.arange(len(cols)), cols] = 1.0
+            H[:, cols] = env.pack_many(
+                _h_eff_action_many(k, env.unpack_many(x), env)).T
+        return H
     xt = np.zeros(n, dtype=complex)
     for j in range(n):
         xt[j] = 1.0

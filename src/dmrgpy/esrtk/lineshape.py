@@ -12,9 +12,10 @@ a Lorentzian, for every pair n (upper), m (lower):
     W_nm(w) = (Omega^2/2) |V_nm|^2 gamma_nm/((w - w_nm)^2 + gamma_nm^2).
 
 It is solved in one of two forms at each frequency, the cheaper one. On the
-states (Lines.solve_states), with L = -W and R1 = R - pi 1^T on every block
-the relaxation connects (rates.shifted_generator), it is one linear system
-of the size of the kept states,
+states (Lines.solve_states, or Lines.iterate_states when many are kept),
+with L = -W and R1 = R - pi 1^T on every block the relaxation connects
+(rates.shifted_generator), it is one linear system of the size of the kept
+states,
 
     (L(w) - R1) p = p0,
 
@@ -27,8 +28,10 @@ is Omega_R^2 T1 T2/(1 + (w - w_nm)^2 T2^2) for a two-level system, is above
 SAT_TOL at that frequency; the others enter at first order in their w_p,
 with the populations the saturated pairs leave. It is the cheaper form when
 few pairs saturate and many states are kept. The change of the populations
-is G A diag(w) y in both. For one spin 1/2 this is
-the Bloch steady state. The coherence of each pair follows its populations,
+is G A diag(w) y in both. Lines.iterate_states takes this last relation as a
+fixed point for p - p0, with G at hand, the few pairs near resonance
+eliminated exactly and the others iterated to rounding. For one spin 1/2
+this is the Bloch steady state. The coherence of each pair follows its populations,
 
     rho_nm = -(Omega/2) V_nm y_p/(w - w_nm + i gamma_nm)   (times e^{-iwt}),
 
@@ -124,6 +127,20 @@ SAT_TOL = 1e-6
 # are those of the window, so a zoom can change the form a point is solved
 # in, and the point then moves by the error of the pair form (SAT_TOL).
 PAIR_COST = 400.
+# In the state form, from ITER_FROM kept states on, the solve is an iteration
+# with products of the stored resolvent and a vector (Lines.iterate_states).
+# Pairs with a saturation parameter above ITER_NEAR are eliminated exactly,
+# and the others contract it by about the sum of theirs. It ends when the
+# correction of p - p0 is below ITER_TOL of it, or at its rounding floor when
+# that is below ITER_FLOOR. A step that does not reduce the correction by
+# ITER_SHRINK, or near pairs in number above ITER_PAIRS of the states, sends
+# the frequency to the dense solve.
+ITER_FROM = 128
+ITER_NEAR = 1e-4
+ITER_TOL = 1e-12
+ITER_FLOOR = 1e-10
+ITER_SHRINK = 0.2
+ITER_PAIRS = 0.25
 # Two states closer than DEG_TOL of the width of the kept spectrum (and
 # 1e-15 in absolute) are degenerate.
 DEG_TOL = 1e-10
@@ -191,6 +208,7 @@ class Lines():
             new[l[act]] = True
             if np.array_equal(new, pop): break
             pop = new
+        self._scatter = None # work array of iterate_states
         self._check_degenerate(u, l, pop)
         self.u, self.l = u[act], l[act]
         self.v2 = v2[act]
@@ -300,13 +318,60 @@ class Lines():
         dw = w - self.w_p
         return 0.5*self.Omega**2*self.v2*self.gam/(dw**2 + self.gam**2)
 
-    def solve_states(self, w):
+    def iterate_states(self, w, wp=None):
+        """(y, wp), as solve_states, or None when the iteration does not
+        serve this frequency. With d = p - p0 it solves
+
+            d = G F(p0 + d),   F(p) = sum_q wp_q a_q (a_q^T p),
+
+        F through the matrix of the rates between states. The near pairs N
+        (ITER_NEAR) enter each step by the Woodbury form
+        (1 - G F_N)^{-1} r = r + H (1/wp_N - K_NN)^{-1} a_N^T r, H the
+        columns G a_q."""
+        if self.npairs == 0:
+            return np.zeros(0), np.zeros(0)
+        u, l, G = self.u, self.l, self.G
+        if wp is None: wp = self.driven_rates(w)
+        n = len(self.p0)
+        near = np.flatnonzero(-wp*self.Kdiag > ITER_NEAR)
+        if len(near) > ITER_PAIRS*n: return None
+        if self._scatter is None:
+            # the pairs do not depend on w, and each one is there once
+            self._scatter = (np.zeros((n, n)), l*n + u)
+        T, flat = self._scatter
+        T.reshape(-1)[flat] = wp
+        out = T.sum(axis=0) + T.sum(axis=1)
+        if len(near):
+            un, ln = u[near], l[near]
+            H = G[:, un] - G[:, ln]
+            try:
+                S = np.linalg.inv(np.diag(1./wp[near]) - (H[un] - H[ln]))
+            except np.linalg.LinAlgError:
+                return None
+        d = np.zeros(n)
+        last = np.inf
+        while True:
+            p = self.p0 + d
+            r = G @ (out*p - T @ p - p @ T) - d # the residual of d
+            if len(near):
+                r = r + H @ (S @ (r[un] - r[ln]))
+            size = np.max(np.abs(r))
+            if size > 0.: size = size/np.max(np.abs(d + r))
+            if not size <= max(ITER_SHRINK*last, ITER_FLOOR):
+                return None # no contraction
+            d = d + r
+            if size <= ITER_TOL or size > ITER_SHRINK*last:
+                break # converged, or at the rounding floor
+            last = size
+        return self.y0 + (d[u] - d[l]), wp
+
+    def solve_states(self, w, wp=None):
         """(y, wp), as solve, from the populations of the kept states:
         (L(w) - R1) p = p0, with no pair at first order"""
         if self.npairs == 0:
             return np.zeros(0), np.zeros(0)
         u, l = self.u, self.l
-        wp = self.driven_rates(w)
+        if wp is None: wp = self.driven_rates(w)
         n = len(self.p0)
         A = -self.R1
         A[u, l] -= wp # each pair of states is there once
@@ -321,17 +386,21 @@ class Lines():
         forms (PAIR_COST)"""
         if self.npairs == 0:
             return np.zeros(0), np.zeros(0)
-        near = np.count_nonzero(-self.driven_rates(w)*self.Kdiag > SAT_TOL)
+        wp = self.driven_rates(w)
+        near = np.count_nonzero(-wp*self.Kdiag > SAT_TOL)
         if PAIR_COST*near*self.npairs > float(len(self.p0))**3:
-            return self.solve_states(w)
-        return self.solve(w)
+            if len(self.p0) >= ITER_FROM:
+                out = self.iterate_states(w, wp)
+                if out is not None: return out
+            return self.solve_states(w, wp)
+        return self.solve(w, wp)
 
-    def solve(self, w):
+    def solve(self, w, wp=None):
         """(y, wp): the population differences of the pairs and their driven
         rates at the angular frequency w, in the pair form"""
         if self.npairs == 0:
             return np.zeros(0), np.zeros(0)
-        wp = self.driven_rates(w)
+        if wp is None: wp = self.driven_rates(w)
         s = -wp*self.Kdiag
         near = np.flatnonzero(s > SAT_TOL)
         far = np.flatnonzero(s <= SAT_TOL)
@@ -366,10 +435,13 @@ class Lines():
             y, wp = self.steady(w)
             dc[i] = np.sum(wp*y*self.d)
             if vrf_over_vdc != 0.:
-                rho = -0.5*self.Omega*self.Vul*y/(w - self.w_p + 1j*self.gam)
-                rho = rho*homodyne_taper(w - self.w_p, self.T2,
-                                         self.hom_unit)
-                hom[i] = vrf_over_vdc*np.real(ph*np.sum(rho*self.Dlu))
+                det = w - self.w_p
+                # the taper is zero for every other pair
+                m = np.flatnonzero(np.abs(det) < WINDOW_MARGIN*self.hom_unit)
+                det = det[m]
+                rho = -0.5*self.Omega*self.Vul[m]*y[m]/(det + 1j*self.gam[m])
+                rho = rho*homodyne_taper(det, self.T2, self.hom_unit[m])
+                hom[i] = vrf_over_vdc*np.real(ph*np.sum(rho*self.Dlu[m]))
         return dc, hom
 
     def poles(self, h):
