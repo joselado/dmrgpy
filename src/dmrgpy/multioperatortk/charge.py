@@ -444,6 +444,24 @@ def charge_components(chain, MO, names):
     return out
 
 
+def conserving_part(chain, MO):
+    """The part of MO that conserves the sector of the chain, None when
+    there is none. In a state of the sector every other part has the
+    expectation value zero, exactly (<Cdag_up C_dn> at fixed Sz), while a
+    session in a sector refuses to build it. MO itself comes back when the
+    chain is in no sector, and when it cannot be split or is a matrix of
+    ED, so that the caller decides."""
+    from ..multioperator import MultiOperator
+    sector = getattr(chain, "conserved_sector", None)
+    if not sector or not isinstance(MO, MultiOperator):
+        return MO
+    names = tuple(sorted(sector))
+    parts = charge_components(chain, MO, names)
+    if parts is None:
+        return MO
+    return parts.get(tuple(0 for _ in names))
+
+
 def _charge_str(names, charge):
     parts = ["%s=%+d" % (n, c) for n, c in zip(names, charge) if c != 0]
     return ", ".join(parts) or "(no charge)"

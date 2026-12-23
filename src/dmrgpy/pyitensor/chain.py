@@ -3043,8 +3043,25 @@ class Chain:
         n^2/2 one-site folds against the n^2/2 MPO builds and full
         contractions of correlation_matrix_per_pair, the reference it is
         checked against. Not renormalized: <wf|O|wf>, as there. It runs on
-        the JAX backend; only the scalars come to the host."""
-        return self.correlation_sweep(wf, "Cdag", "C")
+        the JAX backend; only the scalars come to the host. In a sector an
+        entry that changes the charge (Cdag_up C_dn at fixed Sz) is zero and
+        is not swept."""
+        n = self.sites.length()
+        kept, pairs = {}, []  # one check per kind of pair
+        for i in range(n):
+            for j in range(n):
+                factors = [("Cdag", i + 1), ("C", j + 1)]
+                key = self._sector_key(factors) if self.sector else ()
+                if key not in kept:
+                    kept[key] = self.conserves_sector(factors)
+                if kept[key]:
+                    pairs.append((i, j))
+        if len(pairs) == n*n:
+            return self.correlation_sweep(wf, "Cdag", "C")
+        out = np.zeros((n, n), dtype=complex)
+        out[tuple(np.array(pairs).T)] = self.correlation_sweep(
+            wf, "Cdag", "C", pairs=pairs)
+        return out
 
     def correlation_matrix(self, wf):
         """<Cdag_i C_j> for every pair, by correlation_matrix_sweep."""
