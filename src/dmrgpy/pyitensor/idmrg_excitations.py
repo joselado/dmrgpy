@@ -1405,8 +1405,11 @@ def build_excitation_environment(vumps_result, strings=None):
                                                 env.n_uc) is not None:
         # before the parity is read, not only when it fails: arbitrary
         # tensors can pass its tests by chance and add levels of their own
+        # (as vumps.resolved_state: a spare direction at 1.3 times the gauge
+        # error of a solve that did not converge gave 3.07 for 5)
+        gauge = _gauge_error(vumps_result)
         small = _resolved_state(
-            vumps_result, max(_SCHMIDT_FLOORS[0], _gauge_error(vumps_result)),
+            vumps_result, max(_SCHMIDT_FLOORS[0], gauge, min(10*gauge, 1e-3)),
             vumps_result.D)
         if small is not None:
             vumps_result, env = small, _plain_environment(small)

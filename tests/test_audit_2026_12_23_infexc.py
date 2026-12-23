@@ -146,6 +146,22 @@ def test_bond_dimension_above_what_the_state_needs(version):
         assert e == pytest.approx(3.0 + 2.0*np.cos(k), abs=1e-6), (k, e)
 
 
+def test_spare_direction_of_a_solve_that_did_not_converge(monkeypatch):
+    """The same band from a start whose solve ends with a spare direction at
+    1.3 times its gauge error. That direction is not resolved either: the
+    hole came out at 4.928 and not at 5, and at 3.07 from another start."""
+    make = np.random.default_rng
+    base = make(1250)
+    monkeypatch.setattr(np.random, "default_rng", lambda seed=None: make(
+        base.integers(2**32) if seed is None else seed))
+    key = ("band", "python", 3.0, 3, 0.0)
+    _CHAINS.pop(key, None)
+    ic = band("python", 3.0, maxm=3)
+    _CHAINS.pop(key, None)
+    e = float(np.real(ic.excitation_energies(0.0, n=1)[0]))
+    assert e == pytest.approx(5.0, abs=1e-6)
+
+
 # --------------------------------------------------------- the Kitaev chain
 
 @pytest.mark.parametrize("version", VERSIONS)
