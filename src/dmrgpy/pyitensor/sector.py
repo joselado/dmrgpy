@@ -82,7 +82,9 @@ did not converge (2026-12-06 hole hunt, finding nh-1).
 
 import numpy as np
 
+from . import backend as bk
 from .autompo import HTerm
+from .grading import Grading, block_svd
 from .index import Index
 from .mpscontainer import MPO, MPS
 from .tensor import ITensor
@@ -93,6 +95,9 @@ from .tensor import ITensor
 _COMBINE_TOL = 1e-12
 _ELEMENT_TOL = 1e-12  # "this matrix element is nonzero", as in op_charge()
 MAX_XY_FACTORS = 4  # 2^4 = 16 expanded terms worst case, as in mo_terms.h
+# A Schmidt value of the start state below this, relative to the largest of
+# its bond, is a zero of the factorization (sector_mps).
+_START_ZERO = 1e-14
 
 
 # -- term-list normalization (mo_terms.h's expand_xy_terms/combine_terms) --
@@ -491,10 +496,19 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     exactly in the sector, since every term of the sum is.
 
     real=True draws real coefficients, for the float64 solves of a real
-    Hamiltonian (the block route of qndmrg.py, Chain.excited_states); the
-    default draws complex ones.
+    Hamiltonian (Chain.gs_energy, the block route of qndmrg.py,
+    Chain.excited_states); the default draws complex ones.
+
+    The sum is compressed to `m` states per bond in one sweep from the
+    left, by charge blocks. The product states are different basis
+    states, so the different right parts of them beyond a bond are
+    orthonormal as they stand: with |psi> = sum_{a,x} C[a,x] |a>|x>, |a>
+    the kept left states and |x> the right parts, the singular values of C
+    are the Schmidt values of psi, and C is zero outside its charge
+    blocks. No direct sum of the product states is formed. The state is
+    graded (grading.py), every link labelled by its charges, with its
+    centre on the last site. The sweep runs on the host on every backend.
     """
-    from .mpsalgebra import sum_many
     m = max(1, int(m))
     # Draw from *more* arrangements than the bond dimension asked for and
     # let the truncating sum mix them, rather than summing exactly m of
@@ -505,11 +519,9 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     # on a 40-site Heisenberg chain at Sz=0 (maxdim 100, the ramp starting
     # the state at 10), oversampled vs not: <(Q-q)^2> after one sweep
     # 3.5e-6 vs 5.1e-5, and the two-sweep energy -17.5182 vs -17.4115
-    # against a converged -17.5414733. No measurable time cost -- the extra
-    # product states are bond dimension 1 and the sum truncates immediately.
+    # against a converged -17.5414733.
     plans = sector_state_arrangements(sites, sector, 4 * m + 8, seed=seed)
-    # distinct plans only: summing the same product state twice adds bond
-    # dimension carrying no new direction at all
+    # distinct plans only: the sweep below takes them as orthonormal states
     unique, seen = [], set()
     for plan in plans:
         key = tuple(plan)
@@ -517,20 +529,74 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
             seen.add(key)
             unique.append(plan)
     rng = np.random.RandomState(9876 + int(seed))
-    states = []
-    for plan in unique:
-        psi = sector_product_mps(sites, plan)
-        c = rng.randn() if real else complex(rng.randn(), rng.randn())
-        states.append(psi * c)
-    # exact: the density-matrix route keeps eigenvectors of roundoff-level
-    # eigenvalues of rho, which can mix charges, and noise-free sector DMRG
-    # relies on a start state that carries the charge exactly (SECTOR
-    # excited states left their sector, <(Q-q)^2> = 4, on that route)
-    psi = states[0] if len(states) == 1 else sum_many(states, cutoff=cutoff,
-                                                      maxdim=m, method="exact")
-    psi.position(psi.length())
-    psi.normalize()
+    coefs = np.array([rng.randn() if real else complex(rng.randn(), rng.randn())
+                      for _ in unique])
+    arrays, labels, g = _compress_product_states(
+        sites, sector, np.array(unique) - 1, coefs, m, cutoff, real)
+    # under backend.set_pad_bonds every bond is padded with zeros, as by svd()
+    n, pad = sites.length(), bk.pad_bonds() or 0
+    links = []
+    for j, q in enumerate(labels):
+        tags = "Link,l={}".format(j + 1)
+        links.append(Index(pad, tags=tags) if len(q) < pad
+                     else g._link(q, tags))
+    tensors = []
+    for i, A in enumerate(arrays):
+        left = [links[i - 1]] if i > 0 else []
+        right = [links[i]] if i < n - 1 else []
+        shape = (left[0].dim if left else 1, A.shape[1],
+                 right[0].dim if right else 1)
+        A = np.pad(A, [(0, new - old) for old, new in zip(A.shape, shape)])
+        inds = left + [sites.si(i + 1)] + right
+        tensors.append(ITensor(tuple(inds),
+                               A.reshape(tuple(ind.dim for ind in inds))))
+    psi = MPS(tensors)
+    psi.center = n
     return psi
+
+
+def _compress_product_states(sites, sector, states, coefs, m, cutoff, real):
+    """The normalized sum_k coefs[k] |states[k]> as site arrays (left link,
+    site, right link), left-orthogonal up to the last one, with at most m
+    states per bond (see sector_mps). states is a (plans, sites) array of
+    different basis states of the sector, counted from 0. Returns (arrays,
+    the charge labels of every link, the Grading they belong to)."""
+    n = sites.length()
+    g = Grading(sites, sector)
+    # The different right parts of the plans beyond each bond, numbered from
+    # the last site: parts[j] gives, for a part that starts at site j+1, the
+    # state of that site and the number of the part right of it, and
+    # charge[j] its charge.
+    parts, charge = [None]*n, [None]*n + [np.zeros_like(g.target)]
+    number = np.zeros(len(states), dtype=np.int64)
+    for j in range(n - 1, -1, -1):
+        d = sites.dim(j + 1)
+        code, number = np.unique(number*d + states[:, j], return_inverse=True)
+        number = number.reshape(-1)
+        parts[j] = (code % d, code // d)
+        charge[j] = g.site_q[j][code % d] + charge[j + 1][code // d]
+    C = np.zeros((1, len(states)), dtype=coefs.dtype)
+    C[0, number] = coefs
+    arrays, labels, ql = [], [], np.zeros_like(g.target)
+    with bk.host(), bk.real_arithmetic(real):
+        for j in range(n):
+            state, rest = parts[j]
+            a, d, r = len(ql), sites.dim(j + 1), len(charge[j + 1])
+            T = np.zeros((a, d, r), dtype=C.dtype)
+            T[:, state, rest] = C
+            if j == n - 1:
+                arrays.append(T/np.linalg.norm(T))
+                break
+            rows = (ql[:, None, :] + g.site_q[j][None, :, :]).reshape(a*d, -1)
+            U, Vh, s, keep, _, rep = block_svd(
+                T.reshape(a*d, r), g._key(rows),
+                g._key(g.target - charge[j + 1]), cutoff=cutoff, maxdim=m,
+                floor=_START_ZERO)
+            arrays.append(U.reshape(a, d, keep))
+            ql = rows[rep]
+            labels.append(ql)
+            C = s[:keep, None]*Vh
+    return arrays, labels, g
 
 
 # -- the charge penalty --------------------------------------------------

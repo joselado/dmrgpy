@@ -87,10 +87,9 @@ blocks merged), the noise of a fresh start on its first sweep only, mixed
 into the Davidson start from a generator of this module reseeded per call,
 and the same sweep record. Unlike the dense route, the start is brought to
 a right-orthonormal gauge first, so the first right sweep solves the right
-local problem. The start has bond dimension min(maxm, START_MAXM), since
-sector.sector_mps costs about maxm^3 to build it, and the split keeps or
-drops a group of degenerate Schmidt weights as a whole, as v3 does
-(_respect_degenerate).
+local problem. The start has bond dimension min(maxm, START_MAXM), and the
+split keeps or drops a group of degenerate Schmidt weights as a whole, as
+v3 does (_respect_degenerate).
 """
 
 import numpy as np
@@ -130,9 +129,9 @@ from .tensor import ITensor
 ENABLED = "auto"
 
 # The bond dimension of a fresh start of the block route is at most this
-# (start_maxm). sector.sector_mps sums 4m+8 product states and cuts them
-# to m, which costs about m^3 before the first sweep, and a two-site sweep
-# at maxm grows a bond by the local dimension at each step anyway.
+# (start_maxm). sector.sector_mps draws 4m+8 product states and cuts their
+# sum to m, and a two-site sweep at maxm grows a bond by the local dimension
+# at each step anyway.
 START_MAXM = 64
 
 # The split of the block route keeps or drops a group of Schmidt weights
@@ -1105,7 +1104,7 @@ def sector_gs(chain, sweeps, fresh, record):
     were).
 
     A real H from a real state runs in float64, as the dense route does
-    outside a sector (chain.REAL_ARITHMETIC, which also turns it off here):
+    (chain.REAL_ARITHMETIC, which also turns it off here):
     the fresh start then has real coefficients (sector.sector_mps), and a
     warm start is taken real when its imaginary parts are exactly zero.
     The state handed back is complex128."""

@@ -212,8 +212,13 @@ def _lanczos_expm_multiply(matvec, v0, coeff, niter=30, tol=1e-12,
     and then rolls back to the exact same k the host loop would have
     chosen, so the two paths still return the same vector. Both paths
     return their basis and coefficients here rather than a vector, so the
-    sub-stepping above is shared and cannot drift between them."""
+    sub-stepping above is shared and cannot drift between them.
+
+    Inside backend.real_arithmetic() a real coeff (imaginary time) on a
+    real v0 stays in float64."""
     _xp = bk.xp()
+    if bk.real_ok() and complex(coeff).imag == 0.0:
+        coeff = complex(coeff).real
     beta0 = float(bk.to_host(_xp.linalg.norm(v0)))
     if beta0 == 0:
         return v0.copy()
@@ -356,7 +361,7 @@ def _krylov_run_host_in_place(matvec, basis, coeff, m, n, tol, errgoal):
         w = matvec(q)
         if (not isinstance(w, np.ndarray) or not w.flags.writeable
                 or w.dtype != buf.dtype or np.may_share_memory(w, buf)):
-            w = np.array(w, dtype=complex)
+            w = np.array(w, dtype=np.result_type(w, buf))
         alpha = float(np.vdot(q, w).real)
         alphas.append(alpha)
         w -= alpha * q
@@ -435,7 +440,7 @@ def _exp_first_column(alphas, betas, coeff, k):
     only this first column is ever used, so the full matrix exponential
     is never assembled (see _lanczos_expm_multiply's docstring)."""
     if k == 1:
-        return np.array([np.exp(coeff * alphas[0])], dtype=complex)
+        return np.array([np.exp(coeff * alphas[0])])
     evals, evecs = _eigh_tridiagonal_robust(np.array(alphas[:k]),
                                              np.array(betas[:k - 1]))
     return evecs @ (np.exp(coeff * evals) * evecs[0, :])
@@ -578,7 +583,8 @@ class _KrylovBasis:
             self._buf = None
         else:
             self._cols = None
-            self._buf = np.empty((m, q0.size), dtype=complex)
+            real = bk.real_ok() and not np.iscomplexobj(q0)
+            self._buf = np.empty((m, q0.size), dtype=float if real else complex)
             self._buf[0] = q0
 
     def append(self, q):

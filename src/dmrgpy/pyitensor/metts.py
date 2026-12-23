@@ -59,11 +59,12 @@ import multiprocessing
 import numpy as np
 
 from . import backend as bk
+from .dmrg import _all_right_environments, _extend_right
 from .index import Index, reseed_id_counter_past
 from .mpscontainer import MPO, MPS, _link_at
-from .mpsalgebra import applyMPO, inner, mpo_is_hermitian
+from .mpsalgebra import applyMPO, inner, mpo_is_hermitian, real_copy
 from .mpsalgebra import sum as chain_sum
-from .tdvp import tdvp_step
+from .tdvp import _gauge_center, _stored_right_environments, tdvp_step
 from .tensor import ITensor, noPrime
 
 
@@ -123,7 +124,8 @@ def product_state(sites, vectors):
     looks, to every downstream routine (mpsalgebra.inner, MPS.position,
     tdvp_step, ...), like any other MPS in this engine -- see
     mpscontainer.py's own module docstring on why interior sites always
-    carry a Link-tagged index here."""
+    carry a Link-tagged index here. Inside backend.real_arithmetic() a
+    state with no imaginary part comes in float64."""
     n = sites.length()
     links = [Index(1, tags="Link,l={}".format(k + 1)) for k in range(n - 1)]
     tensors = []
@@ -140,7 +142,8 @@ def product_state(sites, vectors):
         tensors.append(ITensor(tuple(inds), vec.reshape(shape)))
     mps = MPS(tensors)
     mps.center = 1
-    return mps
+    real = real_copy(mps) if bk.real_ok() else None
+    return mps if real is None else real
 
 
 def random_cps(sites, opname, rng, eigcache=None):
@@ -248,6 +251,29 @@ def _step_shift(psi, H, dt):
     return e if abs(dt * e) > 1.0 else 0.0
 
 
+def _energy_at_site_one(psi, H, envs):
+    """<psi|H|psi>/<psi|psi>, with psi brought to its centre on site 1:
+    the right environments of psi closed with the tensor of site 1, whose
+    norm is that of psi. envs is the env_cache of tdvp_step: the
+    environments the last step left in it serve here when they are still
+    those of psi, otherwise they are built and left for the next step."""
+    _gauge_center(psi, 1)
+    env = _stored_right_environments(envs, psi, H)
+    if env is None:
+        env = _all_right_environments(H, psi)
+        n = psi.length()
+        envs["right"] = (tuple(H.A(k) for k in range(1, n + 1)),
+                         tuple(psi.A(k) for k in range(1, n + 1)), env)
+    R, bra = env[2]
+    closed, _ = _extend_right(R, bra, H, psi, 1)
+    return complex(closed.scalar()).real / _norm_at_site_one(psi)**2
+
+
+def _norm_at_site_one(psi):
+    """The norm of a state whose centre is on site 1."""
+    return float(bk.to_host(bk.xp().linalg.norm(psi.A(1).array)))
+
+
 def _minus_constant(H, e):
     """The MPO of H - e, nothing truncated (one more state per bond)."""
     n = H.length()
@@ -348,11 +374,18 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     if hermitian is None:
         hermitian = mpo_is_hermitian(H)
     dt = -1j * (dbeta_half / nsteps)
+    # One set of right environments per step: those a step leaves are the
+    # ones the next step starts from, and they give the energy of its shift
+    # (the rule of _step_shift). An expansion changes the tensors, and they
+    # are then built again.
+    envs = {}
     for k in range(nsteps):
         if k < nexpand: psi = expand(psi)
+        e = _energy_at_site_one(psi, H, envs)
         psi = tdvp_step(psi, H, dt, cutoff=cutoff, maxdim=maxdim, niter=niter,
-                        hermitian=hermitian, shift=_step_shift(psi, H, dt))
-        psi.normalize()
+                        hermitian=hermitian, env_cache=envs,
+                        shift=e if abs(dt * e) > 1.0 else 0.0)
+        psi.set_A(1, psi.A(1) * (1.0 / _norm_at_site_one(psi)))
     return psi
 
 
@@ -490,6 +523,23 @@ def local_sweep(sites, terms_ops):
     return sweep if sweep.folds(n) <= n * len(local) else None
 
 
+def _real_hamiltonian(H, eigcache, initial_cps, implicit, gse_order):
+    """H as an MPO of float64 arrays (chain._real_mpo) when every sample of
+    a Markov chain is real, None otherwise: H is a real operator, and so is
+    every collapse basis (that of Sy is not) and the state given. Only for
+    the plain TDVP steps on the host."""
+    from . import chain as _chainmod
+    if (not _chainmod.REAL_ARITHMETIC or bk.is_device()
+            or implicit is not None or gse_order > 1):
+        return None
+    if any(np.any(np.imag(evecs)) for _, evecs in eigcache.values()):
+        return None
+    with bk.real_arithmetic():
+        if initial_cps is not None and real_copy(initial_cps) is None:
+            return None
+        return _chainmod._real_mpo(H)
+
+
 def _metts_single_chain(H, sites, ops, beta, nsamples, nwarmup,
                          dbeta_half_step, cutoff, maxdim, basis_ops,
                          initial_cps, seed, niter, implicit=None, gse_order=3,
@@ -500,28 +550,34 @@ def _metts_single_chain(H, sites, ops, beta, nsamples, nwarmup,
     trailing nsamples is only needed by _pool_chain_results() below, to
     weight/combine several independent chains' statistics correctly.
     `sweep` (local_sweep()) measures the operators whose entry in ops is
-    None."""
+    None. Real samples run in float64 (_real_hamiltonian)."""
     rng = np.random.default_rng(seed)
     beta_half = beta / 2.0
     nsteps = max(1, int(np.ceil(beta_half / dbeta_half_step)))
     eigcache = _build_eigcache(sites, basis_ops)
-
-    cps = initial_cps if initial_cps is not None else random_cps(sites, basis_ops[0], rng, eigcache)
-
     nbasis = len(basis_ops)
     samples = [[] for _ in ops]
     total_iters = nwarmup + nsamples
     herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
-    for it in range(total_iters):
-        phi = imaginary_time_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, niter=niter,
-                                    hermitian=herm, implicit=implicit,
-                                    gse_order=gse_order)
-        if it >= nwarmup:
-            local = sweep.measure(phi) if sweep is not None else None
-            for j, A in enumerate(ops):
-                samples[j].append(local[j] if A is None else inner(phi, A, phi))
-        basis = basis_ops[it % nbasis]
-        cps, _ = collapse_to_cps(phi, sites, basis, rng, eigcache)
+    Hr = _real_hamiltonian(H, eigcache, initial_cps, implicit, gse_order)
+    if Hr is not None:
+        H = Hr
+
+    with bk.real_arithmetic(Hr is not None):
+        if initial_cps is None:
+            cps = random_cps(sites, basis_ops[0], rng, eigcache)
+        else:
+            cps = initial_cps if Hr is None else real_copy(initial_cps)
+        for it in range(total_iters):
+            phi = imaginary_time_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, niter=niter,
+                                        hermitian=herm, implicit=implicit,
+                                        gse_order=gse_order)
+            if it >= nwarmup:
+                local = sweep.measure(phi) if sweep is not None else None
+                for j, A in enumerate(ops):
+                    samples[j].append(local[j] if A is None else inner(phi, A, phi))
+            basis = basis_ops[it % nbasis]
+            cps, _ = collapse_to_cps(phi, sites, basis, rng, eigcache)
 
     means, stderrs = [], []
     for vals in samples:

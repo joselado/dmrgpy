@@ -1436,18 +1436,24 @@ class Chain:
         # A real H solved from a real start runs in float64 (REAL_ARITHMETIC,
         # backend.real_arithmetic): a fresh start is drawn real, a warm one
         # is taken when its imaginary parts are exactly zero, and the state
-        # is made complex again afterwards for the rest of the engine. The
-        # dense route of a sector starts complex (sector.sector_mps), so it
-        # stays complex; the block route below makes the same choice itself.
+        # is made complex again afterwards for the rest of the engine.
         # In a sector the block-sparse sweep (qndmrg.py) solves exactly in
-        # the sector, with no penalty; it returns None for a case it does
-        # not serve, and the dense route below runs.
+        # the sector, with no penalty, and makes the same choice itself; it
+        # returns None for a case it does not serve, and the dense route
+        # below runs, with the charge penalty real too.
         energy = (_qndmrg.sector_gs(self, sweeps, fresh, record)
                   if self.sector else None)
-        if energy is None:
+        if energy is not None:
+            self._settle_in_sector(self.wf0, "gs_energy", record)
+        else:
             Hs = self._solve_H()
-            Hr = (self._real_operator(Hs)
-                  if REAL_ARITHMETIC and not self.sector else None)
+            penalty = self._penalty_mpo() if self.sector else None
+            Hr = self._real_operator(Hs) if REAL_ARITHMETIC else None
+            if Hr is not None and penalty is not None:
+                with _bk.real_arithmetic():
+                    pen_r = _real_mpo(penalty)
+                if pen_r is None:
+                    Hr = None
             if fresh:
                 with _bk.real_arithmetic(Hr is not None):
                     self.wf0 = self._default_mps(sweeps.at(0)[0],
@@ -1459,28 +1465,37 @@ class Chain:
                     psi_r = real_copy(self.wf0)
                 if psi_r is not None:
                     self.wf0, Hs, real = psi_r, Hr, True
-            with _bk.real_arithmetic(real):
-                energy = self._gs_sweeps(Hs, sweeps, fresh, record)
-            if real:
-                complex_copy_inplace(self.wf0)
+                    if penalty is not None:
+                        penalty = pen_r
+            try:
+                with _bk.real_arithmetic(real):
+                    energy = self._gs_sweeps(Hs, sweeps, fresh, record,
+                                             penalty)
+                    if self.sector:
+                        # before the state is made complex, so that it stays
+                        # exactly real and excited_states takes it as real
+                        self._settle_in_sector(self.wf0, "gs_energy", record)
+            finally:
+                if real:
+                    complex_copy_inplace(self.wf0)
         if self.sector:
             # The solve minimized H + the charge penalty; report <H>, which
             # is the sector's own energy (the penalty is identically zero
             # there, so the two agree to dust -- reporting <H> keeps that
             # true by construction rather than by argument).
-            # The state is projected into the sector exactly first, by the
+            # The state was projected into the sector exactly, by the
             # grading of its bond bases (grading.py), and the energy is
             # that of the projected state (_settle_in_sector).
-            self._settle_in_sector(self.wf0, "gs_energy", record)
             psi = self.wf0.copy()
             psi.normalize()
             energy = inner(psi, self.H, psi).real
         self._wf0_energy = energy
         return energy
 
-    def _gs_sweeps(self, Hs, sweeps, fresh, record):
+    def _gs_sweeps(self, Hs, sweeps, fresh, record, penalty=None):
         """The sweeps of gs_energy on the solve operator Hs (H, or H plus
-        the charge penalty in a sector), on self.wf0 in place."""
+        the charge penalty in a sector, which penalty is then), on self.wf0
+        in place."""
         # noise only on a fresh start: a warm start is a state the caller
         # chose, and noise would move it inside a degenerate level
         if self.dmrg_method == "CBE":
@@ -1492,8 +1507,7 @@ class Chain:
                 return _dmrg_cbe(self.wf0, Hs, sweeps,
                                  delta=self.cbe_delta,
                                  quiet=not self.verbose, noisy_start=fresh,
-                                 penalty=self._penalty_mpo() if self.sector else None,
-                                 record=record)
+                                 penalty=penalty, record=record)
         else:
             # in a sector the penalty goes along, so that the local solves
             # stop relative to the scale of H and not of the penalty (see
@@ -1502,8 +1516,8 @@ class Chain:
             # excited_states.
             return dmrg(self.wf0, Hs, sweeps,
                         quiet=not self.verbose, noisy_start=fresh,
-                        penalty=self._penalty_mpo() if self.sector else None,
-                        record=record, shift=self._h_constant())
+                        penalty=penalty, record=record,
+                        shift=self._h_constant())
 
     def gs_sweep_record(self):
         """The sweep record of the solve that produced the state held, one
@@ -1580,8 +1594,7 @@ class Chain:
         bandwidth = self._bandwidth()
         weight = bandwidth * scale_lagrange
         # float64 when H and the ground state are real, as in gs_energy; in a
-        # sector the charge penalty and the starts are real too, and the
-        # ground state is when the block route solved it (qndmrg.py)
+        # sector the charge penalty and the starts are real too
         Hs = self._solve_H()
         penalty = self._penalty_mpo() if self.sector else None
         Hr = self._real_operator(Hs) if REAL_ARITHMETIC else None
