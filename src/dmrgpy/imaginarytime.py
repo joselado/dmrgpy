@@ -446,11 +446,22 @@ def _ed(self, wf, steps, operators):
 
 def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
            shift="ground", nsweeps=1, tol=1e-10, krylov=10, maxiter=100,
-           mode="DMRG", gse_order=0):
+           mode="DMRG", gse_order=None):
     """Return (taus, values, state): the grid times, the operators measured
     on the normalized state at each of them (shape (len(taus), number of
     operators), empty without operators), and the normalized
     e^{-tau H} wf. Keywords as in Many_Body_Chain.evolve_imaginary_time.
+
+    gse_order=None, the default, takes the global subspace expansions of
+    timedependent.StartExpansion when a term of H skips a site and a bond of
+    the start is below full: before each of the first two steps, and before
+    a later one while a bond that such a term crosses is closed or, for a
+    start with a closed bond, up to a time of one over the largest
+    coefficient of H. The first steps of the logarithmic grid are so short
+    that they carry a
+    particle over one or two sites only, and a step, however long, reaches
+    no further than its expansion, two applications of H. An integer sets
+    the rule by hand, 0 for no expansion.
 
     gse_order > 1 enlarges the bonds of the state by a global subspace
     expansion of that Krylov order before each of the first GSE_STEPS
@@ -478,6 +489,10 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
     from . import mpsinterop
     wf = mpsinterop.native(self, wf)  # a state of this chain first
     value, from_energy = _shift(self, shift)
+    auto = False
+    if gse_order is None:
+        from .timedependent import _skips_a_site
+        auto, gse_order = _skips_a_site(self.hamiltonian), 0
     nexpand = 0
     if int(gse_order) > 1: # off the import path of a plain evolution
         from .pyitensor.metts import GSE_STEPS, GSE_CUTOFF
@@ -486,7 +501,8 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         stepper = _stepper(self, shift, value, order, nsteps)
         return _evolve_julia(self, wf, steps, taus, stepper, from_energy,
                              operators, nsweeps, tol, krylov, maxiter,
-                             gse_order=int(gse_order), nexpand=nexpand)
+                             gse_order=int(gse_order), nexpand=nexpand,
+                             auto=auto)
     from .groundstate import send_hamiltonian
     session = self._session
     session.set_sweep_params(self.maxm, self.nsweeps, self.cutoff, self.noise)
@@ -500,8 +516,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         state = mps.MPS(self, cpp_handle=handle)
         return [state.aMb(op, state) for op in operators]
     vals = [measure(psi)]
-    # the MPO of H, for <H> and for the expansion, whose Krylov space is
-    # that of H minus the shift
+    # the MPO of H, for <H> and for the expansion of a given gse_order
     stepper = _stepper(self, shift, value, order, nsteps)
     follows = isinstance(stepper, _GroundShift)
     Hop = self.toMPO(self.hamiltonian) if nexpand or follows else None
@@ -509,7 +524,22 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         state = mps.MPS(self, cpp_handle=handle)
         return state.aMb(Hop, state).real
     if follows: stepper.start(energy(psi))
+    start = None
+    if auto:
+        from .timedependent import StartExpansion, _below_full_bonds
+        if _below_full_bonds(self, psi):
+            start = StartExpansion(self, self.hamiltonian, None,
+                                   "evolve_imaginary_time")
+            # <H> is taken out: a large constant in H hides the new
+            # directions of H|psi> below the cutoff of the expansion
+            state, Kop = mps.MPS(self, cpp_handle=psi), self.hamiltonian
+            if hasattr(Kop, "to_terms"):  # not an H given as an MPO
+                e = float(state.aMb(Kop, state).real)
+                Kop = self.toMPO(Kop - e)
     for k, dt in enumerate(steps):
+        if start is not None:
+            if start.stride(k, psi, taus[k]) is None: start = None
+            else: psi = start.expand(Kop.cpp_handle, psi, stacklevel=5)
         if k < nexpand:
             psi = session.global_subspace_expand(Hop.cpp_handle, psi,
                                                  int(gse_order),
@@ -530,15 +560,29 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
 
 
 def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
-                  nsweeps, tol, krylov, maxiter, gse_order=0, nexpand=0):
+                  nsweeps, tol, krylov, maxiter, gse_order=0, nexpand=0,
+                  auto=False):
     """evolve() on julia_live, which has no session: each step is
     mpsjulialive/implicit.jl's implicit_step, the port of
     pyitensor/implicit.py, on the MPO of the chain's Hamiltonian (built
     once) at the chain's maxm and cutoff. The first nexpand steps are
     preceded by the expansion of gse_order, gse_expand of
-    mpsjulialive (the one TDVP_GSE takes there)."""
-    if nexpand: from .pyitensor.metts import GSE_CUTOFF
+    mpsjulialive (the one TDVP_GSE takes there). auto=True is the rule of
+    gse_order=None in evolve(), by tdvp.jl's start_expand, which takes <H>
+    out itself."""
     from .mpsjulialive.juliasession import Main, jlconvert
+    if auto:
+        from . import timedependent as td
+        from .mpsjulialive.timedependent import (start_below_full,
+                                                 warn_refused_expansions)
+        from .vevtk.mettsvev import GSE_ORDER
+        auto = start_below_full(self, wf)
+        rule = td.StartExpansion(self, self.hamiltonian, None,
+                                 "evolve_imaginary_time")
+        rule.low = bool(Main.some_bond_below_full(
+            wf.jlmps, int(min(td.START_OPEN_STATES, self.maxm))))
+    expanded = False
+    if nexpand: from .pyitensor.metts import GSE_CUTOFF
     from .mpsjulialive.mpo import get_MPO
     from .mpsalgebra import _julia_mps
     H = get_MPO(self.hamiltonian, self)
@@ -554,6 +598,16 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
     def energy(jlmps): return complex(Main.aMb(jlmps, H, jlmps)).real
     if follows: stepper.start(energy(psi))
     for k, dt in enumerate(steps):
+        if auto and k >= td.START_GSE_STEPS:
+            # StartExpansion.stride, with every bond counted as crossed
+            cap = self.maxm if rule.early(taus[k]) \
+                else min(td.START_OPEN_STATES, self.maxm)
+            auto = bool(Main.some_bond_below_full(psi, int(cap)))
+        if auto:
+            psi = Main.start_expand(H, psi, int(GSE_ORDER),
+                                    float(td.START_GSE_CUTOFF),
+                                    int(self.maxm))
+            expanded = True
         if k < nexpand:
             psi = Main.gse_expand(H, psi, int(gse_order), float(GSE_CUTOFF),
                                   int(self.maxm))
@@ -568,6 +622,7 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                                          int(maxiter))
             if follows: stepper.measured(energy(psi), part)
         if operators: vals.append(measure(psi))
+    if expanded: warn_refused_expansions("evolve_imaginary_time")
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, _julia_mps(self, psi)
 

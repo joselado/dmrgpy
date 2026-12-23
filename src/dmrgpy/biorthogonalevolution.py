@@ -159,7 +159,8 @@ def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
 
 
 def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
-    from .timedependent import check_tevol_method
+    from .timedependent import (check_tevol_method, _skips_a_site,
+                                _below_full_bonds, StartExpansion)
     from . import mps as mpsmod
     if self.itensor_version not in (3, "python"):
         raise REFUSAL("evolve_and_measure_biorthogonal runs on "
@@ -185,8 +186,31 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
     Hd = None if hermitian else self.toMPO(h.get_dagger())
     Aop = self.toMPO(O)
     n0 = complex(wf.dot(wf))
+    # a two-site step from a product state does not see a term that skips a
+    # site, so each of the two states takes the expansion of its start, with
+    # its own operator (timedependent.StartExpansion)
+    expands = _skips_a_site(h) and _below_full_bonds(self, wf.cpp_handle)
 
     def make_step(op):
+        plain = make_plain_step(op)
+        if not expands: return plain
+        start = StartExpansion(self, h, dt, "evolve_and_measure_biorthogonal")
+        at = [0, 0]  # the step, and that of the next look (None: no more)
+
+        def step(psi):
+            k, look = at
+            if look is not None and k >= look:
+                n = start.stride(k, psi.cpp_handle)
+                at[1] = None if n is None else k + n
+                if n is not None:
+                    handle = start.expand(op.cpp_handle, psi.cpp_handle,
+                                          stacklevel=8)
+                    psi = mpsmod.MPS(self, cpp_handle=handle)
+            at[0] = k + 1
+            return plain(psi)
+        return step
+
+    def make_plain_step(op):
         # v3 has its Arnoldi local steps in a method of their own, dense
         # only, which keeps the norm change; "python" picks them inside
         # tdvp_step. The Lanczos ones need more iterations the larger the

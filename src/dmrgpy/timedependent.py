@@ -238,6 +238,9 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
         correlator,_wf = self._session.quench(
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
                 int(nt),dt,False)
+        if self.is_hermitian(self.hamiltonian):
+            _check_taylor_drift(self,
+                    int(nt)*_taylor_step_drift(self,_wf,dt),dt)
     cs = np.array(correlator)
     ts = np.array([dt*ii for ii in range(nt)])
     return ts,cs.real-1j*cs.imag
@@ -272,6 +275,40 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,**kwargs):
         if h is None: h = self.hamiltonian
         return tded.evolve_and_measure(edobj,h,nt=nt,dt=dt,**kwargs)
 
+
+
+# The change of <psi|psi> above which an evolution by Taylor steps warns. A
+# step 1 - ix - x^2/2 with x = E dt changes <psi|psi> by x^4/4 and the phase
+# by x^3/6, so at this drift the phase is off by 2/(3x) times as much, about
+# 1e-2 at x = 0.1. It is the bound of the biorthogonal evolution too.
+TAYLOR_DRIFT = 1e-3
+
+
+def _check_taylor_drift(self,drift,dt):
+    """Warn when <psi|psi>, which a Hermitian H conserves, moves by more
+    than TAYLOR_DRIFT under the MPO-Taylor steps"""
+    if abs(drift) <= TAYLOR_DRIFT: return
+    import warnings
+    other = "" if self.itensor_version==2 else ", tevol_method='TDVP'"
+    warnings.warn("tevol_method='MPO': <psi|psi>, which the evolution "
+            "conserves, changes by %.1e of its value over the run (warned "
+            "above %.0e), so the result is off by about that much; use a "
+            "smaller dt (now %.3g)%s, or raise maxm (now %s)"
+            %(drift,TAYLOR_DRIFT,dt,other,self.maxm),
+            RuntimeWarning,stacklevel=4)
+
+
+def _taylor_step_drift(self,psi,dt):
+    """The relative change of <psi|psi> in one more Taylor step from psi.
+    The loop of the correlator rescales its state after every step, so
+    its final state does not show the drift."""
+    s = self._session
+    n0 = _mps_norm(s,psi)
+    if not n0 > 0.0: return 0.0
+    gs,h = s.gs_wavefunction(),self.hamiltonian # the state of the quench
+    e0 = (s.overlap_aMb(gs,h.to_terms(),gs)/s.overlap(gs,gs)).real
+    out = s.evolve_taylor_step(s.build_operator((h-e0).to_terms()),psi,dt)
+    return (_mps_norm(s,out)/n0)**2 - 1.0
 
 
 START_GSE_STEPS = 2 # leading steps preceded by an expansion, as METTS does
@@ -338,7 +375,105 @@ def _below_full_bonds(self,wf):
                             self.maxm)
 
 
-def _evolve_with_start_expansion(self,h,wf,nt,run,route):
+# dt times the largest coefficient of h between two looks at the closed
+# bonds: an expansion opens two applications of h, and the third one has an
+# amplitude of about 0.2**3/6 by then
+START_REACH_PHASE = 0.2
+# time times the largest coefficient of h up to which a start is expanded
+# while its bonds have room. The process of n hoppings has the amplitude
+# (ht)^n/n!, so at shorter times the truncation still drops the processes
+# that carry two or three particles over a bond
+START_OPEN_PHASE = 1.0
+# a bond with fewer states than this counts as closed later on. Each number
+# of up and of down electrons that crossed a bond of an interleaved chain
+# is a channel that only an expansion opens; 16 is up to three of each
+START_OPEN_STATES = 16
+
+
+class StartExpansion(object):
+    """When an evolution by two-site steps under h takes a global subspace
+    expansion, for a start that the gate let in (_skips_a_site(h) and
+    _below_full_bonds): before each of the first START_GSE_STEPS steps, then
+    later while a bond that a skipping term crosses is closed, with fewer
+    than START_OPEN_STATES states where it can hold more, and, for a start
+    with a closed bond, up to START_OPEN_PHASE of evolution while a bond is
+    below full. One expansion
+    reaches two applications of h, and no two-site update carries one more
+    particle over a bond than the channels of the state allow, so without
+    the later ones the evolution stops where the first two expansions end.
+    The bonds are looked at every START_REACH_PHASE of evolution; dt=None
+    looks before every step (the logarithmic grid of the imaginary time),
+    and stride() then takes the time of the step. An h given as an MPO has
+    no terms to read: every bond counts as crossed, and there is no unit
+    for START_OPEN_PHASE."""
+    def __init__(self,chain,h,dt,route,hint=""):
+        self.chain,self.route,self.hint = chain,route,hint
+        self.failed = False
+        self.low = False # whether the start has a closed bond
+        self.bonds,unit = set(),0.0 # bond b is between sites b and b+1
+        try: terms = h.to_terms()
+        except AttributeError: terms,self.bonds = [],set(range(1,chain.ns))
+        for c,factors in terms:
+            sites = [i for name,i in factors if name!="Id"]
+            if not sites: continue
+            unit = max(unit,abs(c))
+            if max(sites) - min(sites) > 1:
+                self.bonds.update(range(min(sites),max(sites)))
+        self.unit,self.dt = unit,dt
+        phase = 0.0 if dt is None else abs(dt)*unit
+        self.every = max(1,int(START_REACH_PHASE/phase)) if phase > 0 else 1
+
+    def closed(self,wf):
+        """Whether a bond that a skipping term crosses is closed"""
+        arrays = self.chain._session.mps_site_arrays(wf)
+        cap = min(START_OPEN_STATES,self.chain.maxm)
+        links = [int(np.shape(a)[2]) if b in self.bonds else cap
+                for b,a in enumerate(arrays[:-1],1)]
+        return bonds_below_full([int(np.shape(a)[1]) for a in arrays],
+                links,cap)
+
+    def early(self,t):
+        """Whether the time t is below START_OPEN_PHASE in units of h, for
+        a start with a closed bond"""
+        return self.low and 0.0 < self.unit*abs(t) < START_OPEN_PHASE
+
+    def stride(self,k,wf,t=None):
+        """None when step k and the later ones need no expansion. Otherwise
+        step k takes one, and this is the number of steps to the next look.
+        t is the time at which step k starts, k*dt by default"""
+        if self.failed: return None
+        if k==0: self.low = self.closed(wf)
+        if k < START_GSE_STEPS: return 1
+        if t is None: t = k*self.dt
+        if self.early(t) and _below_full_bonds(self.chain,wf):
+            return self.every
+        return self.every if self.closed(wf) else None
+
+    def expand(self,H,wf,stacklevel=4):
+        """wf after one expansion with the MPO H (both are session
+        handles): the same state, with larger bonds"""
+        from .vevtk.mettsvev import GSE_ORDER
+        from .pyitensor.gse import warn_session_rejections
+        s = self.chain._session
+        # "python" names the route in its own ExpansionWarning; v3 counts
+        kw = {}
+        if self.chain.itensor_version=="python": kw["route"] = self.route
+        try:
+            wf = s.global_subspace_expand(H,wf,GSE_ORDER,START_GSE_CUTOFF,
+                    self.chain.maxm,**kw)
+        except (RuntimeError,ValueError,NotImplementedError) as exc:
+            import warnings
+            self.failed = True
+            warnings.warn(self.route+": a term of H skips a site and the "
+                    "start could not be expanded ("+str(exc)+"), so the "
+                    "evolution may stay close to the start"+self.hint,
+                    RuntimeWarning,stacklevel=stacklevel)
+            return wf
+        warn_session_rejections(s,self.route,stacklevel=stacklevel)
+        return wf
+
+
+def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route):
     """run(wf,n) -> (correlator,final wf): n steps of a two-site TDVP
     evolution on the session, measuring before each step. (The CBE loops
     expand their start inside the session, since the "python" one strips
@@ -346,10 +481,12 @@ def _evolve_with_start_expansion(self,h,wf,nt,run,route):
     term of h skips a site and some bond of the start is below full,
     each of the first START_GSE_STEPS steps is preceded by a global
     subspace expansion of Krylov order GSE_ORDER, which leaves the state
-    unchanged, as a METTS sample does (.claude/rules/thermal.md). The
-    update of TDVP sees a term only through the sites it updates, so on
-    a product start a term that skips a site acts as a mean field and
-    never opens the bonds it crosses: on an interleaved spinful Hubbard
+    unchanged, as a METTS sample does (.claude/rules/thermal.md), and so
+    are later steps while a bond that needs it is closed
+    (StartExpansion). The update of TDVP sees a term only through the
+    sites it updates, so on a product start a term that skips a site acts
+    as a mean field and never opens the bonds it crosses: on an
+    interleaved spinful Hubbard
     chain of 3 orbitals from a Neel start <O(t)> stayed frozen, 0.40 off
     expm, with no warning, while a nearest-neighbour chain was 4e-6
     off. A chain with only one-site and neighbour terms runs the plain
@@ -359,33 +496,18 @@ def _evolve_with_start_expansion(self,h,wf,nt,run,route):
     nt = int(nt)
     if nt < 1 or not _skips_a_site(h) or not _below_full_bonds(self,wf):
         return run(wf,nt)
-    from .vevtk.mettsvev import GSE_ORDER
-    from .pyitensor.gse import warn_session_rejections
-    s = self._session
-    H = s.build_operator(h.to_terms())
-    nexpand = min(START_GSE_STEPS,nt)
-    # "python" names the route in its own ExpansionWarning; v3 counts
-    kw = {"route":route} if self.itensor_version=="python" else {}
-    correlator = []
-    for k in range(nexpand):
-        try:
-            wf = s.global_subspace_expand(H,wf,GSE_ORDER,START_GSE_CUTOFF,
-                    self.maxm,**kw)
-        except (RuntimeError,ValueError,NotImplementedError) as exc:
-            import warnings
-            warnings.warn("tevol_method="+repr(self.tevol_method)+": a term "
-                    "of H skips a site and the start could not be expanded ("
-                    +str(exc)+"), so the evolution may stay close to the "
-                    "start; use tevol_method='TDVP_GSE'",RuntimeWarning,
-                    stacklevel=4)
-            c,wf = run(wf,nt-k)
-            return correlator+list(c),wf
-        warn_session_rejections(s,route,stacklevel=4)
-        c,wf = run(wf,1)
+    H = self._session.build_operator(h.to_terms())
+    start = StartExpansion(self,h,dt,route,
+            hint="; use tevol_method='TDVP_GSE'")
+    correlator,k = [],0
+    while k < nt:
+        n = start.stride(k,wf) # the steps up to the next look at the bonds
+        if n is None: n = nt - k # and no expansion from here on
+        else: wf = start.expand(H,wf,stacklevel=5)
+        n = min(n,nt-k)
+        c,wf = run(wf,n)
         correlator += list(c)
-    if nt > nexpand:
-        c,wf = run(wf,nt-nexpand)
-        correlator += list(c)
+        k += n
     return correlator,wf
 
 
@@ -477,7 +599,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                 h.to_terms(),operator.to_terms(),start,int(n),dt)
     if self.itensor_version in (3,"python") and self.tevol_method=="TDVP":
         correlator,_wf = _evolve_with_start_expansion(self,h,wf.cpp_handle,
-                nt,tdvp_run,"TDVP")
+                nt,dt,tdvp_run,"TDVP")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TEBD":
         correlator,_wf = self._session.evolve_and_measure_tebd(
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,
@@ -488,7 +610,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                     h.to_terms(),operator.to_terms(),wf.cpp_handle,
                     int(nt),dt),
                 lambda: _evolve_with_start_expansion(self,h,wf.cpp_handle,
-                    nt,tdvp_run,"TDVP"))
+                    nt,dt,tdvp_run,"TDVP"))
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
         correlator,_wf = cbe_run(wf.cpp_handle,nt)
         from .pyitensor.gse import warn_session_rejections
@@ -504,6 +626,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         correlator,_wf = self._session.evolve_and_measure(
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,
                 int(nt),dt,False)
+        # nothing restores the norm in this loop, so it can be read off
+        n0 = _mps_norm(self._session,wf.cpp_handle)
+        if n0 > 0.0 and self.is_hermitian(h):
+            _check_taylor_drift(self,
+                    (_mps_norm(self._session,_wf)/n0)**2-1.0,dt)
     # <psi(t)|O|psi(t)> as measured, not conjugated: see the docstring for
     # why evolution_dmrg_DC conjugates and this does not
     cs = np.array(correlator)
