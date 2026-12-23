@@ -66,13 +66,15 @@ from its own dense MPO.
 What it serves and what it does not
 -----------------------------------
 sector_gs (called by Chain.gs_energy) serves the two-site ground-state
-solve of a sector on the NumPy backend. It returns None, and the dense
+solve of a sector on the NumPy backend, and sector_excited (called by
+Chain.excited_states) the overlap-penalty solves of its excited states,
+with the schedule and the stop of dmrg.dmrg_excited. They return None, and the dense
 route runs as before, for anything else: the one-site CBE method, padded
 bonds (backend.set_pad_bonds), a device backend (the code takes its array
 namespace from backend.xp() but has not been run under JAX), fewer than two
 sites, an empty Hamiltonian, a Hamiltonian whose machine has a channel of
-no definite charge, and a start state that cannot be graded. Excited
-states, the generalized eigenproblem, the band edges and the
+no definite charge, and a start state that cannot be graded. The
+generalized eigenproblem, the band edges and the
 non-Hermitian solves of a sector stay on the dense route. Under
 ENABLED = "auto" (the default) a Hamiltonian that conserves a charge the
 sector does not fix (extra_charge) goes to the dense route too, ENABLED =
@@ -127,6 +129,10 @@ from .tensor import ITensor
 # every charge of this form, the start has weight in the one block of the
 # sector, and the route is the counterpart of v3's QN-blocked dmrg().
 ENABLED = "auto"
+
+# The block operators LW and RW are kept from one half-sweep to the next up
+# to this many bytes, and built again beyond it.
+KEEP_BYTES = 5e8
 
 # The bond dimension of a fresh start of the block route is at most this
 # (start_maxm). sector.sector_mps draws 4m+8 product states and cuts their
@@ -481,7 +487,12 @@ class _Sweeper:
     bra dim of qy+qc, ket dim of qy)} over the channel groups qc of bond k
     and the ket charges qy. LW and RW of a bond are {(qb, Q): array (nb,
     bra rows at Q+qb, ket rows at Q)} and {(qb, Q): array (nb, bra cols at
-    Q+qb, ket cols at Q)} over the channel groups qb of the middle bond."""
+    Q+qb, ket cols at Q)} over the channel groups qb of the middle bond.
+
+    LW of a bond of the sweep to the right is that of the same bond in the
+    sweep back, since the block to its left does not change in between, and
+    RW of the sweep to the left that of the next one to the right. operators()
+    takes the ones kept, and keep() stores them, up to KEEP_BYTES."""
 
     def __init__(self, st, H):
         xp = bk.xp()
@@ -492,6 +503,30 @@ class _Sweeper:
         self.L[0] = {(0, 0): xp.ones((1, 1, 1), dtype=st.dtype)}
         tq = next(iter(st.bonds[n]))
         self.R[n] = {(0, tq): xp.ones((1, 1, 1), dtype=st.dtype)}
+        self._kept, self._bytes = {}, 0
+
+    def operators(self, i, layL, layR):
+        """(LW, RW) of the bond (i, i+1)."""
+        out = []
+        for key, build, j, lay in ((("L", i), self._lw, i, layL),
+                                   (("R", i + 1), self._rw, i + 1, layR)):
+            op = self._kept.pop(key, None)
+            if op is None:
+                op = build(j, lay)
+            else:
+                self._bytes -= sum(M.nbytes for M in op.values())
+            out.append(op)
+        return out
+
+    def keep(self, i, LW, RW, direction):
+        """Store what the half-sweep in `direction` leaves valid at the
+        bond (i, i+1)."""
+        key, op = ((("L", i), LW) if direction == "right"
+                   else (("R", i + 1), RW))
+        size = sum(M.nbytes for M in op.values())
+        if self._bytes + size <= KEEP_BYTES:
+            self._kept[key] = op
+            self._bytes += size
 
     def _dtype(self):
         return (self.st.dtype if self.H.real
@@ -596,17 +631,19 @@ class _Sweeper:
             out[(qb, Q)] = (Ub.conj().T @ M) @ Uk
         return out
 
-    def local_solve(self, i, niter, noise, rng):
+    def local_solve(self, i, niter, noise, rng, penalty=None):
         """The lowest state of H_eff at the bond (i, i+1). Returns (energy,
-        {Q: matrix}, layL, layR, LW, RW)."""
+        {Q: matrix}, layL, layR, LW, RW). penalty, for an excited state, is
+        (overlaps, weight, budget, lanczos, shift): the _Overlap of each
+        state found before, and the solver settings of
+        dmrg._local_ground_state_penalized."""
         xp = bk.xp()
         st = self.st
         layL = _left_layout(st.bonds[i - 1], st.qs[i])
         layR = _right_layout(st.bonds[i + 1], st.qs[i + 1])
         space = [(Q, layL[Q][1], layR[Q][1]) for Q in sorted(layL)
                  if Q in layR]
-        LW = self._lw(i, layL)
-        RW = self._rw(i + 1, layR)
+        LW, RW = self.operators(i, layL, layR)
         offs, off = {}, 0
         for Q, r, c in space:
             offs[Q] = (off, r, c)
@@ -643,6 +680,23 @@ class _Sweeper:
                              else xp.zeros(r*c, dtype=x.dtype))
             return xp.concatenate(parts)
 
+        projs = []
+        if penalty is not None:
+            overlaps, weight, budget, lanczos, shift = penalty
+            for ov in overlaps:
+                p = ov.direction(i, layL, layR)
+                projs.append(xp.concatenate(
+                    [p[Q].reshape(-1) if Q in p
+                     else xp.zeros(r*c, dtype=st.dtype)
+                     for Q, (o, r, c) in offs.items()]))
+            bare = matvec
+
+            def matvec(x):
+                y = bare(x)
+                for p in projs:
+                    y = y + (weight*xp.vdot(p, x))*p
+                return y
+
         # the start: the two-site tensor of the state
         parts = []
         for Q, (o, r, c) in offs.items():
@@ -668,6 +722,8 @@ class _Sweeper:
             Hm = xp.column_stack([matvec(basis[:, k]) for k in range(dim)])
             w, v = xp.linalg.eigh((Hm + Hm.conj().T)/2)
             e, vec = float(bk.to_host(w[0]).real), v[:, 0]
+        elif penalty is not None and lanczos:
+            e, vec = _dmrg._lanczos_ground_state(matvec, x0, lanczos)
         else:
             diag = xp.zeros(dim)
             for (qb, Q), lw in LW.items():
@@ -681,9 +737,17 @@ class _Sweeper:
                 dr = xp.diagonal(rw, axis1=1, axis2=2).real # (nb, c)
                 diag = bk.setblock(diag, slice(o, o + r*c),
                                    diag[o:o + r*c] + (dl.T @ dr).reshape(-1))
-            e, vec = _dmrg._davidson_ground_state(
-                matvec, x0, diag, max(niter, _dmrg.DAVIDSON_NITER),
-                _dmrg._DAVIDSON_RTOL, vtol=_dmrg._DAVIDSON_VTOL)
+            if penalty is None:
+                e, vec = _dmrg._davidson_ground_state(
+                    matvec, x0, diag, max(niter, _dmrg.DAVIDSON_NITER),
+                    _dmrg._DAVIDSON_RTOL, vtol=_dmrg._DAVIDSON_VTOL)
+            else:
+                full = diag
+                for p in projs:
+                    full = full + weight*xp.abs(p)**2
+                e, vec = _dmrg._davidson_ground_state(
+                    matvec, x0, full, max(niter, budget),
+                    _dmrg._DAVIDSON_RTOL_PENALIZED, hdiag=diag, shift=shift)
         return float(e), unflatten(vec), layL, layR, LW, RW
 
     def update(self, i, mats, layL, layR, LW, RW, cutoff, maxdim, direction):
@@ -703,7 +767,67 @@ class _Sweeper:
             st.set_left_fused(i, {Q: U[Q]*S[Q][None, :] for Q in U}, layL)
             st.set_right_fused(i + 1, Vh, layR)
             self.R[i] = self._project_right(RW, Vh)
+        self.keep(i, LW, RW, direction)
         return truncerr
+
+
+class _Overlap:
+    """The environments of <phi|psi> between two _BlockState of one sector,
+    {Q: (dim of Q in phi, dim of Q in psi)} per bond, phi conjugated."""
+
+    def __init__(self, phi, psi):
+        self.phi, self.psi = phi, psi
+        n = psi.n
+        self.L, self.R = [None]*(n + 1), [None]*(n + 1)
+        one = bk.xp().ones((1, 1), dtype=psi.dtype)
+        self.L[0] = {0: one}
+        self.R[n] = {Q: one for Q in psi.bonds[n]}
+        for j in range(n, 1, -1):
+            self.extend_right(j)
+
+    def extend_left(self, i):
+        out = {}
+        for (qa, s), a in self.phi.A[i].items():
+            b, E = self.psi.A[i].get((qa, s)), self.L[i - 1].get(qa)
+            if b is None or E is None:
+                continue
+            Q = qa + self.psi.qs[i][s]
+            y = a.conj().T @ (E @ b)
+            out[Q] = y if Q not in out else out[Q] + y
+        self.L[i] = out
+
+    def extend_right(self, j):
+        out = {}
+        for (qa, s), a in self.phi.A[j].items():
+            b = self.psi.A[j].get((qa, s))
+            E = self.R[j].get(qa + self.psi.qs[j][s])
+            if b is None or E is None:
+                continue
+            y = a.conj() @ (E @ b.T)
+            out[qa] = y if qa not in out else out[qa] + y
+        self.R[j - 1] = out
+
+    def direction(self, i, layL, layR):
+        """{Q: matrix} p with vdot(p, M) = <phi|psi(M)> for the two-site
+        tensor M of psi at the bond (i, i+1)."""
+        xp = bk.xp()
+        phi, dt = self.phi, self.psi.dtype
+        out = {}
+        for Q, d in phi.bonds[i].items():
+            if Q not in layL or Q not in layR:
+                continue
+            rows = []
+            for (qa, s), (_, r) in layL[Q][0].items():
+                a, E = phi.A[i].get((qa, s)), self.L[i - 1].get(qa)
+                rows.append(xp.zeros((r, d), dtype=dt) if a is None or E is None
+                            else E.conj().T @ a)
+            cols = []
+            for (s, qb), (_, c) in layR[Q][0].items():
+                b, E = phi.A[i + 1].get((Q, s)), self.R[i + 1].get(qb)
+                cols.append(xp.zeros((d, c), dtype=dt) if b is None or E is None
+                            else b @ E.conj())
+            out[Q] = xp.concatenate(rows, axis=0) @ xp.concatenate(cols, axis=1)
+        return out
 
 
 # -- conversions ------------------------------------------------------------
@@ -861,9 +985,44 @@ def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None):
     return energy
 
 
-def _served(chain):
-    """True when the block route serves this chain's ground state."""
-    return (ENABLED and chain.sector and chain.dmrg_method == "TWO_SITE"
+def dmrg_excited_blocks(st, H, found, weight, sweeps, stop_scale=None,
+                        record=None, shift=0.0):
+    """dmrg.dmrg_excited on a _BlockState, in place: the two-site sweeps
+    penalized against the overlap with the _BlockStates found, with its
+    schedule, noise, solver settings and stop. Its centre ends at site 1.
+    No charge penalty: the state cannot leave the sector."""
+    _right_canonicalize(st)
+    sw = _Sweeper(st, H)
+    n = st.n
+    for j in range(n, 1, -1):
+        sw.extend_right(j)
+    overlaps = [_Overlap(phi, st) for phi in found]
+    rng = np.random.default_rng(0)
+    schedule = _dmrg._PenalizedSchedule(sweeps, stop_scale, record)
+    for k, maxdim, cutoff, noise, niter, budget in schedule:
+        lanczos = _dmrg.FRESH_SWEEP_LANCZOS if k == 0 else None
+        penalty = (overlaps, weight, budget, lanczos, shift)
+        bonds = []
+        for way, sites in (("right", range(1, n)),
+                           ("left", range(n - 1, 0, -1))):
+            for i in sites:
+                e, mats, layL, layR, LW, RW = sw.local_solve(
+                    i, niter, noise, rng, penalty)
+                sw.update(i, mats, layL, layR, LW, RW, cutoff, maxdim, way)
+                for ov in overlaps:
+                    if way == "right":
+                        ov.extend_left(i)
+                    else:
+                        ov.extend_right(i + 1)
+                bonds.append(e)
+        schedule.done(bonds)
+
+
+def _served(chain, excited=False):
+    """True when the block route serves this chain's ground state, or its
+    excited states, whose sweep is two-site for every dmrg_method."""
+    return (ENABLED and chain.sector
+            and (excited or chain.dmrg_method == "TWO_SITE")
             and not bk.is_device() and bk.pad_bonds() is None
             and chain.sites.length() >= 2)
 
@@ -1152,3 +1311,63 @@ def sector_gs(chain, sweeps, fresh, record):
             return None
     chain.wf0 = to_dense(st, phys, g)
     return energy
+
+
+class SectorExcited:
+    """The block route of Chain.excited_states in a sector: the states
+    found so far in block form, and the solve of the next one."""
+
+    def __init__(self, chain, H, first, phys, real):
+        self.chain, self.H, self.phys, self.real = chain, H, phys, real
+        self.found = [first]
+        self.last = None
+
+    def solve(self, weight, sweeps, stop_scale, record, shift):
+        """The next state, as a graded dense MPS, from a fresh in-sector
+        start. accept() keeps it among the states found."""
+        from . import sector as _sectortk
+        chain, g = self.chain, self.chain._grading()
+        chain._sector_draws += 1
+        with bk.real_arithmetic(self.real):
+            wf = _sectortk.sector_mps(chain.sites, chain.sector,
+                                      start_maxm(sweeps.at(0)[0]),
+                                      seed=chain._sector_seed(), real=self.real)
+            if not g.grade(wf):
+                raise NotBlockable("a start outside the sector")
+            st, _ = from_dense(wf, g, complex)
+            if self.real:
+                st = _real_blocks(st) or st
+            dmrg_excited_blocks(st, self.H, self.found, weight, sweeps,
+                                stop_scale, record, shift)
+        self.last = st
+        return to_dense(st, self.phys, g)
+
+    def accept(self):
+        self.found.append(self.last)
+
+
+def sector_excited(chain, psi0):
+    """SectorExcited of a chain in a sector whose normalized ground state
+    is psi0, or None when the dense route has to serve it, under the rules
+    of sector_gs."""
+    from . import chain as _chainmod
+    if not _served(chain, excited=True) or chain._make_sweeps().nsweep < 1:
+        return None
+    if ENABLED == "auto" and not _no_extra_charge(chain):
+        return None
+    H = block_operator(chain)
+    if H is None:
+        return None
+    g = chain._grading()
+    psi0 = psi0.copy()
+    try:
+        if not g.grade(psi0):
+            return None
+        st, phys = from_dense(psi0, g, complex)
+        real = False
+        if H.real and _chainmod.REAL_ARITHMETIC:
+            real = _real_blocks(st) is not None
+        _right_canonicalize(st)
+    except NotBlockable:
+        return None
+    return SectorExcited(chain, H, st, phys, real)

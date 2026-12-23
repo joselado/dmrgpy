@@ -1690,6 +1690,8 @@ class Chain:
         psi0 = self.wf0.copy()
         psi0.normalize()
         wfs = [psi0]
+        # in a sector the block-sparse sweeps, where they serve it
+        block = _qndmrg.sector_excited(self, psi0) if self.sector else None
         bandwidth = self._bandwidth()
         # with one energy for every state (one electron and no hopping) the
         # bandwidth is zero, and without a floor nothing keeps the states
@@ -1724,12 +1726,16 @@ class Chain:
                 # found, pushed up by the penalty: where H conserves a
                 # charge the sector does not fix, no local solve leaves it.
                 for attempt in range(_EXCITED_SECTOR_TRIES):
-                    psi1 = self._default_mps(real=real)
                     changes = []
-                    dmrg_excited(psi1, Hs, wfs, weight, sweeps,
-                                  quiet=not self.verbose, penalty=penalty,
-                                  stop_scale=bandwidth, record=changes,
-                                  shift=self._h_constant())
+                    if block is not None:
+                        psi1 = block.solve(weight, sweeps, bandwidth, changes,
+                                           self._h_constant())
+                    else:
+                        psi1 = self._default_mps(real=real)
+                        dmrg_excited(psi1, Hs, wfs, weight, sweeps,
+                                     quiet=not self.verbose, penalty=penalty,
+                                     stop_scale=bandwidth, record=changes,
+                                     shift=self._h_constant())
                     self.excited_sweeps.append(len(changes))
                     psi1.normalize()
                     if attempt == _EXCITED_SECTOR_TRIES - 1:
@@ -1740,6 +1746,8 @@ class Chain:
                         break
                 self._check_in_sector(psi1, "excited_states")
                 wfs.append(psi1)
+                if block is not None:
+                    block.accept()
         if real:
             wfs = [complex_copy_inplace(w) for w in wfs]
         if do_gram_schmidt:

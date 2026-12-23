@@ -1317,6 +1317,55 @@ def _penalized_budget(sweep_i, nsweep):
     return DAVIDSON_NITER_PENALIZED_EARLY
 
 
+class _PenalizedSchedule:
+    """The sweeps of an excited-state solve and the rule that ends them,
+    shared by dmrg_excited and the block route (qndmrg.py). Iterating gives
+    (sweep index, maxdim, cutoff, noise, niter, Davidson budget) per sweep,
+    and after each one done() takes the local eigenvalues of its bonds. The
+    rule is described in dmrg_excited's docstring (stop_scale)."""
+
+    def __init__(self, sweeps, stop_scale=None, record=None):
+        self.sweeps, self.record = sweeps, record
+        self.scale = None if stop_scale is None else abs(float(stop_scale))
+        self.stop_tol = (EXCITED_STOP_TOL * self.scale
+                         if self.scale is not None and EXCITED_STOP_TOL
+                         else None)
+        self.prev = self.change = None
+        self.quiet_pairs = 0
+
+    def __iter__(self):
+        nsweep = self.sweeps.nsweep
+        extra = (int(EXCITED_EXTRA_FACTOR * nsweep)
+                 if self.stop_tol is not None and EXCITED_EXTEND_TOL else 0)
+        for k in range(nsweep + extra):
+            # past the schedule (see EXCITED_EXTEND_TOL): only a state
+            # whose last scheduled sweep still moved goes on
+            if k == nsweep and not (
+                    self.change is not None
+                    and self.change > EXCITED_EXTEND_TOL * self.scale):
+                return
+            maxdim, cutoff, noise, niter = self.sweeps.at(min(k, nsweep - 1))
+            self.budget = (_penalized_budget(k, nsweep) if k < nsweep
+                           else DAVIDSON_NITER_PENALIZED)
+            yield k, maxdim, cutoff, noise if k == 0 else 0.0, niter, self.budget
+            if self.quiet_pairs >= EXCITED_STOP_PAIRS:
+                return
+
+    def done(self, bonds):
+        self.change = None
+        if self.prev is not None:
+            self.change = max(abs(a - b) for a, b in zip(bonds, self.prev))
+        self.prev = bonds
+        if self.record is not None:
+            self.record.append(self.change)
+        if self.stop_tol is not None:
+            if (self.change is not None and self.change <= self.stop_tol
+                    and self.budget == DAVIDSON_NITER_PENALIZED):
+                self.quiet_pairs += 1
+            else:
+                self.quiet_pairs = 0
+
+
 def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
                  penalty=None, stop_scale=None, record=None, shift=0.0):
     """Two-site DMRG penalized against overlap with `penalty_states` (each
@@ -1403,28 +1452,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     k_states = len(penalty_states)
     charge_penalty = penalty
     energy = None
-    stop_tol = None
-    if stop_scale is not None and EXCITED_STOP_TOL:
-        stop_tol = EXCITED_STOP_TOL * abs(float(stop_scale))
-    prev_bonds = None
-    quiet_pairs = 0
-    change = None
-    nsweep = sweeps.nsweep
-    extra = (int(EXCITED_EXTRA_FACTOR * nsweep)
-             if stop_tol is not None and EXCITED_EXTEND_TOL else 0)
-    for sweep_i in range(nsweep + extra):
-        if sweep_i < nsweep:
-            maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
-            budget = _penalized_budget(sweep_i, nsweep)
-        else:
-            # past the schedule (see EXCITED_EXTEND_TOL): only a state
-            # whose last scheduled sweep still moved goes on
-            if sweep_i == nsweep and not (
-                    change is not None
-                    and change > EXCITED_EXTEND_TOL * abs(float(stop_scale))):
-                break
-            maxdim, cutoff, noise, niter = sweeps.at(nsweep - 1)
-            budget = DAVIDSON_NITER_PENALIZED
+    schedule = _PenalizedSchedule(sweeps, stop_scale, record)
+    for sweep_i, maxdim, cutoff, noise, niter, budget in schedule:
         bonds = []
 
         if sweep_i == 0:
@@ -1454,7 +1483,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0,
+                budget=budget, shift=shift, noise=noise,
                 lanczos=FRESH_SWEEP_LANCZOS if sweep_i == 0 else None)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
@@ -1479,7 +1508,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0,
+                budget=budget, shift=shift, noise=noise,
                 lanczos=FRESH_SWEEP_LANCZOS if sweep_i == 0 else None)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
@@ -1495,19 +1524,6 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
         if not quiet:
             print("sweep {}: penalized energy = {}".format(sweep_i, energy))
 
-        change = None
-        if prev_bonds is not None:
-            change = max(abs(a - b) for a, b in zip(bonds, prev_bonds))
-        prev_bonds = bonds
-        if record is not None:
-            record.append(change)
-        if stop_tol is not None:
-            if (change is not None and change <= stop_tol
-                    and budget == DAVIDSON_NITER_PENALIZED):
-                quiet_pairs += 1
-            else:
-                quiet_pairs = 0
-            if quiet_pairs >= EXCITED_STOP_PAIRS:
-                break
+        schedule.done(bonds)
 
     return energy
