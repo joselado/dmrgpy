@@ -51,6 +51,8 @@ paths:
   - "tests/test_audit_2026_12_23_interop9.py"
   - "tests/test_audit_2026_12_23_small9.py"
   - "tests/test_audit_2026_12_23_sweeps9.py"
+  - "tests/test_audit_2026_12_23_cert10.py"
+  - "tests/test_audit_2026_12_23_edge10.py"
   - "src/dmrgpy/correlator.py"
   - "src/dmrgpy/multioperatortk/staticoperator.py"
   - "src/dmrgpy/pyboson/boson.py"
@@ -135,6 +137,12 @@ below.
   change of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of
   H, warns naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`;
   do NOT loosen it to quiet a test (`test_gs_convergence_check.py`).
+- A solve with `maxde=` is judged by its fluctuation once, at its end, on
+  the four MPS backends (`groundstate.check_fluctuation`), and a miss warns
+  with the value reached, again when the stored energy is reused. A solver
+  that skips the sweep check keeps a certificate of its own; do NOT set
+  `gs_certificate` to None after a solve
+  (`test_audit_2026_12_23_cert10.py::test_maxde_that_is_not_reached_warns_with_the_fluctuation`).
 - One predicate, `correlationentropy._full_applies`, picks the default
   `dmmode` in a sector and outside; do NOT add a condition to one branch
   only (`test_audit_2026_11_21_corrmat.py`).
@@ -155,6 +163,22 @@ below.
   backend: `vev.multi_vev` and `EDchain.vev` take `unit_copy(wf)`,
   `EDchain.state_vector` refuses an ED state of another sector, and the
   ED readers keep no `**kwargs` sink (`test_audit_2026_12_06_edstate.py`).
+- A new ED route reads a state it is given through `EDchain.state_vector`
+  and an `EDOperator` through `edchain.edoperator_matrix`; do NOT read
+  `wf.v` or `A.SO` of a caller's object, since two sectors of one dimension
+  mix silently
+  (`test_audit_2026_12_23_edge10.py::test_an_evolution_keeps_the_charge_of_the_state_or_refuses_it`,
+  `::test_an_operator_of_another_sector_is_refused`).
+- `vev`, `aMb`, `toMPO`, `applyoperator`, `exponential`,
+  `is_zero_operator` and `set_hamiltonian` read a number c as c times the
+  identity, the 0 of an empty sum included
+  (`test_audit_2026_12_23_edge10.py::test_a_number_is_that_number_times_the_identity`,
+  `::test_a_number_in_a_conserved_sector`,
+  `::test_a_constant_hamiltonian_on_ed`).
+- `generate_bilinear` takes the couplings as a function f(i,j) or as a
+  matrix with one row per operator of A and one column per operator of B
+  (`test_audit_2026_12_23_edge10.py::test_ising_couplings_as_a_matrix`,
+  `::test_complex_hoppings_as_a_matrix`).
 - An H set as an MPO is judged by the coefficient scale its
   `StaticOperator` carries, never by |e0| unless the origin is unknown;
   `get_charge_gap` refuses an unreachable target, solves the shifted
@@ -337,7 +361,11 @@ below.
   charges to other values and raises otherwise, and `save_state` writes
   the state's sector. Compare sectors by value (`statefile._same_sector`),
   never by object: `set_hamiltonian()` rebuilds the ED object
-  (`test_audit_2026_12_06_edstate.py`).
+  (`test_audit_2026_12_06_edstate.py`). Since 2026-12-23 the time
+  evolutions, the imaginary time, `State.applyinverse` and every reader of
+  an `EDOperator` do the same. The sectors 2Sz = 2 and 2Sz = -2 of 6 spins
+  both have dimension 15, and a state of the first one evolved in the
+  second gave `<Sz_tot>` = -1 for +1, with no message.
 - **One predicate, `correlationentropy._full_applies`, picks the default
   `dmmode`** in a sector and outside: `"full"` only for the chain's own C
   on spinless sites with a one-sweep session, else `"explicit"` in a sector

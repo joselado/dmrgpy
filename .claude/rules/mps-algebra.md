@@ -7,6 +7,7 @@ paths:
   - "src/dmrgpy/mpsalgebratk/**"
   - "src/dmrgpy/pyitensor/mpsalgebra.py"
   - "src/dmrgpy/algebra/inverse.py"
+  - "src/dmrgpy/algebra/krylov.py"
   - "src/dmrgpy/mpsjulialive/bicgstab.jl"
   - "src/dmrgpy/mpsjulialive/mpsalgebra.jl"
   - "tests/test_bicgstab*.py"
@@ -18,6 +19,8 @@ paths:
   - "tests/test_audit_2026_12_06_mpssum.py"
   - "tests/test_audit_2026_12_23_evolve.py"
   - "tests/test_audit_2026_12_23_hunt5b.py"
+  - "tests/test_audit_2026_12_23_cpp10.py"
+  - "tests/test_audit_2026_12_23_edge10.py"
 ---
 
 # MPS algebra: the linear solves
@@ -62,11 +65,27 @@ below.
   is too small for large spins and bosons: 0.43 off at nt0=6 on four spins
   5/2, silent
   (`test_audit_2026_12_23_hunt5b.py::test_exponential_with_few_steps_on_large_spins`).
-- The sum of two MPOs on `julia_live` is the direct sum compressed by SVD,
-  like that of two MPS; do NOT take `add(alg="densitymatrix")`, which gave
-  the difference of two close operators 26% off
-  (`test_audit_2026_12_23_julia.py::test_difference_of_two_close_mpos`,
+- The sum of two operators, A + B of `toMPO`, is an exact direct sum
+  compressed once by SVD, on `"python"`, v3 (`Chain::sum_mpo`) and
+  `julia_live`; do NOT take a density-matrix sum
+  (`add(alg="densitymatrix")`, ITensor's `sum()`), whose squared weights
+  lose the difference of two close operators: 26% off on `julia_live` at a
+  relative difference of 1e-6, and 7.5e-4 on v3, 3.1e-2 at 1e-7. A v3
+  conserved sector still takes `sum()`, and so do the sums inside the v3
+  solvers that shift H, as in the KPM rescaling and the conjugate gradient
+  (`test_audit_2026_12_23_cpp10.py::test_difference_of_two_close_mpos`,
+  and `test_audit_2026_12_23_julia.py::test_difference_of_two_close_mpos`,
   full suite only).
+- `random_state(orthogonal=)` is orthogonal to the given states on ED and,
+  up to the truncation at `maxm`, on the MPS backends (7e-4 on
+  `"python"` and 8.5e-4 on v3 are left on 20 sites at `maxm=20`). The states can have any norm and need not be
+  orthogonal to each other. One helper does it,
+  `randommps.orthogonal_draw`. The caller's list is
+  orthonormalized once there; `krylov.gram_smith_single` keeps assuming
+  orthonormal states, so do NOT divide by their norms in that inner loop
+  (`test_audit_2026_12_23_edge10.py::test_random_state_is_orthogonal_to_states_of_any_norm`,
+  `::test_random_state_with_a_linearly_dependent_list`,
+  `::test_no_random_state_is_orthogonal_to_the_whole_space`).
 
 ## The rules in full
 

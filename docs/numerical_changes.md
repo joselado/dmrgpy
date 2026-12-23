@@ -5467,6 +5467,13 @@ says so
 The effective Hamiltonian of the excitations is built in stacks of
 vectors, and the levels move by rounding (1.6e-13).
 
+`gs_method="idmrg"` refuses a cell of more than 2 sites
+(NotImplementedError) and `maxiter` below 2 (ValueError) before the
+solve starts. On v3 both ended the whole process with no Python
+exception, also when the first call was `vev`
+(`tests/test_audit_2026_12_23_cpp10.py::test_idmrg_refuses_what_it_cannot_solve`).
+No number moves.
+
 ## The 2026-12-23 real-time, TDZ and imaginary-time results
 
 The default step of `submode="TD"` and `"TDZ"` follows the energy of the
@@ -5560,11 +5567,70 @@ warning
 (`tests/test_audit_2026_12_23_hunt5b.py::test_exponential_with_few_steps_on_large_spins`).
 Spins 1/2 do not move.
 
-The default time step of `get_krylov_spectrum` and of the Lindblad
-spectrum (`Lindblad_Chain.get_spectrum`) follows the terms that move the
-state
+The default time step of `get_krylov_spectrum` on DMRG is a first guess
+from the terms that move the state, and the call checks it on the levels
+that it finds
 (`tests/test_audit_2026_12_23_hunt5a.py::test_krylov_levels_follow_the_units_of_h`,
-`::test_lindblad_spectrum_follows_the_units`).
+`tests/test_audit_2026_12_23_lindblad10.py::test_magnons_far_above_the_ground_state_are_warned`).
+It makes at most one more run, at a step that suits the levels. A
+`StepWarning` says when the step of the result does not suit them, or when
+several levels lie close to each other and far above the lowest one, where
+no step separates them. In a strong field the first magnon was wrong with
+no message. On 6 spins 1/2 with J = 1 and a field of 10 along z it was
+0.13 J off on `"python"` and 0.025 J off on v3 at dt = 0.5. It is now
+7.9e-3 and 4.0e-4 J off, with the warning. At a field of 20 it goes from
+0.53 and 0.45 J to 5.7e-2 and 1.6e-2 J, with the warning. For the field
+along x it stays worse. It goes from 0.10 to 0.063 J on `"python"` and
+from 0.097 to 0.039 J on v3 at a field of 10, and from 0.33 to 0.26 J and
+from 0.23 to 0.22 J at 20, all with the warning. At a field of 5 along z
+it is 7e-5 J off on `"python"` and 8e-6 J on v3, with no warning. A given
+`dt` is kept and can warn. The checks are in `chain.krylov_certificate`,
+and `mode="ED"` does not change.
+
+The default time step of the Lindblad spectrum
+(`Lindblad_Chain.get_spectrum`) on DMRG follows the terms that relax the
+populations
+(`tests/test_audit_2026_12_23_hunt5a.py::test_lindblad_spectrum_follows_the_units`).
+A dephasing jump, a field along z and an Ising coupling count with a tenth
+of their size. They shortened the step before, and the evolution did not
+reach the steady state. On a 4-site XX chain with a dephasing of 10 the
+error of `<Sz>` goes from 0.21 to 3.6e-6, and on 4 spins in fields of 20
+from 0.66 to 1.7e-3
+(`tests/test_audit_2026_12_23_lindblad10.py::test_a_strong_dephasing_does_not_shorten_the_step`,
+`::test_strong_fields_do_not_shorten_the_step`).
+
+The steady state is now certified by the ratio of |lambda_0|, which is
+zero in the exact spectrum, and the slowest decay rate. Above 1e-3 the
+default step is made longer once, and a `SteadyStateWarning` is given
+when the ratio stays above. On 4-site XX chains with a ZZ coupling V, a
+drive at the ends and dephasing, the error of `<Sz>` goes from 3.1e-3 to
+1.2e-4 at V = 4, and from 0.24, with no message, to 2.6e-3 at V = 10,
+where the call warns that the norm grows. The results at V = 0.5 do not
+move. A given `dt` is kept and can warn. The ratio is in `lc.certificate`
+(`::test_a_steady_state_that_is_not_reached_is_warned`).
+
+TEBD on v3 does not depend on a constant in H. The gate was a power
+series of the whole bond matrix, the constant included, and it failed
+with no message when the constant times the step was large. At dt = 0.1
+a constant of 600 moved `<Sz>` by 1.3e-4, and constants of 800, 1000 and
+2000 by 0.32, 0.18 and 0.21. At dt = 0.01 a constant of 1e4 moved it by
+4.1e-3. The difference is now at most 4.6e-15. `tevol_method="AUTO"` had
+the same error wherever it takes TEBD
+(`tests/test_audit_2026_12_23_cpp10.py::test_tebd_does_not_see_a_constant_of_h`).
+
+`tevol_method="AUTO"` on v3 in a conserved sector takes TDVP. It raised a
+ValueError when H had terms on neighbouring sites only
+(`::test_auto_integrator_in_a_sector`).
+
+Real time under a non-Hermitian H on v3 takes Arnoldi steps, as
+`"python"` does. The Lanczos steps did not converge when the loss was
+strong. On 8 sites with a loss of 10 and 15 the error was 0.991 and 0.996,
+and is 1.26e-4 and 1.63e-4 now, equal to that of `"python"`. At a loss of
+2 it stays 3.51e-5. The biorthogonal evolution on v3 takes the same steps,
+and at losses of 1, 2 and 4 its error does not change. A conserved sector and
+`tevol_method="TDVP_GSE"` keep the Lanczos steps
+(`::test_strong_loss_in_real_time`,
+`::test_biorthogonal_evolution_with_loss`).
 
 ## The 2026-12-23 correction vector and the resolvent spectra
 
@@ -5640,6 +5706,39 @@ sector. It solves the ground state of H by itself, which is not the
 state that the generalized solve leaves, and the curve was 0.963 of the
 peak off on 4 sites with A = 1 + 0.8 Sz_0
 (`test_sector_correlator_after_a_generalized_solve`).
+
+`captured` of `submode="SECTOR"` is the share of the inelastic weight.
+The curve does not move. When the operator keeps the charges, the elastic
+line and the other states of a degenerate ground level are left out of
+the share. The elastic line of a density is most of <B^dag B>, so the old
+share was close to one also when no excitation was found. For the charge
+response of a Hubbard chain with 6 sites, U = 12 and `nex=20` it was
+0.966 with no warning, and it is 0.0000 with the warning now
+(`tests/test_audit_2026_12_23_cert10.py::test_missing_charge_spectrum_of_a_mott_chain_warns`).
+`info` keeps the old number as `captured_total`, and gains
+`inelastic_total` and `elastic`. The warning below 0.9 reads the new
+share, so it can appear on a call that gave none before.
+`get_spin_spectral_function(connected=True)` leaves out the same elastic
+poles
+(`::test_connected_structure_factor_is_the_inelastic_sum`).
+
+The conjugate gradient of `submode="CVM"` warns once for every curve that
+does not converge, and names the worst frequency. It warned once for each
+chain and tolerance, so a second curve of the same chain at `cvm_maxm=6`
+was 0.73 of the peak off with no message. `submode="CVMimag"` warns once
+per call in the same way
+(`::test_every_unconverged_cvm_curve_warns`). No number moves.
+
+`cvm_solver="variational"` stops its sweeps when the weight W is
+converged, on v3, `"python"` and `julia_live`. `cvm_nsweeps`, 6 by
+default, is now the largest number of sweeps. The sweeps stop when W moved
+in the last one by at most 1e-6 of itself, or by a tenth of the truncation
+loss of an average half sweep, and every local solve converged. This rule
+was tried on v3 with 14 sites at `cvm_maxm=32`, before it was built in. Two
+sweeps were enough at each frequency, and the curve moved by at most
+1.4e-7 of its peak, where the truncation error is 6.6e-4. The change can
+be larger at a small `cvm_maxm`
+(`tests/test_audit_2026_12_23_cpp10.py::test_correction_vector_stop_is_the_full_schedule`).
 
 The KPM of a real H in a conserved sector runs in real numbers on
 `"python"` and moves by 1.4e-11 of the peak. The energy filter of the
@@ -5989,6 +6088,32 @@ the MPO, with no compression of H^2. On a loosely converged state of 32
 sites it moves by a relative 5.5e-6 on v3 and 1.6e-5 on `"python"`
 (`tests/test_audit_2026_12_23_scaling.py`).
 
+`gs_energy(maxde=)` warns when the fluctuation per site is still above
+`maxde` at the end, on every MPS backend. The energy does not move. With
+`maxdepth=1` a 12-site chain ended 9.73e-3 above the ED energy at a
+fluctuation of 1.23e-2 per site, with no message. `gs_certificate` keeps
+the fluctuation after such a solve, where it could be None
+(`tests/test_audit_2026_12_23_cert10.py::test_maxde_that_is_not_reached_warns_with_the_fluctuation`).
+
+The time evolutions, the imaginary time and `applyinverse` on ED refuse a
+state of another conserved sector with a ValueError, and an operator made
+by `toMPO(mode="ED")` in another sector is refused too. Two sectors of the
+same dimension were mixed before. A state of 6 spins at 2Sz = 2, evolved
+on a chain at 2Sz = -2, gave `<Sz_tot>` = -1 for +1
+(`tests/test_audit_2026_12_23_edge10.py::test_an_evolution_keeps_the_charge_of_the_state_or_refuses_it`,
+`::test_an_operator_of_another_sector_is_refused`).
+
+`random_state(orthogonal=)` is orthogonal to the given states whatever
+their norm, also when they are not orthogonal to each other. On ED the
+keyword was not read, and the overlap was 0.36 on 4 sites. On MPS a state
+of norm 1/2 left an overlap of 0.11 on `"python"` and 0.125 on v3. It is
+now at most 7e-16 in these runs. At a small `maxm` the truncation still
+leaves some, 7e-4 on `"python"` and 8.5e-4 on v3 for 20 sites at
+`maxm=20`. States that span the whole space raise a
+RuntimeError, where the call did not end
+(`::test_random_state_is_orthogonal_to_states_of_any_norm`,
+`::test_no_random_state_is_orthogonal_to_the_whole_space`).
+
 `get_excited`, `get_excited_states` and `get_gap` on ED above 2000
 states lost a level at exactly zero energy, and lost the excited levels
 when the ground state is near zero and the gap is above about 9. Twelve
@@ -6092,6 +6217,19 @@ On `"python"` the MPO of a long-range H takes a QR sweep before its SVD
 sweep. The operator moves by about 1e-7 of its norm at 30 to 80 sites,
 and the energy is the same to eight decimals at 24 sites.
 
+The sum and the difference of two MPOs on v3 are truncated by one SVD of
+the direct sum, as on `"python"`. The difference of two close operators
+lost its accuracy before. On 8 sites the error of [(H + eps V) - H]/eps
+goes from 7.5e-4 to 1.4e-9 at eps = 1e-6, and from 3.1e-2 to 1.5e-8 at
+1e-7
+(`tests/test_audit_2026_12_23_cpp10.py::test_difference_of_two_close_mpos`).
+A chain in a conserved sector on v3 keeps the old sum.
+
+The correlation matrix by one sweep on v3 builds its closing blocks once.
+Only its rounding can change. The test holds it to 1e-11 of the route pair
+by pair
+(`tests/test_audit_2026_12_23_cpp10.py::test_correlation_matrix_of_free_fermions`).
+
 These calls raised and now answer:
 
 - the names `"+-"` and `"-+"` on the interleaved spinful chain and on
@@ -6100,7 +6238,15 @@ These calls raised and now answer:
   (KeyError);
 - the Fermi string `F` on the ED of a fermionic chain (ValueError);
 - a Lindbladian written with the quadratures X and P (ValueError);
-- `get_magnetization(mode="ED")` with `T=` or with `wf=` (TypeError).
+- `get_magnetization(mode="ED")` with `T=` or with `wf=` (TypeError);
+- `generate_bilinear` with the couplings as a matrix, an array, a nested
+  list or a sparse one
+  (`tests/test_audit_2026_12_23_edge10.py::test_ising_couplings_as_a_matrix`);
+- a number c as an operator in `vev`, `toMPO`, `applyoperator`,
+  `exponential` and `set_hamiltonian`, which is c times the identity, the
+  0 of an empty sum included
+  (`::test_a_number_is_that_number_times_the_identity`);
+- `sum()` over a list of ED states.
 
 ## The 2026-12-23 results of `julia_live`
 

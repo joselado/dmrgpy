@@ -88,7 +88,9 @@ On a spin chain, `sc.SS(i, j)` is the Heisenberg bond
 $\mathbf S_i\cdot\mathbf S_j$, so the chain above is
 `h = sum(sc.SS(i, i+1) for i in range(n-1))`. On every chain,
 `sc.generate_bilinear(f, A, B)` returns the Hermitian part of
-$\sum_{ij}f(i,j)\,A_iB_j$ for a function `f(i, j)` and two operator lists,
-for example `sc.generate_bilinear(f, sc.Sz, sc.Sz)` for an Ising coupling
-with any range. The [Model cookbook](cookbook.md) writes out the
-Hamiltonian of the common models in the same way.
+$\sum_{ij}f(i,j)\,A_iB_j$ for two operator lists. The couplings `f` are a
+function `f(i, j)` or a matrix, with one row per operator of `A` and one
+column per operator of `B`. For example,
+`sc.generate_bilinear(f, sc.Sz, sc.Sz)` is an Ising coupling with any
+range. The [Model cookbook](cookbook.md) writes out the Hamiltonian of the
+common models in the same way.

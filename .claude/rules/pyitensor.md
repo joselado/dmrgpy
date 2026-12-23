@@ -11,6 +11,7 @@ paths:
   - "tests/test_audit_2026_12_23_interop9.py"
   - "tests/test_audit_2026_12_23_metts9.py"
   - "tests/test_audit_2026_12_23_small9.py"
+  - "tests/test_audit_2026_12_23_cpp10.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -111,6 +112,10 @@ below.
   operation outside such a call keeps its own generator of seed 0. Do NOT
   go back to seed 0 at every step, and do NOT make it one generator per
   session (`test_audit_2026_12_18b_sketch.py`).
+- The sweeps of the variational correction vector stop by
+  `ddmrg._settled`; the same rule is written in `chain_session.h` and in
+  `ddmrg.jl`, so change the three together (`.claude/rules/dynamics.md`,
+  `test_audit_2026_12_23_cpp10.py::test_correction_vector_stop_is_the_full_schedule`).
 
 ## A recursion of sketched operations carries one generator
 

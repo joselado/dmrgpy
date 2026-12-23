@@ -136,7 +136,8 @@ we use `evolve_and_measure`.
   than TDVP, but only for nearest-neighbor Hamiltonians. A
   `Spinful_Fermionic_Chain_Native` Hubbard chain is nearest-neighbor, the
   interleaved `Spinful_Fermionic_Chain` is not. `"AUTO"` takes `"TEBD"`
-  when the Hamiltonian is nearest-neighbor, and `"TDVP"` otherwise.
+  when the Hamiltonian is nearest-neighbor, and `"TDVP"` otherwise. In a
+  conserved sector take `"AUTO"`, which picks the one that works there.
 - `"MPO"`: a second-order Taylor expansion of $e^{-iH\,dt}$ applied as an
   MPO. It is less accurate than TDVP at the same bond dimension.
 

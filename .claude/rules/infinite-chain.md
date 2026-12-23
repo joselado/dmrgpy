@@ -13,6 +13,7 @@ paths:
   - "tests/test_audit_2026_12_23_window.py"
   - "tests/test_audit_2026_12_23_vumps.py"
   - "tests/test_audit_2026_12_23_small9.py"
+  - "tests/test_audit_2026_12_23_cpp10.py"
   - "tests/test_lanczos_residual_criterion.py"
   - "examples/idmrg/**"
 ---
@@ -292,6 +293,13 @@ its own predecessor's docstring had asked for; both docstrings keep the
 superseded reasoning rather than deleting it.
 
 ## iDMRG on `itensor_version=3`
+
+`gs_method="idmrg"` covers a cell of 1 or 2 sites and needs `maxiter` of at
+least 2. `infinitechain.gs_energy` checks both before either backend
+(NotImplementedError and ValueError). The C++ guards behind it are throws;
+as ITensor's `Error()` they aborted the process on v3. Do NOT leave a check
+of the public input to the C++ alone
+(`test_audit_2026_12_23_cpp10.py::test_idmrg_refuses_what_it_cannot_solve`).
 
 `Chain::idmrg_ground_state` is a full port of `pyitensor/idmrg.py`, static
 observables included. It was for a long time only most of one, and the

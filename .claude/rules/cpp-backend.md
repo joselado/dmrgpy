@@ -9,6 +9,8 @@ paths:
   - "tests/test_audit_2026_09_25b_cpp.py"
   - "tests/test_audit_2026_12_23_interop9.py"
   - "tests/test_audit_2026_12_23_metts9.py"
+  - "tests/test_audit_2026_12_23_cpp10.py"
+  - "tests/test_audit_2026_12_23_edge10.py"
 ---
 
 # The in-process pybind11 extension (the C++ DMRG backend, v2 and v3)
@@ -24,9 +26,10 @@ and `mpscpp3/cbe.h` (controlled bond expansion, a port of
 local steps are Lanczos `applyExp` for a Hermitian H and `arnoldi_exp`
 otherwise, chosen by `cbe::mpo_is_hermitian` as `cbe.py` chooses them;
 it also holds `arnoldi_exp` and `tdvp_arnoldi_step`, two-site TDVP with
-Arnoldi local steps, which `cliksession.py` uses for a non-Hermitian
-generator, since the Lanczos `applyExp` does not converge on a
-Lindbladian).
+Arnoldi local steps, which `cliksession.py`, `evolve_and_measure_tdvp` and
+the biorthogonal evolution use for a non-Hermitian generator, since the
+Lanczos `applyExp` does not converge on a Lindbladian nor at a strong loss;
+and `direct_sum_right_canonical`, the exact direct sum of MPS or MPOs).
 
 `mpscpp2/bindings.cc` and `mpscpp3/bindings.cc` each compile a pybind11
 extension module (`mpscpp2/_dmrgcpp*.so` and `mpscpp3/_dmrgcpp*.so`, built
@@ -325,8 +328,9 @@ of the target are the same set of files, so add a new header folder to both
     pass-through when no sector is set, keeping the default path
     byte-identical.
   - ITensor's own `Error()` calls `abort()` (`util/error.h`), so nothing it
-    raises is catchable from Python; the sector code throws
-    `std::invalid_argument`/`std::runtime_error` instead.
+    raises is catchable from Python; `chain_session.h` and `get_sites.h`
+    throw `std::invalid_argument`/`std::runtime_error` instead, everywhere
+    since 2026-12-23.
   Python side: the sector lives on the chain, is re-applied wherever a
   session is rebuilt (`sites.py::initialize`, `__deepcopy__`), is part of
   `groundstate.py`'s send-cache key, and `mode.py` raises on DMRG with
@@ -458,10 +462,11 @@ of the target are the same set of files, so add a new header folder to both
   `tdvp_step` takes `normalize=` (-1 the rule above, the default; 0
   never; 1 always), and the biorthogonal evolution
   (`biorthogonalevolution.py`) passes 0, since its certificate needs the
-  norms (`test_biorthogonal_evolution.py`). The default `"TDVP"` is the
-  two-site algorithm (`NumCenter=2`), which grows bond dimension via SVD
-  like two-site DMRG; one-site TDVP runs after a global subspace
-  expansion (`TDVP_GSE`, CLIK-MPS, the METTS expansion).
+  norms (`test_biorthogonal_evolution.py`). `tdvp_arnoldi_step`, which it
+  takes for a non-Hermitian H outside a sector, never normalizes. The
+  default `"TDVP"` is the two-site algorithm (`NumCenter=2`), which grows
+  bond dimension via SVD like two-site DMRG; one-site TDVP runs after a
+  global subspace expansion (`TDVP_GSE`, CLIK-MPS, the METTS expansion).
 - **The global subspace expansion is dmrgpy's own** (`gse_add_basis` and
   `gse_bond_step` in `chain_session.h`, since 2026-12-10): a copy of
   `TDVP/basisextension.h`'s `addBasis()` with a noise floor against
@@ -515,3 +520,29 @@ of the target are the same set of files, so add a new header folder to both
   the strides of the tensor's own IndexSet, so the arrays are the same to
   the bit; any other storage keeps the `eltC()` route. At 100 sites the
   export went from 0.157 s to 0.002 s (2026-12-06).
+- **No ITensor `Error()` in dmrgpy's own v3 C++.** It aborts the process, as
+  iDMRG on a cell of three sites did. Throw `std::invalid_argument` for a
+  wrong argument and `std::runtime_error` for a call out of order, and check
+  the public input in Python first, so that every backend raises the same
+  exception
+  (`test_audit_2026_12_23_cpp10.py::test_idmrg_refuses_what_it_cannot_solve`).
+- **The sum of two MPOs is an exact direct sum and one SVD truncation**
+  (`Chain::sum_mpo`, `cbe::direct_sum_right_canonical`), after the norm of
+  both operands is put on site 1. Do NOT go back to ITensor's `sum()`, whose
+  squared weights lose the difference of two close operators
+  (`.claude/rules/mps-algebra.md`). In a conserved sector `sum()` stays.
+- **A sum of states goes through `sum_states`.** In a conserved sector a
+  zero state has tensors with no charge, and ITensor's `sum()` then stops
+  the process ("div(T1) must equal div(T2)"). `sum_states` leaves such a
+  state out (`state_vanishes`), and `bicstab_truncating` ends when a
+  residual is exactly zero
+  (`test_audit_2026_12_23_edge10.py::test_a_zero_state_in_a_sector`).
+- **`cbe::mpo_is_hermitian` can read a Hermitian H with large couplings as
+  non-Hermitian** at its tolerance of 1e-12: couplings multiplied by 1e3 at
+  100 sites, and by 1e5 at 20 and 60 sites. The answer stays right and the
+  steps are the slower Arnoldi ones. A constant of 1e4 does not do it. Open.
+- **`correlation_matrix_sweep` builds its closing blocks once**, with the
+  centre on site 1, since the sites right of the centre do not change
+  during the sweep. A pair then costs one fold and one matrix product
+  (`test_audit_2026_12_23_cpp10.py::test_correlation_matrix_of_free_fermions`,
+  `test_v3_correlation_matrix_sweep.py`).

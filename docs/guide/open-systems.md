@@ -95,16 +95,21 @@ state is left out. A converged eigenvalue does not move, so a small
 For a Hermitian $H$ each energy is an upper bound
 on the exact one at the same position. Two random starts give at most two
 members of a degenerate level, so a triplet shows only two of its three
-states. The keywords are:
+states. Levels that are far above the lowest one and close to each other,
+such as the magnons in a strong field, are not resolved. The call warns
+then, and for a Hermitian $H$ we take them from `get_excited()`. The
+keywords are:
 
 - `G`: the generator of `get_krylov_spectrum`, a `MultiOperator`
   (default $-H$).
 - `nk`: the number of snapshots per state (default 20).
-- `dt`: the time step. By default it follows the size of the terms that
-  move the state, such as a hopping or an exchange. A small `dt` gives
-  snapshots that are almost parallel, and the spectrum becomes worse. For $\mathcal L$ the evolution must run
-  for several times $1/\Delta$, so `nk*dt` has to be large when the gap
-  is small.
+- `dt`: the time step. The default starts from the size of the terms that
+  move the state, such as a hopping or an exchange. The call then checks
+  it on the result, and may change it once. A `dt` that you give is kept.
+  A small `dt` gives snapshots that are almost parallel, and the spectrum
+  becomes worse. For $\mathcal L$ the evolution must run for several times
+  $1/\Delta$ to reach the steady state, so `nk*dt` has to be large when
+  the gap is small. A warning says when the step does not suit the result.
 - `exact_residuals=True`: `res[k]` becomes the residual
   $\lVert G|r_k\rangle-\lambda_k|r_k\rangle\rVert$ of the normalized
   eigenvector. It is a real error measure, but it costs much more on a

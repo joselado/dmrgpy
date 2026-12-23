@@ -186,7 +186,10 @@ The accuracy of every method also depends on the ground state itself, so
 - `nex` (EX and SECTOR): the number of states in the sum. With
   `return_poles=True`, SECTOR returns `info["captured"]`, the fraction of
   the weight $\langle\mathrm{GS}|B^\dagger B|\mathrm{GS}\rangle$ that its
-  states hold, and it warns below 0.9; increase `nex` then.
+  states hold, without the elastic line
+  $\lvert\langle\mathrm{GS}|B|\mathrm{GS}\rangle\rvert^2$. It warns below
+  0.9; increase `nex` then. When the weight is far above the lowest states,
+  as in the charge response of a Mott insulator, take KPM.
 - `nkry` (TASK, default 100): the Lanczos steps in the tangent space of
   the ground state, the states made by changing one tensor of its MPS.
   A warning appears when a pole visible on `es` has an energy spread

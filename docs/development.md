@@ -461,8 +461,10 @@ odd total fermion parity. `idmrg_classify_terms` serves
 `Chain::vumps_ground_state` too, so one implementation covers both
 `gs_method`s. Odd-parity terms are additionally caught in
 `infinitechain.py`'s own `_canonicalize_hamiltonian`, on the raw terms
-every backend shares, because the C++ rejection is an ITensor `Error()`
-that aborts the process rather than raising into Python. Cross-site
+every backend shares, so that they give the same exception. The C++
+rejection behind it throws. For `gs_method="idmrg"`,
+`infinitechain.gs_energy` also refuses a cell of more than 2 sites and
+`maxiter` below 2 before either backend. Cross-site
 correlators of fermionic operators are a separate, still-unthreaded code
 path and are refused outright -- see `Infinite_Many_Body_Chain.
 correlator`'s own guard.
@@ -3492,8 +3494,14 @@ error is set by the truncation once its sweeps have converged. A solve
 of one sweep has no dE and is not judged. The CBE route on v3 keeps no
 record, and the excited states, `gs_energy_generalized`, the infinite
 chain, v2 and `julia_live` are not checked here. A solve with `maxde=`
-is judged by its own fluctuation, so it keeps the certificate and does
-not warn. A library routine that solves first to get a start for a
+is judged by its fluctuation instead (`groundstate.check_fluctuation`),
+once, when the doublings of `maxm` end, on v2, v3, `"python"` and
+`julia_live`. The certificate then holds the record of the last sweep, if
+there is one, and `fluctuation`, `maxde` and `maxm`, and `converged` says
+if the fluctuation per site is within `maxde`. A miss warns, and warns
+again when the stored energy is reused.
+
+A library routine that solves first to get a start for a
 later solve (a small maxm, few sweeps or a helper term in H) wraps that
 first solve in `groundstate.seed_solve(chain)`, which keeps the
 certificate and does not warn; the solve that starts from the seed is
@@ -3702,7 +3710,14 @@ Notable, deliberate implementation details (not bugs to "fix"):
   exponentiates a small dense matrix directly (`scipy.linalg.expm`);
   `itensor_version=3` instead builds the gate as an `ITensor` via
   ITensor's own `BondGate` primitive (`itensor/mps/bondgate.h`, its own
-  Taylor-series `exp`, order 100 -- no `expm()` port needed). Only valid
+  Taylor-series `exp`, order 100, so no `expm()` port is needed), through
+  `tebd.h`'s `exact_bond_gate`. The series fails once the norm of the bond
+  matrix times the step is about 30, and a constant in $H$ is part of that
+  norm. So `exact_bond_gate` takes the trace out as an exact phase, divides
+  the step until the norm times the step is at most one, and squares the
+  gate back, for a Hermitian $H$ or not. In a conserved sector
+  `tevol_method="AUTO"` goes to TDVP on v3
+  (`timedependent._tebd_or_tdvp`), since these gates are dense. Only valid
   for a strictly nearest-neighbor Hamiltonian (`bond_hamiltonians()`
   raises `NotImplementedError` in `"python"`, a catchable `ITError` in
   `3`, for any term spanning 3+ distinct sites; span is computed from each
@@ -3870,9 +3885,12 @@ Notable, deliberate implementation details (not bugs to "fix"):
   contraction. `A + B` (`Chain::sum_operators`, a public wrapper each
   backend already had internally as a private `sum_mpo()` helper used by
   `custom_exp()`/`evoloperator()`) is a compressed direct sum at the
-  tensor-network level — algorithmically the same construction as
-  ITensorMPS.jl's `+(::MPO, ::MPO)` (`abstractmps.jl`'s default
-  `"densitymatrix"` algorithm) — not a MultiOperator-level symbolic sum
+  tensor-network level: an exact direct sum, truncated once by an SVD
+  sweep (on v3 `cbe::direct_sum_right_canonical`, after the norm of both
+  operands is put on site 1). A sum by the density matrix, as ITensor's
+  `sum()`, squares the weights and loses the difference of two close
+  operators. v2, and v3 in a conserved sector, still take `sum()`. This is
+  not a MultiOperator-level symbolic sum
   (which already existed, see §4.2, and remains the preferred way to
   combine Hamiltonians before ever building an MPO). It exists for
   combining operators that only exist as already-built `StaticOperator`s,
@@ -4952,9 +4970,29 @@ Phase 1 of `docs/clik_mps_lindblad_plan.md`. It exists on `"python"` and
 on `itensor_version=3`. v2 and `julia_live` raise `NotImplementedError`,
 and so does a conserved sector, since the random starts are not confined
 to it. `mode="ED"` is a
-dense `eig` of G in the same order. The default time step follows the
-terms that move the state, here and in `Lindblad_Chain.get_spectrum`. The
-evolution is `tdvp_step` with
+dense `eig` of G in the same order. The default time step is a first
+guess, 0.5 over `generator_unit`, which is read off the terms that move the
+state. The call checks it on the levels it finds
+(`krylovspectrum.step_certificate`, kept in `chain.krylov_certificate`)
+and makes at most one more run, at the step that suits the fourth distinct
+level. A shorter step still has to separate the first level from the
+lowest one (`KEEP`), and the second run is not made when this leaves no
+shorter step. A `StepWarning` is given
+when the step of the result is too long or too short for its levels, and
+when a band of four or more levels has a spacing below 7% of its
+distance to the lowest one, which no step resolves.
+`Lindblad_Chain.get_spectrum` takes 2 over `lindblad.rate_unit`, where a
+term that is diagonal in the basis of the sites counts with a tenth of its
+size, unless nothing else is there. Its check is on the steady state
+(`steady_certificate`): L has an exact eigenvalue 0, so |lambda_0| over
+the slowest decay rate measures what the evolution left of the slow modes. `identity_weight` corrects that ratio
+for a steady state close to the identity, where |lambda_0| is of second
+order in the error. Above `STEADY_TOL` = 1e-3 the default step is made
+longer once, by a factor of 2 to 4, and the run of smaller ratio is kept.
+A `SteadyStateWarning` is given when the ratio stays above. A given `dt`
+is kept in both calls and only judged. The reasons for the constants are in
+the comments above `LEVELS` in `krylovspectrum.py` and at `STEADY_TOL` in
+`lindblad.py`. The evolution is `tdvp_step` with
 `dt -> i z` on the MPO of G itself, so G's Hermiticity picks the
 exponentiator once, as in the chain loops. Two things are easy to get
 wrong. First, `nmultMPO(X, prime(Y))` followed by `mapPrime(2, 1)` is the
@@ -6624,10 +6662,10 @@ native primitives to build on:
   identity rather than positional array layout. The gate itself is then
   built via ITensors.jl's own tensor exponential, `exp(-im*tau*Hbond)`
   (`exp(::ITensor)`, which auto-splits primed/unprimed indices into
-  "output"/"input"), the same ITensor-native mechanism `mpscpp3/tebd.h`'s
-  `BondGate` uses in C++ -- unlike `pyitensor/tebd.py`, which has no
-  ITensor-level `exp()` of its own and falls back to a manual
-  `scipy.linalg.expm` on the dense `(D,D)` bond matrix.
+  "output"/"input"), where `mpscpp3/tebd.h` scales and squares ITensor's
+  `BondGate` series in C++ (`exact_bond_gate`). `pyitensor/tebd.py` has no
+  ITensor-level `exp()` of its own and takes a manual `scipy.linalg.expm`
+  on the dense `(D,D)` bond matrix.
 - **Jordan-Wigner threading is genuinely exercised here, not a
   pass-through.** `mpsjulialive/tebd.jl`'s `term_add!`/`resolve_term` are
   a direct port of `pyitensor/autompo.py`'s `HTerm.add()`/
@@ -7160,6 +7198,18 @@ vacuum) adds zero (`sectordc.EmptyTargetSector`), also in the split of
 (Sx,Sx). On an empty or a full band $\mu$ is not defined: `shift="mu"`
 raises, and `shift=None` returns with `mu` and `gap` None in the info.
 
+`info["captured"]` is the share of the inelastic weight
+$\langle GS|B^\dagger B|GS\rangle-|\langle GS|B|GS\rangle|^2$ that the
+`nex` states hold. When $B$ keeps the charges, the elastic line and the
+other members of a degenerate ground level are left out of both sides,
+since the line is most of the weight of a density and would hide a missing
+spectrum. A level belongs to the ground level by its energy
+(`_elastic_tolerance`) or by its overlap with the reference state. An
+inelastic weight below `INELASTIC_FLOOR` counts as nothing missing.
+`captured_total` is the share with the line, `inelastic_total` the
+denominator and `elastic` the mask of the poles left out. The channels of
+an assembled spectrum are averaged with their inelastic weights.
+
 #### 4.8a-task Tangent-space Krylov (`taskdmrg.py`, `pyitensor/task.py`, `submode="TASK"`)
 
 `submode="TASK"` is the method of Kovalska, von Delft and Gleis,
@@ -7688,7 +7738,12 @@ Frobenius norm of `H - H^†` read off a canonicalized direct sum (no
 cancellation, threshold 1e-12), never from `dt`: METTS and TDZ pass an
 imaginary or complex `dt` with a Hermitian H and stay on Lanczos. The
 chain loops decide once before stepping. Pinned by
-`tests/test_nh_time_evolution.py`.
+`tests/test_nh_time_evolution.py`. v3 does the same since 2026-12-23:
+`evolve_and_measure_tdvp` and the biorthogonal evolution decide before
+their first step, and take `cbe.h`'s `tdvp_arnoldi_step` for a non-Hermitian H. Its
+Lanczos steps are right at a weak loss and stop unconverged at a strong one
+(`tests/test_audit_2026_12_23_cpp10.py`). In a conserved sector, and with
+`TDVP_GSE`, v3 still takes Lanczos steps.
 
 **Truncation via the smaller Gram matrix (`pyitensor/svd.py`).** Every
 truncation in the pure-Python engine is "reshape across an index partition,
@@ -11576,7 +11631,12 @@ the terms that cancel. The local conjugate gradients stop at a relative
 residual of $10^{-10}$ or at `cvm_local_maxiter` iterations (default 200),
 and the route warns when solves of its last sweep end at the cap;
 `info=True` returns the counts, the smallest curvature, $W$ per sweep and
-the cost. The unit scale `hscale_up_` of the old v3 route is gone: no
+the cost. The sweeps stop when no local solve of the last one ended at the
+cap and $W$ moved in it by at most the larger of $10^{-6}|W|$ and a tenth
+of the mean truncation loss of a half sweep. `cvm_nsweeps` (6) is the
+largest number of sweeps. The rule is written three times, in
+`ddmrg._settled`, in `Chain::ddmrg_correction_vector` and in
+`mpsjulialive/ddmrg.jl`. The unit scale `hscale_up_` of the old v3 route is gone: no
 absolute threshold of ITensor is met here.
 
 Its weights near a pole are too low at a fixed `cvm_maxm`, and this is the
@@ -11808,7 +11868,9 @@ compiled operators take the global conjugate gradient, with a warning on
 `"python"` and v3, and `cvm_solver="cg"` asks for it by name. `cvm_solver`
 is checked the same way (`"direct"`, `"cg"` or `"variational"`), and the
 variational route warns once per chain when it hands a pair it cannot take
-to the conjugate gradient. On `"python"` the conjugate gradient runs in
+to the conjugate gradient. That solver warns once per curve, with its
+worst frequency and the number of frequencies that did not converge, and
+nothing is remembered between calls. On `"python"` it runs in
 float64 when H, B and the ground state are real. In the check behind this
 default the direct solve gives 0.63892941 and the conjugate gradient
 0.61918812, for an exact 0.6389294136
@@ -11896,12 +11958,14 @@ arXiv:2609.15099: each state is evolved by the chain's two-site TDVP step
 with its own truncation. The coupled cross-Gram scheme is not built.
 
 - One Python loop serves v3 and `"python"`. It calls
-  `self._session.tdvp_step(H, psi, dt, 2, 50, 0)` with two MPOs, H and
-  H^dagger, built once from the MultiOperator (`get_dagger()`). The left
-  ket is evolved forward. This is not the transposed left state of
+  `self._session.tdvp_step(H, psi, dt, 2, 50, 0)`, or on v3 outside a
+  sector `tdvp_arnoldi_step(H, psi, dt, 50)` when H is not Hermitian, with
+  two MPOs, H and H^dagger, built once from the MultiOperator
+  (`get_dagger()`). The left ket is evolved forward. This is not the transposed left state of
   NH-DMRG.
-- The last argument is `normalize=0`. v3's step normalizes after a real
-  dt by default, which is right only for a Hermitian H. The loop puts
+- The last argument of `tdvp_step` is `normalize=0`. v3's step normalizes
+  after a real dt by default, which is right only for a Hermitian H, and
+  `tdvp_arnoldi_step` never normalizes. The loop puts
   each state to unit norm itself and accumulates the logarithm of the
   factor, since the norm change is physics here.
 - The certificate is the drift of <L|R>, which the exact evolution

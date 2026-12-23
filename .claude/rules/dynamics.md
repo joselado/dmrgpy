@@ -45,6 +45,9 @@ paths:
   - "tests/test_audit_2026_12_23_hunt5b.py"
   - "tests/test_audit_2026_12_23_metts9.py"
   - "tests/test_audit_2026_12_23_small9.py"
+  - "tests/test_audit_2026_12_23_cert10.py"
+  - "tests/test_audit_2026_12_23_cpp10.py"
+  - "tests/test_audit_2026_12_23_lindblad10.py"
   - "src/dmrgpy/pyitensor/kpm_energy_truncation.py"
   - "src/dmrgpy/multioperatortk/charge.py"
 ---
@@ -85,9 +88,27 @@ below.
   never by `dt` (`test_pyitensor_time_evolution_review.py`,
   `test_nh_time_evolution.py`).
 - `evolve_and_measure_biorthogonal` evolves R under H and the ket L under
-  H^dagger with v3's `tdvp_step(normalize=0)`, keeping the norms, since
+  H^dagger with v3's `tdvp_arnoldi_step`, or `tdvp_step(normalize=0)` for a
+  Hermitian H and in a sector, keeping the norms, since
   its certificate is the conserved <L|R>; do NOT let it take the default
   normalization of a real dt (`test_biorthogonal_evolution.py`).
+- v3 real time under a non-Hermitian H takes Arnoldi local steps in
+  `"TDVP"` and in the biorthogonal evolution, decided before the first step
+  from the operator (`cbe::mpo_is_hermitian`, or the proof on the terms), since
+  the Lanczos ones stop unconverged when the loss is strong; a conserved
+  sector and `TDVP_GSE` keep Lanczos, which is open
+  (`test_audit_2026_12_23_cpp10.py::test_strong_loss_in_real_time`,
+  `::test_biorthogonal_evolution_with_loss`).
+- `tevol_method="AUTO"` goes straight to TDVP on v3 in a conserved sector,
+  since `tebd.h` has no gates on quantum-number indices; `"TEBD"` by name
+  still raises there
+  (`test_audit_2026_12_23_cpp10.py::test_auto_integrator_in_a_sector`).
+- A v3 TEBD gate goes through `tebd.h`'s `exact_bond_gate`, the trace as an
+  exact phase and the rest by scaling and squaring; do NOT call a bare
+  `BondGate` on a bond matrix, whose Taylor series fails once its norm times
+  the step is about 30, which a constant in H reaches
+  (`test_audit_2026_12_23_cpp10.py::test_tebd_does_not_see_a_constant_of_h`,
+  `::test_tebd_gates_of_a_lossy_chain`).
 - `mode="ED"` real-time routes start from the cached ground state when
   called without `wf=`. They are `expm_multiply` steps, except `"TD"` of a
   Hermitian H, which is one Chebyshev series for all times
@@ -222,10 +243,42 @@ below.
   a curve that was exactly zero
   (`test_audit_2026_12_23_hunt5a.py::test_interleaved_and_native_spinful_chains_agree`,
   `::test_sum_rule_of_the_addition_spectrum_of_a_mixed_chain`).
-- The default time step of `get_krylov_spectrum` follows the terms of the
-  generator that move the state
+- The default time step of `get_krylov_spectrum` is a first guess from the
+  typical coupling of the generator, where a diagonal term does not count,
+  and the call checks it on the levels
+  found (`krylovspectrum.step_certificate`, kept as
+  `chain.krylov_certificate`): one repetition at the step that suits the
+  first four distinct levels, never so short that it loses the first level
+  above the lowest one (`KEEP`), and none when that leaves no shorter step.
+  A `StepWarning` comes when the step of the result does not suit its
+  levels, or when a band of four or more levels has a spacing below 7% of
+  its distance to the lowest one. A given `dt` is kept and only
+  judged. Do NOT fix the step to a number, do NOT read it off an onsite
+  repulsion, do NOT add another rule on the coefficients, and do NOT read
+  `res` as this check
   (`test_audit_2026_12_23_hunt5a.py::test_krylov_levels_follow_the_units_of_h`,
-  `::test_krylov_levels_at_a_strong_onsite_repulsion`).
+  `::test_krylov_levels_at_a_strong_onsite_repulsion`,
+  `test_audit_2026_12_23_lindblad10.py::test_magnons_far_above_the_ground_state_are_warned`,
+  `::test_the_charge_levels_do_not_spoil_the_spin_gap`,
+  `::test_a_given_step_is_kept_and_judged`,
+  `::test_levels_at_the_scale_of_the_exchange_take_one_run`).
+- `captured` of `submode="SECTOR"` is the share of the inelastic weight:
+  when B keeps the charges, the elastic line and the other members of the
+  ground level are left out of both sides, and `captured_total` keeps them;
+  do NOT count the line in, since it is most of <B^dag B> for a density
+  (`test_audit_2026_12_23_cert10.py::test_captured_weight_is_the_inelastic_share`,
+  `::test_missing_charge_spectrum_of_a_mott_chain_warns`,
+  `::test_captured_weight_from_a_degenerate_ground_level`).
+- A warning on the accuracy of a result is given once per call and is never
+  remembered per chain, process or `id()`; the conjugate gradient of CVM
+  warns once per curve, with its worst frequency
+  (`test_audit_2026_12_23_cert10.py::test_every_unconverged_cvm_curve_warns`).
+- The sweeps of the variational correction vector stop when W no longer
+  moves, by one rule in the three languages (`ddmrg._settled`,
+  `Chain::ddmrg_correction_vector`, `ddmrg.jl`), and never on a sweep with a
+  local solve at its cap; `cvm_nsweeps` is the largest number of sweeps
+  (`test_audit_2026_12_23_cpp10.py::test_correction_vector_stops_at_the_exact_spectrum`,
+  `::test_correction_vector_stop_is_the_full_schedule`).
 - TASK of a real H and a real state runs its Lanczos in float64, whatever
   the phase of the state, and its real MPO refuses a weak channel rather
   than cutting it; a round of `expand_rounds="auto"` that adds nothing

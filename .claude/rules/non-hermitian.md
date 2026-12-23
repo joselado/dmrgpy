@@ -14,6 +14,7 @@ paths:
   - "tests/test_audit_2026_12_23_nonherm.py"
   - "tests/test_audit_2026_12_23_hunt5a.py"
   - "tests/test_audit_2026_12_23_hunt5b.py"
+  - "tests/test_audit_2026_12_23_lindblad10.py"
   - "src/dmrgpy/algebra/kpm.py"
   - "src/dmrgpy/algebra/arpacktk.py"
   - "src/dmrgpy/algebra/arnolditk.py"
@@ -77,9 +78,25 @@ below.
   group, which gave the upper level in 3 of 48 solves on v3. A lower level
   that did not converge gives a RuntimeWarning
   (`test_audit_2026_12_23_hunt5b.py::test_levels_closer_than_their_residual_are_separated`).
-- The default time step of the Lindblad spectrum follows the terms that
-  move the state
-  (`test_audit_2026_12_23_hunt5a.py::test_lindblad_spectrum_follows_the_units`).
+- The first guess of the time step of the Lindblad spectrum follows the
+  terms that relax the populations (`lindblad.rate_unit`): a term diagonal
+  on its sites (a dephasing jump, a field along z, an Ising coupling)
+  counts with 1/10 of its size, and at full size only when nothing moves
+  the state. Do NOT count it at full size otherwise, and do NOT fix the
+  step to a number
+  (`test_audit_2026_12_23_hunt5a.py::test_lindblad_spectrum_follows_the_units`,
+  `test_audit_2026_12_23_lindblad10.py::test_a_strong_dephasing_does_not_shorten_the_step`,
+  `::test_strong_fields_do_not_shorten_the_step`).
+- The steady state of a Lindblad chain on DMRG is certified by |lambda_0|
+  over the slowest decay rate found (`lindblad.steady_certificate`,
+  `STEADY_TOL` = 1e-3), with one repetition at a longer step when the step
+  is the default, and a `SteadyStateWarning` when the ratio of the result
+  is still above it. A given `dt` is only judged. The slowest rate is
+  taken over every mode above the zero set, and `identity_weight` covers a
+  steady state close to the identity; do NOT take the rates above
+  |lambda_0| only, and do NOT judge by nk*dt times the gap
+  (`test_audit_2026_12_23_lindblad10.py::test_a_steady_state_that_is_not_reached_is_warned`,
+  `::test_near_the_identity_lambda_0_is_second_order_in_the_error`).
 - The recursive generalized Arnoldi search deflates in the inner product
   of M, with <s|M|s> = 1; do NOT normalize <s|s> = 1 there, which returned
   one level three times for 0.01*M
@@ -215,3 +232,20 @@ when several members carry a trace (not unique, give start=) or none
 does; do NOT go back to dividing the first mode by its trace unchecked,
 which gave inf from an imaginary mode tied at rounding. mode="ED" refuses
 start= (`tests/test_audit_2026_12_13_lindblad.py`).
+
+Whether the evolution reached the steady state is a second question
+(2026-12-23). L has an exact eigenvalue 0, so |lambda_0| is what the
+evolution left of the slow modes. Over the slowest decay rate found it was
+9e-6, 2.7e-3 and 0.077 on 4-site XX chains with a ZZ coupling of 0.5, 4
+and 10, where `<Sz>` was 2.9e-6, 3.1e-3 and 0.24 off. The time covered
+times the gap does not order the runs (3.6e-6 off at 1.7, 3.1e-3 off at
+1.5). For Hermitian jumps the steady state is the identity, a left and a
+right zero mode, so |lambda_0| is of second order in the error there. The
+ratio is then multiplied by trace/d (`identity_weight`), d the distance of
+the normalized identity to the Krylov space, at least 1e-2. On a 4-site
+Ising chain with a dephasing of 10 at dt = 0.3, 7e-4 off, the plain ratio
+was 3.7e-5 and the weighted one 3.7e-3, so it warns. The step rule still
+depends on the spin axis: fields of 20 along x count as moving terms, and
+that chain ends 3.6e-2 off with the warning after its repetition. The
+check covers the steady state only, and the slow modes after it have
+`res`.

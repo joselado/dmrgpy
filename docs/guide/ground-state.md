@@ -37,7 +37,9 @@ bound on $E_0$ otherwise. The keywords that control accuracy are:
   is the limit. This checks the sweeps only. To check that `maxm` is large enough, use the
   [Energy fluctuation](#energy-fluctuation).
 - `gs_energy(maxde=1e-4)`: doubles `maxm` until the energy fluctuation per
-  site ([Energy fluctuation](#energy-fluctuation)) is smaller than `maxde`.
+  site ([Energy fluctuation](#energy-fluctuation)) is smaller than `maxde`,
+  at most `maxdepth=5` times. A warning gives the fluctuation when this is
+  not enough.
 - `mode="ED"`: exact diagonalization, for small chains and for checking
   DMRG.
 
