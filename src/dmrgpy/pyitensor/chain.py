@@ -2308,18 +2308,19 @@ class Chain:
         return inner(wf1, A, wf2)
 
     def bond_entropy(self, wf, b):
-        psi = wf.copy()
-        psi.position(b)
-        twosite = psi.A(b) * psi.A(b + 1)
-        left_link = commonIndex(psi.A(b), psi.A(b - 1)) if b > 1 else None
-        s_b = self.sites.si(b)
-        left_inds = ([left_link] if left_link else []) + [s_b]
-        _, _, _, spectrum = svd(twosite, left_inds, cutoff=0.0, maxdim=None)
-        SvN = 0.0
-        for p in spectrum.eigs():
-            if p > 1e-12:
-                SvN += -p * np.log(p)
-        return SvN
+        """Entropy of the cut between sites b and b+1. With the centre on
+        site b the singular values of that one tensor are the Schmidt
+        coefficients of the cut."""
+        from .tdvp import _gauge_center
+        psi = _gauge_center(wf.copy(), b)
+        right = _link_at(psi, b, b + 1)
+        T = psi.A(b)
+        M = T.transpose_to([x for x in T.inds if x != right] + [right])
+        s = np.asarray(_bk.to_host(_bk.xp().linalg.svd(
+            M.reshape(-1, right.dim), compute_uv=False)))
+        p = s**2/np.sum(s**2)
+        p = p[p > 1e-12]
+        return float(-np.sum(p*np.log(p)))
 
     def quench(self, terms_h, terms_i, terms_j, nt, dt, fit_td=True):
         if self.wf0 is None:
