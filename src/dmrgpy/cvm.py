@@ -67,7 +67,7 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
         nits,ress = [],[]
         for e in es: # loop over energies
             o,_,nit,res = cvm_correction_vector(self,A,B,e,delta,
-                    tol=self.cvm_tol,max_it=int(self.cvm_nit),b=b)
+                    tol=self.cvm_tol,max_it=int(self.cvm_nit),b=b,wf0=wf0)
             print("CVM in E = ",e," iterations = ",nit," residual = ",res)
             out.append(o) # store
             nits.append(nit); ress.append(res)
@@ -660,7 +660,7 @@ def _conjugate_gradient(applyH,b,eta,bnorm,tol,max_it,patience,blowup):
 
 
 def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
-        b=None):
+        b=None,wf0=None):
     """
     Correction Vector Method (Ramasesha; Kuhner & White 1999), returning
     dynamics.py's house convention -- the complex Lehmann density
@@ -748,7 +748,10 @@ def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
     tune this further -- unlike the KPM/TDVP paths, which run their inner
     loop in C++.
     """
-    wf0 = self.get_gs() # ground state (cheap/cached; also sets self.e0)
+    # a caller inside _cvm_sweep_params hands wf0 over: on julia_live the
+    # context changes self.maxm, and a get_gs() there solves again from a
+    # random start, a state of another phase than the one in b
+    if wf0 is None: wf0 = self.get_gs() # also sets self.e0
     with _cvm_sweep_params(self):
         # (H-omega-E0) as an MPO, rebuilt per omega: measured at ~1 ms, i.e.
         # negligible next to a single CG iteration (~2 MPO applications,

@@ -518,9 +518,18 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
     if _is_julia(wf):
         from .mpsjulialive.juliasession import Main
         if solver=="sweep": # mpsjulialive/implicit.jl, the same sweeps
+            # expand the start where a term of A skips a site, as the
+            # two-site evolution does
+            from .timedependent import _skips_a_site, START_GSE_CUTOFF
+            from .vevtk.mettsvev import GSE_ORDER
+            from .mpsjulialive.timedependent import warn_refused_expansions
+            kw = dict(gse_order=int(GSE_ORDER),
+                    gse_cutoff=float(START_GSE_CUTOFF)) if _skips_a_site(A) \
+                    else {}
             jlmps, history = Main.implicit_linear_solve(_julia_mpo(self,A),
                     wf.jlmps,float(delta*norm),_checked_nsweeps(self),
-                    int(self.maxm),float(self.cutoff))
+                    int(self.maxm),float(self.cutoff),**kw)
+            warn_refused_expansions("applyinverse")
             history = [float(r) for r in history]
             if min(history)>delta*norm:
                 import warnings

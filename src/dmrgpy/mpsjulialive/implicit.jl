@@ -201,11 +201,18 @@ end
 # nsweeps sweeps, or once a sweep no longer lowers the residual by a tenth.
 # Returns the iterate with the smallest residual, not normalized, and the
 # residual history. Mirrors pyitensor's linear_solve, with its defaults.
+# gse_order > 1 takes one expansion of the start when a bond of it is below
+# full (tdvp.jl's start_expand); the caller passes it when a term of A
+# skips a site, whose bonds no two-site update opens.
 function implicit_linear_solve(A, psi, tol, nsweeps, maxdim, cutoff;
-		local_tol = 1e-10, krylov = 30, maxiter = 300)
+		local_tol = 1e-10, krylov = 30, maxiter = 300, gse_order = 0,
+		gse_cutoff = 1e-8)
 	psi = implicit_clean(psi)
 	length(psi) >= 2 || error("implicit_linear_solve needs at least 2 sites")
 	x = sim(linkinds, psi)
+	if start_expansion_steps(x, maxdim, 1, gse_order) > 0
+		x = start_expand(A, x, gse_order, gse_cutoff, maxdim)
+	end
 	orthogonalize!(x, 1)
 	history = Float64[implicit_residual(A, x, psi)]
 	best, best_res = copy(x), history[1]

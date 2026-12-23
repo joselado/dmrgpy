@@ -51,7 +51,138 @@ function tdvp_step(H,psi,dt,cutoff,maxdim;herm=nothing)
 	            updater_kwargs=tdvp_updater_kwargs(herm))
 end
 
-function evolve_and_measure_tdvp(Hmpo,Aop,wf,nt,dt,cutoff,maxdim;herm=nothing)
+# ---------------------------------------------------------------------
+# The start of a two-site or CBE loop. An update sees a term of H only
+# through the sites it updates, so when every term that changes an
+# occupation skips a site (the hoppings of the interleaved spinful chain)
+# no step opens a bond of dimension 1 and that occupation stays frozen.
+# The first steps are then preceded by a global subspace expansion
+# (arXiv:2005.06104), which leaves the state unchanged. The Python side
+# decides from the terms of H (timedependent._skips_a_site) and passes
+# gse_steps, gse_order and gse_cutoff; the bonds are looked at here.
+
+# How many expansions the check of start_expand refused, read and reset by
+# take_refused_expansions(), as v3's take_gse_rejections().
+const REFUSED_EXPANSIONS = Ref(0)
+
+function take_refused_expansions()
+	n = REFUSED_EXPANSIONS[]
+	REFUSED_EXPANSIONS[] = 0
+	return n
+end
+
+
+# H - e as the exact direct sum, one or two more states per bond.
+function minus_constant(H,e,sites)
+	return add(H,(-e)*identity_mpo(sites);alg="directsum")
+end
+
+
+# Whether some bond of psi is below its full dimension, min(maxdim, the
+# product of the local dimensions on either side):
+# timedependent.bonds_below_full.
+function some_bond_below_full(psi,maxdim)
+	n = length(psi)
+	ds = [dim(siteind(psi,i)) for i in 1:n]
+	full(side) = foldl((p,d) -> min(p*d,maxdim),side;init=1)
+	for b in 1:(n-1)
+		l = commonind(psi[b],psi[b+1])
+		k = l === nothing ? 1 : dim(l)
+		k < min(full(ds[1:b]),full(ds[(b+1):n])) && return true
+	end
+	return false
+end
+
+
+# How many leading steps of a loop from psi are preceded by an expansion.
+function start_expansion_steps(psi,maxdim,gse_steps,gse_order)
+	(gse_steps >= 1 && gse_order > 1) || return 0
+	return some_bond_below_full(psi,maxdim) ? Int(gse_steps) : 0
+end
+
+
+# psi, the same state, with the directions of the MPS in refs added to its
+# right bases. The sweep is that of ITensorMPS's expand(psi, refs;
+# alg="orthogonalize") with a cap inside: a bond keeps the states psi has
+# there and takes at most maxdim minus them new ones. Do NOT cut the bonds
+# by a truncate! afterwards instead: the new directions carry zero weight
+# in psi, so an SVD replaces them by arbitrary vectors, on every bond as
+# soon as one is above maxdim. A bond gets new directions when their
+# weight in refs is above projection_cutoff.
+function expand_capped(psi,refs,cutoff,projection_cutoff,maxdim)
+	n = length(psi)
+	psi = orthogonalize(psi,n)
+	refs = [orthogonalize(r,n) for r in refs]
+	for j in n:-1:2
+		ltags = "Link,l=$(j-1)"
+		_,lam,basis = svd(psi[j],linkinds(psi,j-1);righttags=ltags)
+		rinds = uniqueinds(basis,lam)
+		ipsi = only(commoninds(basis,lam))
+		# the projector out of the basis of psi
+		iden = prod(rinds) do r
+			return denseblocks(ITensors.delta(ITensors.scalartype(psi),r',dag(r)))
+		end
+		proj = iden - prime(basis,rinds)*dag(basis)
+		rho = sum(r -> prime(r[j],rinds)*dag(r[j]),refs)
+		rho = rho/tr(rho)
+		rho = apply(apply(proj,rho),proj)
+		new = basis
+		room = maxdim - dim(ipsi)
+		if room > 0 && norm(rho) > projection_cutoff
+			D,extra = eigen(rho;cutoff=cutoff,maxdim=room,ishermitian=true,
+			                righttags="bref,Link")
+			iextra = only(commoninds(extra,D))
+			new,_ = directsum(basis => ipsi,extra => iextra;tags=ltags)
+		end
+		psi[j-1] = psi[j-1]*(psi[j]*dag(new))
+		psi[j] = new
+		for r in refs
+			r[j-1] = r[j-1]*(r[j]*dag(new))
+			r[j] = new
+		end
+	end
+	return psi
+end
+
+
+# One global subspace expansion of psi before a step under H, the
+# counterpart of pyitensor/gse.py's global_subspace_expand: the order-1
+# Krylov vectors of H minus the energy of psi, which span the same space
+# as those of H and keep the new directions above the cutoff when H holds
+# a large constant. Each is applied at maxdim, not at maxlinkdim(psi)+1 as
+# in gse_expand below. An expansion that changed the state is refused and
+# counted, and psi comes back as it was. The projection cutoff of 1e-8
+# keeps the rounding of the Krylov vectors out of the new directions.
+function start_expand(H,psi,order,cutoff,maxdim)
+	psi = noprime(copy(psi),"Link")
+	orthogonalize!(psi,1)
+	nrm2 = real(inner(psi,psi))
+	(order > 1 && nrm2 > 0) || return psi
+	energy = real(inner(psi',H,psi))/nrm2
+	K = minus_constant(H,energy,siteinds(psi))
+	refs = MPS[]
+	cur = psi/sqrt(nrm2)
+	for _ in 1:(order-1)
+		cur = apply(K,cur;maxdim=maxdim,cutoff=cutoff,alg="densitymatrix")
+		nrm = norm(cur)
+		# an eigenstate has no new direction, only rounding
+		nrm > 1e-12*abs(energy) || break
+		cur = cur/nrm
+		push!(refs,cur)
+	end
+	isempty(refs) && return psi
+	out = expand_capped(psi,refs,cutoff,1e-8,maxdim)
+	fidelity = abs(inner(psi,out))/sqrt(nrm2*real(inner(out,out)))
+	if !(1.0-fidelity <= 1e-12)
+		REFUSED_EXPANSIONS[] += 1
+		return psi
+	end
+	return out
+end
+
+
+function evolve_and_measure_tdvp(Hmpo,Aop,wf,nt,dt,cutoff,maxdim;herm=nothing,
+		gse_steps=0,gse_order=0,gse_cutoff=1e-8)
 	# tdvp_step()'s internal normalize=false is deliberate and must stay
 	# false at that shared level: advance_complex_time_step() (tdz.jl's
 	# TDZ caller, see tdvp_step's own docstring) reuses tdvp_step for
@@ -74,6 +205,7 @@ function evolve_and_measure_tdvp(Hmpo,Aop,wf,nt,dt,cutoff,maxdim;herm=nothing)
 	# behavior for this same function).
 	norm0 = sqrt(abs(inner(wf,wf)))
 	psi = wf
+	nexpand = start_expansion_steps(psi,maxdim,gse_steps,gse_order)
 	correlator = ComplexF64[]
 	for it=1:nt
 		# Measure before evolving, so correlator[k] is C((k-1)*dt) and
@@ -81,6 +213,9 @@ function evolve_and_measure_tdvp(Hmpo,Aop,wf,nt,dt,cutoff,maxdim;herm=nothing)
 		# see evolution_dmrg_DC()'s own comment there. Kept in lockstep with
 		# the C++/pyitensor/ED copies of this loop.
 		push!(correlator,inner(psi',Aop,psi))
+		if it <= nexpand
+			psi = start_expand(Hmpo,psi,gse_order,gse_cutoff,maxdim)
+		end
 		psi = tdvp_step(Hmpo,psi,dt,cutoff,maxdim;herm=herm)
 		# norm(), not inner(psi,psi): tdvp_step's own orthogonalize!(psi,1)
 		# leaves psi with a well-defined orthogonality center, so norm()
@@ -115,10 +250,12 @@ function apply_clean(A,psi0,maxdim,cutoff;alg="densitymatrix")
 	return psi1
 end
 
-function quench_tdvp(Hshiftmpo,A1mpo,A2mpo,wf0,nt,dt,cutoff,maxdim;herm=nothing)
+function quench_tdvp(Hshiftmpo,A1mpo,A2mpo,wf0,nt,dt,cutoff,maxdim;herm=nothing,
+		gse_steps=0,gse_order=0,gse_cutoff=1e-8)
 	psi1 = apply_clean(A1mpo,wf0,maxdim,cutoff)
 	psi2 = apply_clean(A2mpo,wf0,maxdim,cutoff)
 	norm0 = sqrt(abs(inner(psi1,psi1)))
+	nexpand = start_expansion_steps(psi1,maxdim,gse_steps,gse_order)
 	correlator = ComplexF64[]
 	for it=1:nt
 		# Measure before evolving, so correlator[k] is C((k-1)*dt) and
@@ -126,6 +263,9 @@ function quench_tdvp(Hshiftmpo,A1mpo,A2mpo,wf0,nt,dt,cutoff,maxdim;herm=nothing)
 		# see evolution_dmrg_DC()'s own comment there. Kept in lockstep with
 		# the C++/pyitensor/ED copies of this loop.
 		push!(correlator,inner(psi2,psi1))
+		if it <= nexpand
+			psi1 = start_expand(Hshiftmpo,psi1,gse_order,gse_cutoff,maxdim)
+		end
 		psi1 = tdvp_step(Hshiftmpo,psi1,dt,cutoff,maxdim;herm=herm)
 		# norm(), not inner(psi1,psi1) -- see evolve_and_measure_tdvp's
 		# comment above: tdvp_step's own orthogonalize!(psi,1) guarantees

@@ -16,6 +16,8 @@ happens.
 from .juliasession import Main as Mainjl
 from .juliasession import to_julia_strvec
 from .mpo import MPO
+from .timedependent import warn_refused_expansions
+from ..vevtk.mettsvev import expansion_order
 
 
 def _implicit(plan):
@@ -54,7 +56,9 @@ def metts_vev(self, ops, T, nsamples, nwarmup, dbeta_half_step, basis_ops,
     basis_ops_jl = to_julia_strvec(list(basis_ops))
     means, stderrs = Mainjl.metts_vev(H.jlmpo, self.jlsites, opmpos, T,
             int(nsamples), int(nwarmup), dbeta_half_step, basis_ops_jl,
-            int(seed), self.cutoff, self.maxm, implicit=_implicit(plan))
+            int(seed), self.cutoff, self.maxm, implicit=_implicit(plan),
+            gse_order=int(expansion_order(self)))
+    warn_refused_expansions("METTS")
     means = [complex(m) for m in means]
     stderrs = [float(s) for s in stderrs]
     return means, stderrs
@@ -98,7 +102,9 @@ def metts_dynamical_correlator(self, A_op, B_op, T, nt, dt, nsamples, nwarmup,
             H.jlmpo, self.jlsites, Ampo, Bmpo, T, int(nt), dt,
             int(nsamples), int(nwarmup), dbeta_half_step, basis_ops_jl,
             int(seed), self.cutoff, self.maxm, tdvp_cutoff, tdvp_maxdim,
-            implicit=_implicit(plan))
+            implicit=_implicit(plan),
+            gse_order=int(expansion_order(self)))
+    warn_refused_expansions("METTS")
     means = [complex(m) for m in means]
     stderrs = [float(s) for s in stderrs]
     return means, stderrs

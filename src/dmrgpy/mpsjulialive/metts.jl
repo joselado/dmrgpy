@@ -196,14 +196,40 @@ function metts_collapse_to_cps(wf, sites, opname, eigcache, rng)
 end
 
 
+# The expansion of a sample before each of its first METTS_GSE_STEPS steps
+# (tdvp.jl's start_expand): a term of H that reaches beyond two neighbours
+# acts on a product state as a mean field and never opens the bonds it
+# crosses. gse_order comes from vevtk/mettsvev.py's expansion_order, 0 for
+# an H of one-site and neighbour terms. The two constants are GSE_STEPS
+# and GSE_CUTOFF of pyitensor/metts.py.
+const METTS_GSE_STEPS = 2
+const METTS_GSE_CUTOFF = 1e-8
+
+function metts_expand(psi, H, k, gse_order, maxdim)
+	(k <= METTS_GSE_STEPS && gse_order > 1) || return psi
+	return start_expand(H, psi, gse_order, METTS_GSE_CUTOFF, maxdim)
+end
+
+
 # Evolve psi by e^{-dbeta_half*H}, via nsteps of imaginary-time TDVP
 # (tdvp_step's own -im*dt convention with dt purely imaginary; see this
 # file's header), renormalizing after every step since imaginary-time
 # evolution isn't norm-preserving (unlike tdvp_step's usual real-time use).
-function metts_imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim)
+#
+# e^{-tau H} scales the state by e^{-tau E}, which the normalization
+# drops, but the tolerance of KrylovKit is absolute, so with a large
+# constant in H the step converges on the wrong scale or leaves the range
+# of a double. Above |tau E| = 1 the step is taken under H - E, the rule
+# of v3's Chain::metts_tdvp_step and of pyitensor/metts.py's _step_shift.
+function metts_imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim;
+		gse_order = 0)
 	dt = -im * (dbeta_half / nsteps)
-	for _ in 1:nsteps
-		psi = tdvp_step(H, psi, dt, cutoff, maxdim)
+	for k in 1:nsteps
+		psi = metts_expand(psi, H, k, gse_order, maxdim)
+		energy = real(inner(psi', H, psi)) / real(inner(psi, psi))
+		K = abs(dt) * abs(energy) > 1.0 ?
+			minus_constant(H, energy, siteinds(psi)) : H
+		psi = tdvp_step(K, psi, dt, cutoff, maxdim)
 		psi = psi / sqrt(abs(inner(psi, psi)))
 	end
 	return psi
@@ -216,11 +242,13 @@ end
 # after each step), as pyitensor/metts.py takes them. `implicit` is a
 # NamedTuple with the fields of that plan: steps (one vector of betas per
 # step), shift, shift_energy, nsweeps, tol, krylov, maxiter.
-function metts_evolve(psi, H, beta_half, nsteps, cutoff, maxdim, implicit)
+function metts_evolve(psi, H, beta_half, nsteps, cutoff, maxdim, implicit;
+		gse_order = 0)
 	implicit === nothing &&
 		return metts_imaginary_time_evolve(psi, H, beta_half, nsteps, cutoff,
-		                                   maxdim)
-	for betas in implicit.steps
+		                                   maxdim; gse_order = gse_order)
+	for (k, betas) in enumerate(implicit.steps)
+		psi = metts_expand(psi, H, k, gse_order, maxdim)
 		psi = implicit_step(psi, H, betas, implicit.shift,
 			implicit.shift_energy, maxdim, cutoff, implicit.nsweeps,
 			implicit.tol, implicit.krylov, implicit.maxiter)
@@ -255,7 +283,7 @@ end
 # samples -- likely optimistic since consecutive METTS samples are
 # Markov-correlated (see pyitensor/metts.py's own docstring).
 function metts_vev(H, sites, opmpos, T, nsamples, nwarmup, dbeta_half_step,
-		basis_ops, seed, cutoff, maxdim; implicit = nothing)
+		basis_ops, seed, cutoff, maxdim; implicit = nothing, gse_order = 0)
 	beta_half = 1.0 / (2.0 * T)
 	nsteps = max(1, Int(ceil(beta_half / dbeta_half_step)))
 	rng = MersenneTwister(seed)
@@ -267,7 +295,8 @@ function metts_vev(H, sites, opmpos, T, nsamples, nwarmup, dbeta_half_step,
 	samples = [ComplexF64[] for _ in 1:nops]
 	total_iters = nwarmup + nsamples
 	for it in 1:total_iters
-		phi = metts_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, implicit)
+		phi = metts_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, implicit;
+		                   gse_order = gse_order)
 		if it > nwarmup
 			for k in 1:nops
 				push!(samples[k], inner(phi', opmpos[k], phi))
@@ -291,6 +320,27 @@ function metts_vev(H, sites, opmpos, T, nsamples, nwarmup, dbeta_half_step,
 		end
 	end
 	return means, stderrs
+end
+
+
+# Tr(B^dagger B)/Tr(1), divided site by site
+function metts_operator_norm2(B, sites)
+	E = ITensor(1.0)
+	for i in 1:length(B)
+		E = E * B[i] * dag(prime(B[i], "Link"))
+		E = E / dim(sites[i])
+	end
+	return abs(E[])
+end
+
+
+# ||B phi||^2 with nothing truncated, read off the orthogonality centre:
+# <x|x> of a sum that cancels floors at the rounding of its terms
+function metts_applied_norm2(B, phi)
+	x = apply_exact(B, phi)
+	reset_ortho_lims!(x)
+	orthogonalize!(x, 1)
+	return norm(x[1])^2
 end
 
 
@@ -321,12 +371,18 @@ end
 # pyitensor's own tdvp_step (which never forces a renormalization
 # either).
 #
+# A sample that B annihilates (S+ on the polarized state) contributes zero
+# at every time and is not evolved, since the zero state has no Krylov
+# vector. Zero means rounding against Tr(B^dagger B)/Tr(1), the mean of
+# ||B x||^2 over the product states, so a small B is not mistaken for it
+# (Chain::metts_dynamical_correlator in mpscpp3 has the same test).
+#
 # No Fourier transform/windowing here -- returns raw time-domain
 # samples/statistics, same convention as metts_vev() above and
 # timedependent.py's evolve_and_measure_tdvp.
 function metts_dynamical_correlator(H, sites, Aop, Bop, T, nt, dt, nsamples,
 		nwarmup, dbeta_half_step, basis_ops, seed, cutoff, maxdim,
-		tdvp_cutoff, tdvp_maxdim; implicit = nothing)
+		tdvp_cutoff, tdvp_maxdim; implicit = nothing, gse_order = 0)
 	beta_half = 1.0 / (2.0 * T)
 	nsteps = max(1, Int(ceil(beta_half / dbeta_half_step)))
 	rng = MersenneTwister(seed)
@@ -334,15 +390,26 @@ function metts_dynamical_correlator(H, sites, Aop, Bop, T, nt, dt, nsamples,
 	eigcache = metts_build_eigcache(sites, basis_ops)
 	cps = metts_random_cps(sites, basis_ops[1], eigcache, rng)
 
+	bnorm2 = metts_operator_norm2(Bop, sites)
+
 	samples = [ComplexF64[] for _ in 1:nt]
 	total_iters = nwarmup + nsamples
 	for it in 1:total_iters
-		phi = metts_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, implicit)
-		if it > nwarmup
+		phi = metts_evolve(cps, H, beta_half, nsteps, cutoff, maxdim, implicit;
+		                   gse_order = gse_order)
+		if it > nwarmup && !(metts_applied_norm2(Bop, phi) > 1e-28 * bnorm2)
+			for k in 1:nt
+				push!(samples[k], 0.0)
+			end
+		elseif it > nwarmup
 			v = apply_op(Bop, phi, tdvp_maxdim, tdvp_cutoff)
+			# evolved at unit norm, since KrylovKit's tolerance is absolute
+			# and a B in small units would end each local step early
+			normv0 = sqrt(real(inner(v, v)))
+			v = v / normv0
 			w = phi
 			for k in 1:nt
-				push!(samples[k], inner(w', Aop, v))
+				push!(samples[k], normv0 * inner(w', Aop, v))
 				if k < nt
 					v = tdvp_step(H, v, dt, tdvp_cutoff, tdvp_maxdim)
 					w = tdvp_step(H, w, dt, tdvp_cutoff, tdvp_maxdim)

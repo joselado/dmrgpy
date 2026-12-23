@@ -43,6 +43,50 @@ def _check_tevol_method(self,methods=("TDVP","TDVP_GSE")):
             "(got "+repr(self.tevol_method)+")")
 
 
+def _start_kwargs(h):
+    """The keywords of tdvp.jl's and cbe.jl's loops that expand the start
+    before its first steps when a term of h skips a site and a bond of the
+    start is below full, as v3 and "python" do
+    (timedependent._skips_a_site); none for a chain of one-site and
+    neighbour terms."""
+    from .. import timedependent as td
+    if not td._skips_a_site(h): return {}
+    from ..vevtk.mettsvev import GSE_ORDER
+    return dict(gse_steps=int(td.START_GSE_STEPS),gse_order=int(GSE_ORDER),
+                gse_cutoff=float(td.START_GSE_CUTOFF))
+
+
+def warn_refused_expansions(route,stacklevel=4):
+    """Warn once when tdvp.jl's start_expand refused an expansion in the
+    call that just returned"""
+    import types
+    from .juliasession import Main as Mainjl
+    from ..pyitensor.gse import warn_session_rejections
+    warn_session_rejections(types.SimpleNamespace(take_gse_rejections=
+            lambda: int(Mainjl.take_refused_expansions())),route,
+            stacklevel=stacklevel)
+
+
+def start_below_full(self,wf):
+    """Whether some bond of wf is below its full dimension at self.maxm"""
+    from .juliasession import Main as Mainjl
+    return bool(Mainjl.some_bond_below_full(wf.jlmps,int(self.maxm)))
+
+
+def expand_start(self,Hop,wf,route):
+    """wf after one global subspace expansion (tdvp.jl's start_expand), the
+    same state with the directions the MPO Hop opens next; for the loops
+    that step from Python"""
+    from .. import timedependent as td
+    from ..vevtk.mettsvev import GSE_ORDER
+    from .juliasession import Main as Mainjl
+    from .mps import MPS
+    psi = Mainjl.start_expand(Hop.jlmpo,wf.jlmps,int(GSE_ORDER),
+            float(td.START_GSE_CUTOFF),int(self.maxm))
+    warn_refused_expansions(route,stacklevel=5)
+    return MPS(psi,MBO=self)
+
+
 def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
     """Real-time quench dynamical correlator on the Julia backend, via
     native TDVP (mpsjulialive/tdvp.jl's quench_tdvp -- the whole nt-step
@@ -68,6 +112,7 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
     # pyitensor.chain.Chain.quench_tdvp()/quench()
     Hshift_MO = H-self.e0*multioperator.identity()
     herm = bool(self.is_hermitian(H)) # Lanczos or Arnoldi, see tdvp.jl
+    start = _start_kwargs(H) # the expansion of the start
     A1 = MPO(A,MBO=self)
     A2 = MPO(B,MBO=self)
     from .juliasession import Main as Mainjl, to_julia_strvec
@@ -87,7 +132,7 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
                     A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,self.cutoff,self.maxm),
                 lambda: Mainjl.quench_tdvp(MPO(Hshift_MO,MBO=self).jlmpo,
                     A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,self.cutoff,self.maxm,
-                    herm=herm))
+                    herm=herm,**start))
     else:
         Hshift = MPO(Hshift_MO,MBO=self)
         if self.tevol_method=="TDVP_GSE":
@@ -98,11 +143,12 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
         elif self.tevol_method=="TDVP_CBE": # cbe.jl
             correlator,_wf = Mainjl.quench_tdvp_cbe(Hshift.jlmpo,
                     A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,self.cutoff,self.maxm,
-                    float(self.cbe_delta))
+                    float(self.cbe_delta),**start)
         else:
             correlator,_wf = Mainjl.quench_tdvp(Hshift.jlmpo,
                     A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,self.cutoff,self.maxm,
-                    herm=herm)
+                    herm=herm,**start)
+    warn_refused_expansions(self.tevol_method)
     cs = np.array(correlator)
     ts = np.array([dt*ii for ii in range(int(nt))])
     return ts,cs.real-1j*cs.imag
@@ -127,6 +173,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     # explicit wf= is evolved as given.
     if wf is None: wf = self.get_gs()
     herm = bool(self.is_hermitian(h)) # Lanczos or Arnoldi, see tdvp.jl
+    start = _start_kwargs(h) # the expansion of the start
     Aop = MPO(operator,MBO=self)
     from .juliasession import Main as Mainjl, to_julia_strvec
     if self.tevol_method=="TEBD":
@@ -142,7 +189,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                     self.maxm),
                 lambda: Mainjl.evolve_and_measure_tdvp(MPO(h,MBO=self).jlmpo,
                     Aop.jlmpo,wf.jlmps,int(nt),dt,self.cutoff,self.maxm,
-                    herm=herm))
+                    herm=herm,**start))
     else:
         Hop = MPO(h,MBO=self)
         if self.tevol_method=="TDVP_GSE":
@@ -154,11 +201,12 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         elif self.tevol_method=="TDVP_CBE": # cbe.jl
             correlator,wf_final_jl = Mainjl.evolve_and_measure_tdvp_cbe(
                     Hop.jlmpo,Aop.jlmpo,wf.jlmps,int(nt),dt,self.cutoff,
-                    self.maxm,float(self.cbe_delta))
+                    self.maxm,float(self.cbe_delta),**start)
         else:
             correlator,wf_final_jl = Mainjl.evolve_and_measure_tdvp(Hop.jlmpo,
                     Aop.jlmpo,wf.jlmps,int(nt),dt,self.cutoff,self.maxm,
-                    herm=herm)
+                    herm=herm,**start)
+    warn_refused_expansions(self.tevol_method)
     # <psi(t)|O|psi(t)> as measured, not conjugated, like
     # timedependent.py::evolve_and_measure_dmrg (see its docstring);
     # evolution_dmrg_DC above keeps its conjugation, which is the

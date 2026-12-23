@@ -11,7 +11,11 @@ function mult_mpo(A,B,maxdim,cutoff)
 end
 
 function sum_mpo(A,B,maxdim,cutoff)
-	return add(A,B;maxdim=maxdim,cutoff=cutoff)
+	# the direct sum compressed by SVD, so that the cutoff is relative to
+	# the result, as in mpsalgebra.jl's summps: add(alg="densitymatrix")
+	# cuts relative to the weight of A and B, and in A - B with A close to
+	# B it dropped the difference
+	return truncate(add(A,B;alg="directsum");maxdim=maxdim,cutoff=cutoff)
 end
 
 scale_mpo(A,z) = z*A

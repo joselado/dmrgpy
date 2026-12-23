@@ -349,26 +349,37 @@ end
 
 # The CBE counterparts of tdvp.jl's evolve_and_measure_tdvp and
 # quench_tdvp: the same measurement before each step and the same norm
-# put back after it.
-function evolve_and_measure_tdvp_cbe(Hmpo, Aop, wf, nt, dt, cutoff, maxdim, delta)
+# put back after it, and the same expansion of the start: the bond
+# expansion of a step sees a term through two sites as well.
+function evolve_and_measure_tdvp_cbe(Hmpo, Aop, wf, nt, dt, cutoff, maxdim, delta;
+    gse_steps=0, gse_order=0, gse_cutoff=1e-8)
   norm0 = sqrt(abs(inner(wf, wf)))
   psi = wf
+  nexpand = start_expansion_steps(psi, maxdim, gse_steps, gse_order)
   correlator = ComplexF64[]
   for it in 1:nt
     push!(correlator, inner(psi', Aop, psi))
+    if it <= nexpand
+      psi = start_expand(Hmpo, psi, gse_order, gse_cutoff, maxdim)
+    end
     psi = tdvp_cbe_step(Hmpo, psi, dt, cutoff, maxdim; delta=delta)
     psi = psi*(norm0/sqrt(abs(inner(psi, psi))))
   end
   return correlator, psi
 end
 
-function quench_tdvp_cbe(Hshiftmpo, A1mpo, A2mpo, wf0, nt, dt, cutoff, maxdim, delta)
+function quench_tdvp_cbe(Hshiftmpo, A1mpo, A2mpo, wf0, nt, dt, cutoff, maxdim, delta;
+    gse_steps=0, gse_order=0, gse_cutoff=1e-8)
   psi1 = apply_clean(A1mpo, wf0, maxdim, cutoff)
   psi2 = apply_clean(A2mpo, wf0, maxdim, cutoff)
   norm0 = sqrt(abs(inner(psi1, psi1)))
+  nexpand = start_expansion_steps(psi1, maxdim, gse_steps, gse_order)
   correlator = ComplexF64[]
   for it in 1:nt
     push!(correlator, inner(psi2, psi1))
+    if it <= nexpand
+      psi1 = start_expand(Hshiftmpo, psi1, gse_order, gse_cutoff, maxdim)
+    end
     psi1 = tdvp_cbe_step(Hshiftmpo, psi1, dt, cutoff, maxdim; delta=delta)
     psi1 = psi1*(norm0/sqrt(abs(inner(psi1, psi1))))
   end

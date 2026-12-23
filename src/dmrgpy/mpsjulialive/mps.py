@@ -136,7 +136,7 @@ class MPS():
     def get_entropy(self,b=None):
         """Entanglement entropy in bond b, or its mean over all bonds"""
         if b is None:
-            return np.mean([self.get_entropy(i) for i in range(0,self.MBO.ns-1)])
+            return np.mean(entropy.all_bond_entropies(self.MBO,self))
         return self.get_bond_entropy(b)
     def get_correlation_matrix(self,**kwargs):
         from .. import entanglement
