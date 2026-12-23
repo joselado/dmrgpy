@@ -32,6 +32,7 @@ import warnings
 import numpy as np
 
 from .multioperatortk import charge as chargetk
+from .multioperatortk.staticoperator import symbolic
 
 CALLER = "submode=\"KPM\""
 
@@ -140,13 +141,6 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1,
     """submode="KPM" in a sector for a pair that needs channels: the sum
     over channels of the KPM curve of each, measured from the energy of
     the state of the chain's own sector."""
-    from .multioperator import MultiOperator
-    if not isinstance(self.hamiltonian, MultiOperator):
-        raise NotImplementedError(
-            "get_dynamical_correlator(submode=\"KPM\"): a pair that "
-            "changes the conserved charge in a sector needs the "
-            "Hamiltonian as a MultiOperator, to solve the band of the "
-            "sector it reaches; this one was set as an MPO")
     if not self.is_hermitian(self.hamiltonian):
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"KPM\"): a pair that changes "
@@ -312,7 +306,7 @@ def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
         return None  # B|0> or A^dag|0> is zero: the channel is zero
     bound = _bound(vi, vj)
     H = self.hamiltonian
-    X = (H - 0.5*(emin + emax)*multioperator.identity())*scale
+    X = (symbolic(H) - 0.5*(emin + emax)*multioperator.identity())*scale
     if self.itensor_version == "julia_live":
         from .mpsjulialive import dynamics as dynamicsjl
         mus = dynamicsjl.general_kpm_moments(self, X, vi, vj, int(n),

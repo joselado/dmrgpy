@@ -249,7 +249,7 @@ def _stepper(self, shift, value, order, nsteps):
     if not (isinstance(shift, str) and shift == "ground"):
         return _FixedShift(value, order)
     from .groundstate import coefficient_scale
-    scale = coefficient_scale(self.hamiltonian)[0]
+    scale = coefficient_scale(_symbolic(self))[0]
     if not scale:  # H is a constant
         return _FixedShift(value, order)
     return _GroundShift(value, nsteps, order, scale)
@@ -273,6 +273,12 @@ def log_grid(tau, tau0, nsteps):
     return np.array(steps)
 
 
+def _symbolic(self):
+    """H of the chain with its terms, also when it was set as an MPO"""
+    from .multioperatortk.staticoperator import symbolic
+    return symbolic(self.hamiltonian)
+
+
 def _unit(H):
     """The largest coefficient of a MultiOperator, its energy unit, a
     constant left out."""
@@ -281,9 +287,9 @@ def _unit(H):
 
 
 def _plan(self, tau, tau0, nsteps, order):
-    H = self.hamiltonian
-    if H is None:
+    if self.hamiltonian is None:
         raise ValueError("evolve_imaginary_time: set a Hamiltonian first")
+    H = _symbolic(self)
     if tau0 is None:
         u = _unit(H)
         tau0 = 0.01/u if u > 0. else 0.01
@@ -495,7 +501,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
     auto = False
     if gse_order is None:
         from .timedependent import _skips_a_site
-        auto, gse_order = _skips_a_site(self.hamiltonian), 0
+        auto, gse_order = _skips_a_site(_symbolic(self)), 0
     nexpand = 0
     if int(gse_order) > 1: # off the import path of a plain evolution
         from .pyitensor.metts import GSE_STEPS, GSE_CUTOFF
@@ -531,14 +537,12 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
     if auto:
         from .timedependent import StartExpansion, _below_full_bonds
         if _below_full_bonds(self, psi):
-            start = StartExpansion(self, self.hamiltonian, None,
+            start = StartExpansion(self, _symbolic(self), None,
                                    "evolve_imaginary_time")
             # <H> is taken out: a large constant in H hides the new
             # directions of H|psi> below the cutoff of the expansion
-            state, Kop = mps.MPS(self, cpp_handle=psi), self.hamiltonian
-            if hasattr(Kop, "to_terms"):  # not an H given as an MPO
-                e = float(state.aMb(Kop, state).real)
-                Kop = self.toMPO(Kop - e)
+            state, Kop = mps.MPS(self, cpp_handle=psi), _symbolic(self)
+            Kop = self.toMPO(Kop - float(state.aMb(Kop, state).real))
     for k, dt in enumerate(steps):
         if start is not None:
             if start.stride(k, psi, taus[k]) is None: start = None
@@ -546,9 +550,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         if k < nexpand:
             if k == 0:  # <H> is taken out here too
                 from .timedependent import expansion_operator
-                Kgse = (expansion_operator(self, self.hamiltonian, psi)
-                        if hasattr(self.hamiltonian, "to_terms")
-                        else Hop.cpp_handle)
+                Kgse = expansion_operator(self, _symbolic(self), psi)
             psi = session.global_subspace_expand(Kgse, psi,
                                                  int(gse_order),
                                                  float(GSE_CUTOFF), 0)

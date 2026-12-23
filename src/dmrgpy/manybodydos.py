@@ -57,6 +57,7 @@ import warnings
 import numpy as np
 
 from . import capabilities
+from .multioperatortk.staticoperator import symbolic
 
 
 # Relative standard error of rho at its peak above which the result is
@@ -103,11 +104,10 @@ def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
         first-moment gaps), "converged", "nmoments",
         "band" (emin, emax), "moments" (the averaged Chebyshev moments)
         and "cost"."""
-    from .multioperator import MultiOperator
     mode = self.get_mode(mode=mode)
     if mode not in ("ED", "DMRG"):
         raise ValueError("get_dos: unknown mode %r" % mode)
-    h = self.hamiltonian
+    h = symbolic(self.hamiltonian)
     if h is None:
         from . import groundstate
         groundstate.require_hamiltonian(self)
@@ -126,7 +126,7 @@ def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
     if state_maxm < 1:
         raise ValueError("get_dos: state_maxm must be at least 1")
     if mode == "DMRG":
-        _refuse_dmrg(self, h, MultiOperator)
+        _refuse_dmrg(self)
         method = _resolve_method(self, method)
         if method == "purification" and given:
             raise TypeError(
@@ -147,24 +147,13 @@ def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
     return _assemble(self, mus, stds, band, cost, gaps, es, kernel, info)
 
 
-def _refuse_dmrg(self, h, MultiOperator):
+def _refuse_dmrg(self):
     """The inputs the DMRG route cannot take, refused before any solve."""
     if self.itensor_version not in (3, "python"):
         raise capabilities.REFUSAL(
             "get_dos runs on itensor_version=3 and \"python\" (and on "
             "mode=\"ED\"); itensor_version=%r is not supported"
             % (self.itensor_version,))
-    if self.conserved_sector:
-        raise capabilities.REFUSAL(
-            "get_dos: the random start of a conserved sector is a sum of "
-            "product states of the sector, whose average is not the "
-            "identity of the sector, so the trace would be biased; clear "
-            "the sector, or use mode=\"ED\", which restricts to it exactly")
-    if not isinstance(h, MultiOperator):
-        raise capabilities.REFUSAL(
-            "get_dos: the Hamiltonian is set as an MPO, and the Chebyshev "
-            "axis is built from its terms; set it as a MultiOperator, or "
-            "use mode=\"ED\"")
 
 
 def _is_spin_chain(self):

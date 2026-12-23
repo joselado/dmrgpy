@@ -637,7 +637,8 @@ def _measure_nh_residuals(self,H,es,wfs):
     tolerance of excited_states_non_hermitian."""
     from .nhdmrg import _residual_scale
     from .algebra import arnolditk
-    rscale,e_id = _residual_scale(H.to_terms())
+    from .multioperatortk.staticoperator import symbolic
+    rscale,e_id = _residual_scale(symbolic(H).to_terms())
     on_mps = arnolditk.arnoldimode=="DMRG"
     tol = NH_EXCITED_TOL
     if on_mps:

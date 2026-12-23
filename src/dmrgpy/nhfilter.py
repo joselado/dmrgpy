@@ -112,6 +112,7 @@ import numpy as np
 
 from . import mps
 from . import nhlevels as _nl
+from .multioperatortk.staticoperator import symbolic
 
 # p and q: (2, 2) took 0.61, 0.61 and 0.76 of the time of (3, 3) at the
 # same exact certificate on "python" (40 sites, maxm 32: the Heisenberg
@@ -949,7 +950,7 @@ def ground_pair(self, H=None, cert_tol=1e-4):
     docstring). info holds the passes, the times and the relative
     residuals of the filter. Raises RuntimeError when no Ritz pair is
     accepted or the two vectors do not pair."""
-    if H is None: H = self.hamiltonian
+    H = symbolic(self.hamiltonian if H is None else H)
     s = _nl._prepare(self)
     info = {}
     t0 = time.time()
@@ -1285,7 +1286,7 @@ def gs_energy_filter(self, **kwargs):
         self._nh_filter_info = dict(fell_back=True, reason="unavailable")
         return _nl.gs_energy_imaginary_time(self, **kwargs)
     tol = fnh.certificate_tol(self, kwargs.get("tol"))
-    H = self.hamiltonian
+    H = symbolic(self.hamiltonian)
     scales = fnh.certificate_scales(H)
     Hc, Hcd, up, rscale, e_id = scales
     t0 = time.time()

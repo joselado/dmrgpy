@@ -1331,7 +1331,9 @@ class Many_Body_Chain():
       down to about 1e-10 of the largest coefficient. The zero operator
       (no terms, or every coefficient zero) returns True."""
       from .multioperator import MultiOperator
+      from .multioperatortk.staticoperator import symbolic
       if multioperator.isnumber(op): return bool(op==0)
+      op = symbolic(op) # the terms of an MPO
       if not isinstance(op,MultiOperator): # e.g. an already built operator
           return self.operator_norm(op,**kwargs)<1e-4 # legacy, no terms to scale by
       cmax = max([abs(t[0]) for t in op.op]+[0.])

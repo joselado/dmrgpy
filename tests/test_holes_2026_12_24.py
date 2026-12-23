@@ -99,3 +99,50 @@ def test_nh_levels_in_a_sector(version):
     e = np.linalg.eigvals(fc.get_ED_obj().MO2matrix(h).toarray())
     levels, residuals = fc.get_nh_levels()
     assert levels[0] == pytest.approx(e[np.argmin(e.real)], abs=1e-5)
+
+
+def _set_as_mpo(mc, h):
+    """H = h + 0.2 Sz_tot^2, the square a product of two MPOs"""
+    total = sum(mc.Sz[1:], mc.Sz[0])
+    t = mc.toMPO(total)
+    mc.set_hamiltonian(mc.toMPO(h) + 0.2*(t*t))
+    return h + 0.2*total*total
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_hamiltonian_as_an_mpo(version):
+    """The routes that read the terms of H, for an H made of MPOs"""
+    sc, h, A, B = _spins(version, n=5)
+    h = _set_as_mpo(sc, h)
+    ref, _, _, _ = _spins("python", n=5)
+    ref.set_hamiltonian(h)
+    e, U = np.linalg.eigh(ref.get_ED_obj().MO2matrix(h).toarray())
+    assert sc.get_nh_levels()[0][0].real == pytest.approx(e[0], abs=1e-5)
+    assert sc.nhdmrg()[0].real == pytest.approx(e[0], abs=1e-6)
+    P = A + 0.6*B + 0.3
+    out = []
+    for c, mode, H in ((ref, "ED", h), (sc, "DMRG", sc.hamiltonian)):
+        v = P*c.get_gs(mode=mode)
+        kw = {} if mode == "ED" else dict(nsteps=16)
+        states = [c.evolve_imaginary_time(v, 1., mode=mode, **kw),
+                  c.exponential(0.3j*H, v), c.exponential(-0.3*H, v),
+                  c.applyinverse(H - (e[0] - 0.7 + 0.3j), v)]
+        out.append([w.dot(X*w)/w.dot(w) for w in states for X in (A, B, h)])
+    assert np.abs(np.array(out[0]) - np.array(out[1])).max() < 1e-4
+    M = sc.hamiltonian
+    assert sc.is_zero_operator(M - h) and not sc.is_zero_operator(M - h + A)
+    xs = np.linspace(e[0], e[0] + 3., 7)
+    rho = [sc.get_distribution(X=X, wf=v, xs=xs, delta=0.5)[1] for X in (h, M)]
+    assert np.abs(rho[0] - rho[1]).max() < 1e-4*np.abs(rho[0]).max()
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_thermal_average_of_a_hamiltonian_as_an_mpo(version):
+    """METTS samples the same states for H as an MPO and for its terms"""
+    out = []
+    for mpo in (False, True):
+        sc, h, A, B = _spins(version, n=4)
+        if mpo: sc.set_hamiltonian(sc.toMPO(h))
+        out.append([x[0] for x in sc.metts_vev([A, h], 0.8, nsamples=4,
+                                               nwarmup=1, seed=1)])
+    assert np.abs(np.array(out[0]) - np.array(out[1])).max() < 1e-8

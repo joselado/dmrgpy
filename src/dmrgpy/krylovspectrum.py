@@ -12,6 +12,7 @@ import numpy as np
 
 from .multioperator import MultiOperator, obj2MO
 from .multioperatortk.canonical import is_diagonal
+from .multioperatortk.staticoperator import symbolic
 
 
 # The first guess of the step between snapshots, in units of
@@ -279,6 +280,7 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
     if G is None:
         groundstate.require_hamiltonian(self)
         G = -1 * self.hamiltonian
+    G = symbolic(G)
     mode = self.get_mode(mode=mode)
     self.krylov_certificate = None
     if mode == "ED":

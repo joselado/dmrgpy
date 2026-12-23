@@ -552,6 +552,8 @@ def general_kpm(self,kernel="jackson",xs=None,hodc_order=6,hodc_eta=None,**kwarg
 
 def scale_operator(self,X,a=-0.9,b=0.9):
     """Scale an operator so its spectra falls in the interval [a,b]"""
+    from .multioperatortk.staticoperator import symbolic
+    X = symbolic(X) # the terms of an MPO
     A = self.lowest_eigenvalue(X) # compute the lowest eigenvalue
     B = -self.lowest_eigenvalue(-X) # compute the highest eigenvalue
     ab = b - a  # width of the output

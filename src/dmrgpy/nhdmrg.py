@@ -32,6 +32,7 @@ own path in groundstate.py).
 import math
 
 from . import mps
+from .multioperatortk.staticoperator import symbolic
 
 
 def _unit_scale_up(cmax):
@@ -372,7 +373,7 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
             "available for this chain -- run `python install.py "
             "--itensor-version=3`, or call chain.setup_python() / "
             "chain.setup_julia() to use a backend that needs no compiler")
-    if H is None: H = self.hamiltonian
+    H = symbolic(self.hamiltonian if H is None else H)
     tol = certificate_tol(self,tol)
     Hd = H.get_dagger()
     terms = H.to_terms()
@@ -565,12 +566,12 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
             "(itensor_version=3) but none is available for this chain -- "
             "run `python install.py --itensor-version=3`, or call "
             "chain.setup_python() to use the pure-Python backend instead")
-    if H is None: H = self.hamiltonian
+    H = symbolic(self.hamiltonian if H is None else H)
     if H is None:
         raise RuntimeError("nhdmrg_generalized called before set_hamiltonian")
     tol = certificate_tol(self,tol)
     from . import multioperator
-    A = multioperator.obj2MO(A)
+    A = multioperator.obj2MO(symbolic(A))
     Hd = H.get_dagger()
     terms = H.to_terms()
     terms_a = A.to_terms()

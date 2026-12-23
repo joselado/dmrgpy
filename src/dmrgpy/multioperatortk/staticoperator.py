@@ -259,10 +259,18 @@ class StaticOperator():
         Hamiltonians before ever building an MPO; this is for combining
         operators that only exist as already-built StaticOperators (e.g.
         two independently constructed products/exponentials)."""
-        if v==0: return self # allows sum([...]) starting from 0
+        from ..multioperator import MultiOperator, identity, isnumber
+        if isnumber(v): # a constant, v times the identity
+            if v==0: return self # allows sum([...]) starting from 0
+            v = complex(v)*identity()
+        if type(v)==MultiOperator:
+            # built from all the terms, which is exact: the sum of two MPOs
+            # is truncated relative to its norm, and next to a large
+            # constant that norm hides the other terms
+            return StaticOperator(self.multioperator()+v,self.MBO)
         if type(v)!=StaticOperator:
-            raise TypeError("Can only add a StaticOperator to another "
-                    "StaticOperator (got "+str(type(v))+")")
+            raise TypeError("Can only add a StaticOperator, a MultiOperator "
+                    "or a number to a StaticOperator (got "+str(type(v))+")")
         v = v.on_chain(self.MBO)
         A,B = self.cpp_handle,v.cpp_handle
         if not hasattr(self.MBO._session,"sum_operators"):
@@ -279,6 +287,7 @@ class StaticOperator():
                 s1+s2 if known else None,c1+c2 if known else None,
                 ("sum",self._recipe,v._recipe)+_truncation(self.MBO))
     def __sub__(self,v): return self + (-1)*v
+    def __rsub__(self,v): return (-1)*self + v
     def get_dagger(self):
         c = self.constant
         A = self.cpp_handle

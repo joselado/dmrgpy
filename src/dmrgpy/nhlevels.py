@@ -59,6 +59,7 @@ import numpy as np
 
 from . import imaginarytime as it
 from . import mps
+from .multioperatortk.staticoperator import symbolic
 
 TAU = 400.0      # the end of the grid, in units of 1/(largest coefficient of H)
 TAU0 = 0.01      # the first panel, in the same units, as evolve_imaginary_time's default
@@ -255,7 +256,7 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     are relative in the same way. From one random start, so a level
     that start does not reach (a symmetry sector it has no weight in) is
     missing."""
-    if H is None: H = self.hamiltonian
+    H = symbolic(self.hamiltonian if H is None else H)
     if H is None: raise ValueError("set a Hamiltonian first")
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
     acc = _accepted(_rayleigh_ritz(snaps, H), H, float(tol))
@@ -388,7 +389,7 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     are refined first (_refine), and a skipped pair that this does not
     converge is named in a warning. Raises RuntimeError when no Ritz pair
     is accepted or the two vectors do not pair."""
-    if H is None: H = self.hamiltonian
+    H = symbolic(self.hamiltonian if H is None else H)
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
     ritz = _rayleigh_ritz(snaps, H)
     acc = _accepted(ritz, H, float(tol))
@@ -460,7 +461,7 @@ def gs_energy_imaginary_time(self, **kwargs):
     if "H" in kwargs or not available(self):
         return fnh.gs_energy_nhdmrg(self, **kwargs)
     tol = fnh.certificate_tol(self, kwargs.get("tol"))
-    H = self.hamiltonian
+    H = symbolic(self.hamiltonian)
     try:
         E, psil, psir = ground_pair(self, H, cert_tol=tol)
     except (RuntimeError, np.linalg.LinAlgError) as e:
