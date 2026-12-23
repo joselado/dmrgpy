@@ -5,6 +5,7 @@ import warnings
 
 import numpy as np
 import pytest
+import scipy.linalg
 
 from dmrgpy import cppext, fermionchain, spinchain, timedependent
 
@@ -144,3 +145,31 @@ def test_nh_kpm_of_bosons_in_a_sector(version):
             mode=mode)[1])
     ed = curve("ED")
     assert np.max(np.abs(curve("DMRG")-ed)) < 1e-3*np.max(np.abs(ed))
+
+
+# ------------------------------------- non-Hermitian generalized eigenvalue
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_lowest_generalized_eigenvalue_of_a_lossy_chain(version):
+    """H x = lambda A x with A = 1 + N/2, against the dense pencil. The metric
+    moves the charge sectors against each other as lambda changes, and no
+    sweep leaves the sector that the first lambda chose: "python" ended in a
+    higher one in 6 of 12 such chains."""
+    for seed in (2, 4, 6, 10):
+        rng = np.random.RandomState(seed)
+        fc = fermionchain.Fermionic_Chain(4, itensor_version=version)
+        h = 0
+        for i in range(3):
+            h = h + rng.random()*(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i])
+            h = h + rng.random()*(fc.N[i]-0.5)*(fc.N[i+1]-0.5)
+        for i in range(4):
+            h = h + 0.3j*(-1)**i*fc.N[i]
+        a = 1 + 0.5*sum(fc.N)
+        fc.maxm, fc.nsweeps = 20, 20
+        fc.set_hamiltonian(h)
+        ed = fc.get_ED_obj()
+        w = scipy.linalg.eigvals(ed.MO2matrix(h).toarray(),
+                                 ed.MO2matrix(a).toarray())
+        lam = complex(fc.gs_energy_generalized(a))
+        assert lam.real == pytest.approx(np.min(w.real), abs=1e-6), seed
+        assert np.min(np.abs(w-lam)) < 1e-6, seed

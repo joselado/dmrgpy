@@ -248,6 +248,11 @@ def certificate_scales(H):
 # further charge, before the one of smallest real part is taken.
 NH_BLOCK_STARTS = 4
 
+# Solves of nhdmrg_generalized that go on from the lambda of a certified pair,
+# per try of ntries. The first certified one that is not lower ends them, so
+# there is usually one.
+GENERALIZED_DESCENTS = 5
+
 
 def _free_charge(self,H,Hd):
     """None, or a list of product states (1-based site states) when H
@@ -532,8 +537,11 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
       (_generalized_exact), which decides the warning and is kept as
       self._nh_last_generalized = (residual, tol); tol=None is
       certificate_tol()'s default.
+    - After a certified pair the problem is solved again from a cold start at
+      its lambda, until no lower real part comes out (not on julia_live).
+      So a call takes at least two solves, also with ntries=1.
     - lam0: starting lambda estimate passed through unchanged to every
-      attempt (defaults to a data-driven guess seeded from each attempt's
+      attempt of the first pair (defaults to a data-driven guess seeded from each attempt's
       own fresh random state -- see pyitensor/nhdmrg.py's own default).
 
     On itensor_version 3 and "python" the session solves 2^k*H against
@@ -574,7 +582,7 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
     Hc,Hcd = (H,Hd) if up==1.0 else (up*H,up*Hd)
     if self.itensor_version=="julia_live":
         from .mpsjulialive.nhdmrg import nhdmrg_generalized_attempt
-        attempt = lambda: nhdmrg_generalized_attempt(self,H,A,
+        attempt = lambda lam0=lam0: nhdmrg_generalized_attempt(self,H,A,
                 krylovdim=krylovdim,restarts=restarts,lam0=lam0)
     else:
         self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
@@ -585,17 +593,24 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
         if up!=1.0:
             terms = [(c*up,o) for c,o in terms]
             terms_dag = [(c*up,o) for c,o in terms_dag]
-        if self.itensor_version=="python": # pyitensor accepts lam0=None directly
-            # (a NaN stays NaN, i.e. unset, under the scaling)
-            session_lam0 = None if lam0 is None else lam0*up
-        else: # the compiled v3 binding takes a plain complex, NaN meaning "unset"
-            session_lam0 = complex(float('nan'),0.0) if lam0 is None else lam0*up
-        def attempt():
+        def attempt(lam0=lam0):
+            if self.itensor_version=="python": # pyitensor accepts lam0=None directly
+                # (a NaN stays NaN, i.e. unset, under the scaling)
+                session_lam0 = None if lam0 is None else lam0*up
+            else: # the compiled v3 binding takes a plain complex, NaN meaning "unset"
+                session_lam0 = complex(float('nan'),0.0) if lam0 is None else lam0*up
             lam,hl,hr = self._session.nhdmrg_generalized(terms,terms_dag,
                     terms_a,int(krylovdim),int(restarts),lam0=session_lam0)
             if up!=1.0: lam = lam/up # exact, a power of two
             return (lam,mps.MPS(self,cpp_handle=hl).copy(),
                     mps.MPS(self,cpp_handle=hr).copy())
+    def certificate(lam,psil,psir):
+        # truncated, as in nhdmrg(): it decides the retries only
+        lu = lam*up # the certificate at unit scale, as in nhdmrg()
+        r = Hc*psir - lu*(A*psir)
+        l = Hcd*psil - lu.conjugate()*(A*psil)
+        return max(abs(r.dot(r))**0.5,abs(l.dot(l))**0.5)/(
+                up*(rscale+abs(lam-shift)*a_scale))
     best = None
     last_error = None
     for i in range(max(1,int(ntries))):
@@ -616,12 +631,7 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
                 print("nhdmrg_generalized attempt",i,"raised",repr(e),
                       "-- retrying with a fresh random start")
             continue
-        lu = lam*up # the certificate at unit scale, as in nhdmrg()
-        # truncated, as in nhdmrg(): it decides the retries only
-        r = Hc*psir - lu*(A*psir)
-        l = Hcd*psil - lu.conjugate()*(A*psil)
-        resid = max(abs(r.dot(r))**0.5,abs(l.dot(l))**0.5)/(
-                up*(rscale+abs(lam-shift)*a_scale))
+        resid = certificate(lam,psil,psir)
         if best is None or resid<best[0]:
             best = (resid,lam,psil,psir)
         if resid<tol: break
@@ -643,6 +653,29 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
             "a left/right pair that never became biorthogonalizable, the "
             "metric is not the issue. Last attempt's error: "
             +repr(last_error)) from last_error
+    # A pair of another charge has a residual of zero too, and no sweep
+    # leaves the charge that the first one chose, at the lambda of a random
+    # start. Where A commutes with H, a cold solve at the lambda found goes to
+    # a lower one if there is; for another A it is only one more try.
+    lowest = not best[0]<tol or self.itensor_version=="julia_live"
+    draws = 0
+    while not lowest and draws<GENERALIZED_DESCENTS*max(1,int(ntries)):
+        draws += 1
+        try: lam,psil,psir = attempt(complex(best[1]))
+        except RuntimeError: continue # a bad draw, as above
+        resid = certificate(lam,psil,psir)
+        if not resid<tol: continue
+        lowest = not lam.real<best[1].real-tol*(rscale/a_scale
+                +min(abs(lam-shift),abs(lam)))
+        if not lowest and _generalized_exact(self,Hc,Hcd,A,lam*up,psil,psir
+                )<tol*up*(rscale+abs(lam-shift)*a_scale):
+            best = (resid,lam,psil,psir)
+    if not lowest:
+        import warnings
+        warnings.warn("nhdmrg_generalized: whether another charge has a "
+                "lower lambda than %s was not settled in %d more solves; "
+                "raise ntries, nsweeps or maxm" % (best[1],draws),
+                RuntimeWarning,stacklevel=2)
     truncated,lam,psil,psir = best
     resid = _generalized_exact(self,Hc,Hcd,A,lam*up,psil,psir)/(
             up*(rscale+abs(lam-shift)*a_scale))
