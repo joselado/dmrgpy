@@ -228,3 +228,22 @@ def test_entropy_across_a_spin_between_two_electrons(version):
     for i, j in ((0, 3), (1, 2), (4, 0)):
         a, b = [mc.get_mutual_information(w, i, j) for w in wfs]
         assert a == pytest.approx(b, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("name", sorted(SECTORS))
+def test_elementwise_products_in_a_sector(name, version):
+    """The participation entropies of the ground state of the sector, and
+    the product of two of its states"""
+    make, kw = SECTORS[name]
+    mc, h, A, B = make(version, **kw)
+    wfs = [mc.get_gs(mode=m) for m in ("ED", "DMRG")]
+    for q in (2, 3):
+        S = [mc.get_participation_entropy(w, q=q) for w in wfs]
+        assert S[0] == pytest.approx(S[1], abs=1e-6)
+    P = A + 0.6*B + 0.3
+    for method in ("rsi", "direct"):
+        x = [mc.hadamard_product(w, P*w, conj=(True, False), method=method)
+             for w in wfs]
+        vals = [[w.dot(w).real, w.dot(A*w).real] for w in x]
+        assert np.abs(np.array(vals[0]) - np.array(vals[1])).max() < 1e-6
