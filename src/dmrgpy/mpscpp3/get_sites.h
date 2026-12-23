@@ -86,6 +86,39 @@ site_qn_names(int type_code)
     }
 
 
+// The same for one site of a chain that stores spinful electrons on spinless
+// modes: `spin` is +1 on a mode that holds an up electron, -1 on a down one,
+// 0 where there is no label. A labelled mode carries Sz next to Nf.
+std::vector<std::string> inline
+site_qn_names(int type_code, int spin)
+    {
+    auto out = site_qn_names(type_code);
+    if(type_code==0 && spin!=0) out.push_back("Sz");
+    return out;
+    }
+
+
+// A spinless fermion mode with a spin label, conserving those of Nf and Sz
+// that appear in `conserved`: the occupied state has Nf=1 and Sz=spin, in
+// 2*Sz units. Basis order and operators are those of FermionSite, whose own
+// "OddEvenUpDown" flag is not used, since it always conserves both and reads
+// the spin off the parity of the site number, which a chain that also holds
+// spin sites does not follow.
+SpinlessSite inline
+labelled_fermion_site(int i, int spin, std::set<std::string> const& conserved)
+    {
+    bool nf = conserved.count("Nf")>0;
+    bool sz = conserved.count("Sz")>0;
+    auto ts = TagSet("Site,Fermion");
+    ts.addTags("n="+str(i));
+    if(nf && sz) return SpinlessSite(Index(QN({"Sz",0},{"Nf",0,-1}),1,
+                                           QN({"Sz",spin},{"Nf",1,-1}),1,Out,ts));
+    if(sz) return SpinlessSite(Index(QN({"Sz",0}),1,QN({"Sz",spin}),1,Out,ts));
+    if(nf) return SpinlessSite(Index(QN({"Nf",0,-1}),1,QN({"Nf",1,-1}),1,Out,ts));
+    return SpinlessSite(Index(2,ts));
+    }
+
+
 // The Args that build one site of `type_code` conserving exactly those of
 // its own quantities that appear in `conserved`, and nothing else. Passing a
 // `conserved` that shares no name with site_qn_names(type_code) yields a
@@ -130,7 +163,9 @@ class SpinX : public SiteSet
     // quantities ("Nf", "Sz", "Nb" -- see site_qn_names() below for which
     // site type offers which). Sector mode only; every other constructor
     // builds dense (ConserveQNs=false) sites exactly as before.
-    SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved);
+    // `spins` is empty, or one label per site (labelled_fermion_site()).
+    SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved,
+          std::vector<int> const& spins = {});
 
 
     void
@@ -243,7 +278,8 @@ SpinX(std::vector<int> const& site_types)
 // Sector mode: same site-type codes, but each site built conserving those of
 // its own quantum numbers named in `conserved` (see site_qn_args() above).
 inline SpinX::
-SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved)
+SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved,
+      std::vector<int> const& spins)
     {
     int N = site_types.size();
     auto sites = SiteStore(N); // get an empty list of sites
@@ -252,7 +288,9 @@ SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved
       auto args = site_qn_args(nm,conserved); // which QNs this site keeps
       args.add("SiteNumber",i); // the stock ITensor sites read this out of Args;
                                // the extra/ ones take it positionally below
-      if (nm==2) sites.set(i,SpinHalfSite(args)); // spin=1/2
+      if (nm==0 && !spins.empty() && spins.at(i-1)!=0)
+          sites.set(i,labelled_fermion_site(i,spins.at(i-1),conserved));
+      else if (nm==2) sites.set(i,SpinHalfSite(args)); // spin=1/2
       else if (nm==0) sites.set(i,SpinlessSite(args)); // spinless fermions
       else if (nm==1) sites.set(i,HubbardSite(args)); // spinful fermions
       else if (nm==3) sites.set(i,SpinOneSite(args)); // spin=1

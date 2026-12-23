@@ -33,7 +33,7 @@ from .metts import metts_dynamical_correlator as _metts_dynamical_correlator
 from . import sector as sectortk
 from . import qndmrg as _qndmrg
 from .grading import Grading
-from .sites import SiteX, site_qn_names
+from .sites import SiteX
 from .sites.base import is_fermionic
 from .svd import svd
 from .sweeps import Sweeps
@@ -955,11 +955,13 @@ class Chain:
     # docstring for how this differs from mpscpp3's QN-block-sparse
     # implementation of the same user-facing feature.
 
-    def set_conserved_sector(self, qns):
+    def set_conserved_sector(self, qns, spins=None):
         """Confine every calculation on this chain to one quantum-number
         sector. `qns` is a list of (name,target) pairs -- [("Nf",6)],
         [("Sz",0)], [("Nf",8),("Sz",0)] -- with Sz in ITensor's integer
-        2*Sz units; an empty list turns sector mode back off.
+        2*Sz units; an empty list turns sector mode back off. `spins` gives
+        spinless fermion modes a spin, +1 or -1 per site (SiteX), so that a
+        chain of them can hold an Sz sector.
 
         Rebuilds the site set with a charge grading (SiteX(...,conserved)),
         which makes every state and operator built afterwards belong to it,
@@ -980,17 +982,10 @@ class Chain:
         if len(set(names)) != len(names):
             raise ValueError("set_conserved_sector: repeated quantum number "
                              "in %s" % (names,))
-        for name in names:
-            if not any(name in site_qn_names(code) for code in self.site_types):
-                raise ValueError(
-                    "set_conserved_sector: no site in this chain carries the "
-                    "quantum number %s (this chain offers %s)"
-                    % (name, ", ".join(sorted(set(
-                        n for code in self.site_types
-                        for n in site_qn_names(code)))) or "none at all"))
         old_sites, old_sector = self.sites, self.sector
         try:
-            self.sites = SiteX(self.site_types, conserved=names)
+            self.sites = SiteX(self.site_types, conserved=names,
+                               spins=spins)
             self.sector = qns
             sectortk.sector_state_plan(self.sites, self.sector)  # reachable?
         except Exception:
@@ -2908,7 +2903,7 @@ class Chain:
     # references these are checked against.
 
     def _sector_key(self, factors):
-        codes = self.sites.site_codes()
+        codes = tuple(zip(self.sites.site_codes(), self.sites.site_spins()))
         return tuple((x, codes[s - 1]) for x, s in factors)
 
     def conserves_sector(self, factors):

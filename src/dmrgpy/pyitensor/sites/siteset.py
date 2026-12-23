@@ -51,6 +51,32 @@ def site_qn_names(type_code):
     return _site_class(type_code).qn_names()
 
 
+def offered_qn_names(site_types, spins=None):
+    """Per site, the conserved quantities it can carry: those of its type
+    code, and Sz on a spinless fermion mode with a spin label. `spins` is
+    None, or one entry per site: +1 for a mode that holds an up electron,
+    -1 for a down one, 0 for a site with no label
+    (Many_Body_Chain._site_spins)."""
+    spins = _checked_spins(site_types, spins)
+    return [tuple(sorted(set(site_qn_names(c)) | ({"Sz"} if s else set())))
+            for c, s in zip(site_types, spins)]
+
+
+def _checked_spins(site_types, spins):
+    if spins is None:
+        return (0,)*len(site_types)
+    spins = tuple(int(s) for s in spins)
+    if len(spins) != len(site_types):
+        raise ValueError("SiteX: %d spin labels for %d sites"
+                         % (len(spins), len(site_types)))
+    for c, s in zip(site_types, spins):
+        if s not in (-1, 0, 1) or (s != 0 and c != 0):
+            raise ValueError("SiteX: a spin label is +1 or -1 and belongs to "
+                             "a spinless fermion mode, got %r on a site of "
+                             "type code %s" % (s, c))
+    return spins
+
+
 class SiteX:
     """The site set. `conserved`, when given, is the set of quantum-number
     names the caller wants conserved (conserved-sector mode, see
@@ -61,11 +87,25 @@ class SiteX:
     outside one. Mirrors mpscpp3/get_sites.h's SpinX(site_types,conserved),
     including its rule that a site type contributing none of the requested
     quantities is an error rather than a silently ungraded site.
+
+    `spins` gives spinless fermion modes a spin (offered_qn_names): an
+    occupied mode then carries Sz = +1 or -1 in 2*Sz units. It changes the
+    charges only, never the site types and their operators, so an ungraded
+    site set is the same with and without it.
     """
 
-    def __init__(self, site_types, conserved=None):
+    def __init__(self, site_types, conserved=None, spins=None):
         self._types = [_site_class(t) for t in site_types]
         self._codes = tuple(site_types)
+        self._spins = _checked_spins(self._codes, spins)
+        self._own = offered_qn_names(self._codes, self._spins)
+        for name in conserved or ():
+            if not any(name in own for own in self._own):
+                raise ValueError(
+                    "set_conserved_sector: no site in this chain carries the "
+                    "quantum number %s (this chain offers %s)"
+                    % (name, ", ".join(sorted(set(sum(self._own, ()))))
+                       or "none at all"))
         self._conserved = None if not conserved else tuple(sorted(conserved))
         self._indices = [Index(t.dim, tags="Site,n={}".format(i + 1),
                                 qnnames=self._names_at(i + 1),
@@ -78,7 +118,7 @@ class SiteX:
         offers, or None outside sector mode."""
         if self._conserved is None:
             return None
-        own = self._types[i - 1].qn_names()
+        own = self._own[i - 1]
         names = tuple(n for n in self._conserved if n in own)
         if not names:
             raise ValueError(
@@ -93,9 +133,8 @@ class SiteX:
         names = self._names_at(i)
         if names is None:
             return None
-        t = self._types[i - 1]
-        return tuple(tuple(t.charges(n)[st] for n in names)
-                      for st in range(t.dim))
+        return tuple(self.state_charge(i, st, names)
+                      for st in range(1, self._types[i - 1].dim + 1))
 
     def conserved(self):
         """The quantum numbers this site set is graded by (a tuple), or
@@ -104,6 +143,14 @@ class SiteX:
 
     def site_codes(self):
         return self._codes
+
+    def site_spins(self):
+        """The spin label of every site, 0 where it has none."""
+        return self._spins
+
+    def offered(self):
+        """Per site, the quantities it can carry (offered_qn_names)."""
+        return self._own
 
     def qn_names(self, i):
         """The quantum numbers site i is graded by, or None."""
@@ -115,8 +162,9 @@ class SiteX:
         doesn't carry, exactly as adding a spin site's Sz to a spinless
         fermion site's (absent) Sz would. Mirrors chain_session.h's
         state_charge()."""
-        t = self._types[i - 1]
-        return tuple(int(t.charges(n)[st - 1]) if n in t._QN else 0
+        t, s = self._types[i - 1], self._spins[i - 1]
+        return tuple(s*(st - 1) if s and n == "Sz"  # Emp, Occ
+                      else int(t.charges(n)[st - 1]) if n in t._QN else 0
                       for n in names)
 
     def length(self):

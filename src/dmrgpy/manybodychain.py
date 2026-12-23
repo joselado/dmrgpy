@@ -394,8 +394,8 @@ class Many_Body_Chain():
       self.conserved_sector = None
       # whether self._session actually carries that sector. False both
       # when no sector is set and when only the ED backend can represent
-      # it (a chain whose DMRG sites lack the quantum number, e.g. an Sz
-      # sector on the interleaved spinful chain, which mode="ED" targets
+      # it (a chain whose DMRG sites lack the quantum number, e.g. Nf
+      # alone on a chain of spins and fermions, which mode="ED" targets
       # and DMRG cannot) -- mode.py refuses DMRG in the latter case.
       self._sector_on_session = False
       # Every other keyword is a chain setting and takes effect as if it
@@ -631,11 +631,20 @@ class Many_Body_Chain():
       complaint as the answer).
 
       Empty for almost every chain -- the two sides deliberately agree on
-      names and units. The exception is the interleaved spinful fermionic
-      chain, whose DMRG representation is 2n spinless fermionic sites that
-      know about Nf and nothing about spin.
+      names and units. The exceptions are the chains that mix two kinds of
+      sites, where one quantity alone would leave some site without a
+      charge (SpinBoson_Chain, Mixed_Spin_Fermion_Chain).
       """
       return set()
+  def _site_spins(self):
+      """The spin of the electron that every site holds, +1 (up), -1
+      (down) or 0 (no label), when the chain stores spinful fermions on
+      spinless modes; None when it does not. This is what lets the DMRG
+      sites of such a chain carry Sz: an occupied up mode then counts as
+      Sz=+1 and an occupied down mode as Sz=-1, in 2*Sz units, next to
+      Nf=1. The type codes of the sites, and so every calculation outside
+      an Sz sector, do not change."""
+      return None
   def _apply_sector_to_ed(self,edobj):
       """Push this chain's conserved sector down to a freshly built ED
       object. Called from every get_ED_obj(): restart() (which
@@ -698,9 +707,9 @@ class Many_Body_Chain():
       if self.conserved_sector and ed_only_ok \
               and len(set(self.conserved_sector) & self._ed_only_quantum_numbers())>0:
           # A chain run through ED may legitimately ask for a quantum
-          # number its DMRG site set does not carry (Sz on the interleaved
-          # spinful chain, whose DMRG sites are spinless fermions). Leave
-          # the session sector-free in that case: the ED backend targets
+          # number its DMRG site set does not carry (Nf alone on a chain
+          # with spin and fermion sites). Leave the session sector-free
+          # in that case: the ED backend targets
           # the sector by itself, and mode.py refuses DMRG on this chain
           # rather than letting it answer with the global ground state.
           # Only the quantum numbers named above skip the session -- every
@@ -708,7 +717,17 @@ class Many_Body_Chain():
           # is still reported here rather than at the first calculation.
           return
       qns = sorted((self.conserved_sector or {}).items())
-      self._session.set_conserved_sector(qns)
+      spins = self._site_spins()
+      if spins is not None and any(k=="Sz" for k,_ in qns):
+          # only for Sz: a sector of Nf alone is that of spinless modes
+          try: self._session.set_conserved_sector(qns,[int(s) for s in spins])
+          except TypeError: # an extension built before spin labels
+              raise NotImplementedError(
+                  "this compiled mpscpp3 extension predates the Sz sectors of "
+                  "spinful electrons on spinless modes -- rebuild it with "
+                  "'python install.py --extension-only', or take "
+                  "itensor_version=\"python\" or mode=\"ED\"") from None
+      else: self._session.set_conserved_sector(qns)
       self._site_epoch = self._site_epoch + 1 # the session has other sites
       self._sector_on_session = bool(self.conserved_sector)
   def set_sector_penalty(self,lam=None):

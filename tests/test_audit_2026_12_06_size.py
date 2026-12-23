@@ -230,7 +230,7 @@ def test_profile_vevs_keeps_the_conserving_part():
 
 
 def test_magnetization_of_the_spinful_chain_in_an_sz_sector_on_ed():
-    """Spinful_Fermionic_Chain (spinless sites, an Sz sector on ED only)
+    """Spinful_Fermionic_Chain (spinless sites)
     of 3 orbitals at Nf=3, Sz=1 (one more up than down): <Sx> = <Sy> = 0
     exactly, and the <Sz> profile sums to 1/2."""
     fc = fermionchain.Spinful_Fermionic_Chain(3)

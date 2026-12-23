@@ -57,7 +57,7 @@ def adapter(chain):
     codes = list(chain.sites)
     if not all(_served(int(c)) for c in codes):
         return None
-    return V3Sweep(session, codes)
+    return V3Sweep(session, codes, chain._site_spins())
 
 
 class V3Sweep:
@@ -66,10 +66,11 @@ class V3Sweep:
     same). One instance per sweep_vevs call: the norm of a state is kept
     between its sweep_measure and its overlap."""
 
-    def __init__(self, session, codes):
+    def __init__(self, session, codes, spins=None):
         from .pyitensor.sites import SiteX
         self.session = session
         self.codes = list(codes)
+        self.spins = spins  # of spinless modes, for the charges of a sector
         self.sites = SiteX(self.codes)  # dense, the basis of the export
         self._norm = None  # (wf, <wf|wf>) of the last sweep
         self._graded = None
@@ -90,7 +91,8 @@ class V3Sweep:
         from .pyitensor.sites import SiteX
         names = tuple(k for k, _ in sector)
         if self._graded is None or self._graded[0] != names:
-            self._graded = (names, SiteX(self.codes, conserved=list(names)))
+            self._graded = (names, SiteX(self.codes, conserved=list(names),
+                                         spins=self.spins))
         try:
             sectortk.sector_terms(self._graded[1], sector,
                                   [(1.0, list(factors))])

@@ -316,11 +316,10 @@ def test_mixed_sector_ed_matches_restricted_oracle(model, nf, sz2):
 
 
 @pytest.mark.parametrize("v", BACKENDS)
-@pytest.mark.parametrize("sector", [pytest.param(dict(Nf=2, Sz=1), id="sector2")])
+@pytest.mark.parametrize("sector", [pytest.param(dict(Nf=2), id="Nf")])
 def test_mixed_sector_refused_on_dmrg(v, sector):
-    """The DMRG sites of a mixed chain cannot carry total Sz or Nf. On an
-    Ising-only Hamiltonian Nf+Sz used to be accepted by the session with
-    Sz graded on the spin sites only."""
+    """A spin site has no Nf, so Nf alone is no DMRG sector of a mixed
+    chain."""
     mc = _mc(["F", "1/2", "F"], v)
     h = 0.5*mc.Sz[0]*mc.Sz[1] + 0.3*mc.Sz[1]*mc.Sz[2]
     hop = 0.4*(mc.Cdagup[0]*mc.Cup[2] + mc.Cdagdn[0]*mc.Cdn[2])
@@ -334,11 +333,12 @@ def test_mixed_sector_refused_on_dmrg(v, sector):
 @pytest.mark.filterwarnings("ignore::UserWarning")
 @pytest.mark.parametrize("v", ["python"])
 def test_mixed_sector_correlator_refused(v):
-    """submode="SECTOR" sets Nf on an internal copy, which a chain with
-    both site kinds cannot carry on DMRG: it is refused, and the message
-    names the submodes that work"""
+    """submode="SECTOR" with an H that conserves Nf and not Sz sets Nf
+    alone on an internal copy, which a chain with both site kinds cannot
+    carry on DMRG: it is refused, and the message names the submodes that
+    work"""
     mc = _mc(["F", "1/2", "F"], v)
-    mc.set_hamiltonian(_kondo_mc(mc))
+    mc.set_hamiltonian(_kondo_mc(mc) + 0.3*mc.Sx[1])
     with pytest.raises(NotImplementedError, match="submode=\"KPM\""):
         mc.get_dynamical_correlator(name=(mc.Sz[1], mc.Sz[1]),
                                     submode="SECTOR")
@@ -346,8 +346,8 @@ def test_mixed_sector_correlator_refused(v):
 
 @pytest.mark.parametrize("v", [3])
 def test_pure_sitesin_sectors_dmrg_match_ed(v):
-    """All-spin sitesin conserves Sz on DMRG, all-"F" sitesin Nf; ED with
-    the same sector gives the same energy, Sz on all-"F" is ED only"""
+    """All-spin sitesin conserves Sz on DMRG, all-"F" sitesin Nf and Sz;
+    ED with the same sector gives the same energy"""
     sc = _mc(["1/2", "1", "1/2"], v)
     sc.set_hamiltonian(0.7*sc.SS(0, 1) + 1.3*sc.SS(1, 2) - 0.3*sc.Sz[1])
     sc.set_conserved_sector(Sz=2)
@@ -360,8 +360,7 @@ def test_pure_sitesin_sectors_dmrg_match_ed(v):
     h = h + h.get_dagger()
     for i in range(3): h = h + 2.0*fc.Nup[i]*fc.Ndn[i] - 0.5*fc.Ntot[i]
     fc.set_hamiltonian(h)
-    fc.set_conserved_sector(Nf=2)
-    assert fc.gs_energy(mode="DMRG") == pytest.approx(fc.gs_energy(mode="ED"),
-                                                      abs=E_TOL)
-    with pytest.raises(NotImplementedError):
-        fc.set_conserved_sector(Sz=0)
+    for sector in (dict(Nf=2), dict(Nf=2, Sz=2)):
+        fc.set_conserved_sector(**sector)
+        assert fc.gs_energy(mode="DMRG") == pytest.approx(
+            fc.gs_energy(mode="ED"), abs=E_TOL)
