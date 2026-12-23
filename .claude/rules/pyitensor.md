@@ -20,6 +20,7 @@ paths:
   - "tests/test_audit_2026_12_23_constant16.py"
   - "tests/test_audit_2026_12_23_levels18.py"
   - "tests/test_audit_2026_12_23_mpo19.py"
+  - "tests/test_holes_2026_12_24.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -35,6 +36,12 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- The implicit steps in a sector are graded inside the sweep
+  (`implicit._graded_update`), and their start keeps the zero-weight
+  directions of an expansion (`_graded_copy`); do NOT replace this by
+  `Grading.project` after each factor, which sorts the basis by weight (so those directions go) and
+  would let the truncation leak of a dense split into the same sweep
+  (`test_holes_2026_12_24.py::test_imaginary_time_in_a_sector`).
 - `"python"` DMRG mixes noise into its Lanczos starts (`_noisy_start`), on
   the first sweep of a fresh start only; do NOT remove it and do NOT widen
   it (`test_audit_2026_10_23_leads.py`). Each excited state is a fresh start

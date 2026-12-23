@@ -6628,3 +6628,37 @@ the boson sectors were right and do not move.
   before: [(H + eps V) - H]/eps at eps = 1e-6 gave 0.2994 for 0.4070 on
   a ground state, and agrees with `<V>` now
   (`test_difference_of_two_close_mpos`).
+
+## Combinations that did not work, 2026-12-24
+
+One number moves:
+
+- the trace of an operator in a conserved sector (`trace`, and the
+  `.trace()` of `toMPO`) on v3 and `"python"` was the trace over the whole
+  Hilbert space, 29.10 for the 9.357 of the sector on a 5-site chain. It is
+  the trace over the sector now, as with `mode="ED"`
+  (`tests/test_holes_2026_12_24.py::test_trace_in_a_sector`).
+
+These calls raised on v3 and `"python"` and now give the answer of ED:
+
+- `evolve_imaginary_time`, `evolve_imaginary_time_and_measure` and
+  `get_nh_levels` in a conserved sector
+  (`::test_imaginary_time_in_a_sector`, `::test_nh_levels_in_a_sector`);
+- with H set as an MPO of `toMPO`: METTS, `evolve_imaginary_time`,
+  `exponential`, `applyinverse`, `nhdmrg`, `get_nh_levels`,
+  `get_krylov_spectrum`, `get_dos`, `evolve_and_measure_biorthogonal`,
+  `get_distribution`, `is_zero_operator`, `submode="SECTOR"`, and
+  the sum of an MPO with a number or with an operator expression
+  (`::test_hamiltonian_as_an_mpo`);
+- `get_site_entropy`, `get_pair_entropy` and `get_mutual_information` on
+  the spinful, native Hubbard, mixed, boson and parafermion chains, for DMRG
+  and ED states (`::test_entropy_of_two_sites_is_that_of_the_rest`,
+  `::test_entropy_of_two_modes_of_a_spinful_chain`);
+- `hadamard_product`, `elementwise_map` and `get_participation_entropy` in
+  a conserved sector (`::test_elementwise_products_in_a_sector`);
+- `get_correlation_matrix` and what is built on it, in a sector that fixes
+  $S^z$ of a native Hubbard chain, and with `basis="Nambu"` in every sector
+  (`::test_correlation_matrix_of_a_hubbard_sector`);
+- `get_dos` in a conserved sector, and `method="purification"` on every
+  chain (`::test_density_of_states_in_a_sector`,
+  `::test_density_of_states_of_fermions_by_purification`).

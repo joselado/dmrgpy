@@ -3937,7 +3937,14 @@ Notable, deliberate implementation details (not bugs to "fix"):
   another chain with the same site list and raises a `ValueError`
   otherwise. `groundstate.own_hamiltonian` does this for an H set as an
   MPO, so copies, sectors and a change of backend can use it
-  (`tests/test_audit_2026_12_23_interop9.py`).
+  (`tests/test_audit_2026_12_23_interop9.py`). A route that reads the terms
+  of H, or shifts H by a number, takes them with
+  `staticoperator.symbolic(h)`, the recipe written out: the imaginary-time
+  steps, METTS, `exponential`, `applyinverse`, the non-Hermitian solvers,
+  `get_krylov_spectrum`, `get_dos` and the biorthogonal evolution. The sum of
+  a `StaticOperator` and a number or a `MultiOperator` is built from all the
+  terms too. In a conserved sector `trace()` is the trace over the sector,
+  by one left environment per charge (`staticoperator._sector_trace`).
   `"julia_live"` has the same algebra on its own MPO class
   (`mpsjulialive/mpo.py`, `mpo_ops.jl`), see "The parity surface on
   `julia_live`" in section 4.6.
@@ -5304,6 +5311,17 @@ system is solved by restarted GMRES (`implicit.gmres` on the backend
 namespace; ITensor's `gmres` of `iterativesolvers.h` on v3), since it is
 not Hermitian for a complex $b$.
 
+In a conserved sector v3 takes the same sweep on its QN tensors. On
+`"python"` the state is brought to the graded form of `grading.py`
+(`implicit._graded_copy`, which keeps the bond directions of zero weight that
+a subspace expansion added), every local system is masked to the entries of
+the sector, and every split is taken inside the charge blocks
+(`_graded_update`). A dense split that truncates leaves weight in the other
+sectors. A factor amplifies the weight below the shift, so a projection only
+after each factor would not be enough. `nhlevels._runs` says where the
+levels run, and `nhlevels.available` where `gs_energy` takes them by itself,
+which excludes a sector.
+
 What limits the accuracy, measured on a 10-site Heisenberg chain from the
 Neel state against the exact rational propagator (order 4, 4 steps per
 panel): $7\times10^{-6}$ in the energy at `cutoff=1e-12`, $5\times10^{-8}$
@@ -5516,7 +5534,9 @@ go out through the sessions' `mps_site_arrays` and come back through
 `mps_from_site_arrays`, new on v3 (`Chain::mps_from_site_arrays`, fresh
 links on `sites_`, one sweep from the right with `Cutoff` 0) and on
 `"python"` (two exact sweeps, since `position()` needs a known centre).
-Both refuse a conserved sector. The authors' Python code has no licence,
+Both work on dense sites. In a conserved sector the arrays go in and out
+through `mpsinterop.py` (`hadamard._SectorStates`), since a product of two
+states of the sector stays in it. The authors' Python code has no licence,
 so it is not used. Two departures from the paper: the interpolation
 tolerance is relative to the first pivot, and the sketch columns and the
 re-interpolated inputs are rescaled as they are built, with the scale put
@@ -5809,7 +5829,11 @@ and two sites (`densitymatrix.py`: `get_site_entropy`, `get_pair_entropy`,
 `get_mutual_information`) come from one contraction of the exported site
 arrays. `ONE_CONTRACTION = False` takes the loop of one expectation value
 per element, which v2, `julia_live` and ED always use, for spins up to
-S=3/2. On `"python"` and v3 the spin can be any.
+S=3/2. On `"python"` and v3 the spin can be any. The projectors of that loop
+exist on spin chains and spinless fermions. Every other chain takes
+`_general_dms`: the same contraction with the string of each site type, on
+the site arrays of a `"python"` or v3 state, or on those of an ED vector
+(`_ed_arrays`, which knows the order of the ED basis of each chain).
 
 Both are MPS-only quantities, and a request for them under an ED mode
 raises `NotImplementedError` on `julia_live` as on the other backends
@@ -12124,10 +12148,20 @@ exactly from site arrays (`mps_from_site_arrays`, bond dimension d inside
 a pair and 1 between pairs), and H moved onto the even sites by a remap
 of the indices of its terms. The reduced state of the physical sites is
 I/D, so <I|T_k(H~)|I> is the exact moment, and one recursion replaces
-the draws. It is refused on any other chain: the Jordan-Wigner string of
-a fermion hopping crosses the ancillas, and the pairs no longer give the
-plain trace. Every other chain takes the random states
-(`method="random"`, `_moments_dmrg`).
+the draws. The remap acts on the terms of `to_terms()`, where the
+Jordan-Wigner strings are explicit, so they act on the physical sites only
+and the route holds on every chain. The other chains take the random states
+by default (`method="random"`, `_moments_dmrg`).
+
+In a conserved sector the purified trace is the default on every chain, and
+the random one is refused. The start is P_q|I>, with q the charge of the
+physical sites, normalized (`_pairs`): a bond between two pairs holds the
+charge that the sites right of it still have to carry, and the weights are
+the numbers of states of those sites. The doubled chain is dense and has no
+sector. So the axis is the one of the whole band, from a clone without the
+sector: on the band of the sector, the rounding of a truncation in another
+sector would grow as cosh(k arccosh x) outside [-1, 1]
+(`tests/test_holes_2026_12_24.py`).
 
 Measured against ED at 12 sites and against the free-fermion moments of
 the XX chain at 20, on v3 at delta=1.0 (`docs/many_body_dos_improvements.md`
@@ -12200,14 +12234,14 @@ and 1.0 up to 12 sites only, and from 16 sites it fails (2e-3 to 1.3e-2);
 asks for more than the default `kpmmaxm` gives beyond about 12 sites, and
 the result is warned there.
 
-A conserved sector is refused on DMRG: its random start (`sector_mps`) is
+`method="random"` is refused in a conserved sector: its random start (`sector_mps`) is
 a sum of product states of the sector, not rotation-invariant, so its
 average is not the identity of the sector. On ED the operators are already
 restricted to the sector. ED takes the full spectrum up to `ED_FULL_DIM` =
 4096, one dense solve per symmetry block and in real arithmetic when H is
 real, and complex Gaussian vectors with the sparse recursion above it. On
-12 sites the blocks take the call from 20.6 s to 0.28 s. v2, `julia_live`
-and an H set as an MPO are refused before any solve, as
+12 sites the blocks take the call from 20.6 s to 0.28 s. v2 and `julia_live`
+are refused before any solve, as
 are an unknown `kernel`, `delta`, `nsamples` and `state_maxm`; the
 Hermiticity probe comes after them.
 

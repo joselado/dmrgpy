@@ -68,7 +68,11 @@ s0 = wf.get_site_entropy(0)          # S_i of site 0
 s05 = wf.get_pair_entropy(0, 5)      # S_ij of sites 0 and 5
 ```
 
-They are available for spin chains and spinless fermionic chains.
+They are available for every chain. In a `Spinful_Fermionic_Chain` each
+orbital takes two sites, one per spin. The sites $2i$ and $2i+1$ are the up
+and the down mode of the orbital $i$, so the entropy of the orbital is
+`wf.get_pair_entropy(2*i, 2*i+1)`. For fermions $\rho_{ij}$ includes the
+signs of the exchange with the fermions between the two sites.
 With `mode="ED"`, where the spins go up to $S=3/2$, we call them on the
 chain with an ED state:
 
@@ -165,6 +169,8 @@ s3 = sc.get_participation_entropy(wf, q=3, maxm=80)
   needs more than $\psi$ itself, so check that the result is converged in
   it.
 - `mode="ED"`: the exact value, for a small chain.
+
+In a conserved sector the snapshots are those of the sector.
 
 ## Single-particle correlation matrix
 
