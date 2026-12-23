@@ -43,6 +43,7 @@ submode="CVM"), with a warning on "python" and v3 naming the switch.
 import warnings
 
 import numpy as np
+from .multioperatortk.staticoperator import symbolic
 
 from .pyitensor.resolvent import DISCARDED_FACTOR, SWEEP_FRACTION
 
@@ -124,7 +125,7 @@ def dynamical_correlator(self, A, B, es, delta, info=False,
     # the stop of a mirrored solve stays on the complex G: Im G alone has
     # zeros for such a pair, and stopping on it moved the weight
     recs = self._session.resolvent_correlator(
-        self.hamiltonian.to_terms(), B.to_terms(), terms_a, wf.cpp_handle,
+        symbolic(self.hamiltonian).to_terms(), B.to_terms(), terms_a, wf.cpp_handle,
         [complex(z) for z in zs], maxm, nsweeps, tol, hermitian,
         "imag" if one else "complex")
     # a cold start takes a global subspace expansion when a term of H
@@ -211,7 +212,7 @@ def conjugation_symmetry(self, A, B, wf, tol):
     eps only down to about 1e-8, so a tighter tolerance keeps two solves
     unless the arrays are real."""
     from .multioperatortk import canonical
-    if canonical.conjugation_sign(self.hamiltonian) != 1:
+    if canonical.conjugation_sign(symbolic(self.hamiltonian)) != 1:
         return None
     sa, sb = canonical.conjugation_sign(A), canonical.conjugation_sign(B)
     if sa is None or sb is None:

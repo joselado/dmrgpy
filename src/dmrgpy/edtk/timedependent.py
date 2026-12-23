@@ -41,10 +41,17 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     # and then the two states are one: it is evolved once, not twice
     same = C is A
     wfC = wfA if same else Cop@wf # apply operator
+    out = _braket_series(Hop,Bop,wfA,wfA if same else wfC,dt,nt)
+    if out is not None: return ts,out
     cs = [] # empty list
     # -Hop: evolve() applies e^{+iht}, so this is e^{-iHt}, forward in
     # time (see the docstring); built once, see tdtk.stepper
     step = tdtk.stepper(-Hop,dt)
+    # the state of a non-Hermitian H keeps the norm it starts with, as on
+    # DMRG: <O> is the average along the no-jump trajectory
+    from ..algebra import algebra
+    norm0 = np.linalg.norm(wfA)
+    keep = same and norm0>0. and not algebra.is_hermitian(Hop)
     for it in range(nt): # loop
         # Measure *before* evolving, so cs[k] is the t=k*dt value and lines
         # up with the ts grid built above -- same fix, and same reason, as
@@ -57,10 +64,74 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
         c = np.conjugate(wfC)@Bop@wfA # compute braket
         cs.append(c) # store value
         wfA = step(wfA) # evolve wavefunction
+        if keep: wfA = wfA*(norm0/np.linalg.norm(wfA))
         if same: wfC = wfA
         else: wfC = step(wfC) # evolve wavefunction
     cs = np.array(cs) # to array
     return ts,cs # return
+
+# The largest block of _braket_series: the number of steps, the phase R*t
+# that they span, and the memory of its vectors.
+BLOCK_STEPS,BLOCK_PHASE,BLOCK_BYTES = 64,40.,1<<29
+
+
+def _braket_series(H,Bop,wa,wc,dt,nt):
+    """<wc(t)|B|wa(t)> at t = 0, dt, ..., (nt-1)*dt with w(t) = e^{-iHt} w, for
+    a Hermitian H, or None where the steps of evolution_ABC are taken: a
+    non-Hermitian H, the device route, one or two times, an H that is a
+    constant, or vectors above BLOCK_BYTES.
+
+    With H = c + R*X, e^{-iHt} w = e^{-ict} sum_k (2-delta_k0) (-i)^k
+    J_k(R t) T_k(X) w, and the vectors T_k(X) w do not depend on t. So one
+    set of them gives every time of a block of steps, where a call of
+    expm_multiply per step starts a new series for a short time. wc may be
+    the same array as wa, and then one state is evolved."""
+    from scipy.special import jv
+    from ..algebra import algebra
+    from . import device
+    H = csr_matrix(H)
+    dim = H.shape[0]
+    if nt<3 or dt==0 or np.imag(dt)!=0 or device.on_device(dim) \
+            or not algebra.is_hermitian(H): return None
+    c,R = device._gershgorin(H)
+    if not R>0.: return None
+    nb = int(max(1,min(nt-1,BLOCK_STEPS,BLOCK_PHASE//(R*abs(dt)))))
+    x = R*abs(dt)*nb
+    K = int(np.ceil(x+12.*x**(1./3.)))+30 # as in _series
+    if 16*dim*(K+2*nb)>BLOCK_BYTES: return None
+    same = wc is wa
+    wa = np.asarray(wa,dtype=np.complex128).reshape(-1)
+    wc = wa if same else np.asarray(wc,dtype=np.complex128).reshape(-1)
+    hr = algebra._real_matrix(H)
+    if hr is not None: H = csr_matrix(hr)
+    X = csr_matrix((H-c*identity(dim,dtype=H.dtype))/R)
+    if hr is None: apply = lambda y: X@y
+    else: # the real and the imaginary part as two real columns
+        apply = lambda y: (X@y.view(np.float64).reshape(dim,2)
+                           ).reshape(-1).view(np.complex128)
+    ks,tb = np.arange(K),dt*np.arange(1,nb+1)
+    F = jv(ks[None,:],R*tb[:,None])*np.array([1,-1j,-1,1j])[ks%4][None,:]
+    F[:,1:] *= 2.
+    F *= np.exp(-1j*c*tb)[:,None]
+    T = np.empty((K,dim),dtype=np.complex128)
+    def block(w): # the nb states that follow w
+        T[0] = w
+        T[1] = apply(T[0])
+        for k in range(2,K): T[k] = 2.*apply(T[k-1])-T[k-2]
+        return F@T
+    cs = np.empty(nt,dtype=np.complex128)
+    cs[0] = np.vdot(wc,Bop@wa)
+    done = 1
+    while done<nt:
+        Sa = block(wa)
+        Sc = Sa if same else block(wc)
+        m = min(nb,nt-done)
+        BS = np.asarray(Bop@Sa[:m].T).T
+        cs[done:done+m] = np.einsum("ij,ij->i",np.conj(Sc[:m]),BS)
+        wa,wc = Sa[-1].copy(),Sc[-1].copy()
+        done += m
+    return cs
+
 
 def evolve_and_measure(self,h,operator=None,**kwargs):
     """Evolve and measure"""

@@ -467,12 +467,14 @@ PYBIND11_MODULE(_dmrgcpp, m)
                "Returns (energies, fluctuations, wavefunctions)")
         .def("nhdmrg",[](Chain& self, std::vector<PyTerm> const& terms_h,
                           std::vector<PyTerm> const& terms_hadj,
-                          int krylovdim, int restarts) {
+                          int krylovdim, int restarts,
+                          std::vector<std::vector<int>> const& plans) {
                 auto out = self.nhdmrg(terms_from_python(terms_h),
-                    terms_from_python(terms_hadj),krylovdim,restarts);
+                    terms_from_python(terms_hadj),krylovdim,restarts,plans);
                 return py::make_tuple(out.energy,out.psil,out.psir);
             }, py::arg("terms_h"),py::arg("terms_hadj"),
                py::arg("krylovdim")=20,py::arg("restarts")=2,
+               py::arg("plans")=std::vector<std::vector<int>>{},
                "Non-Hermitian DMRG (this file is the annotated original; "
                "mpscpp2 carries a v2-API back-port): "
                "optimizes a biorthogonal left/right eigenpair of the "

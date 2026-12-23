@@ -1,6 +1,7 @@
 
 
 import numpy as np
+from ..multioperatortk.staticoperator import symbolic
 
 
 
@@ -67,7 +68,7 @@ def dynamical_correlator_of_state(self,wf,e0,name=None,delta=1e-1,
     wfa = A.get_dagger()*wf # A^dagger|GS>, whose conjugate is <GS|A
     wfb = B*wf # B|GS>
     def f(e,delta): # <GS|A (z-H)^-1 B|GS>, z = w+E0+i*delta
-        wfi = self.applyinverse(-self.hamiltonian+(e0+e+1j*delta),wfb)
+        wfi = self.applyinverse(-symbolic(self.hamiltonian)+(e0+e+1j*delta),wfb)
         return wfa.dot(wfi) # return result
 #    from .analyticcontinuation import imag2real
     outz = np.array([f(z,delta) - f(z,-delta) for z in es]) # complex axis

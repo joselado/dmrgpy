@@ -43,6 +43,7 @@ import math
 import warnings
 
 import numpy as np
+from .multioperatortk.staticoperator import symbolic
 
 from . import operatornames
 from . import multioperator
@@ -296,7 +297,7 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     dynamical_correlator_tdz.
     """
     self.get_gs()  # ensures self.wf0 (ground state) and self.e0 are set
-    Hop = self.toMPO(self.hamiltonian - self.e0)  # build once, reused every step
+    Hop = self.toMPO(symbolic(self.hamiltonian) - self.e0)  # build once, reused every step
     wf_g = self.wf0
 
     wf_fwd = self.toMPO(A)*wf_g  # |psi(0,alpha0)> = A|GS>, forward-evolved

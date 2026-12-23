@@ -307,6 +307,7 @@ class Lindblad_Chain():
         self.doubled.maxm = chain.maxm
         self.doubled.cutoff = chain.cutoff
         self._spectrum = None
+        self._spectrum_key,self._spectrum_kwargs = None,{}
         self.certificate = None   # of the last DMRG spectrum
 
     def get_spectrum(self, nk=20, dt=None, alpha=None, gram_tol=1e-12,
@@ -380,16 +381,29 @@ class Lindblad_Chain():
         else:
             raise ValueError("Lindblad_Chain: unrecognized mode " + repr(mode))
         self._spectrum = out
+        self._spectrum_key = self._settings()
+        self._spectrum_kwargs = dict(nk=nk, dt=dt, alpha=alpha,
+                gram_tol=gram_tol, seed=seed, start=start,
+                exact_residuals=exact_residuals, mode=mode,
+                substeps=substeps)
         return out
+
+    def _settings(self):
+        """The settings of the doubled chain a DMRG spectrum depends on."""
+        from .groundstate import solver_key
+        return (self.doubled.itensor_version, solver_key(self.doubled))
 
     def steady_state_vev(self, O, **kwargs):
         """Tr(O rho_ss) in the normalized steady state, the eigenvector of
         largest real part; computes the spectrum if it was not yet, with
-        get_spectrum's keywords. On DMRG the spectrum warns
+        get_spectrum's keywords, or if a setting of the doubled chain
+        changed since. On DMRG the spectrum warns
         (SteadyStateWarning) when its evolution did not reach the steady
         state, and self.certificate holds the check."""
-        if self._spectrum is None or kwargs:
-            self.get_spectrum(**kwargs)
+        if (self._spectrum is None or kwargs
+                or self._spectrum_key != self._settings()):
+            # after a change of settings, with the keywords of the last call
+            self.get_spectrum(**(kwargs or self._spectrum_kwargs))
         return self._spectrum[2](O, 0)
 
     def _krylov_run(self, nk, dt, substeps, alpha, gram_tol, seed, start,

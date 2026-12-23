@@ -97,7 +97,8 @@ def dynamical_correlator_positive_defined(self,name=None,
                 "established for this pair: the distribution it "
                 "reconstructs is only positive definite then")
     e0 = self.gs_energy() # ground state energy
-    h0 = self.hamiltonian-e0*(1.+0j) # shift Hamiltonian
+    from .multioperatortk.staticoperator import symbolic
+    h0 = symbolic(self.hamiltonian)-e0*(1.+0j) # shift Hamiltonian
     wf = self.get_gs() # get ground state
     from .vev import power_vev
     mu = power_vev(self,n=n,X=h0,wf=B*wf).real

@@ -64,8 +64,9 @@ def _target(self, names, dq):
 
 
 def _window_key(self, target, mode):
+    from .groundstate import solver_key
     return (tuple(sorted(target.items())), mode, self.itensor_version,
-            self.maxm, self.nsweeps, self.cutoff, self.noise)
+            solver_key(self))
 
 
 def target_window(self, target, mode):

@@ -69,6 +69,12 @@ def _build(recipe,chain):
     finally: push_sweep_params(chain) # the chain's own values again
 
 
+def symbolic(h):
+    """h as a MultiOperator, also when it is an MPO of toMPO(). For a route
+    that reads the terms of H or shifts H by a number."""
+    return h.multioperator() if isinstance(h,StaticOperator) else h
+
+
 class StaticOperator():
     """An already-built MPO. Next to its handle it carries
     coefficient_scale, a bound on the spectral range of its non-constant
@@ -137,6 +143,19 @@ class StaticOperator():
             if kind=="product": return known[0] and same(node[1],node[2])
             if kind=="scale": return known[0] and complex(node[2]).imag==0.0
             return all(known) # a sum, a dagger
+        return _walk(self._recipe,step)
+    def multioperator(self):
+        """This operator as a MultiOperator, from its recipe: the exact
+        operator, without the truncation of the MPO. A product of two sums
+        is written out term by term."""
+        def step(node,x):
+            kind = node[0]
+            if kind=="terms": return node[1]
+            if kind=="product": return x[0]*x[1]
+            if kind=="sum": return x[0]+x[1]
+            if kind=="scale": return node[2]*x[0]
+            if kind=="dagger": return x[0].get_dagger()
+            raise RuntimeError("unknown step %r of an operator" % (kind,))
         return _walk(self._recipe,step)
     def ed_matrix(self,ed):
         """The matrix of this operator for the ED object ed, from the

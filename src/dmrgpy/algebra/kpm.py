@@ -3,7 +3,7 @@ from __future__ import print_function,division
 import scipy.sparse.linalg as lg
 from scipy.sparse import csc_matrix as csc
 import numpy.random as rand
-from scipy.sparse import coo_matrix,csc_matrix,bmat
+from scipy.sparse import coo_matrix,csc_matrix,csr_matrix,bmat
 import numbers
 import numpy as np
 from . import algebra
@@ -195,28 +195,35 @@ def get_moments_vivj_python(m0,vi,vj,n=100):
   from ..edtk import device
   if device.on_device(m0.shape[0]):
     return device.kpm_moments(m0,vi,vj,n)
-  m = csc_matrix(m0,dtype=np.complex128)
-  mus = np.zeros(n,dtype=np.complex128) # empty arrray for the moments
-  bound = np.sqrt(np.abs(algebra.braket_ww(vi,vi).real
-                         *algebra.braket_ww(vj,vj).real))
-  v = vi.copy()
-  am = v.copy()
-  a = m@v  # vector number 1
-  bk = algebra.braket_ww(vj,v)
-#  bk = (vj.H*v).todense().trace()[0,0] # calculate bk
-  bk1 = algebra.braket_ww(vj,a)
-#  bk1 = (vj.H*a).todense().trace()[0,0] # calculate bk
-  check_kpm_moment(bk1,bound)
-  mus[0] = bk  # mu0
-  mus[1] = bk1 # mu1
+  vi = np.asarray(vi).reshape(-1)
+  vj = np.asarray(vj).reshape(-1)
+  same = np.array_equal(vi,vj)
+  # in float64 when the matrix and both vectors are real
+  m = algebra._real_matrix(m0)
+  if m is not None and not np.any(np.imag(vi)) and not np.any(np.imag(vj)):
+    vi = np.ascontiguousarray(np.real(vi))
+    vj = vi if same else np.ascontiguousarray(np.real(vj))
+  else: m = m0
+  m = csr_matrix(m)
+  mus = np.zeros(n,dtype=np.complex128) # empty array for the moments
+  bound = np.linalg.norm(vi)*np.linalg.norm(vj)
+  am,a = vi,m@vi # vectors number 0 and 1
+  mus[0] = np.vdot(vj,am) # mu0
+  if n<2: return mus
+  mus[1] = np.vdot(vj,a) # mu1
+  check_kpm_moment(mus[1],bound)
+  if same: # two moments per product: T_2k = 2 T_k^2 - 1
+    for ii in range(2,n):
+      if ii%2==0: mus[ii] = 2.*np.vdot(a,a) - mus[0]
+      else:
+        am,a = a,2.*(m@a) - am # recursion relation
+        mus[ii] = 2.*np.vdot(a,am) - mus[1]
+      check_kpm_moment(mus[ii],bound)
+    return mus
   for ii in range(2,n):
-    ap = 2.*(m@a) - am # recursion relation
-    bk = algebra.braket_ww(vj,ap)
-#    bk = (vj.H*ap).todense().trace()[0,0]
-    check_kpm_moment(bk,bound)
-    mus[ii] = bk
-    am = a.copy() # new variables
-    a = ap.copy() # new variables
+    am,a = a,2.*(m@a) - am # recursion relation
+    mus[ii] = np.vdot(vj,a)
+    check_kpm_moment(mus[ii],bound)
   return mus
 
 

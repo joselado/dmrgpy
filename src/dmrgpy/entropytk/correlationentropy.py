@@ -629,6 +629,32 @@ def get_four_correlation_tensor_batched(wf, accelerate=True, **kwargs):
         wf.cpp_handle, cdag_ops, c_ops, accelerate)
 
 
+FOUR_VECTORS_BYTES = 1<<29 # the most memory of _four_correlation_vectors
+
+
+def _four_correlation_vectors(wf):
+    """The four field correlation tensor of an ED state from the n^2 vectors
+    V_kl = Cdag_k C_l |wf>: <Cdag_i C_j Cdag_k C_l> = <V_ji|V_kl>, one matrix
+    product. ED applies an operator with no truncation, so this is exact.
+    None where it does not serve: another kind of state, a sector (C leaves
+    it), or vectors above FOUR_VECTORS_BYTES."""
+    from ..algebra.algebra import ismatrix
+    from ..edtk.edchain import State
+    if not isinstance(wf,State): return None
+    C = getattr(wf.MBO,"C",None)
+    if not C or not all(ismatrix(c) for c in C): return None
+    n,dim = len(C),wf.v.shape[0]
+    if C[0].shape[1]!=dim or 32*n**2*dim>FOUR_VECTORS_BYTES: return None
+    Cdag = wf.MBO.Cdag
+    V = np.zeros((n,n,dim),dtype=np.complex128)
+    v = np.asarray(wf.v).reshape(-1) # also a column vector
+    for l in range(n):
+        w = C[l]@v
+        for k in range(n): V[k,l] = Cdag[k]@w
+    W = V.transpose(1,0,2).reshape(n*n,dim) # the row (i,j) is V_ji
+    return (np.conj(W)@V.reshape(n*n,dim).T).reshape(n,n,n,n)
+
+
 def get_four_correlation_tensor_explicit(wf,accelerate=True,**kwargs):
     """Compute the four field correlation tensor explicitly.
 
@@ -640,8 +666,8 @@ def get_four_correlation_tensor_explicit(wf,accelerate=True,**kwargs):
     pyitensor.chain.Chain.four_correlation_tensor()'s (this was the one
     of the three implementations that didn't have it yet).
     """
-#    C = [wf.MBO.toMPO(Ci) for Ci in wf.MBO.C] # operators
-#    Cdag = [wf.MBO.toMPO(Cdagi) for Cdagi in wf.MBO.Cdag] # operators
+    out = _four_correlation_vectors(wf) # an ED state
+    if out is not None: return out
     C = wf.MBO.C
     Cdag = wf.MBO.Cdag
     n = len(C) # dimension

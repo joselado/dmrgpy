@@ -249,20 +249,32 @@ def certificate_scales(H):
 NH_BLOCK_STARTS = 4
 
 
-def _free_charge(self,H):
-    """Whether H conserves a charge that the conserved sector of the chain
-    does not fix (qndmrg.extra_charge, also when it cannot tell)."""
+def _free_charge(self,H,Hd):
+    """None, or a list of product states (1-based site states) when H
+    conserves a charge that the conserved sector of the chain does not fix
+    (qndmrg.extra_charge, also when it cannot tell): the one of smallest
+    Re <p|H|p> in each of the blocks where that is smallest. Every second
+    start has most of its weight on one of them, since a block with few
+    product states, as a polarized one, is seldom among the drawn ones."""
     sector = getattr(self,"conserved_sector",None)
-    if not sector or self.itensor_version not in (3,"python"): return False
+    if not sector or self.itensor_version not in (3,"python"): return None
     from .multioperatortk.charge import chain_sites
     from .pyitensor import sector as sectortk
     from .pyitensor.autompo import AutoMPO
     from .pyitensor.qndmrg import extra_charge
     sector = sorted((str(k),int(v)) for k,v in sector.items())
     sites = chain_sites(self)
-    ampo = AutoMPO.from_terms(sites,
-            sectortk.sector_terms(sites,sector,H.to_terms()))
-    return extra_charge(sites,sector,ampo) is not None
+    build = lambda h: AutoMPO.from_terms(sites,
+            sectortk.sector_terms(sites,sector,h.to_terms()))
+    ampo = build(H)
+    if extra_charge(sites,sector,ampo) is None: return None
+    from .groundstate import BLOCK_PROBES,PRODUCT_BOUND_STATES
+    if not BLOCK_PROBES: return []
+    low = sectortk.lowest_product_state(sites,sector,build(0.5*H+0.5*Hd),
+            PRODUCT_BOUND_STATES)
+    blocks = sectortk.lowest_product_states_by_block(sites,sector,ampo,
+            PRODUCT_BOUND_STATES,BLOCK_PROBES,low=low[:2])
+    return [[int(x)+1 for x in p] for _,p in blocks or [low[:2]]]
 
 
 def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
@@ -386,8 +398,11 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
             terms = [(c*up,o) for c,o in terms]
             terms_dag = [(c*up,o) for c,o in terms_dag]
         def attempt():
+            # the starts 0, 2, ... from the lowest blocks, the others random
+            k = i//2 if i%2==0 else len(plans or [])
+            more = ([plans[k]],) if k<len(plans or []) else ()
             energy,hl,hr = self._session.nhdmrg(terms,terms_dag,
-                    int(krylovdim),int(restarts))
+                    int(krylovdim),int(restarts),*more)
             if up!=1.0: energy = energy/up # exact, a power of two
             return (energy,mps.MPS(self,cpp_handle=hl).copy(),
                     mps.MPS(self,cpp_handle=hr).copy())
@@ -395,7 +410,8 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
     last_error = None
     # A pair in a wrong block of a further charge has a residual of zero, so
     # with such a charge several certified pairs are compared.
-    want = NH_BLOCK_STARTS if _free_charge(self,H) else 1
+    plans = _free_charge(self,H,Hd)
+    want = 1 if plans is None else NH_BLOCK_STARTS
     certified = []
     for i in range(max(1,int(ntries))+want-1):
         # A failed attempt is treated as a bad random draw and redrawn,

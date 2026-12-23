@@ -562,6 +562,16 @@ class EDchain():
                         "its vector is in another basis. Measure it in its "
                         "own sector, or compute it again in this one"
                         % (what,_sector_label(its),_sector_label(mine)))
+            here = getattr(self,"site_codes",None)
+            there = getattr(wf.MBO,"site_codes",None)
+            # a native spinful site (code 1) is two spinless ones (code 0)
+            # in the order of the interleaved chain, in one ED basis
+            modes = lambda s: [c for x in s for c in ((0,0) if x==1 else (x,))]
+            if here is not None and there is not None \
+                    and modes(here)!=modes(there):
+                raise ValueError("%s: this state belongs to a chain with "
+                        "sites %s and this chain has sites %s, so its vector "
+                        "is in another basis" % (what,list(there),list(here)))
             v = wf.v
         elif isinstance(wf,np.ndarray): v = wf
         else: raise TypeError("%s: an ED state must be an ED State or an "
@@ -606,8 +616,14 @@ class EDchain():
         """exp(h)|wf>, with h built in this object's sector (state_vector
         refuses a state of another one)"""
         v = self.state_vector(wf,"exponential")
-        h = self.MO2matrix(h) # convert to matrix
-        return State(algebra.expm(h)@v,self) # return
+        h = sparse.csr_matrix(self.MO2matrix(h)) # convert to matrix
+        dim = h.shape[0]
+        # the cost of expm_multiply grows with the norm of h, and that of
+        # the dense exponential is about 10 dim^3
+        if dim<=algebra.maxsize and \
+                algebra._infinity_norm(h)*h.nnz>10.*float(dim)**3:
+            return State(algebra.expm(h)@v,self)
+        return State(slg.expm_multiply(h,v),self)
     def get_ED_obj(self): return self
     def MO2matrix(self,m): 
         if type(m)==EDOperator: return edoperator_matrix(self,m)

@@ -1,5 +1,6 @@
 import contextlib
 import numpy as np
+from .multioperatortk.staticoperator import symbolic
 from . import operatornames
 from . import multioperator
 
@@ -827,7 +828,7 @@ def cvm_correction_vector(self,A,B,omega,eta,tol=1e-5,max_it=1000,
         # instead (HmE0*v - omega*v, one shared MPO) was benchmarked ~2x
         # SLOWER per application (extra truncated sums), so don't "optimize"
         # this line by hoisting it out of the frequency loop.
-        Hshift = self.toMPO(self.hamiltonian-(self.e0+omega))
+        Hshift = self.toMPO(symbolic(self.hamiltonian)-(self.e0+omega))
         if b is None: b = _cvm_rhs(self,B,wf0,eta) # -eta*B|GS>
         bnorm = np.sqrt(abs(b.dot(b).real)) # ||b||, the scale of every residual
         pars = dict(eta=eta,bnorm=bnorm,tol=tol,max_it=max_it,
@@ -1139,7 +1140,7 @@ def _continuation_inputs(self,X,Y,wf,zs,rep):
         terms_x = None if canonical.is_dagger_pair(X,Y) else \
                 X.get_dagger().to_terms()
         recs = self._session.resolvent_correlator(
-                self.hamiltonian.to_terms(),Y.to_terms(),terms_x,
+                symbolic(self.hamiltonian).to_terms(),Y.to_terms(),terms_x,
                 wf.cpp_handle,[complex(z) for z in zs],
                 correction_vector_maxm(self),inverse_nsweeps(self),
                 CONTINUATION_TOL,hermitian,"complex")
@@ -1158,7 +1159,7 @@ def _continuation_inputs(self,X,Y,wf,zs,rep):
     wy = Y*wf
     vals = []
     for z in zs:
-        op = -self.hamiltonian+complex(z)
+        op = -symbolic(self.hamiltonian)+complex(z)
         solver = resolve_inverse_solver(self,op)
         if solver=="bicgstab" and rep["solver"]!=solver: # once per call
             _warn_bicgstab_continuation(self)

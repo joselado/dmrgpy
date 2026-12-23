@@ -636,7 +636,8 @@ def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None, sketch=False):
     return out, (direct if vj is None else None)
 
 
-def nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm, cutoff, sketch=False):
+def nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm, cutoff, sketch=False,
+               project=None):
     """The moments of the non-Hermitian KPM, those of chain.py's
     Chain.nhkpm_moments, with one density-matrix pass per sum: four
     H x - y steps and one sum of two vectors per moment, against four
@@ -648,22 +649,31 @@ def nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm, cutoff, sketch=False):
     nothing flags an error of backend.set_kpm_precision("single") here; on
     30 sites at kpmmaxm=128 and 60 moments they moved by 2.6e-5 of the
     largest one, and by 1e-4 with the sketch
-    (docs/gpu_cpu_performance.md)."""
+    (docs/gpu_cpu_performance.md). project, when given, projects an MPS in
+    place (a conserved sector), as in moments()."""
     op = _Recursion(hs, wfa, kpmmaxm, cutoff, complex_=True, sketch=sketch)
     adj = _Recursion(hsd, wfa, kpmmaxm, cutoff, complex_=True,
                      sketch=sketch).share(op)
     add = op.identity()
+
+    def step(rec, *args):
+        x = rec.step(*args)
+        if project is None:
+            return x
+        psi = op.mps(x)
+        project(psi)
+        return op.arrays(psi)
     v, w = op.arrays(wfa), op.arrays(wfb)
     op.size = _size_for(op.size + 1, op.kpmmaxm)
-    alpha0 = adj.step(v, v, 1.0, 0.0)
-    alpha1 = op.step(alpha0, v, 2.0, -1.0)
-    vn0, vn1 = v, op.step(v, v, 2.0, 0.0)
+    alpha0 = step(adj, v, v, 1.0, 0.0)
+    alpha1 = step(op, alpha0, v, 2.0, -1.0)
+    vn0, vn1 = v, step(op, v, v, 2.0, 0.0)
     mu = [bk.scalar(op.overlap(w, vn0))]
     for _ in range(1, n):
-        alpha0 = adj.step(alpha1, alpha0, 2.0, -1.0)
-        t = adj.step(vn1, vn0, 2.0, -1.0)
-        vn0 = add.step(alpha1, t, 2.0, 1.0)
-        alpha1 = op.step(alpha0, alpha1, 2.0, -1.0)
-        vn1 = op.step(vn0, vn1, 2.0, -1.0)
+        alpha0 = step(adj, alpha1, alpha0, 2.0, -1.0)
+        t = step(adj, vn1, vn0, 2.0, -1.0)
+        vn0 = step(add, alpha1, t, 2.0, 1.0)
+        alpha1 = step(op, alpha0, alpha1, 2.0, -1.0)
+        vn1 = step(op, vn0, vn1, 2.0, -1.0)
         mu.append(bk.scalar(op.overlap(w, vn0)))
     return mu

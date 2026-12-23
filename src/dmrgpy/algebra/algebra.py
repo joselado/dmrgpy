@@ -447,8 +447,13 @@ def lowest_states(h,n=10,**kwargs):
   else:
     if info: print("Full diagonalization")
     if ishermitian(h): # Hermitian matrix
-      eig,vs = dlg.eigh(h.todense())
-      return eig[0:n],vs.T[0:n] 
+      # in float64 for a real h, and only the levels asked for: 8 times
+      # faster than all the vectors of the complex matrix at 1000 states
+      hr = _real_matrix(h)
+      a = np.asarray(todense(h if hr is None else hr))
+      if n<1: return np.zeros(0),np.zeros((0,a.shape[0]),dtype=np.complex128)
+      eig,vs = dlg.eigh(a,subset_by_index=[0,min(int(n),a.shape[0])-1])
+      return eig,vs.T.astype(np.complex128)
     else: # non Hermitian matrix
       eig,vs = dlg.eig(h.todense())
       eig,vs = sorteigen(eig,vs.T)

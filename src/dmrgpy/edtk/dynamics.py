@@ -720,6 +720,10 @@ def dynamical_correlator_inv(h0,wf0,e0,A,B,es=np.linspace(-1,10,600),
 
 
 
+# dimension from which solve_cv_pair applies H twice and does not square it
+CV_APPLY_TWICE = 2000
+
+
 def solve_cv_pair(h0,wf0,si,sj,w,delta=0.0,rtol=1e-6):
     """solve_cv at +delta and at -delta from one conjugate gradient solve.
     The two systems have the same matrix, since (h0-w)^2 + delta^2 is even
@@ -727,14 +731,28 @@ def solve_cv_pair(h0,wf0,si,sj,w,delta=0.0,rtol=1e-6):
     start is odd in b step by step (r, p, q and x change sign, rho, alpha,
     beta and the residual norm do not), so the -delta solve is exactly
     minus the +delta one, and (h0-w)(-x)/(-delta) is exactly the +delta
-    term. The two values are those of two solve_cv calls to the last bit
-    (tests/test_ed_cvm_pair.py), at half the cost."""
-    from scipy.sparse import identity
-    iden = identity(h0.shape[0],dtype=np.complex128) # matrix to use
-    b = -delta*sj@wf0 # create the b vector
-    A = (h0 - w*iden)@(h0-w*iden) + iden*delta*delta # define A matrix
+    term. The two values are those of two solve_cv calls, at half the
+    cost. A real H with a real right-hand side is solved in float64, and
+    from CV_APPLY_TWICE states on H is applied twice in place of its
+    square, which has several times its entries."""
+    from scipy.sparse import identity,csr_matrix
+    b = np.asarray(-delta*(sj@wf0)).reshape(-1) # create the b vector
+    h = algebra._real_matrix(h0)
+    if h is None or np.any(np.imag(b)) or np.imag(w)!=0: h = h0
+    else: b,w = np.ascontiguousarray(b.real),float(np.real(w))
+    h = csr_matrix(h)
+    n = h.shape[0]
+    dtype = np.result_type(h.dtype,b.dtype)
+    if n<CV_APPLY_TWICE:
+        hw = h - w*identity(n,dtype=dtype,format="csr")
+        A = hw@hw + identity(n,dtype=dtype,format="csr")*delta*delta
+    else:
+        def square(x):
+            y = h@x - w*x
+            return h@y - w*y + delta*delta*x
+        A = slg.LinearOperator((n,n),matvec=square,dtype=dtype)
     x,info = slg.cg(A,b,rtol=rtol) # solve the equation
-    y = (h0 - w*iden)@x/delta # the same at -delta, with -x
+    y = (h@x - w*x)/delta # the same at -delta, with -x
     o1 = np.dot(np.conjugate(wf0),si@(1j*x + y)) # +delta
     o2 = np.dot(np.conjugate(wf0),si@(1j*(-x) + y)) # -delta
     return o1,o2

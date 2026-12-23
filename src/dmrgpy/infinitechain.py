@@ -1143,12 +1143,22 @@ class Infinite_Many_Body_Chain:
         this did before that extraction existed -- put <Sz> at -0.13
         against an exact 0 and <Sz(0)Sz(1)> at +0.028 against an exact
         -0.101 (the wrong sign) on the XX chain; it now reproduces both to
-        the bond dimension's own truncation error."""
+        the bond dimension's own truncation error.
+
+        A fermionic operator (C, Cdag, Cup, ...) has the average 0 on every
+        backend, since H conserves the fermion parity. In a topological
+        phase the MPS is one of the two ordered states of the spin
+        language, and its matrix element of C is that order parameter and
+        no average of the fermions."""
         if group not in ("L", "C", "R"):
             raise ValueError("vev: group must be 'L', 'C' or 'R', got {!r}".format(group))
         if not (0 <= p < self.n_uc):
             raise ValueError("vev: p must be in 0..{} (n_uc-1), got {!r}".format(
                 self.n_uc - 1, p))
+        if is_fermionic(opname): # zero by parity, once the site has it
+            self._ensure_ground_state()
+            self._pyitensor_sites().site_type(p + 1).matrix(opname)
+            return 0j
         if self.itensor_version == "julia_live":
             self._check_julia_live_scope("vev")
             self._ensure_ground_state()
@@ -1452,7 +1462,10 @@ class Infinite_Many_Body_Chain:
         dims = [sites_uc.dim(p + 1) for p in range(n_uc)]
         d_g = int(np.prod(dims))
         dense = np.zeros((d_g, d_g), dtype=complex)
-        for term in op.op:
+        # an identity is the same on every site, and a number in a sum of
+        # operators is one on site 1, outside a one-site cell
+        terms = [[t[0]] + [f for f in t[1:] if f[0] != "Id"] for t in op.op]
+        for term in terms:
             for name, site in term[1:]:
                 if not (0 <= site < n_uc):
                     raise ValueError(
@@ -1711,6 +1724,24 @@ class Infinite_Many_Body_Chain:
                     caller, self.site_types, other.site_types))
         return other._python_state(caller)
 
+    def _pyitensor_sites(self):
+        """The sites of the unit cell as a pyitensor SiteX."""
+        from .pyitensor.sites import SiteX
+        return SiteX(list(self.site_types))
+
+    def _cell_parities(self, n_cell):
+        """The diagonals of the fermion parity on the tensors that overlap
+        compares, or None on a chain without fermionic sites: of the whole
+        grouped cell under gs_method="vumps", of each of the n_cell sites
+        under gs_method="idmrg"."""
+        from .pyitensor.idmrg_excitations import cell_parity
+        sites_uc = self._pyitensor_sites()
+        whole = cell_parity(sites_uc, self.n_uc)
+        if whole is None: return None
+        if self.gs_method == "vumps": return [whole]
+        return [np.real(np.diag(sites_uc.site_type(k % self.n_uc + 1)
+                                .matrix("F"))) for k in range(n_cell)]
+
     def overlap(self, other):
         """The fidelity per site of two infinite chains on the same unit
         cell, a real number between 0 and 1: the spectral radius of the
@@ -1728,6 +1759,12 @@ class Infinite_Many_Body_Chain:
         spin-flipped copy on the TFIM give +0.456 and -0.456), which is a
         sign that alternates with the number of sites and not a
         degeneracy of the fidelity.
+
+        On a chain with fermionic sites the two states are also compared
+        after the fermion parity of one of them, and the larger number is
+        returned. In a topological phase the MPS is one of two states that
+        the parity exchanges, with the same averages of every operator
+        that conserves it, so they are one state of the fermions.
 
         itensor_version="python" (both gs_method) and itensor_version=3
         (gs_method="vumps"). Under gs_method="idmrg" the two
@@ -1758,6 +1795,7 @@ class Infinite_Many_Body_Chain:
                     "dimension mismatch ({} and {})".format(
                         state_a.AL.shape[1], state_b.AL.shape[1]))
             n_a, n_sites = 1, self.n_uc
+        parity = self._cell_parities(n_a)
         # The spectral radius for the two self-overlaps as well: the
         # fixed-point solvers refuse a tied dominant eigenvalue, which the
         # iDMRG state of a symmetry-broken phase (a cat of the two ordered
@@ -1766,6 +1804,11 @@ class Infinite_Many_Body_Chain:
             idmrg._transfer_chain(cell_a, n_a, bra_list=cell_b))
         rad_aa = _transfer_spectral_radius(idmrg._transfer_chain(cell_a, n_a))
         rad_bb = _transfer_spectral_radius(idmrg._transfer_chain(cell_b, n_a))
+        if parity is not None:
+            flipped = [idmrg._as_lpr(B)*parity[k][None, :, None]
+                       for k, B in enumerate(cell_b)]
+            rad_ab = max(rad_ab, _transfer_spectral_radius(
+                idmrg._transfer_chain(cell_a, n_a, bra_list=flipped)))
         f = rad_ab/np.sqrt(rad_aa*rad_bb)
         return float(f**(1.0/n_sites))
 

@@ -460,7 +460,8 @@ def _sum_sigma(chain, basis, C, e0, Hb):
     from ..mpssum import _roundoff
     ROUNDOFF = _roundoff(chain)  # 8 eps sqrt(L), as MPSSum takes it
     s = chain._session
-    Hs = chain.hamiltonian - e0*multioperator.identity()
+    from ..multioperatortk.staticoperator import symbolic
+    Hs = symbolic(chain.hamiltonian) - e0*multioperator.identity()
     terms = Hs.to_terms()
     WH = float(sum(abs(c) for c, _ in terms))
     M = s.build_operator(terms)

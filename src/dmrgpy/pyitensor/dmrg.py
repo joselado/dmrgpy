@@ -1227,7 +1227,7 @@ def _bond_projections(penalty_states, left_ov, right_ov, i):
 
 def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, weight,
                                   penalty=None, budget=None, shift=0.0,
-                                  noise=0.0):
+                                  noise=0.0, lanczos=None):
     """Same as _local_ground_state, but the matvec also adds
     weight*sum_k|proj_k><proj_k| (see this section's module-level note).
     penalty, when given, is (P, PL, PLbra, PR, PRbra) as in
@@ -1235,7 +1235,9 @@ def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, wei
     diagonal is taken out of the Davidson stop scale too. budget is the
     Davidson step budget, floored by niter; None takes
     DAVIDSON_NITER_PENALIZED, and dmrg_excited passes _penalized_budget's
-    value for the sweep. noise is that of _local_ground_state."""
+    value for the sweep. noise is that of _local_ground_state. lanczos,
+    when given, takes that many Lanczos steps in place of the Davidson
+    ones."""
     if budget is None:
         budget = DAVIDSON_NITER_PENALIZED
     matvec_H, order_in, shape, x0 = two_site_heff(L, Lbra, H, ket, i, R, Rbra,
@@ -1261,6 +1263,8 @@ def _local_ground_state_penalized(L, Lbra, R, Rbra, H, ket, i, niter, projs, wei
         Hmat = _xp.column_stack([matvec(basis[:, k]) for k in range(dim)])
         w, v = _xp.linalg.eigh((Hmat + Hmat.conj().T) / 2)
         eval0, evec0 = w[0], v[:, 0]
+    elif lanczos:
+        eval0, evec0 = _lanczos_ground_state(matvec, x0, lanczos)
     else:
         # The Sweeps schedule's own niter (e.g. ITensor's usual default of
         # 2) is deliberately small -- it relies on DMRG's many sweeps to
@@ -1304,8 +1308,10 @@ def _penalized_budget(sweep_i, nsweep):
     """Davidson step budget of dmrg_excited's sweep sweep_i (0-based) out
     of nsweep: DAVIDSON_NITER_PENALIZED on the last PENALIZED_FULL_SWEEPS
     sweeps, so on every sweep when nsweep <= PENALIZED_FULL_SWEEPS, and
-    DAVIDSON_NITER_PENALIZED_EARLY before them. The module values are read
-    at call time."""
+    DAVIDSON_NITER_PENALIZED_EARLY before them. The first sweep of a fresh
+    excited state takes Lanczos steps instead (FRESH_SWEEP_LANCZOS), and
+    this budget is not read there. The module values are read at call
+    time."""
     if sweep_i >= nsweep - PENALIZED_FULL_SWEEPS:
         return DAVIDSON_NITER_PENALIZED
     return DAVIDSON_NITER_PENALIZED_EARLY
@@ -1371,7 +1377,10 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     (_noisy_start), as that of a fresh ground-state solve. psi has to be a
     fresh start. Without it a level that the bonds of the start do not
     hold was missed: on a boson chain in a sector the second level was
-    absent in 5 of 6 solves, with no sign of it.
+    absent in 5 of 6 solves, with no sign of it. The local
+    solves of that sweep are Lanczos ones (FRESH_SWEEP_LANCZOS steps), as in
+    a fresh plain solve: the Davidson steps settle in one block of a charge
+    before the sweep has seen the chain.
 
     stop_scale, when given with EXCITED_STOP_TOL set, ends the sweeps
     early once they no longer move the state: every local eigenvalue of a
@@ -1445,7 +1454,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0)
+                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0,
+                lanczos=FRESH_SWEEP_LANCZOS if sweep_i == 0 else None)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
                                    gram=_DMRG_SPLIT_GRAM)
@@ -1469,7 +1479,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             projs = _bond_projections(penalty_states, left_ov, right_ov, i)
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
-                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0)
+                budget=budget, shift=shift, noise=noise if sweep_i == 0 else 0.0,
+                lanczos=FRESH_SWEEP_LANCZOS if sweep_i == 0 else None)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
                                    gram=_DMRG_SPLIT_GRAM)

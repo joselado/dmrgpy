@@ -244,6 +244,11 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
     is not returned. A, B and B, A name one coupling; if any other product shares the
     matrix of one with a nonzero coupling, the data do not say which of
     them carries it, and ValueError names them.
+
+    A product left out, nearly parallel to the identity for example, can
+    still carry a part of H that the others do not. The call then warns,
+    with the share of H on the manifold that the couplings miss
+    (LOST_SHARE).
     """
     es, ws = get_manifold(self, n, mode=mode)
     vs = project_manifold(ws, projector) # model-space basis |n~>
@@ -258,6 +263,7 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
     if applied: left, right = applied_operators(vs, op)
     ops = {"Id": np.identity(len(es))}
     same = dict() # the products left out, by the one kept in their place
+    every = [ops["Id"]] # all of them, for the share of H they reach
     for key1 in op: # use just the quadratic operators
         for key2 in op:
             if method == "single":
@@ -268,6 +274,7 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
             else:
                 m = get_representation(vs, op[key1]*op[key2])
             if np.sum(np.abs(m)) < 1e-7: continue # zero on the manifold
+            every.append(m)
             kept = parallel_matrix(m, ops)
             if kept is None: ops[(key1, key2)] = m
             elif kept != "Id" and {key1, key2} != set(kept):
@@ -285,7 +292,42 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
             "larger manifold (bigger n)."
             % "; ".join(", ".join("*".join(map(str, k)) for k in group)
                         for group in unclear))
+    warn_lost_share(h, list(ops.values()), every,
+                    level_accuracy(self, mode, es[0])[0])
     return coef
+
+
+# share of the traceless part of H on the manifold that the couplings may
+# miss, next to a fit with every product, before
+# get_effective_hamiltonian_couplings warns
+LOST_SHARE = 0.1
+
+
+def warn_lost_share(h, kept, every, accuracy):
+    """Warn when the products left out of a fit (every is all of them) carry a part of h that the
+    ones kept do not reach."""
+    def vector(m): # without its energy offset
+        return matrix2vector(m - np.trace(m)/len(m)*np.identity(len(m)))
+    y = vector(np.asarray(h))
+
+    def residual(ms): # with every product at one size, a small one counts
+        vs = [vector(np.asarray(m)) for m in ms]
+        vs = [v/np.linalg.norm(v) for v, m in zip(vs, ms)
+              if np.linalg.norm(v) > 1e-9*np.linalg.norm(m)]
+        if not vs: return np.linalg.norm(y)
+        D = np.array(vs).T
+        return np.linalg.norm(y - D@np.linalg.lstsq(D, y, rcond=1e-6)[0])
+    size = np.linalg.norm(y)
+    if size <= len(h)*accuracy: return
+    lost = (residual(kept) - residual(every))/size
+    if lost > LOST_SHARE:
+        import warnings
+        warnings.warn("effectivehamiltonian: these couplings miss %.0f%% of "
+                      "the Hamiltonian on this manifold, which products "
+                      "nearly parallel to the identity or to another one "
+                      "carry. Fit them with get_heff(operators=...), or take "
+                      "a larger manifold (bigger n)" % (100*lost),
+                      RuntimeWarning, stacklevel=3)
 
 
 def applied_operators(vs, op):

@@ -498,6 +498,141 @@ def _lowest_field_state(sites, sector, field):
     return plan[::-1]
 
 
+# _lowest_diagonal_state(): the partial states it keeps per site (above that
+# it prunes and is not exact), the difference between energies it takes as
+# equal, in units of the largest coefficient of H, and the size of
+# the site block an offdiagonal term of the tie break may span
+SWEEP_STATES = 4096
+SWEEP_TIE = 1e-12
+SWEEP_TIE_BLOCK = 64
+
+
+def _lowest_diagonal_state(sites, sector, terms, resolved, spans):
+    """(plan, exact): the product state of the sector (0-based site states)
+    of least <p|H|p>, by one sweep over the sites. Of all the partial states
+    with the same charge and the same states on the sites that a later term
+    still reads, only the lowest one is kept, which loses nothing. So the
+    answer is exact as long as at most SWEEP_STATES of them are held; above
+    that the lowest ones of each charge are kept and exact is False (long
+    range terms, many charges). plan is None when the sector is empty.
+
+    Equal energies are common (one electron per orbital with any spins), and
+    the state is the start of a solve. There the state that H moves most is
+    taken, by sum |c|^2 |t|p>|^2 over the offdiagonal terms t, which is a sum
+    of products of site functions as well: the Neel state and not a domain."""
+    n = sites.length()
+    names = tuple(k for k, _ in sector)
+    target = np.array([v for _, v in sector], dtype=np.int64)
+    q = [np.array([sites.state_charge(i, st, names)
+                   for st in range(1, sites.dim(i) + 1)],
+                  dtype=np.int64).reshape(sites.dim(i), len(names))
+         for i in range(1, n + 1)]
+    lo = np.zeros((n + 1, len(names)), dtype=np.int64)
+    hi = lo.copy()
+    for i in range(n - 1, -1, -1):
+        lo[i], hi[i] = lo[i + 1] + q[i].min(axis=0), hi[i + 1] + q[i].max(axis=0)
+    # every term as weight * prod_j f_j(state of site j), without constants
+    ends, ties = [[] for _ in range(n)], [[] for _ in range(n)]
+    scale = 0.0 # the largest coefficient that is not a constant
+
+    def add(to, c, factors, first):
+        nonlocal scale
+        fs = []
+        for j, x in enumerate(factors):
+            if np.ptp(x.real) == 0 and np.ptp(x.imag) == 0:
+                c = c*x[0]
+            else:
+                fs.append((first - 1 + j, x))
+        if fs and c != 0:
+            to[fs[-1][0]].append((c, fs))
+            if to is ends:
+                scale = max(scale, abs(c))
+    for t, mats, (first, last) in zip(terms, resolved, spans):
+        ms = [np.asarray(m) for m in mats[first - 1:last]]
+        d = [np.diag(m).astype(complex) for m in ms]
+        if all(np.any(x) for x in d):
+            add(ends, t.coef, d, first)
+        elif np.prod([m.shape[0] for m in ms[1:]], dtype=float) <= SWEEP_TIE_BLOCK:
+            add(ties, -abs(t.coef)**2,
+                [np.sum(np.abs(m)**2, axis=0).astype(complex) for m in ms],
+                first)
+    run = lambda tie: _sweep_diagonal(sites, q, target, lo, hi, ends, tie,
+                                      SWEEP_TIE*scale)
+    plan, exact, e = run(ties)
+    if not exact and any(ties): # the moves keep more sites open
+        bare, exact, low = run([[] for _ in range(n)])
+        # the pruned sweep keeps its choice where it is as low
+        if plan is None or (bare is not None and e > low + SWEEP_TIE*scale*n):
+            plan = bare
+    return plan, exact
+
+
+def _sweep_diagonal(sites, q, target, lo, hi, ends, ties, step):
+    """The sweep of _lowest_diagonal_state(): q[i] the charges of the states
+    of site i, target those of the sector, lo and hi the range that the
+    sites from i on can add, ends[i] and ties[i] the terms (c, [(j, f_j)])
+    that end at site i, of the energy and of the choice between energies
+    equal to step. Returns the plan, whether it is exact, and its energy."""
+    n, names = len(q), range(q[0].shape[1])
+    until = np.arange(n) # the last site that reads the state of a site
+    for i in range(n):
+        for _, fs in ends[i] + ties[i]:
+            for j, _ in fs:
+                until[j] = max(until[j], i)
+    rng = np.random.RandomState(99)
+    code = [rng.randint(1, 2**62, size=len(x), dtype=np.int64).astype(np.uint64)
+            for x in q]
+    qcode = rng.randint(1, 2**62, size=len(names), dtype=np.int64).astype(np.uint64)
+    plans = np.zeros((1, 0), dtype=np.int16)
+    charge, exact = np.zeros((1, len(names)), dtype=np.int64), True
+    e, tie = np.zeros(1), np.zeros(1)
+
+    def level(e): # equal energies differ by rounding
+        return np.floor(e/step + .377) if step > 0 else e
+    for i in range(n):
+        d = len(q[i])
+        new = np.tile(np.arange(d), len(plans))
+        plans = np.concatenate([np.repeat(plans, d, axis=0),
+                                new[:, None].astype(np.int16)], axis=1)
+        charge = np.repeat(charge, d, axis=0) + q[i][new]
+        e, tie = np.repeat(e, d), np.repeat(tie, d)
+        ok = np.all((charge + lo[i + 1] <= target)
+                    & (charge + hi[i + 1] >= target), axis=1)
+        plans, charge, e, tie = plans[ok], charge[ok], e[ok], tie[ok]
+        if len(plans) == 0:
+            return None, exact, np.inf
+
+        def added(ts):
+            out = np.zeros(len(plans))
+            for c, fs in ts:
+                w = np.full(len(plans), c, dtype=complex)
+                for j, x in fs:
+                    w *= x[plans[:, j]]
+                out += w.real
+            return out
+        e, tie = e + added(ends[i]), tie + added(ties[i])
+        with np.errstate(over="ignore"):
+            qkey = (charge.astype(np.uint64)*qcode).sum(axis=1, dtype=np.uint64)
+            key = qkey.copy()
+            for j in range(i + 1):
+                if until[j] > i:
+                    key += code[j][plans[:, j]]
+        order = np.lexsort((tie, level(e), key))
+        keep = order[np.concatenate(
+            [[True], key[order][1:] != key[order][:-1]])]
+        if len(keep) > SWEEP_STATES:
+            exact = False
+            keep = keep[np.lexsort((tie[keep], level(e[keep]), qkey[keep]))]
+            starts = np.flatnonzero(np.concatenate(
+                [[True], qkey[keep][1:] != qkey[keep][:-1]]))
+            rank = np.arange(len(keep)) - np.repeat(
+                starts, np.diff(np.append(starts, len(keep))))
+            keep = keep[np.lexsort((e[keep], rank))[:SWEEP_STATES]]
+        plans, charge, e, tie = plans[keep], charge[keep], e[keep], tie[keep]
+    best = np.lexsort((tie, level(e)))[0]
+    return [int(x) for x in plans[best]], exact, e[best]
+
+
 def bound_tolerance(terms, rtol):
     """How far a solve has to be above a product state to be wrong: rtol
     times the sum of |c| of the terms that are not constant, with the
@@ -514,27 +649,35 @@ def bound_tolerance(terms, rtol):
 def lowest_product_state(sites, sector, ampo, k, seed=0):
     """(E, plan): the lowest <p|H|p> found over product states p of the
     sector, H the operator of ampo, and the state (0-based site states). E
-    is a variational bound on the lowest energy of the sector. The states
-    are k draws of sector_state_arrangements() and the lowest state of the
-    one-site part of H (_lowest_field_state), which is the ground state of
-    the sector when H is a sum of diagonal one-site terms, and the lowest of
-    them goes down by swaps of two sites. The draws alone hold a state with
-    one electron per orbital with probability 2^n/binom(2n, n) each."""
+    is a variational bound on the lowest energy of the sector. It is the
+    lowest one of all, from _lowest_diagonal_state(), unless H has diagonal
+    terms of so long a range, or so many charges, that this sweep prunes.
+    Then k draws of sector_state_arrangements() and the lowest state of the
+    one-site part of H (_lowest_field_state) are searched too, and the lowest
+    of them all goes down by swaps of two sites. The draws alone missed the
+    pattern of domains of an easy-axis ferromagnet of 20 spins in random
+    fields in most cases, and hold a state with one electron per orbital
+    with probability 2^n/binom(2n, n) each."""
     from .mpobuilder import _resolve_terms
     n = sites.length()
     terms = [t for t in ampo.terms if t.coef != 0]
     resolved, spans = _resolve_terms(terms, sites)
+    swept, exact = _lowest_diagonal_state(sites, sector, terms, resolved,
+                                          spans)
     diags = [[np.diag(np.asarray(m)) for m in mats[first - 1:last]]
              for mats, (first, last) in zip(resolved, spans)]
     field = [np.zeros(sites.dim(i)) for i in range(1, n + 1)]
     for t, d, (first, last) in zip(terms, diags, spans):
         if first == last:
             field[first - 1] = field[first - 1] + np.real(t.coef*d[0])
-    plans = [[s - 1 for s in plan] for plan in
-             sector_state_arrangements(sites, sector, k, seed=seed)]
-    low = _lowest_field_state(sites, sector, field)
-    if low is not None:
-        plans.append(low)
+    if exact and swept is not None:
+        plans = [swept]
+    else:
+        plans = [[s - 1 for s in plan] for plan in
+                 sector_state_arrangements(sites, sector, k, seed=seed)]
+        for low in (swept, _lowest_field_state(sites, sector, field)):
+            if low is not None:
+                plans.append(low)
     plans = np.unique(np.array(plans, dtype=int), axis=0)
     # only the terms with a diagonal part count
     kept = [(t.coef, d, first) for t, d, (first, _) in
@@ -550,6 +693,12 @@ def lowest_product_state(sites, sector, ampo, k, seed=0):
         return out
     e = energies(plans)
     best = int(np.argmin(e.real))
+    if swept is not None: # of equal ones, that of the sweep
+        s = int(np.flatnonzero(np.all(plans == np.array(swept), axis=1))[0])
+        if e.real[s] <= e.real[best] + 1e-12*sum(abs(c) for c, *_ in kept):
+            best = s
+    if exact and swept is not None:
+        return float(e.real[best]), [int(x) for x in plans[best]]
     # descent from the lowest one: swap the states of two sites with the same
     # charges, which keeps the sector, while the energy goes down
     p, low_e, still = plans[best].copy(), float(e.real[best]), 0
@@ -748,7 +897,7 @@ def sector_product_mps(sites, states):
     return psi
 
 
-def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
+def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False, first=()):
     """The starting state for a sector-mode solve: a normalized random
     superposition of up to `m` in-sector product states.
 
@@ -771,6 +920,10 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     equal-weight start returned the *highest* state of the sector instead
     of the lowest. Random coefficients break that symmetry while staying
     exactly in the sector, since every term of the sum is.
+
+    first is a list of plans (1-based site states) that hold 90 percent of
+    the weight of the sum, next to the drawn ones: Chain.nhdmrg takes the
+    lowest product state of a block of a charge that the sector does not fix.
 
     real=True draws real coefficients, for the float64 solves of a real
     Hamiltonian (Chain.gs_energy, the block route of qndmrg.py,
@@ -800,7 +953,7 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     plans = sector_state_arrangements(sites, sector, 4 * m + 8, seed=seed)
     # distinct plans only: the sweep below takes them as orthonormal states
     unique, seen = [], set()
-    for plan in plans:
+    for plan in [*first, *plans]:
         key = tuple(plan)
         if key not in seen:
             seen.add(key)
@@ -808,6 +961,9 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False):
     rng = np.random.RandomState(9876 + int(seed))
     coefs = np.array([rng.randn() if real else complex(rng.randn(), rng.randn())
                       for _ in unique])
+    if len(first):
+        nf = sum(tuple(p) in {tuple(q) for q in first} for p in unique)
+        coefs[:nf] = 3*np.sqrt((np.sum(np.abs(coefs[nf:])**2) + 1e-300)/nf)
     arrays, labels, g = _compress_product_states(
         sites, sector, np.array(unique) - 1, coefs, m, cutoff, real)
     # under backend.set_pad_bonds every bond is padded with zeros, as by svd()

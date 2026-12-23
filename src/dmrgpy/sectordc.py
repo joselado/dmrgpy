@@ -396,11 +396,12 @@ def _sector_states(self, clone, reference, target, nex, **kwargs):
 
 def _reference_key(self, reference):
     """The cache key of a reference sector: everything that changes its
-    ground state (the sector, the Hamiltonian's identity, the DMRG
-    accuracy settings and the backend)."""
+    ground state (the sector, the Hamiltonian's identity, the solver
+    settings and the backend)."""
+    from .groundstate import solver_key
     return (tuple(sorted(reference.items())), id(self.hamiltonian),
-            self.itensor_version, self.maxm, self.nsweeps, self.cutoff,
-            self.noise)
+            self.itensor_version, solver_key(self),
+            getattr(self, "excited_gram_schmidt", False))
 
 
 def _charge_ground_energy(self, reference, sector):

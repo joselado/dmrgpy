@@ -641,6 +641,8 @@ class Many_Body_Chain():
       object. Called from every get_ED_obj(): restart() (which
       set_conserved_sector calls) drops the cached ED object, so the
       sector is applied exactly once, when the object is rebuilt."""
+      # the order of the sites is the order of the basis of its states
+      edobj.site_codes = tuple(int(s) for s in self.sites)
       sector = getattr(self,"conserved_sector",None)
       if not sector: return edobj
       edobj.set_conserved_sector(sector,self.get_sector_charge_operators())
@@ -844,6 +846,9 @@ class Many_Body_Chain():
       if self.wf0 is not None and (pending is not None or current):
           groundstate.mark_injected(self,self.wf0,
                   reconverge=(pending=="reconverge"),supplied=supplied)
+      elif hasattr(self._session,"drop_promoted_gs"):
+          # a setting changed since the solve: its energy answers no more
+          self._session.drop_promoted_gs()
   def import_mps(self,wf,project=False):
       """The state wf as a state of this chain: wf may come from
       another backend (v3, "python" or julia_live), from another chain
@@ -1040,8 +1045,9 @@ class Many_Body_Chain():
                + self.toMPO(Sz)*self.toMPO(Sz)
           self.set_hamiltonian(self.toMPO(H) + g*S2)
 
-      stays compact at any system size. Only itensor_version=3 implements
-      it (Chain::set_hamiltonian_mpo); other backends raise. Note it is a
+      stays compact at any system size. itensor_version=3 takes the MPO as
+      it is (Chain::set_hamiltonian_mpo), and "python" the terms of its
+      recipe (StaticOperator.multioperator); other backends raise. It is a
       structural convenience rather than automatically a speedup --
       ITensor's toMPO already compresses a term list well (measured: 6.7x
       the terms cost 1.4x the sweep time on a spinful chain), so reach for
@@ -1171,12 +1177,15 @@ class Many_Body_Chain():
       if isinstance(H,StaticOperator) and H is self.hamiltonian:
           H = groundstate.own_hamiltonian(self)
       cache = getattr(self,'_is_hermitian_cache',None)
-      if cache is not None and cache[0] is H:
+      # the probe draws its state from the conserved sector, so its verdict
+      # holds there only: i*Sz_tot is zero at Sz=0 and not at Sz=2
+      sector = tuple(sorted((self.conserved_sector or {}).items()))
+      if cache is not None and cache[0] is H and cache[2]==sector:
           return cache[1]
       from .mpsalgebra import is_hermitian
       if isinstance(H,StaticOperator) and H.proven_hermitian(): out = True
       else: out = is_hermitian(self,H)
-      self._is_hermitian_cache = (H,out)
+      self._is_hermitian_cache = (H,out,sector)
       return out
   def vev_MB(self,MO,**kwargs):
       """
@@ -1895,9 +1904,18 @@ class Many_Body_Chain():
       has no session, follows the same contract through its own solver
       (groundstate._gs_energy_julia); it used to store the state only, and
       the next read solved from a random start and replaced it. wf=None
-      drops a pending injected state, so the next read solves. Nothing is
+      drops the state that was set, also when it was read already, so the
+      next read solves from a fresh start. Nothing is
       computed here. See groundstate.mark_injected() for the mechanism."""
       if wf is None:
+        # a set state that was read, or swept from, is the session's too, and
+        # an eigenstate of H does not leave the sweeps that start from it
+        if hasattr(self._session,"clear_wavefunction"):
+            self._session.clear_wavefunction()
+            self.wf0 = None
+            self.skip_dmrg_gs = False
+        self._drop_ED_obj() # an ED state set by hand is kept there
+        self._gs_supplied = False
         self.computed_gs = False
         self.gs_from_file = False # no stored state to start from
         self._gs_injected = None

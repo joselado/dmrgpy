@@ -285,3 +285,47 @@ def test_a_level_at_zero_is_not_lost_by_the_sparse_searches():
     w, v = algebra.hermitian_edge(-H, which="LA")
     assert abs(w[0]) < 1e-9
     assert abs(abs(v[0, 0]) - 1.) < 1e-9
+
+
+@pytest.mark.parametrize("phase", [0., .7])
+@pytest.mark.parametrize("same", [True, False])
+def test_kpm_moments_are_the_chebyshev_sums(phase, same):
+    """mu_k = <vj|T_k(H)|vi>, for a real and for a complex H."""
+    from dmrgpy.algebra import kpm
+    rng = np.random.default_rng(3)
+    a = rng.normal(size=(40, 40)) + 1j*np.sin(phase)*rng.normal(size=(40, 40))
+    h = a + a.conj().T
+    h = h/(1.05*np.max(np.abs(np.linalg.eigvalsh(h))))
+    vi = rng.normal(size=40) + 1j*np.sin(phase)*rng.normal(size=40)
+    vj = vi if same else rng.normal(size=40)
+    e, u = np.linalg.eigh(h)
+    w = (u.T@vj.conj())*(u.conj().T@vi)
+    for n in (1, 2, 3, 30, 31):
+        exact = [np.sum(w*np.cos(k*np.arccos(e))) for k in range(n)]
+        got = kpm.get_moments_vivj_python(h, vi, vj, n=n)
+        assert np.max(np.abs(got - exact)) < 1e-10
+
+
+@pytest.mark.parametrize("dm", [0., .3])
+def test_correction_vector_above_two_thousand_states(dm):
+    """The pair of resolvents of 11 spins against a direct solve."""
+    from scipy.sparse import identity
+    from scipy.sparse.linalg import spsolve
+    from dmrgpy import spinchain
+    from dmrgpy.edtk import dynamics
+    n, w, delta = 11, .4, .2
+    sc = spinchain.Spin_Chain(["S=1/2"]*n)
+    h = .3*sc.Sz[0]
+    for i in range(n - 1):
+        h = h + sc.Sz[i]*sc.Sz[i + 1] + .2*sc.Sx[i]*sc.Sx[i + 1]
+        h = h + dm*(sc.Sx[i]*sc.Sy[i + 1] - sc.Sy[i]*sc.Sx[i + 1])
+    ed = sc.get_ED_obj()
+    H, A = ed.get_operator(h).tocsc(), ed.get_operator(sc.Sz[5]).tocsc()
+    v = np.random.default_rng(1).normal(size=2**n)
+    v = v/np.linalg.norm(v)
+    one = identity(2**n, format="csc", dtype=complex)
+    got = dynamics.solve_cv_pair(H, v, A, A, w, delta=delta)
+    b = A@v
+    exact = [b@spsolve((w + s*1j*delta)*one - H, b) for s in (1, -1)]
+    # only the difference enters the correlator
+    assert got[0] - got[1] == pytest.approx(exact[0] - exact[1], abs=1e-6)

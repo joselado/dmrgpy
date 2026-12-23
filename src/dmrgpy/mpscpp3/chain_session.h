@@ -660,6 +660,30 @@ state_vanishes(MPS const& x)
     return false;
     }
 
+// Whether a link of the two states has its arrow the other way round. It
+// follows from the route that made the state (MPS::position(), or the
+// density matrices of applyMPO), and ITensor's sum() of two states centered
+// on one site takes the arrows of the first: with different ones it reads a
+// block that does not exist, and the process stops (the KPM recursion with
+// the energy truncation in a sector, 2026-12-23).
+static inline bool
+arrows_differ(MPS const& a, MPS const& b)
+    {
+    for (int j=1;j<length(a);++j)
+        {
+        auto la = linkIndex(a,j), lb = linkIndex(b,j);
+        if (la && lb && la.dir()!=lb.dir()) return true;
+        }
+    return false;
+    }
+
+// the same gauge sweeps on every state, so the same arrows
+static inline void
+common_arrows(MPS& x)
+    {
+    x.position(1); x.position(length(x)); x.position(1);
+    }
+
 static inline MPS
 sum_states(MPS const& a, MPS const& b, Args const& args)
     {
@@ -667,6 +691,12 @@ sum_states(MPS const& a, MPS const& b, Args const& args)
         {
         if (state_vanishes(b)) return a;
         if (state_vanishes(a)) return b;
+        if (arrows_differ(a,b))
+            {
+            auto x = a, y = b;
+            common_arrows(x); common_arrows(y);
+            return sum(x,y,args);
+            }
         }
     return sum(a,b,args);
     }
@@ -679,6 +709,12 @@ sum_states(std::vector<MPS> const& terms, Args const& args)
     for (auto const& x : terms) if (!state_vanishes(x)) kept.push_back(x);
     if (kept.empty()) return terms[0];
     if (kept.size()==1) return kept[0];
+    for (std::size_t k=1;k<kept.size();++k)
+        if (arrows_differ(kept[0],kept[k]))
+            {
+            for (auto& x : kept) common_arrows(x);
+            break;
+            }
     return sum(kept,args);
     }
 
@@ -1385,7 +1421,15 @@ class Chain
         double up = 1.0;
         auto H = mpo_from_terms(terms,&up);
         set_hamiltonian_mpo(H);
-        hscale_up_ = up; // after: the MPO route resets both
+        hscale_up_ = up; // after: the MPO route resets all three
+        hunit_ = 0.0;
+        for (auto const& t : terms)
+            {
+            bool constant = true;
+            for (auto const& f : t.factors) constant = constant && f.name=="Id";
+            if (!constant) hunit_ = std::max(hunit_,std::abs(t.coef));
+            }
+        if (hunit_==0.0) hunit_ = 1.0; // H is a constant
         h_skips_a_site_ = terms_skip_a_site(terms);
         }
 
@@ -1436,6 +1480,7 @@ class Chain
                 "setting). Build it again on this chain with toMPO().");
         H_ = H;
         hscale_up_ = 1.0;
+        hunit_ = 0.0; // no terms to read it from
         h_skips_a_site_ = true; // no term list to read it from
         have_H_ = true;
         have_wf0_energy_ = false; // any cached energy is now stale
@@ -1715,17 +1760,36 @@ class Chain
         auto psi0 = wf0_;
         psi0.normalize();
         wfs.push_back(psi0);
-        double weight = bandwidth()*scale_lagrange;
+        // With one energy for every state (one electron and no hopping) the
+        // bandwidth is zero, and without a floor nothing keeps the states
+        // apart: they came out as random vectors that overlap.
+        double top = maximum_energy(), width = bandwidth();
+        double floor = 1e-3*hunit_;
+        if (hunit_==0.0 && width<=1e-10*std::abs(top)) // an MPO with one energy
+            floor = 1e-3*std::abs(top);
+        double weight = std::max(width,floor)*scale_lagrange;
+        if (weight==0.0) weight = 1e-3*scale_lagrange; // H = 0 as an MPO
         // The overlap penalty is an energy, so it scales with the operator
         // the solver sees (see solver_hamiltonian()).
         auto Hs = solver_hamiltonian(H_);
         for (int i=1;i<n;i++)
             {
-            MPS psi1 = fresh_start(maxm_);
-            auto args = dmrg_args();
-            args.add("Weight",weight*hscale_up_);
-            dmrg(psi1,Hs,wfs,sweeps,args);
-            psi1.normalize();
+            // A solve can end in a state already found, pushed up by the
+            // penalty: where H conserves a charge that the sector does not
+            // fix, no local solve leaves it. It is then done again from new
+            // starts (chain.py's TRAPPED_WEIGHT).
+            MPS psi1;
+            for (int attempt=0;attempt<excited_tries_;attempt++)
+                {
+                psi1 = fresh_start(maxm_);
+                auto args = dmrg_args();
+                args.add("Weight",weight*hscale_up_);
+                dmrg(psi1,Hs,wfs,sweeps,args);
+                psi1.normalize();
+                double found = 0.0;
+                for (auto& w : wfs) found += std::norm(innerC(w,psi1));
+                if (found<=1e-2) break;
+                }
             wfs.push_back(psi1);
             }
         if (do_gram_schmidt) wfs = gram_schmidt(wfs);
@@ -1999,16 +2063,20 @@ class Chain
     NHDMRGResult
     nhdmrg(std::vector<MOTerm> const& terms_h,
            std::vector<MOTerm> const& terms_hadj,
-           int krylovdim=20, int restarts=2)
+           int krylovdim=20, int restarts=2,
+           std::vector<std::vector<int>> const& plans={})
         {
         auto H = mpo_from_terms(terms_h);
         auto HA = mpo_from_terms(terms_hadj);
+        // plans: product states (1-based site states) that the start of a
+        // sector holds next to its random ones.
         // always a fresh random start (never wf0_): the non-Hermitian
         // energy is not a variational bound, so a rare stalled run can
         // only be detected by the caller's eigen-residual check and cured
         // by re-running -- which requires every run to draw its own
         // random initial state (see nhdmrg.py's retry loop)
-        MPS psir = default_mps();
+        MPS psir = has_sector_ ? sector_mps(std::max(1,maxm_),plans)
+                               : default_mps();
         psir.position(1);
         psir.normalize();
         // the sweep's transposed left state starts as psir itself, as the
@@ -2626,7 +2694,11 @@ class Chain
         auto ampo = ampo_from_terms(terms_h);
         auto expH = evoloperator(to_mpo_unit(ampo),dt);
         auto A = mpo_from_terms(terms_op);
+        // the state of a non-Hermitian H keeps the norm it starts with, as
+        // in evolve_and_measure_tdvp()
+        bool keep = !cbe::mpo_is_hermitian(mpo_from_terms(terms_h));
         auto psi = wf;
+        auto norm0 = std::sqrt(std::abs(innerC(psi,psi)));
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -2638,6 +2710,11 @@ class Chain
             out.correlator.push_back(innerC(psi,A,psi));
             if (fit_td) psi = apply_mpo(expH,psi,psi,args);
             else psi = apply_mpo(expH,psi,args);
+            if (keep)
+                {
+                auto nrm = std::sqrt(std::abs(innerC(psi,psi)));
+                if (nrm > 0) psi *= norm0/nrm;
+                }
             }
         out.final_wf = psi;
         return out;
@@ -8391,7 +8468,7 @@ class Chain
     // energy as the dense/randomMPS path to twelve digits on a Heisenberg
     // chain (see get_sites.h's comment).
     MPS
-    sector_mps(int m) const
+    sector_mps(int m, std::vector<std::vector<int>> const& first={}) const
         {
         // more product states than the bond dimension, distinct only, and
         // the truncating sum mixes them, as pyitensor/sector.py's sector_mps
@@ -8407,6 +8484,7 @@ class Chain
         std::mt19937 crng(sector_seed_base_ + 7919u*unsigned(sector_draws_));
         std::normal_distribution<double> normal(0.0,1.0);
         auto plans = sector_state_arrangements(k);
+        plans.insert(plans.begin(),first.begin(),first.end());
         std::vector<MPS> parts;
         parts.reserve(plans.size());
         std::set<std::vector<int>> seen;
@@ -8414,7 +8492,12 @@ class Chain
             {
             if (!seen.insert(plan).second) continue;
             auto psi = sector_product_mps(plan);
-            psi.ref(1) *= normal(crng);
+            // the plans of first hold 90 percent of the weight, as in
+            // pyitensor/sector.py
+            double c = normal(crng);
+            if (seen.size()<=first.size())
+                c = 3*std::sqrt(double(plans.size())/first.size());
+            psi.ref(1) *= c;
             parts.push_back(psi);
             }
         MPS psi = (parts.size()==1) ? parts.front()
@@ -16982,6 +17065,8 @@ class Chain
     // unit_scale_up()) or H_ came in as an MPO; what solver_hamiltonian()
     // multiplies H_ by.
     double hscale_up_ = 1.0;
+    double hunit_ = 1.0; // the largest coefficient of H, constants left out
+    int excited_tries_ = 10; // solves of an excited state trapped in a found one
     // whether a term of H_ acts on sites further apart than two neighbours
     // (terms_skip_a_site), true when H_ came in as an MPO
     bool h_skips_a_site_ = true;

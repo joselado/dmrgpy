@@ -37,7 +37,9 @@ def get_cached_excited_states(self,n=20,scale=10.0,**kwargs):
     # the exact answer; the ED reader refuses n above it, so it is cut
     # here (DMRG raises above the dimension of the space, excited.py)
     if isinstance(self,EDchain): n = min(n,self.get_hamiltonian().shape[0])
-    key = (n,scale,getattr(self,"excited_gram_schmidt",False),params)
+    # the keywords too: a crude search is not the answer of a finer one
+    key = (n,scale,getattr(self,"excited_gram_schmidt",False),params,
+           repr(sorted(kwargs.items())))
     cache = getattr(self,"_dcex_excited_cache",None)
     if cache is not None and cache[0]==key:
         return cache[1]

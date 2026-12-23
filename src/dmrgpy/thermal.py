@@ -110,10 +110,12 @@ class Thermal_Spin_Chain():
             # 1e-5 in absolute units got its ground state at every T
             erange = None
             if 0.<T<np.inf: erange = self._kept_solve("edges",
-                    lambda: band_edges(self.MBChain,self.hamiltonian))
+                    lambda: purified_band_edges(self.MBChain,self.hamiltonian))
             if T>0. and (erange is None or T>1e-5*(erange[1]-erange[0])):
                 def singlets(): # the fully entangled WF
                     self.MBChain.set_hamiltonian(h) # singlet Hamiltonian
+                    if _on_physical_sites(self.MBChain):
+                        return singlet_product(self.MBChain)
                     return self.MBChain.get_gs()
                 wf = self._kept_solve("singlets",singlets)
                 # a "python" MPS is evolved in place, so hand out a copy;
@@ -238,6 +240,45 @@ def band_edges(sc,h):
     mbc.set_hamiltonian(-1*h) ; emax = -mbc.gs_energy()
     emin, emax = float(np.real(emin)), float(np.real(emax))
     return emin, max(emin,emax)
+
+
+def _on_physical_sites(sc,h=None):
+    """Whether the purification sc (physical site k on 2k, its ancilla on
+    2k+1) can take its band edges on the physical sites alone and its start
+    in closed form: an MPS backend that reads site arrays, three physical
+    sites or more, and an h with no term on an ancilla."""
+    if sc.get_mode(mode="DMRG")=="ED": return False
+    if sc.itensor_version not in (3,"python") or len(sc.sites)<6: return False
+    return h is None or all(i%2==0 for t in h.op for (o,i) in t[1:] if o!="Id")
+
+
+def purified_band_edges(sc,h):
+    """band_edges() of the Hamiltonian h of the purification sc. h does not
+    act on the ancillas, so on the doubled chain each level is degenerate as
+    many times as they have states, and the edges come from a chain of the
+    physical sites with the same solver settings."""
+    if not _on_physical_sites(sc,h): return band_edges(sc,h)
+    from .manybodychain import Many_Body_Chain
+    phys = Many_Body_Chain([int(s) for s in sc.sites[::2]],
+                           itensor_version=sc.itensor_version)
+    for name in ("maxm","nsweeps","cutoff","noise","mpomaxm","verbose"):
+        setattr(phys,name,getattr(sc,name))
+    x = multioperator.MultiOperator()
+    x.op = [[t[0]]+[[name,i//2] for (name,i) in t[1:]] for t in h.op]
+    return band_edges(phys,x)
+
+
+def singlet_product(sc):
+    """The product over k of the singlets of the sites 2k and 2k+1,
+    sum_s (-1)^s |s>|d-1-s>/sqrt(d) with s counted from the highest Sz: the
+    ground state of sum_k S_2k.S_2k+1."""
+    from . import mpsinterop
+    arrays = []
+    for d in [int(s) for s in sc.sites[::2]]: # the site code of a spin is d
+        a = np.diag((-1.)**np.arange(d))/np.sqrt(d)
+        arrays.append(a.reshape(1,d,d).astype(complex))
+        arrays.append(np.eye(d)[::-1].reshape(d,d,1).astype(complex))
+    return mpsinterop.from_arrays(sc,arrays)
 
 
 def taylor_exp_roots(order):

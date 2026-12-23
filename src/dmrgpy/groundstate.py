@@ -549,10 +549,11 @@ def _moving_coefficients(terms):
 
 
 def _sector_product_bound(self):
-    """(E, plan, tol): the lowest product state found in the conserved
-    sector (pyitensor/sector.py's lowest_product_state) and the tolerance
-    of the comparison, or None when H conserves no charge that the sector
-    does not fix, or is an MPO without terms. Cached on the terms."""
+    """(E, plan, tol, extra): the lowest product state found in the
+    conserved sector (pyitensor/sector.py's lowest_product_state), the
+    tolerance of the comparison, and whether H conserves a charge that the
+    sector does not fix. None for an H given as an MPO without terms. Cached
+    on the terms."""
     from .multioperator import MultiOperator
     if not isinstance(self.hamiltonian,MultiOperator): return None
     sector = sorted((str(k),int(v)) for k,v in self.conserved_sector.items())
@@ -565,11 +566,10 @@ def _sector_product_bound(self):
     from .pyitensor.qndmrg import extra_charge
     sites = chain_sites(self)
     ampo = AutoMPO.from_terms(sites,sectortk.sector_terms(sites,sector,terms))
-    out = None
-    if extra_charge(sites,sector,ampo) is not None:
-        e,plan = sectortk.lowest_product_state(sites,sector,ampo,
-                                               PRODUCT_BOUND_STATES)
-        out = (e,plan,sectortk.bound_tolerance(terms,PRODUCT_BOUND_TOL))
+    e,plan = sectortk.lowest_product_state(sites,sector,ampo,
+                                           PRODUCT_BOUND_STATES)
+    out = (e,plan,sectortk.bound_tolerance(terms,PRODUCT_BOUND_TOL),
+           extra_charge(sites,sector,ampo) is not None)
     self._product_bound_cache = (sector,terms,out)
     return out
 
@@ -603,20 +603,21 @@ def _expanded_product(self,state,e):
 
 
 def check_product_bound(self,out):
-    """Check a v3 solve in a conserved sector whose H conserves a charge
-    the sector does not fix, against the lowest product state found in the
-    sector, a variational bound (_sector_product_bound). No local solve
-    leaves a block of such a charge, so a solve above the bound is in a
-    wrong one: it is solved again from that product state, the lower state
-    is kept, and a RuntimeWarning says so. Returns the energy. The bound
-    is one-sided: a wrong block below every product state is not seen.
+    """Check a v3 solve in a conserved sector against the lowest product
+    state found in the sector, a variational bound (_sector_product_bound).
+    A solve above it is in a wrong block of a charge that H conserves and
+    the sector does not fix, which no local solve leaves, or in a local
+    minimum, a wrong pattern of domains for example. It is solved again from
+    that product state, the lower state is kept, and a RuntimeWarning says
+    so. Returns the energy. The bound is one-sided: a wrong state below
+    every product state is not seen.
     "python" does the same inside its session, on a fresh start
     (pyitensor/chain.py's _extra_charge_probe)."""
     if (self.itensor_version!=3 or not PRODUCT_BOUND_STATES
             or not getattr(self,"conserved_sector",None)): return out
     bound = _sector_product_bound(self)
     if bound is None: return out
-    e,plan,tol = bound
+    e,plan,tol,extra = bound
     out0 = float(np.real(out))
     if not e<out0-tol: return out
     from . import mpsinterop
@@ -632,9 +633,10 @@ def check_product_bound(self,out):
     self._session.set_wavefunction(_expanded_product(self,start,e))
     new = self._session.gs_energy(skip_dmrg=False)
     msg = ("gs_energy: the solve in the sector ended at %.10g, above the "
-        "product state of the sector at %.10g: H conserves a charge that "
-        "the sector does not fix, and the sweeps stayed in a wrong block "
-        "of it. " % (out0,e))
+        "product state of the sector at %.10g: " % (out0,e))
+    msg += ("H conserves a charge that the sector does not fix, and the "
+        "sweeps stayed in a wrong block of it. " if extra else
+        "the sweeps stayed in a local minimum. ")
     if float(np.real(new))<out0-tol:
         out = new
         self.e0 = out
@@ -669,7 +671,8 @@ def _sector_block_starts(self):
     or None when H conserves no charge that the sector does not fix, when
     the blocks cannot be read, or when there is one block only. Cached on
     the terms."""
-    if _sector_product_bound(self) is None: return None
+    bound = _sector_product_bound(self)
+    if bound is None or not bound[3]: return None
     c = self._product_bound_cache # (sector, terms, bound), just checked
     b = getattr(self,"_block_starts_cache",None)
     if b is not None and b[0] is c[1] and b[1]==c[0]: return b[2]
@@ -1239,12 +1242,16 @@ def send_hamiltonian(self):
     """
     key,terms = _send_key(self)
     if _sent(self,key): return
-    if terms is None: # an already-built MPO
+    if terms is None and self.itensor_version=="python":
+        # its solvers read the terms: the recipe of the MPO written out
+        self._session.set_hamiltonian(own_hamiltonian(self)
+                                      .multioperator().to_terms())
+    elif terms is None: # an already-built MPO
         if not hasattr(self._session,"set_hamiltonian_mpo"):
             raise NotImplementedError(
                 "set_hamiltonian was given an already-built MPO "
                 "(StaticOperator), which this backend cannot accept -- "
-                "only itensor_version=3 implements set_hamiltonian_mpo. "
+                "itensor_version=3 and \"python\" do. "
                 "Pass a MultiOperator instead, or switch backend.")
         self._session.set_hamiltonian_mpo(key[-1])
     else:

@@ -95,6 +95,8 @@ def energy_variance(self,h,wf=None):
     from .groundstate import session_energy_variance
     var = session_energy_variance(self,h,wf)
     if var is not None: return var
+    from .multioperatortk.staticoperator import symbolic
+    h = symbolic(h)
     e = multi_vev(self,h,wf=wf)
     dh = h - e*multioperator.identity()
     old = self.maxm

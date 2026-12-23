@@ -1,5 +1,6 @@
 from .manybodychain import Many_Body_Chain
 import numpy as np
+from .multioperatortk.staticoperator import symbolic
 import scipy.linalg as lg
 from .pyfermion import mbfermion
 from .algebra import algebra
@@ -89,7 +90,7 @@ class Fermionic_Chain(Many_Body_Chain):
 
         d: the integer number of particles added (default 1).
         lagrange: the starting weight of the penalty lagrange*(N-N0-d)^2
-            (default 1). It is doubled while the lowest state misses N0+d,
+            (default: the median coefficient of H). It is doubled while the lowest state misses N0+d,
             up to 4 times the energy scale of H, where an error is raised.
         info: print each doubling of the penalty (default False).
         mode: "DMRG" or "ED"."""
@@ -295,7 +296,7 @@ def _gr_dmrg(self,es,delta,i,j):
     ground_state_on_session(self) # the chain's state, on the session too
     wf = self.get_gs()
     e0 = self.gs_energy()
-    terms_h = self.hamiltonian.to_terms()
+    terms_h = symbolic(self.hamiltonian).to_terms()
     def resolvent(A,B,zs):
         terms_a = (None if canonical.is_dagger_pair(A,B)
                    else A.get_dagger().to_terms())
@@ -594,7 +595,7 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
 
         d: the integer number of particles added (default 1).
         lagrange: the starting weight of the penalty lagrange*(N-N0-d)^2
-            (default 1). It is doubled while the lowest state misses N0+d,
+            (default: the median coefficient of H). It is doubled while the lowest state misses N0+d,
             up to 4 times the energy scale of H, where an error is raised.
         info: print each doubling of the penalty (default False).
         mode: "DMRG" or "ED"."""

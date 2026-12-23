@@ -57,6 +57,9 @@ _BUILD_CUTOFF = 1e-14  # mo_terms.h's build_mpo() never exposes a cutoff knob at
 # 4-state sector (4 Heisenberg sites at Sz=2) stopped outside it in all 3
 # tries for 3 of 8 seeds; 10 tries passed 8 of 8.
 _EXCITED_SECTOR_TRIES = 10
+# The weight of an excited state on the states found before it above which
+# its solve was trapped in one of them.
+TRAPPED_WEIGHT = 1e-2
 # Above this weight outside its sector, a solved ground state of a sector is
 # in another sector (H drives the charge away, or the penalty is too weak),
 # and Chain._settle_in_sector raises instead of projecting it back.
@@ -107,11 +110,10 @@ SECTOR_FULL_MAXM = True
 # A fresh sector solve whose H conserves a charge the sector does not fix
 # (qndmrg.extra_charge): the first sweep is Lanczos, as that of a fresh
 # plain solve (dmrg.FRESH_SWEEP_LANCZOS). Every fresh sector solve is checked
-# against the lowest diagonal energy of product states of the sector,
-# EXTRA_CHARGE_STATES draws and the lowest one of the one-site terms, a
-# variational bound (Chain._extra_charge_probe). groundstate.py's
-# check_product_bound does it for v3, only where there is such a charge: the
-# noise of its sweeps left no miss without one.
+# against the lowest product state of the sector (sector.lowest_product_state,
+# with EXTRA_CHARGE_STATES draws where its sweep is not exact), a variational
+# bound (Chain._extra_charge_probe). groundstate.py's check_product_bound does
+# it for v3.
 EXTRA_CHARGE_LANCZOS = True
 EXTRA_CHARGE_PROBE = True
 EXTRA_CHARGE_STATES = 512
@@ -1052,6 +1054,10 @@ class Chain:
             # docstring guarantees. 2026-09 audit, finding 10.
             self._promoted_gs = (terms, promoted, energy)
 
+    def drop_promoted_gs(self):
+        """Forget the ground state kept by promote_to_dense()."""
+        self._promoted_gs = None
+
     def promote_mps(self, wf):
         """One wavefunction converted from the sector's graded site indices
         to this chain's dense ones, exactly -- the per-wavefunction
@@ -1685,7 +1691,12 @@ class Chain:
         psi0.normalize()
         wfs = [psi0]
         bandwidth = self._bandwidth()
-        weight = bandwidth * scale_lagrange
+        # with one energy for every state (one electron and no hopping) the
+        # bandwidth is zero, and without a floor nothing keeps the states
+        # apart: they came out as random vectors that overlap
+        unit = max([abs(complex(c)) for c, f in self._h_terms
+                    if any(x[0] != "Id" for x in f)], default=0.0) or 1.0
+        weight = max(bandwidth, 1e-3 * unit) * scale_lagrange
         # float64 when H and the ground state are real, as in gs_energy; in a
         # sector the charge penalty and the starts are real too
         Hs = self._solve_H()
@@ -1709,6 +1720,9 @@ class Chain:
                 # for the last states of a sector that is nearly full: the
                 # solve is then retried from new in-sector starts before
                 # _check_in_sector raises.
+                # The same goes for a solve that ends in a state already
+                # found, pushed up by the penalty: where H conserves a
+                # charge the sector does not fix, no local solve leaves it.
                 for attempt in range(_EXCITED_SECTOR_TRIES):
                     psi1 = self._default_mps(real=real)
                     changes = []
@@ -1718,8 +1732,11 @@ class Chain:
                                   shift=self._h_constant())
                     self.excited_sweeps.append(len(changes))
                     psi1.normalize()
-                    if (not self.sector or attempt == _EXCITED_SECTOR_TRIES - 1
-                            or self._sector_deviation(psi1) <= 1e-6):
+                    if attempt == _EXCITED_SECTOR_TRIES - 1:
+                        break
+                    if sum(abs(inner(w, psi1))**2 for w in wfs) > TRAPPED_WEIGHT:
+                        continue
+                    if not self.sector or self._sector_deviation(psi1) <= 1e-6:
                         break
                 self._check_in_sector(psi1, "excited_states")
                 wfs.append(psi1)
@@ -2020,21 +2037,22 @@ class Chain:
     def build_operator(self, terms):
         return self._mpo(terms)
 
-    def nhdmrg(self, terms_h, terms_hadj, krylovdim=20, restarts=2):
+    def nhdmrg(self, terms_h, terms_hadj, krylovdim=20, restarts=2, plans=()):
         """Non-Hermitian DMRG: optimize a biorthogonal left/right
         eigenpair of the non-Hermitian operator given by terms_h,
         targeting the eigenvalue with smallest real part; terms_hadj must
         be the adjoint operator's terms (MultiOperator.get_dagger() on
         the Python side). Port of mpscpp3/chain_session.h's Chain::nhdmrg
         (the annotated original) -- see nhdmrg.py in this package.
-        Returns (energy, psil, psir)."""
+        plans: product states (1-based site states) that the start of a
+        sector holds. Returns (energy, psil, psir)."""
         from .nhdmrg import nhdmrg as _nhdmrg
         H = self._mpo(terms_h)
         HA = self._mpo(terms_hadj)
         # fresh random start every run (never wf0): stalled runs are
         # detected by the caller's eigen-residual check and re-drawn
         # (see dmrgpy's nhdmrg.py retry loop)
-        psi0 = self._default_mps()
+        psi0 = self._default_mps(first=[tuple(int(x) for x in p) for p in plans])
         sweeps = self._make_sweeps()
         # in a sector the sweep keeps the pair graded, so that it stays in
         # the sector exactly (pyitensor/nhdmrg.py, _nhdmrg_one_sweep);
@@ -2322,6 +2340,10 @@ class Chain:
         ampo_h = self._ampo(terms_h)
         expH = self._evoloperator(to_mpo(ampo_h, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm), dt)
         A = self._mpo(terms_op)
+        # the state of a non-Hermitian H keeps the norm it starts with, as
+        # in evolve_and_measure_tdvp()
+        keep = not mpo_is_hermitian(self._mpo(terms_h))
+        norm0 = np.sqrt(abs(inner(wf, wf)))
         psi = wf
         correlator = []
         for _ in range(nt):
@@ -2330,6 +2352,8 @@ class Chain:
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi, A, psi))
             psi = self._apply_mpo(expH, psi, x0=psi) if fit_td else self._apply_mpo(expH, psi)
+            if keep:
+                psi = _renormalized(psi, norm0)
         return correlator, psi
 
     def _start_takes_expansion(self, terms, psi, cap):
@@ -3639,18 +3663,33 @@ class Chain:
         dagger (terms_hs/terms_hs_dag, built at the MultiOperator level in
         Python -- one call per requested frequency z). Returns mu_n,
         length n, with mu_n[k] = <wfb|vn_{2k-1}> in the 1-based notation
-        of the reference."""
+        of the reference.
+
+        In a sector the two vectors and those of the recursion are projected
+        on it, as in _kpm_moments: E_max bounds H inside the sector, and
+        the weight that a truncation puts into another sector grows when H
+        is larger there (1e10 for a density of 0.03 on three bosons)."""
         if n < 1:
             raise ValueError("Chain.nhkpm_moments: n must be >= 1")
         hs = self._mpo(terms_hs)
         hsd = self._mpo(terms_hs_dag)
+        self.kpm_sector_loss = None
+        keep, project = (lambda a: a), None
+        if self.sector and KPM_SECTOR_PROJECT:
+            grading = self._grading_for(self.sector)
+            self.kpm_sector_loss = 0.0
+
+            def keep(a):
+                return self._kpm_project(a, grading)
+            wfa, wfb, project = keep(wfa.copy()), keep(wfb.copy()), keep
         if KPM_DEVICE and _bk.kpm_backend() == "jax":
             from . import kpmdevice
             if (kpmdevice.supported(hs, (wfa, wfb))
                     and kpmdevice.supported(hsd, (wfa,))):
                 return kpmdevice.nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm,
                                             kpmcutoff,
-                                            sketch=self._takes_sketch())
+                                            sketch=self._takes_sketch(),
+                                            project=project)
             _warn_kpm_on_host("this MPO or vector")
 
         from .mpsalgebra import sketchable, sketched_sum
@@ -3659,8 +3698,8 @@ class Chain:
             rng = np.random.default_rng(0)
 
             def add(*terms):
-                return sketched_sum(terms, cutoff=kpmcutoff, maxdim=kpmmaxm,
-                                    rng=rng)
+                return keep(sketched_sum(terms, cutoff=kpmcutoff,
+                                         maxdim=kpmmaxm, rng=rng))
             alpha0 = add((1.0, hsd, wfa))
             alpha1 = add((2.0, hs, alpha0), (-1.0, None, wfa))
             vn0, vn1 = wfa, add((2.0, hs, wfa))
@@ -3674,25 +3713,27 @@ class Chain:
                 mu.append(inner(wfb, vn0))
             return mu
 
+        def total(a, b):
+            return keep(mps_sum(a, b, cutoff=kpmcutoff, maxdim=kpmmaxm))
         v = wfa * 1.0
-        alpha_prev2 = self._apply_mpo_with(hsd, v, kpmcutoff, kpmmaxm)  # alpha[1]
-        alpha_prev1 = mps_sum(self._apply_mpo_with(hs, alpha_prev2, kpmcutoff, kpmmaxm) * 2.0,
-                               v * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)  # alpha[2]
+        alpha_prev2 = keep(self._apply_mpo_with(hsd, v, kpmcutoff, kpmmaxm))  # alpha[1]
+        alpha_prev1 = total(self._apply_mpo_with(hs, alpha_prev2, kpmcutoff, kpmmaxm) * 2.0,
+                            v * (-1.0))  # alpha[2]
 
         vn_prev2 = v * 1.0  # vn[1]
-        vn_prev1 = self._apply_mpo_with(hs, vn_prev2, kpmcutoff, kpmmaxm) * 2.0  # vn[2]
+        vn_prev1 = keep(self._apply_mpo_with(hs, vn_prev2, kpmcutoff, kpmmaxm)) * 2.0  # vn[2]
 
         mu = [inner(wfb, vn_prev2)]
         for _ in range(1, n):
-            alpha_x = mps_sum(self._apply_mpo_with(hsd, alpha_prev1, kpmcutoff, kpmmaxm) * 2.0,
-                               alpha_prev2 * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
-            alpha_y = mps_sum(self._apply_mpo_with(hs, alpha_x, kpmcutoff, kpmmaxm) * 2.0,
-                               alpha_prev1 * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
-            t = mps_sum(self._apply_mpo_with(hsd, vn_prev1, kpmcutoff, kpmmaxm) * 2.0,
-                        vn_prev2 * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
-            vn_x = mps_sum(alpha_prev1 * 2.0, t, cutoff=kpmcutoff, maxdim=kpmmaxm)
-            vn_y = mps_sum(self._apply_mpo_with(hs, vn_x, kpmcutoff, kpmmaxm) * 2.0,
-                           vn_prev1 * (-1.0), cutoff=kpmcutoff, maxdim=kpmmaxm)
+            alpha_x = total(self._apply_mpo_with(hsd, alpha_prev1, kpmcutoff, kpmmaxm) * 2.0,
+                            alpha_prev2 * (-1.0))
+            alpha_y = total(self._apply_mpo_with(hs, alpha_x, kpmcutoff, kpmmaxm) * 2.0,
+                            alpha_prev1 * (-1.0))
+            t = total(self._apply_mpo_with(hsd, vn_prev1, kpmcutoff, kpmmaxm) * 2.0,
+                      vn_prev2 * (-1.0))
+            vn_x = total(alpha_prev1 * 2.0, t)
+            vn_y = total(self._apply_mpo_with(hs, vn_x, kpmcutoff, kpmmaxm) * 2.0,
+                         vn_prev1 * (-1.0))
 
             mu.append(inner(wfb, vn_x))
 
@@ -3702,7 +3743,7 @@ class Chain:
 
     # -- private helpers, mirroring chain_session.h's own private section --
 
-    def _default_mps(self, maxm=None, real=False):
+    def _default_mps(self, maxm=None, real=False, first=()):
         """Random starting MPS. maxm defaults to self.maxm; gs_energy()
         passes the ramp's first sweep dimension instead (see
         _make_sweeps_ramped()).
@@ -3714,14 +3755,16 @@ class Chain:
         state, excited states, band edges -- start in the sector comes for
         free from routing them all through here. real=True draws real
         coefficients in both cases, in float64 inside
-        backend.real_arithmetic()."""
+        backend.real_arithmetic(). first: product states that a sector
+        start always holds (sector_mps)."""
         if maxm is None:
             maxm = self.maxm
         if self.sector:
             self._sector_draws += 1
             return sectortk.sector_mps(self.sites, self.sector,
                                         max(1, int(maxm)),
-                                        seed=self._sector_seed(), real=real)
+                                        seed=self._sector_seed(), real=real,
+                                        first=first)
         return randomMPS(self.sites, max(1, int(maxm)), real=real)
 
     def _sector_seed(self):

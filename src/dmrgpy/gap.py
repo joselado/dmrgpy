@@ -12,7 +12,7 @@ from .excited import gram_smith
 PENALTY_SCALE_LIMIT = 4.0
 
 
-def sector_gap(self,A,d=1.,lagrange=1.0,info=False,mode="DMRG"):
+def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
     """Compute a gap in a sector that commutes with the Hamiltonian:
     E0(<A>+d) - E0(<A>), the lowest energy of h0 + lagrange*(A-<A>-d)^2
     minus the ground-state energy of h0. mode="DMRG"|"ED" picks the solver
@@ -22,7 +22,8 @@ def sector_gap(self,A,d=1.,lagrange=1.0,info=False,mode="DMRG"):
     of the state returned is then no eigenvalue. The call warns, and the
     gap is the lowest energy of the sector reached minus E0.
 
-    lagrange is doubled while <A> misses the target, up to
+    lagrange, by default the median coefficient of h0 (_penalty_start),
+    is doubled while <A> misses the target, up to
     PENALTY_SCALE_LIMIT times the energy scale of h0, where the target
     sector of a conserved charge with integer spectrum is already the
     lowest; past it a RuntimeError names the <A> reached."""
@@ -39,11 +40,39 @@ def sector_gap(self,A,d=1.,lagrange=1.0,info=False,mode="DMRG"):
     return _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode)
 
 
+def _penalty_start(mbo,e0):
+    """The first weight of the penalty, from the terms that move something
+    (a hopping, a spin flip): the median over the sites of the largest of
+    them on the site. A weight of 1 next to couplings of 1e-3 spoiled the gap
+    on v3 (0.403 for 0.271 in units of the hopping), and next to couplings of
+    1e3 it took ten more doublings. Neither a high barrier nor a long tail of
+    small hoppings moves this value. A weight that is too small only costs
+    doublings."""
+    from . import groundstate
+    from .multioperatortk.canonical import is_diagonal
+    from .multioperatortk.staticoperator import symbolic
+    h = symbolic(mbo.hamiltonian)
+    if not hasattr(h,"to_terms"):
+        return groundstate.energy_scale(mbo,e0)/max(len(mbo.sites),1)
+    terms = h.to_terms()
+    site = dict()
+    for c,fs in terms:
+        if all(is_diagonal(f[0]) for f in fs): continue
+        for f in fs:
+            if f[0]!="Id": site[f[1]] = max(site.get(f[1],0.0),abs(complex(c)))
+    c = [x for x in site.values() if x>0]
+    if not c: # fields and densities only
+        c = [x for x in groundstate._moving_coefficients(terms) if x>0]
+    return float(np.median(c)) if c else 1.0
+
+
 def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode):
     """The penalty loop of sector_gap, on the copy mbo whose ground state
     has energy e0 and <A> = n0."""
     from . import groundstate
-    h0 = mbo.hamiltonian # get the Hamiltonian
+    from .multioperatortk.staticoperator import symbolic
+    h0 = symbolic(mbo.hamiltonian) # get the Hamiltonian
+    if lagrange is None: lagrange = _penalty_start(mbo,e0)
     # the scale of h0, read before the penalty is added to it
     lam_max = PENALTY_SCALE_LIMIT*groundstate.energy_scale(mbo,e0)
     _penalty_energy(mbo,h0,A,n0+d,lagrange,lam_max,info,mode)
@@ -53,17 +82,31 @@ def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode):
     return float(np.real(e1-e0)) # return the energy difference
 
 
+def _is_mixture(mbo,h1,A,e1,n1,tol,mode):
+    """Whether the lowest state of h1, of energy e1 and <A> = n1, mixes
+    sectors of an A that H conserves: A has a variance in it, and (A-n1)|psi>
+    has the energy e1 too. Where H does not conserve A, as in a
+    superconductor, that second state is higher."""
+    if mbo.vev(A*A,mode=mode).real-n1**2<1e-1: return False
+    phi = mbo.applyoperator(A-n1,mbo.get_gs(mode=mode),mode=mode)
+    return mbo.vev(h1,wf=phi,mode=mode).real<float(np.real(e1))+tol
+
+
 def _penalty_energy(mbo,h0,A,target,lagrange,lam_max,info,mode):
     """The lowest energy of h0 + lagrange*(A-target)^2 once its lowest
     state has <A> within 0.1 of target, lagrange doubled up to lam_max.
-    Leaves the penalized Hamiltonian on mbo."""
+    Leaves the penalized Hamiltonian on mbo. With pairing the sectors
+    target-1 and target+1 can lie below the target one, and a mixture of
+    them has <A> = target too (_is_mixture), and is refused below lam_max."""
     B = A - target # operator for the Lagrange multiplier
     while True:
       h1 = h0 + lagrange*B*B # define a Hamiltonian that has a minimum at +d VEV
       mbo.set_hamiltonian(h1) # set the new Hamiltonian
       e1 = mbo.gs_energy(mode=mode) # lowest energy with the penalty
       n1 = mbo.vev(A,mode=mode).real # expectation value in that state
-      if abs(n1-target)<1e-1: return e1
+      if abs(n1-target)<1e-1:
+          if lagrange>=lam_max or not _is_mixture(mbo,h1,A,e1,n1,
+                  1e-3*lam_max/PENALTY_SCALE_LIMIT,mode): return e1
       if info: print("Not found yet, recomputing",target,n1)
       if lagrange>=lam_max:
           raise RuntimeError("sector_gap: the target <A> = %.6g was not "
@@ -93,7 +136,9 @@ def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     d < 0. A level that holds N and N+1 then gives 0 for d = +1 and for
     d = -1, whatever superposition the solver returned."""
     from . import groundstate
-    h0 = mbo.hamiltonian
+    from .multioperatortk.staticoperator import symbolic
+    h0 = symbolic(mbo.hamiltonian)
+    if lagrange is None: lagrange = _penalty_start(mbo,e0)
     scale = groundstate.energy_scale(mbo,e0) # read before any penalty
     lam_max = PENALTY_SCALE_LIMIT*scale
     tol = DEGENERACY_TOL*scale
@@ -129,7 +174,7 @@ def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     return float(np.real(e1-e0))
 
 
-def charge_gap(self,Q,nmax,d=1,lagrange=1.0,info=False,mode="DMRG"):
+def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG"):
     """E0(N+d) - E0(N) for the particle number Q = sum of the densities of
     a fermionic chain with nmax modes, N the particle number of its
     ground state. When the ground level holds several particle numbers

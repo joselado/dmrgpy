@@ -1,6 +1,7 @@
 from __future__ import print_function
 from . import operatornames
 import numpy as np
+from .multioperatortk.staticoperator import symbolic
 from . import multioperator
 from .edtk import timedependent as tded
 
@@ -190,6 +191,7 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
             require_symbolic_for="submode='TD'",**kwargs)
     name[0] = name[0].get_dagger()
     A,B = name[0],name[1]
+    h_terms = symbolic(self.hamiltonian).to_terms()
     from .groundstate import send_hamiltonian
     send_hamiltonian(self) # quench*/evolve_and_measure* start from the
     # session's own get_gs(), which aborts the process if set_hamiltonian
@@ -205,30 +207,30 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     from .pyitensor.gse import warn_session_rejections
     if self.itensor_version in (3,"python") and self.tevol_method=="TDVP":
         correlator,_wf = self._session.quench_tdvp(
-                self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
+                h_terms,A.to_terms(),B.to_terms(),
                 int(nt),dt)
         warn_session_rejections(self._session,"TDVP")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TEBD":
         correlator,_wf = self._session.quench_tebd(
-                self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
+                h_terms,A.to_terms(),B.to_terms(),
                 int(nt),dt)
     elif self.itensor_version in (3,"python") and self.tevol_method=="AUTO":
         correlator,_wf = _tebd_or_tdvp(self,
                 lambda: self._session.quench_tebd(
-                    self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
+                    h_terms,A.to_terms(),B.to_terms(),
                     int(nt),dt),
                 lambda: self._session.quench_tdvp(
-                    self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
+                    h_terms,A.to_terms(),B.to_terms(),
                     int(nt),dt))
         warn_session_rejections(self._session,"TDVP")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
         correlator,_wf = self._session.quench_tdvp_cbe(
-                self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
+                h_terms,A.to_terms(),B.to_terms(),
                 int(nt),dt)
         warn_session_rejections(self._session,"TDVP_CBE")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
         correlator,_wf = self._session.quench_tdvp_gse(
-                self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
+                h_terms,A.to_terms(),B.to_terms(),
                 int(nt),dt,self.tdvp_gse_sweeps,self.tdvp_gse_krylov_order,
                 self.tdvp_gse_cutoff)
         # v3 counts the expansions its certificate refused; "python" warns
@@ -236,7 +238,7 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
         warn_session_rejections(self._session,"TDVP_GSE")
     else:
         correlator,_wf = self._session.quench(
-                self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
+                h_terms,A.to_terms(),B.to_terms(),
                 int(nt),dt,False)
         if self.is_hermitian(self.hamiltonian):
             _check_taylor_drift(self,
@@ -249,7 +251,8 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
 
 def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,**kwargs):
     """Evolve and measure <psi(t)|operator|psi(t)>, psi(t) = e^{-iht}|wf>,
-    with h the chain's Hamiltonian unless given.
+    with h the chain's Hamiltonian unless given. For a non-Hermitian h the
+    state keeps the norm of wf (not on itensor_version=2).
 
     nt, dt and h are named here and forwarded to both modes, so one call
     gives the same time grid and the same Hamiltonian on DMRG and on ED:
@@ -305,7 +308,7 @@ def _taylor_step_drift(self,psi,dt):
     s = self._session
     n0 = _mps_norm(s,psi)
     if not n0 > 0.0: return 0.0
-    gs,h = s.gs_wavefunction(),self.hamiltonian # the state of the quench
+    gs,h = s.gs_wavefunction(),symbolic(self.hamiltonian) # of the quench
     e0 = (s.overlap_aMb(gs,h.to_terms(),gs)/s.overlap(gs,gs)).real
     out = s.evolve_taylor_step(s.build_operator((h-e0).to_terms()),psi,dt)
     return (_mps_norm(s,out)/n0)**2 - 1.0
@@ -584,6 +587,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         return tdjl.evolve_and_measure_dmrg(self,operator=operator,nt=nt,
                 h=h,dt=dt,wf=wf,return_wf=return_wf)
     if h is None: h = self.hamiltonian # Hamiltonian
+    h,operator = symbolic(h),symbolic(operator)
     # the chain's ground state, solved if needed, as evolution_ABA does;
     # self.wf0 was None on a chain never solved (or just after
     # set_hamiltonian), and the session then failed with AttributeError
@@ -1137,9 +1141,10 @@ def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
     they miss a site that couples weakly to a wide band.
 
     0 when B|GS> has no inelastic part, and on DMRG when H or the pair
-    have no terms, which the evolution itself refuses."""
+    have no terms, which the evolution itself refuses. An H set as an MPO
+    is read by its terms, as the evolution does."""
     if mode!="ED" and not all(isinstance(o,multioperator.MultiOperator)
-                              for o in [pair[0],pair[1],self.hamiltonian]):
+                  for o in [pair[0],pair[1],symbolic(self.hamiltonian)]):
         return 0.0
     ops = [pair[1]]
     if not _pair_is_self_adjoint(pair): ops.append(_dagger_operator(pair[0]))
@@ -1154,7 +1159,7 @@ def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
         def dot(v,w): return complex(np.vdot(v,w))
     else:
         wf0 = self.get_gs()
-        Hop = self.toMPO(self.hamiltonian - self.e0)
+        Hop = self.toMPO(symbolic(self.hamiltonian) - self.e0)
         def start(o): return self.toMPO(o)*wf0
         def step(v): return Hop*v
         def dot(v,w): return complex(v.dot(w))

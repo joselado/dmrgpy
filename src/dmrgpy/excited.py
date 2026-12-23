@@ -44,6 +44,11 @@ EXCITED_VARIANCE_FLOOR = 1e-12
 EXCITED_VARIANCE_BOUND = 1e-10
 
 
+# How far below the ground-state solve a level has to be, relative to the
+# energy scale of H, for the warning that this solve missed the ground state.
+BELOW_GROUND_TOL = 1e-7
+
+
 def _warn_unconverged_excited_states(energies,fluctuations,scale=None,
         factor=EXCITED_VARIANCE_FACTOR,floor=EXCITED_VARIANCE_FLOOR,
         bound=EXCITED_VARIANCE_BOUND,maxm=None,nsweeps=None):
@@ -93,6 +98,18 @@ def _warn_unconverged_excited_states(energies,fluctuations,scale=None,
                     "eigenstate; treat its energy and wavefunction with "
                     "caution".format(f/ref,ref,floor))
         warnings.warn(msg)
+    # an energy is a variational bound, so a level below state 0 proves that
+    # the ground-state solve ended above the ground state
+    low = min(np.real(complex(e)) for e in energies)
+    miss = np.real(complex(energies[0]))-low
+    if miss>BELOW_GROUND_TOL*float(scale):
+        warnings.warn("excited_states: a level at E={:.10g} is {:.3g} below "
+                "the energy of the state the chain holds as its ground state "
+                "({:.10g}): its solve missed the ground state, or the state "
+                "was set by hand. gs_energy() and the correlators still use "
+                "it. Solve again with get_gs(best=True, n=5) or raise maxm "
+                "and nsweeps".format(low,miss,
+                np.real(complex(energies[0]))))
 
 
 def _scale(self,energies):
@@ -135,6 +152,7 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     energies,fluctuations,handles = self._session.excited_states(
             n,scale,self.excited_gram_schmidt)
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
+    _warn_repeated_states(self,energies,handles)
     fluctuations = _session_variances(self,fluctuations,wfs)
     _warn_unconverged_excited_states(energies,fluctuations,
             scale=_scale(self,energies),
@@ -142,6 +160,24 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     # the exact variance of every state, read by degeneracy._level_accuracy
     self.excited_variances = np.abs(np.array(fluctuations))
     return np.array(energies),wfs
+
+
+def _warn_repeated_states(self,energies,handles,tol=0.1):
+    """Warn when two of the states the session returned are one state: a
+    solve of the penalty method that stayed in a state found before it,
+    after the retries of the session. Its level is then absent."""
+    if self.excited_gram_schmidt: return # orthogonal by construction
+    for j in range(1,len(handles)):
+        for i in range(j):
+            w = abs(self._session.overlap(handles[i],handles[j]))**2
+            if w<=tol: continue
+            warnings.warn("excited_states: states {} (E={:.8g}) and {} "
+                    "(E={:.8g}) have an overlap of {:.2g} squared, so one "
+                    "level is missing, or n is larger than the number of "
+                    "states of the sector; ask for more states or use "
+                    "mode=\"ED\" on a small chain".format(i,energies[i],j,
+                    energies[j],w))
+            break
 
 
 def _session_variances(self,fluctuations,wfs):

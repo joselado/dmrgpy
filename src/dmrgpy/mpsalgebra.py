@@ -877,7 +877,8 @@ def toMPO(self,H,mode="DMRG"):
         if isnumber(H): H = obj2MO(H)
         if self.itensor_version in (2,3,"python"):
             from .multioperatortk.staticoperator import StaticOperator
-            return StaticOperator(H,self) 
+            if isinstance(H,StaticOperator): return H.on_chain(self)
+            return StaticOperator(H,self)
         elif self.itensor_version=="julia_live":
             from .mpsjulialive.mpo import MPO
             return MPO(H,MBO=self)
