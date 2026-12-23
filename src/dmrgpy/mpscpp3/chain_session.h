@@ -3002,11 +3002,19 @@ class Chain
         // which has to take it after the strip of its padding
         int nexpand = start_takes_expansion(terms_h,psi,maxm_)
                     ? START_GSE_STEPS : 0;
+        // expanded with H-<H>: a constant in H hides the new directions
+        auto K = H;
+        if (nexpand>0 && norm0>0)
+            {
+            auto ampo = ampo_from_terms(terms_h);
+            ampo += -innerC(psi,H,psi)/(norm0*norm0),"Id",1;
+            K = to_mpo_unit(ampo);
+            }
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
             out.correlator.push_back(innerC(psi,A,psi));
-            if (it<nexpand) psi = expand_start(H,psi);
+            if (it<nexpand) psi = expand_start(K,psi);
             cbe::tdvp_cbe_step(psi,H,dt,cutoff_,maxm_,cbe_delta_,50,true,
                                herm);
             psi.normalize();

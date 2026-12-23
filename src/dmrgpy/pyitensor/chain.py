@@ -1570,6 +1570,11 @@ class Chain:
         main, main_record = self.wf0, list(record)
         self.wf0 = complex_copy_inplace(sectortk.sector_product_mps(
             self.sites, [x + 1 for x in plan]))
+        if self._start_takes_expansion(self._h_terms, self.wf0, self.maxm):
+            # a two-site sweep cannot make a move of three sites or more
+            # from a product state, and would return it
+            K = self._mpo(list(self._h_terms) + [(-bound, [("Id", 1)])])
+            self.wf0 = self._expand_start(K, self.wf0, "gs_energy")
         del record[:]
         try:
             self._gs_sweeps(self._solve_H(), sweeps, True, record,
@@ -2590,8 +2595,9 @@ class Chain:
                    self._start_takes_expansion(terms_h, psi, self.maxm) else 0)
         if nexpand:
             # <H> taken out: a constant in H hides the new directions
-            e = inner(psi, H, psi) / inner(psi, psi)
-            K = self._mpo(list(terms_h) + [(-complex(e), [("Id", 1)])])
+            n2 = inner(psi, psi)
+            K = H if abs(n2) == 0 else self._mpo(list(terms_h) + [
+                (-complex(inner(psi, H, psi)/n2), [("Id", 1)])])
         correlator = []
         for it in range(nt):
             correlator.append(inner(psi, A, psi))

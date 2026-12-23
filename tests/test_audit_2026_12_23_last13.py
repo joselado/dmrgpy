@@ -8,6 +8,7 @@ import pytest
 
 from dmrgpy import fermionchain, infinitechain, spinchain, timedependent
 from dmrgpy.pyitensor import backend
+from dmrgpy.pyitensor import chain as pychain
 from dmrgpy.pyitensor import sector as sectortk
 from dmrgpy.pyitensor.autompo import AutoMPO
 from dmrgpy.pyitensor.sites import SiteX
@@ -43,6 +44,7 @@ def _amplitudes(n, t):
 
 @pytest.mark.parametrize("version,method", [
     ("python", "TDVP"), ("python", "TDVP_CBE"), (3, "TDVP"),
+    (3, "TDVP_CBE"),
     ("python", "biorthogonal"), (3, "biorthogonal")])
 def test_a_constant_does_not_freeze_an_evolution(version, method):
     n = 7
@@ -125,6 +127,32 @@ def test_product_state_bound_with_one_electron_per_orbital():
     assert -0.25*(n-1) - 1e-9 < e < 0
 
 
+def test_a_repaired_solve_leaves_the_product_state(monkeypatch):
+    """The first solve ends in the block with one empty and one double
+    orbital, 6 above. The exchange moves four sites at once, so the second
+    solve, from the Neel state, needs its start expanded to leave it."""
+    n = 6
+    spins = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    spins.set_hamiltonian(_heisenberg(spins, n))
+    ref = float(np.real(spins.gs_energy(mode="ED")))
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version="python")
+    fc.maxm, fc.nsweeps = 30, 12
+    fc.set_hamiltonian(_heisenberg(fc, n)
+                       + sum(6.0*fc.Nup[i]*fc.Ndn[i] for i in range(n)))
+    fc.set_conserved_sector(Nf=n)
+    probe = pychain.Chain._extra_charge_probe
+
+    def after_a_wrong_solve(self, sweeps, record):
+        self.wf0 = sectortk.sector_product_mps(
+            self.sites, [2, 2, 1, 1] + [2, 1]*(n - 2))
+        return probe(self, sweeps, record)
+    monkeypatch.setattr(pychain.Chain, "_extra_charge_probe",
+                        after_a_wrong_solve)
+    with pytest.warns(RuntimeWarning, match="Solved again"):
+        e = fc.gs_energy()
+    assert e == pytest.approx(ref, abs=1e-5)
+
+
 @pytest.mark.parametrize("version", ["python", 3])
 @pytest.mark.parametrize("sector", [dict(Nf=10)])
 def test_spinon_chain_in_its_sector(version, sector):
@@ -139,6 +167,41 @@ def test_spinon_chain_in_its_sector(version, sector):
     for _ in range(2):
         fc.restart()
         assert _quiet(fc.gs_energy) == pytest.approx(ref, abs=1e-5)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_spinon_chain_without_a_new_sweep_is_not_a_random_state(version):
+    """reconverge=False on a chain that was never solved, and a solve that
+    goes on from the solved state of another H"""
+    n = 6
+    fc = fermionchain.Spinon_Chain(n, itensor_version=version)
+    fc.maxm, fc.nsweeps = 30, 12
+    fc.set_conserved_sector(Nf=n)
+    for scale, kw in ((1.0, dict(reconverge=False)), (0.7, {})):
+        fc.set_hamiltonian(scale*_heisenberg(fc, n), restart=False)
+        spins = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+        spins.set_hamiltonian(scale*_heisenberg(spins, n))
+        ref = float(np.real(spins.gs_energy(mode="ED")))
+        assert _quiet(fc.gs_energy, **kw) == pytest.approx(ref, abs=1e-5)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_spinon_chain_with_a_non_hermitian_exchange(version):
+    """Unequal flips J e^g, J e^-g are a gauge transform of the XXZ chain,
+    with the same real spectrum"""
+    n, g = 6, 0.2
+    fc = fermionchain.Spinon_Chain(n, itensor_version=version)
+    fc.maxm, fc.nsweeps = 30, 12
+    Sp = [fc.Sx[i] + 1j*fc.Sy[i] for i in range(n)]
+    Sm = [fc.Sx[i] - 1j*fc.Sy[i] for i in range(n)]
+    H = sum(0.5*np.exp(g)*Sp[i]*Sm[i+1] + 0.5*np.exp(-g)*Sm[i]*Sp[i+1]
+            + fc.Sz[i]*fc.Sz[i+1] for i in range(n-1))
+    fc.set_hamiltonian(H)
+    fc.set_conserved_sector(Nf=n)
+    spins = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    spins.set_hamiltonian(_heisenberg(spins, n))
+    ref = float(np.real(spins.gs_energy(mode="ED")))
+    assert np.real(_quiet(fc.gs_energy)) == pytest.approx(ref, abs=1e-4)
 
 
 @pytest.mark.parametrize("version", ["python", 3])

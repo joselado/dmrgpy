@@ -759,11 +759,15 @@ def _spinon_defects(n):
 DEFECT_TOL = 1e-4 # orbitals off one particle, above which gs_energy warns
 
 
+class _SpinonDefects(ValueError):
+    """A state of a sector outside the space of one particle per site"""
+
+
 def _check_spinon_defects(x,sector):
     """Refuse or report a solve that left the space of one particle per
     site, x the number of empty and double sites in its state"""
     if x>0.5 and sector:
-        raise ValueError("the conserved sector %s has no state with one "
+        raise _SpinonDefects("the conserved sector %s has no state with one "
                 "particle per site, the space of a Spinon_Chain, or the "
                 "solve did not reach it" % (sector,))
     if not x<=DEFECT_TOL:
@@ -850,19 +854,34 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
             ed._injected_state = True
         return ed
     def _sector_start(self):
-        """A random state with one particle on each orbital for a fresh
-        solve in a sector, None otherwise. H' conserves the occupation of
-        every orbital, and a random state of the sector is mostly outside
-        that space"""
+        """A random state with one particle on each orbital for a solve in
+        a sector, None where there is none or no solve would sweep it. H'
+        conserves the occupation of every orbital, and a random state of
+        the sector is mostly outside that space"""
         n = len(self.Nup)
         if (not self.conserved_sector or self.itensor_version not in
                 (3,"python") or dict(self.conserved_sector).get("Nf")!=n
-                or groundstate.pending_injection(self) is not None):
+                or not self.is_hermitian(self._projected_hamiltonian())):
             return None
         from . import mpsinterop
         try: return mpsinterop.from_arrays(self,_one_per_site_start(n),
                                            project=True)
         except ValueError: return None # no such state in the sector
+    def _solve_projected(self,mode,kwargs):
+        """Solve H' and check that its state is in the space of P, a state
+        given by the caller excepted; returns whether it was given"""
+        H = self.hamiltonian
+        self.hamiltonian = self._projected_hamiltonian()
+        try: super().gs_energy(mode=mode,**kwargs)
+        finally: self.hamiltonian = H
+        # not the answer for H until gs_energy hands it over, which a
+        # refused state never is
+        self.computed_gs = False
+        supplied = groundstate.state_supplied(self)
+        if not supplied:
+            x = self.wf0.aMb(_spinon_defects(len(self.Nup)),self.wf0)
+            _check_spinon_defects(float(np.real(x)),self.conserved_sector)
+        return supplied
     def _whole_space(self):
         """A copy of this chain with no projector"""
         out = self.clone()
@@ -885,24 +904,17 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
         if groundstate.stored_answer_holds(self,kwargs):
             return super().gs_energy(mode=mode,**kwargs)
         groundstate.require_hamiltonian(self)
-        H = self.hamiltonian
-        self.hamiltonian = self._projected_hamiltonian()
-        try:
-            if kwargs.get("wf0") is None:
+        try: supplied = self._solve_projected(mode,kwargs)
+        except _SpinonDefects:
+            # a solve that started outside the space of P
+            wf0 = None
+            if kwargs.get("wf0") is None and kwargs.get("reconverge") is not False:
                 wf0 = self._sector_start()
-                if wf0 is not None: kwargs["wf0"] = wf0
-            super().gs_energy(mode=mode,**kwargs)
-        finally: self.hamiltonian = H
-        # not the answer for H until it is handed over below, which a
-        # state refused by _check_spinon_defects never is
-        self.computed_gs = False
-        supplied = groundstate.state_supplied(self)
+            if wf0 is None: raise
+            supplied = self._solve_projected(mode,dict(kwargs,wf0=wf0))
         certificate = self.gs_certificate
         unconverged = getattr(self,"_gs_sweeps_unconverged",None)
         wf = self.wf0
-        if not supplied:
-            x = wf.aMb(_spinon_defects(len(self.Nup)),wf)
-            _check_spinon_defects(float(np.real(x)),self.conserved_sector)
         # the state on the session next to H itself, which every correlator
         # evolves with, unswept and with its energy <wf|H|wf>
         groundstate.mark_injected(self,wf,supplied=supplied)
