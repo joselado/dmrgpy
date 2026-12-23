@@ -187,6 +187,20 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
     n0 = complex(wf.dot(wf))
 
     def make_step(op):
+        # v3 has its Arnoldi local steps in a method of their own, dense
+        # only, which keeps the norm change; "python" picks them inside
+        # tdvp_step. The Lanczos ones need more iterations the larger the
+        # loss of the state, and stop unconverged at their cap
+        s = self._session
+        if (self.itensor_version == 3 and not hermitian
+                and not self.conserved_sector
+                and not s.mpo_is_hermitian(op.cpp_handle)):
+            def arnoldi_step(psi):
+                handle = s.tdvp_arnoldi_step(op.cpp_handle, psi.cpp_handle,
+                                             dt, 50)
+                return mpsmod.MPS(self, cpp_handle=handle).copy()
+            return arnoldi_step
+
         # normalize=0: under a non-Hermitian H the norm change at real dt
         # is physics, and the certificate needs it (v3 normalizes after a
         # real dt by default)

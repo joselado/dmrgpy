@@ -71,7 +71,7 @@ def _is_tebd_nn_error(exc):
     return _TEBD_NN_ERROR_MARKER in str(exc)
 
 
-def _tebd_or_tdvp(tebd_call,tdvp_call):
+def _tebd_or_tdvp(self,tebd_call,tdvp_call):
     """Backs tevol_method="AUTO": try `tebd_call` (cheaper -- no per-step
     Krylov/Lanczos, see tevol_method's docstring in manybodychain.py) and
     transparently fall back to `tdvp_call` if the Hamiltonian turns out
@@ -79,7 +79,9 @@ def _tebd_or_tdvp(tebd_call,tdvp_call):
     check once, up front, before touching the wavefunction (see
     bond_hamiltonians() in pyitensor/tebd.py / mpscpp3/tebd.h), so retrying
     with TDVP here costs at most one discarded MPO build, not a discarded
-    partial time evolution."""
+    partial time evolution. The TEBD of itensor_version=3 has no gates on
+    quantum-number indices, so a conserved sector goes to TDVP there."""
+    if self.itensor_version==3 and self.conserved_sector: return tdvp_call()
     try:
         return tebd_call()
     except (NotImplementedError,RuntimeError) as exc:
@@ -164,7 +166,8 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     models). self.tevol_method="AUTO" makes that fallback automatic
     (see _tebd_or_tdvp() above): try "TEBD" first, and transparently
     retry as "TDVP" if it turns out self.hamiltonian isn't nearest-
-    neighbor -- "TEBD" itself stays a hard opt-in (it still raises) so a
+    neighbor, or if a conserved sector is set on itensor_version=3 --
+    "TEBD" itself stays a hard opt-in (it still raises) so a
     caller who explicitly asked for it is told when its assumption
     doesn't hold, rather than silently getting a different integrator.
 
@@ -210,7 +213,7 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
                 self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
                 int(nt),dt)
     elif self.itensor_version in (3,"python") and self.tevol_method=="AUTO":
-        correlator,_wf = _tebd_or_tdvp(
+        correlator,_wf = _tebd_or_tdvp(self,
                 lambda: self._session.quench_tebd(
                     self.hamiltonian.to_terms(),A.to_terms(),B.to_terms(),
                     int(nt),dt),
@@ -460,9 +463,15 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     # sessions expand their own start by the same rule, since the "python"
     # one strips its start at entry, and with it the zero-weight
     # directions of an expansion made before the call (2026-12-18b audit)
+    # v3 takes Arnoldi local steps for a non-Hermitian h, as "python" does;
+    # a proof on the terms saves it the test on the MPO
+    kw_h = {}
+    if self.itensor_version==3 and hasattr(h,"is_hermitian") \
+            and h.is_hermitian():
+        kw_h = {"hermitian":1}
     def tdvp_run(start,n):
         return self._session.evolve_and_measure_tdvp(
-                h.to_terms(),operator.to_terms(),start,int(n),dt)
+                h.to_terms(),operator.to_terms(),start,int(n),dt,**kw_h)
     def cbe_run(start,n):
         return self._session.evolve_and_measure_tdvp_cbe(
                 h.to_terms(),operator.to_terms(),start,int(n),dt)
@@ -474,7 +483,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                 h.to_terms(),operator.to_terms(),wf.cpp_handle,
                 int(nt),dt)
     elif self.itensor_version in (3,"python") and self.tevol_method=="AUTO":
-        correlator,_wf = _tebd_or_tdvp(
+        correlator,_wf = _tebd_or_tdvp(self,
                 lambda: self._session.evolve_and_measure_tebd(
                     h.to_terms(),operator.to_terms(),wf.cpp_handle,
                     int(nt),dt),

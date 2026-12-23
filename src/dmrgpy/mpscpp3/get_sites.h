@@ -170,7 +170,7 @@ read(std::istream& s)
             else if(nm == -3) store.set(j,Z4Site(I));
             else if(nm == -1) store.set(j,Z2Site(I));
             else if(nm > 100 && nm < 200) store.set(j,BosonFourSite(I)); // dim baked into serialized Index I
-            else Error(tinyformat::format("SpinX cannot read index of size %d",nm));
+            else throw std::invalid_argument(tinyformat::format("SpinX cannot read index of size %d",nm));
             }
 	sfile.close() ;
         init(std::move(store));
@@ -207,7 +207,7 @@ SpinX(Args const& args)
       else if (nm==(-2)) sites.set(i,Z3Site({"SiteNumber=",i,"ConserveQNs=",false})); // use Z3
       else if (nm==(-3)) sites.set(i,Z4Site(i,{"ConserveQNs",false})); // use Z4
       else if (nm==(-1)) sites.set(i,Z2Site(i,{"ConserveQNs",false})); // use Z2
-      else Error(tinyformat::format("SpinX cannot read index of size "));
+      else throw std::invalid_argument(tinyformat::format("no site of code %d",nm));
     } ;
     sfile.close(); // close file
 
@@ -233,7 +233,7 @@ SpinX(std::vector<int> const& site_types)
       else if (nm==(-2)) sites.set(i,Z3Site({"SiteNumber=",i,"ConserveQNs=",false})); // use Z3
       else if (nm==(-3)) sites.set(i,Z4Site(i,{"ConserveQNs",false})); // use Z4
       else if (nm==(-1)) sites.set(i,Z2Site(i,{"ConserveQNs",false})); // use Z2
-      else Error(tinyformat::format("SpinX cannot read index of size "));
+      else throw std::invalid_argument(tinyformat::format("no site of code %d",nm));
     } ;
 
     SiteSet::init(std::move(sites));

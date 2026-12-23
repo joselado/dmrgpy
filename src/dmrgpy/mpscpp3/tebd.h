@@ -59,7 +59,7 @@ resolve_term_at_site(SiteSet const& sites, MOTerm const& term, int site, bool ca
 // each an ITensor with indices s(b)',s(b),s(b+1)',s(b+1) (the standard
 // output-primed/input-unprimed convention op(sites,name,site) itself
 // uses, e.g. see ITensor's own tutorial/05_gates/gates.cc) -- ready to
-// hand to BondGate's tReal/tImag constructor unchanged.
+// hand to exact_bond_gate() unchanged.
 std::map<int,ITensor>
 bond_hamiltonians(SiteSet const& sites, std::vector<MOTerm> const& terms)
     {
@@ -146,14 +146,43 @@ bond_hamiltonians(SiteSet const& sites, std::vector<MOTerm> const& terms)
 // every subsequent tebd_step() call, mirroring TEBDEvolver.__init__: the
 // odd bonds only ever need their half-dt gate, the even bonds only ever
 // need their full-dt gate (see tebd_step()'s own comment), so only those
-// are built. ITensor's BondGate computes exp(-i*tau*bondH) via its own
-// Taylor series (bondgate.h, order 100) -- no expm() port needed here.
+// are built.
 struct TebdGates
     {
     std::vector<int> odd, even;
     std::map<int,BondGate> half; // odd bonds, dt/2
     std::map<int,BondGate> full; // even bonds, dt
     };
+
+// The gate exp(-i*tau*h) of bond (b,b+1), h Hermitian or not. ITensor's
+// BondGate sums the plain Taylor series at order 100, which loses every
+// digit once |h|*tau is about 30: a constant in H, which sits on bond 1,
+// was enough. So the trace part c = Tr(h)/D is taken out as the exact
+// factor exp(-i*tau*c), and the rest is scaled to |h|*tau <= 1 and squared
+// back, as scipy's expm does for pyitensor/tebd.py.
+BondGate inline
+exact_bond_gate(SiteSet const& sites, int b, double tau, ITensor const& h)
+    {
+    ITensor unit = sites.op("Id",b)*sites.op("Id",b+1);
+    double D = double(dim(sites(b)))*double(dim(sites(b+1)));
+    Cplx c = eltC(h*unit)/D; // the identity closes both site pairs
+    ITensor rest = h - c*unit;
+    int nsq = 0;
+    double t = tau;
+    for (double x=norm(rest)*std::abs(tau); x>1.0 && nsq<200; x/=2.0)
+        {
+        t /= 2.0;
+        ++nsq;
+        }
+    ITensor G = BondGate(sites,b,b+1,BondGate::tReal,t,rest).gate();
+    for (int k=0;k<nsq;++k)
+        {
+        G = prime(G)*G;
+        G.mapPrime(2,1);
+        }
+    G *= std::exp(Cplx(0.0,-tau)*c);
+    return BondGate(sites,b,b+1,G);
+    }
 
 TebdGates
 build_tebd_gates(SiteSet const& sites, std::map<int,ITensor> const& h_bonds, double dt)
@@ -163,9 +192,9 @@ build_tebd_gates(SiteSet const& sites, std::map<int,ITensor> const& h_bonds, dou
     for (int b=1; b<n; b+=2) g.odd.push_back(b);
     for (int b=2; b<n; b+=2) g.even.push_back(b);
     for (int b : g.odd)
-        g.half.emplace(b,BondGate(sites,b,b+1,BondGate::tReal,dt/2.0,h_bonds.at(b)));
+        g.half.emplace(b,exact_bond_gate(sites,b,dt/2.0,h_bonds.at(b)));
     for (int b : g.even)
-        g.full.emplace(b,BondGate(sites,b,b+1,BondGate::tReal,dt,h_bonds.at(b)));
+        g.full.emplace(b,exact_bond_gate(sites,b,dt,h_bonds.at(b)));
     return g;
     }
 

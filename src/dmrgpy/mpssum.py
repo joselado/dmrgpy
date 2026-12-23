@@ -266,8 +266,9 @@ class MPSBasis():
 
     def _ed_vectors(self):
         if self._vectors is None:
-            self._vectors = np.column_stack([np.asarray(w.v)
-                                             for w in self.states])
+            ed = self.states[0].MBO
+            self._vectors = np.column_stack([np.asarray(
+                ed.state_vector(w, "MPSSum")) for w in self.states])
         return self._vectors
 
     def _pair_overlap(self):
@@ -378,6 +379,8 @@ class MPSBasis():
         if other.chain is not self.chain:
             raise ValueError("MPSSum: the states belong to different chains")
         if self.kind == "ED":
+            # refuses the states of another conserved sector
+            self.states[0].MBO.state_vector(other.states[0], "MPSSum")
             U = self._ed_vectors()[:, idx]
             V = other._ed_vectors()[:, jdx]
             if op is not None:

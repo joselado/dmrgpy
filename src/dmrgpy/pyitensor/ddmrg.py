@@ -175,6 +175,26 @@ def _local_solve(matvec, rhs, x0, tol, maxiter):
                    residual=rs ** 0.5 / b_norm, min_curvature=qmin)
 
 
+# The sweeps end when W moved by at most this fraction of itself, or of what
+# the truncations of an average half sweep lost.
+STOP_W = 1e-6
+STOP_LOSS = 0.1
+
+
+def _settled(sweeps):
+    """Whether the last sweep of `sweeps` no longer moved W. W is stationary
+    at the solution, so an error eps of x is eps^2 in W, and with a start
+    from the neighbouring frequency two sweeps are usually enough. A sweep
+    with a local solve at its iteration cap does not count: the next sweep
+    goes on from there. The same rule is in Chain::ddmrg_correction_vector
+    of v3 and in mpsjulialive/ddmrg.jl."""
+    if len(sweeps) < 2 or sweeps[-1]["at_cap"] > 0:
+        return False
+    W = sweeps[-1]["W"]
+    return (abs(W - sweeps[-2]["W"]) <=
+            max(STOP_W*abs(W), STOP_LOSS*0.5*abs(sweeps[-1]["loss"])))
+
+
 def _as_operator_set(op):
     from .mposet import OperatorSet, from_mpo
     return op if isinstance(op, OperatorSet) else from_mpo(op)
@@ -184,7 +204,8 @@ def correction_vector(op, b, sweeps_maxdim, nsweeps, cutoff,
                       local_tol=1e-10, local_maxiter=200, x0=None,
                       quiet=True):
     """Minimize W(x) = <x|M|x> - 2 Re<b|x> over MPS of bond dimension at
-    most `sweeps_maxdim`, by two-site sweeping.
+    most `sweeps_maxdim`, by two-site sweeping, at most `nsweeps` sweeps:
+    they end once W no longer moves (_settled).
 
     `op` is M as an operator set (mposet.OperatorSet), kept as a sum of
     terms that is never compressed, or a single MPO.
@@ -287,6 +308,8 @@ def correction_vector(op, b, sweeps_maxdim, nsweeps, cutoff,
         sweeps.append(rec)
         if not quiet:
             print("ddmrg sweep: W = %.12g" % W)
+        if _settled(sweeps):
+            break
 
     return x, W, sweeps
 

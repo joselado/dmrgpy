@@ -27,9 +27,10 @@ using LinearAlgebra
 
 # Conjugate gradient on one two-site block, M_eff theta = rhs. Same
 # tolerance (1e-10 of ||rhs||) and iteration cap (200) as v3 and python.
+# Returns (theta, whether the tolerance was met).
 function ddmrg_local_cg(mv, rhs, x1; tol = 1e-10, maxiter = 200)
 	bn = norm(rhs)
-	bn == 0.0 && return 0.0 * rhs
+	bn == 0.0 && return (0.0 * rhs, true)
 	r = rhs - mv(x1)
 	p = r
 	rs = norm(r)^2
@@ -45,7 +46,7 @@ function ddmrg_local_cg(mv, rhs, x1; tol = 1e-10, maxiter = 200)
 		p = r + (rsn / rs) * p
 		rs = rsn
 	end
-	return x1
+	return x1, sqrt(rs) <= tol * bn
 end
 
 
@@ -59,7 +60,9 @@ end
 
 
 # The correction vector sweep. Returns (W, x), with W the functional
-# W = <x|K^2|x> + eta^2 <x|x> - 2 Re<b|x> of the returned state x.
+# W = <x|K^2|x> + eta^2 <x|x> - 2 Re<b|x> of the returned state x. nsweeps is
+# the largest number of sweeps: they end by the rule of pyitensor/ddmrg.py's
+# _settled, once W no longer moves.
 #   K       MPO of (H - E0 - omega), in solver units
 #   S2      MPO of B
 #   psi0    the ground state
@@ -88,6 +91,10 @@ function ddmrg_correction_vector(K, S2, psi0, eta, bscale, maxdim, nsweeps,
 	Ro = Dict{Int, ITensor}(n + 1 => one_)
 	envM(prev, i) = prev * x[i] * K2[i] * dag(prime(x[i]))
 	envO(prev, i) = prev * b[i] * dag(prime(x[i], "Link"))
+	functional() = real(inner(x', K2, x)) + eta2 * real(inner(x, x)) -
+		2.0 * real(inner(b, x))
+	loss = 0.0  # W(after the split) - W(after the local solve), one sweep
+	at_cap = 0  # local solves of the sweep that did not converge
 	function local_update(i, right)
 		theta = x[i] * x[i + 1]
 		L = LM[i - 1]
@@ -95,7 +102,11 @@ function ddmrg_correction_vector(K, S2, psi0, eta, bscale, maxdim, nsweeps,
 		mv(v) = noprime(L * v * K2[i] * K2[i + 1] * R) + eta2 * v
 		rhs = Lo[i - 1] * b[i] * b[i + 1] * Ro[i + 2]
 		rhs = noprime(rhs)
-		theta = ddmrg_local_cg(mv, rhs, theta)
+		theta, conv = ddmrg_local_cg(mv, rhs, theta)
+		at_cap += conv ? 0 : 1
+		wloc(t) = real(scalar(dag(t) * mv(t))) -
+			2.0 * real(scalar(dag(rhs) * t))
+		wsol = wloc(theta)
 		if right
 			li = commoninds(theta, x[i])
 			U, S, V = svd(theta, li; cutoff = cutoff, maxdim = maxdim,
@@ -109,8 +120,12 @@ function ddmrg_correction_vector(K, S2, psi0, eta, bscale, maxdim, nsweeps,
 			x[i + 1] = U
 			x[i] = V * S
 		end
+		loss += wloc(x[i] * x[i + 1]) - wsol
 	end
+	W = functional()
 	for sw in 1:nsweeps
+		loss = 0.0
+		at_cap = 0
 		for i in n:-1:3
 			RM[i] = envM(RM[i + 1], i)
 			Ro[i] = envO(Ro[i + 1], i)
@@ -129,8 +144,12 @@ function ddmrg_correction_vector(K, S2, psi0, eta, bscale, maxdim, nsweeps,
 				Ro[i + 1] = envO(Ro[i + 2], i + 1)
 			end
 		end
+		Wold = W
+		W = functional()
+		if sw > 1 && at_cap == 0 &&
+				abs(W - Wold) <= max(1e-6 * abs(W), 0.05 * abs(loss))
+			break
+		end
 	end
-	W = real(inner(x', K2, x)) + eta2 * real(inner(x, x)) -
-		2.0 * real(inner(b, x))
 	return W, x
 end

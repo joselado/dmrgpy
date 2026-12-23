@@ -982,13 +982,15 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("evolve_and_measure_tdvp",
             [](Chain& self, std::vector<PyTerm> const& terms_h,
                std::vector<PyTerm> const& terms_op, MPS const& wf,
-               int nt, double dt) {
+               int nt, double dt, int hermitian) {
                 auto out = self.evolve_and_measure_tdvp(terms_from_python(terms_h),
-                    terms_from_python(terms_op),wf,nt,dt);
+                    terms_from_python(terms_op),wf,nt,dt,hermitian);
                 return py::make_tuple(out.correlator,out.final_wf);
             }, py::arg("terms_h"),py::arg("terms_op"),py::arg("wf"),
-               py::arg("nt"),py::arg("dt"),
-               "TDVP counterpart of evolve_and_measure(). Returns (correlator, final_wf)")
+               py::arg("nt"),py::arg("dt"),py::arg("hermitian")=-1,
+               "TDVP counterpart of evolve_and_measure(). hermitian=1 or 0 "
+               "says whether H is Hermitian (Lanczos or Arnoldi local steps), "
+               "-1 tests its MPO. Returns (correlator, final_wf)")
         .def("quench_tdvp_gse",[](Chain& self, std::vector<PyTerm> const& terms_h,
                           std::vector<PyTerm> const& terms_i,
                           std::vector<PyTerm> const& terms_j,
@@ -1048,7 +1050,8 @@ PYBIND11_MODULE(_dmrgcpp, m)
                 return cbe::mpo_is_hermitian(H,rtol);
             }, py::arg("H"),py::arg("rtol")=1e-12,
              "Whether ||H-H^dagger||_F <= rtol*||H||_F, the test that picks "
-             "Lanczos or Arnoldi local steps in tdvp_cbe_step")
+             "Lanczos or Arnoldi local steps in tdvp_cbe_step and "
+             "evolve_and_measure_tdvp")
         .def("tdvp_arnoldi_step",&Chain::tdvp_arnoldi_step,
              py::arg("H"),py::arg("wf"),py::arg("dt"),py::arg("niter")=50,
              "One two-site TDVP step of size dt (may be complex) with Arnoldi "

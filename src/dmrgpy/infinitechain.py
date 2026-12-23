@@ -827,6 +827,19 @@ class Infinite_Many_Body_Chain:
             raise RuntimeError(
                 "Infinite_Many_Body_Chain.gs_energy called before set_hamiltonian")
         self._require_ground_state("gs_energy")
+        if self.gs_method == "idmrg" and self.itensor_version != "julia_live":
+            # before either backend, so that both refuse alike
+            if self.n_uc > 2:
+                raise NotImplementedError(
+                    "Infinite_Many_Body_Chain.gs_energy: gs_method=\"idmrg\" "
+                    "covers a unit cell of 1 or 2 sites (got {}); use "
+                    "gs_method=\"vumps\"".format(self.n_uc))
+            if self.maxiter < 2:
+                raise ValueError(
+                    "Infinite_Many_Body_Chain.gs_energy: gs_method=\"idmrg\" "
+                    "needs maxiter >= 2, since the energy density is a "
+                    "difference between two iterations (got {})".format(
+                        self.maxiter))
         self._excitation_env = None  # about to rebuild self._result; see __init__'s own comment
         self._cell_asymmetry = None
         if self.itensor_version == "julia_live":

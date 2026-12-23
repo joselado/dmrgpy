@@ -25,6 +25,7 @@
 #pragma once
 
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 namespace cbe {
@@ -580,11 +581,85 @@ mpo_frobenius2(MPO const& D)
     return std::abs(eltC(E));
     }
 
+// sum_k terms[k] of MPS or MPO as one direct sum, right-canonical with its
+// centre on site 1 and nothing truncated. It is the direct sum of the
+// operands (addAssumeOrth's plussers in mpsalgs.cc, for K operands and
+// without its closing orthogonalize(), a density-matrix truncation
+// relative to the partial sum, whose squared weights lose a difference
+// below about 1e-8 of its terms) followed by a sweep of SVDs from the right
+// end that keeps every singular value, but the block tensors are never
+// formed: the sweep carries one matrix per operand, from the operand's
+// link to the new one, and at site j stacks the operands' tensors along
+// one index of dimension sum_k D_k, so a site holds (sum_k D_k) d r numbers
+// rather than (sum_k D_k)^2 d. An operand passed twice ([A, B, A]) has its
+// own matrices, since nothing is keyed on its link indices. Dense indices
+// only (the callers reject a sector).
+template<class MPSType>
+MPSType
+direct_sum_right_canonical(std::vector<MPSType> const& terms)
+    {
+    int K = static_cast<int>(terms.size());
+    if (K==0)
+        throw std::invalid_argument("direct_sum_right_canonical: no operands");
+    int N = length(terms[0]);
+    for (auto const& t : terms)
+        if (length(t)!=N)
+            throw std::invalid_argument("direct_sum_right_canonical: operands of different lengths");
+    MPSType out(N);
+    std::vector<ITensor> carry(K); // (link of operand k at bond j, new link)
+    for (int j=N;j>=1;--j)
+        {
+        std::vector<ITensor> T(K);
+        for (int k=0;k<K;k++)
+            {
+            T[k] = terms[k](j);
+            if (j<N) T[k] *= carry[k];
+            }
+        if (j==1)
+            {
+            ITensor S = T[0];
+            for (int k=1;k<K;k++) S += T[k];
+            out.set(1,S);
+            break;
+            }
+        long total = 0;
+        std::vector<Index> l(K);
+        for (int k=0;k<K;k++)
+            {
+            l[k] = leftLinkIndex(terms[k],j);
+            total += dim(l[k]);
+            }
+        auto st = Index(total,TagSet("Link,stack"));
+        std::vector<ITensor> E(K);
+        ITensor M;
+        long off = 0;
+        for (int k=0;k<K;k++)
+            {
+            E[k] = ITensor(l[k],st);
+            for (long a=1;a<=dim(l[k]);a++) E[k].set(l[k]=a,st=off+a,1.0);
+            off += dim(l[k]);
+            auto t = T[k]*E[k];
+            if (k==0) M = t;
+            else M += t;
+            }
+        // no Cutoff and no MaxDim: svd() keeps every singular value
+        ITensor U(st),S,V;
+        svd(M,U,S,V,{"LeftTags","Link,U",
+                     "RightTags",tinyformat::format("Link,l=%d",j-1)});
+        out.set(j,V);
+        auto US = U*S;
+        for (int k=0;k<K;k++) carry[k] = E[k]*US;
+        }
+    out.leftLim(0);
+    out.rightLim(2);
+    return out;
+    }
+
 // Whether ||H - H^dagger||_F <= rtol*||H||_F, pyitensor's
-// mpsalgebra.mpo_is_hermitian(): the difference is an exact direct sum
-// (ITensor's sum() at Cutoff 0), so its norm is not a small difference of
-// two numbers of order ||H||_F^2. An exact zero operator counts as
-// Hermitian.
+// mpsalgebra.mpo_is_hermitian(): the difference is an exact direct sum, so
+// its norm is not a small difference of two numbers of order ||H||_F^2 (on
+// QN indices, where the direct sum is not defined, it is ITensor's sum()
+// at Cutoff 0). An exact zero operator counts as Hermitian.
 inline bool
 mpo_is_hermitian(MPO const& H, double rtol=1e-12)
     {
@@ -593,8 +668,14 @@ mpo_is_hermitian(MPO const& H, double rtol=1e-12)
     auto Hd = H;
     for (int j=1;j<=length(Hd);j++)
         Hd.ref(j) = dag(swapPrime(H(j),0,1,TagSet("Site")));
-    auto D = sum(H,Hd*(-1.0),{"Cutoff",0.0});
-    return std::sqrt(mpo_frobenius2(D)) <= rtol*std::sqrt(scale2);
+    Hd *= -1.0;
+    if (hasQNs(H(1)))
+        {
+        auto D = sum(H,Hd,{"Cutoff",0.0});
+        return std::sqrt(mpo_frobenius2(D)) <= rtol*std::sqrt(scale2);
+        }
+    auto D = direct_sum_right_canonical<MPO>(std::vector<MPO>{H,Hd});
+    return norm(D(1)) <= rtol*std::sqrt(scale2);
     }
 
 // One step exp(-i*dt*H) of one-site TDVP with controlled bond expansion

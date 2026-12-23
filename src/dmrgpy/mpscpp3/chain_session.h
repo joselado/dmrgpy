@@ -648,6 +648,40 @@ gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
 // bond_maxdim (<=0: no cap). Returns the largest isometry error.
 // The sketched companions draw from `stream` when the caller has one
 // (Chain::begin_sketch_stream), else from one generator of seed 0 per call.
+// A zero state of a conserved sector may hold no block at all, so its flux
+// reads as zero, and ITensor's sum() of it with another state stops the
+// process ("div(T1) must equal div(T2)"). These leave a zero state out.
+// Dense states go to sum() as they are.
+static inline bool
+state_vanishes(MPS const& x)
+    {
+    for (int j=1;j<=length(x);++j)
+        if (!x(j).store() || norm(x(j))==0.0) return true;
+    return false;
+    }
+
+static inline MPS
+sum_states(MPS const& a, MPS const& b, Args const& args)
+    {
+    if (hasQNs(a(1)) || hasQNs(b(1)))
+        {
+        if (state_vanishes(b)) return a;
+        if (state_vanishes(a)) return b;
+        }
+    return sum(a,b,args);
+    }
+
+static inline MPS
+sum_states(std::vector<MPS> const& terms, Args const& args)
+    {
+    if (!hasQNs(terms.at(0)(1))) return sum(terms,args);
+    std::vector<MPS> kept;
+    for (auto const& x : terms) if (!state_vanishes(x)) kept.push_back(x);
+    if (kept.empty()) return terms[0];
+    if (kept.size()==1) return kept[0];
+    return sum(kept,args);
+    }
+
 static inline double
 gse_add_basis(MPS& phi, MPO const& H, int krylov_order, double cutoff,
               int maxdim, int bond_maxdim, bool quiet, bool use_sketch=false,
@@ -1393,7 +1427,7 @@ class Chain
     double
     gs_energy(bool skip_dmrg=false)
         {
-        if (!have_H_) Error("Chain::gs_energy called before set_hamiltonian");
+        if (!have_H_) throw std::runtime_error("Chain::gs_energy called before set_hamiltonian");
         if (skip_dmrg && have_wf0_ && have_wf0_energy_) return wf0_energy_;
         // A warm start (an MPS handed in by set_wavefunction, or simply
         // the previous gs_energy() call's own solution) must not be
@@ -1503,7 +1537,7 @@ class Chain
     MPS const&
     gs_wavefunction() const
         {
-        if (!have_wf0_) Error("Chain::gs_wavefunction called before gs_energy");
+        if (!have_wf0_) throw std::runtime_error("Chain::gs_wavefunction called before gs_energy");
         return wf0_;
         }
 
@@ -1655,7 +1689,7 @@ class Chain
     ExcitedResult
     excited_states(int n, double scale_lagrange=1.0, bool do_gram_schmidt=false)
         {
-        if (!have_H_) Error("Chain::excited_states called before set_hamiltonian");
+        if (!have_H_) throw std::runtime_error("Chain::excited_states called before set_hamiltonian");
         if (!have_wf0_) gs_energy(); // ensure a ground state is available
         auto sweeps = make_sweeps();
         std::vector<MPS> wfs;
@@ -2245,7 +2279,7 @@ class Chain
             return out;
             }
         if (applied.size()==1) return applied.front();
-        return sum(applied,{"MaxDim",maxm,"Cutoff",cutoff});
+        return sum_states(applied,{"MaxDim",maxm,"Cutoff",cutoff});
         }
 
     std::complex<double>
@@ -2280,7 +2314,7 @@ class Chain
         require_same_sites(wf1,wf2,"sum_mps");
         if (sketch_from(2,SKETCH_SUM_STATES))
             return sum_mps_weighted({wf1,wf2},{1.0,1.0});
-        return sum(wf1,wf2,{"MaxDim",maxm_,"Cutoff",cutoff_});
+        return sum_states(wf1,wf2,{"MaxDim",maxm_,"Cutoff",cutoff_});
         }
 
     // sum_k coefs[k]*wfs[k] at the chain's maxm_/cutoff_. method
@@ -2323,7 +2357,7 @@ class Chain
             terms.push_back(t);
             }
         if (terms.size()==1) return terms[0];
-        if (method=="pairwise") return sum(terms,{"MaxDim",maxm_,"Cutoff",cutoff_});
+        if (method=="pairwise") return sum_states(terms,{"MaxDim",maxm_,"Cutoff",cutoff_});
         reject_sector("sum_mps_weighted(method=\"exact\")");
         auto out = exact_sum_right_canonical(terms);
         int N = length(out);
@@ -2444,7 +2478,7 @@ class Chain
     MPO const&
     hamiltonian_mpo() const
         {
-        if (!have_H_) Error("Chain::hamiltonian_mpo called before set_hamiltonian");
+        if (!have_H_) throw std::runtime_error("Chain::hamiltonian_mpo called before set_hamiltonian");
         return H_;
         }
 
@@ -2467,10 +2501,7 @@ class Chain
 
     // Public wrapper around the private sum_mpo() helper below (mirrors
     // multiply_operators()/mult_mpo() just above), exposed so StaticOperator
-    // on the Python side can add two already-built MPOs directly. sum_mpo()
-    // itself is just ITensor v3's own sum(MPO,MPO,args) -- a compressed
-    // direct sum, algorithmically the same construction as ITensorMPS.jl's
-    // `+(::MPO, ::MPO)` (abstractmps.jl's default "densitymatrix" algorithm).
+    // on the Python side can add two already-built MPOs directly.
     MPO
     sum_operators(MPO const& A, MPO const& B) const
         {
@@ -2752,12 +2783,21 @@ class Chain
     TimeEvolutionResult
     evolve_and_measure_tdvp(std::vector<MOTerm> const& terms_h,
                              std::vector<MOTerm> const& terms_op,
-                             MPS const& wf, int nt, double dt)
+                             MPS const& wf, int nt, double dt,
+                             int hermitian=-1)
         {
         require_sites(wf,"evolve_and_measure_tdvp");
         auto H = mpo_from_terms(terms_h);
         auto A = mpo_from_terms(terms_op);
         auto psi = wf;
+        // Lanczos local steps for a Hermitian H, Arnoldi otherwise, decided
+        // once: the Lanczos applyExp() drops the imaginary part of
+        // <q|H|q>, so it needs a number of iterations that grows with the
+        // loss of the whole state and stops unconverged at its cap.
+        // hermitian is 1 or 0 where the caller knows, -1 to test the MPO.
+        // tdvp_arnoldi_step is dense only, so a sector keeps Lanczos.
+        bool arnoldi = !has_sector_ && hermitian!=1
+                       && (hermitian==0 || !cbe::mpo_is_hermitian(H));
         // tdvp_step() passes {"DoNormalize",true}, so without restoring the
         // input norm after every step this silently rescaled the whole
         // trajectory by 1/||wf||^2 for any non-unit-norm start -- exactly
@@ -2781,6 +2821,15 @@ class Chain
             // on evolution_dmrg_DC() there for why the old
             // evolve-then-measure order was a real (not cosmetic) bug.
             out.correlator.push_back(innerC(psi,A,psi));
+            if (arnoldi)
+                {
+                // the step keeps the change of norm; scaled directly, since
+                // MPS::normalize() aborts below an absolute 1e-20
+                psi = tdvp_arnoldi_step(H,psi,dt);
+                auto nrm = std::sqrt(std::abs(innerC(psi,psi)));
+                if (nrm > 0) psi *= norm0/nrm;
+                continue;
+                }
             psi = tdvp_step(H,psi,dt);
             psi.normalize();
             psi *= norm0;
@@ -3471,11 +3520,11 @@ class Chain
               ImplicitPlan const& plan=ImplicitPlan(), int gse_order=3) const
         {
         reject_sector("metts_vev");
-        if (!have_H_) Error("Chain::metts_vev called before set_hamiltonian");
-        if (T<=0) Error("Chain::metts_vev: T must be > 0");
-        if (basis_ops.empty()) Error("Chain::metts_vev: basis_ops must be non-empty");
-        if (nsamples<1) Error("Chain::metts_vev: nsamples must be >= 1");
-        if (terms_ops.empty()) Error("Chain::metts_vev: terms_ops must be non-empty");
+        if (!have_H_) throw std::runtime_error("Chain::metts_vev called before set_hamiltonian");
+        if (T<=0) throw std::invalid_argument("Chain::metts_vev: T must be > 0");
+        if (basis_ops.empty()) throw std::invalid_argument("Chain::metts_vev: basis_ops must be non-empty");
+        if (nsamples<1) throw std::invalid_argument("Chain::metts_vev: nsamples must be >= 1");
+        if (terms_ops.empty()) throw std::invalid_argument("Chain::metts_vev: terms_ops must be non-empty");
         int nops = (int)terms_ops.size();
         MettsLocalSweep const sweep = metts_local_sweep(terms_ops);
         std::vector<MPO> ops(nops); // empty where the sweep measures it
@@ -3513,7 +3562,7 @@ class Chain
         // nwarmup either, so check explicitly rather than silently
         // returning NaN.
         if (samples[0].empty())
-            Error("Chain::metts_vev: no samples were retained (nwarmup >= nwarmup+nsamples?)");
+            throw std::invalid_argument("Chain::metts_vev: no samples were retained (nwarmup >= nwarmup+nsamples?)");
         std::vector<Cplx> means(nops,Cplx(0.0,0.0));
         std::vector<double> stderrs(nops,0.0);
         for (int k=0; k<nops; ++k)
@@ -3575,11 +3624,11 @@ class Chain
               ImplicitPlan const& plan=ImplicitPlan(), int gse_order=3) const
         {
         reject_sector("metts_dynamical_correlator");
-        if (!have_H_) Error("Chain::metts_dynamical_correlator called before set_hamiltonian");
-        if (T<=0) Error("Chain::metts_dynamical_correlator: T must be > 0");
-        if (basis_ops.empty()) Error("Chain::metts_dynamical_correlator: basis_ops must be non-empty");
-        if (nsamples<1) Error("Chain::metts_dynamical_correlator: nsamples must be >= 1");
-        if (nt<1) Error("Chain::metts_dynamical_correlator: nt must be >= 1");
+        if (!have_H_) throw std::runtime_error("Chain::metts_dynamical_correlator called before set_hamiltonian");
+        if (T<=0) throw std::invalid_argument("Chain::metts_dynamical_correlator: T must be > 0");
+        if (basis_ops.empty()) throw std::invalid_argument("Chain::metts_dynamical_correlator: basis_ops must be non-empty");
+        if (nsamples<1) throw std::invalid_argument("Chain::metts_dynamical_correlator: nsamples must be >= 1");
+        if (nt<1) throw std::invalid_argument("Chain::metts_dynamical_correlator: nt must be >= 1");
 
         auto A = mpo_from_terms(terms_a);
         auto B = mpo_from_terms(terms_b);
@@ -3650,7 +3699,7 @@ class Chain
         // Same reachable-only-with-an-oversized-nwarmup guard as
         // metts_vev() above.
         if (samples[0].empty())
-            Error("Chain::metts_dynamical_correlator: no samples were retained (nwarmup >= nwarmup+nsamples?)");
+            throw std::invalid_argument("Chain::metts_dynamical_correlator: no samples were retained (nwarmup >= nwarmup+nsamples?)");
         std::vector<Cplx> means(nt,Cplx(0.0,0.0));
         std::vector<double> stderrs(nt,0.0);
         for (int k=0; k<nt; ++k)
@@ -3756,7 +3805,7 @@ class Chain
                              double omega, double eta, double energy,
                              double tol, int max_it) const
         {
-        if (!have_wf0_) Error("Chain::cvm_dynamical_correlator called before gs_energy");
+        if (!have_wf0_) throw std::runtime_error("Chain::cvm_dynamical_correlator called before gs_energy");
         auto S1 = mpo_from_terms(terms_i);
         auto S2 = mpo_from_terms(terms_j);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
@@ -3855,7 +3904,8 @@ class Chain
     // back to site 1 truncated to maxdim, as on "python". Nothing here
     // meets an absolute threshold of ITensor (the CG tolerance is relative
     // to |rhs| and the SVD cutoff to the weight), so no unit scale is
-    // needed.
+    // needed. nsweeps is the largest number of sweeps: they end once W no
+    // longer moves.
     std::tuple<double,MPS,std::vector<DdmrgSweep>>
     ddmrg_correction_vector(std::vector<MOTerm> const& terms_i,
                             std::vector<MOTerm> const& terms_j,
@@ -3991,6 +4041,15 @@ class Chain
             rec.seconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now()-t0).count();
             sweeps.push_back(rec);
+            // pyitensor/ddmrg.py's _settled: W moved by at most 1e-6 of
+            // itself, or by less than a tenth of what the truncations of an
+            // average half sweep lost, with every local solve converged
+            if (sweeps.size()>1 && rec.at_cap==0)
+                {
+                double dW = std::fabs(rec.W-sweeps[sweeps.size()-2].W);
+                if (dW<=std::max(1E-6*std::fabs(rec.W),0.05*std::fabs(rec.loss)))
+                    break;
+                }
             }
         double W = sweeps.empty()
             ? M.matrix_element(x,x).real() - 2.0*innerC(b,x).real()
@@ -4641,7 +4700,11 @@ class Chain
     // For each a, the orthogonality centre goes to a, so the left part of
     // the chain is the identity. The environment carries Cdag_a, then an
     // F on every site it crosses, and each b > a closes it with C_b and
-    // the identity of the right-orthogonal tail. This is the
+    // the identity of the right-orthogonal tail. That closing block does
+    // not depend on a: the centre starts on site 1 and has reached only
+    // site a, so every site b > a still has its first right-orthogonal
+    // tensor, and the blocks are built once. A pair then costs one fold and
+    // one product of two matrices. This is the
     // Jordan-Wigner form c^dag_a c_b = a^dag_a F_{a+1}...F_{b-1} a_b, with
     // no F on the two end sites, since a^dag_a F_a = a^dag_a. The
     // diagonal is Cdag_a C_a, and the lower triangle is filled by
@@ -4656,8 +4719,9 @@ class Chain
     //
     // QN sites (set_conserved_sector) need the arrows right: the left
     // base takes its link from psi.A(a-1), the tensor outside the fold,
-    // and the right close takes its link from psi.A(b+1) for the same
-    // reason, so the delta never meets an index with its own direction.
+    // and close_env takes its link from psi.A(s+1) for the same reason, so
+    // the delta never meets an index with its own direction. A closing
+    // block contracts its right link between the ket and the bra directly.
     std::vector<std::complex<double>>
     correlation_matrix_sweep(MPS const& wf) const
         {
@@ -4697,6 +4761,17 @@ class Chain
             return eltC(E);
             };
 
+        psi.position(1);
+        std::vector<ITensor> closed(N+1), ketF(N+1);
+        for (int b=2; b<=N; ++b)
+            {
+            // C_b on the right-orthogonal tail: only the left link of the
+            // bra is primed, as in the environment it closes
+            auto ln = commonIndex(psi.A(b-1),psi.A(b));
+            closed[b] = apply_local(psi.A(b),b,"C")*dag(prime(psi.A(b),ln));
+            if (b<N) ketF[b] = apply_local(psi.A(b),b,"F");
+            }
+
         for (int a=1; a<=N; ++a)
             {
             psi.position(a);
@@ -4713,8 +4788,8 @@ class Chain
             ITensor run = fold(lbase,apply_local(psi.A(a),a,"Cdag"),a);
             for (int b=a+1; b<=N; ++b)
                 {
-                if (b>a+1) run = fold(run,apply_local(psi.A(b-1),b-1,"F"),b-1);
-                Cplx val = close_env(fold(run,apply_local(psi.A(b),b,"C"),b),b);
+                if (b>a+1) run = fold(run,ketF[b-1],b-1);
+                Cplx val = eltC(run*closed[b]);
                 out[size_t(a-1)*N+(b-1)] = val;
                 out[size_t(b-1)*N+(a-1)] = std::conj(val);
                 }
@@ -5239,7 +5314,7 @@ class Chain
         int nm = int(c_names.size());
         if (int(cdag_names.size())!=nm || int(cdag_sites.size())!=nm
             || int(c_sites.size())!=nm)
-            Error("four_correlation_tensor_fold: mode lists have different lengths");
+            throw std::invalid_argument("four_correlation_tensor_fold: mode lists have different lengths");
         int N = sites_.length();
         std::vector<std::complex<double>> out(size_t(nm)*nm*nm*nm, 0.0);
         auto idx = [nm](int i,int j,int k,int l) { return ((size_t(i)*nm+j)*nm+k)*nm+l; };
@@ -5332,7 +5407,7 @@ class Chain
                              int kpmmaxm, double kpm_scale, bool kpm_accelerate,
                              int kpm_n_scale, double delta, double kpm_cutoff)
         {
-        if (!have_H_) Error("Chain::kpm_dynamical_correlator called before set_hamiltonian");
+        if (!have_H_) throw std::runtime_error("Chain::kpm_dynamical_correlator called before set_hamiltonian");
         if (!have_wf0_) gs_energy(); // ensure a ground state is available
         auto hs = scaled_hamiltonian(kpm_scale);
         int n = kpm_polynomials_for_broadening(1.0/hs.scale,delta,kpm_n_scale);
@@ -5381,7 +5456,7 @@ class Chain
                   MPS const& wfa, MPS const& wfb,
                   int n, int kpmmaxm, double kpmcutoff) const
         {
-        if (n<1) Error("Chain::nhkpm_moments: n must be >= 1");
+        if (n<1) throw std::invalid_argument("Chain::nhkpm_moments: n must be >= 1");
         auto hs = mpo_from_terms(terms_hs);
         auto hsd = mpo_from_terms(terms_hs_dag);
 
@@ -5408,7 +5483,7 @@ class Chain
 
         auto v = 1.0*wfa;
         auto alpha_prev2 = apply_mpo(hsd,v,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}); // alpha[1]
-        auto alpha_prev1 = sum(2.0*apply_mpo(hs,alpha_prev2,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
+        auto alpha_prev1 = sum_states(2.0*apply_mpo(hs,alpha_prev2,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
                                 -1.0*v,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}); // alpha[2]
 
         auto vn_prev2 = 1.0*v; // vn[1]
@@ -5419,14 +5494,14 @@ class Chain
         mu.push_back(innerC(wfb,vn_prev2));
         for (int k=1;k<n;k++)
             {
-            auto alpha_x = sum(2.0*apply_mpo(hsd,alpha_prev1,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
+            auto alpha_x = sum_states(2.0*apply_mpo(hsd,alpha_prev1,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
                                 -1.0*alpha_prev2,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            auto alpha_y = sum(2.0*apply_mpo(hs,alpha_x,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
+            auto alpha_y = sum_states(2.0*apply_mpo(hs,alpha_x,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
                                 -1.0*alpha_prev1,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            auto t = sum(2.0*apply_mpo(hsd,vn_prev1,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
+            auto t = sum_states(2.0*apply_mpo(hsd,vn_prev1,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
                          -1.0*vn_prev2,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            auto vn_x = sum(2.0*alpha_prev1,t,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            auto vn_y = sum(2.0*apply_mpo(hs,vn_x,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
+            auto vn_x = sum_states(2.0*alpha_prev1,t,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            auto vn_y = sum_states(2.0*apply_mpo(hs,vn_x,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff}),
                             -1.0*vn_prev1,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
 
             mu.push_back(innerC(wfb,vn_x));
@@ -5469,7 +5544,7 @@ class Chain
                              int kpm_n_scale, double delta, double kpm_cutoff,
                              int trunc_dK, int trunc_nsweeps, double trunc_threshold)
         {
-        if (!have_H_) Error("Chain::kpm_dynamical_correlator_truncated called before set_hamiltonian");
+        if (!have_H_) throw std::runtime_error("Chain::kpm_dynamical_correlator_truncated called before set_hamiltonian");
         if (!have_wf0_) gs_energy(); // ensure a ground state is available
         auto hs = scaled_hamiltonian_gs_anchored(kpm_scale);
         int n = kpm_polynomials_for_broadening(1.0/hs.scale,delta,kpm_n_scale);
@@ -5615,12 +5690,12 @@ class Chain
         reject_sector("idmrg_ground_state"); // dense environments/unit cell below
         int n_uc = sites_.length();
         if (n_uc>2)
-            Error("Chain::idmrg_ground_state: n_uc>2 is not supported yet "
-                  "(see this method's own comment)");
+            throw std::invalid_argument("Chain::idmrg_ground_state: n_uc>2 "
+                  "is not supported yet (see this method's own comment)");
         if (maxiter<2)
-            Error("Chain::idmrg_ground_state: maxiter must be >= 2 (energy "
-                  "density is a finite difference between two "
-                  "macro-iterations)");
+            throw std::invalid_argument("Chain::idmrg_ground_state: maxiter "
+                  "must be >= 2 (energy density is a finite difference "
+                  "between two macro-iterations)");
 
         std::vector<IdmrgOnsite> onsite;
         std::vector<IdmrgBond> bonds;
@@ -6514,10 +6589,6 @@ class Chain
         // exception to catch -- confirmed directly: an earlier version of
         // this guard used Error(...) here and a plain invalid D=0 call
         // took down the entire Python interpreter instead of raising).
-        // n_uc>2 is left as idmrg_ground_state's own Error(...) precedent
-        // (that branch is never reachable through the public API in
-        // practice -- infinitechain.py's constructor already rejects
-        // n_uc>2 before any Chain is ever built).
         if (D<1)
             throw ITError("Chain::vumps_ground_state: D must be >= 1");
         if (nrestarts<1)
@@ -8891,75 +8962,12 @@ class Chain
         }
 
     // sum_k terms[k] as one direct sum, right-canonical with its centre on
-    // site 1 and nothing truncated. It is the direct sum of the operands
-    // (addAssumeOrth's plussers in mpsalgs.cc, for K operands and without
-    // its closing orthogonalize(), a density-matrix truncation relative
-    // to the partial sum) followed by a sweep of SVDs from the right end
-    // that keeps every singular value, but the block tensors are never
-    // formed: the sweep carries one matrix per operand, from the operand's
-    // link to the new one, and at site j stacks the operands' tensors
-    // along one index of dimension sum_k D_k, so a site holds
-    // (sum_k D_k) d r numbers rather than (sum_k D_k)^2 d. An operand
-    // passed twice ([A, B, A]) has its own matrices, since nothing is keyed
-    // on its link indices. Dense indices only (the callers reject a sector).
+    // site 1 and nothing truncated (cbe.h's direct_sum_right_canonical).
+    // Dense indices only (the callers reject a sector).
     MPS
     exact_sum_right_canonical(std::vector<MPS> const& terms) const
         {
-        int K = static_cast<int>(terms.size());
-        if (K==0)
-            throw std::invalid_argument("Chain::exact_sum_right_canonical: no states");
-        int N = length(terms[0]);
-        for (auto const& t : terms)
-            if (length(t)!=N)
-                throw std::invalid_argument("Chain::exact_sum_right_canonical: states of different lengths");
-        MPS out(N);
-        std::vector<ITensor> carry(K); // (link of operand k at bond j, new link)
-        for (int j=N;j>=1;--j)
-            {
-            std::vector<ITensor> T(K);
-            for (int k=0;k<K;k++)
-                {
-                T[k] = terms[k](j);
-                if (j<N) T[k] *= carry[k];
-                }
-            if (j==1)
-                {
-                ITensor S = T[0];
-                for (int k=1;k<K;k++) S += T[k];
-                out.set(1,S);
-                break;
-                }
-            long total = 0;
-            std::vector<Index> l(K);
-            for (int k=0;k<K;k++)
-                {
-                l[k] = leftLinkIndex(terms[k],j);
-                total += dim(l[k]);
-                }
-            auto st = Index(total,TagSet("Link,stack"));
-            std::vector<ITensor> E(K);
-            ITensor M;
-            long off = 0;
-            for (int k=0;k<K;k++)
-                {
-                E[k] = ITensor(l[k],st);
-                for (long a=1;a<=dim(l[k]);a++) E[k].set(l[k]=a,st=off+a,1.0);
-                off += dim(l[k]);
-                auto t = T[k]*E[k];
-                if (k==0) M = t;
-                else M += t;
-                }
-            // no Cutoff and no MaxDim: svd() keeps every singular value
-            ITensor U(st),S,V;
-            svd(M,U,S,V,{"LeftTags","Link,U",
-                         "RightTags",tinyformat::format("Link,l=%d",j-1)});
-            out.set(j,V);
-            auto US = U*S;
-            for (int k=0;k<K;k++) carry[k] = E[k]*US;
-            }
-        out.leftLim(0);
-        out.rightLim(2);
-        return out;
+        return cbe::direct_sum_right_canonical<MPS>(terms);
         }
 
     // Restarted Arnoldi on a matrix-free operator over ITensor "vectors"
@@ -9527,7 +9535,7 @@ class Chain
             for (auto const& kv : by_site) rel_sites.push_back(kv.first);
             std::sort(rel_sites.begin(),rel_sites.end());
             if (rel_sites.size()>2)
-                Error("Chain::idmrg_ground_state: a term touches more than "
+                throw std::invalid_argument("Chain::idmrg_ground_state: a term touches more than "
                       "2 distinct sites -- only 1- and 2-site terms are "
                       "supported");
             std::vector<std::vector<Cplx>> mats;
@@ -9551,7 +9559,7 @@ class Chain
                 ferm.push_back(site_ferm);
                 }
             if (carry)
-                Error("Chain::idmrg_ground_state: a term has odd total "
+                throw std::invalid_argument("Chain::idmrg_ground_state: a term has odd total "
                       "fermion parity -- its Jordan-Wigner string cannot be "
                       "closed within the unit cell");
             if (rel_sites.size()==1)
@@ -9560,7 +9568,7 @@ class Chain
                 {
                 int a = rel_sites[0], b = rel_sites[1];
                 if (a>=n_uc)
-                    Error("Chain::idmrg_ground_state: internal error -- "
+                    throw std::runtime_error("Chain::idmrg_ground_state: internal error -- "
                           "inter-cell term does not touch the central cell");
                 // carry_ferm: the string is open between the two endpoints
                 // exactly when the first one has odd parity of its own.
@@ -9848,7 +9856,7 @@ class Chain
     vx_matmul(std::vector<Cplx> const& A, int am, int ak,
               std::vector<Cplx> const& B, int bk, int bn)
         {
-        if (ak!=bk) Error("Chain::vumps: vx_matmul inner dimension mismatch");
+        if (ak!=bk) throw std::runtime_error("Chain::vumps: vx_matmul inner dimension mismatch");
         return vx_gemm(false,false,am,bn,ak,A,B);
         }
 
@@ -10703,7 +10711,7 @@ class Chain
     static std::vector<Cplx>
     vx_full_svd_U(std::vector<Cplx> const& A_row, int m, int n)
         {
-        if (m<n) Error("Chain::vumps: vx_full_svd_U requires m>=n (internal precondition)");
+        if (m<n) throw std::runtime_error("Chain::vumps: vx_full_svd_U requires m>=n (internal precondition)");
         std::vector<Cplx> Acol((size_t)m*n);
         for (int i=0;i<m;++i)
         for (int j=0;j<n;++j)
@@ -11828,7 +11836,7 @@ class Chain
             {
             Dw = rows[0].left_n; d_g = rows[0].d;
             if (rows[0].right_n != Dw)
-                Error("Chain::vumps_ground_state: internal error -- n_uc=1 automaton's "
+                throw std::runtime_error("Chain::vumps_ground_state: internal error -- n_uc=1 automaton's "
                       "own left/right channel counts differ");
             W.assign((size_t)Dw*Dw*d_g*d_g,Cplx(0,0));
             for (int l=0;l<Dw;++l)
@@ -11842,7 +11850,7 @@ class Chain
         // n_uc==2
         int Dleft = rows[0].left_n, Dmid = rows[0].right_n, Dright = rows[1].right_n;
         if (rows[1].left_n != Dmid || Dleft != Dright)
-            Error("Chain::vumps_ground_state: internal error -- grouped automaton's "
+            throw std::runtime_error("Chain::vumps_ground_state: internal error -- grouped automaton's "
                   "wraparound channel counts are inconsistent");
         Dw = Dleft;
         int d0 = rows[0].d, d1 = rows[1].d;
@@ -15965,16 +15973,33 @@ class Chain
     bool
     same_mps(MPS const& vi, MPS const& vj, int maxm, double cutoff) const
         {
-        auto d = sum(1.0*vi,-1.0*vj,{"MaxDim",maxm,"Cutoff",cutoff});
+        auto d = sum_states(1.0*vi,-1.0*vj,{"MaxDim",maxm,"Cutoff",cutoff});
         double dd = sqrt(innerC(d,d).real());
         double ref = std::max(sqrt(innerC(vi,vi).real()),sqrt(innerC(vj,vj).real()));
         return dd<1e-10*ref;
         }
 
+    // A1 + A2 as one direct sum, made canonical with nothing truncated and
+    // truncated once by the sweep of position(N), as "python"'s sum of MPOs.
+    // ITensor's sum() truncates by the density matrix, whose squared weights
+    // lose the difference of two close MPOs (relative error 7.5e-4 at a
+    // difference of 1e-6 of the terms, 3e-2 at 1e-7). The norm of both
+    // operands goes to site 1 first: the error of an SVD is absolute, so a
+    // norm carried through the sweep would spread over the rows of the other
+    // operand. In a sector the direct sum is not defined and sum() stays.
     MPO
     sum_mpo(MPO const& A1, MPO const& A2) const
         {
-        return sum(A1,A2,{"MaxDim",maxm_,"Cutoff",cutoff_});
+        auto args = Args("MaxDim",maxm_,"Cutoff",cutoff_);
+        if (has_sector_) return sum(A1,A2,args);
+        MPO a = A1, b = A2;
+        a.position(1);
+        b.position(1);
+        auto out = cbe::direct_sum_right_canonical<MPO>(std::vector<MPO>{a,b});
+        int N = length(out);
+        args.add("RespectDegenerate",true); // as sum()
+        if (N>1) out.position(N,args);
+        return out;
         }
 
     // v3's nmultMPO() (unlike v2's) requires its two operands to have
@@ -16134,25 +16159,29 @@ class Chain
     bicstab_truncating(MPO const& A, MPS const& b, double tol, int max_it, Args const& args) const
         {
         MPS x = b;
-        MPS r_old = sum(b,(-1.0)*apply_mpo(A,x,args),args);
+        MPS r_old = sum_states(b,(-1.0)*apply_mpo(A,x,args),args);
         MPS r_ = r_old;
         MPS p = r_old;
         MPS s, Ap, As, r_new;
         Cplx alpha, beta, w;
         int k = 0;
+        // a residual that is exactly zero ends the recurrence: x is the
+        // solution, and the quotients of the next step are 0/0
+        if (state_vanishes(r_old)) return x;
         while (k<max_it)
             {
             Ap = apply_mpo(A,p,args);
             alpha = innerC(conjugate(r_old),r_) / innerC(conjugate(Ap),r_);
-            s = sum(r_old,(-alpha)*Ap,args);
+            s = sum_states(r_old,(-alpha)*Ap,args);
+            if (state_vanishes(s)) return sum_states(x,alpha*p,args);
             As = apply_mpo(A,s,args);
             w = innerC(conjugate(As),s) / innerC(conjugate(As),As);
-            x = sum(x,sum(alpha*p,w*s,args),args);
-            r_new = sum(s,(-w)*As,args);
+            x = sum_states(x,sum_states(alpha*p,w*s,args),args);
+            r_new = sum_states(s,(-w)*As,args);
             double res = std::sqrt(std::abs(innerC(conjugate(r_new),r_new).real()));
             if (res<=tol) break;
             beta = (alpha/w) * innerC(conjugate(r_new),r_) / innerC(conjugate(r_old),r_);
-            p = sum(r_new,beta*sum(p,(-w)*Ap,args),args);
+            p = sum_states(r_new,beta*sum_states(p,(-w)*Ap,args),args);
             r_old = r_new;
             k++;
             }
@@ -16280,7 +16309,7 @@ class Chain
             return sketch::compress_sum({{2.0,&m,&a},{-1.0,nullptr,&am}},
                                         kpmmaxm,kpmcutoff,rng);
         auto ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-        return sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+        return sum_states(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
         }
 
     std::vector<std::complex<double>>
@@ -16348,9 +16377,8 @@ class Chain
     // Hermitian operator, which is what every caller expands
     // (general_kpm's X included).
     //
-    // Deliberately `throw ITError(...)` here, NOT the `Error(...)` macro
-    // used everywhere else in this file for genuine internal invariant
-    // violations: ITensor's own itensor::error() (itensor/util/error.h,
+    // Deliberately `throw ITError(...)` here, NOT the `Error(...)` macro:
+    // ITensor's own itensor::error() (itensor/util/error.h,
     // vendored -- not this file) prints the message and calls abort()
     // unconditionally, it never actually throws, despite ITError being a
     // real (std::runtime_error-derived) exception type. Confirmed
@@ -16363,9 +16391,7 @@ class Chain
     // just kpm_dynamical_correlator_truncated() above. This is a genuine
     // recoverable-by-the-caller condition (the pyitensor backend's own
     // equivalent check, chain.py's _check_kpm_moment, already just
-    // `raise`s a plain RuntimeError), unlike the many other Error(...)
-    // call sites in this file that really do indicate a broken
-    // precondition/internal bug -- so only this one is changed. ITError
+    // `raise`s a plain RuntimeError). ITError
     // derives from std::runtime_error, which pybind11 auto-translates to
     // Python's RuntimeError, matching pyitensor's own exception type and
     // message exactly (see test_kpm_energy_truncation_accuracy.py's
@@ -16675,7 +16701,7 @@ class Chain
         for (int i=0;i<n;i++)
             {
             ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = sum_states(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             ap = kpm_filtered(ap,m,dK,n_sweeps,threshold);
             out.push_back(innerC(vj,ap));
             check_kpm_moment(out.back(),bound);
@@ -16741,7 +16767,7 @@ class Chain
         for (int i=0;i<n/2;i++)
             {
             ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            ap = sum(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = sum_states(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
             ap = kpm_filtered(ap,m,dK,n_sweeps,threshold);
             Cplx bk = 2.0*innerC(a,a) - mu0;
             Cplx bk1 = 2.0*innerC(a,ap) - mu1;
