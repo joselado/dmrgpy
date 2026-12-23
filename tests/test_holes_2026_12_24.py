@@ -9,7 +9,7 @@ import scipy.linalg
 
 from dmrgpy import (bosonchain, cppext, fermionchain, mixedchain,
                     parafermionchain, spinchain)
-from dmrgpy import manybodydos
+from dmrgpy import manybodydos, timedependent
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the ITensor v3 extension"))]
@@ -364,3 +364,17 @@ def test_krylov_and_sector_spectra_of_a_hamiltonian_as_an_mpo(version):
         name=(c.Sx[1] + 1j*c.Sy[1], c.Sx[1] - 1j*c.Sy[1]), es=es, delta=0.3,
         mode="DMRG", submode="KPM")[1] for c in (sc, ref)]
     assert np.abs(y[0] - y[1]).max() < 1e-6*np.abs(y[1]).max()
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_quench_correlator_refuses_a_non_hermitian_chain(version):
+    """The sessions evolve their own Hermitian ground state, so the answer
+    was a number of another state"""
+    sc, h, A, B = _spins(version, n=4)
+    sc.set_hamiltonian(h + 0.2j*(sc.Sz[0] - sc.Sz[1]))
+    with pytest.raises(NotImplementedError):
+        timedependent.evolution_DC(sc, name=(A, B), nt=3, dt=0.1)
+    sc.set_hamiltonian(h)
+    y = [timedependent.evolution_DC(sc, name=(A, B), nt=5, dt=0.1, mode=m)[1]
+         for m in ("ED", "DMRG")]
+    assert np.abs(y[0] - y[1]).max() < 1e-5

@@ -184,6 +184,12 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     from get_gs() regardless of its value.
     """
     check_tevol_method(self) # reject a typo instead of running MPO-Taylor
+    # The sessions start from their own Hermitian ground state, shift by a
+    # real energy and restore the norm at each step
+    if not self.is_hermitian(self.hamiltonian):
+        raise NotImplementedError("evolution_DC: the DMRG route needs a Hermitian "
+            "Hamiltonian; use evolve_and_measure_biorthogonal(), or "
+            "get_dynamical_correlator(submode=\"CVM_explicit\")")
     if self.itensor_version=="julia_live":
         from .mpsjulialive import timedependent as tdjl
         return tdjl.evolution_dmrg_DC(self,name=name,nt=nt,dt=dt,**kwargs)

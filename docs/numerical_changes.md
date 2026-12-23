@@ -6639,6 +6639,12 @@ One number moves:
   the trace over the sector now, as with `mode="ED"`
   (`tests/test_holes_2026_12_24.py::test_trace_in_a_sector`).
 
+One call returned a number of another state and raises now:
+
+- `timedependent.evolution_DC` with DMRG on a chain with a non-Hermitian H
+  evolved the Hermitian ground state of the session, up to 0.37 off ED
+  (`::test_quench_correlator_refuses_a_non_hermitian_chain`).
+
 These calls raised on v3 and `"python"` and now give the answer of ED:
 
 - `evolve_imaginary_time`, `evolve_imaginary_time_and_measure` and
