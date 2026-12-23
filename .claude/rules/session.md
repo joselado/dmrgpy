@@ -485,7 +485,9 @@ below.
   (`test_audit_2026_12_23_last13.py::test_product_state_bound_with_one_electron_per_orbital`).
   On `"python"` the product state is expanded before the second solve when a
   term of H skips a site; do NOT sweep it bare, since the sweep returns it
-  (`::test_a_repaired_solve_leaves_the_product_state`).
+  (`::test_a_repaired_solve_leaves_the_product_state`). On v3 the noise of
+  the sweeps does this, so with `noise=0.0` the repair returns the product
+  state, which is open.
 
 ## States of another backend, chain or storage (2026-12-19)
 
