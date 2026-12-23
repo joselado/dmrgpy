@@ -247,8 +247,9 @@ def _climb_ramp(rungs, rung, real_rung, energy, unit):
 
     `rung(D, prev, low)` solves one rung from the state `prev` of the rung
     before it, `low` being the lowest energy so far, and `energy(state)` reads
-    its energy. `real_rung` does the same in float64 for a real H, and is None
-    for any other.
+    its energy. A rung below the last one that fails returns `prev`, None at
+    the start of the ramp, and the next one goes on from there. `real_rung`
+    does the same in float64 for a real H, and is None for any other.
 
     A real start stays real, so in float64 a state is its own complex
     conjugate. The ground state of a real H can break this symmetry (order
@@ -259,14 +260,14 @@ def _climb_ramp(rungs, rung, real_rung, energy, unit):
     only if the real energy was as low on every one of them, to a tenth of
     what that rung gained. The mixture loses all of that gain, and at D=1 it
     does not exist. The complex ramp goes on from its own last state otherwise,
-    and also when a larger real rung fails or comes out above a smaller one.
-    An order that sets in only above `_REAL_CHECK_D` is not seen by this check
-    and comes back as the mixture, with its order parameter zero."""
+    and also when the last real rung fails or one comes out above a smaller
+    one. An order that sets in only above `_REAL_CHECK_D` is not seen by this
+    check and comes back as the mixture, with its order parameter zero."""
     def climb(rungs, solve, state=None, known=(), accept=None):
         energies = list(known)
         for D in rungs:
             state = solve(D, state, min(energies) if energies else None)
-            energies.append(energy(state))
+            energies.append(np.inf if state is None else energy(state))
             if accept is not None and not accept(energies):
                 return None, energies
         return state, energies
@@ -280,7 +281,8 @@ def _climb_ramp(rungs, rung, real_rung, energy, unit):
 
     def as_low(energies):
         k = len(energies) - 1
-        gain = max(ref[k - 1] - ref[k], 0.0) if k else 0.0
+        gain = ref[k - 1] - ref[k] if k and np.isfinite(ref[k - 1]) else 0.0
+        gain = max(gain, 0.0)
         return energies[k] <= ref[k] + 0.1 * gain + floor
 
     def lower(energies):
@@ -1421,7 +1423,8 @@ def _multisite_ground_state(sites_uc, W_bulk, n_uc, D, tol, maxiter,
     before they can be used at n_uc>2; `excitation_energies` raises for
     that case rather than silently reading a list as a tensor."""
     from . import vumps_ms
-    W_list = [W_bulk[p].array for p in range(n_uc)]
+    W_list = vumps_ms.uniform_automaton(
+        [W_bulk[p].array for p in range(n_uc)])
     dims = [sites_uc.dim(p + 1) for p in range(n_uc)]
     out = vumps_ms.ground_state(W_list, dims, D, tol=tol, maxiter=maxiter,
                                  niter_lanczos=niter_lanczos,
@@ -1599,6 +1602,9 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
                     done.append((res.e_cell, res.converged))
                 local_best = pick_better(res, local_best, final)
             if local_best is None:
+                if not final:
+                    # a smaller rung gives only a start: go on without it
+                    return prev
                 raise RuntimeError(
                     "vumps_ground_state: every attempt at D={} failed (degenerate "
                     "transfer-matrix spectrum) -- try increasing nrestarts".format(D_cur))
@@ -2093,6 +2099,41 @@ class UniformMPS:
         self.C = C
         self.AC = AC
         self.eta = eta
+
+
+# Schmidt values at or below this fraction of the largest are not resolved.
+# The canonicalization of a grown state drops those below 1e-6 (weight 1e-12,
+# `idmrg._psd_sqrt_factor`), so the cut costs it nothing. A state that is not
+# converged is cut at ten times its gauge error, up to the second value.
+_RESOLVED_FLOOR = 1e-7
+_RESOLVED_FLOOR_MAX = 1e-4
+
+
+def resolved_state(state):
+    """The grouped mixed-gauge `state` (anything with AL, AR, C, sites_uc,
+    n_uc and d_g) cut to the bond directions that carry weight, as a
+    UniformMPS, or `state` itself when all of them do.
+
+    A state solved at a bond dimension above its own (a product state at
+    maxm > 1) has directions with a zero Schmidt value, where AL is an
+    arbitrary isometry. They do not touch an expectation value, which AC
+    carries, but their block of the transfer matrix does enter the largest
+    eigenvalue once an operator acts on AL, or in the overlap with another
+    state. The norm of AL is kept, so a rescaled state stays rescaled."""
+    AL, C = np.asarray(state.AL), np.asarray(state.C)
+    U, S, Vh = np.linalg.svd(C)
+    floor = min(max(_RESOLVED_FLOOR, 10 * idmrg_exc._gauge_error(state)),
+                _RESOLVED_FLOOR_MAX)
+    r = int(np.count_nonzero(S > floor * S[0]))
+    if r < 1 or r == S.size:
+        return state
+    scale = np.linalg.norm(AL) / np.sqrt(S.size)      # 1 for an isometry
+    AC = np.einsum('al,asb,br->lsr', U[:, :r].conj(),
+                   np.tensordot(AL, C, axes=([2], [0])), Vh[:r].conj().T)
+    C = np.diag(S[:r]).astype(complex)
+    AL, AR = _update_AL_AR(AC, C)
+    return UniformMPS(state.sites_uc, state.n_uc, r, state.d_g, scale * AL,
+                      scale * AR, C, AC, getattr(state, "eta", 1.0))
 
 
 def imps_sum(result_a, result_b, cutoff=1e-12, maxdim=None):

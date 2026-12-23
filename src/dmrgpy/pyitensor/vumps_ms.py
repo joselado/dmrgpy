@@ -101,6 +101,26 @@ from .vumps import (_better_attempt, _climb_ramp, _dtype_of, _InnerTolerance,
                     _solve_environment_map)
 
 
+# -- the automaton -----------------------------------------------------------
+
+def uniform_automaton(W_list):
+    """The per-site automaton tensors `(Dw, d, d, Dw)` of a cell, every bond
+    padded with zero channels to the largest one. `idmrg._build_periodic_mpo`
+    gives each bond the channels of the terms pending there, so its tensors
+    are rectangular when the bonds of a cell carry different numbers of
+    terms, and everything below takes one `Dw` for the whole cell. S and F
+    come first on every bond, so the padding goes after the pending ones."""
+    Dw = max(max(W.shape[0], W.shape[3]) for W in W_list)
+    out = []
+    for W in W_list:
+        if W.shape[0] != Dw or W.shape[3] != Dw:
+            P = np.zeros((Dw,) + W.shape[1:3] + (Dw,), dtype=W.dtype)
+            P[:W.shape[0], :, :, :W.shape[3]] = W
+            W = P
+        out.append(W)
+    return out
+
+
 # -- transfer primitives -----------------------------------------------------
 
 def _push_left(X, A, M=None):
@@ -1004,6 +1024,8 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
     # audit, finding 24, by reading); the old 1e-6 at a unit of 1 or more
     unit = hunit if hunit is not None else 1.0
     margin = 1e-6 * min(1.0, unit)
+    W_list = uniform_automaton(W_list)
+    failure = [None]      # the last exception of an attempt
 
     def key(res):
         return res["e_cell"], res["converged"], res["mismatch"]
@@ -1021,10 +1043,14 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
             try:
                 return single_run(W_list, dims, D_cur, tol, maxiter,
                                    niter_lanczos, init=init, rng=rng, hunit=hunit)
-            except Exception as exc:                      # noqa: BLE001
-                # A degenerate transfer-matrix spectrum or a singular
-                # regularized solve: recoverable by retrying from a different
-                # random start, exactly as vumps.py's own driver treats it.
+            except (RuntimeError, np.linalg.LinAlgError, ValueError) as exc:
+                # A degenerate transfer-matrix spectrum, ARPACK (its error is
+                # a RuntimeError), a singular regularized solve or a
+                # decomposition of numbers that are not finite: recoverable
+                # by retrying from a different random start, exactly as
+                # vumps.py's own driver treats it. Anything else is a bug and
+                # is raised.
+                failure[0] = exc
                 if verbose:
                     print("vumps_ms D={} attempt failed: {!r}".format(D_cur, exc))
                 return None
@@ -1045,9 +1071,13 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
                     done.append((res["e_cell"], res["converged"]))
                 local = better(res, local, final)
             if local is None:
+                if not final:
+                    # a smaller rung gives only a start: go on without it
+                    return prev
                 raise RuntimeError(
                     "vumps_ms.ground_state: every attempt at D={} failed -- try "
-                    "increasing nrestarts".format(D_cur))
+                    "increasing nrestarts (last failure: {!r})".format(
+                        D_cur, failure[0])) from failure[0]
             if low is not None and local["e_cell"] > low + margin:
                 for _ in range(2 * nrestarts):
                     if local["e_cell"] <= low + margin:

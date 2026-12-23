@@ -1305,7 +1305,9 @@ class Infinite_Many_Body_Chain:
         and the grouped VUMPS tensors only (the sequential multi-site
         solver, taken for n_uc>2 or a coupling reaching past one cell,
         stores AL/AR/C as per-site lists that pyitensor.vumps's apply_mpo/
-        imps_sum do not accept)."""
+        imps_sum do not accept). A VUMPS state comes without the bond
+        directions that carry no weight (pyitensor.vumps.resolved_state);
+        the stored one keeps them."""
         if self.itensor_version == 3:
             return self._v3_state(caller)
         if self.itensor_version != "python":
@@ -1327,16 +1329,18 @@ class Infinite_Many_Body_Chain:
                     "whose per-site tensors pyitensor.vumps's iMPS algebra "
                     "does not take; use a one- or two-site cell with "
                     "nearest-cell couplings".format(caller))
-            return self._vumps_result
+            from .pyitensor import vumps
+            return vumps.resolved_state(self._vumps_result)
         raise NotImplementedError(
             "Infinite_Many_Body_Chain.{}: gs_method={!r} is not implemented "
             "-- only \"idmrg\" and \"vumps\"".format(caller, self.gs_method))
 
     def _v3_state(self, caller):
-        """The grouped VUMPS snapshot of an itensor_version=3 chain as a
-        `_V3Uniform` (AL, AR, C as arrays, plus the pyitensor `sites_uc`
-        that `_cell_operator_mpo` needs), solving the ground state first
-        if there is none yet. The iMPS algebra on v3 exists for
+        """The grouped VUMPS snapshot of an itensor_version=3 chain as
+        arrays (AL, AR, C, plus the pyitensor `sites_uc` that
+        `_cell_operator_mpo` needs), cut to the bond directions that carry
+        weight as on "python", solving the ground state first if there is
+        none yet. The iMPS algebra on v3 exists for
         gs_method="vumps" only: the iDMRG unit cell lives in ITensor
         objects inside the C++ Chain, with no accessor to export it or
         to load a new one back, so gs_method="idmrg" raises."""
@@ -1358,9 +1362,20 @@ class Infinite_Many_Body_Chain:
                 "which keeps no grouped snapshot for the iMPS algebra; "
                 "use a one- or two-site cell with nearest-cell "
                 "couplings".format(caller)) from None
+        from .pyitensor import vumps
         from .pyitensor.sites import SiteX
-        return _V3Uniform(SiteX(list(self.site_types)), self.n_uc, D, d_g,
-                          AL, AR, C, 1.0)
+        return vumps.resolved_state(_V3Uniform(
+            SiteX(list(self.site_types)), self.n_uc, D, d_g, AL, AR, C, 1.0))
+
+    def _v3_session_with(self, state):
+        """A fresh compiled Chain of this cell that holds `state` (AL, AR,
+        C as arrays), so that no session of another chain is
+        overwritten."""
+        sess = self._make_cpp_chain()
+        sess.vumps_load_uniform_state(
+            state.D, state.d_g, state.AL.flatten().tolist(),
+            state.AR.flatten().tolist(), state.C.flatten().tolist())
+        return sess
 
     def _v3_derived_state(self, out):
         """Wrap the (D,d_g,AL,AR,C,AC,eta) tuple that the C++
@@ -1383,11 +1398,7 @@ class Infinite_Many_Body_Chain:
             # share (and overwrite) the parent's snapshot
             new._result = None
             new._vumps_result = None
-            sess = self._make_cpp_chain()
-            sess.vumps_load_uniform_state(
-                state.D, state.d_g, state.AL.flatten().tolist(),
-                state.AR.flatten().tolist(), state.C.flatten().tolist())
-            new._session3 = sess
+            new._session3 = self._v3_session_with(state)
             new._session3_has_vumps = True
         elif self.gs_method == "idmrg":
             new._result = state
@@ -1537,9 +1548,11 @@ class Infinite_Many_Body_Chain:
             W_tiled = [W_bulk[k % self.n_uc] for k in range(n_cell)]
             B = idmrg.grow_by_mpo(W_tiled, cell, n_cell)
             arrays = [b.array for b in B]
+            power = self.n_uc / n_cell      # one physical site per tensor
         else:
             from .pyitensor import vumps
             n_cell = 1
+            power = 1                       # the tensor is the whole unit cell
             cell = [result.AL]
             W_arr = vumps._group_automaton(W_bulk, self.n_uc)
             Lw, _d, _d2, Rw = W_arr.shape
@@ -1555,7 +1568,6 @@ class Infinite_Many_Body_Chain:
                 "return".format(opnorm))
         _, eta = idmrg._dominant_right_fixed_point(idmrg._transfer_chain(B, n_cell))
         _, eta_self = idmrg._dominant_right_fixed_point(idmrg._transfer_chain(cell, n_cell))
-        power = self.n_uc / n_cell
         return float(np.real(eta)) ** power, float(np.real(eta_self)) ** power
 
     def apply_operator(self, op, cutoff=None, maxdim=None):
@@ -1623,7 +1635,7 @@ class Infinite_Many_Body_Chain:
         eta = norm_w / norm_self
         W_bulk[0] = ITensor(W_bulk[0].inds, W_bulk[0].array / np.sqrt(norm_w))
         if self.itensor_version == 3:
-            out = self._session3.vumps_apply_mpo(
+            out = self._v3_session_with(result).vumps_apply_mpo(
                 [w.array.flatten().tolist() for w in W_bulk],
                 [int(w.array.shape[0]) for w in W_bulk],
                 [int(w.array.shape[-1]) for w in W_bulk],
@@ -1790,7 +1802,7 @@ class Infinite_Many_Body_Chain:
                     "dimension mismatch ({} and {})".format(
                         state_a.AL.shape[1], state_b.AL.shape[1]))
             try:
-                out = self._session3.vumps_imps_sum(
+                out = self._v3_session_with(state_a).vumps_imps_sum(
                     int(state_b.D), state_b.AL.flatten().tolist(),
                     float(cutoff), int(maxdim or 0))
             except RuntimeError as exc:
