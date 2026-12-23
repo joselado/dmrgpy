@@ -6,6 +6,7 @@ from .algebra import algebra
 from .fermionchaintk import staticcorrelator
 from . import funtk
 from . import gap
+from . import groundstate
 from .kondospectrumtk.kondomethod import KondoSpectrumMixin
 from .kondoscreening import KondoScreeningMixin
 from .esrstm import ESRSpectrumMixin
@@ -659,38 +660,224 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
 
 
 
+def _one_per_site_form(H):
+    """P H P on the space of one particle per orbital, P the product of the
+    single-occupancy projectors, for a MultiOperator H of the interleaved
+    chain (mode 2o is up, 2o+1 down). That space is a spin 1/2 per orbital,
+    so every term is a sum of products of one 2x2 matrix per orbital, and
+    the result is {((o,l),...): coefficient} with l = "z", "+" or "-" for
+    Sz, S+ = c_up^dag c_dn and S-, and () for the constant.
+
+    An orbital the term does not touch sees an even number of Jordan-Wigner
+    strings, or the term moves a charge and its projection is zero, so only
+    the orbitals of the term are followed."""
+    import itertools
+    one,a = np.eye(2),np.array([[0.,1.],[0.,0.]]) # a|1> = |0>
+    f,nloc = np.diag([1.,-1.]),np.diag([0.,1.])
+    mats = {"C":(np.kron(a,one),np.kron(f,a)),
+            "Cdag":(np.kron(a.T,one),np.kron(f,a.T)),
+            "N":(np.kron(nloc,one),np.kron(one,nloc)),
+            "F":(np.kron(f,one),np.kron(one,f))}
+    single = np.ix_([2,1],[2,1]) # up and down, of |n_up n_dn>
+    out = {}
+    for t in H.op:
+        factors = [(name,)+divmod(int(i),2) for (name,i) in t[1:]
+                   if name!="Id"]
+        for (name,_,_) in factors:
+            if name not in mats:
+                raise NotImplementedError("Spinon_Chain projects a "
+                        "Hamiltonian written with C, Cdag, N and F of its "
+                        "modes (Sx, Sy, Sz, Cup, ... are made of them), "
+                        "got %r" % (name,))
+        local = {o:np.eye(4) for (_,o,_) in factors}
+        for (name,o,s) in factors:
+            if name in ("C","Cdag"):
+                for k in local:
+                    if k<o: local[k] = local[k]@np.kron(f,f)
+            local[o] = local[o]@mats[name][s]
+        parts = []
+        for o in sorted(local):
+            m = local[o][single]
+            comps = (("",(m[0,0]+m[1,1])/2.),("z",m[0,0]-m[1,1]),
+                     ("+",m[0,1]),("-",m[1,0]))
+            parts.append([(o,l,v) for (l,v) in comps if v!=0.])
+        for pick in itertools.product(*parts): # none if one orbital has none
+            key = tuple((o,l) for (o,l,_) in pick if l!="")
+            c = complex(t[0])
+            for (_,_,v) in pick: c = c*v
+            out[key] = out.get(key,0.) + c
+    return out
+
+
+def _spinon_hamiltonian(H,n):
+    """H' = P H P + w sum_i (1-P_i) for n orbitals, as a MultiOperator whose
+    ground state is that of P H P with one particle per site.
+
+    P H P is taken as its spin form (_one_per_site_form), which keeps the
+    occupation of every orbital and vanishes, constants aside, on an empty
+    or double one. The energy of a state with defects is therefore the
+    average over the free spins put on them, so without w it is never below
+    the ground state; w > 0, the couplings of one site, puts it above."""
+    from . import multioperator
+    if multioperator.isnumber(H): H = multioperator.obj2MO(H)
+    if type(H)!=multioperator.MultiOperator:
+        raise NotImplementedError("Spinon_Chain projects a Hamiltonian "
+                "given as a sum of operators, got a "+type(H).__name__)
+    def op(*factors): return multioperator.obj2MO([list(f) for f in factors])
+    terms = _one_per_site_form(H)
+    big = max([abs(c) for c in terms.values()]+[0.])
+    terms = {k:c for (k,c) in terms.items() if abs(c)>1e-15*big}
+    site = np.zeros(n) # the couplings of each site
+    out = 0.*multioperator.identity()
+    for (key,c) in terms.items():
+        term = None
+        for (o,l) in key:
+            if l=="z": s = 0.5*op(("N",2*o)) - 0.5*op(("N",2*o+1))
+            elif l=="+": s = op(("Cdag",2*o),("C",2*o+1))
+            else: s = op(("Cdag",2*o+1),("C",2*o))
+            term = s if term is None else term*s
+        if term is None: term = multioperator.identity()
+        out = out + (c.real if c.imag==0. else c)*term
+        size = abs(c)*0.5**sum([l=="z" for (o,l) in key]) # its norm
+        for (o,l) in key: site[o] += size
+    w = float(np.max(site)) # no spin coupling left: any scale of H
+    if w==0.: w = max([abs(complex(t[0])) for t in H.op]+[0.]) or 1.
+    return out + w*_spinon_defects(n)
+
+
+def _spinon_defects(n):
+    """sum_i (1-P_i), the number of empty and double sites of n orbitals"""
+    from . import multioperator
+    out = n*multioperator.identity()
+    for i in range(n):
+        up = multioperator.obj2MO([["N",2*i]])
+        dn = multioperator.obj2MO([["N",2*i+1]])
+        out = out + 2.*up*dn - up - dn
+    return out
+
+
+DEFECT_TOL = 1e-4 # orbitals off one particle, above which gs_energy warns
+
+
+def _check_spinon_defects(x,sector):
+    """Refuse or report a solve that left the space of one particle per
+    site, x the number of empty and double sites in its state"""
+    if x>0.5 and sector:
+        raise ValueError("the conserved sector %s has no state with one "
+                "particle per site, the space of a Spinon_Chain, or the "
+                "solve did not reach it" % (sector,))
+    if not x<=DEFECT_TOL:
+        import warnings
+        warnings.warn("Spinon_Chain: the ground state has %.2g empty or "
+                "double sites, for 0 in the projected space; raise maxm "
+                "or nsweeps" % x,RuntimeWarning,stacklevel=4)
+
+
+class _SpinonED(mbfermion.MBFermion):
+    """The ED object of a Spinon_Chain: its ground state and
+    gs_energy() are those of P H P, solved on the first read, so an operator
+    or an excited state costs no solve and needs no such state. The matrix,
+    the spectrum and lowest_energy() are those of H."""
+    def _solve_projected(self):
+        """The projected ground state, its energy kept as e0"""
+        n = self.n//2 # two modes per orbital
+        (es,ws) = algebra.lowest_states(self.get_operator(
+                _spinon_hamiltonian(self.hamiltonian,n)),n=1)
+        v = np.asarray(ws[0]).ravel()
+        _check_spinon_defects(float(np.real(np.vdot(v,
+                self.get_operator(_spinon_defects(n))@v))),
+                self.conserved_sector)
+        self.e0 = es[0]
+        return v
+    def get_gs_array(self):
+        if not self.computed_gs:
+            self.wf0 = self._solve_projected()
+            self.computed_gs = True
+            self._injected_state = True
+        return self.wf0
+    def gs_energy(self):
+        """The lowest eigenvalue of P H P, also after set_gs()"""
+        if not self.computed_gs: self.get_gs_array()
+        elif self.e0 is None: self._solve_projected()
+        return self.e0
+    def lowest_energy(self):
+        """The bottom of H, for the windows built on it; e0 is above it"""
+        e0,self.e0 = self.e0,None
+        try: return super().lowest_energy()
+        finally: self.e0 = e0
+
+
 class Spinon_Chain(Spinful_Fermionic_Chain):
-    """Class for spinon chains"""
-    def get_gs(self,**kwargs):
-        """Redefine the ground state method"""
-        if self.computed_gs: return self.wf0 # return the wavefunction
-        P = 1. # parton projector
-        for i in range(len(self.Sx)):
-            P = P*(-2*self.Nup[i]*self.Ndn[i] + self.Ndn[i] + self.Nup[i])
-            #P = P*(1.- self.Nup[i]*self.Ndn[i]) #  Gutzwiller projection
-        # kept on arnolditk: this bakes the projector P directly into the
-        # Krylov operator (Op = M*(P*x)), a mode algebra/arpacktk.py's
-        # IRAM does not support. Also confirmed independently broken
-        # ("'NoneType' object has no attribute 'build_operator'", raised
-        # before this call is even reached) -- pre-existing, unrelated to
-        # the solver choice, not fixed here.
-        from .mpsalgebra import mpsarnoldi
-        super().gs_energy(**kwargs) # get the GS
+    """Chain of n spins 1/2 written with spinons, fermions with one particle
+    per site. The ground state is that of P H P, with P the projector on one
+    particle per site: gs_energy() is the lowest eigenvalue of P H P in that
+    space and get_gs() its state, also for an H that does not commute with
+    P (a hopping). Every other method reads that state and evolves it with
+    H as it was given."""
+    def _projected_hamiltonian(self):
+        """The H' of _spinon_hamiltonian, one object per Hamiltonian"""
+        H = self.hamiltonian
+        cache = getattr(self,"_spinon_cache",None)
+        if cache is None or cache[0] is not H:
+            cache = (H,_spinon_hamiltonian(H,len(self.Nup)))
+            self._spinon_cache = cache
+        return cache[1]
+    def get_ED_obj(self):
+        """The ED object, a _SpinonED: the ground state that its readers
+        take is the projected one, whichever of them comes first"""
+        ed = super().get_ED_obj()
+        if type(ed) is not _SpinonED:
+            ed.__class__ = _SpinonED
+            # not the ground state of H: the readers measure it from its
+            # own energy, as a state given with set_gs()
+            ed._injected_state = True
+        return ed
+    def _whole_space(self):
+        """A copy of this chain with no projector"""
+        out = self.clone()
+        out.__class__ = Spinful_Fermionic_Chain
+        out.restart() # the copied solve is the projected one
+        return out
+    def bandwidth(self,h,**kwargs):
+        """The bandwidth of h in the whole space, not the projected one"""
+        return self._whole_space().bandwidth(h,**kwargs)
+    def lowest_eigenvalue(self,X,**kwargs):
+        """The lowest eigenvalue of X in the whole space"""
+        return self._whole_space().lowest_eigenvalue(X,**kwargs)
+    def gs_energy(self,mode="DMRG",**kwargs):
+        """The lowest eigenvalue of P H P with one particle per site; the
+        keywords are those of the other chains"""
+        if mode=="DMRG" and self.mode!="ED":
+            groundstate.check_dmrg_method(self)
+        if self.get_mode(mode=mode)=="ED": # _SpinonED projects
+            return super().gs_energy(mode=mode,**kwargs)
+        if groundstate.stored_answer_holds(self,kwargs):
+            return super().gs_energy(mode=mode,**kwargs)
+        groundstate.require_hamiltonian(self)
+        H = self.hamiltonian
+        self.hamiltonian = self._projected_hamiltonian()
+        try: super().gs_energy(mode=mode,**kwargs)
+        finally: self.hamiltonian = H
+        # not the answer for H until it is handed over below, which a
+        # state refused by _check_spinon_defects never is
+        self.computed_gs = False
+        supplied = groundstate.state_supplied(self)
+        certificate = self.gs_certificate
+        unconverged = getattr(self,"_gs_sweeps_unconverged",None)
         wf = self.wf0
-#        wf = None # no initial guess
-#        print("Projection",wf.dot(P*wf).real)
-        # mpsarnoldi returns (energies, states); taking the pair as the
-        # state made every Spinon_Chain call fail on wf.dot
-        (es,wfs) = mpsarnoldi(self,self.hamiltonian,mode="GS",P=P,wf=wf)
-        wf = wfs[0]
-        print("Projection",wf.dot(P*wf).real)
-        self.computed_gs = True # computed GS
-        self.wf0 = wf # store ground state
-        return wf
-    def gs_energy(self,**kwargs):
-        """Return the projected ground-state energy"""
-        wf = self.get_gs(**kwargs) # ground state
-        return wf.dot(self.hamiltonian*wf).real # return energy
+        if not supplied:
+            x = wf.aMb(_spinon_defects(len(self.Nup)),wf)
+            _check_spinon_defects(float(np.real(x)),self.conserved_sector)
+        # the state on the session next to H itself, which every correlator
+        # evolves with, unswept and with its energy <wf|H|wf>
+        groundstate.mark_injected(self,wf,supplied=supplied)
+        e = super().gs_energy(mode=mode)
+        self.gs_certificate = certificate
+        self._gs_supplied = supplied
+        if unconverged is not None and unconverged[0] is wf:
+            # the mark follows the state, so that its reuse warns again
+            self._gs_sweeps_unconverged = (self.wf0,unconverged[1])
+        return e
 
 
 
@@ -712,7 +899,7 @@ def isfermion(self):
     if type(self)==Spinful_Fermionic_Chain: return True
     if type(self)==Spinful_Fermionic_Chain_Native: return True
     if type(self)==Spinful_F_Fermionic_Chain: return True
-    if type(self)==MBFermion: return True
+    if isinstance(self,MBFermion): return True
     else: return False
     
 

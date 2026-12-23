@@ -2026,6 +2026,7 @@ TASK_GRID_REACH = 3.0 # the grid of the stop starts this many b below the
 # at that edge is below 1e-4 of its peak
 CHECK_B = 0.5 # the broadening b of nrgspectral.curve on which the changes are
 # read, that of the measurements of section 5
+CHECK_FLOOR_SHARE = 0.1 # largest floor of their T = 0 curves, over omega_k0
 CHECK_LOW = 1e-3 # the grid of the curves starts at this times the scale of
 # the last shell of the tail
 CHECK_POINTS = 200 # and has this many points per sign, evenly in log|w|
@@ -2271,11 +2272,31 @@ def _reach_poles(es, by_op, b):
     return np.concatenate([-y[::-1], es, y])
 
 
-def _curves(by_op, es, T, b, b_min=None):
+def _read_scales(tail):
+    """(omega_N, floor) that the certificates read a T = 0 curve with: the
+    scale of the last shell of the tail as the crossover of the kernel and
+    FLOOR times it as the lowest |w|, as cluster_didv reads the result. A
+    pole far below the last shell is a line of the finite chain, and
+    broadened at its own energy it stood many times above the spectrum and
+    took the place of its peak. On a short chain the floor stays at
+    CHECK_FLOOR_SHARE omega_k0, below the energies the certificates
+    compare. (None, None) for a tail that records no shells; at T > 0
+    neither is read."""
+    omega_n = getattr(tail, "omega_n", None)
+    if omega_n is None:
+        return None, None
+    omega_N = float(omega_n[-1])
+    return omega_N, min(nrgspectral.FLOOR*omega_N,
+                        CHECK_FLOOR_SHARE*float(tail.omega_k0))
+
+
+def _curves(by_op, es, T, b, b_min=None, omega_N=None, floor=None):
     """nrgspectral.curve of every tip at T and b (and b_min for poles
-    with an r, None: nrgspectral.B_MIN); the tips that broaden with one
-    omega0 (all at T > 0) share one kernel (nrgspectral.curves)."""
-    return nrgspectral.curves(es, by_op, T=T, b=b,
+    with an r, None: nrgspectral.B_MIN), at T = 0 with omega_N and floor
+    (_read_scales); the tips that broaden with one omega0 share one kernel
+    (nrgspectral.curves)."""
+    return nrgspectral.curves(es, by_op, T=T, b=b, omega_N=omega_N,
+                              floor=floor,
                               b_min=nrgspectral.B_MIN if b_min is None
                               else b_min)
 
@@ -2470,8 +2491,8 @@ class _TaskStop(object):
     first check times exp(TASK_GRID_REACH b) when that is higher (the
     bands of a cluster can lie above the band of the metal); it is fixed
     at the first check, so that every check compares curves on one grid.
-    The crossover omega0 of the kernel is the default of curve, as in the
-    certificates (_curves): the smallest pole at T = 0, T/4 at T > 0.
+    The crossover omega0 of the kernel is the default of curve with no
+    omega_N: the smallest pole at T = 0, T/4 at T > 0.
 
     A check reads the change of the curve since the previous check, max
     |A - A_prev| over the peak of A, and the largest residual ratio r/(b
@@ -3191,8 +3212,11 @@ def head_tail_poles(c, k0, tips, wilson=None, keep=2000, T=0.0,
 
     Both changes are in units of the peak of the curve of the tip that
     this call returns, and every curve is nrgspectral.curve(es, omega,
-    weight, T=T, b=b): b defaults to CHECK_B = 0.5, the broadening of the
-    measurements of the plan, and es to a grid of CHECK_POINTS energies
+    weight, T=T, b=b, omega_N=omega_N, floor=floor) with the scales of
+    _read_scales: at T = 0 a |w| below FLOOR omega_N, omega_N the scale of
+    the last shell, is read there, as cluster_didv reads the result, or
+    below 0.1 omega_k0 on a chain too short for that. b defaults to
+    CHECK_B = 0.5, the broadening of the measurements of the plan, and es to a grid of CHECK_POINTS energies
     per sign evenly in log|w| from CHECK_LOW = 1e-3 times the scale of
     the last shell of the tail to the band edge, read as twice the largest
     Wilson hopping (_check_grid), and on to the lines of the cluster above
@@ -3623,7 +3647,10 @@ def _phase_b(P, t_base, t_start):
         es = _reach_poles(es, by_op, b)
     bm = P.get("b_min") # of an adaptive call: the gate and the widths
     edge = P.get("task_edge") # and no narrowed pole above it
-    A = _curves(_gated(by_op, rr, T, b, b_min=bm, edge=edge), es, T, b, bm)
+    omega_N, floor = _read_scales(r)
+    gate = dict(omega_N=omega_N, b_min=bm, edge=edge)
+    read = dict(b_min=bm, omega_N=omega_N, floor=floor)
+    A = _curves(_gated(by_op, rr, T, b, **gate), es, T, b, **read)
     peak = {k: float(np.max(np.abs(a))) for k, a in A.items()}
     tail_against_task = None
     band = ((np.abs(es) >= TAIL_TASK_BAND[0]*w_join)
@@ -3635,18 +3662,18 @@ def _phase_b(P, t_base, t_start):
         if not adaptive:
             return out
         return _gated(out, {k: (sens[k], np.zeros(len(sens[k])))
-                            for k in A}, T, b, b_min=bm, edge=edge)
+                            for k in A}, T, b, **gate)
     if tk is not None and np.any(band):
         # the tail and TASK each without its share of the join
         At = _curves(tail_alone(r.by_operator, getattr(
-            r, "sens_by_operator", None)), es, T, b, bm)
+            r, "sens_by_operator", None)), es, T, b, **read)
         task_alone = {k: (tk[k]["omega"], tk[k]["weight"]) for k in A}
         if adaptive:
             task_alone = _gated(task_alone, {
                 k: (_task_sens(tk[k]), np.nan_to_num(np.asarray(
                     tk[k]["residual"], float), nan=np.inf)) for k in A},
-                T, b, b_min=bm, edge=edge)
-        Ak = _curves(task_alone, es, T, b, bm)
+                T, b, **gate)
+        Ak = _curves(task_alone, es, T, b, **read)
         tail_against_task = _change(At, Ak, peak, sel=band)
     unknown = dict.fromkeys(list(A) + ["max"], np.inf) # a check that raised
     basis_change, t_basis = None, None
@@ -3662,11 +3689,11 @@ def _phase_b(P, t_base, t_start):
                 bh, _, rh = _join_poles(half["by_operator"], tips, th,
                                         w_join, window, join,
                                         sens=half["sens"])
-                bh = _gated(bh, rh, T, b, b_min=bm, edge=edge)
+                bh = _gated(bh, rh, T, b, **gate)
             else:
                 bh = _join_poles(half["by_operator"], tips, th, w_join,
                                  window, join)[0]
-            basis_change = _change(A, _curves(bh, es, T, b, bm), peak)
+            basis_change = _change(A, _curves(bh, es, T, b, **read), peak)
         except Exception as err: # the result is returned all the same
             basis_change = dict(unknown)
             raised = True
@@ -3709,9 +3736,9 @@ def _phase_b(P, t_base, t_start):
             if ho["error"] is not None:
                 raise _Recorded(*ho["error"])
             A0 = _curves(tail_alone(r.by_operator, getattr(
-                r, "sens_by_operator", None)), es, T, b, bm)
+                r, "sens_by_operator", None)), es, T, b, **read)
             A1 = _curves(tail_alone(ho["by_operator"], ho.get("sens")), es,
-                         T, b, bm)
+                         T, b, **read)
             low = np.abs(es) < 0.5*min(r.omega_k0, ho["omega_k0"])
             handover_change = _change(A0, A1, peak, sel=low)
         except Exception as err: # the result is returned all the same

@@ -39,9 +39,14 @@ import numpy as np
 
 
 # Relative tolerance for calling two consecutive eigenvalues degenerate,
-# i.e. for deciding that a manifold cut falls inside a multiplet. Scaled
-# by the manifold's own energy spread, so it is dimensionless in practice.
+# i.e. for deciding that a manifold cut falls inside a multiplet, in units
+# of the manifold's own energy spread.
 DEGENERACY_TOL = 1e-6
+
+# Accuracy of the levels of each solver over the energy scale of H
+# (groundstate.energy_scale): two levels closer than this are one, and
+# couplings below it are not resolved (keep_couplings).
+LEVEL_ACCURACY = {"ED": 1e-12, "DMRG": 1e-7}
 
 # Above this deviation from the identity, the eigenstate Gram matrix is
 # considered non-orthonormal and the basis is Lowdin-orthonormalized.
@@ -75,16 +80,28 @@ def project_manifold(ws, projector):
     return orthonormalize(out, what="model space")
 
 
+def level_accuracy(self, mode, e0):
+    """The energy below which the levels of this chain are not told apart
+    on the solver that answers mode (LEVEL_ACCURACY), and that of an exact
+    solve, their rounding. e0 is the lowest level, whose rounding counts
+    when a constant in H makes it large."""
+    from .groundstate import energy_scale
+    scale = max(energy_scale(self, e0), abs(e0))
+    return (LEVEL_ACCURACY[self.get_mode(mode=mode)]*scale,
+            LEVEL_ACCURACY["ED"]*scale)
+
+
 def get_manifold(self, n, mode="DMRG", degeneracy_tol=DEGENERACY_TOL):
     """Return the `n` lowest eigenstates as an orthonormal basis
     `(es, ws)`, refusing to return one that cuts a degenerate multiplet.
 
     One extra state is computed so the gap *across* the cut can be seen.
     If `es[n] - es[n-1]` is negligible against the manifold's own energy
-    spread, the retained states are not a symmetry-invariant subspace and
-    any effective Hamiltonian fitted on them is meaningless -- so this
-    raises ValueError, naming the nearest values of `n` that do cut
-    cleanly, rather than returning numbers that cannot be trusted.
+    spread, or within the accuracy of the levels, the retained states are
+    not a symmetry-invariant subspace and any effective Hamiltonian fitted
+    on them is meaningless -- so this raises ValueError, naming the nearest
+    values of `n` that do cut cleanly, rather than returning numbers that
+    cannot be trusted.
     """
     if n < 1: raise ValueError("get_manifold: n must be at least 1")
     try:
@@ -101,11 +118,12 @@ def get_manifold(self, n, mode="DMRG", degeneracy_tol=DEGENERACY_TOL):
     es = np.array(es).real
     ws = list(ws)
     if len(es) > n: # the extra state is available: check the cut
-        scale = max(1.0, abs(es[n-1]-es[0]))
+        # both in the units of H, so that a small H is judged as a large one
+        same = max(degeneracy_tol*abs(es[n-1]-es[0]),
+                   level_accuracy(self, mode, es[0])[0])
         gap = es[n]-es[n-1]
-        if gap < degeneracy_tol*scale:
-            safe = [k for k in range(1, len(es))
-                    if es[k]-es[k-1] >= degeneracy_tol*scale]
+        if gap <= same:
+            safe = [k for k in range(1, len(es)) if es[k]-es[k-1] > same]
             raise ValueError(
                 "effectivehamiltonian: n=%d cuts a degenerate multiplet "
                 "(E[%d]=%.12g and E[%d]=%.12g differ by %.3g). The retained "
@@ -166,9 +184,10 @@ def get_effective_hamiltonian_coefficients(self, mode="DMRG", n=4,
     operators, and return one coefficient per operator (in the same
     order), zero where the fit put no weight.
 
-    `tol` is the magnitude below which a fitted coefficient is reported as
-    exactly zero. `projector` is the model space (see the module
-    docstring); None fits inside the span of the eigenstates.
+    `tol` is the magnitude, relative to the largest coefficient, below
+    which a fitted coefficient is reported as exactly zero. `projector` is
+    the model space (see the module docstring); None fits inside the span
+    of the eigenstates.
     """
     if operators is None:
         raise ValueError("get_effective_hamiltonian_coefficients requires an "
@@ -181,8 +200,8 @@ def get_effective_hamiltonian_coefficients(self, mode="DMRG", n=4,
     # H on the eigenstates themselves: sum_n E_n |n~><n~| in the |n~> basis
     h = get_representation(ws, self.hamiltonian)
     opm["Id"] = np.identity(len(es)) # the overall energy offset
-    coef = fit_matrix(h, opm, cutoff=tol)
-    coef.pop("Id", None)
+    coef = keep_couplings(fit_matrix(h, opm, cutoff=0.0), tol,
+                          *level_accuracy(self, mode, es[0]))
     # one entry per requested operator: a coefficient that fell below the
     # cutoff must come back as 0.0, not shorten the list and silently
     # misalign it against `operators`
@@ -205,15 +224,18 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
       operators. Cheap (one projection per operator, then matrix
       products), and equal to the below only when the manifold happens to
       be closed under `A`.
-    * `"full"` builds `P (A B) P` -- the projection of the product. One
-      projection per *pair*, so quadratically more expensive, but it is
-      the operator the notation suggests.
+    * `"full"` builds `P (A B) P` -- the projection of the product, the
+      operator the notation suggests, as the overlaps of `A^dag |n~>` with
+      `B |n~>`: one application of each operator, and one overlap per pair
+      of operators and of states. In a conserved sector `A` alone may leave
+      it, so there each product is applied as one operator.
 
     Note that a product of two Hermitian matrices is not itself Hermitian,
     so with either method the fit basis is not Hermitian even though the
     target is; the anti-Hermitian parts have to cancel among themselves.
 
-    `tol` is the magnitude below which a fitted coefficient is dropped.
+    `tol` is the magnitude, relative to the largest coupling, below which a
+    fitted coupling is dropped.
     `projector` is the model space (see the module docstring); None fits
     inside the span of the eigenstates.
 
@@ -232,12 +254,17 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
     elif method != "full":
         raise ValueError("get_effective_hamiltonian_couplings: method must be "
                          "'single' or 'full', got "+repr(method))
+    applied = method == "full" and not self.conserved_sector
+    if applied: left, right = applied_operators(vs, op)
     ops = {"Id": np.identity(len(es))}
     same = dict() # the products left out, by the one kept in their place
     for key1 in op: # use just the quadratic operators
         for key2 in op:
             if method == "single":
                 m = opm[key1]@opm[key2]
+            elif applied: # <n~|A B|m~> = <A^dag n~|B m~>
+                m = np.array([[a.overlap(b) for b in right[key2]]
+                              for a in left[key1]], dtype=np.complex128)
             else:
                 m = get_representation(vs, op[key1]*op[key2])
             if np.sum(np.abs(m)) < 1e-7: continue # zero on the manifold
@@ -246,8 +273,8 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
             elif kept != "Id" and {key1, key2} != set(kept):
                 same.setdefault(kept, []).append((key1, key2))
     h = get_representation(ws, self.hamiltonian)
-    coef = fit_matrix(h, ops, cutoff=tol)
-    coef.pop("Id", None)
+    coef = keep_couplings(fit_matrix(h, ops, cutoff=0.0), tol,
+                          *level_accuracy(self, mode, es[0]))
     unclear = [[key]+same[key] for key in coef if key in same]
     if unclear:
         raise ValueError(
@@ -261,9 +288,47 @@ def get_effective_hamiltonian_couplings(self, mode="DMRG", n=4,
     return coef
 
 
+def applied_operators(vs, op):
+    """({key: A^dag |v> of every v}, {key: A |v> of every v}) for the dict
+    op of operators A; one list serves both for an A proven Hermitian"""
+    from .multioperator import MultiOperator
+    left, right = dict(), dict()
+    for key in op:
+        a = op[key]
+        right[key] = [a*v for v in vs]
+        if type(a) == MultiOperator and a.is_hermitian():
+            left[key] = right[key]
+        else:
+            ad = a.get_dagger()
+            left[key] = [ad*v for v in vs]
+    return left, right
+
+
+def keep_couplings(coef, tol, accuracy, rounding):
+    """The couplings of a fit above tol times the largest one, without the
+    energy offset "Id". When all of them are below rounding, that of an
+    exact solve, they are zero and none is returned. When they are below
+    accuracy, that of the levels they were fitted to (level_accuracy), they
+    are returned with a warning: a large term of H, for instance a penalty
+    on the charge, makes this accuracy a pessimistic one."""
+    coef = {key: c for key, c in coef.items() if key != "Id"}
+    big = max([np.abs(c) for c in coef.values()]+[0.0])
+    if big <= rounding: return dict()
+    if big <= accuracy:
+        import warnings
+        warnings.warn("effectivehamiltonian: the largest coupling, %.3g, is "
+                      "below the accuracy %.3g expected of these levels, so "
+                      "the couplings may be numerical noise; check them with "
+                      "mode=\"ED\" or with a larger nsweeps and maxm"
+                      % (big, accuracy), RuntimeWarning, stacklevel=4)
+    return {key: c for key, c in coef.items() if np.abs(c) > tol*big}
+
+
 def get_effective_hamiltonian(self, tol=1e-3, **kwargs):
-    """Compute the effective Hamiltonian and return its latex form"""
-    coef = get_effective_hamiltonian_couplings(self, **kwargs)
+    """Compute the effective Hamiltonian and return its latex form, without
+    the couplings below tol times the largest one"""
+    coef = get_effective_hamiltonian_couplings(self, tol=min(tol, 1e-4),
+                                               **kwargs)
     return dict2latex(coef, tol=tol) # return the latex form
 
 
@@ -272,9 +337,10 @@ def dict2latex(d, tol=1e-3):
     with every coupling normalized by the largest one."""
     if len(d) < 1: return r"H = 0" + "\n"
     cs = [d[key] for key in d] # coefficients
-    cmax = np.round(np.max(np.abs(cs)), 3) # maximum value
-    if cmax <= 0.0: # every coupling rounds to zero: nothing to normalize by
-        return r"H = 0" + "\n"
+    cmax = np.max(np.abs(cs)) # maximum value
+    if cmax <= 0.0: return r"H = 0" + "\n" # nothing to normalize by
+    # three decimals, and at least three digits in small units
+    cmax = np.round(cmax, max(3, 2-int(np.floor(np.log10(cmax)))))
     terms = [] # the surviving terms, with their own signs
     for key in d: # loop
         c = np.round(d[key]/cmax, 3) # round the number

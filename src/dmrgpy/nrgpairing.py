@@ -1045,6 +1045,16 @@ def _warn(cert, T, where, stopped, stacklevel=4, junction=False):
         msg.append("the subgap energy moves by %.3g Delta between keep and "
                    "keep/2 (%s %g): it is not converged in keep, "
                    "raise keep" % ((sub,) + sub_tol))
+    if cert.get("parity_change"):
+        msg.append("the parity of the ground state differs between keep and "
+                   "keep/2 on %d of the meshes, so the side of the "
+                   "singlet-doublet crossing is not converged in keep, raise "
+                   "keep" % cert["parity_change"])
+    if cert.get("crossing"):
+        msg.append("the meshes have ground states of both parities: the "
+                   "singlet-doublet crossing lies within their spread "
+                   "(E_sub_spread), so neither the ground state nor E_sub is "
+                   "resolved by the average (raise nz, or lower Lambda)")
     if cert["kept_bound"] is not None and not cert["kept_bound"] > 2.0:
         msg.append("a shell below Lambda Delta kept states only up to %.3g "
                    "Delta, below 2 Delta, the top of the bound levels, so a "
@@ -1210,6 +1220,44 @@ def _worst_certificate(certs):
                 coupled=any(c.get("coupled", True) for c in certs))
 
 
+def _sub_average(out):
+    """E_sub_mean and E_sub_spread of a twist average (out holds E_sub and
+    E_parity of each mesh), from the signed E_parity of the meshes where
+    E_sub is bound: near the 0-pi crossing two meshes can sit on its two
+    sides, where the mean of |E_parity| is not the level and its spread
+    hides the distance. Returns the signed mean, None with no bound mesh."""
+    x = [p for s, p in zip(out["E_sub"], out["E_parity"]) if s is not None]
+    mean = float(np.mean(x)) if x else None
+    out["E_sub_mean"] = abs(mean) if x else None
+    out["E_sub_spread"] = float(np.max(x) - np.min(x)) if x else None
+    return mean
+
+
+def _sub_checks(cert, out, mean, half, gap):
+    """The checks of the subgap level over the meshes, added to cert:
+    crossing, whether the meshes have ground states of both parities, and
+    against the run half at keep/2 (None without it) keep_change_sub, the
+    change of the signed mean over gap, and parity_change, the number of
+    meshes whose ground state has the other parity there. A mesh whose two
+    parities are degenerate within DEG_TOL omega_N, the ground manifold of
+    _certificate, is on neither side."""
+    def side(x): # +1 even, -1 odd ground state, 0 undecided or not bound
+        return [0 if s is None or abs(p) <= nrgspectral.DEG_TOL
+                * inf["certificate"]["xi_min"] else int(np.sign(p))
+                for s, p, inf in zip(x["E_sub"], x["E_parity"], x["poles"])]
+    here = side(out)
+    cert["crossing"] = {1, -1} <= set(here)
+    cert["keep_change_sub"] = cert["parity_change"] = None
+    if half is None:
+        return
+    other = _sub_average(half)
+    if mean is not None and other is not None:
+        cert["keep_change_sub"] = abs(mean - other)/gap
+    elif (mean is None) != (other is None):
+        cert["keep_change_sub"] = np.inf
+    cert["parity_change"] = sum(a*b < 0 for a, b in zip(here, side(half)))
+
+
 def _chain_length(stop_omega, Lambda, D):
     """Enough Wilson sites for the chain to reach stop_omega, with some to
     spare; the stop rule of iterate cuts it there."""
@@ -1244,8 +1292,12 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     its mean E_sub_mean and its spread E_sub_spread (largest minus
     smallest), the error bar of the discretization, both over the meshes
     where it is bound and None when it is bound on none; E_parity of each
-    mesh; weights of each mesh (peaks, background, continuum) with
-    sum_rule and total; omega0 of each mesh;
+    mesh, the signed E_odd - E_even. The mean and the spread are those of
+    the signed level (E_sub_mean is the absolute value of its mean), so
+    that meshes on the two sides of the singlet-doublet crossing give a
+    mean near 0 with their distance as the spread, and a warning
+    (certificate["crossing"]); weights of each mesh (peaks, background,
+    continuum) with sum_rule and total; omega0 of each mesh;
     certificate, the worst of each check over the meshes; converged,
     whether no check warned; dos_factor; and poles, the info of
     pairing_poles of each mesh.
@@ -1253,8 +1305,10 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     keep_check=True (the default; keep=None skips it) runs everything
     again at keep/2 and adds to the certificate keep_change, the largest
     change of the curve over its largest |A|, and keep_change_sub, the
-    change of E_sub_mean over Delta (inf when it is bound at one keep
-    only). It costs about a third more (4.9 s against 6.5 s at keep 1000).
+    change of the signed mean over Delta (inf when it is bound at one keep
+    only), and parity_change, the number of meshes whose ground state has
+    the other parity at keep/2, where any warns. It costs about a third
+    more (4.9 s against 6.5 s at keep 1000).
     keep_change_sub above KEEP_SUB_TOL warns naming keep: on five
     truncated runs the change at keep/2 was 1.6 to 57 times the error of
     E_sub_mean against keep 2000 (errors 2.1e-5 to 6.7e-2 Delta), so the
@@ -1345,13 +1399,10 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
             out[key].append(inf[key])
         out["omega0"].append(w0)
         out["poles"].append(inf)
-    bound = [x for x in out["E_sub"] if x is not None]
-    out["E_sub_mean"] = float(np.mean(bound)) if bound else None
-    out["E_sub_spread"] = (float(np.max(bound) - np.min(bound)) if bound
-                           else None)
+    mean, half = _sub_average(out), None
     cert = _worst_certificate([p["certificate"] for p in out["poles"]])
     A = A/len(out["z"])
-    cert["keep_change"] = cert["keep_change_sub"] = None
+    cert["keep_change"] = None
     if keep_check and keep is not None:
         # the same run at keep/2 (module docstring, the keep window)
         with warnings.catch_warnings():
@@ -1367,11 +1418,7 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
         peak = float(np.max(np.abs(A), initial=0.0))
         if peak > 0.0:
             cert["keep_change"] = float(np.max(np.abs(A - A2)))/peak
-        E1, E2 = out["E_sub_mean"], half["E_sub_mean"]
-        if E1 is not None and E2 is not None:
-            cert["keep_change_sub"] = abs(E1 - E2)/gap
-        elif (E1 is None) != (E2 is None):
-            cert["keep_change_sub"] = np.inf
+    _sub_checks(cert, out, mean, half, gap)
     out["certificate"] = cert
     out["converged"] = not _warn(cert, T, "pairing_spectrum",
                                  stop_gap is not None)
@@ -2399,10 +2446,10 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=None,
     pairing_spectrum; E_parity; E_gs and parity_gs, the ground energy and
     the fermion parity of the ground state of each mesh; weights,
     sum_rule, total and omega0 of each mesh; certificate, the worst of each
-    check over the meshes, with keep_change and keep_change_sub of
-    keep_check (a run at keep/2, as in pairing_spectrum); converged; and
-    poles, the info of junction_poles of each mesh. Extra keywords go to
-    junction_poles.
+    check over the meshes, with crossing, and with keep_change,
+    keep_change_sub and parity_change of keep_check (a run at keep/2, as in
+    pairing_spectrum); converged; and poles, the info of junction_poles of
+    each mesh. Extra keywords go to junction_poles.
 
     The checks are those of pairing_spectrum with two bounds of their
     own, since two leads converge far more slowly in keep than one bath:
@@ -2450,13 +2497,10 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=None,
             out[key].append(inf[key])
         out["omega0"].append(w0)
         out["poles"].append(inf)
-    bound = [x for x in out["E_sub"] if x is not None]
-    out["E_sub_mean"] = float(np.mean(bound)) if bound else None
-    out["E_sub_spread"] = (float(np.max(bound) - np.min(bound)) if bound
-                           else None)
+    mean, half = _sub_average(out), None
     cert = _worst_certificate([p["certificate"] for p in out["poles"]])
     A = A/len(out["z"])
-    cert["keep_change"] = cert["keep_change_sub"] = None
+    cert["keep_change"] = None
     if keep_check and keep is not None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -2469,11 +2513,7 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=None,
         peak = float(np.max(np.abs(A), initial=0.0))
         if peak > 0.0:
             cert["keep_change"] = float(np.max(np.abs(A - A2)))/peak
-        E1, E2 = out["E_sub_mean"], half["E_sub_mean"]
-        if E1 is not None and E2 is not None:
-            cert["keep_change_sub"] = abs(E1 - E2)/gap
-        elif (E1 is None) != (E2 is None):
-            cert["keep_change_sub"] = np.inf
+    _sub_checks(cert, out, mean, half, gap)
     out["certificate"] = cert
     out["converged"] = not _warn(cert, T, "junction_spectrum", True,
                                  junction=True)
@@ -2554,8 +2594,13 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     parity, the ground energy and the fermion parity of the ground state
     (0 even, 1 odd; a 0-pi transition changes it) on each mesh;
     current_sum, keep_change, parity_change, converged, su2 (the route
-    taken) and leads. The other keywords are those of junction_poles; no tip
-    operator is computed."""
+    taken), leads and reached. The length: every chain has to reach the
+    stop at stop_gap times the smallest gap (at T > 0 at the smaller of
+    that and T/100), as n=None gives it. A run
+    with n or wilson that ends above it warns naming n and is not
+    converged, unless the current is rounding (at n = 6 per lead and a
+    gap of 1e-3 it was 11% off). The other keywords are those of
+    junction_poles; no tip operator is computed."""
     from .ysrtk.zaverage import twists
     K, Dl, G = _junction_leads(start, Delta, Gamma)
     if lead is None:
@@ -2575,6 +2620,7 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
     E = np.zeros((len(zs), len(phases)))
     par = np.zeros((len(zs), len(phases)), dtype=int)
     routes, sums, tD = set(), [], 0.0
+    ends = [] # (omega_N, stop) of the chains that end above their stop
     signs = _charge_signs(start, D)
     for a, zk in enumerate(zs):
         for i, p in enumerate(phases):
@@ -2589,6 +2635,10 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
             E[a, i], par[a, i] = fields["E_gs"], fields["parity_gs"]
             sums.append(float(abs(np.sum(fields["current"]))))
             routes.add(bool(getattr(run["result"], "su2", False)))
+            omega_N, stop = float(run["result"].omega_n[-1]), run["stop_omega"]
+            if run["stopped"] and stop is not None \
+                    and not omega_N <= stop*(1.0 + 1e-12):
+                ends.append((omega_N, stop))
     I = np.mean(cur[:, :, lead], axis=0)
     scale = float(np.max(np.abs(cur), initial=0.0))
     out = dict(current=np.mean(cur, axis=0), I_z=cur[:, :, lead],
@@ -2597,6 +2647,7 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
                parity_change=None,
                current_sum=(_current_ratio(float(np.max(sums)), scale, tD)
                             if sums else 0.0),
+               reached=not ends,
                leads=dict(Delta=Dl, Gamma=G, gap=gaps, lead=lead))
     if keep_check and keep is not None:
         with warnings.catch_warnings(): # the check run warns through out
@@ -2626,11 +2677,20 @@ def josephson_current(start, Delta, Gamma, phases, lead=None, nz=None, n=None,
         bad.append("the currents of the leads add to %.2g of the largest "
                    "of them, above CURRENT_SUM_TOL = %g"
                    % (cs, CURRENT_SUM_TOL))
-    out["converged"] = not bad
+    # a current that is rounding vanishes by symmetry on any chain
+    short = bool(ends) and scale > CURRENT_ZERO*tD
+    out["converged"] = not bad and not short
     if bad:
         warnings.warn("josephson_current: %s; raise keep (keep=%r)"
                       % ("; ".join(bad), keep), RuntimeWarning,
                       stacklevel=2)
+    if short:
+        omega_N, stop = max(ends, key=lambda x: x[0]/x[1])
+        warnings.warn("josephson_current: the chains end at omega_N = %.3g, "
+                      "above the stop at %.3g, so the smallest gap is not "
+                      "resolved and the current is that of a short chain; "
+                      "raise n (n=%r), or give a longer wilson"
+                      % (omega_N, stop, n), RuntimeWarning, stacklevel=2)
     if info:
         return phases, I, out
     return phases, I

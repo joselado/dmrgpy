@@ -544,8 +544,8 @@ def exact_head(version, nh=3):
     return c
 
 
-def curves(by_op, keys, T=0.0, b=0.6):
-    return {k: nrgspectral.curve(ES, *by_op[k], T=T, b=b) for k in keys}
+def curves(by_op, keys, T=0.0, b=0.6, **kw):
+    return {k: nrgspectral.curve(ES, *by_op[k], T=T, b=b, **kw) for k in keys}
 
 
 @pytest.mark.parametrize("version", ["python"])
@@ -594,14 +594,17 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
     assert all(x["converged"] for x in info["task_krylov"].values())
     assert info["bounds"]["basis_change"] == nrgclustermps.BASIS_CHANGE_TOL
     assert info["bounds"]["tail_weight"] is None # joined basis
-    A = curves(r.by_operator, keys)
+    # the certificates are read as spectrum() reads the curves
+    wn = float(r.tail.omega_n[-1])
+    read = dict(omega_N=wn, floor=min(30.0*wn, 0.1*r.omega_k0))
+    A = curves(r.by_operator, keys, **read)
     peak = {k: np.max(np.abs(A[k])) for k in keys}
     # basis_change: the same route on the half head, recomputed
     (ch,) = c.head_half.values()
     assert ch.maxm == 32 and ch.head_sector == c.head_sector
     rh = nrgclustermps.head_tail_poles(ch, 0, tips, w_join=r.w_join,
                                        window=r.window, **kw)
-    Ah = curves(rh.by_operator, keys)
+    Ah = curves(rh.by_operator, keys, **read)
     for k in keys:
         d = np.max(np.abs(A[k] - Ah[k]))/peak[k]
         assert info["basis_change"][k] == pytest.approx(d, abs=1e-10)
@@ -611,7 +614,8 @@ def test_info_contract_and_the_two_changes_on_an_exact_head(version):
                                   bins_per_decade=None)
     t1 = nrgclustermps.tail_poles(c, 1, tips, keep=None,
                                   bins_per_decade=None)
-    A0, A1 = curves(t0.by_operator, keys), curves(t1.by_operator, keys)
+    A0 = curves(t0.by_operator, keys, **read)
+    A1 = curves(t1.by_operator, keys, **read)
     low = np.abs(ES) < 0.5*min(t0.omega_k0, t1.omega_k0)
     for k in keys:
         d = np.max(np.abs(A0[k] - A1[k])[low])/peak[k]
