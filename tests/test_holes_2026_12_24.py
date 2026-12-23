@@ -1,11 +1,14 @@
 """Combinations of settings and methods that raised, or gave a wrong
 number, though the physics allows them (2026-12-24). Every reference is ED
 or a dense matrix."""
+import warnings
+
 import numpy as np
 import pytest
 
 from dmrgpy import (bosonchain, cppext, fermionchain, mixedchain,
                     parafermionchain, spinchain)
+from dmrgpy import manybodydos
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the ITensor v3 extension"))]
@@ -247,3 +250,41 @@ def test_elementwise_products_in_a_sector(name, version):
              for w in wfs]
         vals = [[w.dot(w).real, w.dot(A*w).real] for w in x]
         assert np.abs(np.array(vals[0]) - np.array(vals[1])).max() < 1e-6
+
+
+def _check_dos(mc, h, **kw):
+    """The Chebyshev moments of get_dos against the eigenvalues of ED"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        es, rho, info = mc.get_dos(delta=0.8, info=True, **kw)
+    e = np.linalg.eigvalsh(mc.get_ED_obj().MO2matrix(h).toarray())
+    centre, scale = manybodydos._axis(*info["band"])
+    x = np.arccos((e - centre)/scale)
+    mus = [np.mean(np.cos(k*x)) for k in range(len(info["moments"]))]
+    assert np.abs(np.array(mus) - info["moments"]).max() < 1e-4
+    assert np.trapezoid(rho, es) == pytest.approx(1., abs=1e-2)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("name", sorted(SECTORS))
+def test_density_of_states_in_a_sector(name, version):
+    make, kw = SECTORS[name]
+    if name == "spins": kw = dict(kw, n=5, Sz=1)
+    if name == "bosons": kw = dict(n=3, Nb=2)
+    mc, h, _, _ = make(version, **kw)
+    mc.kpmmaxm = 64
+    _check_dos(mc, h)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_density_of_states_of_fermions_by_purification(version):
+    """The Jordan-Wigner strings act on the physical sites of the doubled
+    chain, with a hopping that crosses one"""
+    n = 4
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.maxm = fc.kpmmaxm = 64
+    h = 0.8*fc.N[0]*fc.N[1] - 0.3*fc.N[2]
+    for i, j, t in ((0, 1, 1.), (1, 2, 0.8), (2, 3, 1.1), (0, 2, 0.5)):
+        h = h + t*(fc.Cdag[i]*fc.C[j] + fc.Cdag[j]*fc.C[i])
+    fc.set_hamiltonian(h)
+    _check_dos(fc, h, method="purification")

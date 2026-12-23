@@ -6,7 +6,7 @@ chain and interacting spinless fermions) within the standard error the
 method returns, on v3 and "python"; "python" agrees with v3 on a larger
 chain; on the XX chain it agrees with the exact free-fermion density of
 states beyond ED; a truncation that makes it wrong is warned; and a
-conserved sector, whose random start is biased, is refused on DMRG.
+random states in a conserved sector, whose start is biased, are refused.
 Every DMRG check runs over several random states, with no seed pinned:
 the bound is in units of the returned standard error."""
 import warnings
@@ -194,12 +194,12 @@ def test_random_vector_route_of_ed_matches_the_full_spectrum(monkeypatch):
     assert bulk_z(es, rho, ref, rep["stderr"]) < Z_BOUND
 
 
-def test_sector_is_refused_on_dmrg():
+def test_random_states_are_refused_in_a_sector():
     """The random start of a sector is not uniform in it."""
     sc = heisenberg(6, "python")
     sc.set_conserved_sector(Sz=0)
     with pytest.raises(capabilities.REFUSAL):
-        quiet(sc.get_dos, nsamples=2)
+        quiet(sc.get_dos, method="random", nsamples=2)
 
 
 def test_purified_trace_of_mixed_spins_matches_ed():
@@ -218,10 +218,3 @@ def test_purified_trace_of_mixed_spins_matches_ed():
         es, rho, rep = quiet(sc.get_dos, es=es, info=True)
         assert rep["converged"]
         assert np.max(np.abs(rho - ref))/ref.max() < PURIFIED_BOUND
-
-
-def test_purification_is_refused_on_a_fermion_chain():
-    """The Jordan-Wigner string of a hopping crosses the ancillas."""
-    fc = spinless_fermions(4, "python")
-    with pytest.raises(capabilities.REFUSAL):
-        quiet(fc.get_dos, method="purification")

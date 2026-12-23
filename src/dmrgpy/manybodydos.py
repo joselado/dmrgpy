@@ -10,11 +10,11 @@ routes compute the trace on DMRG.
   dimension d inside a pair and 1 between pairs. Its reduced state on the
   physical sites is I/D, so <I| T_k(H~) x 1 |I> = mu_k exactly: one
   deterministic recursion on the doubled chain, with H moved onto the
-  even sites, and no sampling error. A spin site needs no Jordan-Wigner
-  string, which is why this route is for spin chains only: on a fermion
-  chain the string of a hopping crosses the ancillas, and the pairs no
-  longer give the plain trace.
-- The random states (method="random", the route of every other chain):
+  even sites, and no sampling error. The Jordan-Wigner strings of a
+  fermion chain are written out first (to_terms()), so that they act on the
+  physical sites alone and H is an operator of the product space.
+- The random states (method="random", the default on every other chain
+  with no conserved sector):
   mu_k is the average of <r|T_k(H~)|r> over random normalized MPS r,
   exact on average when the average of |r><r| is I/D.
 
@@ -46,10 +46,18 @@ The errors, and how each is reported:
   (algebra/kpm.py::polynomials_for_broadening): FWHM = 2 delta at the
   centre of the band, narrower by sqrt(1-x^2) towards its edges.
 
-A conserved sector is refused on DMRG: the random start in a sector is a
-sum of product states of the sector, whose average is not the identity
-of the sector. On ED the sector is the space the operators are restricted
-to, so rho is the density of states of that sector.
+In a conserved sector rho is the density of states of the sector, with D
+its dimension. The purified trace then starts from P_q|I>, the pairs
+projected on the charge q of the physical sites, an MPS whose bonds count
+the charge of the sites passed so far. The doubled chain is dense and X
+conserves the charge, so the recursion stays in the sector up to the
+truncation. The Chebyshev axis is the one of the whole band: on the band of
+the sector alone, the part of a truncated vector in a sector outside of it
+would grow without bound. The random route is refused in a sector, since the
+random start there is a sum of product states of the sector, whose average
+is not the identity of the sector. On ED the sector is the space the
+operators are restricted to, and the axis is the one of its own band, so the
+line shapes of the two differ a little towards the edges.
 """
 
 import warnings
@@ -95,8 +103,8 @@ def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
         first Chebyshev step already.
     kernel: the KPM kernel (default "jackson").
     method: on DMRG, "purification" (the exact trace on a doubled chain,
-        the default on a spin chain) or "random" (random MPS, the default
-        on every other chain); nsamples and state_maxm are read by
+        the default on a spin chain and in a conserved sector) or
+        "random" (random MPS, the default elsewhere); nsamples and state_maxm are read by
         "random" only.
     info: also return a dict: "stderr" (the standard error of rho per
         energy, None on the exact ED route), "residuals" (the doubling gap
@@ -162,27 +170,78 @@ def _is_spin_chain(self):
 
 
 def _resolve_method(self, method):
-    """The DMRG route: the purified trace on a spin chain, random states
-    elsewhere; "purification" on another chain is refused, since the
-    Jordan-Wigner string of a fermion crosses the ancillas."""
+    """The DMRG route: by default the purified trace on a spin chain and in
+    a conserved sector, random states elsewhere."""
     if method is None:
-        return "purification" if _is_spin_chain(self) else "random"
+        return ("purification" if _is_spin_chain(self) or self.conserved_sector
+                else "random")
     if method not in ("purification", "random"):
         raise ValueError("get_dos: method must be \"purification\" or "
                          "\"random\", got %r" % (method,))
-    if method == "purification" and not _is_spin_chain(self):
+    if method == "random" and self.conserved_sector:
         raise capabilities.REFUSAL(
-            "get_dos: method=\"purification\" is for spin chains, where "
-            "a site needs no Jordan-Wigner string; on this chain the string "
-            "of a hopping would cross the ancillas. Use method=\"random\"")
+            "get_dos: the random start of a conserved sector is a sum of "
+            "product states of the sector, whose average is not the "
+            "identity of the sector, so the trace would be biased; take "
+            "method=\"purification\", the default in a sector")
     return method
 
 
 def _band_and_axis(self, h, delta):
+    if self.conserved_sector:  # the whole band, see the module docstring
+        self = self.clone()
+        self.set_conserved_sector()
     emin = self.lowest_eigenvalue(h)
     emax = -self.lowest_eigenvalue(-h)
     centre, scale = _axis(emin, emax)
     return emin, emax, centre, scale, _npol(self, scale, delta)
+
+
+def _pairs(self):
+    """The site arrays of the normalized |I> on the doubled chain, site and
+    ancilla in turn, projected on the conserved sector of the physical
+    sites when one is set"""
+    from .multioperatortk.charge import chain_sites
+    sector = sorted((self.conserved_sector or {}).items())
+    names = tuple(k for k, _ in sector)
+    target = tuple(int(q) for _, q in sector)
+    sites = chain_sites(self)
+    n = len(self.sites)
+    dims = [sites.dim(i+1) for i in range(n)]
+    qs = [[sites.state_charge(i+1, s+1, names) for s in range(d)]
+          for i, d in enumerate(dims)]
+
+    def add(a, b, sign=1):
+        return tuple(x + sign*y for x, y in zip(a, b))
+    # counts[i][q]: the number of states of the sites i.. of charge q
+    counts = [None]*n + [{(0,)*len(names): 1}]
+    for i in range(n-1, -1, -1):
+        counts[i] = {}
+        for q, m in counts[i+1].items():
+            for ds in qs[i]:
+                k = add(q, ds)
+                counts[i][k] = counts[i].get(k, 0) + m
+    if target not in counts[0]:
+        raise ValueError("get_dos: no state of the chain has the charge %s"
+                         % (dict(sector),))
+    # a bond holds the charge that the sites right of it have to carry
+    left, arrays = [target], []
+    for i, d in enumerate(dims):
+        right = sorted({add(q, qs[i][s], -1) for q in left for s in range(d)}
+                       & set(counts[i+1]))
+        mid = [(k, s) for k in range(len(right)) for s in range(d)]
+        a = np.zeros((len(left), d, len(mid)), dtype=complex)
+        b = np.zeros((len(mid), d, len(right)), dtype=complex)
+        for m, (k, s) in enumerate(mid):
+            b[m, s, k] = 1.0
+            q = add(right[k], qs[i][s])
+            if q in left:
+                # with these weights the state has norm 1
+                a[left.index(q), s, m] = np.sqrt(counts[i+1][right[k]]
+                                                 / counts[i][q])
+        arrays += [a, b]
+        left = right
+    return arrays
 
 
 def _moments_purified(self, h, delta):
@@ -192,27 +251,21 @@ def _moments_purified(self, h, delta):
     from .manybodychain import Many_Body_Chain
     from .mps import MPS
     emin, emax, centre, scale, npol = _band_and_axis(self, h, delta)
-    dims = [int(d) for d in self.sites]
-    doubled = Many_Body_Chain([d for d in dims for _ in (0, 1)],
+    doubled = Many_Body_Chain([s for s in self.sites for _ in (0, 1)],
                               itensor_version=self.itensor_version)
     for name in ("maxm", "kpmmaxm", "cutoff", "kpm_accelerate",
                  "kpm_n_scale", "mpomaxm", "verbose", "compress_method"):
         if hasattr(self, name):
             setattr(doubled, name, getattr(self, name))
-    arrays = []
-    for d in dims:
-        a = np.zeros((1, d, d), dtype=complex)
-        b = np.zeros((d, d, 1), dtype=complex)
-        for s in range(d):
-            a[0, s, s] = 1.0/np.sqrt(d)
-            b[s, s, 0] = 1.0
-        arrays += [a, b]
     I = MPS(doubled, cpp_handle=doubled._session.mps_from_site_arrays(
-        arrays)).copy()
-    hx = multioperator.MultiOperator()
-    hx.op = [[term[0]] + [[name, 2*i] for (name, i) in term[1:]]
-             for term in h.op]
-    X = ((hx - centre)/scale).simplify()
+        _pairs(self))).copy()
+    X = multioperator.MultiOperator()
+    # the strings are explicit here, and the names A, Adag and F they leave
+    # get no string of their own on the doubled chain. No simplify() for
+    # them: they are matrices of one site, which commute between sites
+    X.op = [[c/scale] + [[name, 2*(i-1)] for (name, i) in factors]
+            for (c, factors) in h.simplify().to_terms()]
+    X.op.append([-centre/scale, ["Id", 0]])
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         mus = kpmdmrg.general_kpm_moments_cpp_ext(
@@ -240,7 +293,7 @@ def _moments_purified(self, h, delta):
             stacklevel=STACK)
     cost = {"nmoments": npol, "kpmmaxm": kpmdmrg.kpm_bond_dimension(doubled),
             "route": "purification", "first_moment_gaps": first,
-            "sites": 2*len(dims)}
+            "sites": 2*len(self.sites)}
     return (np.real(mus)[:npol], None, (emin, emax, centre, scale), cost,
             [gap])
 
