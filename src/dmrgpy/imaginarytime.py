@@ -55,15 +55,22 @@ a step does one of three things.
   over when it should.
 - Once <H> has stood still while the ground state grew by e^GROUND_GAIN
   against it, the state holds no ground state above the truncation, and
-  what grows there is rounding. While that holds a step is R(z) = 1/p_k(z)
-  with s = l, p_k the Taylor polynomial of e^z of the even order k
-  (damped_step). p_k has no real root, so R has no pole on either side; R
-  goes to 0 for z -> +inf (the high levels of the sector) and for
-  z -> -inf (the ground state), and is at most 2 at order 2 in between.
-  Its error is z^3/6 at order 2, twice the trapezoid's. A level between E0
-  and l, which the state holds with a small amplitude a, still has to take
-  over, and it grows only while its |z| is below about 2: by a factor e^1.7
-  or more per step of a panel at order 2, over all the panels, wherever the
+  what grows there is rounding. That is a property of the start, so it
+  holds for the rest of the run, also when <H> falls again because the
+  state passes to another level: a substep with E0 at z = -1 would
+  multiply the rounding by 3, and a late step has tens of them. A grid
+  step in which the ground state would grow by more than that is stopped
+  there, and <H> decides how it goes on (_GroundShift.pieces). From then
+  on a step is R(z) = 1/p_k(z), p_k the Taylor polynomial of e^z of the
+  even order k (damped_step), with s = l, or the middle of E0 and <H>
+  when l is below it, so that E0 is not favoured over a level at <H>.
+  p_k has no real root, so R has no pole on either side; R goes to 0 for
+  z -> +inf (the high levels of the sector) and for z -> -inf (the ground
+  state), and is at most 2 at order 2 in between. Its error is z^3/6 at
+  order 2, twice the trapezoid's. A level between E0 and l, which the
+  state holds with a small amplitude a, still has to take over, and it
+  grows only while its |z| is below about 2: by a factor e^1.7 or more
+  per step of a panel at order 2, over all the panels, wherever the
   level is. So a panel has at least 8 such steps at order 2 (fewer at a
   higher order, whose steps grow more), and one level with a above about
   1e-5 is reached. A state that has to pass through several levels in
@@ -141,8 +148,9 @@ def damped_step(dtau, order, shift, scale):
 
 class _GroundShift():
     """The steps of shift="ground", which follow the lowest level that the
-    state shows (module docstring). steps(dtau) gives the (betas, shift) of
-    the next grid step, and measured(energy, dtau) takes <H> of the
+    state shows (module docstring). pieces(dtau) divides a grid step into
+    the parts after which <H> is needed, steps(dtau) gives the (betas,
+    shift) of one part, and measured(energy, dtau) takes <H> of the
     normalized state after it."""
     def __init__(self, e0, nsteps, order, scale):
         self.e0 = e0
@@ -155,16 +163,41 @@ class _GroundShift():
         self.low = e0       # l, the lowest level the state shows
         self.tau = 0.
         self.gain = 0.      # growth of the ground state since <H> is still
-        self.empty = False  # True while the state holds no ground state
+        self.empty = False  # True once the state holds no ground state
         self.warned = False
 
     def start(self, energy):
         """<H> of the start"""
         self.energy = energy
 
+    def pieces(self, dtau):
+        """The parts of a grid step: one, unless the ground state would grow
+        by more than e^GROUND_GAIN in it before the state is known to hold
+        none. A ground state that has taken over in a part finishes the
+        step at the shift it began with."""
+        low, left = self.low, dtau
+        while True:
+            u = left*(self.low - self.e0)
+            room = GROUND_GAIN + 0.01 - self.gain
+            if self.empty or u <= room:
+                yield left
+                return
+            part = left*room/u
+            yield part
+            left -= part
+            if not self.empty and self._fell(low): self.low = low
+
+    def _fell(self, low):
+        """Whether <H> is nearer to E0 than to the level low"""
+        return self.energy - self.e0 < 0.5*(low - self.e0)
+
     def steps(self, dtau):
         u = dtau*(self.low - self.e0)
         if self.empty:
+            # p_k(-z) = p_k(z') at about z = z' + 2: from this shift up the
+            # ground state is suppressed as much as a level at <H>
+            middle = 0.5*(self.energy + self.e0) + self.ndamp/dtau
+            self.low = max(self.low, min(self.energy, middle))
             return damped_step(dtau/self.ndamp, self.order, self.low,
                                self.scale)*self.ndamp
         if u <= 0.25:
@@ -176,17 +209,17 @@ class _GroundShift():
         u = dtau*(self.low - self.e0)  # of the step just taken
         self.tau += dtau
         drop = self.tau*max(0., (self.energy - energy)/dtau)
-        if drop > STILL*(energy - self.e0):  # it moves: start again
-            self.gain, self.empty = 0., False
-        elif self.empty:
+        self.energy = energy
+        if self.empty:
             u = u/self.ndamp
             p = sum((-u)**j/factorial(j) for j in range(self.order+1))
             self.gain += self.ndamp*max(0., -np.log(p))
             self._check()
+        elif drop > STILL*(energy - self.e0) or self._fell(self.low):
+            self.gain = 0.  # it moves: start again
         else:
             self.gain += u
             self.empty = self.gain >= GROUND_GAIN
-        self.energy = energy
         self.low = max(self.e0, energy - drop)
 
     def _check(self):
@@ -204,6 +237,8 @@ class _FixedShift():
     """The steps at one shift, or at the running energy of the session."""
     def __init__(self, value, order):
         self.value, self.order = value, order
+
+    def pieces(self, dtau): return [dtau]
 
     def steps(self, dtau):
         return [(step_factors(dtau, self.order), self.value)]
@@ -313,11 +348,70 @@ def _shift(self, shift):
     return float(shift), False
 
 
+# On ED, the growth as an exponent of the ground state against the state,
+# from which its rounding matters: 1e-16 e^23 = 1e-6
+ED_GROWTH = 23.
+# the overlap with an eigenvector below which it is rounding
+ED_ZERO = 1e-12
+
+
+def _ed_levels(Hm, v, taus, growth):
+    """The normalized e^{-tau H} v at the times taus from the eigenvectors
+    of H, without the levels that v holds only at rounding (ED_ZERO), or
+    None when a symmetry block that v enters is too large to diagonalize:
+    that warns where the lowest level of the blocks grew by e^ED_GROWTH.
+    growth is the exponent of the level at zero, the ground state."""
+    from .algebra import algebra
+    from .edtk.eigenblocks import find_blocks
+    from scipy.sparse.linalg import eigsh
+    blocks = [b for b in (find_blocks(Hm) or [np.arange(len(v))])
+              if np.any(v[b])]
+    if max(len(b) for b in blocks) > algebra.maxsize:
+        # the entries of the other blocks are exact zeros, and stay so
+        low = min(eigsh(Hm[b][:, b], k=1, which="SA",
+                        return_eigenvectors=False)[0]
+                  if len(b) > algebra.maxsize else
+                  np.linalg.eigvalsh(Hm[b][:, b].toarray())[0]
+                  for b in blocks)
+        growth = growth - float(taus[-1])*float(low)
+        if growth > ED_GROWTH:
+            import warnings
+            warnings.warn("evolve_imaginary_time(mode='ED'): the start has "
+                    "no weight on the lowest level of its symmetry block, "
+                    "and the rounding on it grew by e^%.0f, so the states at "
+                    "the longest times can fall to levels that the start "
+                    "does not hold; H is too large to take the levels apart"
+                    % growth, RuntimeWarning, stacklevel=5)
+        return None
+    parts = []
+    for b in blocks:
+        h = Hm[b][:, b].toarray()
+        if not np.any(np.imag(h)): h = np.real(h)
+        e, U = np.linalg.eigh(h)
+        c = U.conj().T@v[b]
+        keep = np.abs(c) > ED_ZERO
+        if np.any(keep): parts.append((b, e[keep], U[:, keep]*c[keep]))
+    e0 = min(e[0] for _, e, _ in parts)
+    out = []
+    for tau in taus:
+        x = np.zeros(len(v), dtype=complex)
+        for b, e, W in parts: x[b] = W@np.exp(-tau*(e-e0))
+        out.append(x/np.linalg.norm(x))
+    return out
+
+
 def _ed(self, wf, steps, operators):
     """The exact normalized e^{-tau H} wf at every grid time, by
     expm_multiply, and the operators measured there. H is shifted by its
     ground-state energy, so that e^{-dtau (H-E0)} <= 1 does not overflow
-    on a long step."""
+    on a long step.
+
+    The norm that a step takes from the state is the growth of the ground
+    state in it, exactly. A start that holds the ground state at an
+    amplitude a stops at a growth of 1/a, so past e^ED_GROWTH the start
+    holds none, and rounding on it and on the levels next to it takes over
+    in time. The run is then done from the eigenvectors (_ed_levels), and
+    warns when H is too large for that."""
     import scipy.sparse as sparse
     from scipy.sparse.linalg import expm_multiply
     from .edtk.edchain import State
@@ -326,13 +420,26 @@ def _ed(self, wf, steps, operators):
     Hm = Hm - float(self.gs_energy(mode="ED"))*sparse.identity(Hm.shape[0],
                                                                format="csr")
     Om = [ed.MO2matrix(op) for op in operators]
+    def measure(x): return [np.vdot(x, A@x) for A in Om]
     v = np.array(wf.v, dtype=complex)
     v = v/np.linalg.norm(v)
-    vals = [[np.vdot(v, A@v) for A in Om]]
+    start = v
+    vals = [measure(v)]
+    growth = 0.
     for dt in steps:
-        v = expm_multiply(-dt*Hm, v)
-        v = v/np.linalg.norm(v)
-        vals.append([np.vdot(v, A@v) for A in Om])
+        # the norm after a time t is at least e^{-t <H-E0>}: no underflow
+        m = max(1, int(np.ceil(dt*np.vdot(v, Hm@v).real/300.)))
+        for _ in range(m):
+            v = expm_multiply(-dt/m*Hm, v)
+            norm = np.linalg.norm(v)
+            growth -= np.log(norm)
+            v = v/norm
+        vals.append(measure(v))
+    if growth > ED_GROWTH:
+        states = _ed_levels(Hm, start, np.cumsum(steps), growth)
+        if states is not None:
+            v = states[-1]
+            vals = vals[:1] + [measure(x) for x in states]
     return State(v, wf.MBO), np.array(vals)
 
 
@@ -406,11 +513,12 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
             psi = session.global_subspace_expand(Hop.cpp_handle, psi,
                                                  int(gse_order),
                                                  float(GSE_CUTOFF), 0)
-        for betas, s in stepper.steps(dt):
-            psi = session.implicit_step(psi, betas, float(s), from_energy,
-                                        int(nsweeps), float(tol),
-                                        int(krylov), int(maxiter))
-        if follows: stepper.measured(energy(psi), dt)
+        for part in stepper.pieces(dt):
+            for betas, s in stepper.steps(part):
+                psi = session.implicit_step(psi, betas, float(s), from_energy,
+                                            int(nsweeps), float(tol),
+                                            int(krylov), int(maxiter))
+            if follows: stepper.measured(energy(psi), part)
         if operators: vals.append(measure(psi))
     if nexpand: # v3 counts the expansions its certificate refused
         from .pyitensor.gse import warn_session_rejections
@@ -448,14 +556,16 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
         if k < nexpand:
             psi = Main.gse_expand(H, psi, int(gse_order), float(GSE_CUTOFF),
                                   int(self.maxm))
-        for betas, s in stepper.steps(dt):
-            betas = jlconvert(Main.Vector[Main.ComplexF64],
-                              [complex(b) for b in betas])
-            psi = Main.implicit_step(psi, H, betas, float(s),
-                                     bool(from_energy), int(self.maxm),
-                                     float(self.cutoff), int(nsweeps),
-                                     float(tol), int(krylov), int(maxiter))
-        if follows: stepper.measured(energy(psi), dt)
+        for part in stepper.pieces(dt):
+            for betas, s in stepper.steps(part):
+                betas = jlconvert(Main.Vector[Main.ComplexF64],
+                                  [complex(b) for b in betas])
+                psi = Main.implicit_step(psi, H, betas, float(s),
+                                         bool(from_energy), int(self.maxm),
+                                         float(self.cutoff), int(nsweeps),
+                                         float(tol), int(krylov),
+                                         int(maxiter))
+            if follows: stepper.measured(energy(psi), part)
         if operators: vals.append(measure(psi))
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, _julia_mps(self, psi)

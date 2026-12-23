@@ -226,6 +226,11 @@ EXCITED_METHODS = ("penalty","state_averaged")
 # overlap penalty between states and noise= is a no-op kept for old calls,
 # so neither has anything to act on at n=1
 PENALTY_ONLY_KEYWORDS = ("noise","scale")
+# and those of the Krylov search of a non-Hermitian Hamiltonian
+# (excited_states_non_hermitian), which n=1 replaces by one ground-state
+# solve
+KRYLOV_ONLY_KEYWORDS = ("recursive","maxit","ncv","nextra","nkry_min",
+        "nkry_max")
 
 
 def hilbert_dimension(self):
@@ -358,6 +363,9 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
             # routes to (groundstate.py's non-Hermitian branch), so the
             # two entry points cannot return different eigenpair members
             # of a degenerate multiplet or differently-normalized states
+            # the keywords of the search have nothing to act on there
+            kwargs = {k:v for k,v in kwargs.items()
+                      if k not in PENALTY_ONLY_KEYWORDS+KRYLOV_ONLY_KEYWORDS}
             e0 = self.gs_energy(**kwargs)
             return (np.array([e0]),[self.wf0.copy()])
 #        print("Non-Hermitian Hamiltonian, using Arnoldi method")

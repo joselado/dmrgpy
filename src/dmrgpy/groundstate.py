@@ -13,14 +13,20 @@ def best_gs(sc,n=1,**kwargs):
     raised "best_gs() got an unexpected keyword argument" (2026-09-25
     record, "Left open"). wf0= is refused by name: the n solves each start
     from the backend's own state, which is what makes the lowest of them
-    worth keeping, and n solves from one given state are one solve."""
+    worth keeping, and n solves from one given state are one solve.
+
+    On a non-Hermitian Hamiltonian the best solve is the one of smallest
+    real part among those whose pair is certified (among all of them when
+    none is), and the chain keeps that solve as a whole: its left state and
+    its certificate belong to its right state."""
     if kwargs.get("wf0") is not None:
         raise TypeError("get_gs(best=True) keeps the lowest of n solves, "
                 "each from the backend's own starting state, so it takes "
                 "no wf0=; call get_gs(wf0=...) without best=True to start "
                 "from a given state")
     kwargs.pop("wf0",None)
-    emin = 1e8 # grund state energy
+    hermitian = sc.is_hermitian(sc.hamiltonian)
+    best = None # rank of the best solve
     wf0 = None
     for i in range(n): # loop
         sc.computed_gs = False # initialize
@@ -39,10 +45,25 @@ def best_gs(sc,n=1,**kwargs):
         if session is not None and hasattr(session,"clear_wavefunction"):
             session.clear_wavefunction()
         e0 = sc.gs_energy(**kwargs) # ground state energy
-        if e0<emin: # only keep this one if it actually improves on the best
-            wf0 = sc.wf0 # copy wavefunction
-            emin = e0
-    sc.set_initial_wf(wf0) # set the wavefunction
+        rank = (not hermitian and
+                getattr(sc,"_gs_unconverged",None) is not None,
+                float(np.real(e0)))
+        if best is None or rank<best: # it improves on the best so far
+            best = rank
+            wf0 = sc.wf0
+            solve = {k:getattr(sc,k,None) for k in _NH_SOLVE}
+    if wf0 is None: return # no solve was asked for
+    if hermitian: sc.set_initial_wf(wf0) # set the wavefunction
+    else:
+        for k in _NH_SOLVE: setattr(sc,k,solve[k])
+        sc.computed_gs = True
+
+
+# what a non-Hermitian solve leaves on the chain (nhdmrg.store_nh_pair and
+# the certificate of the pair), kept together by best_gs()
+_NH_SOLVE = ("wf0","e0","nh_left_wf","_nh_left_for","_gs_unconverged",
+        "_gs_solver_key","_nh_last_residual","_nh_last_backward",
+        "_nh_last_truncated","_nh_filter_info")
 
 def ramp_key(self):
     """The bond-ramp settings, as part of gs_energy_single()'s send-cache
@@ -550,11 +571,7 @@ def stored_answer_holds(self,kwargs):
       None, maxde=None and maxdepth=, which does nothing without maxde=.
       maxde= goes to the solver, which refines; reconverge=True asks for a
       sweep from the state; any other keyword goes to the solver, which
-      reads it (gs_energy_nhdmrg()'s H=, tol=, ...), refuses it, or, on the
-      non-Hermitian route, ignores it after solving again, as it does on a
-      chain that is not current (so a keyword such as delta= on a
-      current non-Hermitian chain re-solves; answering it from the stored
-      state also answered gs_energy(H=H2) with the stored energy of H).
+      reads it (tol=, ntries=, ... of NH-DMRG) or refuses it;
       reconverge=False and maxdepth= stay here rather than going on: the
       session has no energy of its own for a state taken as it was set,
       so its gs_energy(skip_dmrg=True) would sweep it, and NH-DMRG would
@@ -680,17 +697,26 @@ def pending_injection(self):
     return mark[0]
 
 
+def generalized_state(self):
+    """True while the chain's state is the eigenvector wg of
+    gs_energy_generalized(), which solves H - lambda*A and not H. The mark
+    holds the state itself, so any solve, setter or restart() retires it."""
+    w = getattr(self,"_gs_generalized",None)
+    return w is not None and w is self.wf0
+
+
 def state_supplied(self):
-    """True when the chain's current state was set by the caller (set_gs(),
-    set_initial_wf(), gs_energy(wf0=x, reconverge=False)) rather than
-    solved, pending or already taken; retired by the next solve, by
+    """True when the chain's current state is not a solve of H: set by the
+    caller (set_gs(), set_initial_wf(), gs_energy(wf0=x,
+    reconverge=False)), pending or already taken, or the generalized
+    eigenvector of gs_energy_generalized(); retired by the next solve, by
     restart() and by set_hamiltonian(). submode="SECTOR", which measures
     the reference sector's own ground state, reads it to refuse a state it
     cannot see (2026-09-24c audit, finding 8)."""
     mark = getattr(self,"_gs_injected",None)
     if pending_injection(self) is not None:
         return mark[2] if len(mark)>2 else True
-    return bool(getattr(self,"_gs_supplied",False))
+    return bool(getattr(self,"_gs_supplied",False)) or generalized_state(self)
 
 
 def mark_lower_edge(self):
@@ -1091,7 +1117,12 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
       set_initial_wf_guess();
     - otherwise the session's own state: its cached energy when it has one
       under the current Hamiltonian and parameters (skip_dmrg_gs, which
-      reconverge=True overrides), a sweep from it when it does not.
+      reconverge=True overrides), a sweep from it when it does not. The
+      eigenvector of gs_energy_generalized() is dropped first, and the
+      solve starts fresh: that state can lie in another sector of a charge
+      H conserves than E0 does, and a sweep from it can stay there.
+      reconverge=True and set_hamiltonian(H, restart=False) still sweep
+      from it.
 
     maxde= is a tolerance on the energy fluctuation PER SITE,
     ||(H-<H>)|psi>||/ns, the intensive quantity, so gs_energy_fluctuation(),
@@ -1144,6 +1175,9 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             skip = False
         elif reconverge is not None: skip = not reconverge
         else: skip = self.skip_dmrg_gs
+        if (mode is None and reconverge is not True
+                and generalized_state(self) and _warm_start(self) is None):
+            self._session.clear_wavefunction() # no start for H, see above
         out = self._session.gs_energy(skip_dmrg=skip)
         self.e0 = out # store ground state energy
         self.sites_from_file = True
@@ -1283,7 +1317,9 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
     (maxde= alone, or with reconverge=False) keeps the stored state and
     energy, as skip_dmrg_gs does on the session backends, so that maxde=
     refines the stored state and a fluctuation already below maxde hands
-    it back unchanged; it solved again from a random MPS before.
+    it back unchanged. The state of gs_energy_generalized() is not one to
+    refine, and the call solves from the random start, as on the session
+    backends.
 
     Only a cold Hermitian solve, from the random start, marks its energy
     as H's lower band edge (mark_lower_edge()), which the julia_live KPM
@@ -1309,7 +1345,8 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
         if mode is None and self.wf0 is not None and (reconverge is True
                 or _warm_start(self) is not None):
             mode = "reconverge" # from the stored state, see above
-        elif mode is None and gs_is_current(self):
+        elif (mode is None and gs_is_current(self)
+                and not generalized_state(self)):
             mode = "stored" # keep it, as skip_dmrg_gs does, see above
     cold = mode is None # a solve from the random start, see above
     if mode=="stored":
@@ -1354,6 +1391,27 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
             if edge: mark_lower_edge(self)
             out = self.e0 # the refined energy, the one left on the chain
     return out
+
+
+def _nh_solver_keywords(kwargs):
+    """The keywords of gs_energy() that the non-Hermitian solvers read
+    (krylovdim=, restarts=, tol=, ntries=; H=, which they refuse with the
+    reason). reconverge= and maxdepth= are met by a solve, which takes no
+    start state there. maxde= is refused, since the fluctuation of a right
+    eigenvector is not the measure of convergence there, and so is any
+    other keyword, as on the Hermitian route."""
+    if kwargs.get("maxde") is not None:
+        raise TypeError("gs_energy(maxde=...) refines a Hermitian ground "
+                "state by its energy fluctuation; this Hamiltonian is not "
+                "Hermitian, use tol=, the residual of the pair")
+    read = ("krylovdim","restarts","tol","ntries","H")
+    unknown = [k for k in kwargs if k not in read
+               and k not in ("wf0","reconverge","maxde","maxdepth")]
+    if unknown:
+        raise TypeError("gs_energy() on a non-Hermitian Hamiltonian got "
+                "unexpected keyword argument(s) %s; it reads tol=, ntries=, "
+                "krylovdim= and restarts=" % ", ".join(sorted(unknown)))
+    return {k:v for k,v in kwargs.items() if k in read}
 
 
 def gs_energy(self,**kwargs):
@@ -1401,7 +1459,10 @@ def gs_energy(self,**kwargs):
                             "reconverge=False (and nothing else) to take it "
                             "unswept (normalized), as set_gs() does")
                 return _take_injected_state(self,kwargs["wf0"].copy())
-            if pending_injection(self)=="skip" and not kwargs:
+            resolve = kwargs.get("reconverge") is True # a solve, asked for
+            kwargs = _nh_solver_keywords(kwargs)
+            if (pending_injection(self)=="skip" and not kwargs
+                    and not resolve):
                 # set_gs()/set_initial_wf() on a non-Hermitian chain: the
                 # state as given, as on the Hermitian route; NH-DMRG takes
                 # no start state, so set_initial_wf_guess() still re-solves
@@ -1618,11 +1679,11 @@ def gs_energy_generalized(self,A,lam0=None):
     exactly as after set_gs(wg). That is what happens on every chain: the
     solve records H as sent, on both the Hermitian and the non-Hermitian
     route, so a correlator reads the generalized state whether or not the
-    chain was solved before (it used to re-solve a plain ground state over
-    it on a chain whose send-cache was empty, and on a non-Hermitian H on
-    every chain, 2026-09-25 fixes). For the plain ground state instead,
-    restart() and then gs_energy() before using any other method that
-    reads self.wf0."""
+    chain was solved before. submode="SECTOR", which measures the ground
+    state of one sector, refuses unless wg is that state. For the plain
+    ground state instead, restart() and then gs_energy() before using any
+    other method that reads self.wf0. A plain solve the stored state does
+    not answer (maxm raised, maxde=) starts fresh and not from wg."""
     require_two_site(self,"gs_energy_generalized()")
     if self.mode=="ED":
         raise NotImplementedError(
@@ -1737,6 +1798,7 @@ def gs_energy_generalized(self,A,lam0=None):
     self.gs_certificate = None # that of a plain solve
     self._gs_injected = None
     self._gs_supplied = False
+    self._gs_generalized = wf0 # see generalized_state()
     self.computed_gs = True
     self._gs_solver_key = solver_key(self) # see gs_is_current
     # no mark_lower_edge(): e0 is the state's energy, not H's lower edge, so

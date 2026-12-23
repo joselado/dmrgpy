@@ -688,12 +688,7 @@ def gs_energy_nhdmrg(self,**kwargs):
     biorthogonal normalization instead, so it is renormalized here; the
     biorthogonal pair as such stays available through nhdmrg()).
 
-    Accepts (and ignores) unknown keyword arguments: gs_energy() forwards
-    its **kwargs here for non-Hermitian Hamiltonians, and the previous
-    Arnoldi route accepted a different set of solver knobs
-    (maxit/delta/nkry_min/... -- see algebra/arnolditk.py's mpsarnoldi),
-    so a strict signature would turn previously-working calls with those
-    knobs into TypeErrors.
+    Unknown keywords are refused by groundstate.gs_energy before this call.
 
     H= is the exception, refused rather than ignored: the result is stored
     as the chain's state, and a pair solved for another operator is not

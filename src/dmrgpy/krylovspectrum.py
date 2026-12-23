@@ -10,10 +10,46 @@ cliksession.py's driver with mpsjulialive/clik.py's operations.
 
 import numpy as np
 
-from .multioperator import MultiOperator
+from .multioperator import MultiOperator, obj2MO
+from .multioperatortk.canonical import is_diagonal
 
 
-def get_krylov_spectrum(self, G=None, nk=20, dt=0.5, alpha=None,
+# The default step between snapshots, in units of 1/generator_unit(G)
+DT = 0.5
+
+
+def coefficients(O, moving=False):
+    """The magnitudes of the coefficients of an operator in canonical
+    form, its constant left out; empty for a number, for None and for an
+    operator set as an MPO, which carries no terms. moving=True keeps the
+    terms that move one product state to another, the hoppings, flips and
+    transverse fields (a factor that is not diagonal on its site), and all
+    the terms when every one is diagonal."""
+    if type(O) not in (MultiOperator, list, tuple):
+        return []
+    terms = [t for t in obj2MO(O).simplify().op
+             if any(f[0] != "Id" for f in t[1:]) and t[0] != 0]
+    if moving:
+        terms = [t for t in terms
+                 if any(not is_diagonal(f[0]) for f in t[1:])] or terms
+    return [abs(complex(t[0])) for t in terms]
+
+
+def generator_unit(G):
+    """The scale of G the default step is measured in: twice the median
+    coefficient of the terms that move the state, but
+    at most the largest one and at least a quarter of it. A strong diagonal
+    term, as the U of a Hubbard chain, does not count: the low levels are a
+    hopping or an exchange apart, and a step of 1/U makes the snapshots
+    nearly parallel, which lost the levels at U = 8 t (up to 0.4 t off)."""
+    c = coefficients(G, moving=True)
+    if not c:
+        return 1.0
+    top = max(c)
+    return float(max(0.25*top, min(top, 2.0*np.median(c))))
+
+
+def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
                         gram_tol=1e-12, seed=0, exact_residuals=False,
                         mode="DMRG"):
     """Return (ev, res, obs) for the generator G (default -H).
@@ -32,8 +68,11 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=0.5, alpha=None,
     - obs(O, k): <r_k|O|r_k>/<r_k|r_k> for a MultiOperator O. The matrix of
       O over the snapshots is kept, so further levels k of one O are free
 
-    nk snapshots per branch, imaginary-time step dt, contour angle alpha of
-    the second branch (None: estimated), gram_tol the relative deflation
+    nk snapshots per branch, imaginary-time step dt (None: 0.5 over the
+    typical coupling of G, generator_unit, so that the levels of s*H are s
+    times those of H; a dt much longer or shorter than that loses the
+    higher levels, and res does not show it), contour angle alpha of the
+    second branch (None: estimated), gram_tol the relative deflation
     threshold, seed for the random starts. DMRG runs on
     itensor_version="python", 3 and "julia_live"; mode="ED" diagonalizes
     G densely and returns every eigenvalue, in the same order."""
@@ -46,6 +85,8 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=0.5, alpha=None,
         return _krylov_spectrum_ed(self, G)
     if mode != "DMRG":
         raise ValueError("get_krylov_spectrum: unrecognized mode " + repr(mode))
+    if dt is None:
+        dt = DT / generator_unit(G)
     ks = krylov_spectrum_dmrg(self, G, nk=nk, dt=dt, alpha=alpha,
                               gram_tol=gram_tol, seed=seed,
                               exact_residuals=exact_residuals)
@@ -123,14 +164,15 @@ def _res(ks):
     return ks.residuals if ks.residuals is not None else ks.changes
 
 
-def krylov_spectrum_dmrg(self, G, nk=20, dt=0.5, alpha=None, gram_tol=1e-12,
+def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
                          seed=0, starts=None, exact_residuals=False,
                          traceless=False, sector_charge=None, substeps=1):
     """The clik.KrylovSpectrum of the MultiOperator G on this chain, with
     its stored states, for a caller that needs more than <r|O|r>
-    (Lindblad_Chain reads traces off it). `starts`, `traceless`,
-    `sector_charge` and `substeps`: see pyitensor Chain.krylov_spectrum
-    and clik.krylov_spectrum. On itensor_version=3 it is cliksession.py's
+    (Lindblad_Chain reads traces off it). dt=None is the default step of
+    get_krylov_spectrum. `starts`, `traceless`, `sector_charge` and
+    `substeps`: see pyitensor Chain.krylov_spectrum and
+    clik.krylov_spectrum. On itensor_version=3 it is cliksession.py's
     port, whose KrylovSpectrum reads its matrix elements on the session,
     and on "julia_live" the same port on mpsjulialive/clik.py's
     operations, with random starts only."""
@@ -144,6 +186,8 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=0.5, alpha=None, gram_tol=1e-12,
         raise NotImplementedError(
             "get_krylov_spectrum does not support a conserved sector yet: "
             "its random starts are not confined to it")
+    if dt is None:
+        dt = DT / generator_unit(G)
     if self.itensor_version == "julia_live":
         # only Lindblad_Chain passes these, and it puts the doubled chain
         # of a julia_live chain on "python" (lindblad.py)

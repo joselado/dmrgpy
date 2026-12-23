@@ -53,48 +53,56 @@ def is_breakdown(beta,href,rtol):
     return beta<=rtol*href
 
 
+class _Lanczos():
+    """Lanczos basis of the Hermitian operator H (anything with H@v)
+    from the seed v0, extended on demand up to k vectors (the columns of
+    Q[:,:size]), with the tridiagonal projection of H on it. Every new
+    direction is orthogonalized against all the previous ones, twice, since
+    the three-term recurrence loses the orthogonality. When an invariant
+    subspace is reached (is_breakdown) the basis ends there: it is the
+    exact subspace, not an error."""
+    def __init__(self,H,v0,k):
+        self.H = H
+        self.Q = np.empty((v0.shape[0],k),dtype=complex,order="F")
+        self.Q[:,0] = v0/np.linalg.norm(v0)
+        self.size,self.closed = 1,False
+        self.alphas,self.betas = [],[] # T[j,j] and T[j,j+1]
+        self.href = None # ||H q_0||, the scale of the breakdown
+    def extend(self,k):
+        """Grow to k vectors, or to the invariant subspace; the size"""
+        if k>self.Q.shape[1] and not self.closed:
+            Q = np.empty((self.Q.shape[0],k),dtype=complex,order="F")
+            Q[:,:self.size] = self.Q[:,:self.size]
+            self.Q = Q
+        while len(self.alphas)<k and not self.closed:
+            j = len(self.alphas)
+            if j==self.size: # the direction H q_{j-1} left
+                w,V = self.w,self.Q[:,:j]
+                for _ in range(2): w = w - V@np.conj(np.conj(w)@V)
+                beta = np.linalg.norm(w)
+                if is_breakdown(beta,self.href,BREAKDOWN_RTOL_ED):
+                    self.closed = True
+                    break
+                self.betas.append(beta)
+                self.Q[:,j] = w/beta
+                self.size += 1
+            self.w = self.H@self.Q[:,j]
+            if self.href is None: self.href = np.linalg.norm(self.w)
+            self.alphas.append(np.vdot(self.Q[:,j],self.w).real)
+        return min(k,self.size)
+    def tridiagonal(self,m):
+        """The projection of H on the first m vectors, dense and real"""
+        be = self.betas[:m-1]
+        return np.diag(self.alphas[:m]) + np.diag(be,1) + np.diag(be,-1)
+
+
 def lanczos_basis(H,v0,k):
-    """Build an orthonormal Lanczos basis of size <=k for the Hermitian
-    operator H (anything supporting H@v), starting from seed v0, and
-    return (Q,T): Q's columns are the basis vectors, T is the resulting
-    real symmetric tridiagonal projection of H onto that basis. Full
-    reorthogonalization against every previous vector is used (not just
-    the classic three-term recurrence) since k is always small (tens of
-    vectors) here, so the O(k) extra work per step is negligible and it
-    avoids the well known loss of orthogonality of plain Lanczos.
-    If an invariant subspace is hit before k vectors are built (beta
-    zero relative to ||H q_0||, see is_breakdown), the basis is simply
-    truncated there -- this is the exact subspace already, not an
-    error."""
-    n = v0.shape[0]
-    q = v0/np.linalg.norm(v0)
-    Q = [q]
-    alphas = []
-    betas = []
-    beta = 0.0
-    href = None # ||H q_0||, the scale beta is compared against
-    q_prev = np.zeros(n,dtype=complex)
-    for j in range(k):
-        w = H@Q[j] - beta*q_prev
-        if href is None: href = np.linalg.norm(w) # j=0: w is H q_0
-        alpha = np.vdot(Q[j],w).real # real for Hermitian H
-        alphas.append(alpha)
-        w = w - alpha*Q[j]
-        for q_i in Q: # full reorthogonalization
-            w = w - np.vdot(q_i,w)*q_i
-        beta = np.linalg.norm(w)
-        if j==k-1: break # T already has k rows/cols, no need for q_{k}
-        if is_breakdown(beta,href,BREAKDOWN_RTOL_ED): break # invariant subspace
-        betas.append(beta)
-        q_prev = Q[j]
-        Q.append(w/beta)
-    nb = len(Q)
-    T = np.diag(alphas)
-    for j in range(nb-1):
-        T[j,j+1] = betas[j]
-        T[j+1,j] = betas[j]
-    Q = np.array(Q).T # (n,nb)
-    return Q,T
+    """(Q,T): an orthonormal Lanczos basis of size <=k of the Hermitian H
+    from the seed v0 (see _Lanczos), the columns of Q, and the real
+    symmetric tridiagonal projection T of H on it."""
+    basis = _Lanczos(H,v0,k)
+    m = basis.extend(k)
+    return basis.Q[:,:m],basis.tridiagonal(m)
 
 
 def apply_fractional_resolvent(H,v,omega,e0,eta,N,nkry):
@@ -210,16 +218,72 @@ def mirror_factor(H,wf0,A,B):
     return (np.conj(pa)*pb)**2
 
 
-def _resolvent(H,wf0,e0,A,B,omega,eta,N,nkry):
-    """(G, ||A x||, exact), see converged_resolvent"""
-    v = B@wf0 # phi = O_j|GS>, the p=0 seed
-    if not np.linalg.norm(v)>0.: return 0j,0.,True
+def _recursion(H,v,omega,e0,eta,N,nkry):
+    """The N steps from the seed v, and whether each one closed on an
+    invariant subspace"""
     exact = True
     for p in range(N):
         v,m = apply_fractional_resolvent(H,v,omega,e0,eta,N,nkry)
         exact = exact and m<nkry
-    w = A@v
-    return np.vdot(wf0,w),float(np.linalg.norm(w)),exact # <GS|A|x>
+    return v,exact
+
+
+def _element(wf0,A,x,exact):
+    """(<GS|A|x>, ||A x||, exact), see converged_resolvent"""
+    w = A@x
+    return np.vdot(wf0,w),float(np.linalg.norm(w)),exact
+
+
+def _resolvent(H,wf0,e0,A,B,omega,eta,N,nkry):
+    """(G, ||A x||, exact), see converged_resolvent"""
+    v = B@wf0 # phi = O_j|GS>, the p=0 seed
+    if not np.linalg.norm(v)>0.: return 0j,0.,True
+    return _element(wf0,A,*_recursion(H,v,omega,e0,eta,N,nkry))
+
+
+# the largest shared basis that _SeedSpace holds, in bytes
+SEED_BASIS_BYTES = 1e9
+
+
+class _SeedSpace():
+    """The recursion for many frequencies in one Krylov space.
+
+    Each step returns a polynomial of degree nkry-1 at most in H applied to
+    its seed, so the N steps stay in the span of H^m B|GS> with
+    m <= N(nkry-1), which no frequency changes. Its Lanczos basis Q is
+    built once and extended when nkry grows, and the steps run on the
+    coordinates, with the tridiagonal Q^dagger H Q for H: the same
+    recursion, with vectors of N(nkry-1)+1 numbers. Where that is not much
+    smaller than the full space, or Q is above SEED_BASIS_BYTES, the steps
+    run on the full vectors."""
+    def __init__(self,H,wf0,e0,A,B,N):
+        self.args = (H,wf0,e0,A,B)
+        self.N = N
+        self.b = B@wf0
+        self.norm = np.linalg.norm(self.b)
+        self.basis,self.T = None,None
+    def _project(self,M):
+        """Q and T for the first M vectors, None when M is too large"""
+        dim = self.b.shape[0]
+        if 2*M>dim or 16.*M*dim>SEED_BASIS_BYTES: return None
+        if self.basis is None:
+            self.basis = _Lanczos(self.args[0],self.b,M)
+        m = self.basis.extend(M)
+        if self.T is None or self.T.shape[0]!=m:
+            self.T = scipy.sparse.csr_matrix(self.basis.tridiagonal(m))
+        return self.basis.Q[:,:m],self.T
+    def resolvent(self,omega,eta,nkry):
+        """(G, ||A x||, exact), the numbers of _resolvent"""
+        H,wf0,e0,A,B = self.args
+        if not self.norm>0.: return 0j,0.,True
+        space = self._project(self.N*(nkry-1)+1)
+        if space is None:
+            return _resolvent(H,wf0,e0,A,B,omega,eta,self.N,nkry)
+        Q,T = space
+        c = np.zeros(Q.shape[1],dtype=complex)
+        c[0] = self.norm
+        c,exact = _recursion(T,c,omega,e0,eta,self.N,nkry)
+        return _element(wf0,A,Q@c,exact)
 
 
 def rootn_resolvent(H,wf0,e0,A,B,omega,eta,N=8,nkry=20):
@@ -251,12 +315,13 @@ def rootn_correlator(H,wf0,e0,A,B,es,eta,N=8,nkry=None):
     resolvent is converged, up to KRYLOV_CAP; a given nkry is kept. A
     warning names nkry where it is not converged (converged_resolvent)."""
     s = mirror_factor(H,wf0,A,B)
+    space = _SeedSpace(H,wf0,e0,A,B,N)
     out,ks,changes = [],[],[]
     for omega in es:
-        gp,k,change = converged_resolvent(lambda k: _resolvent(H,wf0,e0,
-                A,B,omega,eta,N,k),nkry,KRYLOV_CAP,KRYLOV_GROWTH) # retarded
+        gp,k,change = converged_resolvent(lambda k: space.resolvent(
+                omega,eta,k),nkry,KRYLOV_CAP,KRYLOV_GROWTH) # retarded
         if s is not None: gm = s*np.conj(gp)
-        else: gm = _resolvent(H,wf0,e0,A,B,omega,-eta,N,k)[0] # advanced
+        else: gm = space.resolvent(omega,-eta,k)[0] # advanced
         out.append(1j*(gp-gm)/(2.*np.pi))
         ks.append(k); changes.append(change)
     warn_unconverged(es,ks,changes,nkry,KRYLOV_CAP,"submode='INV'",

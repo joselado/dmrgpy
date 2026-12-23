@@ -134,8 +134,8 @@ def block_svd(mat, rkey, ckey, cutoff=0.0, maxdim=None, mindim=1, floor=0.0):
         if total > 0.0:
             discarded += dropped/total
     owner, local = owner[order[:keep]], local[order[:keep]]
-    U = bk.zeros((m, keep))
-    Vh = bk.zeros((keep, n))
+    U = bk.zeros_for((m, keep), [b[2] for b in blocks])
+    Vh = bk.zeros_for((keep, n), [b[3] for b in blocks])
     rep = np.zeros(keep, dtype=int)
     for k, (rows, cols, Ub, Vhb, _) in enumerate(blocks):
         pos = np.nonzero(owner == k)[0]
@@ -358,7 +358,7 @@ class Grading:
                 dropped += float(disc)*float(np.sum(np.asarray(s)**2))
             tensors[j] = U.reshape(a, d, keep)
             ql = labels[j] = rlab[rep]
-            G = xp.asarray(s[:keep], dtype=complex)[:, None]*Vh
+            G = xp.asarray(s[:keep])[:, None]*Vh
             X = xp.tensordot(G, Ms[j + 1], axes=(1, 0))
         ok = xp.asarray(self._allowed(ql, n, self.target))
         off = float(bk.to_host(xp.linalg.norm(xp.where(ok, 0.0, X))))**2
@@ -389,7 +389,7 @@ class Grading:
                                                self._key(clab), cutoff=cutoff,
                                                floor=_ZERO)
             tensors[j] = Vh.reshape(keep, d, b)
-            US = U*xp.asarray(s[:keep], dtype=complex)[None, :]
+            US = U*xp.asarray(s[:keep])[None, :]
             X = xp.tensordot(tensors[j - 1], US, axes=(2, 0))
             labels[j - 1] = labels[j - 1][rep]
         tensors[centre - 1] = X

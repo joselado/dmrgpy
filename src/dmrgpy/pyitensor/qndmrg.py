@@ -226,7 +226,8 @@ def _compress(Ws, charges, site_keys, cutoff, maxdim, real=False):
     cutoff and maxdim. Every factorization is grading.block_svd inside the
     charge blocks of the bond, so every channel keeps a definite charge.
     In place; returns the new charges. real=True keeps a real machine
-    real (block_svd returns complex arrays; their real part is exact)."""
+    real (outside real_arithmetic block_svd returns complex arrays, whose
+    real part is exact)."""
     from .grading import block_svd
     xp = bk.xp()
     n = len(Ws)

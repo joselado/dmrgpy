@@ -407,7 +407,8 @@ def _charge_ground_energy(self, reference, sector):
 
 def _supplied_state_energy(self):
     """<x|H|x> of a state the caller set on the chain (set_gs(),
-    set_initial_wf()), None when the chain's state is its own solve.
+    set_initial_wf()) or of the eigenvector of gs_energy_generalized(),
+    None when the chain's state is a solve of its H.
 
     SECTOR measures the reference sector's ground state, solved on a clone,
     and never the chain's state, so after set_gs() of anything else it
@@ -418,7 +419,10 @@ def _supplied_state_energy(self):
     state, by energy."""
     from . import groundstate
     if not groundstate.state_supplied(self): return None
+    generalized = groundstate.generalized_state(self)
     self.get_gs()
+    if generalized and not groundstate.generalized_state(self):
+        return None # stale, and now replaced by a solve of H
     return float(np.real(self.e0))
 
 
@@ -434,7 +438,8 @@ def _supplied_charges(self, names, reference):
         if abs(q - n) > 1e-6:
             raise NotImplementedError(
                 "get_dynamical_correlator(submode=\"SECTOR\"): the state "
-                "set on this chain (set_gs()/set_initial_wf()) has <%s> = "
+                "set on this chain (set_gs()/set_initial_wf()/"
+                "gs_energy_generalized()) has <%s> = "
                 "%.6g, not a definite charge, and SECTOR measures the ground "
                 "state of one sector. Use a submode that reads the chain's "
                 "state: KPM, CVM, CVM_explicit, ROOTN, TD, TDZ or EX."
@@ -502,7 +507,8 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
     if e_supplied is not None and abs(e_supplied - e0) > 1e-6*(1.0 + abs(e0)):
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"SECTOR\"): the state set on "
-            "this chain (set_gs()/set_initial_wf()) has energy %.10g, and "
+            "this chain (set_gs()/set_initial_wf()/gs_energy_generalized()) "
+            "has energy %.10g, and "
             "the ground state of its sector %s, which is what SECTOR "
             "measures, has %.10g, so it is not that state. Use a submode "
             "that reads the chain's state: KPM, CVM, CVM_explicit, ROOTN, "

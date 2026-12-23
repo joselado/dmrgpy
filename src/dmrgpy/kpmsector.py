@@ -174,7 +174,7 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
     """(mus, emin, emax, scale, n, delta) of one channel of charge dq, as
     kpmdmrg.dynamical_correlator_moments returns them, or None for a
     channel that is zero (a target sector with no states, or B|0> = 0)."""
-    from .algebra import kpm
+    from . import kpmdmrg
     from .algebra.kpm import polynomials_for_broadening
     target = _target(self, names, dq)
     if chargetk.sector_dimension(self, target) == 0:
@@ -191,16 +191,17 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
     scale = 1.0/((emax - emin)*self.kpm_scale)
     n = polynomials_for_broadening(1.0/scale, delta, n_scale=n_scale)
     if mode == "ED":
-        mus = _ed_moments(self, target, A, B, state, emin, emax, scale, n)
+        out = _ed_moments(self, target, A, B, state, emin, emax, scale, n)
     else:
-        mus = _mps_moments(self, names, target, A, B, dq, state, emin,
+        out = _mps_moments(self, names, target, A, B, dq, state, emin,
                            emax, scale, n)
-    if mus is None:
+    if out is None:
         return None
+    mus, bound = out
     mus = np.array(mus)[:n]
     if self.kpm_extrapolate:
-        mus = kpm.extrapolate_moments(mus, fac=self.kpm_extrapolate_factor,
-                                      extrapolation_mode=self.kpm_extrapolate_mode)
+        # in units of the norms of the two vectors, as on every KPM route
+        mus = kpmdmrg.extrapolate(self, mus, bound)
     return mus, emin, emax, scale, n, delta
 
 
@@ -294,8 +295,9 @@ def apply_charged(self, names, MO, dq, wf, maxm, cutoff):
 
 
 def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
-    """The moments <A^dag 0|T_k(H~)|B 0> of one channel on an MPS backend,
-    with the truncation checks of kpmdmrg"""
+    """(mus, bound): the moments <A^dag 0|T_k(H~)|B 0> of one channel on
+    an MPS backend and their bound, the product of the norms of A^dag|0>
+    and B|0>, with the truncation checks of kpmdmrg"""
     from . import multioperator
     from .kpmdmrg import (kpm_bond_dimension, check_kpm_truncation,
                           check_kpm_first_moments, _bound)
@@ -307,12 +309,14 @@ def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
     norm = abs(complex(vi.dot(vi)).real)*abs(complex(vj.dot(vj)).real)
     if not norm > 0.0:
         return None  # B|0> or A^dag|0> is zero: the channel is zero
+    bound = _bound(vi, vj)
     H = self.hamiltonian
     X = (H - 0.5*(emin + emax)*multioperator.identity())*scale
     if self.itensor_version == "julia_live":
         from .mpsjulialive import dynamics as dynamicsjl
-        return dynamicsjl.general_kpm_moments(self, X, vi, vj, int(n),
-                                              self.kpm_accelerate)
+        mus = dynamicsjl.general_kpm_moments(self, X, vi, vj, int(n),
+                                             self.kpm_accelerate)
+        return mus, bound
     s = self._session
     from .mpsalgebra import push_sweep_params
     push_sweep_params(self)
@@ -327,8 +331,8 @@ def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
     check_kpm_truncation(self, gap() if callable(gap) else gap)
     mu0 = complex(vj.dot(vi))
     mu1 = complex(s.overlap_aMb(vj.cpp_handle, X.to_terms(), vi.cpp_handle))
-    check_kpm_first_moments(self, mus, (mu0, mu1), _bound(vi, vj))
-    return mus
+    check_kpm_first_moments(self, mus, (mu0, mu1), bound)
+    return mus, bound
 
 
 # -- ED -------------------------------------------------------------------
@@ -359,7 +363,8 @@ def _ed_block(obj, objT, MO):
 
 
 def _ed_moments(self, target, A, B, state, emin, emax, scale, n):
-    """The Chebyshev moments <A^dag 0|T_k(H~)|B 0> of one channel on ED,
+    """(mus, bound), as _mps_moments: the Chebyshev moments
+    <A^dag 0|T_k(H~)|B 0> of one channel on ED,
     on H of the target sector, n + 2 of them as the MPS loops return"""
     from scipy import sparse
     obj, v0 = state
@@ -381,4 +386,4 @@ def _ed_moments(self, target, A, B, state, emin, emax, scale, n):
         out.append(np.vdot(vj, a2))
         check_kpm_moment(out[-1], bound)
         a0, a1 = a1, a2
-    return out
+    return out, bound

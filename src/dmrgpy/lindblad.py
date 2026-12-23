@@ -131,6 +131,20 @@ def _doubled_chain(chain):
                               "Spin_Chain or a Bosonic_Chain")
 
 
+DT = 2.0 # the default step between snapshots, in units of 1/rate_unit
+
+
+def rate_unit(H, jumps):
+    """The scale of the Lindbladian of H and the jumps: the largest
+    coupling of H that moves the state or rate of a
+    jump operator, the square of its largest coefficient. A strong diagonal
+    interaction does not count: it does not make the decay faster."""
+    from .krylovspectrum import coefficients
+    c = (coefficients(H, moving=True)
+         + [x**2 for J in jumps for x in coefficients(J)])
+    return max(c, default=1.0)
+
+
 STEADY_ZERO_TOL = 1e-6 # a mode is in the zero set of L when |lambda| is at
 # most this times the largest |lambda| of the spectrum returned
 STEADY_TRACE_TOL = 1e-8 # and the steady state is the member of that set
@@ -201,7 +215,7 @@ class Lindblad_Chain():
         self.doubled.cutoff = chain.cutoff
         self._spectrum = None
 
-    def get_spectrum(self, nk=20, dt=2.0, alpha=None, gram_tol=1e-12,
+    def get_spectrum(self, nk=20, dt=None, alpha=None, gram_tol=1e-12,
                      seed=0, start=None, exact_residuals=False,
                      mode="DMRG", substeps=1):
         """(lam, res, obs): eigenvalues of L, largest real part first (the
@@ -214,10 +228,13 @@ class Lindblad_Chain():
         (itensor_version="python", or 3 for a chain on 3); mode="ED"
         diagonalizes L densely.
 
-        The real branch reaches the steady state only once nk*dt is several
+        dt is the time step between snapshots, by default 2 over the
+        largest hopping or exchange of H or rate of a jump (rate_unit), so
+        that the spectrum scales with the units of H and of the rates. The real
+        branch reaches the steady state only once nk*dt is several
         times the inverse dissipative gap: on a driven 4-site XXZ chain with
         a gap of 0.14, the steady state was 1.4e-2 off at nk*dt=10 and
-        9e-7 off at nk*dt=40, hence dt=2.0 here against 0.5 for a
+        9e-7 off at nk*dt=40, hence 2 here against 0.5 for a
         Hamiltonian. A conserved quantity of L (a strong symmetry) gives one
         steady state per sector, and random starts then find a degenerate
         set at lambda ~ 0. `start=(psi, phi)`, two lists with one local
@@ -271,6 +288,8 @@ class Lindblad_Chain():
                        exact_residuals=False, substeps=1):
         from .krylovspectrum import _res, krylov_spectrum_dmrg
         dc = self.doubled
+        if dt is None:
+            dt = DT / rate_unit(self.H, self.jumps)
         starts = None if start is None else self._seeds(*start)
         ks = krylov_spectrum_dmrg(dc, self.L, nk=nk, dt=dt, alpha=alpha,
                                   gram_tol=gram_tol, seed=seed, starts=starts,

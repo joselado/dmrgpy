@@ -1016,7 +1016,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         eig = {}
         for new, (cl, d) in comps.items():
             H = _block_hamiltonian(kE, kF, cl, d, new[1], ek, tk, **pk)
-            eig[new] = np.linalg.eigh(H)
+            eig[new] = nrgspectral._eigh(H)
         e0 = min(e[0] for e, _ in eig.values())
         erel = {lab: e - e0 for lab, (e, _) in eig.items()}
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site

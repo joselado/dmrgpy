@@ -37,15 +37,61 @@ def chain_sites(chain):
     this works for every backend and costs nothing to build. Cached on the
     chain, keyed by the site codes, since a correlator sweep asks for it
     once per operator.
+
+    A sector on ED can name a quantity that the site types do not carry
+    (`_ed_only_quantum_numbers`: Sz on the interleaved spinful chain,
+    whose sites are spinless modes). Its charges are then those of the
+    chain's own charge operator (`_OperatorCharges`).
     """
-    key = tuple(chain.sites)
+    codes = tuple(chain.sites)
+    sector = getattr(chain, "conserved_sector", None) or {}
+    extra = (tuple(sorted(set(sector) & set(chain._ed_only_quantum_numbers())))
+             if sector else ())
+    key = (codes, extra)
     cached = getattr(chain, "_charge_sites_cache", None)
     if cached is not None and cached[0] == key:
         return cached[1]
     from ..pyitensor.sites import SiteX
-    sites = SiteX(list(chain.sites))
+    sites = SiteX(list(codes))
+    if extra:
+        ops = chain.get_sector_charge_operators()
+        sites = _OperatorCharges(sites, {k: ops[k] for k in extra})
     chain._charge_sites_cache = (key, sites)
     return sites
+
+
+class _OperatorCharges:
+    """The site set `sites` with the charges of some quantities read off
+    the operators that measure them, {name: MultiOperator}, each a sum of
+    diagonal one-site terms, instead of the tables of the site types."""
+
+    def __init__(self, sites, operators):
+        self._sites = sites
+        self._tables = {}
+        for name, op in operators.items():
+            table = [np.zeros(sites.dim(i))
+                     for i in range(1, sites.length() + 1)]
+            for term in op.op:
+                factors = [f for f in term[1:] if f[0] != "Id"]
+                if term[0] == 0:
+                    continue
+                if len(factors) != 1:
+                    raise ValueError("the charge operator of %s is not a sum "
+                                     "of one-site operators" % name)
+                opname, i = factors[0]
+                mat = np.asarray(sites.site_type(i + 1).matrix(opname))
+                table[i] = table[i] + np.real(term[0]*np.diag(mat))
+            self._tables[name] = [np.rint(t).astype(int) for t in table]
+
+    def __getattr__(self, attr):  # only for what is not defined here
+        if attr == "_sites" or attr.startswith("__"):
+            raise AttributeError(attr)
+        return getattr(self._sites, attr)
+
+    def state_charge(self, i, st, names):
+        q = self._sites.state_charge(i, st, names)
+        return tuple(int(self._tables[n][i - 1][st - 1])
+                     if n in self._tables else x for n, x in zip(names, q))
 
 
 def offered_qn_names(chain):

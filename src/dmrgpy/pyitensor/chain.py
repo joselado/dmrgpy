@@ -3217,9 +3217,10 @@ class Chain:
         m2 = m1 if same_ops else self._mpo(terms_j)
         wf = self.wf0
         # float64 when H, both operators and the state are real, as in
-        # gs_energy; the moments come back as Python complex either way
+        # gs_energy, in a sector too (the projection of _kpm_moments keeps a
+        # real vector real); the moments come back as Python complex either way
         real = False
-        if REAL_ARITHMETIC and not self.sector:
+        if REAL_ARITHMETIC:
             with _bk.real_arithmetic():
                 rm1 = _real_mpo(m1)
                 parts = [_real_mpo(scaled_H), rm1, rm1 if same_ops else _real_mpo(m2),
@@ -3243,8 +3244,19 @@ class Chain:
         states of sector q+dq, from apply_charged_terms, passes that
         sector, with X a scaled H that conserves the charge."""
         m = self._mpo(terms_x)
-        return self._kpm_moments(m, wfa, wfb, num_polynomials, kpmmaxm, kpm_cutoff, kpm_accelerate,
-                                 sector=sector)
+        # float64 when X and both states are real, as in
+        # kpm_dynamical_correlator
+        real = False
+        if REAL_ARITHMETIC:
+            with _bk.real_arithmetic():
+                a = real_copy(wfa)
+                b = a if wfb is wfa or a is None else real_copy(wfb)
+                rm = None if a is None or b is None else _real_mpo(m)
+            if rm is not None:
+                m, wfa, wfb, real = rm, a, b, True
+        with _bk.real_arithmetic(real):
+            return self._kpm_moments(m, wfa, wfb, num_polynomials, kpmmaxm,
+                                     kpm_cutoff, kpm_accelerate, sector=sector)
 
     def apply_charged_terms(self, terms, wf, maxm, cutoff, sector):
         """terms|wf> for an operator that changes the conserved charge by
@@ -3630,7 +3642,7 @@ class Chain:
             neg_H = self._penalized(self.H * (-1.0))
             # float64 for a real H, as in gs_energy
             real = False
-            if REAL_ARITHMETIC and not self.sector:
+            if REAL_ARITHMETIC:
                 with _bk.real_arithmetic():
                     neg_Hr = _real_mpo(neg_H)
                 if neg_Hr is not None:

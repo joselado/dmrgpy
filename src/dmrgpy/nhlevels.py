@@ -34,7 +34,9 @@ out once, as one Ritz vector in their common eigenspace.
 levels() returns the accepted Ritz pairs. ground_pair() takes, among the
 ones whose relative residual is below the certificate's tolerance, the one
 of smallest real part, and breaks only a tie at the accuracy of the Ritz
-values (NH-DMRG's Ritz tie window) by residual (_select_ground); it builds
+values (NH-DMRG's Ritz tie window) by residual (_select_ground). Levels
+closer than their residual, and a lower pair that misses the tolerance, are
+cleaned one by one and diagonalized again first (_refine). It builds
 its Ritz vector as one weighted sum of the last
 states (sum_mps_weighted), takes its conjugate as the left state when
 H^T = H is proven (canonical.is_complex_symmetric), since that is then
@@ -261,6 +263,81 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     return es, rs, [_combine(self, snaps, p[2]) for p in acc]
 
 
+# Separation of levels closer than the residual of a Ritz pair (_refine)
+REFINE_STEPS = 3    # cleaning steps of each vector, two solves each
+REFINE_RADIUS = 3.  # levels within this over the step of a level join it
+REFINE_BLOCK = 4    # vectors at most
+REFINE_TOL = 1e-2   # their largest relative residual
+REFINE_LOCAL_TOL = 1e-8  # of the local solves of the cleaning steps
+MIXING = 0.01       # residual over distance above which two levels mix
+
+
+def _clean(self, state, Hop, theta, dt, scale):
+    """REFINE_STEPS steps of 1/p(z), z = dt (H-theta) and p(z) = 1+z+z^2/2,
+    from the MPS state: every level a few 1/dt away from theta, above it or
+    beside it in Im, falls off as 2/|z|^2. A factor (1-b(H-s))/(1+b(H-s))
+    of implicit_step_with has its pole at s-1/b and its zero at s+1/b, so
+    with s real and far above the zero drops out (imaginarytime.damped_step)."""
+    far = it.FAR * max(scale, 1. / dt)
+    s = float(theta.real) + far
+    handle = state.cpp_handle
+    for _ in range(REFINE_STEPS):
+        for r in (-1. + 1j, -1. - 1j):  # the roots of p
+            handle = self._session.implicit_step_with(
+                Hop, handle, [complex(1. / (s - theta - r / dt))], s, False,
+                1, REFINE_LOCAL_TOL, 20, 400)
+    return mps.MPS(self, cpp_handle=handle).copy()
+
+
+def _refine(self, H, snaps, ritz, pick, low, dt, cert_tol):
+    """(states, pair, low) that replace (snaps, pick, low).
+
+    The span of the snapshots holds the levels, but two of them closer
+    than the residual are nearly parallel in it: the residual of their
+    mixture is small whatever the mixture, and a level the start holds
+    with a small amplitude carries the errors of the steps, above cert_tol.
+    So when a pair lies below pick (low, _select_ground), or the residual
+    of pick is above MIXING times the distance to another level, the lowest
+    of these pairs and the ones within REFINE_RADIUS/dt of it are cleaned
+    one by one (_clean) and diagonalized again among themselves, without
+    the errors that mixed them. The lowest result that meets cert_tol is
+    taken when it lies below pick, or is the same level with a smaller
+    residual. A given low comes back as the lowest unconverged pair of the
+    cleaned vectors below the one taken, None when there is none."""
+    from .groundstate import coefficient_scale
+    rscale, e_id = _scale(H)
+    win = _tie_window([p[0] for p in ritz])
+    def rel(p): return p[1] / (rscale + abs(p[0] - e_id))
+    first = pick if low is None else low
+    def dist(p): return abs(p[0] - first[0])
+    near = sorted([p for p in ritz if p is not first
+                   and dist(p) * dt <= REFINE_RADIUS and rel(p) < REFINE_TOL],
+                  key=lambda p: p[1])
+    if low is None and not any(dist(p) > win and first[1] > MIXING * dist(p)
+                               for p in near):
+        return snaps, pick, None
+    Hop = self._session.build_operator(H.to_terms())
+    scale = coefficient_scale(H)[0]
+    states = [_clean(self, _combine(self, snaps, p[2]), Hop, p[0], dt, scale)
+              for p in [first] + near[:REFINE_BLOCK - 1]]
+    pairs = _rayleigh_ritz(states, H)
+    # the Ritz value of a mixture can lie below both of its levels, by up to
+    # about its residual
+    reach = pick[0].real + max(win, pick[1])
+    good = [p for p in pairs if rel(p) < cert_tol and p[0].real <= reach]
+    if not good: return snaps, pick, low
+    lowest = min(p[0].real for p in good)
+    best = min([p for p in good if p[0].real <= lowest + win],
+               key=lambda p: p[1])
+    if best[0].real < pick[0].real - win or best[1] < pick[1]:
+        snaps, pick = states, best
+    below = [p for p in pairs if rel(p) >= cert_tol
+             and p[0].real < pick[0].real - win]
+    if low is not None:
+        low = min(below, key=lambda p: p[0].real) if below else None
+    return snaps, pick, low
+
+
 def _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap):
     """The left state of the level theta, whose right state is psir.
 
@@ -303,8 +380,10 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     and left eigenvectors, <psil|psir> = 1 (module docstring). The level is
     taken among the accepted Ritz pairs whose relative residual is below
     cert_tol, the tolerance of the certificate the pair is checked against
-    (_select_ground); a pair skipped for its residual that lies below the
-    one taken is named in a warning. Raises RuntimeError when no Ritz pair
+    (_select_ground). A pair skipped for its residual that lies below the
+    one taken, and a level closer to another than its residual resolves,
+    are refined first (_refine), and a skipped pair that this does not
+    converge is named in a warning. Raises RuntimeError when no Ritz pair
     is accepted or the two vectors do not pair."""
     if H is None: H = self.hamiltonian
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
@@ -317,15 +396,21 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     # the lowest Ritz value of a 16-fold tied set had residual 5.7e-4
     # where the others had 2e-4 or less
     rscale, e_id = _scale(H)
-    (theta, _, c), low = _select_ground(acc, [p[0] for p in ritz], rscale,
-                                        e_id, float(cert_tol))
+    pick, low = _select_ground(acc, [p[0] for p in ritz], rscale, e_id,
+                               float(cert_tol))
+    snaps, pick, low = _refine(self, H, snaps, ritz, pick, low,
+                               float(_grid(H, tau, nsteps)[-1]),
+                               float(cert_tol))
     if low is not None:
-        print("Warning: nhlevels: the Ritz value " + str(complex(low[0]))
-              + " lies below the level taken, " + str(complex(theta))
-              + ", but its relative residual "
-              + str(low[1] / (rscale + abs(low[0] - e_id)))
-              + " is above the certificate tolerance " + str(cert_tol)
-              + "; it may be a lower level that did not converge")
+        import warnings
+        warnings.warn("nhlevels: the Ritz value %s lies below the level "
+                      "taken, %s, but its relative residual %.3g stays above "
+                      "the certificate tolerance %g; it may be a lower level "
+                      "that did not converge; consider raising maxm (now %d)"
+                      % (complex(low[0]), complex(pick[0]),
+                         low[1] / (rscale + abs(low[0] - e_id)), cert_tol,
+                         self.maxm), RuntimeWarning, stacklevel=2)
+    theta, _, c = pick
     psir = _combine(self, snaps, c)
     psir = psir * (1.0 / np.sqrt(psir.dot(psir).real))
     psil = _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap)

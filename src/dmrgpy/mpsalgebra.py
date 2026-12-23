@@ -93,6 +93,30 @@ def exponential(self,h,wf,mode=None,**kwargs):
     else: raise ValueError("Unrecognized mode "+repr(mode))
 
 
+def _terms_bound(self,h):
+    """An upper bound of |E-const| over the levels E of h: the sum over its
+    non-constant terms of |coefficient| times the norms of the local
+    operators, each taken as at least 1. The norm is S for a spin and the
+    largest occupation for the number of a boson. Infinity when the chain
+    has no matrix for an operator."""
+    from .multioperatortk.charge import chain_sites
+    norms = dict()
+    out = 0.
+    try:
+        sites = chain_sites(self)
+        for coef,ops in h.to_terms():
+            if all(name=="Id" for name,_ in ops): continue
+            c = abs(coef)
+            for name,i in ops:
+                key = (sites.site_type(i),name)
+                if key not in norms: norms[key] = max(1.,
+                        float(np.linalg.norm(key[0].matrix(name),2)))
+                c *= norms[key]
+            out += c
+    except (AttributeError,KeyError,ValueError): return np.inf
+    return out
+
+
 def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     """exp(dt*h)|wfa> of a Hermitian h, for a real, imaginary or complex dt.
 
@@ -103,8 +127,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     a step is off by a relative (1/2)^9/9! = 5e-9 at the band edges. nt
     multiplies that number of steps, and nt0 is the number of steps itself,
     which skips the two solves of the band when it is large enough for the
-    coefficients of h; when |z (E-e)| would pass 1 the call warns and takes
-    more. erange=(emin,emax) gives the band, and then nt0 is a lower bound.
+    terms of h (_terms_bound); when |z (E-e)| would pass 1 the call warns
+    and takes more. erange=(emin,emax) gives the band, and then nt0 is a
+    lower bound.
 
     On julia_live the steps are second-order Taylor ones, nt0 of them, or
     nt (1000 by default) per unit of bandwidth."""
@@ -138,9 +163,8 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     scale,const = coefficient_scale(h)
     if scale==0.: return (wfa*complex(np.exp(tau*const))).copy() # a constant
     given = erange is not None
-    # nt0 alone needs no band when |z (E-e)| stays below about 1 by the
-    # coefficients of h
-    if not given and (nt0 is None or abs(tau)*scale>int(nt0)):
+    # nt0 alone needs no band when |z (E-e)| stays below 1 by the terms of h
+    if not given and (nt0 is None or abs(tau)*_terms_bound(self,h)>int(nt0)):
         erange = band_edges(self,h)
     if erange is None: nst,eref = int(nt0),float(np.real(const))
     else:

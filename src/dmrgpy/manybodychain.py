@@ -941,6 +941,8 @@ class Many_Body_Chain():
       from . import mpsinterop
       wf = getattr(self,"wf0",None)
       if wf is None or mpsinterop.kind(wf) is None: return None # none, or ED
+      # an eigenvector of H - lambda*A can sit in another sector of H
+      if groundstate.generalized_state(self): return None
       pending = groundstate.pending_injection(self)
       if pending is None and not groundstate.gs_is_current(self): return None
       try: arrays = mpsinterop.export_arrays(wf)
@@ -1752,14 +1754,15 @@ class Many_Body_Chain():
       Hamiltonian is set."""
       groundstate.require_hamiltonian(self)
       return self.get_ED_obj()
-  def get_krylov_spectrum(self,G=None,nk=20,dt=0.5,alpha=None,
+  def get_krylov_spectrum(self,G=None,nk=20,dt=None,alpha=None,
           gram_tol=1e-12,seed=0,exact_residuals=False,mode="DMRG"):
       """Slowest eigenvalues of a generator G (default -H, so the energies
       are -ev) from a Krylov space of time-evolved states; returns
       (ev,res,obs). See krylovspectrum.py
 
       nk: the snapshots per branch (default 20).
-      dt: the imaginary-time step between snapshots (default 0.5).
+      dt: the imaginary-time step between snapshots (default 0.5 over
+            the typical coupling of G, krylovspectrum.generator_unit).
       alpha: the angle of the complex contour z = dt exp(-i alpha) of the
           second branch, which resolves modes with a large imaginary part
           (default None: pi/8 for a Hermitian G, otherwise a quarter of
