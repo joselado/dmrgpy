@@ -6628,3 +6628,19 @@ the boson sectors were right and do not move.
   before: [(H + eps V) - H]/eps at eps = 1e-6 gave 0.2994 for 0.4070 on
   a ground state, and agrees with `<V>` now
   (`test_difference_of_two_close_mpos`).
+
+## The 2026-12-24 speed of `"python"`
+
+Nothing here was wrong before. The numbers move by less than the truncation
+error of the calculation.
+
+- Two-site TDVP (`submode="TD"`, `submode="TDZ"`, `evolve_and_measure`)
+  runs on charge blocks when H conserves a charge and the state has one
+  value of it. On a truncated evolution the state moves by up to 1e-8 in
+  the infidelity, against 3e-6 of truncation error, and a TD spectrum at
+  `maxm=40` on 20 spins by 1.5e-4 of its peak
+  (`tests/test_block_tdvp.py`).
+- The excited states of a conserved sector run on charge blocks. The
+  energies agree with the dense route to 1e-8 or better, and the random
+  starts are other ones (`tests/test_sector_block_excited.py`).
+- `get_bond_entropy` moves by rounding.

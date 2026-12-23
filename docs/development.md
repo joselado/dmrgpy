@@ -4600,6 +4600,25 @@ left, so it gives the truncation of the exact route, and two random
 reading that `sum_many`'s exact route keeps only the last operand on a
 one-site chain; that is not changed yet.
 
+**The two-site TDVP step on charge blocks (`qntdvp.py`).** A spin chain
+that conserves $S^z$, evolved from a state of definite $S^z$, has tensors
+that are zero outside their charge blocks, also when no sector is set.
+Since 2026-12-24 `tdvp_step` makes the step on the blocks in that case.
+The charges come from the site types (`candidate_charges`), and a sweep of
+SVDs inside the charge blocks of each bond brings H, read as an MPS with
+the site charge $q_{out}-q_{in}$, to channels of definite charge. The same
+sweep over the state gives its weight in every total charge. If H conserves
+the charge and the state has one value of it, the step runs on the
+environments of `qndmrg._Sweeper`, with the exponentials of `tdvp.py` on the
+blocks and the singular values of all blocks cut together. The block form
+and its environments are kept in the `env_cache` of the trajectory, and the
+caller sees a dense MPS after every step. The dense step runs in every other
+case, and where an estimate of the cost says that the bonds are still too
+small. The state after a truncated evolution is as far from a run at a
+larger bond dimension as that of the dense step (3.29e-6 against 3.28e-6
+in the infidelity on a 12-site Hubbard chain at `maxm=60`)
+(`tests/test_block_tdvp.py`).
+
 **TDVP's gauge precondition (`tdvp.py::tdvp_step`).** Each half-sweep of
 two-site TDVP builds its local generator from plain
 $\langle\psi|\cdots|\psi\rangle$ environments, and such an environment is
@@ -4977,8 +4996,12 @@ backend; CBE, padded bonds, a device backend, an operator with a channel of
 no definite charge and a start that cannot be graded fall back to the dense
 route without a warning, so does a Hamiltonian with a charge the sector
 does not fix under `"auto"` (the default), and `qndmrg.ENABLED = False`
-sends every sector ground state there. Excited states, the generalized solve, the band edges
-and the non-Hermitian solves of a sector are still dense with the penalty.
+sends every sector solve there. The excited states of a sector take the
+blocks since 2026-12-24 (`qndmrg.sector_excited`): the same sweep, with
+the overlap penalty of the states found before applied on the blocks, and
+the schedule and stop of `dmrg.dmrg_excited`. The generalized solve, the
+band edges and the non-Hermitian solves of a sector are still dense with
+the penalty.
 On one core with 10 sweeps, Heisenberg at $S^z=0$: 1.6 s at 40 sites and
 `maxm=100` (dense 17.6 s, v3 2.7 s), 3.5 s at 60 sites and `maxm=200`
 (dense 46.5 s, v3 5.7 s), 7.4 s at 100 sites and `maxm=128` (v3 10.3 s);

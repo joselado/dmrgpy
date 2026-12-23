@@ -157,7 +157,7 @@ def _reconstruct_real_axis(alpha0, n_max, Jn, phi):
     return phi[0] + gsum
 
 
-def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False):
+def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False, reuse=None):
     """
     One complex-time evolution step of size dz (a possibly-complex
     scalar), advancing wf under exp(-i*dz*Hop). Uses two-site TDVP
@@ -201,6 +201,10 @@ def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False):
     _check_tevol_method). It is routed through the same do_gse gating as
     the session backends, so this function's choice of integrator no
     longer depends on which backend it is running on.
+
+    reuse, on "python" only, is one dict per trajectory with the keywords
+    "hermitian" and "env_cache" of its tdvp_step: Hermiticity decided once,
+    and the environments one step hands the next.
     """
     from .timedependent import check_tevol_method
     check_tevol_method(self) # reject a typo instead of running MPO-Taylor
@@ -208,7 +212,8 @@ def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False):
         from .mpsjulialive.timedependent import advance_complex_time_step
         return advance_complex_time_step(self,Hop,wf,dz,do_gse=do_gse)
     if self.itensor_version in (3, "python") and self.tevol_method in ("TDVP","AUTO"):
-        handle = self._session.tdvp_step(Hop.cpp_handle, wf.cpp_handle, dz)
+        handle = self._session.tdvp_step(Hop.cpp_handle, wf.cpp_handle, dz,
+                                         **(reuse or {}))
     elif self.itensor_version in (3, "python") and self.tevol_method == "TDVP_CBE":
         # one-site TDVP with controlled bond expansion at every step, the
         # expansion being local and cheap, so there is no do_gse gate
@@ -218,7 +223,8 @@ def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False):
         if do_gse:
             wf_handle = self._session.global_subspace_expand(Hop.cpp_handle,
                     wf_handle, self.tdvp_gse_krylov_order, self.tdvp_gse_cutoff, 0)
-        handle = self._session.tdvp_step(Hop.cpp_handle, wf_handle, dz, 1)
+        handle = self._session.tdvp_step(Hop.cpp_handle, wf_handle, dz, 1,
+                                         **(reuse or {}))
     else:
         handle = self._session.evolve_taylor_step(Hop.cpp_handle, wf.cpp_handle, dz)
     from . import mps as mpsmod
@@ -333,6 +339,11 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
 
     phi = {n: np.zeros(nt+1, dtype=complex) for n in range(n_max+1)}
     nexpand = _start_expansion_steps(self, wf_fwd)  # once, on the start
+    reuse = None
+    if self.itensor_version == "python":
+        from .pyitensor.mpsalgebra import mpo_is_hermitian
+        reuse = {"hermitian": mpo_is_hermitian(Hop.cpp_handle),
+                 "env_cache": {}}
     for k in range(nt+1):
         if bundle is not None:
             row = bundle.overlaps(wf_fwd.cpp_handle)
@@ -345,7 +356,7 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
             if k < nexpand:
                 wf_fwd = _expand_start(self, Hop, wf_fwd)
             wf_fwd = _advance_complex_time_step(self, Hop, wf_fwd, dz[k],
-                    do_gse=(k < self.tdvp_gse_sweeps))
+                    do_gse=(k < self.tdvp_gse_sweeps), reuse=reuse)
 
     cs = _reconstruct_real_axis(alpha0, n_max, Jn, phi)
     last = np.zeros_like(cs)

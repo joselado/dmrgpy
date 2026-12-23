@@ -121,6 +121,13 @@ below.
   only where `qndmrg.extra_charge` finds no charge beyond the sector's)
   takes its MPO from the automaton compressed by charge blocks, never from
   `Chain.H` (`test_sector_block_guard.py`, `test_sector_block_dmrg.py`).
+  The excited states of a sector take the same route behind the same guard,
+  with the schedule and the stop of the dense sweep from one place,
+  `dmrg._PenalizedSchedule` (`test_sector_block_excited.py`).
+- A two-site TDVP step with a Hermitian H runs on charge blocks by itself,
+  with no sector set, when H conserves a charge and the state has one value
+  of it (`qntdvp.py`). A state that mixes charges takes the dense step, and
+  so does the step after a subspace expansion (`test_block_tdvp.py`).
 - The density-matrix apply and sum of `"python"` run on arrays with K and
   K^dag folded into one Q per site; do NOT go back to contracting them one
   at a time, and pass `right_orthogonal=` to the sum only for an input
@@ -594,9 +601,58 @@ under JAX), an operator with a channel of no definite charge and a start
 that cannot be graded, and for a Hamiltonian with a charge the sector does
 not fix; `qndmrg.ENABLED` ("auto" by default, True without the guard,
 False for the dense route) switches it.
-Excited
-states, the generalized solve, the band edges and the non-Hermitian solves
+The
+generalized solve, the band edges and the non-Hermitian solves
 of a sector stay dense with the penalty (`tests/test_sector_block_dmrg.py`).
+
+Since 2026-12-24 `Chain.excited_states` takes the blocks too
+(`qndmrg.sector_excited`), under the same conditions. Three things to keep:
+
+- The overlap penalty is on the blocks of the two-site tensor, from the
+  environments of `qndmrg._Overlap`, whose bra is conjugated once
+  (`_Overlap.direction`; the wrong conjugation is the bug that
+  `dmrg._bond_projections` tells about, and a complex H shows it).
+- The guard of the ground state holds here for a stronger reason: a level in
+  another block of a charge that the sector does not fix would be missed
+  with no sign of it. Do NOT serve such a chain here.
+- `dmrg._PenalizedSchedule` holds the budgets, the noise of the first sweep
+  and the stop for both routes. Change them there.
+
+## A TDVP step on charge blocks, outside a sector too
+
+Since 2026-12-24 the two-site step of `tdvp.tdvp_step` tries
+`qntdvp.try_step` first when the caller passes `charges=`
+(`Chain.tdvp_step`, `quench_tdvp`, `evolve_and_measure_tdvp`, and so TD and
+TDZ). It is the same integrator on the nonzero blocks, and the state goes
+back as an ordinary dense MPS after every step. What is load-bearing:
+
+- The charges are read off the tensors, not declared. The sweep of
+  `qntdvp._forward` splits every site inside its charge blocks with nothing
+  cut, so an MPO whose compression mixed S+ and S- channels comes back to
+  channels of definite charge. What remains off the charge zero on the last
+  site is the part of H that does not conserve it (`MPO_TOL`).
+- A state that is not of definite charge (Sx|GS>, a product state along x,
+  a ground state that is not converged) takes the dense step. The tolerance
+  of the first step is strict (`LEAK_CUTOFFS` times the cutoff, `LEAK_MAX`).
+  Do NOT widen it: the norm lost is a part of the state.
+- The conversion is cut by the rule of the step (`_right_canonicalize`).
+  Without it the small admixtures open directions of their own on every
+  bond: a state of bond 40 with 6e-11 of its weight outside came back with
+  245 states. What the cut drops is up to the cutoff on every bond, an
+  ordinary truncation: do NOT count it as weight outside the charge, or a
+  Neel state (exactly 0 outside) is refused at 30 sites and cutoff 1e-10.
+- The conversion cuts by weight, so it drops the zero-weight directions of
+  a global subspace expansion, which the next step exists to use. A state
+  that carries them is marked (`expanded`, set by `gse.py`, cleared by the
+  step) and takes the dense step. Without the mark <n_1(t)> after Cup_0 on a
+  3-site Hubbard chain was 0.05 off ED
+  (`test_block_tdvp.py::test_a_step_after_an_expansion_keeps_its_directions`).
+- `_matvec_costs` decides by an estimate, and it was checked against the
+  measured crossover on spins, bosons and fermions. METTS, one-site and CBE
+  steps, non-Hermitian generators, padded bonds and a device stay dense.
+- Fusing the first product of the matvec over the channel groups of one
+  block gave nothing (0.47 against 0.49 ms at bond 40, 0.66 against 1.09 ms
+  at 64). Do not try it again.
 
 ## A fresh sector solve runs at the full maxm
 

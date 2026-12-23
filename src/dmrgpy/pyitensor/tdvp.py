@@ -1237,7 +1237,7 @@ def _stored_right_environments(env_cache, psi, H):
 
 
 def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
-              hermitian=None, env_cache=None, shift=0.0):
+              hermitian=None, env_cache=None, shift=0.0, charges=None):
     """One real-time step exp(-i*dt*H) via TDVP: a left-to-right half-sweep
     evolving by dt/2, then a right-to-left half-sweep evolving by another
     dt/2 -- mirrors mpscpp3/chain_session.h's tdvp_step(). num_center=2
@@ -1268,7 +1268,12 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     the step under H times exp(i*dt*shift): a caller that reads the norm
     or the phase puts that factor back. In imaginary time the energy of
     psi is the right shift, since exp(-tau H) alone leaves the range of a
-    double once tau times the energy reaches 700."""
+    double once tau times the energy reaches 700.
+
+    `charges`, the qntdvp.candidate_charges of the chain, lets a two-site
+    step with a Hermitian H run on charge blocks where H conserves one of
+    them and psi has one value of it (qntdvp.py). The state is the same up
+    to the truncation."""
     if hermitian is None:
         hermitian = mpo_is_hermitian(H)
     tau = dt / 2.0
@@ -1279,6 +1284,15 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     # TDVP/tdvp.h's own `if(!isOrtho(psi) || psi.leftLim()!=0)
     # psi.position(1)` guard.
     _gauge_center(psi, 1)
+    # the block form cuts by weight, and so drops the directions of zero
+    # weight that an expansion adds for this very step
+    expanded, psi.expanded = psi.expanded, False
+    if (charges and num_center == 2 and hermitian and not expanded
+            and not bk.is_device() and bk.pad_bonds() is None):
+        from . import qntdvp
+        if qntdvp.try_step(psi, H, dt, cutoff, maxdim, niter, shift, charges,
+                           {} if env_cache is None else env_cache):
+            return psi
     right_env = _stored_right_environments(env_cache, psi, H)
     if num_center == 1:
         left_env = _half_sweep_lr_onesite(psi, H, tau, niter, hermitian,

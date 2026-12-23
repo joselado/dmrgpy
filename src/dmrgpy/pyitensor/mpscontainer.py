@@ -44,6 +44,10 @@ class _Chain:
     # two-site matvec's O(chi^3 d^2 w) cost are linear in. See
     # backend.pad_bonds_suspended for the measurement.
     _pad_bonds = True
+    # True on a state whose bonds a global subspace expansion enlarged by
+    # directions of zero weight, until the next TDVP step, which has to keep
+    # them (gse.py, tdvp.tdvp_step).
+    expanded = False
 
     def __init__(self, tensors):
         self._tensors = list(tensors)
@@ -70,6 +74,7 @@ class _Chain:
         out = self.__class__.__new__(self.__class__)
         out._tensors = list(self._tensors)
         out.center = self.center
+        out.expanded = self.expanded
         return out
 
     def noPrime(self, *filt):

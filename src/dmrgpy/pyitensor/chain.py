@@ -2133,6 +2133,16 @@ class Chain:
                               krylov=int(krylov), maxiter=int(maxiter),
                               shift_energy=bool(shift_energy))
 
+    def _site_charges(self):
+        """The charges a Hamiltonian on these sites may conserve, for the
+        block-sparse TDVP step (qntdvp.candidate_charges)."""
+        got = getattr(self, "_site_charges_cache", None)
+        if got is None or got[0] is not self.sites:
+            from .qntdvp import candidate_charges
+            got = self._site_charges_cache = (self.sites,
+                                              candidate_charges(self.sites))
+        return got[1]
+
     def tdvp_step(self, H, wf, dt, num_center=2, niter=50, normalize=-1,
                   hermitian=None, env_cache=None):
         """One TDVP step of size dt, given an already-built MPO H (e.g.
@@ -2181,7 +2191,8 @@ class Chain:
         else:
             out = _tdvp_step_fn(wf.copy(), H, dt, cutoff=self.cutoff,
                     maxdim=self.maxm, niter=niter, num_center=num_center,
-                    hermitian=hermitian, env_cache=env_cache)
+                    hermitian=hermitian, env_cache=env_cache,
+                    charges=self._site_charges())
         # normalize as v3's Chain::tdvp_step takes it: 1 always, and -1
         # and 0 never here, since this step has never normalized (-1 on v3
         # normalizes after a real dt, which this route leaves to the
@@ -2443,7 +2454,8 @@ class Chain:
                 psi1 = self._expand_start(Hshift, psi1, "TDVP")
                 envs = {}
             psi1 = _tdvp_step_fn(psi1, Hshift, dt, cutoff=self.cutoff, maxdim=self.maxm, niter=50,
-                                 hermitian=herm, env_cache=envs)
+                                 hermitian=herm, env_cache=envs,
+                                 charges=self._site_charges())
             psi1.normalize()
             psi1 = psi1 * norm0
         return correlator, psi1
@@ -2482,7 +2494,8 @@ class Chain:
             # pairs it with -- see evolution_dmrg_DC()'s own comment there.
             correlator.append(inner(psi, A, psi))
             psi = _tdvp_step_fn(psi, H, dt, cutoff=self.cutoff, maxdim=self.maxm, niter=50,
-                                hermitian=herm, env_cache=envs)
+                                hermitian=herm, env_cache=envs,
+                                charges=self._site_charges())
             psi = _renormalized(psi, norm0)
         return correlator, psi
 

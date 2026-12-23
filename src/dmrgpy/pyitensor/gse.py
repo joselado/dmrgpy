@@ -363,10 +363,12 @@ def global_subspace_expand(H, phi, krylov_order, cutoff, maxdim=None, bond_maxdi
     # A zero phi has no state to keep and is returned as it came out.
     nphi = abs(inner(phi, phi))
     if nphi == 0:
+        res.expanded = True
         return res
     nres = abs(inner(res, res))
     fid = abs(inner(phi, res)) / np.sqrt(nphi * nres) if nres > 0 else 0.0
     if 1.0 - fid > FIDELITY_TOL or iso_err > ISOMETRY_TOL:
         warnings.warn(expansion_message(route), ExpansionWarning, stacklevel=2)
         return phi.copy()
+    res.expanded = True
     return res
