@@ -237,11 +237,12 @@ def hilbert_dimension(self):
     """The dimension of the chain's Hilbert space, or None when a site
     code is one this function does not know how to size. self.sites holds
     per-site *codes*, not dimensions: an int >=2 is the local dimension
-    (spin/boson sites), 0 is the spinless-fermion code (dimension 2) and 1
-    is the native spinful-electron code (dimension 4). Any other code is
+    (spin/boson sites), 0 is the spinless-fermion code (dimension 2), 1
+    is the native spinful-electron code (dimension 4) and -1, -2, -3 are
+    the parafermions Z2, Z3, Z4. Any other code is
     not guessed, since a wrong guess would reject a legal request. A
     conserved sector is not counted: this is the full space."""
-    SITE_DIM = {0:2, 1:4}
+    SITE_DIM = {0:2, 1:4, -1:2, -2:3, -3:4}
     dim = 1
     for d in self.sites:
         try: di = int(d)

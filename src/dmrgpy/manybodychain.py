@@ -37,6 +37,11 @@ class Coupling():
 
 
 class Many_Body_Chain():
+  # counts the site sets the session has had: a change of conserved sector
+  # gives the same session other site indices, which an operator built
+  # before it does not have (staticoperator._site_stamp)
+  _site_epoch = 0
+
   @property
   def maxm(self):
       """Maximum MPS bond dimension kept in the DMRG/TDVP truncations."""
@@ -470,6 +475,8 @@ class Many_Body_Chain():
           # reviewer); now the clone solves on its first ground-state read,
           # like any fresh chain.
           out._reset_dmrg_state()
+          # an MPO Hamiltonian is an operator of the original chain
+          groundstate.own_hamiltonian(out)
       return out
   def _reset_dmrg_state(self):
       """Invalidate any cached ground state computed under the previous
@@ -699,6 +706,7 @@ class Many_Body_Chain():
           return
       qns = sorted((self.conserved_sector or {}).items())
       self._session.set_conserved_sector(qns)
+      self._site_epoch = self._site_epoch + 1 # the session has other sites
       self._sector_on_session = bool(self.conserved_sector)
   def set_sector_penalty(self,lam=None):
       """Strength of the charge penalty the pure-Python backend adds to its
@@ -810,6 +818,7 @@ class Many_Body_Chain():
       current = groundstate.gs_is_current(self)
       supplied = groundstate.state_supplied(self)
       self._session.promote_to_dense()
+      self._site_epoch = self._site_epoch + 1 # the session has other sites
       self.conserved_sector = None
       self._drop_ED_obj()
       self._sector_on_session = False # the session is on its dense sites
@@ -1036,7 +1045,9 @@ class Many_Body_Chain():
       ITensor's toMPO already compresses a term list well (measured: 6.7x
       the terms cost 1.4x the sweep time on a spinful chain), so reach for
       it when the term list is awkward or quadratic, not on the assumption
-      that term count drives the solve.
+      that term count drives the solve. An MPO of another chain with the
+      same site list, or built before a change of backend or of conserved
+      sector, is built again on this chain's sites.
 
       restart=False keeps the previous state as the warm start of the next
       solve and nothing else: the stored ground state, its energy, the
@@ -1050,6 +1061,9 @@ class Many_Body_Chain():
       trapped in an eigenstate of the old Hamiltonian that is also one of
       the new. julia_live, which has no session, sweeps from the stored
       state instead (groundstate.mark_warm_start())."""
+      # an MPO of another chain becomes one of this chain, or is refused
+      # before anything changes
+      MO = groundstate.own_operator(self,MO)
       if restart: self.restart() # restar the calculation
       else:
           groundstate.mark_warm_start(self) # the julia_live warm start
@@ -1149,11 +1163,15 @@ class Many_Body_Chain():
           # mpsalgebra (2026-09-25b hole hunt, finding 6)
           groundstate.require_hamiltonian(self)
           raise TypeError("is_hermitian() needs an operator, got None")
+      from .multioperatortk.staticoperator import StaticOperator
+      if isinstance(H,StaticOperator) and H is self.hamiltonian:
+          H = groundstate.own_hamiltonian(self)
       cache = getattr(self,'_is_hermitian_cache',None)
       if cache is not None and cache[0] is H:
           return cache[1]
       from .mpsalgebra import is_hermitian
-      out = is_hermitian(self,H)
+      if isinstance(H,StaticOperator) and H.proven_hermitian(): out = True
+      else: out = is_hermitian(self,H)
       self._is_hermitian_cache = (H,out)
       return out
   def vev_MB(self,MO,**kwargs):
@@ -1420,6 +1438,15 @@ class Many_Body_Chain():
   def trace(self,A,**kwargs):
       """Compute the trace of an operator"""
       return mpsalgebra.trace(self,A,**kwargs)
+  def get_logdimension(self):
+      """The logarithm of the dimension of the full Hilbert space, a
+      conserved sector not counted"""
+      def dimension(code): # of a site, from its type code
+          code = int(code)
+          if code<0: return 1-code # a parafermion, Z2, Z3 or Z4
+          if code>100: return code-100 # a boson of code-100 levels
+          return {0:2,1:4}.get(code,code) # fermions, or a spin (2S+1)
+      return np.sum(np.log([dimension(s) for s in self.sites]))
   def inverse_trace(self,A,**kwargs):
       """Compute the trace of the inverse of an operator"""
       return mpsalgebra.inverse_trace(self,A,**kwargs)

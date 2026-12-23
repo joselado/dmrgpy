@@ -8,6 +8,67 @@
 from ..mps import MPS
 from copy import copy as _shallow_copy
 
+
+def _walk(recipe,step):
+    """step(node, values of its operands) over the recipe of an operator,
+    the operands first and each node once. No recursion, since a sum of
+    many operators is as deep as it is long."""
+    done = dict()
+    stack = [recipe]
+    while stack:
+        node = stack[-1]
+        operands = [x for x in node[1:] if isinstance(x,tuple)]
+        todo = [x for x in operands if id(x) not in done]
+        if todo: stack.extend(todo)
+        else:
+            stack.pop()
+            if id(node) not in done:
+                done[id(node)] = step(node,[done[id(x)] for x in operands])
+    return done[id(recipe)]
+
+
+def _site_stamp(chain):
+    """What an MPO handle is tied to: the session, and the site set it had
+    (Many_Body_Chain._site_epoch, a conserved sector has its own)"""
+    return (chain._session,getattr(chain,"_site_epoch",0))
+
+
+def _truncation(chain):
+    """(maxm, cutoff, mpomaxm) as push_sweep_params sends them: what the
+    sum (maxm) and the product (mpomaxm) of two MPOs truncate at"""
+    from ..mpsalgebra import arithmetic_params
+    m,cut = arithmetic_params(chain)
+    return m,cut,int(max(m,chain.mpomaxm))
+
+
+def _build(recipe,chain):
+    """The MPO of a recipe on the current sites of a chain. Every step is
+    truncated as it was when the operator was made, and not at the present
+    maxm: an operator first read in a solve at a small maxm would keep the
+    truncation of that solve."""
+    from ..mpsalgebra import push_sweep_params
+    s = chain._session
+    if s is None:
+        raise ValueError("an operator built with toMPO() needs a chain that "
+                "runs on itensor_version 2, 3 or \"python\", and this chain "
+                "has no such session now (itensor_version=%r); build the "
+                "operator again with toMPO()" % (chain.itensor_version,))
+    def step(node,handles):
+        kind = node[0]
+        if kind in ("terms","product","sum"): # the steps that truncate
+            m,cut,mpom = node[-3:]
+            s.set_sweep_params(m,chain.nsweeps,cut,chain.noise)
+            s.set_mpomaxm(mpom)
+        if kind=="terms": return s.build_operator(node[1].to_terms())
+        if kind=="product": return s.multiply_operators(*handles)
+        if kind=="sum": return s.sum_operators(*handles)
+        if kind=="scale": return s.scale_operator(handles[0],node[2])
+        if kind=="dagger": return s.hermitian_operator(handles[0])
+        raise RuntimeError("unknown step %r of an operator" % (kind,))
+    try: return _walk(recipe,step)
+    finally: push_sweep_params(chain) # the chain's own values again
+
+
 class StaticOperator():
     """An already-built MPO. Next to its handle it carries
     coefficient_scale, a bound on the spectral range of its non-constant
@@ -17,18 +78,66 @@ class StaticOperator():
     (groundstate.coefficient_scale), and the algebra below propagates
     them, so that the sweep check of an H set as an MPO
     (groundstate.energy_scale) is relative to the same scale as the same H
-    written as a MultiOperator. None when the origin is unknown."""
+    written as a MultiOperator. None when the origin is unknown.
+
+    The handle is tied to the site indices of one session, so the operator
+    also keeps its recipe, the MultiOperators and the algebra it was made
+    with (nested tuples, with no handle in them; a step that truncates ends
+    in its maxm, cutoff and mpomaxm). From it the MPO is built
+    again when the chain has other sites, after a change of backend or of
+    conserved sector (cpp_handle), and for another chain with the same
+    site list, such as a copy (on_chain)."""
     def __init__(self,MO,MBO):
         """Init, takes as input a multioperator and the MBO"""
         from ..groundstate import coefficient_scale
         self.MBO = MBO # store the many-body object
-        self.cpp_handle = MBO._session.build_operator(MO.to_terms())
+        self._handle = MBO._session.build_operator(MO.to_terms())
+        self._stamp = _site_stamp(MBO)
+        self._recipe = ("terms",MO)+_truncation(MBO)
         self.coefficient_scale,self.constant = coefficient_scale(MO)
-    def _with(self,handle,scale,constant):
+    def _with(self,handle,scale,constant,recipe):
         out = self.copy()
-        out.cpp_handle = handle
+        out._handle,out._stamp = handle,_site_stamp(self.MBO)
+        out._recipe = recipe
         out.coefficient_scale,out.constant = scale,constant
         return out
+    @property
+    def cpp_handle(self):
+        """The MPO on the current sites of the operator's chain"""
+        session,epoch = _site_stamp(self.MBO)
+        if session is not self._stamp[0] or epoch!=self._stamp[1]:
+            self._handle = _build(self._recipe,self.MBO)
+            self._stamp = (session,epoch)
+        return self._handle
+    def on_chain(self,chain):
+        """This operator on another chain with the same site list, itself
+        when it is that chain's already. The MPO is built there when it is
+        first read (cpp_handle), so the move itself costs nothing."""
+        if chain is self.MBO: return self
+        from ..mpsinterop import _labels
+        here,there = _labels(chain.sites),_labels(self.MBO.sites)
+        if here!=there:
+            from ..statefile import _short
+            raise ValueError("this operator was built with toMPO() on a chain "
+                    "with sites %s; this chain has sites %s. It moves only "
+                    "between chains with the same site list"
+                    % (_short(there),_short(here)))
+        out = self.copy()
+        out.MBO = chain
+        out._handle,out._stamp = None,(None,None) # of no session yet
+        return out
+    def proven_hermitian(self):
+        """True when the recipe shows that the operator is Hermitian. One
+        sided, as MultiOperator.is_hermitian(): False is not proven."""
+        def same(a,b):
+            return a is b or (a[0]==b[0]=="terms" and a[1] is b[1])
+        def step(node,known):
+            kind = node[0]
+            if kind=="terms": return bool(node[1].is_hermitian())
+            if kind=="product": return known[0] and same(node[1],node[2])
+            if kind=="scale": return known[0] and complex(node[2]).imag==0.0
+            return all(known) # a sum, a dagger
+        return _walk(self._recipe,step)
     def __mul__(self,v):
         from ..multioperator import MultiOperator, isnumber
         # the session truncates at the values it was last sent, so send
@@ -38,28 +147,33 @@ class StaticOperator():
             # a state of another backend, session or storage becomes one of
             # the chain the operator was built on (mpsinterop.native)
             from .. import mpsinterop
+            A = self.cpp_handle # refuses a chain with no session
             v = mpsinterop.native(self.MBO,v)
             push_sweep_params(self.MBO)
-            handle = self.MBO._session.apply_pure_operator(self.cpp_handle,v.cpp_handle)
+            handle = self.MBO._session.apply_pure_operator(A,v.cpp_handle)
             return MPS(self.MBO,cpp_handle=handle).copy()
         elif type(v)==StaticOperator: # input is an MPO
+            v = v.on_chain(self.MBO)
+            A,B = self.cpp_handle,v.cpp_handle
             # (A1+c1)(A2+c2): the non-constant part is A1A2+c2A1+c1A2
             s1,c1 = self.coefficient_scale,self.constant
             s2,c2 = v.coefficient_scale,v.constant
             known = None not in (s1,c1,s2,c2)
             push_sweep_params(self.MBO) # the product truncates at mpomaxm
-            return self._with(self.MBO._session.multiply_operators(
-                    self.cpp_handle,v.cpp_handle),
+            return self._with(self.MBO._session.multiply_operators(A,B),
                     s1*s2+abs(c1)*s2+abs(c2)*s1 if known else None,
-                    c1*c2 if known else None)
+                    c1*c2 if known else None,
+                    ("product",self._recipe,v._recipe)
+                    +_truncation(self.MBO))
         elif type(v)==MultiOperator: # input is a multioperator
             return self*StaticOperator(v,self.MBO)
         elif isnumber(v): # scalar rescale, no contraction/bond growth
             s,c = self.coefficient_scale,self.constant
-            return self._with(self.MBO._session.scale_operator(
-                    self.cpp_handle,complex(v)),
+            A = self.cpp_handle
+            return self._with(self.MBO._session.scale_operator(A,complex(v)),
                     None if s is None else abs(complex(v))*s,
-                    None if c is None else complex(v)*c)
+                    None if c is None else complex(v)*c,
+                    ("scale",self._recipe,complex(v)))
         else:
             raise TypeError("Unrecognized type in __mul__ %s" % (type(v),))
     def __rmul__(self,v):
@@ -84,6 +198,8 @@ class StaticOperator():
         if type(v)!=StaticOperator:
             raise TypeError("Can only add a StaticOperator to another "
                     "StaticOperator (got "+str(type(v))+")")
+        v = v.on_chain(self.MBO)
+        A,B = self.cpp_handle,v.cpp_handle
         if not hasattr(self.MBO._session,"sum_operators"):
             raise NotImplementedError("MPO sum is not implemented for "
                     "this backend yet (itensor_version 2, 3 and "
@@ -94,30 +210,34 @@ class StaticOperator():
         # the MPO sum truncates at the session's maxm and cutoff
         from ..mpsalgebra import push_sweep_params
         push_sweep_params(self.MBO)
-        return self._with(self.MBO._session.sum_operators(
-                self.cpp_handle,v.cpp_handle),
-                s1+s2 if known else None,c1+c2 if known else None)
+        return self._with(self.MBO._session.sum_operators(A,B),
+                s1+s2 if known else None,c1+c2 if known else None,
+                ("sum",self._recipe,v._recipe)+_truncation(self.MBO))
     def __sub__(self,v): return self + (-1)*v
     def get_dagger(self):
         c = self.constant
-        return self._with(self.MBO._session.hermitian_operator(
-                self.cpp_handle),self.coefficient_scale,
-                None if c is None else complex(c).conjugate())
+        A = self.cpp_handle
+        return self._with(self.MBO._session.hermitian_operator(A),
+                self.coefficient_scale,
+                None if c is None else complex(c).conjugate(),
+                ("dagger",self._recipe))
     def copy(self):
         # A shallow copy is enough, for the same reasons as MPS.copy()
-        # (see mps.py): the opaque cpp_handle is never mutated in place
+        # (see mps.py): the opaque handle is never mutated in place
         # (every Chain operator method takes A by const reference and
         # returns a new handle), and self.MBO should stay shared. A real
-        # deepcopy would also choke on cpp_handle, which has no
+        # deepcopy would also choke on the handle, which has no
         # pickle/deepcopy support.
         return _shallow_copy(self)
     def __deepcopy__(self,memo):
         return self.copy()
     def trace(self):
-        return self.MBO._session.trace_operator(self.cpp_handle)
+        A = self.cpp_handle
+        return self.MBO._session.trace_operator(A)
     def aMb(self,wf1,wf2):
         from .. import mpsinterop
+        A = self.cpp_handle
         wf1 = mpsinterop.native(self.MBO,wf1)
         wf2 = mpsinterop.native(self.MBO,wf2)
         return self.MBO._session.overlap_aMb_operator(
-                wf1.cpp_handle,self.cpp_handle,wf2.cpp_handle)
+                wf1.cpp_handle,A,wf2.cpp_handle)

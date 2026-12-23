@@ -37,12 +37,6 @@ label2site["S=3"] = 7
 label2site[6] = 6
 
 
-def get_logdimension(self):
-    """Return the logarithm of the dimension"""
-    return np.sum(np.log(np.array(self.sites))) # return dimension
-
-
-
 def get_site(label):
     if label in label2site: return label2site[label]
     else: return None
@@ -86,9 +80,6 @@ class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
             op = Sx[i]*Sy[j] - Sy[j]*Sx[i]
             if i==j: op = op - 1j*Sz[i]
             if not self.is_zero_operator(op,**kwargs): raise RuntimeError("Spin commutation relation [Sx,Sy] failed for sites %d %d" % (i,j))
-    def get_logdimension(self):
-        """Return the logarithm of the Hilbert space dimension"""
-        return get_logdimension(self)
     # set_exchange(fun) used to live here: it built
     # sum_{i,j} fun(i,j) S_i.S_j -- over both orderings of every pair, so
     # a nearest-neighbour fun=1 gave 2*sum_<ij> S_i.S_j, not the

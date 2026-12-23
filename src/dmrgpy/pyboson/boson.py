@@ -56,34 +56,26 @@ class BosonChain(EDchain):
             return self.operators[key]
         return EDchain.get_operator(self,name,i)
 
-class SpinBosonChain(EDchain):
-    """Object that simultanously incorporates bosons and spins"""
+class SpinBosonChain(BosonChain):
+    """ED of a chain of spins and boson modes, from the type codes of its
+    sites: 2S+1 for a spin S, 100+d for a mode of d levels. A spin digit
+    runs over m = S, S-1, ..., -S, a boson digit over the occupation."""
     def __init__(self,sites):
-        """Initialize the object"""
-        # This class was never finished (the operator construction below
-        # the raise does not exist), so say so up front rather than
-        # falling over on the way there -- the line that used to raise
-        # was `self.nsites = len(nsites)`, a TypeError on an int that
-        # hid the intended message behind an unrelated traceback.
-        raise NotImplementedError(
-            "the ED backend for SpinBoson_Chain is not implemented yet; "
-            "use mode=\"DMRG\" (itensor_version=3 or \"python\") on this "
-            "chain, or Bosonic_Chain for a purely bosonic one")
-        from ..bosonchain import is_boson,get_site
-        nsites = len(sites) # number of sites
-        idsites = [get_site(s) for s in sites] # transform the name to a number
-        isboson = [is_boson(s) for s in idsites] # if this site is a boson 
-        spins = [] # empty list
-        bosons = [] # empty list
-        for i in range(nsites): # loop over sites
-            if isboson[i]: bosons.append(sites[i]) # add to bosons
-            else: spins.append(sites[i]) # add to spins
-        self.nsites = len(nsites) # number of sites
-        raise NotImplementedError("Spin Boson Chain is not functional yet") # this is not finished
-        EDchain.__init__(self) # parent initialization
-        ### Now create all the operators
-
-
+        self.isboson = [int(s)>100 for s in sites]
+        BosonChain.__init__(self,[int(s)-100 if int(s)>100 else int(s)
+                                  for s in sites])
+    def _local(self,name,i):
+        """The local matrix of a single-site name, with the names of the
+        site types of the DMRG backends; None if unknown"""
+        if self.isboson[i]: return BosonChain._local(self,name,i)
+        from ..edtk.mixededchain import spin_matrices
+        d = self.localdim[i]
+        if name in ("Id","F"): return np.identity(d,dtype=np.complex128)
+        sx,sy,sz,sp,sm = spin_matrices(d)
+        ops = {"Sx":sx,"Sy":sy,"Sz":sz,"Sp":sp,"S+":sp,"Sm":sm,"S-":sm,
+               "Sx2":sx@sx,"Sy2":sy@sy,"Sz2":sz@sz,
+               "S2":sx@sx+sy@sy+sz@sz}
+        return ops.get(name)
 
 
 bosonchain = BosonChain # for backwards compatibility

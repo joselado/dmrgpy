@@ -945,22 +945,45 @@ def send_hamiltonian(self):
                 "(StaticOperator), which this backend cannot accept -- "
                 "only itensor_version=3 implements set_hamiltonian_mpo. "
                 "Pass a MultiOperator instead, or switch backend.")
-        self._session.set_hamiltonian_mpo(self.hamiltonian.cpp_handle)
+        self._session.set_hamiltonian_mpo(key[-1])
     else:
         self._session.set_hamiltonian(terms)
     self._session_ham_cache = (self._session,key)
 
 
+def own_operator(self,h):
+    """h, or for an MPO built on another chain (toMPO) the same operator on
+    this one (StaticOperator.on_chain, which refuses another site list)"""
+    from .multioperatortk.staticoperator import StaticOperator
+    if (isinstance(h,StaticOperator) and h.MBO is not self
+            and getattr(self,"_session",None) is not None):
+        return h.on_chain(self)
+    return h
+
+
+def own_hamiltonian(self):
+    """The Hamiltonian of the chain. One set as an MPO that was built on
+    another chain, the one this chain is a copy of for instance, becomes
+    first an operator of this chain: the solver contracts it with states on
+    this session's sites, and ITensor aborts the process on an MPO that has
+    others. set_hamiltonian() and a copy of the chain do it already; here it
+    covers a Hamiltonian assigned directly."""
+    h = own_operator(self,self.hamiltonian)
+    if h is not self.hamiltonian: self.hamiltonian = h
+    return h
+
+
 def _send_key(self):
     """(key, terms): send_hamiltonian()'s cache key, and the term list to
     send (None for a Hamiltonian that is already an MPO, a StaticOperator,
-    keyed on its handle instead)."""
+    whose handle closes the key instead: the handle and not its id, which
+    a later MPO could take once this one is freed)."""
     from .multioperatortk.staticoperator import StaticOperator
     base = (self.maxm,self.nsweeps,self.cutoff,self.noise,
             max(self.maxm,self.mpomaxm),ramp_key(self),sector_key(self),
             method_key(self))
     if isinstance(self.hamiltonian,StaticOperator):
-        return base+(id(self.hamiltonian.cpp_handle),),None
+        return base+(own_hamiltonian(self).cpp_handle,),None
     terms = self.hamiltonian.to_terms(native_strings=native_strings(self))
     return base+(terms,),terms
 

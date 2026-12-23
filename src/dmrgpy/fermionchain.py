@@ -93,9 +93,6 @@ class Fermionic_Chain(Many_Body_Chain):
         info: print each doubling of the penalty (default False).
         mode: "DMRG" or "ED"."""
         return gap.charge_gap(self,sum(self.N),len(self.N),**kwargs)
-    def get_logdimension(self):
-        """Return the logarithm of the Hilbert space dimension"""
-        return len(self.C)*np.log(2) # log dimension
     def get_density_spinless(self,**kwargs):
         """Return the electronic density"""
         return staticcorrelator.get_density_spinless(self,**kwargs)
@@ -370,6 +367,7 @@ class Spinful_Fermionic_Chain(KondoSpectrumMixin,KondoScreeningMixin,ESRSpectrum
         initialize() a second time -- which works, but rebuilds the whole
         session for nothing and is not discoverable."""
         super().__init__(2*n,**kwargs) # initialize the Hamiltonian
+        self.site_cells = (2,)*n # sites of every orbital (correlator.sweep_vevs)
         self.Sx = [0.5*self.Cdag[2*i]*self.C[2*i+1] +
                 0.5*self.Cdag[2*i+1]*self.C[2*i] for i in range(n)]
         self.Sy = [-0.5*1j*self.Cdag[2*i]*self.C[2*i+1] +
@@ -623,7 +621,7 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         """
         # an exact zero in a conserved Nf sector (correlator.sector_part)
         from . import correlator
-        return correlator.sector_vevs(self,[self.Cup[i]*self.Cdn[i]
+        return correlator.profile_vevs(self,[self.Cup[i]*self.Cdn[i]
                 for i in range(len(self.Cup))],**kwargs)
     def get_density_fluctuation(self,**kwargs):
         """Return the electronic density fluctuations"""
@@ -728,6 +726,7 @@ class Spinful_F_Fermionic_Chain(Fermionic_Chain):
     def __init__(self,n,**kwargs):
         """ Rewrite the init method to take twice as many sites"""
         super().__init__(3*n,**kwargs) # initialize the Hamiltonian
+        self.site_cells = (3,)*n # sites of every orbital (correlator.sweep_vevs)
         self.Sx = [0.5*self.Cdag[3*i]*self.C[3*i+1] +
                 0.5*self.Cdag[3*i+1]*self.C[3*i] for i in range(n)]
         self.Sy = [-0.5*1j*self.Cdag[3*i]*self.C[3*i+1] +

@@ -230,7 +230,7 @@ class SpinBoson_Chain(Many_Body_Chain):
         if self.has_ED_obj: # if the ED object has been computed
             return self.ED_obj # return the stored object
         else:
-            out = boson.SpinBosonChain(self.sites) # not implemented yet
+            out = boson.SpinBosonChain(self.sites)
             out.hamiltonian = self.hamiltonian
             self._apply_sector_to_ed(out) # conserved sector, if any
             self.ED_obj = out # store object

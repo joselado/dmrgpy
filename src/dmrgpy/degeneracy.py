@@ -184,17 +184,23 @@ def pole_eigenvalue_degeneracy(self,A,e,delta=1e-1,**kwargs):
     """Compute the degeneracy of an eigenvalue using Cauchy's theorem:
     the number of eigenvalues inside the circle of radius delta around e.
     A level at distance x from e, outside the circle, adds an error of
-    about (delta/x)^20"""
+    about (delta/x)^20. In a conserved sector the levels are those of the
+    sector."""
     B = A - e # shift to the origin, so that the poles are there
     # angles around the origin; the end point is the first one again
     thetas = np.linspace(0.,1.,20,endpoint=False)
     zs = delta*np.exp(1j*2*np.pi*thetas) # complex number
     fs = [self.inverse_trace(B-z,delta=1e-3,**kwargs) for z in zs] # function
-    ldim = self.get_logdimension() # return the dimensionality of the problem
+    # the dimension of the space the trace is averaged over
+    if kwargs.get("mode","ED")=="ED": dim = self.toMPO(B,mode="ED").SO.shape[0]
+    else:
+        from .excited import sector_dimension
+        dim = sector_dimension(self) # None without a conserved sector
+        if dim is None: dim = np.exp(self.get_logdimension())
     fs = np.array(fs) # convert to array
     intz = np.sum(fs*zs)/len(fs) # integral
     pole = -intz # compute pole
-    pole = pole*np.exp(ldim) # return the value of the pole
+    pole = pole*dim # return the value of the pole
     return pole
 
 
