@@ -160,7 +160,8 @@ def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
 
 def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
     from .timedependent import (check_tevol_method, _skips_a_site,
-                                _below_full_bonds, StartExpansion)
+                                _below_full_bonds, StartExpansion,
+                                expansion_operator)
     from . import mps as mpsmod
     if self.itensor_version not in (3, "python"):
         raise REFUSAL("evolve_and_measure_biorthogonal runs on "
@@ -191,9 +192,10 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
     # its own operator (timedependent.StartExpansion)
     expands = _skips_a_site(h) and _below_full_bonds(self, wf.cpp_handle)
 
-    def make_step(op):
+    def make_step(op, hop):
         plain = make_plain_step(op)
         if not expands: return plain
+        K = expansion_operator(self, hop, wf.cpp_handle)
         start = StartExpansion(self, h, dt, "evolve_and_measure_biorthogonal")
         at = [0, 0]  # the step, and that of the next look (None: no more)
 
@@ -203,7 +205,7 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
                 n = start.stride(k, psi.cpp_handle)
                 at[1] = None if n is None else k + n
                 if n is not None:
-                    handle = start.expand(op.cpp_handle, psi.cpp_handle,
+                    handle = start.expand(K, psi.cpp_handle,
                                           stacklevel=8)
                     psi = mpsmod.MPS(self, cpp_handle=handle)
             at[0] = k + 1
@@ -235,6 +237,7 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
         return step
     return _loop(nt, lambda l, r: complex(l.dot(r)),
                  lambda l, r: complex(Aop.aMb(l, r)),
-                 make_step(Hop), None if hermitian else make_step(Hd),
+                 make_step(Hop, h),
+                 None if hermitian else make_step(Hd, h.get_dagger()),
                  lambda psi: float(psi.norm()),
                  lambda psi, c: psi*c, wf.copy(), n0, hermitian)

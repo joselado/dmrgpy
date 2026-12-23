@@ -424,7 +424,12 @@ class StartExpansion(object):
         self.every = max(1,int(START_REACH_PHASE/phase)) if phase > 0 else 1
 
     def closed(self,wf):
-        """Whether a bond that a skipping term crosses is closed"""
+        """Whether a bond that a skipping term crosses is closed. A bond
+        padded to a fixed width on "python" counts as closed, since its
+        dimension does not show its rank"""
+        if self.chain.itensor_version=="python" and self.bonds:
+            from .pyitensor import backend
+            if backend.pad_bonds(): return True
         arrays = self.chain._session.mps_site_arrays(wf)
         cap = min(START_OPEN_STATES,self.chain.maxm)
         links = [int(np.shape(a)[2]) if b in self.bonds else cap
@@ -473,6 +478,17 @@ class StartExpansion(object):
         return wf
 
 
+def expansion_operator(self,h,wf):
+    """h - <h> on the session state wf, as the MPO of an expansion: a large
+    constant in h hides the new directions of h|wf> below the cutoff"""
+    from . import mps
+    state = mps.MPS(self,cpp_handle=wf)
+    norm2 = state.dot(state).real
+    if not norm2>0.0: return self.toMPO(h).cpp_handle
+    return self.toMPO(h - complex(self.toMPO(h).aMb(state,state))/norm2
+                      ).cpp_handle
+
+
 def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route):
     """run(wf,n) -> (correlator,final wf): n steps of a two-site TDVP
     evolution on the session, measuring before each step. (The CBE loops
@@ -496,7 +512,7 @@ def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route):
     nt = int(nt)
     if nt < 1 or not _skips_a_site(h) or not _below_full_bonds(self,wf):
         return run(wf,nt)
-    H = self._session.build_operator(h.to_terms())
+    H = expansion_operator(self,h,wf)
     start = StartExpansion(self,h,dt,route,
             hint="; use tevol_method='TDVP_GSE'")
     correlator,k = [],0

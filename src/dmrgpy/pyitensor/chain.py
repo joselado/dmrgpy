@@ -2588,11 +2588,15 @@ class Chain:
         herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
         nexpand = (START_GSE_STEPS if
                    self._start_takes_expansion(terms_h, psi, self.maxm) else 0)
+        if nexpand:
+            # <H> taken out: a constant in H hides the new directions
+            e = inner(psi, H, psi) / inner(psi, psi)
+            K = self._mpo(list(terms_h) + [(-complex(e), [("Id", 1)])])
         correlator = []
         for it in range(nt):
             correlator.append(inner(psi, A, psi))
             if it < nexpand:
-                psi = self._expand_start(H, psi, "TDVP_CBE")
+                psi = self._expand_start(K, psi, "TDVP_CBE")
             psi = self._cbe_step(psi, H, dt, hermitian=herm)
             psi = _renormalized(psi, norm0)
         return correlator, psi
