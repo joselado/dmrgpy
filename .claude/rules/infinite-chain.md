@@ -64,6 +64,14 @@ is consulted for the finite algorithms.
   (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
   With negative hopping the Kitaev chain converges at every `maxm` tried
   (1 to 8 at mu = 0, 0.5, 3, both backends).
+- OPEN: VUMPS can stall at a mismatch between 1e-9 and 1e-7 while the energy
+  is exact to 1e-13, so `converged` stays False at a tight `etol`. Seen on a
+  Kitaev chain with two sites per cell (t=1, pairing 0.7, mu=0.4) at `maxm`
+  6 and 8. The two local solves are exact there (residual below 1e-10, gap
+  2.8). AL and AR keep turning, by 1e-3 to 1 per iteration, inside the bond
+  directions whose Schmidt values are below 1e-4 and come in equal pairs,
+  while C moves by 1e-10. A looser flag would hide it; a damped update of
+  AL and AR has not been tried.
 - The primitives of `vumps_ms.py` are matrix products over all the channels
   at once. Do NOT go back to one `np.tensordot` per channel pair: they are
   called some 10^6 times per solve, and the calls cost more than the
