@@ -33,7 +33,7 @@ one-site eigenproblem `H_AC[n]` at each site and a zero-site eigenproblem
 
 `vumps.py`'s environments are specialized to a *reach-1* automaton: it keeps
 one accumulated `GL` matrix, one `GR`, and a list of one-site-away bond
-channels, and `idmrg_excitations._check_reach_one` rejects anything longer.
+channels, and `vumps_ground_state` sends anything longer here.
 That specialization is exactly what grouping buys -- any coupling inside the
 cell becomes on-site once the cell is one supersite.
 
