@@ -942,7 +942,8 @@ def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None, mix=0.0):
     """Two-site ground-state DMRG on a _BlockState, in place (its centre
     ends at site 1). Returns the energy of the last local solve; record,
     when a list, gets one dmrg.sweep_entry per sweep. mix is the weight of
-    H|psi> in the splits of the first sweep (MIX_WEIGHT), 0 for none."""
+    H|psi> in the splits of the first sweep (MIX_WEIGHT), MIX_DECAY times
+    less at each later one of the first half of the schedule, 0 for none."""
     _right_canonicalize(st)
     sw = _Sweeper(st, H)
     n = st.n

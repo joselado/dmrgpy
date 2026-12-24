@@ -444,16 +444,23 @@ def charge_components(chain, MO, names):
     return out
 
 
-def conserving_part(chain, MO):
+def conserving_part(chain, MO, wf=None):
     """The part of MO that conserves the sector of the chain, None when
     there is none. In a state of the sector every other part has the
     expectation value zero, exactly (<Cdag_up C_dn> at fixed Sz), while a
     session in a sector refuses to build it. MO itself comes back when the
     chain is in no sector, and when it cannot be split or is a matrix of
-    ED, so that the caller decides."""
+    ED, so that the caller decides. wf is the state: an ED state carries the
+    sector of the object it was made on, and one made outside the sector of
+    the chain is read with all of MO. An MPS needs no check, since the
+    session converts it into the sector or refuses it."""
     from ..multioperator import MultiOperator
     sector = getattr(chain, "conserved_sector", None)
     if not sector or not isinstance(MO, MultiOperator):
+        return MO
+    own = getattr(wf, "MBO", None)
+    if hasattr(own, "_sector_cols") and \
+            (getattr(own, "conserved_sector", None) or {}) != sector:
         return MO
     names = tuple(sorted(sector))
     parts = charge_components(chain, MO, names)

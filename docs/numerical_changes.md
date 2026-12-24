@@ -6652,7 +6652,8 @@ What changes a number or the place of an error:
   not of `Nf` alone. A curve with all the states of the sectors is the
   same. With a finite `nex` it holds more of the weight, and on a ground
   level degenerate in Sz it is the curve of one Sz, with a warning.
-  `conserve=("Nf",)` gives the old sectors.
+  `conserve=("Nf",)` gives the old sectors. On a chain with both spin and
+  fermion sites `submode="SECTOR"` raised before.
 - The ground state of a sector on `"python"` moves at the level of its
   truncation when a term of H skips a site, since the first sweeps now mix
   H|psi> into the density matrices. On a spinless ladder, a native Hubbard

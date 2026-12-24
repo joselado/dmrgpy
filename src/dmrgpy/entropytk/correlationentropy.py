@@ -235,7 +235,7 @@ def correlation_matrix_explicit(operators,wf,self):
     m = np.zeros((n,n),dtype=np.complex128) # initialize
     for i in range(n):
         for j in range(i,n):
-            C = conserving_part(self,Bs[i]*As[j]) # operator
+            C = conserving_part(self,Bs[i]*As[j],wf) # operator
             if C is None: continue
             cij = wf.aMb(C,wf) # overlap
             m[i,j] = cij # original
@@ -258,7 +258,7 @@ def correlation_matrix_pairs(operators,wf,self):
     if sum(len(getattr(o,"op",())) for o in operators)>4*n: return None
     dag = [self.get_dagger(o) for o in operators]
     pairs = [(i,j) for i in range(n) for j in range(i,n)]
-    ops = [conserving_part(self,dag[i]*operators[j]) for (i,j) in pairs]
+    ops = [conserving_part(self,dag[i]*operators[j],wf) for (i,j) in pairs]
     pairs = [p for (p,o) in zip(pairs,ops) if o is not None] # the rest is 0
     out = correlator.sweep_vevs(self,[o for o in ops if o is not None],wf=wf)
     if out is None: return None
@@ -377,7 +377,7 @@ def _pairs_explicit(wf,operators,self=None):
     cm = np.zeros((len(pairs),len(pairs)),dtype=np.complex128)
     for a in range(len(pairs)):
         for b in range(a,len(pairs)):
-            X = conserving_part(self,left[a]*right[b])
+            X = conserving_part(self,left[a]*right[b],wf)
             if X is None: continue
             out = wf.aMb(X,wf) # overlap
             cm[a,b] = out

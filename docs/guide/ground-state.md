@@ -193,9 +193,7 @@ fc.set_conserved_sector()              # back to the full Hilbert space
 The available charges are `Nf` for spinless fermions, `Sz` for spins, both
 for spinful fermions, and `Nb` for bosons. A chain of spins and bosons takes
 `Nb` and `Sz` together, and a chain of spins and fermions takes `Sz`, or
-`Nf` and `Sz` together. Parafermion chains have none. When the Hamiltonian
-conserves both charges of a spinful chain, fix both: the sector is smaller
-and the solve is faster.
+`Nf` and `Sz` together. Parafermion chains have none.
 
 With sectors we compute the addition spectrum $E_0(N)$, the
 [charge gap](excited-states.md#gap-to-another-particle-number), and the
