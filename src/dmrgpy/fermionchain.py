@@ -1129,8 +1129,6 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
     get_correlation_entropy = _spinon_thermal("get_correlation_entropy")
     get_correlated_orbitals = _spinon_thermal("get_correlated_orbitals")
     get_correlated_density = _spinon_thermal("get_correlated_density")
-    get_four_correlation_tensor = _spinon_thermal(
-            "get_four_correlation_tensor")
     get_two_particle_density_matrix = _spinon_thermal(
             "get_two_particle_density_matrix")
     get_rdm = _spinon_thermal("get_rdm")

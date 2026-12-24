@@ -1361,10 +1361,11 @@ class Chain:
         if not self.sector:
             return
         dev = self._sector_deviation(wf)
-        if dev <= 1e-6:
-            self._grade(wf, where)
-            return
         g = self._grading()
+        # a refusal here is often what the bond dimension cuts in the
+        # blocks, with nothing outside: judged against the truncation below
+        if dev <= 1e-6 and g.grade(wf):
+            return
         if not g.grade(wf, tol=SECTOR_LEAK_RAISE):
             self._check_in_sector(wf, where, tol=0.0)
         bound = LOSS_TOL
