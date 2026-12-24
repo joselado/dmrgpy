@@ -193,8 +193,15 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
     # its own operator (timedependent.StartExpansion)
     expands = _skips_a_site(h) and _below_full_bonds(self, wf.cpp_handle)
 
+    def hints():
+        """What the charge blocks of "python" ask for (blocks.blind): both
+        states come from wf, under operators that conserve the same charges,
+        and O is measured between them"""
+        return {"bras": [wf.cpp_handle], "observable": Aop.cpp_handle}
+
     def make_step(op, hop):
-        plain = make_plain_step(op)
+        cache = hints()  # one per state, kept from step to step
+        plain = make_plain_step(op, cache)
         if not expands: return plain
         K = expansion_operator(self, hop, wf.cpp_handle)
         start = StartExpansion(self, h, dt, "evolve_and_measure_biorthogonal")
@@ -209,11 +216,13 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
                     handle = start.expand(K, psi.cpp_handle,
                                           stacklevel=8)
                     psi = mpsmod.MPS(self, cpp_handle=handle)
+                    cache.clear()  # its environments are of the old state
+                    cache.update(hints())
             at[0] = k + 1
             return plain(psi)
         return step
 
-    def make_plain_step(op):
+    def make_plain_step(op, cache):
         # v3 has its Arnoldi local steps in a method of their own, which
         # keeps the norm change; "python" picks them inside
         # tdvp_step. The Lanczos ones need more iterations the larger the
@@ -230,9 +239,11 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
         # normalize=0: under a non-Hermitian H the norm change at real dt
         # is physics, and the certificate needs it (v3 normalizes after a
         # real dt by default)
+        kwargs = {} if self.itensor_version == 3 else {"env_cache": cache}
+
         def step(psi):
             handle = self._session.tdvp_step(op.cpp_handle, psi.cpp_handle,
-                                             dt, 2, 50, 0)
+                                             dt, 2, 50, 0, **kwargs)
             return mpsmod.MPS(self, cpp_handle=handle).copy()
         return step
     return _loop(nt, lambda l, r: complex(l.dot(r)),
