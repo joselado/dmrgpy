@@ -236,12 +236,13 @@ def _one_sum_applies(self):
     """Whether a Lanczos step sums its reorthogonalization as one truncated
     sum of all the terms (the session's sum_mps_weighted, which takes the
     random sketch of compress_method), instead of one truncated pairwise
-    sum per term. On itensor_version="python" and 3 outside a conserved
+    sum per term. On itensor_version="python", and on 3 outside a conserved
     sector, unless compress_method="deterministic", which keeps the old
     pairwise route."""
     return (self.itensor_version in ("python",3)
             and getattr(self,"compress_method","auto")!="deterministic"
-            and not getattr(self,"conserved_sector",None))
+            and (self.itensor_version=="python"
+                 or not getattr(self,"conserved_sector",None)))
 
 
 def _weighted_sum(self,wfs,coefs):

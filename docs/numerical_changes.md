@@ -6782,3 +6782,19 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_rdm(mode="ED")` and the bond entropy of an ED state raised, and are
   computed now. `get_gr` in a conserved sector raised, and runs now, in both
   modes (`tests/test_ed_reduced.py`).
+
+## Sketched sums in a conserved sector, 2026-12-24
+
+On `"python"`, in a conserved sector, one apply, one sum of 4 states or
+more, BiCGSTAB and ROOTN take the random sketch now, projected on the
+sector. Where `maxm` cuts, the numbers move within the error of the
+truncation (`tests/test_sketch_sector.py`). `compress_method="deterministic"`
+gives the old ones.
+
+## Real-time exponential by a Chebyshev expansion, 2026-12-24
+
+On v3 and `"python"`, `exponential(-1j*t*h, wf)` without `nt` and `nt0`, and
+`evolve_WF` without `dt`, sum the Chebyshev expansion of the exponential. The
+numbers move within the truncation: on 20 spins at t=1 the error goes from
+3.9e-5 to 1.0e-5 at `maxm=60` and from 6.7e-4 to 8.0e-4 at `maxm=24`
+(`tests/test_sketch_sector.py::test_exponential_matches_the_dense_one`).

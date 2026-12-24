@@ -138,6 +138,10 @@ KPM_DEVICE = True
 # and 6, where v3 and mode="ED" give the mu=0 curve (2026-12-15 review of
 # the cross-sector KPM plan). False turns the projection off.
 KPM_SECTOR_PROJECT = True
+# The weight a sketched sum may have outside its sector before the
+# projection. The sketch puts at most 1e-3 there where maxm cuts; more is an
+# operator or a state of another charge.
+SKETCH_LOSS_MAX = 1e-2
 # Rank tolerance of the real gauge of an MPO (_real_mpo): a bond whose real
 # span is smaller than its dimension at this tolerance is not taken, and the
 # solve stays complex, so no weak channel is ever cut to get a real MPO.
@@ -923,17 +927,46 @@ class Chain:
         finally:
             self.end_sketch_stream()
 
-    def _takes_sketch(self, sector=None):
+    def _takes_sketch(self, projected=True):
+        """Whether the sums take the sketch. In a sector only those whose
+        result is projected on it afterwards (projected=True), since a
+        sketch mixes the charges of the directions it drops."""
         return (self.compress_method != "deterministic"
-                and not (self.sector if sector is None else sector)
+                and (not self.sector or (projected and KPM_SECTOR_PROJECT))
                 and not self.kpm_energy_truncate)
 
-    def _sketch_from(self, size, start):
+    def _sketch_from(self, size, start, projected=True):
         """Whether an operation of this size takes the sketch: from `start`,
         where it is the faster one, under "auto", and always under
         "sketch" """
-        return self._takes_sketch() and (self.compress_method == "sketch"
-                                         or size >= start)
+        return (self._takes_sketch(projected)
+                and (self.compress_method == "sketch" or size >= start))
+
+    def _sketched_sum(self, terms, cutoff, maxdim, rng=None, sector=None):
+        """The sum of the terms (c, K, x) by the sketch, or None where the
+        deterministic route has to form it. In a conserved sector the
+        result is projected on the sector of the first state (read off its
+        labels, the chain's own without them), or on `sector`, and a result
+        that is not there, a charged operator or a state of another sector,
+        gives None."""
+        from . import mpsalgebra as _ma
+        if not _ma.sketchable(terms):
+            return None
+        out = _ma.sketched_sum(terms, cutoff=cutoff, maxdim=maxdim,
+                               rng=self._stream if rng is None else rng)
+        return self._in_sector(out, terms[0][2], sector)
+
+    def _in_sector(self, out, x, sector=None):
+        """out projected on `sector`, by default that of the state x; None
+        when more than SKETCH_LOSS_MAX of its weight is outside. out itself
+        outside a sector."""
+        if not self.sector:
+            return out
+        if sector is None:
+            sector = self._grading().sector_of(x) or self.sector
+        grading = self._grading_for(sector)
+        grading.project(out)
+        return out if grading.last_loss <= SKETCH_LOSS_MAX else None
 
     def set_kpm_energy_truncation(self, enabled, dK, n_sweeps, threshold):
         """Python-only KPM control knob (no C++ v2/v3 counterpart -- see
@@ -1884,18 +1917,47 @@ class Chain:
         if not wfs or len(wfs) != len(coefs):
             raise ValueError("sum_mps_weighted: need as many coefficients "
                              "as states, at least one")
-        if (len(wfs) > 1 and self._sketch_from(
-                len(wfs), 0 if method == "exact" else _ma.SKETCH_SUM_STATES)
-                and method in (None, "exact")):
-            terms = [(complex(c), None, w) for w, c in zip(wfs, coefs)]
-            if _ma.sketchable(terms):
-                return _ma.sketched_sum(terms, cutoff=self.cutoff,
-                                        maxdim=self.maxm, rng=self._stream)
+        start = (_ma.SKETCH_SUM_STATES_SECTOR if self.sector
+                 else _ma.SKETCH_SUM_STATES)
+        if (len(wfs) > 1 and method in (None, "exact")
+                and self._sketch_from(len(wfs),
+                                      0 if method == "exact" else start)):
+            out = self._sketched_sum([(complex(c), None, w)
+                                      for w, c in zip(wfs, coefs)],
+                                     self.cutoff, self.maxm)
+            if out is not None:
+                return out
         terms = [w * complex(c) for w, c in zip(wfs, coefs)]
         if len(terms) == 1:
             return terms[0]
         return sum_many(terms, cutoff=self.cutoff, maxdim=self.maxm,
                         method=method)
+
+    def combination(self, A, wfs, a, b):
+        """sum_k (a_k A + b_k)|wfs_k> at the session's cutoff/maxm, A an MPO
+        of this session: one sketched sum, truncated once, where the session
+        takes the sketch (set_compress_method), and the applies and then
+        the sum elsewhere. A zero coefficient costs nothing. As mpscpp3's
+        Chain::combination."""
+        wfs = list(wfs)
+        if not wfs or len(wfs) != len(a) or len(wfs) != len(b):
+            raise ValueError("combination: need as many coefficients of each "
+                             "kind as states, at least one")
+        for w in wfs:
+            self._check_wf_sites(w, "combination")
+        applied = [(complex(c), w) for c, w in zip(a, wfs) if c != 0]
+        plain = [(complex(c), w) for c, w in zip(b, wfs) if c != 0]
+        if not applied and not plain:
+            return wfs[0] * 0.0
+        terms = ([(c, A, w) for c, w in applied]
+                 + [(c, None, w) for c, w in plain])
+        if applied and self._takes_sketch():
+            out = self._sketched_sum(terms, self.cutoff, self.maxm)
+            if out is not None:
+                return out
+        states = ([self._apply_mpo(A, w) for _, w in applied]
+                  + [w for _, w in plain])
+        return self.sum_mps_weighted(states, [t[0] for t in terms])
 
     def residual_norm(self, terms, x, b):
         """||A x - b|| for the operator A of `terms`, with A x and the
@@ -2232,7 +2294,7 @@ class Chain:
             return _global_subspace_expand_fn(H, phi, krylov_order, cutoff,
                     maxdim=(maxdim if maxdim > 0 else None),
                     bond_maxdim=self.maxm, route=route,
-                    method=("sketch" if self._takes_sketch()
+                    method=("sketch" if self._takes_sketch(projected=False)
                             else "exact"))
 
     def _tdvp_onesite_step(self, psi, H, dt, hermitian=None, env_cache=None):
@@ -2304,7 +2366,7 @@ class Chain:
                 maxdim=self.maxm, cutoff=self.cutoff, gram_tol=gram_tol,
                 seed=seed, starts=starts, exact_residuals=exact_residuals,
                 deflate=deflate, substeps=substeps, onto=project,
-                sketch=self._takes_sketch())
+                sketch=self._takes_sketch(projected=False))
         ks.sector_deflation = sector   # deflated against 1_q, verified
         return ks
 
@@ -3622,7 +3684,7 @@ class Chain:
                        sectortk._charge_string(names, dq)))
         K = to_mpo(AutoMPO.from_terms(self.sites, terms), cutoff=_BUILD_CUTOFF,
                    maxdim=self.mpomaxm)
-        out = self._apply_mpo_with(K, wf, cutoff, maxm)
+        out = self._apply_mpo_with(K, wf, cutoff, maxm, sector=sector)
         return grading.project(out)
 
     def metts_vev(self, terms_ops, T, nsamples=200, nwarmup=20,
@@ -3857,25 +3919,23 @@ class Chain:
         # route); the callers whose result is small by cancellation ask for
         # "exact" (docs/development.md, the density-matrix route). The
         # sketch squares no small weight either, so it serves both.
-        method = self._apply_method(K, x, method)
-        out = applyMPO(K, x, x0=x0, cutoff=self.cutoff, maxdim=self.maxm,
-                       method=method, rng=self._stream)
-        out.noPrime("Site")
-        return out
+        return self._apply_mpo_with(K, x, self.cutoff, self.maxm, x0=x0,
+                                    method=method)
 
-    def _apply_method(self, K, x, method=None):
-        """The method of applyMPO for K|x>: the sketch from an MPO bond
-        dimension of SKETCH_APPLY_BOND, outside a sector, and `method`
-        (None, the density matrices, or "exact") otherwise"""
+    def _apply_mpo_with(self, K, x, cutoff, maxdim, x0=None, method=None,
+                        sector=None):
+        """K|x> at this cutoff and bond dimension: by the sketch from an MPO
+        bond dimension of SKETCH_APPLY_BOND, and by `method` (None, the
+        density matrices, or "exact") otherwise. sector: that of K|x>, for
+        an operator that changes the charge."""
         from . import mpsalgebra as _ma
-        if (self._sketch_from(_ma.mpo_bond(K), _ma.SKETCH_APPLY_BOND)
-                and _ma.sketchable([(1.0, K, x)])):
-            return "sketch"
-        return method
-
-    def _apply_mpo_with(self, K, x, cutoff, maxdim, x0=None):
+        if self._sketch_from(_ma.mpo_bond(K), _ma.SKETCH_APPLY_BOND):
+            out = self._sketched_sum([(1.0, K, x)], cutoff, maxdim,
+                                     sector=sector)
+            if out is not None:
+                return out
         out = applyMPO(K, x, x0=x0, cutoff=cutoff, maxdim=maxdim,
-                       method=self._apply_method(K, x), rng=self._stream)
+                       method=method, rng=self._stream)
         out.noPrime("Site")
         return out
 
@@ -4146,7 +4206,7 @@ class Chain:
         are multiplied by the sketch (mpsalgebra.sketched_product)."""
         from . import mpsalgebra as _ma
         if self._sketch_from(_ma.mpo_bond(A1) * _ma.mpo_bond(A2),
-                             _ma.SKETCH_PRODUCT_BOND):
+                             _ma.SKETCH_PRODUCT_BOND, projected=False):
             out = _ma.sketched_product(A2, A1, cutoff=self.cutoff,
                                        maxdim=self.mpomaxm, rng=self._stream)
             if out is not None:
@@ -4162,13 +4222,15 @@ class Chain:
         products (mpsalgebra.sketched_sum), truncated once. The sketch
         forms no density matrix of the terms of a sum, so a residual that
         cancels is found to the rounding of its terms, as on the exact
-        route, at a cost linear in the bond dimension of A."""
-        from .mpsalgebra import sketched_sum
+        route, at a cost linear in the bond dimension of A. In a sector
+        every vector is projected on that of b."""
+        from .mpsalgebra import sketched_sum, sum_many_real
+        sector = self.sector and (self._grading().sector_of(b) or self.sector)
         rng = np.random.default_rng(0)
 
         def add(*terms):
-            return sketched_sum(terms, cutoff=self.cutoff, maxdim=self.maxm,
-                                rng=rng)
+            return self._kept_in(sector, sketched_sum(
+                terms, cutoff=self.cutoff, maxdim=self.maxm, rng=rng))
         # The residual r of the recurrence leaves the true one as the
         # truncations of x add up (v3, 100 sites at maxm 32: a true 6.9e-2
         # of ||b|| when r had converged), so a recurrence that ends starts
@@ -4184,16 +4246,18 @@ class Chain:
         while k < max_it:
             r = add((1.0, None, b), (-1.0, A, x))
             r0, p = r, r
-            while k < max_it:
+            while k < max_it and inner(r, r) != 0:  # 0: x is exact
                 k += 1
                 Ap = add((1.0, A, p))
                 rho = inner(r0, r)
                 alpha = rho / inner(r0, Ap)
                 s = add((1.0, None, r), (-alpha, None, Ap))
                 As = add((1.0, A, s))
-                w = inner(As, s) / inner(As, As)
-                x = sum_many([x, p * alpha, s * w], cutoff=self.cutoff,
-                             maxdim=self.maxm, method="exact")
+                n2 = inner(As, As)
+                w = inner(As, s) / n2 if n2 != 0 else 0.0   # s = 0: exact
+                x = self._kept_in(sector, sum_many_real(
+                    [x, p * alpha, s * w], cutoff=self.cutoff,
+                    maxdim=self.maxm, method="exact"))
                 r = add((1.0, None, s), (-w, None, As))
                 if np.sqrt(abs(inner(r, r).real)) <= tol:
                     break
@@ -4207,8 +4271,15 @@ class Chain:
                 break
         return best
 
+    def _kept_in(self, sector, out):
+        """out projected, in place, on the sector, itself without one"""
+        if sector:
+            self._grading_for(sector).project(out)
+        return out
+
     def _bicstab(self, A, b, tol, max_it):
-        if self.compress_method != "deterministic" and not self.sector:
+        if self.compress_method != "deterministic" and (
+                not self.sector or KPM_SECTOR_PROJECT):
             return self._bicstab_sketch(A, b, tol, max_it)
         # every sum and product by the exact route: the residuals r, s and
         # r_new are differences that cancel, below the density-matrix floor
@@ -4497,7 +4568,7 @@ class Chain:
         # has the error of the density matrices (12 sites against ED,
         # 2026-12-17)
         self._sketch_rng = (np.random.default_rng(0)
-                            if self._takes_sketch(sector and grading is None)
+                            if self._takes_sketch(grading is not None)
                             and sketchable([(1.0, m, vi), (1.0, m, vj)])
                             else None)
         if grading is not None:

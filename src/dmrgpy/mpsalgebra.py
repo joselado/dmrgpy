@@ -123,6 +123,36 @@ def _terms_bound(self,h):
     return out
 
 
+def _checked_band(erange,scale,const):
+    """The band (emin,emax) of an operator with the coefficient scale
+    `scale` and the constant `const`. A band much narrower than the terms
+    is a solve that ended in the wrong level, as on a degenerate h: the
+    terms bound it then."""
+    emin,emax = float(erange[0]),float(erange[1])
+    if emax-emin<1e-3*scale:
+        const = float(np.real(const))
+        return const-scale,const+scale
+    return emin,emax
+
+
+def evolutions_dmrg(self,h,wfa,ts):
+    """[exp(1j*t*h)|wfa> for t in ts] of a Hermitian h at real times, in any
+    order, by the Chebyshev expansion, whose vectors serve all the times
+    inside a step (mpsalgebratk/chebexp.py). None where the session does
+    not run it, a time is complex or h is a constant."""
+    from .mpsalgebratk import chebexp
+    from .groundstate import coefficient_scale
+    from .multioperatortk.staticoperator import symbolic
+    from .thermal import band_edges
+    if (not chebexp.available(self) or np.any(np.imag(ts))
+            or not self.is_hermitian(h)): return None
+    h = symbolic(h)
+    scale,const = coefficient_scale(h)
+    if scale==0.: return None
+    return chebexp.evolve(self,h,wfa,np.real(ts),
+            _checked_band(band_edges(self,h),scale,const))
+
+
 def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     """exp(dt*h)|wfa> of a Hermitian h, for a real, imaginary or complex dt.
 
@@ -136,6 +166,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     terms of h (_terms_bound); when |z (E-e)| would pass 1 the call warns
     and takes more. erange=(emin,emax) gives the band, and then nt0 is a
     lower bound.
+
+    On itensor_version=3 and "python" an imaginary dt, without nt and nt0,
+    takes the Chebyshev expansion instead (mpsalgebratk/chebexp.py).
 
     On julia_live the steps are second-order Taylor ones, nt0 of them, or
     nt (1000 by default) per unit of bandwidth."""
@@ -176,11 +209,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
         erange = band_edges(self,h)
     if erange is None: nst,eref = int(nt0),float(np.real(const))
     else:
-        width = float(erange[1]-erange[0])
-        eref = 0.5*float(erange[0]+erange[1])
-        # a band much narrower than the terms of h is a solve that ended in
-        # the wrong level, as on a degenerate h: bound it by the terms
-        if width<1e-3*scale: width,eref = 2.*scale,float(np.real(const))
+        erange = _checked_band(erange,scale,const)
+        width = erange[1]-erange[0]
+        eref = 0.5*(erange[0]+erange[1])
         need = int(np.ceil((1 if nt is None else nt)*abs(tau)*width-1e-9))
         if nt0 is None: nst = max(1,need)
         elif given: nst = max(1,need,int(nt0))
@@ -191,6 +222,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
                     "bandwidth, taking %d" % (int(nt0),need),RuntimeWarning,
                     stacklevel=3)
             nst = max(need,int(nt0))
+    from .mpsalgebratk import chebexp
+    if tau.real==0. and nt is None and nt0 is None and chebexp.available(self):
+        return chebexp.evolve(self,h,wfa,[tau.imag],erange)[0]
     z = tau/nst
     push_sweep_params(self) # the MPOs are built at the session's mpomaxm
     # the roots are those of the polynomial of exp(-x), x = -z*(h-e)
@@ -458,16 +492,15 @@ def check_compress_method(method):
     return method
 
 
-def push_compress_method(self,projected=False):
+def push_compress_method(self):
     """Send compress_method to the session: how KPM, NH-KPM, the BiCGSTAB
     inverse, an MPO applied to a state, a product of MPOs and a sum of
     states are truncated. "auto", "deterministic" or "sketch"
     (arXiv:2504.06475), the last on itensor_version="python" and 3 only;
     the other backends have the deterministic truncation alone. In a
-    conserved sector the sessions take the deterministic one, since a
-    sketch has no charge blocks, but for the KPM recursion of "python",
-    which projects every vector into its sector (projected=True: the caller
-    is that recursion, so there is nothing to warn about)."""
+    conserved sector "python" projects every sketched state on the sector,
+    and v3 takes the deterministic truncation, since a sketch has no charge
+    blocks."""
     method = check_compress_method(self.compress_method)
     if self.itensor_version in ("python",3):
         self._session.set_compress_method(method)
@@ -475,12 +508,13 @@ def push_compress_method(self,projected=False):
         raise NotImplementedError("compress_method='sketch' is implemented "
                 "for itensor_version='python' and 3 only (got "
                 "itensor_version=%r)"%(self.itensor_version,))
-    if projected and self.itensor_version=="python": return
-    if method=="sketch" and getattr(self,"conserved_sector",None):
+    if (method=="sketch" and self.itensor_version==3
+            and getattr(self,"conserved_sector",None)):
         import warnings
-        warnings.warn("compress_method='sketch' works on dense sites only: "
-                "the deterministic truncation is used in the sector %s"
-                %(self.conserved_sector,),RuntimeWarning,stacklevel=3)
+        warnings.warn("compress_method='sketch' works on dense sites only on "
+                "itensor_version=3: the deterministic truncation is used in "
+                "the sector %s"%(self.conserved_sector,),RuntimeWarning,
+                stacklevel=3)
 
 
 def resolve_inverse_solver(self,A=None):

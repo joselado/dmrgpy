@@ -283,6 +283,40 @@ def test_session_operations_match_the_dense_ones():
     assert np.linalg.norm(out - ref) < 1e-9*np.linalg.norm(ref)
 
 
+def test_real_states_with_phases_match_the_dense_sum():
+    """Real states and a real H, each times a phase, are summed in float64;
+    with a complex state among them the sum stays complex"""
+    from dmrgpy.pyitensor import mpsalgebra as ma
+    sc, s, H, x = _session()
+    real = [ma.sketched_sum([(1.0, H, sc.get_gs().cpp_handle)], maxdim=64)]
+    real.append(ma.sketched_sum([(1.0, H, real[0])], maxdim=64))
+    f = np.exp(0.7j)
+    for xs, taken in (([real[0]*f, real[1]*1j], True), (x[:2], False)):
+        cs = [2.0/f, -3.0] if taken else [2.0, 1j]
+        terms = [(cs[0], H, xs[0]), (cs[1]*(-1j if taken else 1), None, xs[1])]
+        assert (ma._real_terms(ma._sketch_arrays(terms)[0])
+                is not None) == taken
+        out = _vector(ma.sketched_sum(terms, cutoff=1e-14, maxdim=64))
+        ref = (terms[0][0]*_matrix(H) @ _vector(xs[0])
+               + terms[1][0]*_vector(xs[1]))
+        assert np.linalg.norm(out - ref) < 1e-6*np.linalg.norm(ref)
+
+
+def test_exact_sum_of_real_states_with_phases_matches_the_dense_one():
+    """The exact sum of BiCGSTAB: real states times one phase and signs run
+    in float64, two phases or a complex state do not"""
+    from dmrgpy.pyitensor import mpsalgebra as ma
+    sc, s, H, x = _session()
+    real = [ma.sketched_sum([(1.0, H, sc.get_gs().cpp_handle)], maxdim=64)]
+    real.append(ma.sketched_sum([(1.0, H, real[0])], maxdim=64))
+    f = np.exp(0.7j)
+    for xs in ([real[0]*f, real[1]*(-2.0*f), real[0]*(0.3*f)],
+               [real[0]*f, real[1]*1j], [real[0], x[1]]):
+        out = ma.sum_many_real(xs, cutoff=1e-14, maxdim=64, method="exact")
+        ref = sum(_vector(y) for y in xs)
+        assert np.linalg.norm(_vector(out) - ref) < 1e-6*np.linalg.norm(ref)
+
+
 def test_session_operations_agree_between_array_backends():
     """One apply, one sum and one MPO product under set_backend("jax")
     against NumPy, nothing cut by the bond dimension"""

@@ -7003,7 +7003,9 @@ compressed by SVD, since `summps`'s density-matrix algorithm squares the
 weights and resolves a cancellation only to about 1e-8 of its terms.
 `exponential` is `nt0` second-order Taylor steps in `mpsalgebra.jl`, built
 exactly and compressed at a relative cutoff of 1e-28. v2, v3 and `"python"`
-take order-8 steps since 2026-12-23 (`mpsalgebra.exponential_dmrg`):
+take order-8 steps since 2026-12-23 (`mpsalgebra.exponential_dmrg`), but for
+an imaginary exponent on v3 and `"python"` without a given `nt` or `nt0`,
+which takes the Chebyshev expansion of 4.17:
 `ceil(|dt| W)` steps, W the bandwidth, each the Taylor polynomial about the
 middle of the band as its 8 linear factors, one MPO each. The MPO class
 (`mpsjulialive/mpo.py`, `mpo_ops.jl`) has `M*N` (N acting first, cut at
@@ -12414,13 +12416,69 @@ couplings, and a thermal state of 14 sites from 15.5 to 8.9 s. Real-time
 evolution with the subspace expansion gains 3 to 7%, since TDVP itself
 dominates.
 
+**Real arithmetic** (`"python"` on NumPy). The solves return a real state in
+complex arrays, and the MPO of a real H has imaginary entries on single
+sites (the two S_y of S_y S_y). `sketched_sum` takes the phase out of every
+state, brings every MPO to a real gauge once (`_real_mpo_form`, kept on the
+MPO), and runs in float64 when the ratios of the coefficients are real too.
+The phase goes back to the last site. One sum takes 2 to 3 times less. The
+exact sum of BiCGSTAB does the same (`sum_many_real`), and since its x stays
+real the residuals do too: (H-z)x = b on 20 spins with range 3 at `maxm=40`
+takes 17 s against 23 to 33 s, with the same residual.
+
 **Conserved sectors.** A sketch mixes the charges of the directions it
-drops, up to 1e-3 of the weight in one step where `kpmmaxm` cuts, so it is
-off in a sector. The exception is the KPM recursion of `"python"`, whose
-vectors are projected into the sector at every step (`_kpm_project`). With
-the projection the curves on 12 sites have the error of the density matrix,
-also with mu=12, where a leak would grow. v3 holds a sector by QN blocks,
-and the sketch has none.
+drops, up to 1e-3 of the weight in one step where `maxm` cuts. On
+`"python"` every sketched sum of a sector is therefore projected on the
+sector of its first state (`Chain._sketched_sum`, `Grading.sector_of`,
+`Grading.project`): applies, sums, BiCGSTAB, ROOTN, KPM and NH-KPM. A
+result with more than `SKETCH_LOSS_MAX` = 1e-2 of its weight outside, that
+of a charged operator without a stated target, is formed by the
+deterministic route instead. The charge is then exact to rounding, and the
+error is that of the density matrices. A t-V chain of 20 sites with range 3
+at `maxm=40` applies H in 59 ms against 545 ms, and ROOTN on 10 sites at
+`maxm=24` takes 9.0 s against 42.7 s (spins) and 34.2 s (fermions).
+BiCGSTAB on 16 sites at `maxm=40`, 0.7 below the band, takes 17 s against
+35 s (spins) and 22 s against 64 s (fermions), with a residual of 4e-4
+against 1.5e-3. A sum
+takes the sketch from 4 states (`SKETCH_SUM_STATES_SECTOR`). The subspace
+expansion, CLIK-MPS and the MPO products have no projection and stay
+deterministic there. v3 holds a sector by QN blocks, and the sketch has
+none. Two things were tried and dropped: a sketch inside the charge blocks
+for every sum (as `blockkpm.py` does for KPM) is slower than the dense one
+with the projection up to a bond dimension of 64 and equal at 100, and one
+number of samples per bond gains less than 2%.
+
+**The evolution by its Chebyshev expansion** (`mpsalgebratk/chebexp.py`).
+With x = (H-e)/w, e and w the middle and the half width of the band,
+exp(i t H) = exp(i t e) sum_n (2 - delta_n0) i^n J_n(t w) T_n(x). The vectors
+T_n(x)|psi> come from the recursion of KPM, each one sketched sum
+(`Chain.combination`, sum_k (a_k H + b_k)|x_k>, on both sessions), and the
+result is one more sum. A step takes |t| w up to 4. J_n falls faster than
+exponentially beyond n = |t| w, so T_n is truncated at 1e-2 times the cutoff
+divided by the square of the largest coefficient from n on, between the
+cutoff and 1e-4. Without this the last vectors, the most entangled ones, cost
+more than all the others. J1-J2 chain of 20 spins (J2 = 0.3) on v3, one core,
+one run each with a given band, time and error against 4 times the `maxm`:
+
+| `maxm`, t | 8 factors per step (before) | Chebyshev |
+|---|---|---|
+| 24, 1 | 4.4 s, 6.7e-4 | 0.86 s, 8.0e-4 |
+| 24, 3 | 5.4 s, 6.7e-3 | 1.4 s, 7.6e-3 |
+| 60, 1 | 23.8 s, 3.9e-5 | 2.0 s, 1.0e-5 |
+| 60, 3 | 85.6 s, 1.6e-4 | 20.6 s, 1.4e-4 |
+
+With the two solves of the band, as `exponential(-1j*t*h, wf)` runs, `maxm`
+60 takes 5 to 6 s against 19 to 26 s at t = 1, and 12 s against 70 s at
+t = 3.
+
+`evolve_WF` takes one recursion for all the times inside a step. 41 times up to
+t = 4 on the same chain at `maxm=60` take 22 to 41 s against 106 to 115 s. A real or
+complex exponent keeps the factors: exp(tau H) of a low state with tau > 0
+grows, and it amplifies the truncations of the vectors along the steps, up to
+1e-3 of the result on 8 sites against 2e-8 with the factors. The anneal of a
+thermal state was tried too. With |tau| w of 0.5 per step it has the same
+accuracy, 1.5 times faster on v3 and slower on `"python"`, so it was left.
+v2 has no such sum and keeps the factors.
 
 **On a device** `kpmdevice.py` has its own kernels (`_sketched_step`), one
 per site. The last sweep carries the metric of the left part, so nothing is
@@ -12472,7 +12530,7 @@ times per step at `nkry=20`. One pass left the basis non-orthogonal by
 The final combination is one sum too, and the first of the N root steps,
 which starts from B|GS> at every frequency and for both signs of eta,
 builds its basis once per correlator, once per Krylov dimension.
-`"deterministic"` and a sector keep the pairwise route. On 14 sites with
+`"deterministic"`, and a sector on v3, keep the pairwise route. On 14 sites with
 couplings of range 4 (v3, `maxm=40`,
 N=8, one frequency, the three routes timed in one series) one frequency
 took 178.5 s with the density matrices, 58.6 s with the sketched apply
