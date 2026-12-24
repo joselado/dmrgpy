@@ -121,3 +121,24 @@ def test_one_body_density_matrix(model, version):
     for mode in ("ED", "DMRG"):
         got = (1.3*c.get_gs(mode=mode)).get_dm(inds=inds)
         assert np.max(np.abs(got - 1.69*exact)) < 1e-5
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("sector", [None, 2])
+def test_thermal_two_particle_density_matrix(version, sector):
+    """Against ED, whose trace is <N(N-1)>/2"""
+    n, T = 5, 0.6
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = sum(-np.exp(0.3j)*c.Cdag[i]*c.C[i+1]
+            - np.exp(-0.3j)*c.Cdag[i+1]*c.C[i] + 0.8*c.N[i]*c.N[i+1]
+            for i in range(n-1))
+    c.maxm = 60
+    c.set_hamiltonian(h + sum((0.3*i - 1.0)*c.N[i] for i in range(n)))
+    if sector:
+        c.set_conserved_sector(Nf=sector)
+    exact = c.get_two_particle_density_matrix(T=T, mode="ED")
+    N = sum(c.N)
+    assert np.trace(exact) == pytest.approx(
+        c.vev(0.5*(N*N - N), T=T, mode="ED"), abs=1e-9)
+    got = c.get_two_particle_density_matrix(T=T)
+    assert np.max(np.abs(got - exact)) < 1e-5

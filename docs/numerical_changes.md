@@ -6849,6 +6849,8 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   of $\langle a_j^\dagger a_i\rangle$ there now, with the modes of `get_gr` on
   a mixed chain (`tests/test_holes_thermal_nh_2026_12_24.py`, also for the
   next one).
+- `get_two_particle_density_matrix(T=T)` raised, and is the thermal average
+  now, on v3, `"python"` and ED, also in a conserved sector.
 
 ## Sketched sums in a conserved sector, 2026-12-24
 
