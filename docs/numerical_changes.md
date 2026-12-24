@@ -6749,3 +6749,11 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `applyinverse` by two-site sweeps (`inverse_solver="sweep"`, the default for
   a shifted Hermitian H): the same cure, from a residual of 0.26 to 1e-11 on
   that state (`::test_inverse_by_sweeps_on_one_particle`).
+
+## Sketched sums in a conserved sector, 2026-12-24
+
+On `"python"`, in a conserved sector, one apply, one sum of 4 states or
+more, BiCGSTAB and ROOTN take the random sketch now, projected on the
+sector. Where `maxm` cuts, the numbers move within the error of the
+truncation (`tests/test_sketch_sector.py`). `compress_method="deterministic"`
+gives the old ones.

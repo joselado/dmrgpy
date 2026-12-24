@@ -1401,6 +1401,7 @@ COMPRESS_METHODS = ("auto", "deterministic", "sketch")
 # and 1.05. On v3 the sum of 2 is faster too (chain_session.h).
 SKETCH_APPLY_BOND = 3
 SKETCH_SUM_STATES = 3
+SKETCH_SUM_STATES_SECTOR = 4    # with the projection on the sector
 SKETCH_PRODUCT_BOND = 100
 
 

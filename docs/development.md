@@ -12415,12 +12415,23 @@ MPO), and runs in float64 when the ratios of the coefficients are real too.
 The phase goes back to the last site. One sum takes 2 to 3 times less.
 
 **Conserved sectors.** A sketch mixes the charges of the directions it
-drops, up to 1e-3 of the weight in one step where `kpmmaxm` cuts, so it is
-off in a sector. The exception is the KPM recursion of `"python"`, whose
-vectors are projected into the sector at every step (`_kpm_project`). With
-the projection the curves on 12 sites have the error of the density matrix,
-also with mu=12, where a leak would grow. v3 holds a sector by QN blocks,
-and the sketch has none.
+drops, up to 1e-3 of the weight in one step where `maxm` cuts. On
+`"python"` every sketched sum of a sector is therefore projected on the
+sector of its first state (`Chain._sketched_sum`, `Grading.sector_of`,
+`Grading.project`): applies, sums, BiCGSTAB, ROOTN, KPM and NH-KPM. A
+result with more than `SKETCH_LOSS_MAX` = 1e-2 of its weight outside, that
+of a charged operator without a stated target, is formed by the
+deterministic route instead. The charge is then exact to rounding, and the
+error is that of the density matrices. A t-V chain of 20 sites with range 3
+at `maxm=40` applies H in 59 ms against 545 ms, and ROOTN on 10 sites at
+`maxm=24` takes 9.0 s against 42.7 s (spins) and 34.2 s (fermions). A sum
+takes the sketch from 4 states (`SKETCH_SUM_STATES_SECTOR`). The subspace
+expansion, CLIK-MPS and the MPO products have no projection and stay
+deterministic there. v3 holds a sector by QN blocks, and the sketch has
+none. Two things were tried and dropped: a sketch inside the charge blocks
+for every sum (as `blockkpm.py` does for KPM) is slower than the dense one
+with the projection up to a bond dimension of 64 and equal at 100, and one
+number of samples per bond gains less than 2%.
 
 **On a device** `kpmdevice.py` has its own kernels (`_sketched_step`), one
 per site. The last sweep carries the metric of the left part, so nothing is
@@ -12472,7 +12483,7 @@ times per step at `nkry=20`. One pass left the basis non-orthogonal by
 The final combination is one sum too, and the first of the N root steps,
 which starts from B|GS> at every frequency and for both signs of eta,
 builds its basis once per correlator, once per Krylov dimension.
-`"deterministic"` and a sector keep the pairwise route. On 14 sites with
+`"deterministic"`, and a sector on v3, keep the pairwise route. On 14 sites with
 couplings of range 4 (v3, `maxm=40`,
 N=8, one frequency, the three routes timed in one series) one frequency
 took 178.5 s with the density matrices, 58.6 s with the sketched apply

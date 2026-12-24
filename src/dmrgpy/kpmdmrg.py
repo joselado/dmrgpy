@@ -331,7 +331,7 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
-    push_compress_method(self,projected=True)
+    push_compress_method(self)
     bound = None # ||vi|| ||vj||, when the checks below compute it
     if self.kpm_energy_truncate and self.itensor_version==3:
         # v3's own independent method (see _sync_kpm_energy_truncation's
@@ -495,7 +495,7 @@ def general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,accelerate):
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
-    push_compress_method(self,projected=True)
+    push_compress_method(self)
     # Energy truncation is deliberately forced off here: it is defined
     # only for the (A,B) dynamical correlator, whose Chebyshev recursion
     # is driven by the ground-state-anchored rescaled *Hamiltonian*. This

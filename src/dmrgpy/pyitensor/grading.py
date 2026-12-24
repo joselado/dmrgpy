@@ -242,6 +242,20 @@ class Grading:
                 return False
         return True
 
+    def sector_of(self, psi):
+        """The sector [(name, charge), ...] of a graded state, read off the
+        labels of its last link and the nonzero entries of its last tensor;
+        None for a state without labels, or with several charges there."""
+        arr, left, _, _ = _site_array(psi, self.n)
+        ql = np.zeros_like(self.target) if left is None else self._labels(left)
+        if ql is None:
+            return None
+        a, s, _ = np.nonzero(bk.to_host(arr))
+        q = np.unique(ql[a] + self.site_q[self.n - 1][s], axis=0)
+        if len(q) != 1:
+            return None
+        return [(k, int(v)) for k, v in zip(self.names, q[0])]
+
     def grade(self, psi, tol=LOSS_TOL):
         """Bring psi, in place, to the graded form is_graded() tests,
         keeping its orthogonality centre, its norm and its bond dimensions

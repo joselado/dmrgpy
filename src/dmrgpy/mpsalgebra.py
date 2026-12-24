@@ -458,16 +458,15 @@ def check_compress_method(method):
     return method
 
 
-def push_compress_method(self,projected=False):
+def push_compress_method(self):
     """Send compress_method to the session: how KPM, NH-KPM, the BiCGSTAB
     inverse, an MPO applied to a state, a product of MPOs and a sum of
     states are truncated. "auto", "deterministic" or "sketch"
     (arXiv:2504.06475), the last on itensor_version="python" and 3 only;
     the other backends have the deterministic truncation alone. In a
-    conserved sector the sessions take the deterministic one, since a
-    sketch has no charge blocks, but for the KPM recursion of "python",
-    which projects every vector into its sector (projected=True: the caller
-    is that recursion, so there is nothing to warn about)."""
+    conserved sector "python" projects every sketched state on the sector,
+    and v3 takes the deterministic truncation, since a sketch has no charge
+    blocks."""
     method = check_compress_method(self.compress_method)
     if self.itensor_version in ("python",3):
         self._session.set_compress_method(method)
@@ -475,12 +474,13 @@ def push_compress_method(self,projected=False):
         raise NotImplementedError("compress_method='sketch' is implemented "
                 "for itensor_version='python' and 3 only (got "
                 "itensor_version=%r)"%(self.itensor_version,))
-    if projected and self.itensor_version=="python": return
-    if method=="sketch" and getattr(self,"conserved_sector",None):
+    if (method=="sketch" and self.itensor_version==3
+            and getattr(self,"conserved_sector",None)):
         import warnings
-        warnings.warn("compress_method='sketch' works on dense sites only: "
-                "the deterministic truncation is used in the sector %s"
-                %(self.conserved_sector,),RuntimeWarning,stacklevel=3)
+        warnings.warn("compress_method='sketch' works on dense sites only on "
+                "itensor_version=3: the deterministic truncation is used in "
+                "the sector %s"%(self.conserved_sector,),RuntimeWarning,
+                stacklevel=3)
 
 
 def resolve_inverse_solver(self,A=None):
