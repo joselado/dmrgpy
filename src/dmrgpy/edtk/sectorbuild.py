@@ -446,8 +446,9 @@ def expectation(obj,terms,v):
         Y = np.moveaxis(Av.reshape(shape+[rest]),at,range(len(at)))
         if string: s = s.reshape(X.shape[len(at):])
         # the digits of a local state, from its offset in the full index
-        ir = np.array([(r//strides[k])%dims[k] for k in inner]).T
-        iq = np.array([(q//strides[k])%dims[k] for k in inner]).T
+        # (no digit for a number times the identity)
+        ir,iq = [np.array([(x//strides[k])%dims[k] for k in inner],
+                 dtype=np.int64).reshape(len(inner),len(x)).T for x in (r,q)]
         for (a,b,c) in zip(ir.tolist(),iq.tolist(),val):
             Y[tuple(a)] += (c*s if string else c)*X[tuple(b)]
     return np.complex128(np.vdot(v,Av))
