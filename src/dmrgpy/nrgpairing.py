@@ -2215,10 +2215,13 @@ def _junction_start(start, Dl, tD, eps0, D, signs=None):
                                     Sd, D, info, mod=2, **kw)
 
 
-def _tip_operators(start, tip):
-    """The tip of a cluster shell and its operators, name + "_up" and,
-    when the shell holds it, name + "_dn" (dense_cluster_blocks with
-    tips= gives the up spin only)."""
+def _tip_operators(start, tip, both=True):
+    """The tip of a cluster shell, its operators, name + "_up" and, when
+    the shell holds it, name + "_dn" (dense_cluster_blocks with tips=
+    gives the up spin only), and the shell that holds them. Without the
+    spin flip, as in a field, twice the spin up is not the sum over spin,
+    so with both the spin-down partner of the tip (StartShell.down)
+    joins, and an unknown one warns."""
     tips = sorted(name[:-3] for name in start.ops if name.endswith("_up"))
     if tip is None:
         if len(tips) != 1:
@@ -2227,9 +2230,27 @@ def _tip_operators(start, tip):
         tip = tips[0]
     if tip not in tips:
         raise ValueError("tip must be one of %s, got %r" % (tips, tip))
-    names = [tip + "_up"] + ([tip + "_dn"] if tip + "_dn" in start.ops
-                             else [])
-    return tip, names
+    up, dn = tip + "_up", tip + "_dn"
+    if dn in start.ops:
+        return tip, [up, dn], start
+    down = getattr(start, "down", None)
+    if down is None or not both: # the spin flip gives the other spin
+        return tip, [up], start
+    if up not in down:
+        warnings.warn("junction_poles: the cluster breaks the spin flip (a "
+                      "magnetic field?), and the spin-down partner of %s is "
+                      "not known, so twice its spectrum is not the sum over "
+                      "spin; give %s in ops= too, or take the blocks from "
+                      "dense_cluster_blocks" % (up, dn), RuntimeWarning,
+                      stacklevel=4)
+        return tip, [up], start
+    blocks, dq, _ = down[up]
+    st = nrgspectral.StartShell(
+        start.E, start.F, dict(start.ops, **{dn: blocks}),
+        dict(start.shift, **{dn: dq}), omega=start.omega, info=start.info,
+        F2=getattr(start, "F2", None), Sp=getattr(start, "Sp", None),
+        F3=getattr(start, "F3", None))
+    return tip, [up, dn], st
 
 
 @capabilities.experimental("stm.nrg_junction")
@@ -2281,11 +2302,15 @@ def junction_poles(start, Delta, Gamma, tip=None, n=None, Lambda=4.0, D=0.5,
     full density matrix with its own pairing (site_log_partition).
 
     The output is that of pairing_poles for the spectral function of
-    a_s^dag of the tip (one spin, a_up, when the shell holds the up
-    operator only; info["spin_factor"] = 2 then gives the sum over spin
-    at zero field), with the smallest gap as the gap of the subgap peaks,
-    the bound levels and the mesh (a quasiparticle in the lead of the
-    smallest gap is the lowest continuum state). info also holds leads
+    a_s^dag of the tip, times info["spin_factor"] the sum over spin: one
+    spin, a_up, with the factor 2 when the shell holds the up operator
+    only and the spin flip is a symmetry; both spins with the factor 1
+    when the shell holds both, or when the cluster breaks the flip, as in
+    a magnetic field, where the spin-down operator joins by itself
+    (info["operators"], by_spin for each of them). The gap of the subgap
+    peaks, the bound levels and the mesh is the smallest one (a
+    quasiparticle in the lead of that gap is the lowest continuum state).
+    info also holds leads
     (Delta, Gamma, tD, phase and gap of each lead); current, dF/dphi_c
     of every lead, the Josephson current in units of 2e/hbar
     (josephson_current), by the full density matrix at T; current_sum,
@@ -2315,7 +2340,8 @@ def junction_poles(start, Delta, Gamma, tip=None, n=None, Lambda=4.0, D=0.5,
                              "and the mesh itself, so it does not take %s="
                              % key)
     K, Dl, G = _junction_leads(start, Delta, Gamma)
-    tip, names = _tip_operators(start, tip)
+    tip, names, start = _tip_operators(start, tip,
+                                       kwargs.pop("_both_spins", True))
     run = _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T,
                         su2, step, wilson, stop_gap, kwargs,
                         bins_per_decade=bins_per_decade, gap_bins=gap_bins)
@@ -2453,8 +2479,10 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=None,
     the result is the continuum, with the subgap peaks as a list (info)
     or as Lorentzians of half width delta_sub; at T > 0 it is dI/dV with
     the Fermi function of a normal tip. The curve is times spin_factor,
-    by default that of the poles (2 for a shell with the up operator
-    only, the sum over spin at zero field). The continuum is broadened in
+    by default that of the poles, which makes it the sum over spin, also
+    for a cluster in a field (junction_poles); 2 is the same for a shell
+    with the up operator only, and another value then multiplies the spin
+    up alone. The continuum is broadened in
     xi of the smallest gap, so with two different gaps the edge of the
     larger one is broadened as a line at finite energy. A normal lead
     (no gap) has no curve here; its poles are those of junction_poles.
@@ -2499,12 +2527,18 @@ def junction_spectrum(es, start, Delta, Gamma, tip=None, T=0.0, nz=None,
                E_sub=[], E_parity=[], E_gs=[], parity_gs=[], weights=[],
                sum_rule=[], total=[], omega0=[], poles=[])
     A = np.zeros(len(es))
+    summed = spin_factor is None or float(spin_factor) == 2.0
     for zk in out["z"]:
         _, _, inf = junction_poles(start, Delta, Gamma, tip=tip, z=zk,
                                    keep=keep, T=T,
                                    bins_per_decade=bins_per_decade,
-                                   gap_bins=gap_bins, check=False, **kwargs)
-        f = inf["spin_factor"] if spin_factor is None else float(spin_factor)
+                                   gap_bins=gap_bins, check=False,
+                                   _both_spins=summed, **kwargs)
+        # both spins of a shell that holds the up operator only: their sum
+        # is what spin_factor = 2 asks for
+        joined = summed and any(x not in start.ops for x in inf["operators"])
+        f = (inf["spin_factor"] if spin_factor is None or joined
+             else float(spin_factor))
         Az, w0 = pairing_curve(es, inf, T=T, b=b, omega0=omega0,
                                delta_sub=delta_sub)
         A = A + f*Az

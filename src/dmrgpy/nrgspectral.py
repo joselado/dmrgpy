@@ -189,8 +189,9 @@ class StartShell(object):
     down (None by default) is set by fermion_impurity_shell when the spin
     flip is not a symmetry of the shell, as in a magnetic field: {name of
     a spin-up operator: (blocks, shift, anti) of its spin-down partner},
-    without the operators whose partner is not known. impurity_didv sums
-    both spins then, instead of twice the spin up."""
+    without the operators whose partner is not known. impurity_didv and
+    nrgpairing.junction_poles sum both spins then, instead of twice the
+    spin up."""
 
     def __init__(self, E, F, ops, shift, anti=None, omega=1.0, info=None,
                  F2=None, Sp=None, F3=None, D=None, obs=None):
@@ -6449,11 +6450,11 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
             cut = above[0]
             above = above[1:]
         if cut + snap >= top:
-            asked = cut - K0
+            reach = cut - K0
             cut = top - 2*snap
             warnings.warn("fermion_impurity_shell: the window %.6g reaches "
                           "past the states E holds (%s); it is cut at %.6g"
-                          % (asked, why, cut - K0), RuntimeWarning,
+                          % (reach, why, cut - K0), RuntimeWarning,
                           stacklevel=2)
     nk = {lab: int(np.sum(k <= cut + snap)) for lab, k in K.items()}
     nk = {lab: n for lab, n in nk.items() if n > 0}
@@ -6520,7 +6521,7 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     if any(a is None for a in anti.values()):
         anti = None
     partner = None
-    if broken and not parity and frame is None and not even_ops:
+    if broken and frame is None and not even_ops:
         partner = {name: ({(lab_of(up), lab_of(lo)): M.T for (lo, up), M
                            in cutb(_as_blocks(down[name]), -1).items()},
                           (1, -1), None if anti is None else anti[name])
@@ -6560,6 +6561,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         if anti is not None:
             anti = {name: {lab: float(norms[name])*np.eye(len(e))
                            for lab, e in Em.items()} for name in anti}
+        if partner is not None:
+            partner = {name: (_merge_blocks(b, where, Em), dq,
+                              None if anti is None else anti[name])
+                       for name, (b, dq, _) in partner.items()}
         if Sps is not None: # {(lo, up): <up|S^+|lo>}, merged as (up, lo)
             Sps = {(lo, up): M for (up, lo), M in _merge_blocks(
                 {(up, lo): M for (lo, up), M in Sps.items()}, where,
