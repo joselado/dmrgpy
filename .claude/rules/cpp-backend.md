@@ -259,6 +259,18 @@ of the target are the same set of files, so add a new header folder to both
   Sz=N/2 sector, so no noise term can move it and its energy is the correct
   answer for that sector. It says nothing about QN mode from a non-trivial
   in-sector start, which is what the opt-in sector mode below actually does.
+- **An Sz sector of electrons on spinless modes takes more noise.** There
+  (`sector_spins_`, `Spinful_Fermionic_Chain` and
+  `Mixed_Spin_Fermion_Chain`) every hopping skips a site, and only
+  ITensor's noise term brings a charge that is missing on two neighboring
+  bonds into the bonds. The default noise 1e-7 is of the order of the
+  weights that `maxm` discards, so the charge was cut again: 12 orbitals at
+  Nf=10, Sz=-6 and `maxm=40` stopped 7e-4 above the native chain, and 20
+  orbitals at half filling and `maxm=80` 1.2e-4, also after 30 sweeps, with
+  no warning. `open_spin_charges` puts at least 1e-4 in the first half of
+  the sweeps of a fresh ground state and of the excited states. Do NOT drop
+  it. The twin on `"python"` is `qndmrg.MIX_WEIGHT`
+  (`test_interleaved_sz_sector.py::test_twelve_orbitals_agree_with_the_native_chain`).
 - **Opt-in conserved-sector (QN) mode.**
   `Many_Body_Chain.set_conserved_sector(Nf=6)`/`(Sz=0)`/`(Nf=8,Sz=0)` (off
   by default, no-args clears it) confines the whole calculation to one

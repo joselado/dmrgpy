@@ -1542,6 +1542,7 @@ class Chain
         else if (has_sector_) floor_dim = maxm_;
         auto sweeps = make_sweeps_ramped(nsweeps_,maxm_,floor_dim);
         bool fresh = !have_wf0_;
+        if (fresh) open_spin_charges(sweeps);
         if (!have_wf0_)
             {
             if (dmrg_method_=="CBE") reject_sector("dmrg_method='CBE'"); // cbe.h is dense-only
@@ -1779,6 +1780,7 @@ class Chain
         if (!have_H_) throw std::runtime_error("Chain::excited_states called before set_hamiltonian");
         if (!have_wf0_) gs_energy(); // ensure a ground state is available
         auto sweeps = make_sweeps();
+        open_spin_charges(sweeps);
         std::vector<MPS> wfs;
         auto psi0 = wf0_;
         psi0.normalize();
@@ -15982,6 +15984,22 @@ class Chain
 
     Sweeps
     make_sweeps() const { return make_sweeps(nsweeps_,maxm_); }
+
+    // In an Sz sector of electrons on spinless modes (sector_spins_) every
+    // hopping skips a site, and only the noise term brings a charge that
+    // is missing on two neighboring bonds into the bonds. The default noise
+    // is of the order of the weights that maxm_ discards, so a missing
+    // charge was cut again: a 12-orbital Hubbard chain at Nf=10, Sz=-6 and
+    // maxm=40 stopped 7e-4 above the native chain, and 20 orbitals at half
+    // filling and maxm=80 1.2e-4, also after 30 sweeps. The first half of
+    // the schedule therefore takes at least this noise.
+    void
+    open_spin_charges(Sweeps& sweeps) const
+        {
+        if (sector_spins_.empty() || !h_skips_a_site_) return;
+        for (int sw=1;sw<=sweeps.nsweep()/2;sw++)
+            sweeps.setnoise(sw,std::max(sweeps.noise(sw),1e-4));
+        }
 
     // Ground-state sweep schedule with a bond-dimension ramp: instead of
     // running every sweep at the full target maxdim, grow the bond
