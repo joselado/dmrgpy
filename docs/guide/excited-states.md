@@ -156,7 +156,8 @@ gapc = fc.get_charge_gap(d=1) + fc.get_charge_gap(d=-1)    # charge gap
 
 `d=2` is the cost of adding a pair, and `d=-2` of removing one. The
 [conserved sectors](ground-state.md#fixed-particle-number-or-fixed-magnetization)
-give the same energies directly, $E_0(N)$ for each $N$.
+give the same energies directly, $E_0(N)$ for each $N$. On a `Bosonic_Chain`
+the same call adds or removes bosons.
 
 ## Generalized eigenvalue problem
 

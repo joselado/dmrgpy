@@ -98,6 +98,13 @@ class Bosonic_Chain(Many_Body_Chain):
         d2 = correlator.profile_vevs(self,[self.N[i]*self.N[i]
                 for i in range(self.ns)],**kwargs) # one sweep on "python" and v3
         return d2.real-d**2
+    def get_charge_gap(self,**kwargs):
+        """E0(N+d) - E0(N), the energy to add d bosons (d=1 by default) to
+        the ground state, with the keywords of
+        Fermionic_Chain.get_charge_gap (gap.charge_gap)"""
+        from . import gap
+        return gap.charge_gap(self,sum(self.N),
+                sum(m-1 for m in self.maxnb),charge="Nb",**kwargs)
     def get_sector_charge_operators(self):
         """A bosonic chain conserves the total boson number"""
         return {"Nb":sum(self.N)}
