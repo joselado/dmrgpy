@@ -6794,6 +6794,10 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   `"python"`.
 - `get_excited_states` of a non-Hermitian H warns when `maxm` truncated the
   search, since a level between the returned ones can then be missing.
+- On v3, a sector of `Nf` alone on a chain with spins could stop above the
+  ground state (3.6e-4 at 12 sites and `maxm=80`). Its sweeps take a noise of
+  at least 1e-5 now
+  (`tests/test_mixed_nf_sector.py::test_both_backends_agree_at_a_larger_size`).
 - In a sector of `Sz` on `"python"`, `vev(Sx[i]*Sx[i])` raised, since the
   S+S+ of its expansion was refused though it is zero on a spin 1/2.
 - `get_dynamical_correlator(mode="ED", T=T)` raised without `submode="ED"`,

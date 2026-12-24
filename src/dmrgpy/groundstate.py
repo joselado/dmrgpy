@@ -1109,10 +1109,28 @@ def unit_copy(wf):
     return wf*(1.0/np.sqrt(n2))
 
 
+# The least noise of the v3 sweeps in a sector where some sites carry none of
+# its charges (the spins of a Kondo chain at fixed Nf). At the default 1e-7,
+# 12 sites at maxm=80 stopped 3.6e-4 above the ground state in 5 of 7 runs;
+# at 1e-6 and above in none. A chain where every site has a charge does not.
+NEUTRAL_NOISE = 1e-5
+
+
+def _has_neutral_sites(self):
+    """Whether some site carries none of the charges of the sector"""
+    if not self.conserved_sector: return False
+    from .pyitensor.sites import offered_qn_names
+    return any(not set(own)&set(self.conserved_sector) for own in
+               offered_qn_names(list(self.sites),self._site_spins()))
+
+
 def _session_parameters(self):
     """Hand the chain's solver parameters to the session (every entry
     point that may sweep needs them)."""
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+    noise = self.noise
+    if self.itensor_version==3 and _has_neutral_sites(self):
+        noise = max(noise,NEUTRAL_NOISE)
+    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     # Bond-dimension ramp for the ground-state sweep schedule, see
