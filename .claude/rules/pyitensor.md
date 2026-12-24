@@ -119,6 +119,10 @@ below.
   (`::test_upper_band_edge_of_an_easy_axis_antiferromagnet`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
+- The KPM recursion runs on charge blocks (`blockkpm.py`) when the vectors
+  have one value of a conserved charge and the bond can reach 48; each block
+  has its own number of samples, drawn again when it is too small
+  (`test_block_kpm.py`).
 - The late sweeps of a plain ground state run on charge blocks
   (`qndmrg.plain_sweeps`), after one dense sweep at the full `maxm`, and only
   when two-site updates can open every charge; do NOT drop that test
@@ -645,6 +649,28 @@ Since 2026-12-24 `Chain.excited_states` takes the blocks too
   with no sign of it. Do NOT serve such a chain here.
 - `dmrg._PenalizedSchedule` holds the budgets, the noise of the first sweep
   and the stop for both routes. Change them there.
+
+## The KPM recursion runs on charge blocks
+
+Since 2026-12-24 `Chain._kpm_moments` tries `blockkpm.moments` first on numpy,
+in a sector or not, when the bond can reach `MIN_BOND`. It is the sketched
+sum of `sketch.py` inside the charge blocks: a random product state,
+contracted with the sites on the left of a bond, gives on every right index
+only its part in the charge of that index, so one set of product states
+samples every charge. What is load-bearing:
+
+- Each charge gets 1.5 times its own dimension in samples, from the bonds of
+  the last vectors with room to grow (`GROWTH`). A block that outgrows its
+  samples is drawn again (`short` in `_pass`); do NOT drop that test.
+- H|a> and |b> are formed as one small matrix per charge and site state
+  (`_site`). Kept apart they take fewer multiplications and ten times more
+  numpy calls, and the route was then slower than the dense one at bond 40.
+- The recursion is real when H is, and the vectors are up to a phase, which
+  is taken out first (`_phase`) and put back in the moments of a pair.
+- A vector that mixes charges (Sx|GS>) takes the dense recursion, and so do
+  the energy truncation, `compress_method="deterministic"` and a device.
+- At equal `kpmmaxm` the truncation gap is up to 3 times smaller than that of
+  the dense sketch.
 
 ## The late sweeps of a plain ground state are block-sparse
 

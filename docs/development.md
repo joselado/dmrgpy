@@ -4630,6 +4630,13 @@ left, so it gives the truncation of the exact route, and two random
 reading that `sum_many`'s exact route keeps only the last operand on a
 one-site chain; that is not changed yet.
 
+**The KPM recursion on charge blocks (`blockkpm.py`).** The Chebyshev vectors
+of a pair whose operators have a definite charge keep it, so the recursion of
+`Chain._kpm_moments` runs on the nonzero blocks when H conserves a charge and
+the bond can reach 48. Each step is one sketched sum (4.17) inside the blocks,
+in reals when H and the vectors are real up to a phase. The dense recursion
+serves the rest. `blockkpm.ENABLED = False` turns it off.
+
 **The late sweeps of a plain ground state on charge blocks
 (`qndmrg.plain_sweeps`).** After the bond ramp and one dense sweep at the full
 bond dimension, `dmrg.dmrg` converts H and the state to blocks (`blocks.py`,

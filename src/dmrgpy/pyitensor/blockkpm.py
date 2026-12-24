@@ -21,16 +21,18 @@ apart takes fewer multiplications and ten times more calls.
 """
 
 import numpy as np
+from scipy.linalg import lapack as _lapack
 
 from . import blocks as _blocks
 from . import qndmrg as _qn
-from .sketch import _host_eigh, _qr, random_states, sketch_dim
+from .sketch import _qr, random_states, sketch_dim
 from .svd import _truncate
 
-# False takes the dense recursion, "always" skips the estimate of the cost.
+# False takes the dense recursion, "always" skips the test of the size.
 ENABLED = True
-# The largest bond dimension of the recursion below which it stays dense.
-MIN_MAXDIM = 16
+# The recursion stays dense when no bond of it can reach this dimension: the
+# two routes take the same time at 40 to 60, and the blocks half of it at 100.
+MIN_BOND = 48
 # The largest weight outside its charge that a vector may lose here.
 LEAK_MAX = 1e-9
 LEAK_CUTOFFS = 100
@@ -99,6 +101,15 @@ def _site(hx, ix, H, j, left, right, dtype):
 
 def H_qs(hx, ix, j):
     return (hx or ix)[1].qs[j]
+
+
+def _eigh(g):
+    """Eigenvalues, ascending, and eigenvectors of a Hermitian matrix. The
+    blocks are small, and LAPACK called directly takes a fifth to a half of
+    the time of scipy.linalg.eigh below 20 rows."""
+    f = _lapack.zheevd if np.iscomplexobj(g) else _lapack.dsyevd
+    v, u, info = f(g)
+    return (v, u) if info == 0 else np.linalg.eigh(g)
 
 
 def combine(terms, H, maxdim, cutoff, rng, dtype, guess):
@@ -178,47 +189,49 @@ def _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess):
             kept[j - 1][Q] = u.shape[1]
             number[j - 1][Q] = (k, rank)
     # left to right: the cut, on the Schmidt values
-    st = _qn._BlockState(n, qs, kept, [None]*(n + 1), np.dtype(dtype))
-    for j in range(1, n + 1):
-        st.set_right_fused(j, sites[j], _qn._right_layout(kept[j], qs[j]))
+    st = _qn._BlockState(n, qs, [kept[0]] + [None]*(n - 1) + [kept[n]],
+                         [None]*(n + 1), np.dtype(dtype))
     carry, short = {0: np.ones((1, 1), dtype=dtype)}, None
     for j in range(1, n + 1):
-        st.A[j] = {(q, s): carry[q] @ B for (q, s), B in st.A[j].items()
-                   if q in carry}
-        st.bonds[j - 1] = {q: c.shape[0] for q, c in carry.items()}
+        lay = _qn._right_layout(kept[j], qs[j])
+        moved = {q: c @ sites[j][q] for q, c in carry.items()}
         if j == n:
+            st.set_right_fused(n, moved, lay)
             break
-        lay = _qn._left_layout(st.bonds[j - 1], qs[j])
+        rows, parts = {}, {}
+        for q, M in moved.items():
+            for (s, Q), (o, d) in lay[q][0].items():
+                r = rows.get(Q, 0)
+                parts.setdefault(Q, []).append(((q, s), r, M[:, o:o + d]))
+                rows[Q] = r + M.shape[0]
         fac = []
-        for Q in sorted(st.bonds[j]):
-            if Q not in lay:
-                continue
-            m = st.left_fused(j, Q, lay)
-            g = m.conj().T @ m
-            v, u = _host_eigh(0.5*(g + g.conj().T))
-            fac.append((Q, m, np.sqrt(np.clip(v, 0.0, None)), u))
+        for Q in sorted(parts):
+            m = np.concatenate([x for _, _, x in parts[Q]], axis=0)
+            v, u = _eigh(m.conj().T @ m)
+            fac.append((Q, m, np.sqrt(np.maximum(v[::-1], 0.0)), u[:, ::-1]))
         s = np.concatenate([f[2] for f in fac])
-        owner = np.concatenate([np.full(len(f[2]), k)
-                                for k, f in enumerate(fac)])
+        owner = np.repeat(np.arange(len(fac)), [len(f[2]) for f in fac])
         order = np.argsort(-s, kind="stable")
         keep, _ = _truncate(s[order], cutoff, maxdim, 1)
         if s[order[0]] > 0: # a direction of rounding has no left vector
             floor = 1e-14*s[order[0]]
             keep = max(1, min(keep, int(np.count_nonzero(s > floor))))
-        counts = np.bincount(owner[order[:keep]], minlength=len(fac))
-        left, carry = {}, {}
+        counts = np.bincount(owner[order[:keep]], minlength=len(fac)).tolist()
+        carry, A = {}, {}
         for (Q, m, sv, u), c in zip(fac, counts):
             if not c:
                 continue
             k, rank = number[j][Q]
-            if k < rank and sketch_dim(int(c)) > k:
+            if k < rank and sketch_dim(c) > k:
                 short = short or [dict(g) for g in guess]
-                short[j][Q] = max(2*short[j].get(Q, 1), int(c))
+                short[j][Q] = max(2*short[j].get(Q, 1), c)
             sc, uc = sv[:c], u[:, :c]
-            left[Q] = (m @ uc)/np.where(sc > 0, sc, 1.0)
+            left = m @ (uc/np.where(sc > 0, sc, 1.0))
             carry[Q] = sc[:, None]*uc.conj().T
+            for key, r, x in parts[Q]:
+                A[key] = left[r:r + x.shape[0]]
+        st.A[j] = A
         st.bonds[j] = {Q: c.shape[0] for Q, c in carry.items()}
-        st.set_left_fused(j, left, lay)
     return (None, short) if short else (st, guess)
 
 
@@ -287,9 +300,6 @@ def _prepare(m, vectors, tables, maxdim, cutoff):
             continue
         if len({next(iter(s.bonds[s.n])) for s in made}) > 1:
             return None # a pair in two sectors: the dense route says zero
-        if ENABLED != "always":
-            if maxdim < MIN_MAXDIM:
-                return None
         phases, dtype = [None]*len(made), complex
         if op.real:
             real = [_phase(s) for s in made]
@@ -307,6 +317,12 @@ def moments(m, vi, vj, n, maxdim, cutoff, check, tables):
     serve them. check(moment, bound) raises on a moment out of bounds."""
     if not ENABLED or not tables or m.length() < 3:
         return None
+    if ENABLED != "always":
+        dims = [len(q) for q in next(iter(tables.values()))]
+        half = min(np.prod(dims[:len(dims)//2], dtype=float),
+                   np.prod(dims[len(dims)//2:], dtype=float))
+        if min(half, maxdim) < MIN_BOND:
+            return None
     got = _prepare(m, [vi] if vj is None else [vi, vj], tables, maxdim, cutoff)
     if got is None:
         return None

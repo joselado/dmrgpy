@@ -6646,6 +6646,10 @@ error of the calculation.
 - The last sweeps of a plain ground state run on charge blocks when H
   conserves a charge. The energies move by less than 1e-11 in the chains
   that were compared (`tests/test_block_plain_gs.py`).
+- The KPM recursion runs on charge blocks when `kpmmaxm` is at least 48 and
+  the operators have a definite charge. A curve moves by its truncation
+  error: 6e-7 of the peak at `kpmmaxm=100` on 20 spins, 1.4e-5 at 60
+  (`tests/test_block_kpm.py`).
 - `get_bond_entropy` moves by rounding.
 
 ## 2026-12-24: Sz sectors of spinful fermions on spinless modes
