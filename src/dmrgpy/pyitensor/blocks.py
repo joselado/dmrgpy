@@ -187,6 +187,7 @@ class PlainCharges:
     interleaved Hubbard chain ended 2e-5 above the dense ones."""
 
     def __init__(self, sites, terms, tables):
+        self.costly = 0  # the bond dimension at which blocks did not pay
         self.sites, self.terms, self.tables = sites, terms, tables
         self._opened = {}
 

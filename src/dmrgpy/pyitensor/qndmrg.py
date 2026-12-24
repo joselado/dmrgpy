@@ -1183,7 +1183,8 @@ def plain_sweeps(psi, H, charges, sweeps, first, record, shift, quiet):
     from . import blocks
     n = psi.length()
     dims = [_link_at(psi, k, k + 1).dim for k in range(1, n)]
-    if PLAIN != "always" and max(dims) < PLAIN_MIN_BOND:
+    if PLAIN != "always" and (max(dims) < PLAIN_MIN_BOND
+                              or max(dims) <= charges.costly):
         return None
     # first the charges that the sweeps can open, read off the terms of H: the
     # interleaved Hubbard chain has none, and is asked at every late sweep
@@ -1205,6 +1206,9 @@ def plain_sweeps(psi, H, charges, sweeps, first, record, shift, quiet):
         w = [1] + [_link_at(H, k, k + 1).dim for k in range(1, n)] + [1]
         block, dense = blocks.matvec_costs(st, op, w)
         if PLAIN != "always" and block > dense:
+            # not asked again at this bond dimension: the block form of the
+            # state, made for the comparison, costs a tenth of a sweep or more
+            charges.costly = max(dims)
             return None
         energy = dmrg_blocks(st, op, sweeps, noisy_start=False,
                              record=record, shift=shift, first=first,
