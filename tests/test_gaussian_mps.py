@@ -168,6 +168,34 @@ def test_dmrg_starts_from_the_gaussian_state(itensor_version):
     assert fc.gs_energy() == pytest.approx(e_ed, abs=1e-6)
 
 
+@pytest.mark.parametrize("itensor_version,mode", [
+    pytest.param(b.values[0], "DMRG", id=str(b.id), marks=b.marks)
+    for b in BACKENDS[:2]] + [pytest.param("python", "ED", id="ED")])
+def test_in_a_conserved_sector(itensor_version, mode):
+    """The Slater determinant in its own sector of Nf, and the refusal of a
+    state of another filling and of one with pairing."""
+    n, nf = 8, 3
+    fc = fermionchain.Fermionic_Chain(n)
+    setup_backend(fc, itensor_version)
+    fc.maxm = 64
+    h = _hopping(n, seed=2)
+    e, u = np.linalg.eigh(h)
+    cm = u[:, :nf].conj() @ u[:, :nf].T
+    H = sum(h[i, j]*fc.Cdag[i]*fc.C[j] for i in range(n) for j in range(n)
+            if h[i, j] != 0)
+    fc.set_hamiltonian(H)
+    fc.set_conserved_sector(Nf=nf)
+    wf = fc.get_gaussian_state(h=h, nf=nf, eigval_cutoff=1e-12, mode=mode)
+    assert abs(wf.dot(wf)) == pytest.approx(1.0, abs=1e-10)
+    assert np.max(np.abs(_correlations(fc, wf, mode=mode)-cm)) < 1e-8
+    # the state has the sites of the sector, as the solved one
+    assert abs(wf.dot(fc.get_gs(mode=mode))) == pytest.approx(1.0, abs=1e-6)
+    with pytest.raises(ValueError, match="sector"):
+        fc.get_gaussian_state(h=h, nf=nf+1, mode=mode)
+    with pytest.raises(ValueError, match="sector"):
+        fc.get_gaussian_state(h=h, delta=_kitaev(n)[1], mode=mode)
+
+
 def test_truncation_warns():
     n, nf = 12, 6
     fc = fermionchain.Fermionic_Chain(n)
@@ -194,10 +222,6 @@ def test_bad_input_raises():
         fc.get_gaussian_state(h=h, nf=2, gutzwiller=True)
     with pytest.raises(TypeError):
         fc.get_gaussian_state(h=h, nf=2, eigvalcutoff=1e-9)
-    fc.set_conserved_sector(Nf=2)
-    with pytest.raises(ValueError, match="conserved-sector"):
-        fc.get_gaussian_state(h=h, nf=2)
-    fc.set_conserved_sector()
     fc.hamiltonian = None
     with pytest.raises(ValueError, match="set_hamiltonian"):
         fc.get_gaussian_state(h=h, nf=2, mode="ED")

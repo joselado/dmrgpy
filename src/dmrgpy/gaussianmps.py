@@ -234,14 +234,39 @@ def _check_chain(chain, gutzwiller):
         raise TypeError("get_gaussian_state needs a Fermionic_Chain or a "
                         "Spinful_Fermionic_Chain (spinless sites); the "
                         "native spinful chain is not supported")
-    if getattr(chain, "conserved_sector", None):
-        raise ValueError("get_gaussian_state: conserved-sector mode (%s) is "
-                         "not supported; build the state on dense sites, "
-                         "with the sector cleared by set_conserved_sector()"
-                         % (chain.conserved_sector,))
     if gutzwiller and not _is_spinful(chain):
         raise ValueError("get_gaussian_state: gutzwiller=True needs a "
                          "Spinful_Fermionic_Chain")
+
+
+def _check_sector(chain, kind, cm):
+    """Refuse a state of another particle number than the sector's, or of
+    none. The other charges are read off the state when it enters the
+    sector."""
+    nf = (getattr(chain, "conserved_sector", None) or {}).get("Nf")
+    if nf is None:
+        return
+    if kind == "bdg":
+        raise ValueError("get_gaussian_state: a state with pairing has no "
+                         "definite particle number, and the conserved "
+                         "sector %s fixes it; clear it with "
+                         "set_conserved_sector()" % (chain.conserved_sector,))
+    n = int(np.rint(np.trace(cm).real))
+    if n != nf:
+        raise ValueError("get_gaussian_state: a state of %d fermions is not "
+                         "in the conserved sector %s of the chain"
+                         % (n, chain.conserved_sector))
+
+
+def _to_chain(chain, arrays):
+    """The site arrays as a state of the chain, in its sector when it has
+    one; weight outside the sector raises SectorWeightError."""
+    bridge = _bridge(chain)
+    from . import mpsinterop
+    if not mpsinterop._has_sector(chain):
+        return bridge.to_mps(arrays)
+    wf = mpsinterop.from_arrays(chain, arrays)
+    return wf*(1.0/np.sqrt(wf.dot(wf).real))  # the import can drop 1e-6
 
 
 def _bridge(chain):
@@ -300,7 +325,7 @@ def _gaussian_state_dmrg(chain, kind, cm, eigval_cutoff, maxblocksize,
         warnings.warn("get_gaussian_state: the gates discarded a weight "
                       "%.3e at maxm=%d; raise maxm for the exact Gaussian "
                       "state" % (st.discarded, maxm), stacklevel=4)
-    return _bridge(chain).to_mps(st.A)
+    return _to_chain(chain, st.A)
 
 
 def _parent_ground_state(chain, ed, G):
@@ -323,10 +348,15 @@ def _parent_ground_state(chain, ed, G):
     M = ed.MO2matrix(Hp)
     if M.shape[0] <= 4096:
         M = M.toarray() if hasattr(M, "toarray") else np.asarray(M)
-        v = np.linalg.eigh(M)[1][:, 0]
+        e, v = np.linalg.eigh(M)
     else:
         from .algebra.algebra import hermitian_edge
-        v = hermitian_edge(M)[1][:, 0]
+        e, v = hermitian_edge(M)
+    if abs(e[0]+0.5*N) > 1e-4:  # the next level is one unit above -N/2
+        raise ValueError("get_gaussian_state: the state is not in the "
+                         "conserved sector %s of the chain"
+                         % (chain.conserved_sector,))
+    v = v[:, 0]
     return State(np.asarray(v, dtype=complex), ed)
 
 
@@ -337,6 +367,12 @@ def _gaussian_state_ed(chain, kind, cm, gutzwiller):
                          "set_hamiltonian() first, since an ED state lives "
                          "on the ED object of the Hamiltonian")
     ed = chain.get_ED_obj()
+    if kind == "normal" and getattr(chain, "conserved_sector", None):
+        # the vacuum is outside the sector, so no product of Cdag on it
+        G = np.zeros((2*len(cm), 2*len(cm)), dtype=complex)
+        G[0::2, 0::2] = cm
+        G[1::2, 1::2] = np.eye(len(cm))-cm.conj()
+        kind, cm = "bdg", G
     if kind == "bdg":
         return _finish_ed(chain, ed, _parent_ground_state(chain, ed, cm),
                           gutzwiller)
@@ -386,12 +422,14 @@ def gaussian_state(chain, h=None, nf=None, cm=None, delta=None,
         before its mode decoupled within eigval_cutoff.
     gutzwiller: on a Spinful_Fermionic_Chain, project out every doubly
         occupied orbital, prod_i (1 - Nup_i Ndn_i), and normalize.
+    In a conserved sector the state has to belong to it: another number of
+    fermions, pairing in a sector of Nf, or a mixture of spins in one of Sz
+    raise ValueError.
     maxm, cutoff: the truncation of every gate (default: the chain's).
     mode: "DMRG" (itensor_version=3, "python", "julia_live") or "ED". ED
         builds the exact state with no circuit, so eigval_cutoff and
         maxblocksize do not apply there."""
-    from .mode import resolve_mode
-    mode = resolve_mode(chain, mode="DMRG" if mode is None else mode)
+    mode = chain.get_mode(mode="DMRG" if mode is None else mode)
     _check_chain(chain, gutzwiller)
     if (h is None) == (cm is None):
         raise ValueError("get_gaussian_state: give either h (with nf or "
@@ -410,6 +448,7 @@ def gaussian_state(chain, h=None, nf=None, cm=None, delta=None,
                 chain, bdg_correlation_matrix(chain, h, delta))
     else:
         kind, cm = "normal", correlation_matrix(chain, h, nf)
+    _check_sector(chain, kind, cm)
     if mode == "ED":
         return _gaussian_state_ed(chain, kind, cm, gutzwiller)
     if maxm is None:

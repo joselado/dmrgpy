@@ -6788,6 +6788,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_rdm(mode="ED")` and the bond entropy of an ED state raised, and are
   computed now. `get_gr` in a conserved sector raised, and runs now, in both
   modes (`tests/test_ed_reduced.py`).
+- `get_gaussian_state` raised in a conserved sector. A state with the
+  particle number of the sector is built in it now, on DMRG and ED
+  (`tests/test_gaussian_mps.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 
