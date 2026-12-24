@@ -2,9 +2,8 @@
 
 The night made the `"python"` backend faster, opened combinations that were
 refused, and worked on the non-Hermitian routes and on the random sketch.
-Three rounds of review followed on the same day: two comparisons of random
-models with ED (more than 500 and more than 1000 cases), and eight readers of
-the diff. Every finding below was reproduced by a script and fixed, if not
+Three rounds of review followed on the same day: three comparisons of random
+models with ED, and eight readers of the diff. Every finding below was reproduced by a script and fixed, if not
 said otherwise. The suite was not run on these commits. The numbers that
 changed are in `docs/numerical_changes.md`.
 
@@ -45,10 +44,37 @@ Tests without a file name are in `tests/test_audit_2026_12_24_readers.py`.
 11. **A false warning on `"python"`** said that a part of a truncated state
     was outside its sector. **Status**: fixed.
 
+12. **Two operators on one site, on `"python"` in a sector.** A term could be
+    dropped from a correlator, silently, and pairs that leave the sector were
+    accepted. Both came from a commit of the same night (59f0e567).
+    **Status**: fixed (52574606, cc838bf7).
+13. **Non-Hermitian levels were skipped or too high.** `get_excited_states`
+    missed a level in 5 of 11 draws on 6 sites at `maxm=4`, and a real chain
+    of 7 sites gave a level 0.02 too high with no warning. **Status**: fixed
+    in the cases found (6ec1bc07, fc1c58aa), open for large hoppings, see
+    below.
+14. **The imaginary-time route failed once at an exceptional point**, when
+    LAPACK did not converge on a small matrix. It did not come back in 1226
+    solves, so the cause is not known. **Status**: such a matrix is solved
+    again after a unitary rotation, and one with NaN is refused (c0156db7).
+15. **A ground state that `maxm` truncates had no warning.** **Status**: it
+    warns (63119f1d). In 281 solves 84 of the 87 that are more than 3e-6 of
+    the scale of H off are flagged.
+
+A third round, on the additions of the afternoon, compared about 3000 more
+values with ED, free fermions and rings, and confirmed no further silent
+error.
+
 ## Left open
 
-- A ground state that `maxm` truncates has several minima and no warning
-  (`.claude/rules/audits.md`, "Truncated ground states").
+- At a local minimum of a small `maxm` the estimate of the error can be 30
+  times too small.
+- Non-Hermitian levels: with hoppings of 10 a level up to 0.03 too high can
+  come back silently, and in a sector at `maxm=6` one of two draws still
+  skipped a level, with a warning. One v3 test failed once in 22 rounds and
+  was not identified.
+- VUMPS on a cell of one or three sites of the Kitaev chain at D=8 stops at a
+  mismatch of 1e-9.
 - With `submode="EX"` the sum over states says how much weight it misses only
   through its warnings.
 - `submode="CVMimag"` is 0.15 to 0.23 off on 4 sites. It warns that its
