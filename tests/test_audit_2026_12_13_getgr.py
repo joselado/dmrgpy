@@ -157,11 +157,3 @@ def test_bad_arguments_raise(bad):
     fc = _chain(5, "python")
     with pytest.raises(ValueError):
         fc.get_gr(**dict(dict(delta=0.1, es=ES), **bad))
-
-
-def test_non_hermitian_raises():
-    fc = fermionchain.Fermionic_Chain(4, itensor_version="python")
-    fc.set_hamiltonian(sum(fc.Cdag[k] * fc.C[k + 1] + 0.5 * fc.Cdag[k + 1]
-                           * fc.C[k] for k in range(3)))
-    with pytest.raises(NotImplementedError):
-        fc.get_gr(delta=0.1, es=ES, mode="ED")

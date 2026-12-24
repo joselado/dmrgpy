@@ -5,6 +5,7 @@ import scipy.linalg as lg
 from .pyfermion import mbfermion
 from .algebra import algebra
 from .fermionchaintk import staticcorrelator
+from . import capabilities
 from . import funtk
 from . import gap
 from . import groundstate
@@ -1138,6 +1139,7 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
     def get_kondo_spectrum(self,eV,*args,T=1.0,kB=8.617333262e-5,**kwargs):
         return self._thermal_chain(kB*T).get_kondo_spectrum(eV,*args,T=T,
                                                             kB=kB,**kwargs)
+    @capabilities.experimental("esr.spectrum")
     def get_esr_spectrum(self,f,*args,T=1.0,kB=8.617333262e-5,**kwargs):
         return self._thermal_chain(kB*T).get_esr_spectrum(f,*args,T=T,kB=kB,
                                                           **kwargs)
