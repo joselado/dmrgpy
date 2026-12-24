@@ -38,10 +38,16 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- Every static reader of a chain goes through `self.vev`, on ED too: the raw ED
+  object does not know the projector of a `Spinon_Chain` at T > 0
+  (`test_audit_2026_12_24_spinon_thermal.py`).
 - At T > 0 the average of an operator is not the conjugate of that of its
   adjoint when H is non-Hermitian, so both are measured
   (`get_magnetization_spinful`,
   `test_audit_2026_12_23_constant16.py::test_thermal_spin_profile_of_a_non_hermitian_chain`).
+- The Lehmann sum of ED at T > 0 bins its poles, and the series of a bin is
+  cut at rounding, not at a tolerance; do NOT put one there
+  (`test_ed_dense_real.py::test_pole_sum_matches_the_term_by_term_sum`).
 - `vev(O, T=T)` on DMRG is the purified state of any chain
   (`thermalmps.py`), from `manybodydos._pairs`. In a sector the state is
   projected on it every `PROJECT_EVERY` Taylor steps; do NOT drop that, since

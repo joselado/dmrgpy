@@ -67,6 +67,7 @@ paths:
   - "tests/test_audit_2026_12_23_mpo19.py"
   - "tests/test_audit_2026_12_23_carry20.py"
   - "tests/test_audit_2026_12_23_keys21.py"
+  - "tests/test_audit_2026_12_24_hunt.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -84,8 +85,21 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- A set state that no read has taken is only a start after
+  `set_hamiltonian(H, restart=False)`; it is never the answer for the new H
+  (`test_audit_2026_12_24_hunt.py`).
+- After `promote_to_dense()` the reference of SECTOR is the sector whose state
+  the chain still holds (`groundstate.promoted_sector`, keyed on the state
+  itself), and not a state "of the caller", which would refuse a multiplet
+  (`test_audit_2026_12_24_hunt.py::test_sector_spectrum_of_a_promoted_chain`).
+- `set_initial_wf()` and `gs_energy(wf0=)` on an ED chain go through
+  `groundstate.ed_ground_state`; `set_gs()` of an MPS there is still dropped (`test_a_state_set_on_an_ed_chain_is_measured`).
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
+- The sparse levels of ED are complete only after the proof round of
+  `algebra._deflated_lowest_hermitian`; do NOT return the list of one ARPACK
+  call, and do NOT loosen its tolerance
+  (`test_ed_degenerate_levels.py::test_a_level_lost_by_the_first_round_is_recovered`).
 - A state becomes the chain's normalized (`groundstate.unit_copy`), and a
   zero state raises (`test_audit_2026_09_25b_session.py`).
 - Every correlator starts from `ground_state_on_session`, so it measures a

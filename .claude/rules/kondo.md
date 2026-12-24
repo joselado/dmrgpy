@@ -55,6 +55,8 @@ paths:
   - "src/dmrgpy/atom.py"
   - "src/dmrgpy/atomtk/**"
   - "tests/test_audit_2026_12_23_nrg14.py"
+  - "tests/test_audit_2026_12_24_hunt.py"
+  - "tests/test_kondo_task_space.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -69,6 +71,18 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- The TASK route of `get_kondo_spectrum` checks its tangent space for the
+  transitions below max|eV| (`taskdmrg._checked_space`): the weight of S_a|GS>
+  alone is not enough, since the exchange of the flipped spin can be missing
+  with the whole weight there (`test_kondo_task_space.py`). Do NOT replace
+  the variance by the sum rule, and do NOT stop the rounds at the first one
+  below the limit: a hop takes two rounds on the interleaved chain, and the
+  number goes 2e-4, 0.4, 6e-4, 0.1. `expand_bonds` without Ritz feeds does not
+  cure it (0.36 of the peak left).
+- Twice the spin-up spectrum is the sum over spin only with the spin flip. In a
+  field the shell carries the spin-down partner of each tip (`StartShell.down`)
+  and `impurity_didv` sums both (`test_audit_2026_12_24_hunt.py`); the pairing
+  routes of `nrgpairing` were not looked at.
 - The correlator route of `get_kondo_spectrum` at T > 0 (order=2) integrates
   the thermal correlator over all of w with the thermal steps `Theta`, and es
   has to start `THERMAL_MARGIN` kT below 0, where the transitions from the
@@ -267,6 +281,12 @@ below.
 - `ysr.tip_convolution` integrates the BCS edge of the tip exactly in each
   cell of the grid; do NOT sample it
   (`test_audit_2026_12_23_nrgside.py::test_tip_convolution_is_the_integral_over_the_bcs_edge`).
+- At T > 0 a pole many T wide is convolved with the tip on a grid up to
+  2^`GRID_LEVELS` coarser than T/64 (`nrgspectral._grid_levels`), where the
+  bound `GRID_DECAY` keeps the sum exact to rounding. A pole below omega0
+  stays on the finest grid, since its Gaussian is reflected at w = 0; do NOT
+  coarsen it
+  (`test_nrg_adaptive_broadening.py::test_wide_poles_on_a_coarser_grid_give_the_exact_convolution`).
 - The joined poles of a cluster head must add up to 1 within
   `JOINED_WEIGHT_TOL` = 0.05 (provisional), or the run is not converged:
   at T > 0 the TASK part reads the lowest state only
@@ -2304,20 +2324,12 @@ the grid into pieces: 99.5% of the entries of a default T > 0 call are
 in calls above 2^16, and only 57% above 2^20. A process with only small
 calls stays on NumPy, and one with a larger call pays the load of the
 loop once (0.17 s from the disk cache on d22, 0.5 s when it compiles).
-The loop makes the operations of the NumPy route in the same order, the
-chunks of `SPARSE_ENTRIES` included. So the curves are the same to the
-bit on d22, which has no AVX-512 (both default calls below and six
-synthetic cases), and differ by rounding where NumPy takes its AVX-512
-exp and log: 1.4e-16 to 1.7e-15 of the peak on the six cases on the
-Triton login node (Xeon Gold 6148, NumPy 2.2.6, numba 0.61.2). One curve
-of `_tip_convolution` mixes the two routes there. The test
-(`test_the_numba_sum_of_the_kernel_is_the_numpy_sum`, 1e-13 of the peak
-of each curve, 60 times the difference on AVX-512, chunks of 5000
-entries on the T > 0 curve and of 50 on a direct sum where 194 of 200
-poles exceed one) sees a wrong expression, mask or entry. It does not
-see the order of the sum or the chunks, which move a curve by rounding
-only; what keeps d22 equal to the bit is that both routes keep them, and
-no test pins it. On d22, one core, a default `impurity_didv` call
+The loop has its own exp and log (`_exps`, `_logs`, since 2026-12-24), which
+the compiler vectorizes, so it equals the NumPy route to rounding, 2e-15 of
+the peak, and not to the bit on any machine. An entry costs 14 ns, against 45
+ns with a call per entry. The same loop serves one width for all the poles.
+The test is `test_the_numba_sum_of_the_kernel_is_the_numpy_sum`, 1e-13 of the
+peak of each curve. With the loop of 2026-12-20, on d22 with one core, a default `impurity_didv` call
 (adaptive, nz 16, keep 2000, multiplets) of a resonant level at T =
 Gamma/2 went from 178 s to 122 s, the kernel from 85 s to 34 s (2.1e9
 entries in 3738 calls from `_tip_convolution`, 99.5% of them in calls

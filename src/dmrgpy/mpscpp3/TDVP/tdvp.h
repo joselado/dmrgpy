@@ -175,6 +175,9 @@ TDVPWorker(MPS & psi,
     const bool quiet = args.getBool("Quiet",false);
     const int debug_level = args.getInt("DebugLevel",(quiet ? -1 : 0));
     const int numCenter = args.getInt("NumCenter",2);
+    // dmrgpy: a caller that does not read the energy saves one application
+    // of H per local step; the energy returned is then NAN
+    const bool compute_energy = args.getBool("ComputeEnergy",true) || !quiet;
     if(numCenter != 1)
         args.add("Truncate",args.getBool("Truncate",true));
     else
@@ -276,16 +279,22 @@ TDVPWorker(MPS & psi,
                     }
  
                 // Calculate energy
-                ITensor H_phi0;
-                H.product(phi0,H_phi0);
-                energy = real(eltC(dag(phi0)*H_phi0));
+                if(compute_energy)
+                    {
+                    ITensor H_phi0;
+                    H.product(phi0,H_phi0);
+                    energy = real(eltC(dag(phi0)*H_phi0));
+                    }
                 }
             else
                 {
                 // Calculate energy
-                ITensor H_phi1;
-                H.product(phi1,H_phi1);
-                energy = real(eltC(dag(phi1)*H_phi1));
+                if(compute_energy)
+                    {
+                    ITensor H_phi1;
+                    H.product(phi1,H_phi1);
+                    energy = real(eltC(dag(phi1)*H_phi1));
+                    }
                 }
  
              if(!quiet)

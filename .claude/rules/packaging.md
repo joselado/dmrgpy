@@ -34,9 +34,9 @@ python -m twine upload dist/*    # the real thing
 
 Things in here that are load-bearing and easy to break:
 
-- **`numba` is a core dependency, not an extra.** `edtk/dynamics.py`
-  (the ED dynamical correlator) and `kondospectrumtk/` decorate their
-  kernels with it at module level, without a fallback. Since 2026-12-06 it
+- **`numba` is a core dependency, not an extra.** `kondospectrumtk/`
+  decorates its kernels with it at module level, without a fallback (so did
+  `edtk/dynamics.py` until 2026-12-24). Since 2026-12-06 it
   is no longer on the import path of a chain (the unused `jit` import of
   `algebra/kpmextrapolate.py` is gone, `pyitensor/kernels.py` loads it on
   first use), which saves 0.1 s per import; keep it off that path

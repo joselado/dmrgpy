@@ -267,11 +267,10 @@ def _step(shell, eps, t, coupling, keep, omega, need_sz, flip_symmetric):
     if need_sz:
         for lab, (e, U) in eig.items():
             cl, d = comps[lab]
-            M = np.zeros((d, d))
+            X = np.empty((d, d)) # S^z_imp x 1 is block diagonal
             for l, a, o, k in cl:
-                M[o:o+k, o:o+k] = shell["Sz"][l]
-            X = M @ U
-            szdiag[lab] = np.sum(U*X, axis=0)
+                np.matmul(shell["Sz"][l], U[o:o+k], out=X[o:o+k])
+            szdiag[lab] = np.einsum("ij,ij->j", U, X)
             if lab in kept:
                 k = kept[lab]
                 Sz[lab] = U[:, :k].T @ X[:, :k]
@@ -285,15 +284,15 @@ def _step(shell, eps, t, coupling, keep, omega, need_sz, flip_symmetric):
             cl, d = comps[lab]
             cl2, d2 = comps[lab2]
             pos2 = {(l, a): (o, kk) for l, a, o, kk in cl2}
-            M = np.zeros((d2, d))
+            U, U2 = eig[lab][1][:, :k], eig[lab2][1][:, :kept[lab2]]
+            X = np.zeros((d2, k)) # f x 1 is a sum of signed identities
             for (a1, a2), c in _CLOC[s].items():
                 for l, a, o, kk in cl:
                     if a == a2 and (l, a1) in pos2:
                         o1 = pos2[(l, a1)][0]
                         sign = -1.0 if l[0] % 2 else 1.0
-                        M[o1:o1+kk, o:o+kk] += c*sign*np.eye(kk)
-            U, U2 = eig[lab][1][:, :k], eig[lab2][1][:, :kept[lab2]]
-            F[s][(lab2, lab)] = U2.T @ M @ U
+                        np.multiply(U[o:o+kk], c*sign, out=X[o1:o1+kk])
+            F[s][(lab2, lab)] = U2.T @ X
     new = {"E": {lab: eig[lab][0][:k] - e0 for lab, k in kept.items()},
            "Sz": Sz, "F": F}
     full = {lab: (eig[lab][0] - e0, szdiag.get(lab)) for lab in eig}
@@ -537,6 +536,11 @@ def _crossing(T, y, level):
     return None
 
 
+# the largest |<Sz>| at which definition="local" is silent: T_K is then
+# about 1% high, measured at rho J = 0.1 and a second coupling
+LOCAL_POLARIZATION_TOL = 0.05
+
+
 def kondo_temperature(res, definition="wilson", window=None):
     """Kondo temperature of an NRGResult.
 
@@ -561,7 +565,9 @@ def kondo_temperature(res, definition="wilson", window=None):
 
     definition="local" (needs B != 0): chi_loc(0) as the mean of chi_loc
     over the window (default: below 0.01 T_K estimated from the last
-    shell), T_K = w/(4 chi_loc(0)).
+    shell), T_K = w/(4 chi_loc(0)). B has to be small against T_K:
+    the error is about 5 (B chi_loc)^2, and it warns when the polarization
+    B chi_loc is above LOCAL_POLARIZATION_TOL.
 
     Returns a dict with T_K and chi0 (= w/(4 T_K) for "crossing"); for
     "wilson" and "crossing" also T_cross, slope_even, slope_odd,
@@ -581,6 +587,13 @@ def kondo_temperature(res, definition="wilson", window=None):
                              "longer chain")
         c = res.chi_loc[sel]
         chi0 = float(np.mean(c))
+        if abs(res.B)*chi0 > LOCAL_POLARIZATION_TOL:
+            warnings.warn("kondo_temperature: the field B=%.3g polarizes the "
+                          "impurity to <Sz>=%.3g, so chi_loc is not the "
+                          "linear response and T_K comes out too large (it "
+                          "goes to %.3g B, whatever J is); take B well below "
+                          "T_K" % (res.B, abs(res.B)*chi0, W_WILSON/2.0),
+                          RuntimeWarning, stacklevel=2)
         return {"T_K": W_WILSON/(4.0*chi0), "chi0": chi0,
                 "spread": float((c.max() - c.min())/chi0),
                 "nshells": int(np.sum(sel))}

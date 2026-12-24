@@ -217,6 +217,8 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     # session's own get_gs(), which aborts the process if set_hamiltonian
     # was never called -- reachable from a freshly built chain, see
     # groundstate.send_hamiltonian's docstring.
+    if _starts_from_zero(self,(A,B)):
+        return dt*np.arange(int(nt)),np.zeros(int(nt),dtype=np.complex128)
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
@@ -636,6 +638,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    if (self.itensor_version in (3,"python")
+            and _mps_norm(self._session,wf.cpp_handle) == 0.0):
+        # a zero state stays zero, see _starts_from_zero
+        out = dt*np.arange(int(nt)),np.zeros(int(nt),dtype=np.complex128)
+        return out + (wf.copy(),) if return_wf else out
     # two-site TDVP takes an expansion of the start when a term of h skips
     # a site, see _evolve_with_start_expansion; the CBE loops of both
     # sessions expand their own start by the same rule, since the "python"
@@ -883,6 +890,18 @@ class _SplitState(object):
 
 def _mps_norm(session,psi):
     return float(np.sqrt(abs(session.overlap(psi,psi))))
+
+
+def _starts_from_zero(self,ops):
+    """Whether one of the operators ops annihilates the ground state
+    exactly, as C on an empty chain or Cdag on a full one. The correlator is
+    then zero at every time, and the evolution loops of the sessions cannot
+    restore the norm of such a state: v3 aborted the process."""
+    if self.itensor_version not in (3,"python"): return False
+    gs = self.get_gs().cpp_handle
+    s = self._session
+    return any(_mps_norm(s,s.apply_operator(O.to_terms(),gs)) == 0.0
+               for O in ops)
 
 
 def _conjugation_phase(session,psi):

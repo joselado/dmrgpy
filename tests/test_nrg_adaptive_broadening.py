@@ -107,14 +107,44 @@ def test_a_narrowed_pole_a_few_t_wide_is_convolved_with_the_tip():
     assert abs(A[-1] - A[-2]) < 1e-6*peak # no step at THERMAL_FAR T
 
 
+@pytest.mark.parametrize("b", [0.1, 0.6])
+def test_wide_poles_on_a_coarser_grid_give_the_exact_convolution(b,
+                                                                 monkeypatch):
+    """In a large sum the convolution with -f' takes each pole on a grid
+    that follows its width. dI/dV of poles from 0.5 T to 200 T is the
+    integral over ln w, a quadrature that shares no point with those
+    grids, to rounding, with one width and with one width per pole, and
+    the wide poles did leave the finest grid."""
+    monkeypatch.setattr(ns, "THERMAL_SPLIT", 0)
+    T = 2e-3
+    a = np.geomspace(0.5, 200.0, 20)*T
+    w = np.concatenate([a, -1.1*a])
+    W = 1.0 + 0.5*np.cos(np.arange(len(w)))
+    es = np.linspace(-59.0, 59.0, 21)*T
+    # the poles at |w| > omega0 = T/4 are log-Gaussians only
+    u, du = np.linspace(-8.0, 8.0, 4001, retstep=True)
+    for s in (None, np.geomspace(0.5, 1.0, len(w))):
+        bk = np.full(len(w), b) if s is None else ns.adaptive_widths(
+            b, s, w, T/4)
+        ref = np.zeros(len(es))
+        for wk, Wk, bb in zip(w, W, bk):
+            x = np.abs(wk)*np.exp(u) # the kernel is a Gaussian in ln x
+            K = np.exp(-(u/bb - bb/4.0)**2)/(bb*np.sqrt(np.pi))*du*Wk
+            y = np.clip((np.sign(wk)*x[None, :] - es[:, None])/(2*T), -350, 350)
+            ref += (1.0/(4*T*np.cosh(y)**2)) @ K
+        A = ns.thermal_didv(es, w, W, T, b=b, sens=s)
+        assert np.max(np.abs(A - ref)) < 1e-10*np.max(ref)
+        kw = dict(b=b, omega0=T/4, sens=s, b_min=ns.B_MIN)
+        level = ns._grid_levels(w, T/ns.THERMAL_POINTS, T, kw)
+        assert np.max(level) == ns.GRID_LEVELS
+
+
 def test_the_numba_sum_of_the_kernel_is_the_numpy_sum(monkeypatch):
     """The kernel with one width per pole is summed by the numba loop of
     ysrtk/sparsekernel at NUMBA_ENTRIES entries or more, and on NumPy
-    below. The two make the same operations in the same order. So the
-    curves of the poles of a truncated Anderson level agree on both to
-    rounding, to the bit where NumPy and numba evaluate exp and log
-    alike: dI/dV at T > 0 with two curves on the same poles, and A(w) with
-    an omega0 that puts the low poles on the Gaussian part, with the
+    below. The loop has its own exp and log, so the curves of the poles
+    of a truncated Anderson level agree on both to rounding: dI/dV at
+    T > 0 with two curves on the same poles, and A(w) with an omega0 that puts the low poles on the Gaussian part, with the
     poles in several chunks, and the density of the same poles in chunks
     smaller than one pole. The bound sees a wrong expression, mask or
     entry, not the order of the sum, which moves a curve by rounding

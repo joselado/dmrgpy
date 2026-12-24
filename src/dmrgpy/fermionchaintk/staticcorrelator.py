@@ -17,11 +17,10 @@ def get_correlator_spinless(self,name="cdc",mode="DMRG",**kwargs):
       Spinful_Fermionic_Chain.get_magnetization() came to be dead on
       arrival.
       """
-      if mode=="DMRG": # using DMRG
-        return correlator.get_correlator(self,name=name,**kwargs)
-      elif mode=="ED": # using ED
-        MBF = self.get_ED_obj() # get the object
-        return MBF.get_correlator(name=name,**kwargs)
+      if mode in ("DMRG","ED"):
+        # through self.vev on both solvers: the ED object knows neither the
+        # projector of a Spinon_Chain at T>0 nor a negative site
+        return correlator.get_correlator(self,name=name,mode=mode,**kwargs)
       else: raise ValueError("Unknown mode %r, expected DMRG or ED" % mode)
 
 

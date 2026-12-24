@@ -110,3 +110,34 @@ def test_ed_and_dmrg_agree_index_by_index(force_arpack):
     ed = np.array(sc.get_excited(n=6, mode="ED")).real
     dmrg = np.array(sc.get_excited(n=6, mode="DMRG")).real
     assert dmrg == pytest.approx(ed, abs=1e-4)
+
+
+@pytest.mark.parametrize("lost", [0, 2])
+def test_a_level_lost_by_the_first_round_is_recovered(force_arpack, lost,
+                                                      monkeypatch):
+    """The levels of one ARPACK call are a list only once a round has found
+    nothing below the last of them. Here the first call loses one level, as
+    ARPACK does with a member of a multiplet, and the list is still that of
+    the dense solve"""
+    h = _random_field(8).get_ED_obj().get_hamiltonian()
+    ref = np.linalg.eigvalsh(h.toarray())[:6]
+    calls = []
+    eigsh = algebra.slg.eigsh
+
+    def losing(A, k, **kwargs):
+        calls.append(k)
+        if len(calls) > 1: return eigsh(A, k=k, **kwargs)
+        e, v = eigsh(A, k=k + 1, **kwargs)
+        keep = np.delete(np.argsort(e), lost)
+        return e[keep], v[:, keep]
+    monkeypatch.setattr(algebra.slg, "eigsh", losing)
+    es, vs = algebra.lowest_states(h, n=6)
+    assert np.max(np.abs(es - ref)) < 1e-10
+    v = np.array(vs)
+    assert np.max(np.abs(h @ v.T - v.T * es)) < 1e-10
+    calls.clear()
+    monkeypatch.setattr(algebra.slg, "eigsh", lambda A, k, **kwargs:
+                        calls.append(k) or eigsh(A, k=k, **kwargs))
+    assert np.max(np.abs(algebra.lowest_states(h, n=6)[0] - ref)) < 1e-10
+    # one call for the levels and one for the proof, not one per level
+    assert calls == [6, 1]

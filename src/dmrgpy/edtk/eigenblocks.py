@@ -76,6 +76,39 @@ def _dense_blocks(h,blocks):
         i0 += d
 
 
+def in_basis(Ul,a,Ur):
+    """conj(Ul).T@a@Ur for a sparse a between two sets of vectors, with one
+    dense product. In real arithmetic when the vectors are real and a is
+    real or purely imaginary (Sy), with a float64 result when a is real."""
+    a = sparse.csr_matrix(a)
+    phase = None
+    if a.dtype.kind=="c" and not (np.iscomplexobj(Ul) or np.iscomplexobj(Ur)):
+        if not np.any(a.data.imag): a = a.real
+        elif not np.any(a.data.real): a,phase = a.imag,1j
+    if a.nnz>0.05*a.shape[0]*a.shape[1]: a = a.toarray() # no gain as sparse
+    out = np.conjugate(Ul).T@np.asarray(a@Ur)
+    return out if phase is None else phase*out
+
+
+class _Twins():
+    """np.linalg.eigh of the blocks of one matrix, which solves two equal
+    blocks once. Without a field the block at -Sz is the one at Sz with its
+    states in the reverse order, since flipping every spin reverses the
+    index of a basis state. Two blocks are twins when every entry agrees,
+    with no tolerance, in the same order or in the reverse one."""
+    def __init__(self): self.seen = dict() # blocks by their sorted diagonal
+    def eigh(self,h):
+        if len(h)<16: return np.linalg.eigh(h) # cheaper than the search
+        key = np.sort(np.real(np.diag(h))).tobytes()
+        for h0,e,u in self.seen.get(key,()):
+            if np.array_equal(h,h0): return e,u
+            if np.array_equal(h,h0[::-1,::-1]):
+                return e,np.ascontiguousarray(u[::-1])
+        e,u = np.linalg.eigh(h)
+        self.seen.setdefault(key,[]).append((h,e,u))
+        return e,u
+
+
 class BlockEigen():
     """All eigenpairs of a block-diagonal Hermitian matrix, kept by block.
 
@@ -88,10 +121,11 @@ class BlockEigen():
         self.blocks = blocks
         self.label = np.empty(self.dim,dtype=np.int_)
         es,self.U = [],[]
+        twins = _Twins()
         for b,(idx,hb) in enumerate(zip(blocks,_dense_blocks(h,blocks))):
             self.label[idx] = b
             if real: hb = np.ascontiguousarray(np.real(hb))
-            e,u = np.linalg.eigh(hb)
+            e,u = twins.eigh(hb)
             es.append(e)
             self.U.append(u)
         e = np.concatenate(es)
@@ -126,8 +160,8 @@ class BlockEigen():
         ac = sparse.csr_matrix(a)
         out = dict()
         for b,c in self.connected_pairs(ac):
-            sub = np.asarray(ac[self.blocks[b]][:,self.blocks[c]].toarray())
-            out[(b,c)] = np.conjugate(self.U[b]).T@sub@self.U[c]
+            out[(b,c)] = in_basis(self.U[b],
+                    ac[self.blocks[b]][:,self.blocks[c]],self.U[c])
         return out
     def transform(self,a):
         """<i|a|j> as a dense (dim,dim) array in level order, formed block
@@ -182,7 +216,14 @@ class ThermalState():
     Hamiltonian. The eigenvectors of a non-Hermitian H are not orthogonal,
     and sum_n p_n <R_n|O|R_n> over the right ones is not a trace, so there
     the exponential of each block is formed, which holds at an exceptional
-    point too."""
+    point too.
+
+    rhos: the matrix of each block, or a pair (u,p) of its eigenvectors
+    and their weights. The first trace takes the large blocks of the second
+    kind from the eigenvectors, sum_n p_n <u_n|O|u_n>, which is one product
+    with the sparse O. The next one forms the matrices: many observables at
+    one temperature read them, one observable at many temperatures never
+    pays for them."""
     def __init__(self,blocks,rhos):
         d = np.array([len(b) for b in blocks],dtype=np.int64)
         dim = int(np.sum(d))
@@ -193,7 +234,19 @@ class ThermalState():
         for b,idx in enumerate(blocks):
             self.label[idx] = b
             self.pos[idx] = np.arange(len(idx))
-        self.rho = np.concatenate([np.asarray(r).reshape(-1) for r in rhos])
+        self.rhos = rhos
+        # whether the next trace has to form the matrices
+        self.read = max(d)<MIN_VECTOR_BLOCK
+        self._rho = None
+    @property
+    def rho(self):
+        """The matrices of all the blocks, one after another"""
+        if self._rho is None:
+            rhos = [(r[0]*r[1])@np.conjugate(r[0]).T if type(r)==tuple
+                    else np.asarray(r) for r in self.rhos]
+            self._rho = np.concatenate([r.reshape(-1) for r in rhos])
+            self.rhos = None
+        return self._rho
     def trace(self,O):
         """Tr[rho O] of a matrix O, from its stored entries"""
         m = sparse.coo_matrix(O)
@@ -203,11 +256,36 @@ class ThermalState():
                     "in a space of dimension %d" % (m.shape,dim))
         b,c = self.label[m.row],self.label[m.col]
         k = b==c
-        b,r,c = b[k],self.pos[m.row[k]],self.pos[m.col[k]]
-        return np.complex128(np.sum(m.data[k]
-                *self.rho[self.start[b]+c*self.size[b]+r]))
+        b,r,c,x = b[k],self.pos[m.row[k]],self.pos[m.col[k]],m.data[k]
+        if self._rho is None and not self.read:
+            self.read = True
+            return self._trace_vectors(b,r,c,x)
+        return np.complex128(np.sum(x*self.rho[self.start[b]
+                                               +c*self.size[b]+r]))
+    def _trace_vectors(self,b,r,c,x):
+        """The trace from the eigenvectors, for the entries x at the places
+        (r,c) of the blocks b"""
+        order = np.argsort(b,kind="stable")
+        ends = np.searchsorted(b[order],np.arange(len(self.size)+1))
+        out = 0.
+        for i,rho in enumerate(self.rhos):
+            k = order[ends[i]:ends[i+1]]
+            if len(k)==0: continue
+            if type(rho)==tuple:
+                u,p = rho
+                if len(u)<MIN_VECTOR_BLOCK:
+                    m = (u*p)@np.conjugate(u).T
+                    out += np.sum(x[k]*m[c[k],r[k]])
+                    continue
+                o = sparse.csr_matrix((x[k],(r[k],c[k])),shape=(len(u),)*2)
+                out += np.sum(np.conjugate(u)*(o@u),axis=0)@p
+            else: out += np.sum(x[k]*np.asarray(rho)[c[k],r[k]])
+        return np.complex128(out)
 
 
+# below this dimension the matrix of a block costs less than the setup of a
+# sparse product with its eigenvectors
+MIN_VECTOR_BLOCK = 400
 _THERMAL_ATTR = "_thermal_state_cache"
 
 
@@ -236,7 +314,7 @@ def thermal_state(edobj,T):
         else: blocks,e,parts = be.blocks,be.e,list(zip(be.levels,be.U))
         p = np.exp(-(e-np.min(e))/T)
         p = p/np.sum(p)
-        rhos = [(u*p[lev])@np.conjugate(u).T for lev,u in parts]
+        rhos = [(u,p[lev]) for lev,u in parts]
     else: rhos = _exponentials(h,blocks or whole,T)
     out = ThermalState(blocks or whole,rhos)
     setattr(edobj,_THERMAL_ATTR,(h,(T,use_blocks),out))

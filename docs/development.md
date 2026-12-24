@@ -3034,7 +3034,11 @@ Three pieces:
   size of the full space is formed. On the full space the matrix is built
   by `sectorbuild.full_matrix`. The terms on the same digits are summed
   into one local matrix, which is placed by index arithmetic, and a long
-  Jordan-Wigner string is one sign per basis state. A name with no local
+  Jordan-Wigner string is one sign per basis state. The first
+  `<GS|O|GS>` of an `EDOperator` forms no matrix
+  (`sectorbuild.expectation`): the state is reshaped to the digits of the
+  term times the rest. The second read builds the matrix, and in a sector it
+  is always built. A name with no local
   description (an `EDOperator`, a name only the full space knows) sends the
   operator to the full space, where it is the product of the full-space
   matrices, and then through `sector_restrict(A)`. The full-space
@@ -3142,10 +3146,13 @@ level — it stops once the Ritz pairs it holds have converged, which one copy
 of a degenerate eigenvalue already satisfies — so the ED path, the very one
 used to judge whether a DMRG result is right, returned 1 of 4, 3 of 8 and 4
 of 13 ground-level copies on a ferromagnetic spin-1/2 chain at dim 4096.
-`algebra._deflated_lowest_hermitian` instead collects levels one at a time,
-each round solving for the lowest eigenvalue of `P h P + sigma|V><V|` with
-`P = 1 - |V><V|` over the eigenvectors found so far, which makes any
-remaining copy the extremal eigenvalue rather than an already-converged one.
+`algebra._deflated_lowest_hermitian` instead takes all the converged pairs of
+one round and then proves the list: the n-1 lowest states are deflated and
+the lowest level of the rest is solved for. It is the n-th level, or a
+missing one, which is added, and the proof runs again. Each round solves for
+the lowest eigenvalues of `P h P + sigma|V><V|` with `P = 1 - |V><V|` over
+the eigenvectors found so far, which makes any remaining copy the extremal
+eigenvalue rather than an already-converged one.
 No setting of `tol`/`ncv`/over-requesting substitutes for this; measured,
 each fixes some (N,n) and breaks others. Four numbers inside the routine
 are absolute, calibrated for a matrix of order one: the residual that
@@ -3256,7 +3263,23 @@ from it. A non-Hermitian H with a block above the cap raises
 `NotImplementedError`, since a sum over the lowest states is not its trace.
 For a non-Hermitian H the average at T=0 is that of the right ground state,
 $\langle R|O|R\rangle$, while the limit of the trace for T to 0 is $\langle
-L|O|R\rangle/\langle L|R\rangle$, so the two do not join.
+L|O|R\rangle/\langle L|R\rangle$, so the two do not join. The first
+`ThermalState.trace` at a temperature takes blocks of 400 states and more
+from the eigenvectors, and the second one forms the density matrix.
+
+Two equal blocks, in the same or in the reverse order of their states, are
+diagonalized once (`eigenblocks._Twins`): without a field the block at -Sz
+is the one at Sz. Dense ground states and levels above 200 states come from
+the blocks too (`algebra._block_states`, `_block_levels`). When two of the
+lowest levels are close, the states come from the dense solve of the whole
+matrix, since inside a degenerate level the blocks give another basis.
+
+The Lehmann sum at T>0 bins its poles (`edtk/polesum.py`). Each bin is a
+power series around its centre, cut at the rounding of a double, so it is
+the sum to rounding and has no tolerance. `dynamics.thermal_pole_sum=False`
+gives the sum term by term. `submode="CVM"` takes every frequency from one
+Lanczos run from B|GS> (`dynamics.cv_spectrum`), which stops when the
+residual of the worst frequency is below 1e-9.
 
 ### 4.4 The in-process C++ backend (ITensor v2 and v3)
 
@@ -8011,6 +8034,19 @@ can be turned off process-wide with
 as `complex128` by design (`pyitensor/tensor.py`), so there is nothing for
 it to win there.
 
+**The local product of v3 (`mpscpp3/fastlocal.h`).** The projected H of DMRG
+and of two-site TDVP runs on plain arrays. A channel of the MPO whose
+environment is the identity takes no product, and the terms that end on one
+side of the bond are added into one matrix per pair of site states. A
+Heisenberg chain takes 16 link-sized products of 40, a native Hubbard chain 96
+of 192. Tensors with quantum numbers go to ITensor's `LocalOp`. The ground
+state of 40 spins at `maxm=64` is 1.75 times faster, one of 16 Hubbard sites
+2.8 times, and an evolution 2 to 3 times.
+
+**The two-site variance of TASK.** On each bond the two-site part of H|T> is
+F_T G_B + F_A G_T, with each half projected on the discarded space first, for a
+stack of poles at once (`TangentSpace._two_site_reduced`).
+
 **Krylov convergence in the pure-Python TDVP (`pyitensor/tdvp.py`).**
 `_lanczos_expm_multiply` builds a Krylov subspace up to `niter` (its
 callers pass 50, matching the compiled backend's `MaxIter`) and
@@ -10180,8 +10216,11 @@ less with the twist and is narrower. Three pieces carry it.
   `SPARSE_ENTRIES`), with the entries of the fixed kernel at the width
   of that pole, its crossover h included; `_half_line_kernel` keeps one
   width, and from `NUMBA_ENTRIES` points times poles on it is summed
-  within the same cut (`window_sum` of `ysrtk/sparsekernel.py`), equal to
-  the full kernel to rounding. `broaden`, `thermal_didv`, `curve` and
+  within the same cut (`sparse_sum` of `ysrtk/sparsekernel.py`, the same
+  loop as for one width per pole), equal to the full kernel to rounding.
+  `_tip_convolution` sorts the poles by width into grids of step 2^j T/64,
+  j = 0 to 4, each summed by `_grid_convolution`; a sum below `THERMAL_SPLIT`
+  entries uses one grid. `broaden`, `thermal_didv`, `curve` and
   `curves` take `sens` and `b_min` (`adaptive_widths`); `curves` takes the union of the pairs
   (omega, sens). `thermal_didv` convolves every pole with -f' below
   `THERMAL_FAR` T, as the fixed kernel does. Above it, it convolves only

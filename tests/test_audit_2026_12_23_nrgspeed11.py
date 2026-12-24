@@ -163,7 +163,7 @@ def test_one_width_within_the_cut_is_the_full_kernel(monkeypatch):
     """The density of poles at zero, far below, near and above omega0 at
     points of any order, for two sets of weights, and dI/dV at T > 0:
     the sum within the cut of the kernel against the full kernel."""
-    calls = _counted(monkeypatch, sparsekernel, "window_sum")
+    calls = _counted(monkeypatch, sparsekernel, "sparse_sum")
     rng = np.random.default_rng(4)
     xp = np.concatenate([[0.0, 1e-3], 10.0**rng.uniform(-7, 0, 300)])
     W = rng.normal(size=(len(xp), 2))

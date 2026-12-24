@@ -14,6 +14,7 @@ paths:
   - "tests/test_audit_2026_12_23_sector12.py"
   - "tests/test_audit_2026_12_23_sectors14.py"
   - "tests/test_audit_2026_12_23_constant16.py"
+  - "tests/test_v3_local_product.py"
 ---
 
 # The in-process pybind11 extension (the C++ DMRG backend, v2 and v3)
@@ -23,7 +24,8 @@ extension"; it loads when a file under `mpscpp2/` or `mpscpp3/` is read or
 edited. The vendored ITensor copies under `mpscppN/ITensor/` are upstream
 code and are not read or modified here; the dmrgpy-owned C++ is
 `chain_session.h`, `bindings.cc`, `check_task.h`, `get_sites.h` and
-`mo_terms.h` in each `mpscppN/`, plus `mpscpp3/TDVP/`, `mpscpp3/tebd.h`
+`mo_terms.h` in each `mpscppN/`, plus `mpscpp3/TDVP/`, `mpscpp3/tebd.h`,
+`mpscpp3/fastlocal.h` (the local products of DMRG and TDVP)
 and `mpscpp3/cbe.h` (controlled bond expansion, a port of
 `pyitensor/cbe.py`: dense indices only, so `reject_sector`; its TDVP
 local steps are Lanczos `applyExp` for a Hermitian H and `arnoldi_exp`
@@ -403,7 +405,13 @@ of the target are the same set of files, so add a new header folder to both
   at unit norm under H minus the energy of the state
   (`Chain::metts_tdvp_step`). Do NOT give it H with a large constant
   (`test_audit_2026_12_23_pytdvp.py::test_metts_average_does_not_see_a_constant`,
-  `.claude/rules/thermal.md`).
+  `.claude/rules/thermal.md`). The energy is a number in the local product
+  (`fastlocal::tdvp`), not a second MPO.
+- **A new `dmrg()` or `tdvp()` on the Hamiltonian goes through
+  `fastlocal::dmrg` or `fastlocal::tdvp`.** The second returns no energy
+  (`ComputeEnergy=false`). Do NOT loosen `IDENTITY_TOL` (1e-13): a channel
+  read as the identity is dropped from the products
+  (`test_v3_local_product.py`).
 - **The factors of a term are sorted by site before terms are collected**
   (`mo_terms.h`'s `sort_by_site`, v3 only), with the fermionic sign, so
   that Sy_j Sx_i and Sx_i Sy_j are one term and what breaks the charge of a

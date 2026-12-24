@@ -354,3 +354,23 @@ def test_realify_spin_terms_matches_verbatim_ampo():
     # genuinely imaginary-typed) quantity on both paths
     assert abs(on["sy"].real) < 1e-8 and abs(off["sy"].real) < 1e-8
     assert on["sy"] == pytest.approx(off["sy"], abs=1e-6)
+
+
+def test_ed_cvm_solves_every_frequency():
+    """submode="CVM" on ED takes all the frequencies from one Krylov space.
+    A chain with a Dzyaloshinskii-Moriya coupling and a pair of operators
+    that are not adjoint has complex Lehmann weights; the reference is the
+    exact sum over the spectrum"""
+    n = 8
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, mode="ED")
+    h = 0.2*sum(sc.Sz)
+    for i in range(n-1):
+        h = h + sc.SS(i, i+1) + 0.3*(sc.Sx[i]*sc.Sy[i+1] - sc.Sy[i]*sc.Sx[i+1])
+    sc.set_hamiltonian(h)
+    es = np.linspace(-1, 5, 60)
+    name = (sc.Sx[0] + 1j*sc.Sz[2], sc.Sy[1])
+    for delta in (0.1, 0.005):
+        cv, ex = [sc.get_dynamical_correlator(mode="ED", submode=s, name=name,
+                  es=es, delta=delta)[1] for s in ("CVM", "ED")]
+        assert np.max(np.abs(np.imag(ex))) > 1e-3
+        assert np.max(np.abs(cv - ex)) < 1e-10*np.max(np.abs(ex))

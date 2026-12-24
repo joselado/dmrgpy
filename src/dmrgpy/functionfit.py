@@ -3,14 +3,18 @@ from scipy.optimize import minimize
 
 def fit(f,x0,ntries=10,method="Powell"):
     """Fit a function several times, and estimate the error"""
-    error = 1e8
-    x = 0
+    error = np.inf
+    x = None
     for i in range(ntries):
         opt = minimize(f,x0,method=method) # minimize function
-        if f(opt.x)<error: 
+        fx = f(opt.x)
+        if fx<error: # False for a NaN
             x = opt.x + 0. # store
-            error = f(opt.x)
+            error = fx
         x0 = np.random.random(x0.shape) # new guess
+    if x is None:
+        raise RuntimeError("fit: the function is not finite at the end of "
+                "any of the %d starts" % ntries)
     return x
 
 

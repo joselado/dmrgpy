@@ -1053,6 +1053,17 @@ def generalized_state(self):
     return w is not None and w is self.wf0
 
 
+def promoted_sector(self):
+    """The conserved sector that promote_to_dense() left, while the chain
+    still holds the state of that sector, else None. The mark holds the
+    state itself, so a solve, a setter or restart() retires it, and a
+    changed setting does too, since the next read then solves again."""
+    mark = getattr(self,"_gs_promoted",None)
+    if mark is None or mark[1] is not self.wf0: return None
+    if pending_injection(self)=="skip" or gs_is_current(self): return mark[0]
+    return None
+
+
 def state_supplied(self):
     """True when the chain's current state is not a solve of H: set by the
     caller (set_gs(), set_initial_wf(), gs_energy(wf0=x,
@@ -1272,8 +1283,10 @@ def _take_injected_state(self,wf,supplied=True):
         send_hamiltonian(self) # precondition: H on the session
         self._session.set_wavefunction(detached_copy(wf).cpp_handle)
     e = _state_energy(self,wf)
+    left = None if supplied else promoted_sector(self)
     self.e0 = e
     self.wf0 = wf
+    if left is not None: self._gs_promoted = (left,wf) # the same state
     self.gs_certificate = None # a set state, not a solve's
     self._gs_injected = None
     self._gs_supplied = supplied

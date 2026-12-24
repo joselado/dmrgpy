@@ -85,7 +85,9 @@ every stored answer and its key. The full suite was not run on
 these commits. Its durable rules are in the rule files, each
 with its test in `tests/test_audit_2026_12_23_*.py`. The record
 `docs/audit_2026_12_24_review.md` is the review of the night of 2026-12-24
-(16 findings, fixed or refused, one of them in part). One more record is not
+(16 findings, fixed or refused, one of them in part). The same evening
+`docs/audit_2026_12_24b_hole_hunt.md` ran twelve lenses over the whole code
+(23 findings, none refuted; its Status lines say what is open). One more record is not
 a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below).

@@ -125,3 +125,66 @@ def test_a_coupling_far_below_the_norm_still_joins():
     assert np.max(np.abs(emu - ref)) < 1e-13
     split = np.diff(ref)[np.diff(ref) > 1e-13]
     assert np.min(split) < 1e-11 # the split by the weak field is there
+
+
+@pytest.mark.parametrize("j", [1.0, -1.0])
+def test_lowest_levels_by_blocks(j):
+    """The lowest levels and states of a dense solve come from the symmetry
+    blocks. The ground level of the ferromagnet on 8 spins has 9 members in
+    9 blocks and none is lost; the ground state of the antiferromagnet is
+    the same ray as that of the whole matrix"""
+    from dmrgpy.algebra import algebra
+    sc = spinchain.Spin_Chain(["S=1/2"] * 8, mode="ED")
+    sc.set_hamiltonian(j * sum(sc.SS(i, i + 1) for i in range(7)))
+    h = sc.get_ED_obj().get_hamiltonian()
+    exact, vs = np.linalg.eigh(h.toarray())
+    assert np.max(np.abs(sc.get_excited(n=12, mode="ED") - exact[:12])) < 1e-12
+    e, w = algebra.lowest_states(h, n=12)
+    assert np.max(np.abs(e - exact[:12])) < 1e-12
+    assert np.max(np.abs(h @ w.T - w.T * e)) < 1e-12
+    assert np.max(np.abs(w.conj() @ w.T - np.eye(12))) < 1e-12
+    if j > 0:
+        assert algebra._block_states(h, 1) is not None
+        w0 = algebra.lowest_states(h, n=1)[1][0]
+        assert abs(np.vdot(w0, vs[:, 0])) == pytest.approx(1, abs=1e-12)
+
+
+@pytest.mark.parametrize("bz,solved", [(0.0, 2), (0.1, 4)])
+def test_blocks_at_opposite_sz_are_solved_once(bz, solved, monkeypatch):
+    """Without a field Sz and -Sz have the same block in reverse order; a
+    field splits them. Seven spins have blocks of 35, 21, 7 and 1 states,
+    and the ones below 16 states are always solved"""
+    h = _heisenberg(7, bz=bz).get_ED_obj().get_hamiltonian()
+    exact = np.linalg.eigvalsh(h.toarray())
+    sizes = []
+    eigh = np.linalg.eigh
+    monkeypatch.setattr(np.linalg, "eigh",
+                        lambda a: sizes.append(len(a)) or eigh(a))
+    be = eigenblocks.block_eigen(h)
+    assert sum(s >= 16 for s in sizes) == solved
+    v = be.dense()
+    assert np.max(np.abs(be.e - exact)) < 1e-12
+    assert np.max(np.abs(h @ v - v * be.e)) < 1e-12
+    assert np.max(np.abs(v.conj().T @ v - np.eye(len(exact)))) < 1e-12
+
+
+@pytest.mark.parametrize("bz", [0.0, 0.1])
+def test_thermal_average_from_the_vectors(bz, monkeypatch):
+    """The first average at a temperature takes a large block from its
+    eigenvectors and the next one from its density matrix; both are the
+    full trace of the dense matrices"""
+    monkeypatch.setattr(eigenblocks, "MIN_VECTOR_BLOCK", 20)
+    sc = _heisenberg(7, bz=bz)
+    ed = sc.get_ED_obj()
+    e, u = np.linalg.eigh(ed.get_hamiltonian().toarray())
+    ops = [sc.Sz[0]*sc.Sz[3], sc.Sx[1]*sc.Sy[2] + sc.Sz[4], sc.Sx[0]]
+    for T in (0.2, 2.0):
+        p = np.exp(-(e - e[0])/T)
+        rho = (u*(p/np.sum(p))) @ u.conj().T
+        for op in ops:
+            m = ed.get_operator(op).toarray()
+            exact = np.trace(rho @ m)
+            assert abs(sc.vev(op, T=T, mode="ED") - exact) < 1e-13
+            st = eigenblocks.thermal_state(ed, T)
+            assert st._rho is not None or op is ops[0]
+            assert abs(st.trace(m) - exact) < 1e-13

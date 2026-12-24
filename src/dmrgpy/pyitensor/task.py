@@ -1219,6 +1219,37 @@ def _fixed_operands(LE, RE1, As, Ws):
     return (LEc, REo, REk, FX, WL, WR)
 
 
+def _complement(M):
+    """Orthonormal columns that complete those of the isometry M. The QR is
+    on the host, as those of mixed_gauge: a card compiles it for every new
+    shape."""
+    Q = np.linalg.qr(backend.to_host(M), mode="complete")[0]
+    return backend.xp().asarray(Q[:, M.shape[1]:])
+
+
+def _two_site_operands(As, Bs, Ws, fixed):
+    """The operands of TangentSpace._two_site_reduced that do not depend on
+    the vectors, for each bond (l, l+1): (NL, NR, fa, gb). NL are the
+    columns (a t, kl) that complete A_l and NR the rows (kr, u x) that
+    complete B_{l+1}; fa is NL^dag LE A_l W_l as (kl, z y) and gb is
+    W_{l+1} B_{l+1} RE NR^dag as (y z, kr)."""
+    _, _, REk, FX, _, WR = fixed
+    out = []
+    for l in range(len(As) - 1):
+        a, s, b = As[l].shape
+        NL = _complement(As[l].reshape(a * s, b))
+        _, u, x = Bs[l + 1].shape
+        NR = _complement(Bs[l + 1].reshape(b, u * x).conj().T).conj().T
+        X = Bs[l + 1].reshape(b * u, x) @ REk[l + 2]  # z s, wr x'
+        wl, t, _, wr = Ws[l + 1].shape
+        X = WR[l + 1] @ X.reshape(b, u * wr, x)  # z, wl t, x'
+        gb = X.reshape(b * wl, t * x) @ NR.conj().T
+        out.append((NL, NR, NL.conj().T @ FX[l],
+                    gb.reshape(b, wl, -1).transpose(1, 0, 2).reshape(
+                        wl * b, gb.shape[1])))
+    return out
+
+
 def _fused_apply(As, Bs, Ws, fixed, T):
     """The body of TangentSpace._apply_many_fused, for the isometries As,
     Bs, the MPO arrays Ws, the operands of _fixed_operands and a stack T;
@@ -1262,6 +1293,15 @@ def _fused_apply(As, Bs, Ws, fixed, T):
         y = y - xp.matmul(A2, xp.matmul(A2.conj().T, y))  # the gauge
         out.append(y.reshape(n, a, s, b))
     return out
+
+
+def _row_weights(ys):
+    """The squared norm of every row of the stacks ys together."""
+    tot = 0.0
+    for y in ys:
+        tot = tot + (y.real**2 + y.imag**2 if np.iscomplexobj(y)
+                     else y**2).sum(axis=(1, 2))
+    return np.asarray(backend.to_host(tot))
 
 
 def _fused_apply_rows(As, Bs, Ws, fixed, V):
@@ -1312,6 +1352,7 @@ class TangentSpace:
         self.Ws = Ws = real_if_exact(Ws)
         self.L = len(Ms)
         self._fixed = None  # the laid-out operands of one operator, apply_many
+        self._fixed2 = None  # those of the two-site part, _two_site_fixed
         self.LH, self.RH = self._envs(Ws)
         self.e0 = float(backend.xp().vdot(
             self.Cs[0], _open1(self.LH[0], Ws[0], self.Cs[0], self.RH[1])).real)
@@ -1342,7 +1383,7 @@ class TangentSpace:
         def host(X):
             return [np.asarray(backend.to_host(x)) for x in X]
         self._pad = _Padded(host(self.As), host(self.Bs), host(self.Cs))
-        self._penvs, self._fixed = [], None
+        self._penvs, self._fixed, self._fixed2 = [], None, None
         self.LH, self.RH = self._envs(self.Ws)
 
     # vector-space operations on lists of T_l
@@ -1654,25 +1695,88 @@ class TangentSpace:
         y = self.apply((self.Ws, self.LH, self.RH), T)
         return [a - self.e0 * t for a, t in zip(y, T)]
 
+    def _two_site_fixed(self, op):
+        """_fixed_operands and _two_site_operands of the operator `op`, in
+        the real shapes and in double, kept for the last operator as
+        _fixed_left keeps its own."""
+        Ws, LE, RE = op
+        c = self._fixed2
+        if (c is not None and c[0] is LE and c[1] is Ws and c[2] is self.As
+                and c[3] is RE):
+            return c[4]
+        if self._pad is None and not self.single:
+            fixed = self._fixed_left(op)
+        else:
+            fixed = _fixed_operands(list(LE[:self.L]), list(RE[1:]),
+                                    self.As, list(Ws))
+        self._fixed2 = (LE, Ws, self.As, RE,
+                        (fixed, _two_site_operands(self.As, self.Bs, Ws, fixed)))
+        return self._fixed2[4]
+
+    def _two_site_reduced(self, T, op=None):
+        """Bond by bond (l, l+1), P^{2perp} O|T> for a stack T of tangent
+        vectors (every T_l with a leading batch axis) and the operator `op`
+        from operator() (default H), as (n, kl, kr) in the bases NL and NR
+        of _two_site_operands: orthonormal, so norms and overlaps are those
+        of the two-site tensor, NL y NR.
+
+        The two-site tensor is a sum of two products over the bond and its
+        MPO leg, F_T G_B + F_A G_T: F_A and G_B are the halves with A_l and
+        B_{l+1}, which are fixed, and F_T = LE T_l W + Lc B_l W and
+        G_T = W T_{l+1} RE + W A_{l+1} Rc those that carry the vector. The
+        halves also give the next environments, Lc = A^dag F_T and
+        Rc = G_T B^dag. Each half is projected before the product, which
+        then has the size of the discarded spaces. A complex vector on a
+        real operator runs as two real ones."""
+        op = op if op is not None else (self.Ws, self.LH, self.RH)
+        xp, L, As, Bs, Ws = backend.xp(), self.L, self.As, self.Bs, op[0]
+        T = list(T)
+        parts = (np.issubdtype(T[0].dtype, np.complexfloating) and not any(
+            np.issubdtype(X.dtype, np.complexfloating)
+            for X in (As[0], Bs[0], Ws[0], op[1][-1], op[2][0])))
+        if parts:
+            T = [xp.concatenate([x.real, x.imag]) for x in T]
+        (LEc, _, REk, _, WL, WR), pairs = self._two_site_fixed(op)
+        n = T[0].shape[0]
+        gt, Rc = [None] * L, None
+        for l in range(L - 1, 0, -1):
+            a, s, b = Bs[l].shape
+            wl, t, _, wr = Ws[l].shape
+            X = xp.matmul(T[l].reshape(n, a * s, b), REk[l + 1])
+            if Rc is not None:
+                X = _add_into(X, xp.matmul(As[l].reshape(a * s, b), Rc))
+            X = xp.matmul(WR[l], X.reshape(n * a, s * wr, b))  # n a, wl t, b'
+            X = X.reshape(n, a * wl, t * b)
+            gt[l] = xp.matmul(X, pairs[l - 1][1].conj().T)  # n, z y, kr
+            Rc = xp.matmul(X, Bs[l].conj().reshape(a, s * b).T
+                           ).reshape(n, a, wl * a)
+        Lc = None
+        for l in range(L - 1):
+            a, s, b = As[l].shape
+            wl, t, _, wr = Ws[l].shape
+            NL, _, fa, gb = pairs[l]
+            X = xp.matmul(LEc[l], T[l].reshape(n, a, s * b))  # n, a wl, s b
+            if l > 0:
+                X = _add_into(X, xp.matmul(Lc.reshape(n, a * wl, a),
+                                           Bs[l].reshape(a, s * b)))
+            Z = xp.matmul(WL[l], X.reshape(n * a, wl * s, b)
+                          ).reshape(n, a * t, wr * b)
+            Lc = xp.matmul(As[l].conj().reshape(a * s, b).T, Z)  # n, b, y z
+            y = _add_into(xp.matmul(xp.matmul(NL.conj().T, Z), gb),
+                          xp.matmul(fa, gt[l + 1]))
+            gt[l + 1] = None
+            yield y[:n // 2] + 1j * y[n // 2:] if parts else y
+
     def _two_site_discarded(self, T, op=None):
         """Bond by bond (l, l+1), the two-site tensor (a, d, d', c) of
         P^{2perp} O|T>, O the operator `op` from operator() (default H):
         the part of O|T> in the two-site discarded space of the bond, outside
         the kept spaces of A_l on the left and of B_{l+1} on the right."""
-        L, As, Bs = self.L, self.As, self.Bs
-        Ws, LE, RE = op if op is not None else (self.Ws, self.LH, self.RH)
-        Lc, Rc = self._mixed_envs(T, op)
-        for l in range(L - 1):
-            Le, Re = LE[l], RE[l + 2]
-            K = _pair(T[l], Bs[l + 1]) + _pair(As[l], T[l + 1])
-            y = _open2(Le, Ws[l], Ws[l + 1], K, Re)
-            if l > 0:
-                KB = _pair(Bs[l], Bs[l + 1])
-                y = y + _open2(Lc[l], Ws[l], Ws[l + 1], KB, Re)
-            if l < L - 2:
-                KA = _pair(As[l], As[l + 1])
-                y = y + _open2(Le, Ws[l], Ws[l + 1], KA, Rc[l + 2])
-            yield _proj_right(_proj_left(y, As[l]), Bs[l + 1])
+        op = op if op is not None else (self.Ws, self.LH, self.RH)
+        for l, y in enumerate(self._two_site_reduced([x[None] for x in T], op)):
+            NL, NR = self._two_site_fixed(op)[1][l][:2]
+            yield (NL @ y[0] @ NR).reshape(self.As[l].shape[:2]
+                                           + self.Bs[l + 1].shape[1:])
 
     def _state_discarded(self, op):
         """Bond by bond, the two-site tensor of P^{2perp} O|GS> for an
@@ -1683,13 +1787,21 @@ class TangentSpace:
             y = _open2(LO[l], Wo[l], Wo[l + 1], K, RO[l + 2])
             yield _proj_right(_proj_left(y, self.As[l]), self.Bs[l + 1])
 
+    def _state_reduced(self, op):
+        """_state_discarded in the bases of _two_site_reduced for H."""
+        pairs = self._two_site_fixed((self.Ws, self.LH, self.RH))[1]
+        for (NL, NR, _, _), y in zip(pairs, self._state_discarded(op)):
+            yield NL.conj().T @ y.reshape(NL.shape[0], -1) @ NR.conj().T
+
     def two_site_variance(self, T):
         """||P^{2perp} H |T>||^2, the part of H|T> in the two-site discarded
         space, which no one-site tangent vector can represent."""
-        tot = 0.0
-        for y in self._two_site_discarded(T):
-            tot += float(backend.xp().vdot(y, y).real)
-        return tot
+        return float(self.two_site_variances(self.flat(T)[None, :])[0])
+
+    def two_site_variances(self, V):
+        """two_site_variance of every row of an (n, N) stack of flat
+        vectors, which the caller bounds with batch_size()."""
+        return _row_weights(self._two_site_reduced(self.unflat_many(V)))
 
     def expand(self, expand_bonds, Wops, feeds=EXPANSION_FEEDS, extra=()):
         """Enlarge the tangent space with directions taken from the two-site
@@ -1849,7 +1961,7 @@ class TangentSpace:
                     sp["Lc"] = Lc
                 sp["LE"] = _ext_left(Le, A[l], W[l], Ao[l])
         self.As, self.Bs, self.Cs = A, B, C
-        self._fixed = None
+        self._fixed = self._fixed2 = None
         self._pad, self._penvs = None, []  # the unpadded kernels from here
         self.LH = _left_envs(self.As, self.Ws)
         self.RH = _right_envs(self.Bs, self.Ws)
@@ -1912,12 +2024,16 @@ class StateAndTangent:
     def two_site_variance(self, X):
         """The part of H on the vector X in the two-site discarded space,
         that of c H|psi> included."""
-        ts, tot = self.ts, 0.0
-        for y, z in zip(ts._two_site_discarded(X[1:]),
-                        ts._state_discarded((ts.Ws, ts.LH, ts.RH))):
-            y = y + X[0][0] * z
-            tot += float(backend.xp().vdot(y, y).real)
-        return tot
+        return float(self.two_site_variances(self.flat(X)[None, :])[0])
+
+    def two_site_variances(self, V):
+        """two_site_variance of every row of a stack of flat vectors."""
+        ts, c = self.ts, V[:, :1, None]
+        op = (ts.Ws, ts.LH, ts.RH)
+        return _row_weights(
+            y + c * z[None] for y, z in zip(
+                ts._two_site_reduced(ts.unflat_many(V[:, 1:]), op),
+                ts._state_reduced(op)))
 
     def expand(self, expand_bonds, Wops, extra=()):
         """TangentSpace.expand, fed by H|psi> as well."""
@@ -2504,6 +2620,22 @@ def ritz_vector(basis, u):
     return ts.unflat(xp.asarray(c) @ store)
 
 
+def ritz_variances(basis, U):
+    """two_site_variance of the Ritz vector of every column of U, in stacks
+    of TangentSpace.batch_size, less where a site has more than two states:
+    the sweep holds right halves of d-1 times the size of the environments
+    that batch_size counts. basis is (ts, store, m)."""
+    ts, xp = basis[0], backend.xp()
+    d = max(a.shape[1] for a in ts.As)
+    n = max(1, ts.batch_size(dtype=np.result_type(U.dtype, basis[1].dtype))
+            // max(1, d - 1))
+    out = [np.zeros(0)]
+    for k in range(0, U.shape[1], n):
+        out.append(ts.two_site_variances(xp.stack(
+            [ts.flat(ritz_vector(basis, u)) for u in U[:, k:k + n].T])))
+    return np.concatenate(out)
+
+
 # The rounds of expand_rounds="auto" (docs/task_sketched_expansion_plan.md,
 # "Rounds and the stop"). Round 1 is the expansion of expand_bonds; every
 # later round feeds it, besides B|GS> and H b, with P^{2perp} H|alpha> of
@@ -2837,8 +2969,8 @@ def residual_bounds(ts, res, Wb, Wadag, es, delta):
         flat = ts.flat(b)
         c = U.conj().T @ backend.to_host(
             backend.row_overlaps(store, flat, m))[:m]
-        outside = list(plain._state_discarded(plain.operator(W)))
-        out_h = (list(plain._state_discarded((ts.Ws, ts.LH, ts.RH)))
+        outside = list(plain._state_reduced(plain.operator(W)))
+        out_h = (list(plain._state_reduced((ts.Ws, ts.LH, ts.RH)))
                  if plain is not ts else None)
         norms.append([])
         for w in es:
@@ -2848,8 +2980,9 @@ def residual_bounds(ts, res, Wb, Wadag, es, delta):
             inside = flat - z * v + ts.apply_h_many_flat(v[None, :])[0]
             tot = float(xp.vdot(inside, inside).real)
             T = x if out_h is None else x[1:]
-            for l, y in enumerate(plain._two_site_discarded(T)):
-                y = y + outside[l]
+            for l, y in enumerate(plain._two_site_reduced(
+                    [t[None] for t in T])):
+                y = y[0] + outside[l]
                 if out_h is not None:
                     y = y + x[0][0] * out_h[l]
                 tot += float(xp.vdot(y, y).real)
@@ -2983,9 +3116,8 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
         if m > 0:
             sel = np.asarray(variance(ws, weights), dtype=bool)
         out = np.full(len(ws), np.nan)
-        for k in np.where(sel)[0]:
-            out[k] = ts.two_site_variance(
-                ritz_vector((ts, store, m), U[:, k]))
+        if np.any(sel): # U is None when the start is zero, with no pole
+            out[sel] = ritz_variances((ts, store, m), U[:, sel])
         return out
 
     var = None
@@ -3011,8 +3143,7 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
             if rounds_info is not None:
                 rounds_info.update(info)
     elif variance and m > 0:
-        var = np.array([ts.two_site_variance(ritz_vector((ts, store, m), U[:, k]))
-                        for k in range(len(ws))])
+        var = ritz_variances((ts, store, m), U)
     return ws, weights, var, ts.dimension()
 
 
