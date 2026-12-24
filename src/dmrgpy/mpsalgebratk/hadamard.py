@@ -55,17 +55,38 @@ class _SessionStates:
         return mps.MPS(chain, cpp_handle=handle).copy()
 
 
+# A product with less than this of the largest norm squared it can have is
+# zero to rounding
+_ZERO_PRODUCT = 1e-24
+
+
+def _norm2(arrays):
+    """<psi|psi> of the state of the site arrays (left link, site, right
+    link)"""
+    L = np.ones((1, 1), dtype=complex)
+    for a in _host(arrays):
+        L = np.tensordot(np.tensordot(L, a, axes=(0, 0)), a.conj(),
+                         axes=([0, 1], [0, 1]))
+    return float(np.real(L.sum()))
+
+
 class _SectorStates(_SessionStates):
     """The same on a chain with a conserved sector. The arrays are those of
     the product basis. States of the sector vanish on every other product
     state, so their product stays in the sector and goes back into its
     storage. States outside of it are taken and returned on the dense
-    sites."""
+    sites. A product that vanishes, such as the one of two states with no
+    configuration in common, is rounding with no definite charge, and comes
+    back as a zero state of the sector."""
 
     def __init__(self, chain, session, wfs):
         from .. import mpsinterop
         super().__init__(chain, session)
         self.inside = all(mpsinterop.in_sector_storage(wf) for wf in wfs)
+        self.first = wfs[0]
+        # the largest <x|x> of a product; a map (one state) has no such bound
+        self.bound = (float(np.prod([wf.dot(wf).real for wf in wfs]))
+                      if self.inside and len(wfs) > 1 else 0.)
 
     def arrays(self, wf, conj):
         from .. import mpsinterop
@@ -75,7 +96,10 @@ class _SectorStates(_SessionStates):
     def to_mps(self, arrays):
         from .. import mpsinterop
         if self.inside:
-            return mpsinterop.from_arrays(self.chain, arrays)
+            try: return mpsinterop.from_arrays(self.chain, arrays)
+            except mpsinterop.SectorWeightError:
+                if _norm2(arrays) > _ZERO_PRODUCT*self.bound: raise
+                return (self.first*0.).copy()
         return mpsinterop._dense_from_arrays(self.chain, _host(arrays))
 
 

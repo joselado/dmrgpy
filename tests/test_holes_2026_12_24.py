@@ -437,3 +437,20 @@ def test_correlation_matrix_of_an_ed_state_of_mixed_charge():
     fc.set_conserved_sector(Nf=2)
     M = fc.get_correlation_matrix(basis="Nambu", wf=wf)
     assert np.abs(M - ref).max() < 1e-10
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_vanishing_product_in_a_sector(version):
+    """Two product states with no configuration in common"""
+    n = 5
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.set_conserved_sector(Nf=2)
+    wfs = []
+    for occ in ((0, 1), (2, 4)):
+        fc.set_hamiltonian(sum((-1. if i in occ else 1.)*fc.N[i]
+                               for i in range(n)))
+        wfs.append(fc.get_gs())
+    for method in ("rsi", "direct"):
+        x = fc.hadamard_product(*wfs, method=method)
+        assert abs(x.dot(x)) < 1e-20
+        assert (x + wfs[0]).dot(wfs[0]) == pytest.approx(1., abs=1e-10)
