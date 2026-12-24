@@ -28,6 +28,7 @@ CASES = {
     "ladder operators": (lambda: _spins(dm=0.4), _ladder),
     "second neighbour": (_far, lambda c: (c.Sz[3], c.Sz[3])),
     "hubbard": (_hubbard, lambda c: (c.Cup[1], c.Cdagup[2])),
+    "end orbital": (_hubbard, lambda c: (c.Cup[0], c.Cdagup[0])),
 }
 
 

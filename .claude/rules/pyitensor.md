@@ -707,6 +707,9 @@ numpy when H is Hermitian, b has one value of a conserved charge and
   sweeps start at once and the expansion of the start is skipped
   (`strict=True`). Otherwise the expansion and one dense sweep come first,
   since the block form would cut the directions that carry no weight yet.
+  A Jordan-Wigner string squared (F_1 F_1 in a hopping of the native
+  spinful sites 2 and 3) is a number and does not count as a reach
+  (`PlainCharges.skips`).
 - The local solve is the Lanczos of the dense route, with its tolerance.
 
 ## The KPM recursion runs on charge blocks
