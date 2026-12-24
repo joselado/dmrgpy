@@ -3116,7 +3116,8 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
         if m > 0:
             sel = np.asarray(variance(ws, weights), dtype=bool)
         out = np.full(len(ws), np.nan)
-        out[sel] = ritz_variances((ts, store, m), U[:, sel])
+        if np.any(sel): # U is None when the start is zero, with no pole
+            out[sel] = ritz_variances((ts, store, m), U[:, sel])
         return out
 
     var = None
