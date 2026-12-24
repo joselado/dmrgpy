@@ -47,11 +47,20 @@ if hasattr(os, "register_at_fork"):  # not on Windows, which does not fork
     os.register_at_fork(after_in_child=_random_ids)
 
 
+_NO_TAGS = frozenset()
+_PARSED = {} # a few hundred strings: "Site", "Link,l=3", ...
+
+
 def _parse_tags(tags):
     if tags is None:
-        return frozenset()
+        return _NO_TAGS
     if isinstance(tags, str):
-        return frozenset(t for t in tags.split(",") if t)
+        out = _PARSED.get(tags)
+        if out is None:
+            out = frozenset(t for t in tags.split(",") if t)
+            if len(_PARSED) < 4096:
+                _PARSED[tags] = out
+        return out
     return frozenset(tags)
 
 
@@ -122,12 +131,14 @@ class Index:
         return want <= self._tags
 
     def prime(self, inc=1):
-        return Index(self._dim, self._tags, self._plev + inc, _id=self._id,
-                     qnnames=self._qnnames, qn=self._qn)
+        return self.setprime(self._plev + inc)
 
     def setprime(self, plev):
-        return Index(self._dim, self._tags, plev, _id=self._id,
-                     qnnames=self._qnnames, qn=self._qn)
+        # the fields are already in their final form, so __init__ is skipped
+        out = Index.__new__(Index)
+        out._id, out._dim, out._tags = self._id, self._dim, self._tags
+        out._plev, out._qnnames, out._qn = plev, self._qnnames, self._qn
+        return out
 
     def noprime(self):
         return self.setprime(0)

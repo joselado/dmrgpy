@@ -191,9 +191,30 @@ class BlockMPO:
         self.sites = sites
         self.n = len(sites)
         self.real = real
+        self._terms = {}
 
     def maxdim(self):
         return max(sum(g.values()) for g in self.groups)
+
+    def terms(self, side, i):
+        """The operators of site i for the environment on its left ("L") or
+        right ("R"): {charge of the group on that side: [(qb, nb, ts, X)]}
+        with qb the group on the other side, of nb channels, and X the
+        w[..., t, s] of the pairs of ts, one below the other, (len(ts) nb,
+        channels of the environment). Kept, since each update asks for
+        them."""
+        got = self._terms.get((side, i))
+        if got is None:
+            xp, got = bk.xp(), {}
+            for (qa, qb), (w, ts) in self.sites[i - 1].items():
+                if side == "L":
+                    X = xp.concatenate([w[:, :, t, s].T for t, s in ts])
+                    got.setdefault(qa, []).append((qb, w.shape[1], ts, X))
+                else:
+                    X = xp.concatenate([w[:, :, t, s] for t, s in ts])
+                    got.setdefault(qb, []).append((qa, w.shape[0], ts, X))
+            self._terms[(side, i)] = got
+        return got
 
 
 def _machine_arrays(ampo):
@@ -617,72 +638,53 @@ class _Sweeper:
 
     def _lw(self, i, layL):
         """sum_a L[a] x W_i[a, b] on the left-fused rows of site i."""
-        xp = bk.xp()
         qs = self.st.qs[i]
-        nb_of = self.H.groups[i]
-        by_qa = {}
-        for (qa, qb), wt in self.H.sites[i - 1].items():
-            by_qa.setdefault(qa, []).append((qb, wt))
-        out = {}
-        dt = self._dtype()
-        for (qa, qy), Lb in self.L[i - 1].items():
-            qx = qy + qa
-            for qb, (w, ts) in by_qa.get(qa, ()):
-                C = None
-                for t, s in ts:
-                    Q = qy + qs[s]
-                    entK, entB = layL.get(Q), layL.get(Q + qb)
-                    if entK is None or entB is None:
-                        continue
-                    pk, pb = entK[0].get((qy, s)), entB[0].get((qx, t))
-                    if pk is None or pb is None:
-                        continue
-                    if C is None:
-                        # (nb, t, s, dx, dy)
-                        C = xp.tensordot(w, Lb, axes=(0, 0))
-                    key = (qb, Q)
-                    M = out.get(key)
-                    if M is None:
-                        M = out[key] = xp.zeros((nb_of[qb], entB[1], entK[1]),
-                                                dtype=dt)
-                    sl = (slice(None), slice(pb[0], pb[0] + pb[1]),
-                          slice(pk[0], pk[0] + pk[1]))
-                    out[key] = bk.setblock(M, sl, M[sl] + C[:, t, s])
-        return out
+        return self._fused(self.L[i - 1], self.H.terms("L", i), layL,
+                           lambda q, s: (q + qs[s], (q, s)),
+                           lambda q, t: (q, t))
 
     def _rw(self, j, layR):
         """sum_c W_j[b, c] x R[c] on the right-fused columns of site j."""
-        xp = bk.xp()
         qs = self.st.qs[j]
-        nb_of = self.H.groups[j - 1]
-        by_qc = {}
-        for (qb, qc), wt in self.H.sites[j - 1].items():
-            by_qc.setdefault(qc, []).append((qb, wt))
-        out = {}
+        return self._fused(self.R[j], self.H.terms("R", j), layR,
+                           lambda q, s: (q - qs[s], (s, q)),
+                           lambda q, t: (t, q))
+
+    def _fused(self, env, terms, lay, ket, bra):
+        """An environment times the operators of the next site, {(qb, Q):
+        (nb, bra legs at Q+qb, ket legs at Q)} over the layout lay of that
+        site. ket(q, s) is the charge Q and the place in it of the state s
+        next to the block q, bra(q, t) the place of t."""
+        xp = bk.xp()
+        host = not bk.is_device()
         dt = self._dtype()
-        for (qc, qz), Rb in self.R[j].items():
-            qw = qz + qc
-            for qb, (w, ts) in by_qc.get(qc, ()):
+        out = {}
+        for (qe, q), E in env.items():
+            flat = None
+            for qb, nb, ts, X in terms.get(qe, ()):
                 C = None
-                for t, s in ts:
-                    Q = qz - qs[s]
-                    entK, entB = layR.get(Q), layR.get(Q + qb)
+                for k, (t, s) in enumerate(ts):
+                    Q, key = ket(q, s)
+                    entK, entB = lay.get(Q), lay.get(Q + qb)
                     if entK is None or entB is None:
                         continue
-                    pk, pb = entK[0].get((s, qz)), entB[0].get((t, qw))
+                    pk, pb = entK[0].get(key), entB[0].get(bra(q + qe, t))
                     if pk is None or pb is None:
                         continue
                     if C is None:
-                        # (nb, t, s, dw, dz)
-                        C = xp.tensordot(w, Rb, axes=(1, 0))
-                    key = (qb, Q)
-                    M = out.get(key)
+                        if flat is None:
+                            flat = E.reshape(E.shape[0], -1)
+                        C = (X @ flat).reshape((len(ts), nb) + E.shape[1:])
+                    M = out.get((qb, Q))
                     if M is None:
-                        M = out[key] = xp.zeros((nb_of[qb], entB[1], entK[1]),
-                                                dtype=dt)
+                        M = out[(qb, Q)] = xp.zeros((nb, entB[1], entK[1]),
+                                                    dtype=dt)
                     sl = (slice(None), slice(pb[0], pb[0] + pb[1]),
                           slice(pk[0], pk[0] + pk[1]))
-                    out[key] = bk.setblock(M, sl, M[sl] + C[:, t, s])
+                    if host:
+                        M[sl] += C[k]
+                    else:
+                        out[(qb, Q)] = bk.setblock(M, sl, M[sl] + C[k])
         return out
 
     def extend_right(self, j):

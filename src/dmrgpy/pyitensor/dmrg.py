@@ -548,9 +548,13 @@ def _heff_diagonal(L, Lbra, H, i, R, Rbra, order_in):
     else:
         dR = bk.asarray(np.ones((1, 1)))
         Wj = H_j.transpose_to([mid, s_j, s_j.prime(1)])[..., None]
-    d = xp.einsum("la,asb,btc,rc->lstr", dL, xp.einsum("assb->asb", Wi),
-                  xp.einsum("bttc->btc", Wj), dR, optimize=True)
-    return d.reshape(-1).real
+    # la,asb,btc,rc->lstr as three matrix products: the path search of one
+    # einsum took longer than the sums at small bond dimension
+    Wi, Wj = xp.einsum("assb->asb", Wi), xp.einsum("bttc->btc", Wj)
+    b = Wj.shape[0]
+    left = dL @ Wi.reshape(Wi.shape[0], -1)
+    right = Wj.reshape(-1, Wj.shape[2]) @ dR.T
+    return (left.reshape(-1, b) @ right.reshape(b, -1)).reshape(-1).real
 
 
 def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None,
@@ -807,12 +811,15 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction,
     left_inds = ([left_link] if left_link else []) + [s_i]
     U, S, V, spec = svd(theta, left_inds, cutoff=cutoff, maxdim=maxdim,
                         gram=gram)
+    # S is diagonal: S * V and U * S scale the rows and the columns
+    s = bk.xp().diagonal(S.array)
     if direction == "right":
         ket.set_A(i, U)
-        ket.set_A(i + 1, S * V)
+        ket.set_A(i + 1, ITensor(S.inds[:1] + V.inds[1:], s.reshape(
+            (-1,) + (1,)*(V.rank - 1)) * V.array))
         ket.center = i + 1
     else:
-        ket.set_A(i, U * S)
+        ket.set_A(i, ITensor(U.inds[:-1] + S.inds[1:], U.array * s))
         ket.set_A(i + 1, V)
         ket.center = i
     return spec
