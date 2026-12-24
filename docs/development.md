@@ -3862,7 +3862,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   formed by one sketched MPS sum, order by the Ritz tie
   window of NH-DMRG), and the n lowest kept. The orthogonalization, the
   implicit shifts and the Ritz vectors are each one weighted sum
-  (`arpacktk._combination`) and not one sum per basis vector. On v3 and
+  (`arpacktk._combination`) and not one sum per basis vector. The space kept over a
+  restart is `nev` plus the converged levels, at most half of the rest,
+  counted from `nev` each time as in `znaup2`. On v3 and
   `"python"` a state whose residual is above 1e-6 then takes six half-sweeps
   of the resolvent at its own energy (`excited._polish`): the vectors of the
   Krylov space need a larger bond dimension than the levels, and at

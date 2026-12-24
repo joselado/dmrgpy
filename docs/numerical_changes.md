@@ -6778,3 +6778,8 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   of that bond dimension. On 10 sites at `maxm=30` the energies were 1e-4 to
   2e-4 off against ED and are 1e-9 off
   (`tests/test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`).
+- The same search keeps a space of the size that ARPACK keeps from one restart
+  to the next. It returns more copies of a degenerate level, 4 to 6 of a
+  7-fold one where it returned 2, so the list of the n lowest states can
+  change there
+  (`::test_highly_degenerate_level_is_found_several_times`).

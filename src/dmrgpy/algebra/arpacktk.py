@@ -547,9 +547,8 @@ def mpsiram(self, H, which="SR", nev=1, ncv=None, tol=1e-8, maxiter=200,
         ritz, bounds, Y = hessenberg_ritz(Hm, rnorm)
         ritz, bounds = sort_ritz(which, ritz, bounds)
 
-        np_apply = ncv - kev
-        wanted_ritz = ritz[np_apply:]
-        wanted_bounds = bounds[np_apply:]
+        wanted_ritz = ritz[ncv - nev:]
+        wanted_bounds = bounds[ncv - nev:]
         scale = np.maximum(eps23, np.abs(wanted_ritz))
         nconv = int(np.sum(wanted_bounds <= tol * scale))
 
@@ -557,18 +556,14 @@ def mpsiram(self, H, which="SR", nev=1, ncv=None, tol=1e-8, maxiter=200,
             print("IRAM iter", it, "kev", kev, "nconv", nconv,
                     "ritz", np.round(wanted_ritz, 6))
 
-        if nconv >= nev or np_apply == 0:
+        if nconv >= nev:
             break
 
-        # stagnation-avoidance: temporarily grow kev, exactly as
-        # znaup2's own heuristic (nev = nev + min(nconv,np/2)), so
-        # repeatedly-shifted-away near-converged directions don't stall
-        # the iteration
-        if nconv > 0:
-            bump = min(nconv, np_apply // 2)
-            if bump > 0:
-                kev = min(kev + bump, ncv - 2)
-
+        # stagnation-avoidance: keep a few directions more than nev, as
+        # znaup2 does (nev0 + min(nconv, np0/2)), counted from nev on every
+        # restart: a kev that grows from one restart to the next ends at
+        # ncv - 2, with two shifts left
+        kev = min(nev + min(nconv, (ncv - nev) // 2), ncv - 2)
         np_apply = ncv - kev
         shifts = select_shifts(ritz, bounds, np_apply)
         V, Hm, resid, rnorm = apply_shifts(V, Hm, resid, shifts, kev)
@@ -701,10 +696,7 @@ def mpsiram_shift_invert(self, H, e=0.0, nev=1, ncv=None, delta=1e-3,
         # stagnation-avoidance: temporarily grow kev, mirroring mpsiram's
         # own heuristic, since the same repeatedly-shifted-away
         # near-converged directions can stall this loop too
-        if nconv > 0:
-            bump = min(nconv, np_apply // 2)
-            if bump > 0:
-                kev = min(kev + bump, ncv - 2)
+        kev = min(nev + min(nconv, (ncv - nev) // 2), ncv - 2)
         np_apply = ncv - kev
 
         ritz_op, bounds_op, _ = hessenberg_ritz(Hm, rnorm)
@@ -841,9 +833,8 @@ def mpsiram_generalized(self, A, M, which="SR", nev=1, ncv=None, tol=1e-8,
         ritz, bounds, Y = hessenberg_ritz(Hm, rnorm)
         ritz, bounds = sort_ritz(which, ritz, bounds)
 
-        np_apply = ncv - kev
-        wanted_ritz = ritz[np_apply:]
-        wanted_bounds = bounds[np_apply:]
+        wanted_ritz = ritz[ncv - nev:]
+        wanted_bounds = bounds[ncv - nev:]
         scale = np.maximum(eps23, np.abs(wanted_ritz))
         nconv = int(np.sum(wanted_bounds <= tol * scale))
 
@@ -851,14 +842,10 @@ def mpsiram_generalized(self, A, M, which="SR", nev=1, ncv=None, tol=1e-8,
             print("Generalized IRAM iter", it, "kev", kev, "nconv", nconv,
                     "ritz", np.round(wanted_ritz, 6))
 
-        if nconv >= nev or np_apply == 0:
+        if nconv >= nev:
             break
 
-        if nconv > 0:
-            bump = min(nconv, np_apply // 2)
-            if bump > 0:
-                kev = min(kev + bump, ncv - 2)
-
+        kev = min(nev + min(nconv, (ncv - nev) // 2), ncv - 2)
         np_apply = ncv - kev
         shifts = select_shifts(ritz, bounds, np_apply)
         V, Hm, resid, rnorm = apply_shifts(V, Hm, resid, shifts, kev, B=B)
