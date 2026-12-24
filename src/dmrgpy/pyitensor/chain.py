@@ -1772,25 +1772,27 @@ class Chain:
         (sadmrg.py), from a fresh random MPS with the excited_states()
         schedule. Same return shape as excited_states(). Leaves the
         session's ground state (wf0) and its caches untouched, and solves
-        no ground state first. Refuses a conserved sector."""
+        no ground state first. In a conserved sector the sweeps run on H
+        plus the charge penalty, and every state is checked and graded, as
+        in excited_states()."""
         if not self.have_H:
             raise RuntimeError("Chain.excited_states_sa called before set_hamiltonian")
-        if self.sector:
-            raise NotImplementedError(
-                "state-averaged DMRG does not support a conserved sector yet; "
-                "clear it with set_conserved_sector() or use the overlap-penalty "
-                "route")
         from .sadmrg import dmrg_state_averaged
         # float64 for a real H, as in gs_energy
-        Hr = self._real_operator(self.H) if REAL_ARITHMETIC else None
+        H = self._solve_H()
+        Hr = self._real_operator(H) if REAL_ARITHMETIC else None
         real = Hr is not None
         with _bk.real_arithmetic(real):
             _, wfs = dmrg_state_averaged(self._default_mps(real=real),
-                                         Hr if real else self.H, n,
+                                         Hr if real else H, n,
                                          self._make_sweeps(),
                                          quiet=not self.verbose, nguard=nguard)
         if real:
             wfs = [complex_copy_inplace(w) for w in wfs]
+        if self.sector:
+            for wf in wfs:
+                self._check_in_sector(wf, "excited_states_sa")
+                self._grade(wf, "excited_states_sa")
         energies, fluctuations = [], []
         for wf in wfs:
             fluctuations.append(self._energy_fluctuation(wf, self.H))

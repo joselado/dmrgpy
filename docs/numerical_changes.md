@@ -6763,6 +6763,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   spectral function on v3 and `"python"`, for every chain
   (`tests/test_thermal_spectrum.py`). On ED, a pair that changes the charge
   of a conserved sector raised, and is now averaged over the sector.
+- `get_excited_states(method="state_averaged")` raised in a conserved sector
+  and on v3. It runs in both now, on v3 through the `"python"` solver
+  (`tests/test_state_averaged_dmrg.py`).
 - `get_krylov_spectrum` raised in a conserved sector on DMRG. It gives the
   levels of the sector now on v3 and `"python"`
   (`tests/test_krylov_sector.py`).

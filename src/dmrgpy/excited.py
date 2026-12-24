@@ -233,16 +233,24 @@ def get_excited_states_sa(self,n=2,nguard=0):
     the n lowest eigenstates in one sweep sequence, one MPS whose center
     carries a state index, no overlap penalty and no ground state solved
     first. nguard solves n+nguard states and returns the n lowest, for an n
-    that would cut a degenerate level. Only itensor_version="python" has
-    it; the states come back orthonormal and diagonal in H in their span,
+    that would cut a degenerate level. The solver is that of "python"; a
+    chain on itensor_version=3 solves there and gets the states back
+    exactly (import_mps). The states come back orthonormal and diagonal in H in their span,
     so there is no purification step.
     """
+    if self.itensor_version==3:
+        sector = self.conserved_sector
+        chain = self.clone()
+        chain.setup_python()
+        if sector: chain.set_conserved_sector(**sector)
+        es,wfs = get_excited_states_sa(chain,n=n,nguard=nguard)
+        self.excited_variances = chain.excited_variances
+        return es,[self.import_mps(w) for w in wfs]
     if self.itensor_version!="python":
         raise NotImplementedError(
-            "method=\"state_averaged\" is implemented only for "
-            "itensor_version=\"python\" (this chain uses %s); switch with "
-            "setup_python() or use the default method=\"penalty\""
-            %repr(self.itensor_version))
+            "method=\"state_averaged\" runs on itensor_version=\"python\" "
+            "and 3 (this chain uses %s); use the default "
+            "method=\"penalty\""%repr(self.itensor_version))
     from .groundstate import _session_parameters, send_hamiltonian
     _session_parameters(self)
     send_hamiltonian(self) # H on the session, without solving a ground state

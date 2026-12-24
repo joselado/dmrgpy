@@ -1833,9 +1833,9 @@ class Many_Body_Chain():
       purify: solve two more states and rediagonalize H in their span
           (default True).
       method: "penalty" (default), one DMRG per state with a penalty on
-          the overlap with the states below, or "state_averaged" on
-          itensor_version="python", which takes nguard= and no other
-          keyword.
+          the overlap with the states below, or "state_averaged", one
+          DMRG for all of them, solved by the "python" backend also for
+          a chain on v3, which takes nguard= and no other keyword.
       scale: the weight of the overlap penalty, in units of the bandwidth
           of H (default 10).
       For a non-Hermitian H the states come from the restarted Arnoldi

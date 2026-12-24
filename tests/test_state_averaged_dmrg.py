@@ -16,7 +16,7 @@ final Rayleigh-Ritz step orthonormalizes them exactly up to rounding.
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, spinchain
+from dmrgpy import cppext, fermionchain, spinchain
 from dmrgpy.pyitensor import sadmrg
 
 TOL_E = 1e-8
@@ -73,8 +73,36 @@ def test_returned_states_are_orthonormal(dm):
     assert np.max(np.abs(np.sort(np.real(es)) - _ed(sc, 4))) < TOL_E
 
 
-@pytest.mark.skipif(not cppext.available(3), reason="v3 extension not compiled")
-def test_other_backends_refuse():
-    sc = _heisenberg(n=6, iv=3)
-    with pytest.raises(NotImplementedError, match="python"):
-        sc.get_excited(n=2, method="state_averaged")
+V3 = pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="v3 extension not compiled"))
+
+
+@pytest.mark.parametrize("iv", ["python", V3])
+@pytest.mark.parametrize("sector", [None, 2])
+def test_states_of_a_sector_and_on_v3(sector, iv):
+    sc = _heisenberg(n=8, iv=iv, dm=0.3)
+    if sector is not None:
+        sc.set_conserved_sector(Sz=sector)
+    es, ws = sc.get_excited_states(n=3, method="state_averaged", nguard=1)
+    assert np.sort(np.real(es)) == pytest.approx(_ed(sc, 3), abs=TOL_E)
+    for e, w in zip(es, ws):
+        assert sc.vev(sc.hamiltonian, wf=w) == pytest.approx(e, abs=TOL_E)
+    if sector is not None:
+        for w in ws:
+            assert sc.vev(sum(sc.Sz), wf=w) == pytest.approx(sector/2,
+                                                             abs=1e-8)
+
+
+@pytest.mark.parametrize("nf", [1, 5])
+def test_interleaved_electrons_in_a_sector(nf):
+    """The hopping of one spin skips a site there"""
+    c = fermionchain.Spinful_Fermionic_Chain(4, itensor_version="python")
+    h = sum(-1*(d[i]*a[i+1] + d[i+1]*a[i]) for i in range(3)
+            for d, a in ((c.Cdagup, c.Cup), (c.Cdagdn, c.Cdn)))
+    h = h + sum(3*c.Nup[i]*c.Ndn[i] + 0.1*i*c.Nup[i] - 0.05*c.Ndn[i]
+                for i in range(4))
+    c.set_hamiltonian(h)
+    c.maxm, c.nsweeps = 64, 16
+    c.set_conserved_sector(Nf=nf)
+    es = c.get_excited(n=4, method="state_averaged", nguard=1)
+    assert np.sort(np.real(es)) == pytest.approx(_ed(c, 4), abs=1e-7)
