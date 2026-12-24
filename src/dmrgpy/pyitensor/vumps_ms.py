@@ -123,44 +123,68 @@ def uniform_automaton(W_list):
 
 # -- transfer primitives -----------------------------------------------------
 
+# Every primitive below is written as matrix products of reshaped arrays and
+# not as np.tensordot: a run on a cell of four sites calls them some 10^6
+# times at D=32, where the bookkeeping of tensordot and one contraction per
+# channel pair cost several times the arithmetic.
+
 def _push_left(X, A, M=None):
     """One site forward for a left environment: `X[l,L] -> X'[r,R]`, with
-    operator `M` (M[in,out]) applied to the ket. Staged as two tensordots
-    so no `(D,D,D,D)` transfer matrix is ever materialized -- `O(D^2 d D)`
-    work instead of `O(D^4)`, the same avoidance `vumps.py`'s own
-    `_precompute_bond_environments` documents."""
+    operator `M` (M[in,out]) applied to the ket. Two matrix products, so no
+    `(D,D,D,D)` transfer matrix is ever formed: `O(D^2 d D)` work instead
+    of `O(D^4)`."""
     B = idmrg_exc._apply_op_ket(M, A)
     # einsum('lL,lpr->Lpr', X, B) then einsum('Lpr,LpR->rR', ., conj(A))
-    T = np.tensordot(X, B, axes=([0], [0]))
-    return np.tensordot(T, np.conj(A), axes=([0, 1], [0, 1]))
+    T = X.T @ B.reshape(B.shape[0], -1)
+    return T.reshape(-1, B.shape[2]).T @ np.conj(A).reshape(-1, A.shape[2])
 
 
 def _push_right(Y, A, M=None):
     """One site backward for a right environment: `Y[r,R] -> Y'[l,L]`."""
     B = idmrg_exc._apply_op_ket(M, A)
     # einsum('lpr,rR->lpR', B, Y) then einsum('lpR,LpR->lL', ., conj(A))
-    T = np.tensordot(B, Y, axes=([2], [0]))
-    return np.tensordot(T, np.conj(A), axes=([1, 2], [1, 2]))
+    T = B.reshape(-1, B.shape[2]) @ Y
+    return T.reshape(B.shape[0], -1) @ np.conj(A).reshape(A.shape[0], -1).T
+
+
+# Above this size of the matrix (Dw*d, Dw*d) of one automaton tensor it is
+# stored sparse: a long-ranged automaton has a few entries per row.
+_DENSE_AUTOMATON_MAX = 64
+
+
+def _automaton_matrix(W, side):
+    """`W[a,i,o,b]` as the matrix that acts on a stack `T[a,i,...]` and gives
+    `T'[b,o,...]` (side "left"), or from `T[b,i,...]` to `T'[a,o,...]`
+    ("right")."""
+    na, d, _d, nb = W.shape
+    M = (W.transpose(3, 2, 0, 1).reshape(nb * d, na * d) if side == "left"
+         else W.transpose(0, 2, 3, 1).reshape(na * d, nb * d))
+    if max(M.shape) > _DENSE_AUTOMATON_MAX:
+        from scipy.sparse import csr_matrix
+        return csr_matrix(M)
+    return M
+
+
+def _close_left_with_automaton(G, X, Wm):
+    """`T[b,o,L,r] = sum G[a][l,L] X[l,i,r] W[a,i,o,b]`, with `Wm` the
+    matrix of `_automaton_matrix(W, "left")`."""
+    Dw, D, DL = G.shape
+    d, Dr = X.shape[1], X.shape[2]
+    T = G.transpose(0, 2, 1).reshape(Dw * DL, D) @ X.reshape(D, d * Dr)
+    T = T.reshape(Dw, DL, d, Dr).transpose(0, 2, 1, 3).reshape(Dw * d, DL * Dr)
+    return (Wm @ T).reshape(-1, d, DL, Dr)
 
 
 def _push_cell_left(G, A_list, W_list):
     """A whole unit cell forward for a channel-resolved left environment
-    `G[a][l,L]`: for each site, `G'[b] = sum_a push(G[a], W[a,:,:,b])`.
-    Only the channel pairs `(a,b)` whose `W` slice is actually nonzero are
-    contracted -- the automaton is sparse (an upper-triangular block
-    structure), so skipping the zeros is what keeps this linear."""
+    `G[a][l,L]`: for each site, `G'[b] = sum_a push(G[a], W[a,:,:,b])`, all
+    the channels in one matrix product."""
     for A, W in zip(A_list, W_list):
-        Dw = W.shape[0]
-        new = np.zeros((Dw,) + G.shape[1:], dtype=_dtype_of(G, A, W))
-        for a in range(Dw):
-            if not G[a].any():
-                continue
-            for b in range(Dw):
-                slab = W[a, :, :, b]
-                if not slab.any():
-                    continue
-                new[b] += _push_left(G[a], A, slab)
-        G = new
+        d, Dr = A.shape[1], A.shape[2]
+        T = _close_left_with_automaton(G, A, _automaton_matrix(W, "left"))
+        cA = np.conj(A).transpose(1, 0, 2).reshape(-1, Dr)      # (oL, R)
+        T = T.transpose(0, 3, 1, 2).reshape(-1, d * A.shape[0]) # (br, oL)
+        G = (T @ cA).reshape(-1, Dr, Dr)
     return G
 
 
@@ -168,17 +192,15 @@ def _push_cell_right(G, A_list, W_list):
     """Mirror of `_push_cell_left`: a whole cell backward, walking the
     sites in reverse, `G'[a] = sum_b push(G[b], W[a,:,:,b])`."""
     for A, W in zip(reversed(A_list), reversed(W_list)):
-        Dw = W.shape[0]
-        new = np.zeros((Dw,) + G.shape[1:], dtype=_dtype_of(G, A, W))
-        for b in range(Dw):
-            if not G[b].any():
-                continue
-            for a in range(Dw):
-                slab = W[a, :, :, b]
-                if not slab.any():
-                    continue
-                new[a] += _push_right(G[b], A, slab)
-        G = new
+        Dl, d, Dr = A.shape
+        Dw = G.shape[0]
+        T = (A.reshape(Dl * d, Dr)
+             @ G.transpose(1, 0, 2).reshape(Dr, Dw * Dr))       # (li, bR)
+        T = T.reshape(Dl, d, Dw, Dr).transpose(2, 1, 0, 3)
+        T = _automaton_matrix(W, "right") @ T.reshape(Dw * d, Dl * Dr)
+        T = T.reshape(-1, d, Dl, Dr).transpose(0, 2, 1, 3)      # (a, l, o, R)
+        G = (T.reshape(-1, d * Dr)
+             @ np.conj(A).reshape(Dl, d * Dr).T).reshape(-1, Dl, Dl)
     return G
 
 
@@ -550,49 +572,61 @@ def environments(AL_list, AR_list, W_list, D, C_cell=None, rtol=None,
 
 # -- effective Hamiltonians --------------------------------------------------
 
-def h_ac_action(X, GLn, GRn, Wn):
-    """`H_AC[n]` applied to `X` (D,d,D):
+def h_ac_operator(GLn, GRn, Wn):
+    """The map `X -> H_AC[n][X]` on (D,d,D) tensors,
 
         Y[L,o,R] = sum GL[a][l,L] X[l,i,r] W[a,i,o,b] GR[b][r,R]
 
     the standard one-site effective Hamiltonian, with both environments
     channel-resolved so every term (on-site, the two half-open bond terms,
     and the accumulated background on either side) is a single contraction
-    rather than the four separate diagrams the reach-1 special case needs."""
-    Dw = Wn.shape[0]
-    Y = np.zeros(X.shape, dtype=np.result_type(X, GLn, GRn, Wn))
-    for a in range(Dw):
-        if not GLn[a].any():
-            continue
-        # X with its left leg closed against GL[a]: einsum('lL,lir->Lir')
-        XL = np.tensordot(GLn[a], X, axes=([0], [0]))
-        for b in range(Dw):
-            slab = Wn[a, :, :, b]
-            if not slab.any() or not GRn[b].any():
-                continue
-            XLW = idmrg_exc._apply_op_ket(slab, XL)
-            Y += np.tensordot(XLW, GRn[b], axes=([2], [0]))
-    return Y
+    rather than the four separate diagrams the reach-1 special case needs.
+    What does not depend on X is prepared once, for the matvecs of one
+    Lanczos run."""
+    left = [a for a in range(Wn.shape[0]) if GLn[a].any()]
+    right = [b for b in range(Wn.shape[3]) if GRn[b].any()]
+    Wm = _automaton_matrix(Wn[left][:, :, :, right], "left")
+    GL, GR = GLn[left], GRn[right]
+    nb, D = GR.shape[0], GR.shape[1]
+    GR = GR.reshape(nb * D, -1)
+
+    def action(X):
+        T = _close_left_with_automaton(GL, X, Wm)       # (b, o, L, r)
+        d, DL = T.shape[1], T.shape[2]
+        T = T.transpose(2, 1, 0, 3).reshape(DL * d, nb * D)
+        return (T @ GR).reshape(DL, d, -1)
+    return action
 
 
-def h_c_action(C, GL_right_of_n, GR_n):
-    """`H_C[n]` applied to the bond matrix `C` (D,D):
+def h_ac_action(X, GLn, GRn, Wn):
+    """`H_AC[n]` applied once to `X` (D,d,D), see `h_ac_operator`."""
+    return h_ac_operator(GLn, GRn, Wn)(X)
+
+
+def h_c_operator(GL_right_of_n, GR_n):
+    """The map `C -> H_C[n][C]` on bond matrices (D,D):
 
         Y[L,R] = sum_a GL[a][l,L] C[l,r] GR[a][r,R]
 
     the zero-site effective Hamiltonian. Both environments are taken ON
     that bond -- the left one is the environment to the left of site n+1,
     the right one is the environment to the right of site n -- and the same
-    channel index closes on both sides, which is what makes this a plain
-    sum of outer products."""
-    Dw = GL_right_of_n.shape[0]
-    Y = np.zeros(C.shape, dtype=np.result_type(C, GL_right_of_n, GR_n))
-    for a in range(Dw):
-        L, R = GL_right_of_n[a], GR_n[a]
-        if not L.any() or not R.any():
-            continue
-        Y += L.T @ C @ R
-    return Y
+    channel index closes on both sides."""
+    both = [a for a in range(GR_n.shape[0])
+            if GL_right_of_n[a].any() and GR_n[a].any()]
+    n, D = len(both), GR_n.shape[1]
+    GLt = GL_right_of_n[both].transpose(0, 2, 1).reshape(n * D, D)
+    GR = GR_n[both].reshape(n * D, D)
+
+    def action(C):
+        T = (GLt @ C).reshape(n, D, D).transpose(1, 0, 2).reshape(D, n * D)
+        return T @ GR
+    return action
+
+
+def h_c_action(C, GL_right_of_n, GR_n):
+    """`H_C[n]` applied once to `C` (D,D), see `h_c_operator`."""
+    return h_c_operator(GL_right_of_n, GR_n)(C)
 
 
 def h_two_site_action(theta, GLn, GRm, Wn, Wm):
@@ -931,9 +965,10 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
 
         AC_new, C_new = [None] * n_uc, [None] * n_uc
         for n in range(n_uc):
-            def _hac(x, n=n):
-                return h_ac_action(x.reshape(D, dims[n], D), GL[n], GR[n],
-                                    W_list[n]).reshape(-1)
+            hac = h_ac_operator(GL[n], GR[n], W_list[n])
+
+            def _hac(x, n=n, hac=hac):
+                return hac(x.reshape(D, dims[n], D)).reshape(-1)
             # residual_tol rather than the default eigenVALUE test, for
             # the same reason vumps.py's own single run uses it: the
             # convergence criterion below is a norm difference between
@@ -957,8 +992,10 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
             GL_bond = GL[(n + 1) % n_uc] if n + 1 < n_uc else \
                 _push_cell_left(GL[n], [AL[n]], [W_list[n]])
 
-            def _hc(x, GL_bond=GL_bond, n=n):
-                return h_c_action(x.reshape(D, D), GL_bond, GR[n]).reshape(-1)
+            hc = h_c_operator(GL_bond, GR[n])
+
+            def _hc(x, hc=hc):
+                return hc(x.reshape(D, D)).reshape(-1)
             _e2, vc = _lanczos_ground_state(_hc, C[n].reshape(-1),
                                              niter=niter_lanczos,
                                              residual_tol=inner.lanczos,

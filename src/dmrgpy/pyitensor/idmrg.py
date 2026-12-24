@@ -2301,8 +2301,11 @@ def _apply_site_transfer(A, M, rho, bra=None):
     order changes."""
     B = A if bra is None else bra
     Aop = A if M is None else M.T @ A            # 'io,lir->lor'
-    tmp = np.tensordot(Aop, rho, axes=([2], [0]))                # (l, p, R)
-    return np.tensordot(tmp, np.conj(B), axes=([1, 2], [1, 2]))  # (l, L)
+    # Matrix products, not np.tensordot: at chi = 20 to 40 the bookkeeping
+    # of tensordot costs more than the arithmetic.
+    tmp = Aop.reshape(-1, Aop.shape[2]) @ rho                    # (l p, R)
+    return (tmp.reshape(Aop.shape[0], -1)
+            @ np.conj(B).reshape(B.shape[0], -1).T)              # (l, L)
 
 
 def _apply_site_transfer_from_left(A, M, rho, bra=None):
@@ -2317,8 +2320,9 @@ def _apply_site_transfer_from_left(A, M, rho, bra=None):
     matrix-free on BOTH sides (only the right-action helper existed)."""
     B = A if bra is None else bra
     Aop = A if M is None else M.T @ A            # 'io,lir->lor'
-    tmp = np.tensordot(rho, Aop, axes=([0], [0]))                # (L, p, r)
-    return np.tensordot(tmp, np.conj(B), axes=([0, 1], [0, 1]))  # (r, R)
+    tmp = rho.T @ Aop.reshape(Aop.shape[0], -1)                  # (L, p r)
+    return (tmp.reshape(-1, Aop.shape[2]).T
+            @ np.conj(B).reshape(-1, B.shape[2]))                # (r, R)
 
 
 class _TransferChain:
