@@ -422,12 +422,16 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     return out
 
 
-def spectral_function(self, i=0, j=None, spin=None, T=0., delta=2e-2,
-                      es=np.linspace(-4.0, 4.0, 800), mode="DMRG", **kwargs):
+def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
+                      es=np.linspace(-4.0, 4.0, 800), *, T=0., mode="DMRG",
+                      **kwargs):
     """(es, A_ij(w)) at temperature T, the thermal averages of c_i with
     c_j^dag at w and of c_j^dag with c_i at -w. The frequencies are those of
-    H, whose chemical potential is at w=0."""
+    H, whose chemical potential is at w=0. The order of the arguments is
+    that of sectordc.spectral_function; nex is for submode="EX"."""
     from .sectordc import _fermion_operators
+    if nex is not None and kwargs.get("submode") == "EX":
+        kwargs["nex"] = nex
     if kwargs.pop("shift", None) is not None:
         raise ValueError("get_spectral_function: without a sum over sectors "
                          "the frequencies are those of H, with its chemical "
@@ -439,12 +443,15 @@ def spectral_function(self, i=0, j=None, spin=None, T=0., delta=2e-2,
     return np.array(es), a + b
 
 
-def spin_spectral_function(self, i=0, j=None, T=0., delta=2e-2,
-                           es=np.linspace(-0.5, 6.0, 800), mode="DMRG",
-                           **kwargs):
+def spin_spectral_function(self, i=0, j=None, nex=None, delta=2e-2,
+                           es=np.linspace(-0.5, 6.0, 800), *, T=0.,
+                           mode="DMRG", **kwargs):
     """(es, S_ij(w)) at temperature T, S = S^xx + S^yy + S^zz, as
-    sectordc.spin_spectral_function at T=0"""
+    sectordc.spin_spectral_function at T=0, with the same order of the
+    arguments"""
     from . import operatornames
+    if nex is not None and kwargs.get("submode") == "EX":
+        kwargs["nex"] = nex
     j = i if j is None else j
     Sp, Sm, Sz = (operatornames.name2MO(k, self) for k in ("Sp", "Sm", "Sz"))
     zz, pm, mp = spectral_sum(self, [(Sz[i], Sz[j], 1), (Sm[i], Sp[j], 1),

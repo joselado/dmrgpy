@@ -127,3 +127,21 @@ def test_infinite_operator_with_a_bond_dimension_that_cuts(version):
     ic.gs_energy()
     with pytest.raises(RuntimeError, match="larger maxdim"):
         ic.apply_operator(2*ic.SzC[0], maxdim=1)
+
+
+def test_positional_arguments_of_a_spectral_function():
+    """The fourth one is the number of states and not the temperature, also
+    for an H that conserves no charge"""
+    from dmrgpy import fermionchain
+    c = fermionchain.Fermionic_Chain(4)
+    h = sum(c.Cdag[i]*c.C[i+1] + 0.6*c.Cdag[i]*c.Cdag[i+1] for i in range(3))
+    h = h + h.get_dagger()
+    c.set_hamiltonian(h + 1.5*sum(c.N[i]*c.N[i+1] for i in range(3)))
+    es = np.linspace(-4, 4, 41)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        a = c.get_spectral_function(1, 1, None, 20, 0.2, es, mode="ED")[1]
+        b = c.get_spectral_function(1, delta=0.2, es=es, mode="ED")[1]
+        hot = c.get_spectral_function(1, T=20, delta=0.2, es=es, mode="ED")[1]
+    assert np.max(np.abs(a - b)) < 1e-10
+    assert np.max(np.abs(a - hot)) > 1e-2
