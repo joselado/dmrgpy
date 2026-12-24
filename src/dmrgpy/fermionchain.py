@@ -629,6 +629,7 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         Many_Body_Chain.__init__(self,[1 for i in range(n)],**kwargs)
         self.fermionic = True
         self.use_ampo_hamiltonian = True # use ampo
+    get_gaussian_state = Fermionic_Chain.get_gaussian_state
     def get_charge_gap(self,**kwargs):
         """E0(N+d) - E0(N), the energy to add d electrons (d=1 by
         default) to the ground state, see gap.charge_gap: by a penalty on

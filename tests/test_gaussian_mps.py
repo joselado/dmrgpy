@@ -43,7 +43,7 @@ def _hopping(n, seed=0, phase=0.4):
 
 
 def _correlations(fc, wf, mode=None):
-    n = fc.ns
+    n = len(fc.C)
     kw = {} if mode is None else {"mode": mode}
     return np.array([[fc.vev(fc.Cdag[i]*fc.C[j], wf=wf, **kw)
                       for j in range(n)] for i in range(n)])
@@ -196,6 +196,67 @@ def test_in_a_conserved_sector(itensor_version, mode):
         fc.get_gaussian_state(h=h, delta=_kitaev(n)[1], mode=mode)
 
 
+NATIVE = [pytest.param(b.values[0], "DMRG", id=str(b.id), marks=b.marks)
+          for b in BACKENDS[:2]] + [pytest.param("python", "ED", id="ED")]
+
+
+@pytest.mark.parametrize("itensor_version,mode", NATIVE)
+def test_on_the_native_spinful_chain(itensor_version, mode):
+    """Electron sites: the correlation matrix of a hopping that mixes the
+    spins, and four-point averages by Wick, among them the pair hopping
+    that sees the sign of the doubly occupied state."""
+    n, nf = 4, 3
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(n)
+    setup_backend(fc, itensor_version)
+    fc.maxm = 64
+    fc.set_hamiltonian(sum(fc.Ntot))
+    rng = np.random.default_rng(3)
+    h = rng.normal(size=(2*n, 2*n))+1j*rng.normal(size=(2*n, 2*n))
+    h = h+h.conj().T
+    u = np.linalg.eigh(h)[1][:, :nf]
+    cm = u.conj() @ u.T
+    wf = fc.get_gaussian_state(h=h, nf=nf, eigval_cutoff=1e-12, mode=mode)
+    assert abs(wf.dot(wf)) == pytest.approx(1.0, abs=1e-10)
+    assert np.max(np.abs(_correlations(fc, wf, mode=mode)-cm)) < 1e-8
+    for a, b, c, d in ((0, 1, 1, 0), (0, 1, 5, 4), (2, 3, 7, 0), (1, 4, 3, 2)):
+        wick = cm[a, d]*cm[b, c]-cm[a, c]*cm[b, d]
+        assert abs(wick) > 1e-3
+        O = fc.Cdag[a]*fc.Cdag[b]*fc.C[c]*fc.C[d]
+        assert abs(fc.vev(O, wf=wf, mode=mode)-wick) < 1e-8
+
+
+@pytest.mark.parametrize("itensor_version,mode", NATIVE)
+def test_native_chain_against_the_interleaved_one(itensor_version, mode):
+    """An s-wave state, projected or not, has the same generalized
+    correlations on both chains, and the Fermi sea of a sector is the
+    ground state of the free electrons there."""
+    n = 3
+    h = _hopping(n, seed=4)
+    delta = 0.6*np.eye(n)+0.2*(np.eye(n, k=1)+np.eye(n, k=-1))
+    fc = fermionchain.Spinful_Fermionic_Chain_Native(n)
+    ref = fermionchain.Spinful_Fermionic_Chain(n)
+    for c in (fc, ref):
+        setup_backend(c, itensor_version)
+        c.maxm = 64
+        c.set_hamiltonian(sum(c.Ntot))
+    for g in (False, True):
+        out = [_generalized(c, c.get_gaussian_state(h=h, delta=delta,
+                            gutzwiller=g, mode=m), mode=m)
+               for c, m in ((fc, mode), (ref, "ED"))]
+        assert np.max(np.abs(out[1][0::2, 1::2])) > 1e-2
+        assert np.max(np.abs(out[0]-out[1])) < 1e-7
+    H = sum(h[i, j]*(fc.Cdagup[i]*fc.Cup[j]+fc.Cdagdn[i]*fc.Cdn[j])
+            for i in range(n) for j in range(n) if h[i, j] != 0)
+    fc.set_hamiltonian(H)
+    fc.set_conserved_sector(Nf=4, Sz=0)
+    wf = fc.get_gaussian_state(h=h, nf=4, mode=mode)
+    e = 2*np.sum(np.linalg.eigvalsh(h)[:2])
+    assert fc.vev(H, wf=wf, mode=mode).real == pytest.approx(e, abs=1e-6)
+    fc.set_conserved_sector(Nf=4, Sz=2)  # the Fermi sea is a singlet
+    with pytest.raises(ValueError, match="sector"):
+        fc.get_gaussian_state(h=h, nf=4, mode=mode)
+
+
 def test_truncation_warns():
     n, nf = 12, 6
     fc = fermionchain.Fermionic_Chain(n)
@@ -288,11 +349,12 @@ def _generalized(fc, wf, mode=None):
     """<gamma_a^dag gamma_b> on gamma = (C_0, Cdag_0, C_1, ...)."""
     kw = {} if mode is None else {"mode": mode}
     gam, gamd = [], []
-    for i in range(fc.ns):
+    n = len(fc.C)
+    for i in range(n):
         gam += [fc.C[i], fc.Cdag[i]]
         gamd += [fc.Cdag[i], fc.C[i]]
     return np.array([[fc.vev(gamd[a]*gam[b], wf=wf, **kw)
-                      for b in range(2*fc.ns)] for a in range(2*fc.ns)])
+                      for b in range(2*n)] for a in range(2*n)])
 
 
 def test_bdg_circuit_is_the_dense_ground_state():

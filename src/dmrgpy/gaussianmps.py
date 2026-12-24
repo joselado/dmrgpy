@@ -20,7 +20,8 @@ pairing it is the ground state of the parent Hamiltonian
 (1/2) gamma^dagger (1 - 2 G^T) gamma, whose quasiparticles are +-1.
 
 The modes are the chain's spinless sites in order. For
-Spinful_Fermionic_Chain mode 2i is spin up and mode 2i+1 spin down of
+Spinful_Fermionic_Chain and Spinful_Fermionic_Chain_Native, whose sites hold
+the two modes of an orbital, mode 2i is spin up and mode 2i+1 spin down of
 orbital i, an n x n hopping matrix is taken for both spins, and an n x n
 pairing matrix is the singlet pairing sum_ij Delta_ij c_iup^dag c_jdn^dag.
 
@@ -53,6 +54,21 @@ def _is_spinful(chain):
     return isinstance(chain, Spinful_Fermionic_Chain)
 
 
+def _is_native(chain):
+    from .fermionchain import Spinful_Fermionic_Chain_Native
+    return isinstance(chain, Spinful_Fermionic_Chain_Native)
+
+
+def _has_spin(chain):
+    """Whether mode 2i is spin up and mode 2i+1 spin down of orbital i"""
+    return _is_spinful(chain) or _is_native(chain)
+
+
+def _nmodes(chain):
+    """The fermionic modes, two per site on the native spinful chain"""
+    return 2*chain.ns if _is_native(chain) else chain.ns
+
+
 def _scale(m):
     return max(float(np.max(np.abs(m))) if m.size else 0.0, 1e-300)
 
@@ -68,8 +84,8 @@ def _square(m, name):
 def _mode_hopping(chain, h):
     """The hopping matrix on the chain's modes."""
     h = _square(h, "h")
-    nmodes = chain.ns
-    if _is_spinful(chain) and 2*h.shape[0] == nmodes:
+    nmodes = _nmodes(chain)
+    if _has_spin(chain) and 2*h.shape[0] == nmodes:
         h = np.kron(h, np.eye(2))
     if h.shape[0] != nmodes:
         raise ValueError("get_gaussian_state: h is %dx%d but the chain has "
@@ -85,8 +101,8 @@ def _mode_pairing(chain, delta):
     chain an n x n matrix is the singlet pairing Delta_ij c_iup^dag
     c_jdn^dag, and must be symmetric."""
     d = _square(delta, "delta")
-    nmodes = chain.ns
-    if _is_spinful(chain) and 2*d.shape[0] == nmodes:
+    nmodes = _nmodes(chain)
+    if _has_spin(chain) and 2*d.shape[0] == nmodes:
         if np.max(np.abs(d-d.T)) > 1e-12*_scale(d):
             raise ValueError("get_gaussian_state: an n x n delta on a "
                              "spinful chain is a singlet pairing and must "
@@ -182,7 +198,7 @@ def correlation_matrix(chain, h, nf):
     H = sum_ij h[i,j] c_i^dagger c_j. On a spinful chain an n x n matrix
     is taken for both spins (h kron 1)."""
     h = _mode_hopping(chain, h)
-    nmodes = chain.ns
+    nmodes = _nmodes(chain)
     if nf is None or int(nf) != nf or not 0 <= nf <= nmodes:
         raise ValueError("get_gaussian_state: nf must be an integer from 0 "
                          "to %d (got %r)" % (nmodes, nf))
@@ -204,7 +220,7 @@ def _check_correlation_matrix(chain, cm):
     n x n or 2n x 2n; a generalized one with no anomalous part is taken as
     the normal one."""
     cm = np.array(cm, dtype=complex)
-    nmodes = chain.ns
+    nmodes = _nmodes(chain)
     if cm.shape not in ((nmodes, nmodes), (2*nmodes, 2*nmodes)):
         raise ValueError("get_gaussian_state: cm must be %dx%d, one row per "
                          "fermionic mode, or %dx%d with the interleaved "
@@ -229,14 +245,15 @@ def _check_correlation_matrix(chain, cm):
 
 def _check_chain(chain, gutzwiller):
     from .fermionchain import Fermionic_Chain, Majorana_Chain
-    if not isinstance(chain, Fermionic_Chain) or isinstance(chain,
-                                                            Majorana_Chain):
-        raise TypeError("get_gaussian_state needs a Fermionic_Chain or a "
-                        "Spinful_Fermionic_Chain (spinless sites); the "
-                        "native spinful chain is not supported")
-    if gutzwiller and not _is_spinful(chain):
+    if not (isinstance(chain, Fermionic_Chain) or _is_native(chain)) or \
+            isinstance(chain, Majorana_Chain):
+        raise TypeError("get_gaussian_state needs a Fermionic_Chain, a "
+                        "Spinful_Fermionic_Chain or a "
+                        "Spinful_Fermionic_Chain_Native")
+    if gutzwiller and not _has_spin(chain):
         raise ValueError("get_gaussian_state: gutzwiller=True needs a "
-                         "Spinful_Fermionic_Chain")
+                         "Spinful_Fermionic_Chain or a "
+                         "Spinful_Fermionic_Chain_Native")
 
 
 def _check_sector(chain, kind, cm):
@@ -256,6 +273,17 @@ def _check_sector(chain, kind, cm):
         raise ValueError("get_gaussian_state: a state of %d fermions is not "
                          "in the conserved sector %s of the chain"
                          % (n, chain.conserved_sector))
+
+
+def _electron_sites(arrays):
+    """The arrays of the modes up_0, dn_0, up_1, ... merged in pairs into
+    electron sites with the states Emp, Up, Dn, UpDn = Cdagup Cdagdn Emp"""
+    out = []
+    for up, dn in zip(arrays[0::2], arrays[1::2]):
+        a = np.tensordot(up, dn, axes=(2, 0))  # (left, n_up, n_dn, right)
+        a = a.reshape(a.shape[0], 4, a.shape[3])
+        out.append(a[:, [0, 2, 1, 3], :])
+    return out
 
 
 def _to_chain(chain, arrays):
@@ -314,7 +342,7 @@ def _gaussian_state_dmrg(chain, kind, cm, eigval_cutoff, maxblocksize,
     try:
         if gutzwiller:
             P = np.diag([1.0, 1.0, 1.0, 0.0]).astype(complex)  # 1-Nup Ndn
-            for i in range(chain.ns//2):
+            for i in range(_nmodes(chain)//2):
                 st.apply(P, 2*i, maxm, cutoff)
         st.normalize()
     except ValueError:
@@ -325,7 +353,8 @@ def _gaussian_state_dmrg(chain, kind, cm, eigval_cutoff, maxblocksize,
         warnings.warn("get_gaussian_state: the gates discarded a weight "
                       "%.3e at maxm=%d; raise maxm for the exact Gaussian "
                       "state" % (st.discarded, maxm), stacklevel=4)
-    return _to_chain(chain, st.A)
+    A = _electron_sites(st.A) if _is_native(chain) else st.A
+    return _to_chain(chain, A)
 
 
 def _parent_ground_state(chain, ed, G):
@@ -333,7 +362,7 @@ def _parent_ground_state(chain, ed, G):
     quasiparticle energies are -1 for the filled modes and +1 otherwise,
     so that it is unique, with a gap of 1."""
     from .edtk.edchain import State
-    N = chain.ns
+    N = _nmodes(chain)
     gam = []
     gamd = []
     for i in range(N):
@@ -376,7 +405,8 @@ def _gaussian_state_ed(chain, kind, cm, gutzwiller):
     if kind == "bdg":
         return _finish_ed(chain, ed, _parent_ground_state(chain, ed, cm),
                           gutzwiller)
-    diag = np.real(ed.MO2matrix(sum(chain.N)).diagonal())
+    number = sum(chain.Cdag[i]*chain.C[i] for i in range(_nmodes(chain)))
+    diag = np.real(ed.MO2matrix(number).diagonal())
     vac = int(np.argmin(np.abs(diag)))
     if abs(diag[vac]) > 1e-9:
         raise RuntimeError("get_gaussian_state: no vacuum in the ED basis")
@@ -386,7 +416,7 @@ def _gaussian_state_ed(chain, kind, cm, gutzwiller):
     n, u = np.linalg.eigh(cm)
     phi = u[:, n > 0.5].conj()  # <c_i^dag c_j> = sum_k phi*_ik phi_jk
     for k in range(phi.shape[1]):
-        orbital = sum(phi[i, k]*chain.Cdag[i] for i in range(chain.ns)
+        orbital = sum(phi[i, k]*chain.Cdag[i] for i in range(_nmodes(chain))
                       if phi[i, k] != 0)
         wf = ed.applyoperator(orbital, wf)
     return _finish_ed(chain, ed, wf, gutzwiller)
@@ -395,8 +425,8 @@ def _gaussian_state_ed(chain, kind, cm, gutzwiller):
 def _finish_ed(chain, ed, wf, gutzwiller):
     from .edtk.edchain import State
     if gutzwiller:
-        for i in range(chain.ns//2):
-            wf = ed.applyoperator(1-chain.N[2*i]*chain.N[2*i+1], wf)
+        for i in range(_nmodes(chain)//2):
+            wf = ed.applyoperator(1-chain.Nup[i]*chain.Ndn[i], wf)
     nrm = np.sqrt(abs(wf.dot(wf)))
     if nrm == 0.0 or not np.isfinite(nrm):
         raise ValueError("get_gaussian_state: the Gutzwiller projection "
@@ -420,7 +450,7 @@ def gaussian_state(chain, h=None, nf=None, cm=None, delta=None,
         A smaller one gives fewer gates and a smaller bond dimension, and
         a less accurate state; a warning says when a block reached it
         before its mode decoupled within eigval_cutoff.
-    gutzwiller: on a Spinful_Fermionic_Chain, project out every doubly
+    gutzwiller: on a spinful chain, project out every doubly
         occupied orbital, prod_i (1 - Nup_i Ndn_i), and normalize.
     In a conserved sector the state has to belong to it: another number of
     fermions, pairing in a sector of Nf, or a mixture of spins in one of Sz

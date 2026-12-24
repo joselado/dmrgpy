@@ -6798,6 +6798,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `gs_energy_generalized` raised on ED, on v3 below 3 sites and on one site.
   For a Hermitian H it is a dense solve there now
   (`tests/test_dmrg_generalized.py`).
+- `Spinful_Fermionic_Chain_Native` had no `get_gaussian_state`. It has the one
+  of the interleaved chain now, with the same modes
+  (`tests/test_gaussian_mps.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 
