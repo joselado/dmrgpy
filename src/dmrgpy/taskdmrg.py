@@ -406,7 +406,8 @@ def _probe(ts,ops,norms,emax):
     bs = [ts.project_operator(W) for W in ops]
     total = float(sum(norms))
     out = dict(missing=0.,loose=0.,feeds=[])
-    if not total>0.: return out
+    # rounding, on an orbital that is empty or doubly occupied: no spin
+    if not total>WEIGHT_FLOOR: return out
     held = float(sum(ts.norm(b)**2 for b in bs))
     out["missing"] = max(0.,1.-held/total)
     mix = [PROBE_MIX[k%3] for k in range(len(bs))]
