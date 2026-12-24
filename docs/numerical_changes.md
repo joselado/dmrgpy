@@ -6887,3 +6887,11 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   7-fold one where it returned 2, so the list of the n lowest states can
   change there
   (`::test_highly_degenerate_level_is_found_several_times`).
+
+## Four checks that did not see their error, 2026-12-24
+
+- `submode="TD"` and `"TDZ"` at the default `dt`, with a `delta` above 0.5:
+  the step is at most 0.05/`delta` now. With the couplings, `delta` and the
+  frequencies times 50 the curve was 3.6 percent of its peak off where the
+  lines lie low, and is below 0.1 percent off now
+  (`tests/test_audit_2026_12_23_spectral2.py::test_td_of_low_lines_under_a_wide_broadening`).

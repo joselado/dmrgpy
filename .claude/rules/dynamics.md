@@ -127,7 +127,9 @@ below.
 - The default `dt` of `"TD"`/`"TDZ"` is the largest 0.1/2^m that resolves
   the highest lines of B|GS> (`timedependent.time_step`,
   `excitation_reach`), and a given `dt` that folds them warns; do NOT fix
-  it at 0.1, and do NOT bound it by the norm of H
+  it at 0.1, and do NOT bound it by the norm of H. It is at most 0.05/`delta`
+  too (`DELTA_PHASE`), since the damping has to be sampled as well
+  (`::test_td_of_low_lines_under_a_wide_broadening`)
   (`test_audit_2026_12_23_spectral2.py::test_td_at_its_default_step_does_not_depend_on_the_units`,
   `::test_an_elastic_line_does_not_hide_the_high_ones`).
 - The default angle of `"TDZ"` follows the total time and the reach, and the last order of its series is checked; do NOT go

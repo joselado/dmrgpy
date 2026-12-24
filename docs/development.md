@@ -11298,7 +11298,9 @@ default call is 2.7e-3, 2.6e-3 and 2.2e-3 of the peak off at delta 0.1,
 The time step of TD and TDZ follows the lines too
 (`timedependent.time_step`). The default is `DEFAULT_DT` = 0.1, halved
 until dt times the energy scale of the excitations of the pair
-(`excitation_reach`) is at most `REACH_PHASE` = 1. A given `dt` that is too
+(`excitation_reach`) is at most `REACH_PHASE` = 1, and until dt times
+`delta` is at most `DELTA_PHASE` = 0.05. The second one keeps the damping
+sampled when the lines lie low against `delta`. A given `dt` that is too
 long for them is used and warned. `REACH_PHASE` was measured on one
 truncated chain only. With `factor` above 1 the series is interpolated by a
 cubic spline of spacing exactly dt/factor. Before, the lines were shifted,

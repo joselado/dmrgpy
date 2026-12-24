@@ -157,7 +157,8 @@ The accuracy of every method also depends on the ground state itself, so
 - `dt` and `damping_periods` (TD and TDZ): the time step, and the total
   time $T$ in units of $1/\delta$ (default 6). The resolution is set by
   $T$. By default `dt` is 0.1, and shorter when $B\vert\mathrm{GS}\rangle$
-  has excitations above an energy of about 10, in the units of $H$. A
+  has excitations above an energy of about 10, in the units of $H$, or
+  when `delta` is above 0.5. A
   given `dt` that is too long for them gives a warning.
 - `damping` and `predict` (TD): the time window, `"exp"` (default, a
   Lorentzian line), `"gaussian"` (faster decaying tails, line 1.2 times
