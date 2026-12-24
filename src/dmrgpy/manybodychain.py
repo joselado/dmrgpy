@@ -1687,25 +1687,31 @@ class Many_Body_Chain():
       """Single-particle spectral function A_ij(w) of a fermionic chain,
       assembled from the eigenstates of the N+1 and N-1 particle-number
       sectors (see sectordc.py). Frequencies are measured from the
-      chemical potential by default. itensor_version=3 and
-      itensor_version="python" only, like every sector-based method.
+      chemical potential by default. On v3, "python" and julia_live, and on
+      ED (mode="ED") with every state of the two sectors.
       With T>0, with submode=, or when H conserves no charge, it is the sum
       of two correlators of get_dynamical_correlator (thermalmps.py), whose
       w=0 is the chemical potential in H."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spectral_function"):
           return thermalmps.spectral_function(self,*args,**kwargs)
-      return sectordc.spectral_function(self,*args,**kwargs)
+      chain = sectordc.on_mode(self,kwargs)
+      out = sectordc.spectral_function(chain,*args,**kwargs)
+      self._spectral_function_info = chain._spectral_function_info
+      return out
   def get_spin_spectral_function(self,*args,**kwargs):
       """Dynamical spin structure factor S_ij(w), resolved into its Sz
       channels: S^{+-} and S^{-+} from the Sz+/-2 sectors, S^{zz} from the
-      ground state's own sector (see sectordc.py). itensor_version=3 and
-      itensor_version="python" only. With T>0, with submode=, or when H
+      ground state's own sector (see sectordc.py), on v3, "python",
+      julia_live and ED (mode="ED"). With T>0, with submode=, or when H
       conserves no charge, it is a sum of get_dynamical_correlator."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spin_spectral_function"):
           return thermalmps.spin_spectral_function(self,*args,**kwargs)
-      return sectordc.spin_spectral_function(self,*args,**kwargs)
+      chain = sectordc.on_mode(self,kwargs)
+      out = sectordc.spin_spectral_function(chain,*args,**kwargs)
+      self._spin_spectral_function_info = chain._spin_spectral_function_info
+      return out
   def get_dynamical_correlator_moments(self,**kwargs):
       """Return the raw KPM Chebyshev moments of a dynamical correlator,
       together with the rescaling data needed to reconstruct a spectrum

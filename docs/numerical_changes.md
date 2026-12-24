@@ -6851,6 +6851,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   next one).
 - `get_two_particle_density_matrix(T=T)` raised, and is the thermal average
   now, on v3, `"python"` and ED, also in a conserved sector.
+- `get_spectral_function` and `get_spin_spectral_function` raised with
+  `mode="ED"` and on a v3 chain of 2 sites. They sum over every state of the
+  sectors there now (`tests/test_spectral_function_ed.py`).
 - `gs_energy_fluctuation(T=)` raised on DMRG and worked on ED. It is
   $\sqrt{\langle(H-\langle H\rangle_T)^2\rangle_T}$ on both, so its square
   over $T^2$ is the specific heat. `get_participation_entropy(T=, mode="ED")`

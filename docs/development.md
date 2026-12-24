@@ -7377,6 +7377,12 @@ than chosen:
 5. matrix elements via `aMb` on the promoted handles, then the Lehmann
    sum in `dcex.py`'s convention.
 
+The two spectral functions run the same pipeline on a chain whose solver is
+ED (`sectordc.on_mode`). There the target sector is diagonalized whole up to
+`algebra.maxsize` states, and `_algebra` puts the vectors of a sector into
+the full space (`_sector_cols`) in the place of `promote_mps`.
+`submode="SECTOR"` itself stays refused on ED.
+
 Three consequences worth knowing:
 
 - **Everything must happen in one session.** ITensor Index identity is
@@ -7414,7 +7420,7 @@ Three consequences worth knowing:
   sector guard keys on `self.conserved_sector`, and the sector here lives
   on the clone — the caller's chain typically has none, so that guard
   never fires. `sectordc._check_backend` therefore rejects
-  `itensor_version=2`, `ns<3` on v3 and non-Hermitian
+  `itensor_version=2` and non-Hermitian
   Hamiltonians itself (`julia_live` is accepted: the sector solves run on
   a clone that shares the caller's dense Julia site set, and the poles
   are assembled with the Julia MPS's own `dot`/`aMb`), and
