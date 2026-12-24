@@ -142,7 +142,9 @@ def test_real_time_evolution_does_not_depend_on_the_units_of_h(method):
         op = sc.Sz[0] + sc.Sx[3] * sc.Sy[4]
         _ts, out[s] = timedependent.evolve_and_measure(
                 sc, operator=op, nt=21, dt=0.1 / s, wf=wf)
-    assert np.max(np.abs(out[1e-12] - out[1.0])) < 1e-8
+    # the random expansion moves the cut of a step: 1e-12 to 7e-8 over the
+    # draws, on a trajectory that is 7e-6 off ED
+    assert np.max(np.abs(out[1e-12] - out[1.0])) < 1e-6
 
 
 def test_td_correlator_of_small_operators_is_their_scaled_correlator():
