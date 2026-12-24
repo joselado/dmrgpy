@@ -142,11 +142,9 @@ def test_wide_poles_on_a_coarser_grid_give_the_exact_convolution(b,
 def test_the_numba_sum_of_the_kernel_is_the_numpy_sum(monkeypatch):
     """The kernel with one width per pole is summed by the numba loop of
     ysrtk/sparsekernel at NUMBA_ENTRIES entries or more, and on NumPy
-    below. The two make the same operations in the same order. So the
-    curves of the poles of a truncated Anderson level agree on both to
-    rounding, to the bit where NumPy and numba evaluate exp and log
-    alike: dI/dV at T > 0 with two curves on the same poles, and A(w) with
-    an omega0 that puts the low poles on the Gaussian part, with the
+    below. The loop has its own exp and log, so the curves of the poles
+    of a truncated Anderson level agree on both to rounding: dI/dV at
+    T > 0 with two curves on the same poles, and A(w) with an omega0 that puts the low poles on the Gaussian part, with the
     poles in several chunks, and the density of the same poles in chunks
     smaller than one pole. The bound sees a wrong expression, mask or
     entry, not the order of the sum, which moves a curve by rounding
