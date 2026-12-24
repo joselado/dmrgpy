@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 import scipy.sparse.linalg as sla
 
-from dmrgpy import fermionchain, spinchain, taskdmrg
+from dmrgpy import cppext, fermionchain, spinchain, taskdmrg
 from dmrgpy.pyitensor import task
 
 DELTA = 0.1
@@ -452,3 +452,20 @@ def test_the_rounds_need_one_curve():
     with pytest.raises(ValueError):
         task.spectrum_from_arrays([], [], [], 10, expand_bonds=4,
                                   expand_rounds="auto")
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_an_operator_that_annihilates_the_state_gives_zero(version):
+    """Cdag on a full sector: no pole, and no variance to take"""
+    if version == 3 and not cppext.available(3):
+        pytest.skip("needs the v3 extension")
+    n, es = 4, np.linspace(-3, 3, 7)
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.set_hamiltonian(sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+                           for i in range(n-1)))
+    fc.set_conserved_sector(Nf=n)
+    for pair in ((fc.C[1], fc.Cdag[1]),
+                 (fc.Cdag[2]*fc.C[1], fc.Cdag[1]*fc.C[2])):
+        y = fc.get_dynamical_correlator(name=pair, submode="TASK", es=es,
+                                        delta=0.5)[1]
+        assert np.max(np.abs(y)) == 0.0
