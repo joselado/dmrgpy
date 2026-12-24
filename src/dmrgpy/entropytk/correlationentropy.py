@@ -366,9 +366,7 @@ def get_highorder_correlation_matrix(self,operators=None,wf=None,**kwargs):
     wf = mpsinterop.native(self,wf) # on this chain's current sites
     wf = groundstate.unit_copy(wf) # as get_correlation_matrix
     if operators is None:
-        if type(self)==fermionchain.Fermionic_Chain:
-            operators = self.C # fermionic operators
-        elif type(self)==fermionchain.Spinful_Fermionic_Chain:
+        if fermionchain.isfermion(self):
             operators = self.C # fermionic operators
         else: # same shape as get_correlation_matrix_zeroT's own default
             raise ValueError("get_highorder_correlation_matrix: no "

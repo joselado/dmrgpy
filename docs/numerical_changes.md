@@ -6806,6 +6806,20 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_rdm(mode="ED")` and the bond entropy of an ED state raised, and are
   computed now. `get_gr` in a conserved sector raised, and runs now, in both
   modes (`tests/test_ed_reduced.py`).
+- `get_gr` and `get_two_particle_density_matrix` were missing on
+  `Spinful_Fermionic_Chain_Native`. The modes are those of its `C`, 2i up and
+  2i+1 down on site i (`tests/test_native_electron_readers.py`).
+- `get_density`, `get_magnetization`, `get_gr`, `get_kondo_spectrum` and
+  `get_esr_spectrum` were missing on `Mixed_Spin_Fermion_Chain`. `site` is
+  the location of the chain, and `get_gr` counts 2k up and 2k+1 down on the
+  electron location k (`tests/test_mixed_chain_readers.py`).
+- `get_charge_gap` was missing on `Bosonic_Chain`, and works also in a sector
+  of `Nb` (`tests/test_boson_charge_gap.py`).
+- `wf.get_dm(inds=...)` raised on `Spinful_Fermionic_Chain_Native` for a DMRG
+  state (`tests/test_native_electron_readers.py`).
+- `get_rdm(mode="ED")` and the site, pair and bond entropies of an ED state
+  raised on `SpinBoson_Chain` and `Majorana_Chain`
+  (`tests/test_ed_reduced.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

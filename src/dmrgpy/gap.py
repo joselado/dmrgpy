@@ -82,6 +82,24 @@ def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode):
     return float(np.real(e1-e0)) # return the energy difference
 
 
+def _penalty_scale(mbo,e0):
+    """The scale of H that bounds the penalty: groundstate.energy_scale, and
+    on bosons the sum of the norms of the terms, since N, A and Adag of a
+    site of many levels have a norm above one"""
+    from . import groundstate
+    from .multioperatortk.staticoperator import symbolic
+    scale = groundstate.energy_scale(mbo,e0)
+    h = symbolic(mbo.hamiltonian)
+    if getattr(mbo,"maxnb",None) is None or not hasattr(h,"op"): return scale
+    from .pyboson.boson import BosonChain
+    ed = BosonChain(mbo.maxnb)
+    def norm(f):
+        M = ed._local(f[0],int(f[1]))
+        return 1.0 if M is None else np.linalg.norm(M,2)
+    return max(scale,sum(abs(complex(t[0]))*np.prod([norm(f) for f in t[1:]])
+                         for t in h.op if any(f[0]!="Id" for f in t[1:])))
+
+
 def _is_mixture(mbo,h1,A,e1,n1,tol,mode):
     """Whether the lowest state of h1, of energy e1 and <A> = n1, mixes
     sectors of an A that H conserves: A has a variance in it, and (A-n1)|psi>
@@ -139,9 +157,10 @@ def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     from .multioperatortk.staticoperator import symbolic
     h0 = symbolic(mbo.hamiltonian)
     if lagrange is None: lagrange = _penalty_start(mbo,e0)
-    scale = groundstate.energy_scale(mbo,e0) # read before any penalty
-    lam_max = PENALTY_SCALE_LIMIT*scale
-    tol = DEGENERACY_TOL*scale
+    # both read before any penalty; the norms of the boson operators bound
+    # the penalty and would make the window of a degenerate level too wide
+    lam_max = PENALTY_SCALE_LIMIT*_penalty_scale(mbo,e0)
+    tol = DEGENERACY_TOL*groundstate.energy_scale(mbo,e0)
     nint = int(round(n0))
     ref = nint
     if d!=0:
@@ -174,10 +193,12 @@ def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     return float(np.real(e1-e0))
 
 
-def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG"):
+def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
+               charge="Nf"):
     """E0(N+d) - E0(N) for the particle number Q = sum of the densities of
-    a fermionic chain with nmax modes, N the particle number of its
-    ground state. When the ground level holds several particle numbers
+    a chain that holds up to nmax particles, N the particle number of its
+    ground state and charge its name as a conserved sector ("Nb" on
+    bosons). When the ground level holds several particle numbers
     (a zero mode, N and N+1 at one energy), N is the one of them farthest
     from N+d, so that E0(N+d) - E0(N) is the energy to add d particles to
     the ground level: 0 for d = +1 or -1 when the level holds N and N+1.
@@ -200,11 +221,11 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG"):
                 "reached" % (d,))
     d = int(round(float(np.real(d))))
     sector = dict(getattr(self,"conserved_sector",None) or {})
-    if "Nf" in sector:
-        n0 = sector["Nf"]
+    if charge in sector:
+        n0 = sector[charge]
         _check_target(n0,d,nmax)
         e0 = self.copy().gs_energy(mode=mode)
-        return _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode)
+        return _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge)
     mbo = self.copy()
     e0 = mbo.gs_energy(mode=mode)
     n0 = mbo.vev(Q,mode=mode).real
@@ -227,7 +248,7 @@ def _check_target(n0,d,nmax):
                 "chain can hold" % (n0,n0+d,nmax))
 
 
-def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode):
+def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge="Nf"):
     """The lowest energy over the sectors d electrons reach from the
     sector (n0, sector["Sz"]), minus e0, each solved on a copy."""
     targets = []
@@ -240,7 +261,7 @@ def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode):
             if (n1+sz)%2==0 and 0<=nup<=norb and 0<=ndn<=norb:
                 targets.append(dict(Nf=n1,Sz=sz))
     else:
-        targets.append(dict(Nf=n1))
+        targets.append({charge:n1})
     if not targets:
         raise ValueError("get_charge_gap: no sector with N = %d and an Sz "
                 "that %d electrons reach from Sz = %d exists on this chain"

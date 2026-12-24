@@ -1,7 +1,8 @@
 import numpy as np
 
 # get_kondo_spectrum as a mixin, so that every chain whose sites carry a
-# spin (Spin_Chain, and the two spinful fermion chains of fermionchain.py)
+# spin (Spin_Chain, the two spinful fermion chains of fermionchain.py and
+# Mixed_Spin_Fermion_Chain, whose site is the logical location)
 # gets the same method. Nothing below reads the statistics of the sites:
 # the spectrum objects (edkondo.KondoSpectrum, taskkondo.TaskKondoSpectrum)
 # and the correlator routes only read the chain's Sx/Sy/Sz[site], its
@@ -81,7 +82,8 @@ class KondoSpectrumMixin():
 
         The impurity spin is the chain's own Sx/Sy/Sz[site]: a spin site on
         Spin_Chain, the electron spin c^dagger sigma c/2 of an orbital on
-        Spinful_Fermionic_Chain and Spinful_Fermionic_Chain_Native. On the
+        Spinful_Fermionic_Chain and Spinful_Fermionic_Chain_Native, and
+        either of the two on Mixed_Spin_Fermion_Chain. On the
         fermion chains mode="ED" diagonalizes the whole Fock space unless a
         conserved sector is set; Nf is exact at T=0, since S_site conserves
         the electron number, and canonical at T>0, while an Sz sector raises

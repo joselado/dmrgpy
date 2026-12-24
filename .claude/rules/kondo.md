@@ -740,7 +740,9 @@ with the same values, as before. The bound is still a count
 
 **Spinful fermion chains (2026-10-22).** `get_kondo_spectrum` lives on
 `kondospectrumtk/kondomethod.py::KondoSpectrumMixin`, inherited by
-`Spin_Chain`, `Spinful_Fermionic_Chain` and `Spinful_Fermionic_Chain_Native`;
+`Spin_Chain`, `Spinful_Fermionic_Chain`, `Spinful_Fermionic_Chain_Native` and,
+since 2026-12-24, `Mixed_Spin_Fermion_Chain`
+(`tests/test_mixed_chain_readers.py`);
 nothing in the route reads the site statistics, only `Sx/Sy/Sz[site]`, the
 Hamiltonian and the session. `edkondo` takes its spin matrices from
 `edobj.get_operator()`, so a conserved sector restricts them (Nf=n makes a

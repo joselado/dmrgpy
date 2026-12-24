@@ -230,18 +230,21 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
         raise ValueError("get_gr: es must be a non-empty one-dimensional "
                          "array of real frequencies")
     es = es.astype(float)
-    ns = len(self.C)
+    C,Cdag = _green_modes(self)
+    ns = len(C)
     for name,k in (("i",i),("j",j)):
         if isinstance(k,bool) or not isinstance(k,(int,np.integer)) or \
                 not 0<=k<ns:
             raise ValueError("get_gr: %s must be a site index in [0,%d), "
                              "got %r" % (name,ns,k))
+        if C[k] is None: raise ValueError("get_gr: %s=%d is a mode of a "
+                             "spin site, which holds no electron" % (name,k))
+    A,B = C[int(i)],Cdag[int(j)]
     groundstate.require_hamiltonian(self)
     if not T>=0.: raise ValueError("get_gr: T must be >= 0, got %r"%(T,))
     if T>0.:
         if not self.is_hermitian(self.hamiltonian): raise NotImplementedError(
             "get_gr: implemented for a Hermitian H only")
-        A,B = self.C[int(i)],self.Cdag[int(j)]
         if self.get_mode(mode=mode)=="ED":
             return (es,_gr_ed_thermal(self,es,delta,A,B,float(T)))
         from .thermalmps import difference_chain,doubled_operator
@@ -258,13 +261,25 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
     if not self.is_hermitian(self.hamiltonian):
         raise NotImplementedError("get_gr: the retarded Green's function "
                                   "is implemented for a Hermitian H only")
-    if mode=="ED": G = _gr_ed(self,es,delta,int(i),int(j))
-    else: G = _gr_dmrg(self,es,delta,self.C[int(i)],self.Cdag[int(j)])
+    if mode=="ED": G = _gr_ed(self,es,delta,A,B)
+    else: G = _gr_dmrg(self,es,delta,A,B)
     return (es,G)
 
 
-def _gr_ed(self,es,delta,i,j):
-    """G^R of get_gr on mode="ED": the exact Lehmann sum of both resolvents
+def _green_modes(self):
+    """The lists of c and c^dag that i and j of get_gr count: those of the
+    chain, and on Mixed_Spin_Fermion_Chain, whose lists run over the
+    locations, 2k up and 2k+1 down of location k as on the spinful chains,
+    None at a spin"""
+    if hasattr(self,"C"): return self.C,self.Cdag
+    def flat(up,dn):
+        return [o if kind=="fermion" else None
+                for k,kind in enumerate(self.kind) for o in (up[k],dn[k])]
+    return flat(self.Cup,self.Cdn),flat(self.Cdagup,self.Cdagdn)
+
+
+def _gr_ed(self,es,delta,A,B):
+    """G^R of get_gr on mode="ED", for A = c_i and B = c_j^dag: the exact Lehmann sum of both resolvents
     over the eigenstates of H, from the state the ED object holds (the
     solved ground state, or a state set with set_gs(), measured from its
     own energy, as edtk/dynamics.py does)."""
@@ -287,8 +302,8 @@ def _gr_ed(self,es,delta,i,j):
         m = np.conjugate(ad)*bv # <GS|A|n><n|B|GS>
         zs = np.asarray(zs,dtype=np.complex128)
         return np.sum(m[None,:]/(zs[:,None]+e_ref-emu[None,:]),axis=1)
-    gp = resolvent(self.C[i],self.Cdag[j],es+1j*delta)
-    gh = resolvent(self.Cdag[j],self.C[i],-es-1j*delta)
+    gp = resolvent(A,B,es+1j*delta)
+    gh = resolvent(B,A,-es-1j*delta)
     return np.asarray(gp-gh,dtype=np.complex128)
 
 
@@ -641,6 +656,11 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         info: print each doubling of the penalty (default False).
         mode: "DMRG" or "ED"."""
         return gap.charge_gap(self,sum(self.Ntot),2*len(self.Ntot),**kwargs)
+    # both read the flat list C only, C[2*i] up and C[2*i+1] down on site i,
+    # so i and j of get_gr count the modes as on Spinful_Fermionic_Chain
+    get_gr = Fermionic_Chain.get_gr
+    get_two_particle_density_matrix = \
+            Fermionic_Chain.get_two_particle_density_matrix
     def get_density(self,**kwargs):
         """
         Return the density in each site, summing over spin channels
