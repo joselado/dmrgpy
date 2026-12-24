@@ -6783,6 +6783,8 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - The two spectral functions raised for an H that conserves no charge (a
   pairing term, a transverse field), and with `submode=`. They are sums of
   `get_dynamical_correlator` there, with a warning in the first case.
+- In a sector of `Sz` on `"python"`, `vev(Sx[i]*Sx[i])` raised, since the
+  S+S+ of its expansion was refused though it is zero on a spin 1/2.
 - `get_dynamical_correlator(mode="ED", T=T)` raised without `submode="ED"`,
   which is the default there now.
 - `Lindblad_Chain` raised for a chain with fermions or parafermions, and

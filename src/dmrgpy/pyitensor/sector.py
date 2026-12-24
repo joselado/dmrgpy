@@ -233,6 +233,22 @@ def _charge_string(names, charge):
     return ", ".join(parts) or "(no charge)"
 
 
+def _vanishes(sites, factors):
+    """Whether the factors of one site multiply to zero, as the S+ S+ of the
+    expansion of Sx Sx on a spin 1/2"""
+    per_site = {}
+    for name, site in factors:
+        per_site.setdefault(site, []).append(name)
+    for site, ops in per_site.items():
+        if len(ops) > 1:
+            m = np.asarray(sites.site_type(site).matrix(ops[0]))
+            for name in ops[1:]:
+                m = m @ np.asarray(sites.site_type(site).matrix(name))
+            if np.max(np.abs(m)) < _ELEMENT_TOL:
+                return True
+    return False
+
+
 def sector_terms(sites, sector, terms):
     """Normalize a term list for sector mode and reject what still doesn't
     conserve the sector, naming it.
@@ -249,7 +265,8 @@ def sector_terms(sites, sector, terms):
     `sector` is a sorted list of (name, target) pairs.
     """
     names = tuple(k for k, _ in sector)
-    out = combine_terms(expand_xy_terms(sites, terms))
+    out = [t for t in combine_terms(expand_xy_terms(sites, terms))
+           if not _vanishes(sites, t[1])]
     for coef, factors in out:
         total = tuple(0 for _ in names)
         for name, site in factors:

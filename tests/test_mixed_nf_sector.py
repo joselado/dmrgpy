@@ -108,3 +108,17 @@ def test_both_backends_agree_at_a_larger_size():
         c.set_conserved_sector(Nf=5)
         e.append(c.gs_energy())
     assert e[0] == pytest.approx(e[1], abs=1e-5)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_square_of_sx_in_a_sector(version):
+    """S^x S^x on one spin 1/2 is 1/4: the S+S+ of its expansion is zero"""
+    from dmrgpy import cppext, spinchain
+    if version == 3 and not cppext.available(3):
+        pytest.skip("needs the v3 extension")
+    c = spinchain.Spin_Chain(["1/2", "1", "1/2", "1"], itensor_version=version)
+    c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(3)) + 0.3*c.Sz[1])
+    c.set_conserved_sector(Sz=0)
+    assert c.vev(c.Sx[0]*c.Sx[0]) == pytest.approx(0.25, abs=1e-9)
+    O = c.Sx[0]*c.Sx[2]*c.Sx[0]*c.Sx[2]
+    assert c.vev(O) == pytest.approx(1/16, abs=1e-9)

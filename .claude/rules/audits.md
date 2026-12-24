@@ -177,6 +177,11 @@ Left open on 2026-12-23, by part of the code:
   `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
   truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
   exception instead of keeping the start.
+- **TASK on a weakly entangled state** (found 2026-12-24). The one-site
+  tangent space misses part of the excitation, and the spread of the pole can
+  sit just below the broadening, so nothing warns: 12 percent of the peak on 5
+  spins with one magnon, up to 30 percent in 6 of 171 random curves.
+  `pad_bonds="full"` is exact there. `POLE_SPREAD` was not moved.
 - **NRG and Kondo.** The thermal TASK near a Coulomb step fails its
   weight check and has no route of its own, `JOINED_WEIGHT_TOL` has no
   calibration, and `joined_weight` is not in `info`; the exact head of
