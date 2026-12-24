@@ -119,6 +119,35 @@ labelled_fermion_site(int i, int spin, std::set<std::string> const& conserved)
     }
 
 
+// Spin and boson sites can take the charge zero in every state.
+bool inline
+can_be_neutral(int type_code)
+    {
+    return (type_code>=2 && type_code<=6) || (type_code>100 && type_code<200);
+    }
+
+
+// The index of a spin or boson site of a chain that conserves only charges
+// of the other sites (Nf alone on a chain of electrons and spins, Nb or Sz
+// alone on one of bosons and spins): one block of charge zero, so that every
+// operator of the site conserves the sector.
+Index inline
+neutral_index(int i, int type_code, std::set<std::string> const& conserved)
+    {
+    static const char* names[] = {"S=1/2","S=1","S=3/2","S=2","S=5/2"};
+    bool boson = type_code>100;
+    int d = boson ? type_code-100 : type_code;
+    auto ts = TagSet("Site");
+    ts.addTags(boson ? "Boson="+str(d) : std::string(names[type_code-2]));
+    ts.addTags("n="+str(i));
+    auto q = QN();
+    if(conserved.count("Nf")) q = QN({"Nf",0,-1});
+    else if(conserved.count("Nb")) q = QN({"Nb",0});
+    else q = QN({"Sz",0});
+    return Index(q,d,Out,ts);
+    }
+
+
 // The Args that build one site of `type_code` conserving exactly those of
 // its own quantities that appear in `conserved`, and nothing else. Passing a
 // `conserved` that shares no name with site_qn_names(type_code) yields a
@@ -290,6 +319,16 @@ SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved
                                // the extra/ ones take it positionally below
       if (nm==0 && !spins.empty() && spins.at(i-1)!=0)
           sites.set(i,labelled_fermion_site(i,spins.at(i-1),conserved));
+      else if (can_be_neutral(nm) && !conserved.count(nm>100 ? "Nb" : "Sz"))
+          {
+          auto I = neutral_index(i,nm,conserved);
+          if (nm==2) sites.set(i,SpinHalfSite(I));
+          else if (nm==3) sites.set(i,SpinOneSite(I));
+          else if (nm==4) sites.set(i,SpinThreeHalfSite(I));
+          else if (nm==5) sites.set(i,SpinTwoSite(I));
+          else if (nm==6) sites.set(i,SpinFiveHalfSite(I));
+          else sites.set(i,BosonFourSite(I));
+          }
       else if (nm==2) sites.set(i,SpinHalfSite(args)); // spin=1/2
       else if (nm==0) sites.set(i,SpinlessSite(args)); // spinless fermions
       else if (nm==1) sites.set(i,HubbardSite(args)); // spinful fermions

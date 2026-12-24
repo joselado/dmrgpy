@@ -16,7 +16,7 @@ What is pinned here:
 - the ns<3 fallback of v3 and the ns<2 fallback of "python" answer with
   the ED number;
 - conserved sectors: ED targets total Sz and Nf on a chain pinned to
-  mode="ED", a sector the DMRG sites cannot carry is refused otherwise
+  mode="ED", Nf alone also on DMRG (test_mixed_nf_sector.py)
   (submode="SECTOR" included), and the sectors the DMRG sites can carry
   agree with ED.
 """
@@ -315,33 +315,18 @@ def test_mixed_sector_ed_matches_restricted_oracle(model, nf, sz2):
     assert mc.gs_energy() == pytest.approx(e_sz, abs=ED_TOL)
 
 
-@pytest.mark.parametrize("v", BACKENDS)
-@pytest.mark.parametrize("sector", [pytest.param(dict(Nf=2), id="Nf")])
-def test_mixed_sector_refused_on_dmrg(v, sector):
-    """A spin site has no Nf, so Nf alone is no DMRG sector of a mixed
-    chain."""
-    mc = _mc(["F", "1/2", "F"], v)
-    h = 0.5*mc.Sz[0]*mc.Sz[1] + 0.3*mc.Sz[1]*mc.Sz[2]
-    hop = 0.4*(mc.Cdagup[0]*mc.Cup[2] + mc.Cdagdn[0]*mc.Cdn[2])
-    mc.set_hamiltonian(h + hop + hop.get_dagger())
-    with pytest.raises(NotImplementedError):
-        mc.set_conserved_sector(**sector)
-    assert mc.conserved_sector is None # the chain is left as it was
-    assert np.isfinite(mc.gs_energy())
-
-
 @pytest.mark.filterwarnings("ignore::UserWarning")
-@pytest.mark.parametrize("v", ["python"])
-def test_mixed_sector_correlator_refused(v):
-    """submode="SECTOR" with an H that conserves Nf and not Sz sets Nf
-    alone on an internal copy, which a chain with both site kinds cannot
-    carry on DMRG: it is refused, and the message names the submodes that
-    work"""
+@pytest.mark.parametrize("v", BACKENDS)
+def test_mixed_sector_correlator_with_nf_alone(v):
+    """submode="SECTOR" with an H that conserves Nf and not Sz solves in
+    the sector of Nf alone"""
     mc = _mc(["F", "1/2", "F"], v)
     mc.set_hamiltonian(_kondo_mc(mc) + 0.3*mc.Sx[1])
-    with pytest.raises(NotImplementedError, match="submode=\"KPM\""):
-        mc.get_dynamical_correlator(name=(mc.Sz[1], mc.Sz[1]),
-                                    submode="SECTOR")
+    es = np.linspace(-0.5, 4.0, 10)
+    kw = dict(name=(mc.Sz[1], mc.Sz[1]), es=es, delta=0.2)
+    s = mc.get_dynamical_correlator(submode="SECTOR", nex=40, **kw)[1]
+    ref = mc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+    assert np.max(np.abs(s - ref)) < 1e-3
 
 
 @pytest.mark.parametrize("v", [3])

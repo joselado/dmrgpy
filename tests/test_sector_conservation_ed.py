@@ -276,16 +276,16 @@ def test_a_non_conserving_hamiltonian_is_refused():
         sc.gs_energy(mode="ED")
 
 
-def test_an_unreachable_ed_only_sector_raises_at_the_first_calculation():
-    """A quantum number only ED can represent is not validated when it is
-    set (the ED object is built lazily), so an unreachable target has to
-    surface at the first calculation rather than pass silently."""
+def test_an_unreachable_sector_of_the_electron_number_raises():
+    """Nf alone on a chain of electrons and spins, with no state of the
+    requested number: it raises and never passes silently, at the request
+    where the session carries the charge, else at the first calculation."""
     fc = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1/2"])
     fc.mode = "ED"
     fc.set_hamiltonian(fc.SS(0, 1))
-    fc.set_conserved_sector(Nf=99)  # accepted here...
     with pytest.raises(ValueError, match="empty"):
-        fc.gs_energy(mode="ED")  # ...and rejected here
+        fc.set_conserved_sector(Nf=99)
+        fc.gs_energy(mode="ED")
 
 
 def test_site_and_pair_entropies_work_inside_a_sector():

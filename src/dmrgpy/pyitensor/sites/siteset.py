@@ -120,6 +120,11 @@ class SiteX:
             return None
         own = self._own[i - 1]
         names = tuple(n for n in self._conserved if n in own)
+        code = self._codes[i - 1]
+        if not names and (2 <= code <= 6 or 100 < code < 200):
+            # a spin or a boson next to sites that carry the charge: zero in
+            # every state
+            return tuple(self._conserved)
         if not names:
             raise ValueError(
                 "SiteX: site %d (type code %s) conserves none of %s -- it "

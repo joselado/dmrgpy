@@ -280,13 +280,14 @@ Sectors on the mixed chain. `get_sector_charge_operators` gives total Sz in
 fermion location exists. On DMRG the modes of a fermion location carry Sz
 next to Nf through the spin labels of `_site_spins()` (§4.3a), and a spin
 site carries Sz, so Sz alone and (Nf, Sz) are sectors on every backend with
-sectors. Nf alone is not: a spin site has no Nf, and a DMRG site set needs a
-charge on every site. `Mixed_Spin_Fermion_Chain._ed_only_quantum_numbers`
-names that request, and `_apply_conserved_sector` refuses it with
-NotImplementedError unless the chain is pinned to `mode="ED"`;
-`set_conserved_sector`'s handler rolls the request back.
-`submode="SECTOR"` runs in (Nf, Sz) when H conserves both, and is refused
-through the same hook when it conserves only Nf. Pinned by
+sectors. Nf alone is one on v3 and `"python"`: a DMRG site set needs a charge
+on every site, and a spin site takes one block of charge zero there
+(`neutral_index` in `get_sites.h`, `SiteX._names_at`). On `julia_live`
+`Mixed_Spin_Fermion_Chain._ed_only_quantum_numbers` names that request, and
+`_apply_conserved_sector` refuses it with NotImplementedError unless the chain
+is pinned to `mode="ED"`; `set_conserved_sector`'s handler rolls the request
+back. `submode="SECTOR"` runs in (Nf, Sz) when H conserves both, and in Nf
+when it conserves only that. Pinned by `tests/test_mixed_nf_sector.py`,
 `tests/test_mixed_chain_ed.py` and `tests/test_interleaved_sz_sector.py`;
 `tests/_dense_jw_reference.py` is the independent dense oracle, with a
 `dims` argument for spin-1 sites.
@@ -3078,9 +3079,11 @@ Two asymmetries against the DMRG backends, both deliberate:
   not, so clearing the sector and re-solving is the whole answer. The
   promotion drops the ED object, which carries the sector it was built
   with, so `mode="ED"` answers in the full space afterwards.
-- **One quantity alone on a chain with two kinds of sites is ED only**
-  (`Nb` or `Sz` on `SpinBoson_Chain`, `Nf` on `Mixed_Spin_Fermion_Chain`),
-  because a DMRG site set needs a charge on every site.
+- **One quantity alone on a chain with two kinds of sites**
+  (`Nb` or `Sz` on `SpinBoson_Chain`, `Nf` on `Mixed_Spin_Fermion_Chain`)
+  works on v3 and `"python"` since 2026-12-24, where the other sites take the
+  charge zero. On `julia_live` it is ED only, because its site set needs a
+  charge of its own on every site.
   `Many_Body_Chain._ed_only_quantum_numbers()` names those requests
   explicitly rather than having `_apply_conserved_sector` infer them from a
   swallowed exception, which would have silently thrown away the session's
@@ -12594,7 +12597,7 @@ dense set while a sector is set (1, a promoted state) or foreign (-1), and
 such check and is returned as it is. Whether the chain is in a sector is
 `_sector_on_session`, what the session holds, never `conserved_sector`,
 which also names a quantity only ED targets (Nf alone on a chain with spin
-and fermion sites in mode ED, whose session stays sector-free).
+and fermion sites in mode ED on `julia_live`, whose session stays sector-free).
 
 The extension must be rebuilt after this change
 (`python install.py --extension-only`). An old v3 `.so` has no

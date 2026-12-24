@@ -1278,14 +1278,16 @@ class Chain
         // Every site must conserve something: ITensor has no SiteSet
         // mixing QN-carrying and dense indices, so a request that would
         // leave some site dense is rejected here rather than failing deep
-        // inside a contraction later.
+        // inside a contraction later. A spin or boson site is the
+        // exception: next to sites that carry the charge it takes one
+        // block of charge zero (get_sites.h, neutral_index).
         std::set<std::string> offered;
         for (size_t k=0;k<site_types_.size();++k)
             {
             auto own = site_qn_names(site_types_.at(k),spins.empty() ? 0 : spins[k]);
             bool any = false;
             for (auto const& nm : own) if (names.count(nm)) { any = true; offered.insert(nm); }
-            if (!any)
+            if (!any && !can_be_neutral(site_types_.at(k)))
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: site %d (type code "
                       "%d) conserves none of the requested quantum numbers; it offers %s",
                       int(k+1),site_types_.at(k),

@@ -235,9 +235,10 @@ class SpinBoson_Chain(Many_Body_Chain):
             out["Sz"] = 2*multioperator.msum(self.Sz)
         return out
     def _ed_only_quantum_numbers(self):
-        """On a chain with both kinds of sites, Nb or Sz alone: a DMRG site
-        set needs a charge on every site. Both together are carried by it,
-        Nb on the boson sites and Sz on the spin sites."""
+        """On a chain with both kinds of sites, Nb or Sz alone on
+        julia_live, whose site set needs one of its own charges on every
+        site. The other backends give the charge zero to the other sites."""
+        if self.itensor_version in (3,"python"): return set()
         both = {"Sz" if m is None else "Nb" for m in self.maxnb}
         sector = getattr(self,"conserved_sector",None) or {}
         if len(both)<2 or both<=set(sector): return set()

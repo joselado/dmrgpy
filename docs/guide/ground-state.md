@@ -192,8 +192,8 @@ fc.set_conserved_sector()              # back to the full Hilbert space
 `Sz` is given in units of $1/2$, so `Sz=2` means $S^z_\mathrm{tot}=1$.
 The available charges are `Nf` for spinless fermions, `Sz` for spins, both
 for spinful fermions, and `Nb` for bosons. A chain of spins and bosons takes
-`Nb` and `Sz` together, and a chain of spins and fermions takes `Sz`, or
-`Nf` and `Sz` together. Parafermion chains have none.
+`Nb`, and a chain of spins and fermions `Nf`, each alone or together with
+`Sz`. Alone it serves a Kondo chain in a transverse field, for example. Parafermion chains have none.
 
 With sectors we compute the addition spectrum $E_0(N)$, the
 [charge gap](excited-states.md#gap-to-another-particle-number), and the

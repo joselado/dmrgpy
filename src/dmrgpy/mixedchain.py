@@ -78,10 +78,9 @@ class Mixed_Spin_Fermion_Chain(Many_Body_Chain):
     spins and electrons together) and, when there is a fermion location,
     Nf. On DMRG an up mode carries Sz=+1 and a down mode Sz=-1 next to
     Nf (_site_spins), and a spin site carries Sz, so Sz alone and Nf with
-    Sz are sectors on every backend with sectors. Nf alone is not on a
-    chain with both kinds of locations: a spin site has no Nf, and a DMRG
-    site set needs a charge on every site. It is refused there unless the
-    chain is pinned to mode="ED".
+    Sz are sectors on every backend with sectors. Nf alone is a sector on
+    itensor_version=3 and "python", where a spin site takes the charge
+    zero, and on mode="ED"; julia_live refuses it.
 
     The Hamiltonian is built directly from
     Cup/Cdagup/Cdn/Cdagdn/Nup/Ndn/Ntot/Delta and Sx/Sy/Sz, as
@@ -206,23 +205,25 @@ class Mixed_Spin_Fermion_Chain(Many_Body_Chain):
             if kind=="fermion": out[p[0]],out[p[1]] = 1,-1
         return tuple(out)
     def _ed_only_quantum_numbers(self):
-        """Nf without Sz on a chain with both kinds of locations, where the
-        spin sites would have no charge; nothing otherwise"""
+        """Nf without Sz on a chain with both kinds of locations on
+        julia_live, whose spin sites carry Sz only; nothing otherwise"""
+        if self.itensor_version in (3,"python"): return set()
         sector = getattr(self,"conserved_sector",None) or {}
         if len(set(self.kind))==2 and set(sector)=={"Nf"}: return {"Nf"}
         return set()
     def _apply_conserved_sector(self):
         """Nf alone on a chain with both kinds of locations never reaches
-        the session: on a chain pinned to mode="ED" the ED object targets
+        a julia_live session: on a chain pinned to mode="ED" the ED object targets
         it alone, otherwise it is refused here with what to do instead."""
         sector = self.conserved_sector or {}
         if not sector or not hasattr(self,"kind") or self.mode=="ED" \
                 or len(self._ed_only_quantum_numbers())==0:
             return Many_Body_Chain._apply_conserved_sector(self)
         raise NotImplementedError(
-            "conserved sector %s: a spin site carries Sz and no Nf, so the "
-            "DMRG sites of a chain with spin and fermion locations cannot "
-            "hold a sector of Nf alone. Fix Sz too, "
+            "conserved sector %s: a spin site of julia_live carries Sz and "
+            "no Nf, so a chain with spin and fermion locations cannot hold a "
+            "sector of Nf alone there. Use itensor_version=3 or \"python\", "
+            "fix Sz too, "
             "set_conserved_sector(Nf=...,Sz=...), when the Hamiltonian "
             "conserves it, or pin the chain to mode=\"ED\". The dynamical "
             "correlators with submode=\"KPM\", \"TD\" or \"CVM\" need no "
