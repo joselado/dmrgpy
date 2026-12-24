@@ -213,9 +213,20 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
     itensor_version="python" and 3, with bond dimension chain.cvm_maxm,
     sweeps chain.inverse_nsweeps and tolerance chain.cvm_weight_tol; a
     frequency whose solve misses its certificate is returned with a
-    RuntimeWarning naming the two keywords. itensor_version=2,
-    "julia_live" and a non-Hermitian H raise NotImplementedError. In a
-    conserved sector c_j^dag|GS> is solved outside of it.
+    RuntimeWarning naming the two keywords. itensor_version=2 and
+    "julia_live" raise NotImplementedError. In a conserved sector
+    c_j^dag|GS> is solved outside of it.
+
+    For a non-Hermitian H the ground state is the one of gs_energy(), the
+    level E0 of lowest real part, and the two averages are biorthogonal,
+    <L|...|R>/<L|R> with its left and right eigenvectors (nh_left_wf and
+    get_gs()). With H = sum_ab c_a^dag T_ab c_b this is again
+    [(w + i delta - T)^-1]_ij, at any filling: with G = (z - T)^-1 and D_ab
+    = <c_b^dag c_a>, the particle term is G - DG and the hole term GD, and
+    D commutes with T since <L|[c_b^dag c_a, H]|R> = 0. The bra <R| in
+    place of <L| breaks this. A level E with Im(E - E0) > delta puts its
+    pole above the line where G is evaluated. A state given with set_gs()
+    has no left partner and is refused.
 
     T>0 gives the thermal average of the same two terms, with every state in
     place of |GS> and its energy in place of E0, in a sector over its states.
@@ -244,13 +255,17 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
     if not T>=0.: raise ValueError("get_gr: T must be >= 0, got %r"%(T,))
     if T>0.:
         if not self.is_hermitian(self.hamiltonian): raise NotImplementedError(
-            "get_gr: implemented for a Hermitian H only")
+            "get_gr: T>0 is implemented for a Hermitian H only")
         if self.get_mode(mode=mode)=="ED":
             return (es,_gr_ed_thermal(self,es,delta,A,B,float(T)))
         from .thermalmps import difference_chain,doubled_operator
         chain,(A,B) = difference_chain(self,T,"get_gr"),(
                         doubled_operator(X) for X in (A,B))
         return (es,_gr_dmrg(chain,es,delta,A,B,e0=0.))
+    if not self.is_hermitian(self.hamiltonian):
+        if self.get_mode(mode=mode)=="ED":
+            return (es,_gr_ed_biorthogonal(self,es,delta,A,B))
+        return (es,_gr_dmrg_biorthogonal(self,es,delta,A,B))
     if getattr(self,"conserved_sector",None):
         # c_j^dag|GS> and c_i|GS> are in other sectors
         from .sectorpair import without_sector
@@ -258,9 +273,6 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
         return get_gr(without_sector(self,mode),es=es,delta=delta,i=i,j=j,
                       mode=mode)
     mode = self.get_mode(mode=mode)
-    if not self.is_hermitian(self.hamiltonian):
-        raise NotImplementedError("get_gr: the retarded Green's function "
-                                  "is implemented for a Hermitian H only")
     if mode=="ED": G = _gr_ed(self,es,delta,A,B)
     else: G = _gr_dmrg(self,es,delta,A,B)
     return (es,G)
@@ -336,17 +348,105 @@ def _gr_ed_thermal(self,es,delta,A,B,T):
                      for z in np.asarray(es)+1j*delta],dtype=np.complex128)
 
 
-def _gr_dmrg(self,es,delta,A,B,e0=None):
-    """G^R of get_gr on mode="DMRG", for A = c_i and B = c_j^dag, on the
-    state of the chain of energy e0: both resolvents by the direct sweeps
-    of the session's resolvent_correlator, the solver of
-    submode="CVM_explicit", with its certificate read per frequency."""
+_NO_LEFT_STATE = ("get_gr: the Green's function of a non-Hermitian H needs "
+    "the left eigenvector that pairs with the ground state, and a state "
+    "given with set_gs() or gs_energy(wf0=...) has none; restart() and "
+    "solve it with gs_energy()")
+
+
+def _gr_ed_biorthogonal(self,es,delta,A,B):
+    """G^R of get_gr for a non-Hermitian H on ED, by one triangular solve
+    per frequency on the Schur form of H, which exists for a defective H
+    too. In a sector the ground state is that of the sector and H acts on
+    the whole space."""
+    from scipy.linalg import schur, solve_triangular
+    from .algebra import algebra
+    ed = self._ed_reader()
+    if getattr(ed,"_injected_state",False): raise RuntimeError(_NO_LEFT_STATE)
+    e0,vr,vl = algebra.biorthogonal_ground_state(ed.get_hamiltonian())
+    vr,vl = (np.asarray(v,dtype=np.complex128).ravel() for v in (vr,vl))
+    full = ed
+    if getattr(self,"conserved_sector",None):
+        out = self.clone()
+        out.set_conserved_sector()
+        full,cols = out._ed_reader(),ed._sector_cols
+        def lift(v):
+            u = np.zeros(full.sector_dimension(),dtype=np.complex128)
+            u[cols] = v
+            return u
+        vr,vl = lift(vr),lift(vl)
+    t,q = schur(np.asarray(algebra.todense(full.get_hamiltonian())),
+                output="complex")
+    a,b = full.get_operator(A).tocsr(),full.get_operator(B).tocsr()
+    def resolvent(a,b,zs):
+        bra = np.conjugate(a.conj().T@vl)@q # <L|A
+        ket = q.conj().T@(b@vr)
+        one = np.eye(len(t))
+        return np.array([bra@solve_triangular((z+e0)*one-t,ket) for z in zs])
+    return (resolvent(a,b,es+1j*delta)
+            - resolvent(b,a,-es-1j*delta))/np.vdot(vl,vr)
+
+
+def _paired_chain(self,psil,psir):
+    """The states |R> and |L> as one state of the chain with one spin 1/2
+    more, |W> = |R>|up> + |L>|dn>, and that chain. An operator B P with P
+    the projection on up gives B|R>|up>, and A^dagger S+ gives
+    A^dagger|L>|up>, so <L|A f(H) B|R> is an element of f(H) on |W> alone,
+    the form that the session's resolvent_correlator takes."""
+    from . import mpsinterop
+    from .manybodychain import Many_Body_Chain
+    out = Many_Body_Chain(list(self.sites)+[2],
+                          itensor_version=self.itensor_version)
+    for name in ("maxm","cutoff","mpomaxm","verbose","compress_method",
+                 "nsweeps","noise"):
+        setattr(out,name,getattr(self,name))
+    r,l = (mpsinterop.export_arrays(x) for x in (psir,psil))
+    arrays = []
+    for k,(x,y) in enumerate(zip(r,l)):
+        m = np.zeros((x.shape[0]+y.shape[0],x.shape[1],
+                      x.shape[2]+y.shape[2]),dtype=np.complex128)
+        m[:x.shape[0],:,:x.shape[2]] = x
+        m[x.shape[0]:,:,x.shape[2]:] = y
+        arrays.append(m if k>0 else m[:1]+m[1:]) # the left end is shared
+    arrays.append(np.eye(2,dtype=np.complex128).reshape(2,2,1))
+    return out,mpsinterop.from_arrays(out,arrays)
+
+
+def _gr_dmrg_biorthogonal(self,es,delta,A,B):
+    """G^R of get_gr for a non-Hermitian H on DMRG, with the pair of left
+    and right states of gs_energy() (nh_left_wf)"""
+    _check_gr_backend(self)
+    e0 = self.gs_energy()
+    psir,psil = self.wf0,getattr(self,"nh_left_wf",None)
+    if psil is None or getattr(self,"_nh_left_for",None) is not psir:
+        raise RuntimeError(_NO_LEFT_STATE)
+    chain,wf = _paired_chain(self,psil,psir)
+    return _gr_dmrg(self,es,delta,A,B,e0=e0,pair=(chain,wf))/psil.dot(psir)
+
+
+def _on_last_spin(terms,n,factors):
+    """The terms times sum_k c_k X_k on the site n, factors = [(c_k,X_k)]"""
+    return [(complex(c)*x,list(ops)+[(name,n)]) for c,ops in terms
+            for x,name in factors]
+
+
+def _check_gr_backend(self):
     if self.itensor_version not in ("python",3) or \
             getattr(self,"_session",None) is None:
         raise NotImplementedError(
             "get_gr: the retarded Green's function on DMRG needs the direct "
             "resolvent solve of itensor_version='python' or 3 (got %r); "
             "use mode='ED' at small size" % (self.itensor_version,))
+
+
+def _gr_dmrg(self,es,delta,A,B,e0=None,pair=None):
+    """G^R of get_gr on mode="DMRG", for A = c_i and B = c_j^dag, on the
+    state of the chain of energy e0: both resolvents by the direct sweeps
+    of the session's resolvent_correlator, the solver of
+    submode="CVM_explicit", with its certificate read per frequency. pair is
+    the output of _paired_chain for a non-Hermitian H, whose bra is the left
+    state."""
+    _check_gr_backend(self)
     from . import cvm, cvmexplicit
     from .groundstate import ground_state_on_session
     from .multioperatortk import canonical
@@ -354,18 +454,27 @@ def _gr_dmrg(self,es,delta,A,B,e0=None):
     tol = cvmexplicit.weight_tolerance(self)
     maxm = cvm.correction_vector_maxm(self)
     nsweeps = cvm.inverse_nsweeps(self)
-    ground_state_on_session(self) # the chain's state, on the session too
-    wf = self.get_gs()
+    if pair is None:
+        ground_state_on_session(self) # the chain's state, on the session too
+        chain,wf = self,self.get_gs()
+    else:
+        from .mpsalgebra import push_sweep_params
+        chain,wf = pair
+        push_sweep_params(chain)
     if e0 is None: e0 = self.gs_energy()
     terms_h = symbolic(self.hamiltonian).to_terms()
     def resolvent(A,B,zs):
-        terms_a = (None if canonical.is_dagger_pair(A,B)
-                   else A.get_dagger().to_terms())
-        recs = self._session.resolvent_correlator(terms_h,B.to_terms(),
+        terms_a,terms_b = A.get_dagger().to_terms(),B.to_terms()
+        if pair is not None: # the ket |R> and the bra <L| of _paired_chain
+            n = len(chain.sites)
+            terms_a = _on_last_spin(terms_a,n,[(1.0,"S+")])
+            terms_b = _on_last_spin(terms_b,n,[(0.5,"Id"),(1.0,"Sz")])
+        elif canonical.is_dagger_pair(A,B): terms_a = None
+        recs = chain._session.resolvent_correlator(terms_h,terms_b,
                 terms_a,wf.cpp_handle,[complex(z) for z in zs],maxm,
-                nsweeps,tol,True,"complex")
+                nsweeps,tol,pair is None,"complex")
         from .pyitensor.gse import warn_session_rejections
-        warn_session_rejections(self._session,"get_gr") # see cvmexplicit
+        warn_session_rejections(chain._session,"get_gr") # see cvmexplicit
         return [dict(r) for r in recs]
     rp = resolvent(A,B,[e0+w+1j*delta for w in es])
     rh = resolvent(B,A,[e0-w-1j*delta for w in es])

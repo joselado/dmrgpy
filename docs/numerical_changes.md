@@ -6838,6 +6838,10 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   of the interleaved chain now, with the same modes
   (`tests/test_gaussian_mps.py`).
 
+- `get_gr` of a non-Hermitian H raised. It is now the average between the left
+  and the right ground state, on v3, `"python"` and ED, also in a conserved
+  sector (`tests/test_holes_thermal_nh_2026_12_24.py`).
+
 ## Sketched sums in a conserved sector, 2026-12-24
 
 On `"python"`, in a conserved sector, one apply, one sum of 4 states or
