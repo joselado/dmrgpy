@@ -243,7 +243,9 @@ def _vanishes(sites, factors):
         if len(ops) > 1:
             m = np.asarray(sites.site_type(site).matrix(ops[0]))
             for name in ops[1:]:
-                m = m @ np.asarray(sites.site_type(site).matrix(name))
+                # the matrices are indexed [ket, bra], so the product A B is
+                # that of B and A: N Cdag is Cdag, and Cdag N is zero
+                m = np.asarray(sites.site_type(site).matrix(name)) @ m
             if np.max(np.abs(m)) < _ELEMENT_TOL:
                 return True
     return False

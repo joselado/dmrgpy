@@ -6578,6 +6578,105 @@ class Chain
         return out;
         }
 
+    // The gauge-consistent cell as plain arrays, for the Python layer (the
+    // iMPS algebra and the correlation length run there on both backends):
+    // position k is a row-major (l,d,r) tensor of shape idmrg_cell_shape(k).
+    int
+    idmrg_cell_size() const
+        {
+        ic_require_cell("idmrg_get_cell");
+        return (int)idmrg_cell_.size();
+        }
+    std::vector<int>
+    idmrg_cell_shape(int k) const
+        { return {idmrg_cell_l_.at(k),idmrg_cell_d_.at(k),idmrg_cell_r_.at(k)}; }
+    std::vector<Cplx> const&
+    idmrg_cell_tensor(int k) const { return idmrg_cell_.at(k); }
+
+    // Holds an externally built cell in place of a solved one, so that
+    // idmrg_onsite_expectation/idmrg_two_point_correlator read it. Position
+    // k carries sublattice k % (number of sites). The solver's environments
+    // are not touched: only the static readers see this cell.
+    void
+    idmrg_load_cell(std::vector<std::vector<Cplx>> const& cell,
+                    std::vector<std::vector<int>> const& shapes)
+        {
+        int n = (int)cell.size(), n_uc = sites_.length();
+        if (n==0 || n%n_uc!=0 || shapes.size()!=cell.size())
+            throw ITError("Chain::idmrg_load_cell: the cell must hold a "
+                           "multiple of the unit cell");
+        for (int k=0;k<n;++k)
+            {
+            auto const& sh = shapes[k];
+            if (sh.size()!=3 || sh[1]!=dim(sites_.si(k%n_uc+1))
+                || sh[2]!=shapes[(k+1)%n].at(0)
+                || (size_t)sh[0]*sh[1]*sh[2]!=cell[k].size())
+                throw ITError("Chain::idmrg_load_cell: tensor "+
+                               std::to_string(k)+" does not fit the cell");
+            }
+        idmrg_cell_ = cell;
+        idmrg_cell_l_.clear(); idmrg_cell_d_.clear(); idmrg_cell_r_.clear();
+        for (auto const& sh : shapes)
+            {
+            idmrg_cell_l_.push_back(sh[0]);
+            idmrg_cell_d_.push_back(sh[1]);
+            idmrg_cell_r_.push_back(sh[2]);
+            }
+        idmrg_n_uc_ = n_uc;
+        ic_cache_valid_ = false;
+        have_idmrg_cell_ = true;
+        }
+
+    // The last two-site superblock of the growth loop as plain arrays, the
+    // input of pyitensor/idmrg.py's local_excitation_gap_windowed:
+    // HL(mpo,bra,ket), WL(l,in,out,r), WR(l,in,out,r), HR(mpo,bra,ket), each
+    // with its shape. Every W here is a bulk one, since maxiter >= 2.
+    struct DenseTensor { std::vector<int> shape; std::vector<Cplx> data; };
+    std::vector<DenseTensor>
+    idmrg_superblock() const
+        {
+        if (!have_idmrg_superblock_ || !idmrg_sb_HL_ || !idmrg_sb_HR_
+            || !idmrg_sb_have_HL_ket_ || !idmrg_sb_have_HR_ket_)
+            throw ITError("Chain::idmrg_superblock: no superblock with an "
+                           "environment on both sides (call "
+                           "idmrg_ground_state first)");
+        auto other = [](ITensor const& T, std::vector<Index> const& known)
+            {
+            for (auto const& i : inds(T))
+                {
+                bool hit = false;
+                for (auto const& k : known) if (i==k) hit = true;
+                if (!hit) return i;
+                }
+            throw ITError("Chain::idmrg_superblock: a tensor has no MPO leg");
+            };
+        auto dense = [](ITensor const& T, std::vector<Index> const& order)
+            {
+            DenseTensor out;
+            size_t n = 1;
+            for (auto const& i : order)
+                { out.shape.push_back(dim(i)); n *= (size_t)dim(i); }
+            out.data.assign(n,Cplx(0,0));
+            std::vector<IndexVal> iv(order.size());
+            for (size_t f=0;f<n;++f)
+                {
+                size_t x = f;
+                for (int a=(int)order.size()-1;a>=0;--a)
+                    { iv[a] = order[a](int(x%dim(order[a]))+1); x /= dim(order[a]); }
+                out.data[f] = eltC(T,iv);
+                }
+            return out;
+            };
+        Index pL = idmrg_sb_phys_L_, pR = idmrg_sb_phys_R_;
+        Index mL = other(idmrg_sb_HL_,{idmrg_sb_HL_bra_,idmrg_sb_HL_ket_});
+        Index mR = other(idmrg_sb_HR_,{idmrg_sb_HR_bra_,idmrg_sb_HR_ket_});
+        Index mC = other(idmrg_sb_W_pL_,{mL,pL,prime(pL)});
+        return {dense(idmrg_sb_HL_,{mL,idmrg_sb_HL_bra_,idmrg_sb_HL_ket_}),
+                dense(idmrg_sb_W_pL_,{mL,pL,prime(pL),mC}),
+                dense(idmrg_sb_W_pR_,{mC,pR,prime(pR),mR}),
+                dense(idmrg_sb_HR_,{mR,idmrg_sb_HR_bra_,idmrg_sb_HR_ket_})};
+        }
+
     // <opname> at position p (0..n_cell-1) of the tiled cell of a converged
     // idmrg_ground_state()'s infinite chain -- C++ port of
     // pyitensor/idmrg.py's own onsite_expectation, tiling the

@@ -20,6 +20,8 @@ and site state (_site), which both sweeps multiply by. Keeping H and |a>
 apart takes fewer multiplications and ten times more calls.
 """
 
+import functools
+
 import numpy as np
 from scipy.linalg import lapack as _lapack
 
@@ -115,6 +117,11 @@ def _eigh(g):
     return (v, u) if info == 0 else np.linalg.eigh(g)
 
 
+class ZeroSum(Exception):
+    """No block of a sum is left, since H is zero on the charges of the
+    state: the dense route serves it."""
+
+
 def combine(terms, H, maxdim, cutoff, rng, dtype, guess):
     """sum of c H|x> or c|x> over terms (c, True or False, x), at most one of
     them with H, as a _BlockState with its centre on site n and
@@ -176,6 +183,8 @@ def _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess):
                 full = mats[Q] = np.zeros((M.shape[0], lay[Q][1]), dtype=dtype)
             o, d = lay[Q][0][(t, Q + qs[j][t])]
             full[:, o:o + d] = M @ P
+        if not mats:
+            raise ZeroSum
         if j == 1:
             sites[1], kept[0] = {0: top @ mats[0]}, {0: 1}
             break
@@ -322,6 +331,18 @@ def _small(m, maxdim, tables, least):
     return min(half, maxdim) < least
 
 
+def _or_dense(route):
+    """None, for the dense route, when a vector of the recursion is zero"""
+    @functools.wraps(route)
+    def call(*args):
+        try:
+            return route(*args)
+        except ZeroSum:
+            return None
+    return call
+
+
+@_or_dense
 def nh_moments(w, wd, a, b, n, maxdim, cutoff, tables, symmetric):
     """The moments of nhkpm.py on charge blocks, or None"""
     from . import nhkpm
@@ -348,6 +369,7 @@ def nh_moments(w, wd, a, b, n, maxdim, cutoff, tables, symmetric):
     return nhkpm.moments(add, overlap, op, opd, a, b, n)
 
 
+@_or_dense
 def moments(m, vi, vj, n, maxdim, cutoff, check, tables):
     """The moments of Chain._kpm_moments_accelerated (vj is None) or of
     Chain._kpm_moments_full on charge blocks, and the direct moments of the

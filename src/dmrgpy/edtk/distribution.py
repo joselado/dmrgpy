@@ -29,6 +29,11 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
         es,vs = algebra.eigh(h)
         p = np.exp(-(es-np.min(es))/T)
         p = p/np.sum(p)
+        if method=="KPM" and kwargs.get("scale",10.0) is None:
+            # one axis for all of the states
+            M = self.get_operator(X)
+            kwargs["scale"] = 2.*np.max(np.abs([algebra.hermitian_edge(M)[0],
+                    algebra.hermitian_edge(M,which="LA")[0]]))
         out = 0.
         for w,v in zip(p,np.asarray(vs).T):
             if w<1e-14: continue

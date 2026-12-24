@@ -172,7 +172,8 @@ With `T>0` the steps and the Kondo peak are broadened by the temperature
 of the tip and of the substrate, and the sample stays in its ground state.
 This is the thermal spectrum while the Boltzmann factor of the lowest
 excitation that the spin of the site reaches stays below $10^{-3}$; the
-call refuses a higher $T$, and `mode="ED"` is the route there. An
+call refuses a higher $T$. The routes there are `mode="ED"` and, at second
+order, `submode="KPM"` below. An
 excitation that this spin does not reach is not checked.
 
 - `nkry`: the size of the Krylov space (default 100). Increase it until
@@ -183,12 +184,29 @@ excitation that this spin does not reach is not checked.
   ([Degenerate ground states](correlator-methods.md#degenerate-ground-states)).
   The value at zero bias depends on this degeneracy, and a warning says
   when `maxm` is too small to tell a degenerate level from a split one.
-- `submode="KPM"`: a second route at $T=0$ only, through a dynamical
-  correlator and a two-time evolution. Its broadening `delta`, its
+- `submode="KPM"`: a second route, through a dynamical
+  correlator and, at `order=3` and $T=0$ only, a two-time evolution. Its broadening `delta`, its
   frequency grid `es` and the two time grids, $t_2$ and $\tau$, set by
   `dt2`, `n_t2_half`, `dtau` and `n_tau_half`, have no default. A grid
   that is too coarse gives a wrong result without an error, so compare
   with `mode="ED"` on a small chain first.
+
+When $k_BT$ is comparable to the excitation energies, the sample is not in
+its ground state. At second order, `submode="KPM"` then takes the thermal
+state of the sample ([Thermal averages](thermal-averages.md)), so its
+excited states are occupied and the steps of the transitions between them
+appear:
+
+```python
+kT = 8.617e-5*2.0    # 2 K
+eV, dIdV = sc3.get_kondo_spectrum(np.linspace(-2e-3, 2e-3, 41), T=2.0, order=2,
+               mode="DMRG", submode="KPM", es=np.arange(-12*kT, 2e-3 + 12*kT, 0.1*kT))
+```
+
+The transitions from an excited state have a negative frequency, so `es`
+starts about $10\,k_BT$ below zero, and it ends as much above the largest
+bias. The broadening `delta` is $0.2\,k_BT$ by default. The third order at
+these temperatures needs `mode="ED"`.
 
 See `examples/kondo/kondo_third_order_task_VS_ED`.
 

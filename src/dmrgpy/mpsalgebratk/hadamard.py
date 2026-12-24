@@ -252,6 +252,10 @@ def participation_entropy(self, wf=None, q=2, mode="DMRG", **kwargs):
     for an integer q >= 2. On the MPS backends p is built by
     hadamard_product (keywords as there), and sum_s p^q is the overlap of
     p with p^(q-1), the product of 2(q-1) copies of the state."""
+    unknown = set(kwargs) - {"method", "maxm", "tol", "oversampling", "seed"}
+    if unknown:  # ED reads none of them, and dropped a T= without a word
+        raise TypeError("participation_entropy() got unexpected keyword "
+                        "argument(s) " + ", ".join(sorted(unknown)))
     if int(q) != q or q < 2:
         raise ValueError("participation_entropy: q must be an integer >= 2 "
                          "(got %r)" % (q,))

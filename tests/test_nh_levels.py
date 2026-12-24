@@ -244,3 +244,37 @@ def test_a_pair_that_fails_the_certificate_falls_back_to_nhdmrg(monkeypatch):
     e = sc.gs_energy()
     assert calls == [1]
     assert e.real == pytest.approx(ev.real.min(), abs=1e-6)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_ground_state_at_an_exceptional_point(version):
+    """The XX chain with a staggered imaginary field g has the modes
+    +-sqrt(cos(k)^2 - g^2), and the lowest one coalesces with its partner at
+    g = cos(3 pi/7) on 6 sites. The level is found where it has one
+    eigenvector, and its condition number shows the point."""
+    sc = spinchain.Spin_Chain(["S=1/2"] * 6, itensor_version=version)
+    g = np.cos(3 * np.pi / 7)
+    k = np.pi * np.arange(1, 4) / 7
+    exact = -np.sum(np.sqrt(np.maximum(np.cos(k)**2 - g**2, 0.)))
+    sc.set_hamiltonian(sum(sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1]
+                           for i in range(5))
+                       + 1j * g * sum((-1)**i * sc.Sz[i] for i in range(6)))
+    np.random.seed(1)
+    assert abs(sc.gs_energy() - exact) < 1e-5
+    assert sc._nh_last_backward[1] > 1e4
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_two_lowest_levels_far_apart_in_im(version):
+    """A free spin in an imaginary field next to a chain: the two lowest
+    levels share the real part and are 40 apart in Im, and the energy is one
+    of them."""
+    sc = spinchain.Spin_Chain(["S=1/2"] * 5, itensor_version=version)
+    h = sum(a[i] * a[i + 1] for a in (sc.Sx, sc.Sy, sc.Sz) for i in range(1, 4))
+    sc.set_hamiltonian(h + 40j * sc.Sz[0])
+    ev = np.linalg.eigvals(
+        np.array(sc.get_ED_obj().get_hamiltonian().todense()))
+    np.random.seed(1)
+    e = sc.gs_energy()
+    assert e.real == pytest.approx(ev.real.min(), abs=1e-5)
+    assert abs(abs(e.imag) - 20) < 1e-5

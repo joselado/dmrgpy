@@ -1,11 +1,15 @@
 # routines to compute density matrices
 import numpy as np
 
-def reduced_dm(self,i=0,mode="DMRG"):
+def reduced_dm(self,i=0,mode="DMRG",T=0.):
     """
-    Compute the reduced density matrix
+    Compute the reduced density matrix of site i, of the ground state or,
+    with T>0, of the thermal state. The site is as in a list: -1 is the last
+    one, and one outside of the chain is an IndexError
     """
     from .mode import resolve_mode
+    i = range(len(self.sites))[i] # v3 stops the process on a wrong site
+    if T: return thermal_dms(self,T,i,mode=mode)[0].T
     # On every backend, julia_live included: it used to be exempted
     # (`self.itensor_version!="julia_live" and ...`), so on julia_live
     # sc.mode="ED" died with "'State' object has no attribute 'jlmps'"
@@ -17,7 +21,6 @@ def reduced_dm(self,i=0,mode="DMRG"):
         # the last matrix of the site arrays of the state, in the order of
         # their local states, which is that of the MPS backends
         A = _ed_arrays(self,self.get_gs(mode="ED"))
-        i = range(len(A))[i]
         L = np.ones((1,1))
         for a in A[:i]:
             L = np.einsum("ab,asc,bsd->cd",L,a.conj(),a,optimize=True)
@@ -88,6 +91,44 @@ def site_and_pair_dms(self,wf,i,j):
             _elementwise_dm(self,wf,i,j))
 
 
+def thermal_dms(self,T,i,j=None,mode="DMRG"):
+    """(rho_i,) or (rho_i, rho_j, rho_ij) of e^{-H/T}/Tr e^{-H/T}, in the
+    order of _general_dms, whose matrix is the transpose of get_rdm. The
+    states are traced out on a purified state: of the doubled chain on DMRG
+    (thermalmps.py), and of the levels, sum_n sqrt(p_n)|n>|n>, on ED."""
+    if not T>0.: raise ValueError("the temperature must be positive, got "
+            "T=%r"%(T,))
+    n = len(self.sites)
+    i = range(n)[i] # as a list index, negative ones included
+    if j is not None: j = range(n)[j]
+    if self.get_mode(mode=mode)=="DMRG":
+        from . import mpsinterop, thermalmps
+        doubled,wf = thermalmps.purified_state(self,T)
+        # the operators of the doubled chain carry their string on the
+        # physical sites only (thermalmps.doubled_operator)
+        signs = [f for site in self.sites for f in (_string(site),None)]
+        dms = _dms_of_arrays(doubled,mpsinterop.export_arrays(wf),2*i,
+                             None if j is None else 2*j,signs=signs)
+    else:
+        from . import capabilities
+        from .algebra import algebra
+        ed = self._ed_reader()
+        if not self.is_hermitian(self.hamiltonian):
+            raise capabilities.REFUSAL("the density matrix of a site at T>0 "
+                    "needs a Hermitian Hamiltonian")
+        h = ed.get_hamiltonian()
+        if h.shape[0]>algebra.maxsize:
+            raise capabilities.REFUSAL("the density matrix of a site at T>0 "
+                    "on ED needs every level, at most %d; this space has %d "
+                    "states. Use mode=\"DMRG\""%(algebra.maxsize,h.shape[0]))
+        es,vs = np.linalg.eigh(algebra.todense(h))
+        p = np.exp(-(es-es[0])/T)
+        keep = p>1e-16
+        vs = np.asarray(vs)[:,keep]*np.sqrt(p[keep]/np.sum(p))
+        dms = _dms_of_arrays(self,_split(self,vs,ed._sector_cols),i,j)
+    return tuple(dm/np.trace(dm).real for dm in dms)
+
+
 def _projective(self):
     """Whether the chain has the projectors P_a of reduced_dm_projective"""
     from .fermionchain import Fermionic_Chain
@@ -105,8 +146,17 @@ def _string(site):
 
 
 def _ed_arrays(self,wf):
-    """The site arrays of an ED state: its vector as a tensor with one leg
-    per site, split by QR. The first mode is the fastest index of the basis
+    """The site arrays of an ED state"""
+    # the sector of the state itself: the chain can have another one now, of
+    # the same dimension for instance
+    return _split(self,np.asarray(wf.v).reshape(-1,1),
+                  getattr(wf.MBO,"_sector_cols",None))
+
+
+def _split(self,v,cols=None):
+    """The site arrays of the columns of v, vectors of the ED space or of
+    its states cols: a tensor with one leg per site, split by QR. The last
+    link counts the columns. The first mode is the fastest index of the basis
     of the fermionic chains, and so is the first site of a spin chain; it is
     the slowest one on the other chains."""
     from .fermionchain import (Majorana_Chain, Spinful_Fermionic_Chain,
@@ -129,14 +179,11 @@ def _ed_arrays(self,wf):
     from .multioperatortk.charge import chain_sites
     sites = chain_sites(self)
     dims = [sites.dim(k+1) for k in range(len(self.sites))]
-    v = np.asarray(wf.v).reshape(-1)
-    # the sector of the state itself: the chain can have another one now, of
-    # the same dimension for instance
-    cols = getattr(wf.MBO,"_sector_cols",None)
     if cols is not None and len(v)!=int(np.prod(dims)):
-        full = np.zeros(int(np.prod(dims)),dtype=v.dtype)
+        full = np.zeros((int(np.prod(dims)),v.shape[1]),dtype=v.dtype)
         full[np.asarray(cols)] = v
         v = full
+    columns,v = v,np.arange(len(v)) # the order of the states
     if known[type(self)]=="reversed":
         # and the local states go from m=-S to S, those of an MPS from S
         v = v[::-1].reshape(dims[::-1]).transpose(range(len(dims)-1,-1,-1))
@@ -147,11 +194,11 @@ def _ed_arrays(self,wf):
             # (up,down) = 00,01,10,11 to (empty, up, down, both)
             v = v.reshape([4]*len(dims))
             v = v[np.ix_(*[[0,2,1,3]]*len(dims))]
-    A,M = [],np.asarray(v).reshape(1,-1)
+    A,M = [],columns[v.reshape(-1)].reshape(1,-1)
     for d in dims[:-1]:
         Q,M = np.linalg.qr(M.reshape(M.shape[0]*d,-1))
         A.append(Q.reshape(-1,d,Q.shape[1]))
-    A.append(M.reshape(-1,dims[-1],1))
+    A.append(M.reshape(-1,dims[-1],columns.shape[1]))
     return A
 
 
@@ -173,12 +220,18 @@ def _general_dms(self,wf,i,j=None):
     else: raise NotImplementedError("the density matrix of a site of a "
             +type(self).__name__+" needs a state of itensor_version=3 or "
             "\"python\", or an ED state")
+    return _dms_of_arrays(self,A,i,j)
+
+
+def _dms_of_arrays(self,A,i,j=None,signs=None):
+    """_general_dms from the site arrays, whose last link is traced out.
+    signs is the _string of every site, by default those of the chain."""
     n = len(self.sites)
     if len(A)!=n: raise ValueError("a state of %d sites on a chain of %d"
             % (len(A),n))
     i = range(n)[i]
     if j is not None: j = range(n)[j]
-    signs = [_string(site) for site in self.sites]
+    if signs is None: signs = [_string(site) for site in self.sites]
     signs = [np.ones(a.shape[1]) if f is None else f
              for f,a in zip(signs,A)]
     odd = [(1-f.astype(int))//2 for f in signs] # the parity of each state
@@ -283,7 +336,7 @@ def _left_env(A,lo,string,signs=None):
 
 def _right_env(A,hi):
     """Contraction of the sites right of hi, (ket link, bra link)"""
-    R = np.ones((1,1))
+    R = np.eye(A[-1].shape[2])
     for k in range(len(A)-1,hi,-1):
         X = np.tensordot(A[k],R,axes=(2,0)) # (l, s, bra)
         R = np.tensordot(X,A[k].conj(),axes=([1,2],[1,2]))

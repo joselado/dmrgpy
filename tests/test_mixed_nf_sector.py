@@ -122,3 +122,43 @@ def test_square_of_sx_in_a_sector(version):
     assert c.vev(c.Sx[0]*c.Sx[0]) == pytest.approx(0.25, abs=1e-9)
     O = c.Sx[0]*c.Sx[2]*c.Sx[0]*c.Sx[2]
     assert c.vev(O) == pytest.approx(1/16, abs=1e-9)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_order_of_two_operators_of_one_site_in_a_sector(version):
+    """n c^dag is c^dag and c^dag n is zero, in H and in an average"""
+    from dmrgpy import cppext, fermionchain
+    if version == 3 and not cppext.available(3):
+        pytest.skip("needs the v3 extension")
+
+    def chain(hop):
+        c = fermionchain.Fermionic_Chain(5, itensor_version=version)
+        h = sum(hop(c, i) for i in range(4))
+        c.set_hamiltonian(h + h.get_dagger()
+                          + 0.7*sum(c.N[i]*c.N[i+1] for i in range(4)))
+        c.set_conserved_sector(Nf=2)
+        return c
+    plain = chain(lambda c, i: -1.0*c.Cdag[i]*c.C[i+1])
+    c = chain(lambda c, i: -1.0*c.N[i]*c.Cdag[i]*c.C[i+1]
+              + 0.4*c.Cdag[i]*c.N[i]*c.C[i+1])
+    e = plain.gs_energy(mode="ED")
+    assert c.gs_energy(mode="ED") == pytest.approx(e, abs=1e-9)
+    assert c.gs_energy() == pytest.approx(e, abs=1e-6)
+    hop = plain.vev(plain.Cdag[1]*plain.C[2], mode="ED")
+    assert abs(hop) > 0.1
+    assert c.vev(c.N[1]*c.Cdag[1]*c.C[2]) == pytest.approx(hop, abs=1e-5)
+    assert abs(c.vev(c.Cdag[1]*c.N[1]*c.C[2])) < 1e-9
+
+
+def test_a_long_hop_with_a_density_is_a_long_hop():
+    """n_1 c_1^dag c_4 moves a particle over three bonds, as c_1^dag c_4"""
+    from dmrgpy import fermionchain
+    from dmrgpy.multioperatortk.charge import chain_sites
+    from dmrgpy.pyitensor.blocks import candidate_charges, sweeps_open_charges
+    sites = chain_sites(fermionchain.Fermionic_Chain(4,
+                                                     itensor_version="python"))
+    keys = candidate_charges(sites)["Nf"]
+    for factors in ([("Cdag", 1), ("C", 4)],
+                    [("N", 1), ("Cdag", 1), ("C", 4)]):
+        assert not sweeps_open_charges(sites, [(1.0, factors)], keys,
+                                       strict=True)

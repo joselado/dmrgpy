@@ -393,12 +393,12 @@ snapshots. `test_itensor_version3_matches_python_backend` now compares the
 converged *state* (`vev` plus a short `correlator` sweep) rather than only
 the energy density, which was never the part that differed, so the
 divergence is guarded rather than merely documented; `tests/
-test_idmrg_correlator_v3.py` covers the new surface directly. What stays
-`"python"`-only: `local_excitation_gap`'s `window>0` variant (an explicit
-prototype rather than stable API) and the iMPS algebra over `IDMRGResult`
-(`imps_overlap`/`apply_mpo`/`imps_sum`), which `infinitechain.py` does not
-expose for `gs_method="idmrg"` anyway and which the VUMPS path already
-covers on this backend.
+test_idmrg_correlator_v3.py` covers the new surface directly. Since
+2026-12-24 `Chain::idmrg_superblock` exports the last superblock for the
+`window>0` variant of `local_excitation_gap`, and `idmrg_cell_tensor`/
+`idmrg_load_cell` export and load the cell for the iMPS algebra
+(`imps_overlap`/`apply_mpo`/`imps_sum`), both on the kernels of
+`pyitensor/idmrg.py`.
 Benchmarked (S=1/2 uniform Heisenberg chain, `maxm=30`, `maxiter=60`,
 `etol=1e-9`): v3 is ~2.6-2.7x slower than `"python"` at both `n_uc=1` and
 `n_uc=2`, with energy-density agreement between the two backends to
@@ -1495,9 +1495,9 @@ excitation tensor `B(X)` inserted at every unit-cell position, weighted
 by momentum `k`. Multi-site unit cells are handled entirely inside
 `vumps.py` (which groups the `n_uc` sites into one effective supersite
 before ever building `AL`/`AR`/`C`), so this module only ever sees an
-already-grouped, single-supersite `VUMPSResult`; every bond term must
-have reach exactly 1 after grouping (checked once, inside
-`vumps.vumps_ground_state` itself, `idmrg_excitations._check_reach_one`).
+already-grouped, single-supersite `VUMPSResult`; a bond term
+may have any finite reach, and a coupling past the next supersite passes
+through several pending channels (`idmrg_excitations._pending_links`).
 This mirrors MPSKit.jl's own architecture (`QuasiparticleAnsatz`,
 `src/algorithms/excitation/quasiparticleexcitation.jl` /
 `src/environments/qp_envs.jl`), not just its published equations: a
@@ -1811,8 +1811,7 @@ the cell.
 Two things generalize, not one. Beyond the site count, the environments
 become fully channel-resolved -- `GL[n]`, `GR[n]` are `(Dw, D, D)`, one
 matrix per MPO channel -- because `vumps.py`'s reach-1 specialization (one
-accumulated `GL`, one `GR`, a list of one-site-away bond channels, guarded
-by `_check_reach_one`) is exactly what grouping bought: any coupling inside
+accumulated `GL`, one `GR`, a list of one-site-away bond channels) is exactly what grouping bought: any coupling inside
 the cell is on-site once the cell is one supersite, and ungrouped it is not.
 The channel-resolved form subsumes the reach-1 one; reading `vumps.py`'s own
 `_h_c_action` in that language shows its `_cap_right(C,GR)` is the `S`
@@ -1833,8 +1832,7 @@ The one exception to "`n_uc <= 2` stays grouped" is **reach**. A Hamiltonian
 whose couplings span more than one unit cell has no grouped reach-1
 representation on that cell at all, so `vumps_ground_state` routes it here
 regardless of `n_uc` (`idmrg_excitations.is_reach_one` off the grouped
-automaton is the test; `_check_reach_one` is now the raising wrapper around
-it, kept for the excitation ansatz, which genuinely cannot). This is what
+automaton is the test). This is what
 makes a long-range model affordable: a range-R coupling costs the sequential
 path R extra automaton channels, linear, where the only route available
 before -- rewrite the chain on an `n_uc >= R` cell so every coupling becomes
@@ -3934,7 +3932,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   warned on is the exact residual (`nhdmrg.measure_exact`, 2026-12-18b
   hunt, finding 4). A raised route
   goes to `gs_energy_nhdmrg` with the same keywords. v2, `julia_live` (its own branch, ITensorNHDMRG.jl), a
-  conserved sector and v3 below 3 sites stay on NH-DMRG. The grid is in
+  conserved sector where H conserves a further charge (`nhdmrg._free_charge`,
+  one start need not hold the block of the lowest level) and v3 below 3 sites
+  stay on NH-DMRG. The grid is in
   units of the largest coefficient off the identity, so an offset does not
   shrink it. The cost is one evolution of 117 half-sweeps, plus the left
   state and the Gram matrices, in exchange for reaching the levels where
@@ -3954,8 +3954,11 @@ Notable, deliberate implementation details (not bugs to "fix"):
   and the right-hand side, the first residual and the shift share their
   products with H. On `"python"` a real H runs in float64. The bond
   dimension is `maxm`/4 (16 at least, `EARLY_DIM`) up to `EARLY_TAU`=6,
-  where the random start fills any bond with levels that die out later. A conserved
-  sector on `"python"` keeps `implicit_step_with`. Three things make the
+  where the random start fills any bond with levels that die out later. In a
+  conserved sector on `"python"` the bonds carry charge labels, each local
+  start and right-hand side is kept to the entries of the sector, and every
+  split is taken inside the charge blocks (`Evolver(grading=)`); on v3 the
+  quantum numbers of the indices do it. Three things make the
   result independent of how the levels spread in Im. The shift is the
   complex <H>. A step is at most `DT_MAX`=6 in the units of the grid, since
   the factor of a level at a distance Y in Im goes to -1 for $b\,Y\gg1$ and
@@ -7377,6 +7380,12 @@ than chosen:
 5. matrix elements via `aMb` on the promoted handles, then the Lehmann
    sum in `dcex.py`'s convention.
 
+The two spectral functions run the same pipeline on a chain whose solver is
+ED (`sectordc.on_mode`). There the target sector is diagonalized whole up to
+`algebra.maxsize` states, and `_algebra` puts the vectors of a sector into
+the full space (`_sector_cols`) in the place of `promote_mps`.
+`submode="SECTOR"` itself stays refused on ED.
+
 Three consequences worth knowing:
 
 - **Everything must happen in one session.** ITensor Index identity is
@@ -7414,7 +7423,7 @@ Three consequences worth knowing:
   sector guard keys on `self.conserved_sector`, and the sector here lives
   on the clone — the caller's chain typically has none, so that guard
   never fires. `sectordc._check_backend` therefore rejects
-  `itensor_version=2`, `ns<3` on v3 and non-Hermitian
+  `itensor_version=2` and non-Hermitian
   Hamiltonians itself (`julia_live` is accepted: the sector solves run on
   a clone that shares the caller's dense Julia site set, and the poles
   are assembled with the Julia MPS's own `dot`/`aMb`), and
@@ -7520,7 +7529,9 @@ What to know before touching it:
   pole of every line that reaches more than `POLE_SHARE` = 1e-2 of the
   largest line on `es` (`line_shares`, `checked_poles`), and raises one
   `TaskPoleWarning`, a `RuntimeWarning`, when such a line has
-  sqrt(variance) above `POLE_SPREAD` = 1 times delta. The curve is still
+  sqrt(variance) above `POLE_SPREAD` = 1 times delta (since 2026-12-24
+  also when its share times variance / delta^2 is above `POLE_ERROR`, see
+  the end of this item). The curve is still
   returned, and `return_poles=True` gives the variances and the flagged
   lines (`"loose_poles"`). A line whose weight is at most `WEIGHT_FLOOR`
   = 1e-12 times the product of the largest coefficients of A and B is
@@ -7578,6 +7589,22 @@ What to know before touching it:
   does not know the width. The rule is in the shared Python layer, so
   `"python"`, v3 and `julia_live` behave alike
   (`tests/test_task_pole_variance_warning.py`).
+
+  A default call then repairs the curve by itself (2026-12-24,
+  `task._remedy`). Let P project on the tangent space, and let x be the
+  solution of (z-H+E0)x = B|GS> inside it. With rho_b = B|GS> -
+  (z-H+E0)|x> and rho_a the same for A^dagger, the error of the curve is
+  <rho_a|(z-H+E0)^-1|rho_b> exactly. So |rho_a| |rho_b|/(pi delta) bounds
+  it at every frequency. Only the two-site part of a residual is computed,
+  which is all of it for a nearest-neighbour H. On one line this is its share times variance /
+  delta^2, meaning that a spread of delta allows an error of the whole
+  peak. The rounds of `expand_rounds="auto"` run with `AUTO_BONDS` = 16
+  when that number passes `POLE_ERROR` = 0.1 on a line, when the lines
+  together pass it (`residual_ceiling`, then `task.residual_bounds` at up
+  to `CEILING_POINTS` frequencies), or when the sum rule misses more than
+  `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and
+  the warning is raised when the curve still moves then
+  (`tests/test_task_own_rounds.py`).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs
@@ -11298,7 +11325,9 @@ default call is 2.7e-3, 2.6e-3 and 2.2e-3 of the peak off at delta 0.1,
 The time step of TD and TDZ follows the lines too
 (`timedependent.time_step`). The default is `DEFAULT_DT` = 0.1, halved
 until dt times the energy scale of the excitations of the pair
-(`excitation_reach`) is at most `REACH_PHASE` = 1. A given `dt` that is too
+(`excitation_reach`) is at most `REACH_PHASE` = 1, and until dt times
+`delta` is at most `DELTA_PHASE` = 0.05. The second one keeps the damping
+sampled when the lines lie low against `delta`. A given `dt` that is too
 long for them is used and warned. `REACH_PHASE` was measured on one
 truncated chain only. With `factor` above 1 the series is interpolated by a
 cubic spline of spacing exactly dt/factor. Before, the lines were shifted,

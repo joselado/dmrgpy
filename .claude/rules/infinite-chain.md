@@ -46,6 +46,24 @@ prediction, environment energy subtraction, fixed-point conventions for
 `<Sz>`/correlators) looks wrong or ambiguous, the same way `mpscppN/ITensor`
 is consulted for the finite algorithms.
 
+## Readers, long couplings and speed (2026-12-24)
+
+- The Schmidt weights of a cut inside a grouped site are the singular
+  values of AC reshaped at that cut, and those of the sequential solver are
+  the ones of `C[p]`
+  (`test_infinite_readers.py::test_cuts_and_profile_of_a_cell_against_a_long_chain`).
+- The state of a topological superconductor breaks the fermion parity, so
+  its entropy misses log(2), and the correlators of odd operators decay with
+  the transfer matrix that carries the string. `get_bond_entropy` warns, and
+  `get_correlation_length` takes the larger of the two radii.
+- The primitives of `vumps_ms.py` are matrix products over all the channels
+  at once. Do NOT go back to one `np.tensordot` per channel pair: they are
+  called some 10^6 times per solve, and the calls cost more than the
+  arithmetic.
+- The transfers of the excitation ansatz are `_SiteTransfer`, applied site
+  by site. The rank-4 tensor is built only for the dense LU, at
+  D*D <= `_RESOLVENT_DENSE_MAX`.
+
 ## Inner tolerances and rungs of VUMPS (2026-12-23)
 
 - The local solves and the environments of a VUMPS iteration follow the
@@ -145,8 +163,9 @@ one unit cell, which used to be rejected outright
 the previous and the next cell). A Hamiltonian with reach>1 has no grouped
 reach-1 representation on that cell at all, so `vumps_ground_state` sends it
 to `vumps_ms` regardless of `n_uc`; `idmrg_excitations.is_reach_one` read
-off the grouped automaton is the test, `_check_reach_one` is now just the
-raising wrapper around it, kept for the excitation ansatz. That is what
+off the grouped automaton is the test. The excitation ansatz takes any reach
+since 2026-12-24: a coupling of reach R passes through R-1 `links` between
+pending channels, walked in the order of `_channel_order`. That is what
 makes a long-range model affordable: range-R costs the sequential path R
 extra automaton channels (linear), where the only previous route, rewriting
 the chain on an `n_uc >= R` cell so every coupling is reach-1, costs the
@@ -359,17 +378,19 @@ i.e. it had the gauge bug (2) exists to fix).
 `tests/test_infinite_chain.py::test_itensor_version3_matches_python_backend`
 compares `vev` and a `correlator` sweep as well as `e0`, so the divergence
 is guarded rather than merely documented, and
-`tests/test_idmrg_correlator_v3.py` covers the surface directly. Still
-`itensor_version="python"`-only: `local_excitation_gap(window>0)`
-(`local_excitation_gap_windowed` is an explicit prototype, not stable API)
-and the iMPS algebra over `IDMRGResult` (`imps_overlap`/`apply_mpo`/
-`imps_sum`), exposed since 2026-10-15 as
+`tests/test_idmrg_correlator_v3.py` covers the surface directly.
+`local_excitation_gap(window>0)` runs since 2026-12-24 on the superblock of
+either backend. It inserts copies of the superblock's own `W_pL`, `W_pR`
+in turn, and a rebuilt automaton must NOT replace them, since the channel
+order of v3 is not that of `"python"`. The iMPS algebra (`imps_overlap`/
+`apply_mpo`/`imps_sum`) is exposed since 2026-10-15 as
 `Infinite_Many_Body_Chain.overlap`/`apply_operator`/`summps` on
 `itensor_version="python"` for both `gs_method`s, and on
-`itensor_version=3` for `gs_method="vumps"` only (grouped cells; through
+`itensor_version=3` for `gs_method="vumps"` (grouped cells; through
 `vumps_apply_mpo`/`vumps_imps_sum`, the result loaded into a fresh Chain
-by `vumps_load_uniform_state`; v3 `gs_method="idmrg"` raises, since its
-cell has no export or load accessor; `kpm_finite`'s window chain follows
+by `vumps_load_uniform_state`), and since 2026-12-24 for v3
+`gs_method="idmrg"` with the Python kernels on the exported cell
+(`idmrg_get_cell`, `idmrg_load_cell`; `kpm_finite`'s window chain follows
 the chain's own backend); `overlap` returns the fidelity per site
 as the spectral radius of the mixed transfer matrix, not one eigenvalue,
 since a state and its spin-flipped copy give a tied pair of opposite sign.

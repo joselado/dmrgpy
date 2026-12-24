@@ -157,7 +157,8 @@ The accuracy of every method also depends on the ground state itself, so
 - `dt` and `damping_periods` (TD and TDZ): the time step, and the total
   time $T$ in units of $1/\delta$ (default 6). The resolution is set by
   $T$. By default `dt` is 0.1, and shorter when $B\vert\mathrm{GS}\rangle$
-  has excitations above an energy of about 10, in the units of $H$. A
+  has excitations above an energy of about 10, in the units of $H$, or
+  when `delta` is above 0.5. A
   given `dt` that is too long for them gives a warning.
 - `damping` and `predict` (TD): the time window, `"exp"` (default, a
   Lorentzian line), `"gaussian"` (faster decaying tails, line 1.2 times
@@ -194,8 +195,10 @@ The accuracy of every method also depends on the ground state itself, so
   as in the charge response of a Mott insulator, take KPM.
 - `nkry` (TASK, default 100): the Lanczos steps in the tangent space of
   the ground state, the states made by changing one tensor of its MPS.
-  A warning appears when a pole visible on `es` has an energy spread
-  above `delta`, which a larger `nkry` does not cure. With
+  The call checks how well this space holds the poles that make the curve
+  on `es`. When it does not, the call enlarges the space by itself, up to
+  a limit of cost, and warns when the limit is reached. A larger `nkry`
+  does not cure it. `variance=False` switches both off. With
   `return_poles=True` the call returns a third value, `info`, and the
   square root of `info["variance"]` is a lower bound of that spread.
   `info["missing_weight"]`, with its own warning, is the part of the sum
@@ -210,8 +213,9 @@ The accuracy of every method also depends on the ground state itself, so
   it, so the bond dimension stops growing once the ground state is
   converged. Against either warning, set `sc.cutoff = 0` and raise `maxm`
   first.
-- `expand_bonds=k` with `expand_rounds="auto"` (TASK, off by default,
-  `k=16` to start): when `maxm` cannot be raised. Each round adds at most
+- `expand_bonds=k` with `expand_rounds="auto"` (TASK, `k=16` to start):
+  the same enlargement without that limit of cost, when `maxm` cannot be
+  raised. Each round adds at most
   `k` states to every bond, the directions in which the poles that carry
   the curve on `es` are not yet eigenstates, until the curve stops moving,
   with a warning when it does not. `info["rounds"]["change"]`, the change
