@@ -2678,7 +2678,7 @@ def state_guard(Ms, Ws, ws, wt, delta):
 
 
 def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
-                     tol=None, max_rounds=None):
+                     tol=None, max_rounds=None, before=None, work=None):
     """The rounds of expand_rounds="auto" on a tangent space ts that holds
     the first round (TangentSpace with expand_bonds): a Lanczos of nkry
     steps, the curve of its poles on es at the broadening delta, the
@@ -2692,13 +2692,20 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     runs twice. The price is that the Krylov basis of the old space is
     alive during the expansion; it goes before the next Lanczos.
 
+    before, the curve on es of the space before the first round, is
+    compared with that of the first round, which may then stop the rounds;
+    without it the first round has nothing to be compared with. work, the
+    floating-point operations the rounds may take (lanczos_work), stops
+    them before a round that would pass it ("stop" is then "work").
+
     Returns (poles(), info): the poles() tuple of the last space, and a
     dict with "rounds" (the expansions that added directions, the first
     included), "changes" (the change of the curve after every round from
     the second, 0.0 for a round that added nothing), "change" (the last
     one, None after one round), "converged" (the last change below the
     tolerance, "tol", scaled by k),
-    "stop" ("tolerance", "nothing added", "rounds" or "dimension"), "tol",
+    "stop" ("tolerance", "nothing added", "rounds", "dimension" or "work"),
+    "tol",
     "dimensions" (the tangent dimension after every round), "nkry",
     "krylov_change" (krylov_change of the last Lanczos) and "krylov_ok"
     (krylov_change at most tol). Every
@@ -2726,9 +2733,22 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     info = dict(rounds=1, changes=[], change=None, converged=False,
                 stop="rounds", tol=tol_k, dimensions=[ts.dimension()],
                 nkry=int(nkry))
+    if before is not None:
+        info["change"] = curve_change(before, y)
+        info["changes"].append(info["change"])
+        if info["change"] < tol_k:
+            info["stop"], info["converged"] = "tolerance", True
+            cap = 1
+    if work is not None:
+        work = work - lanczos_work(ts.As, ts.Ws, nkry)
     for r in range(2, cap + 1):
         shapes = [tuple(a.shape) for a in ts.As]
         room = expansion_bounds(shapes, k)
+        if work is not None and any(room):
+            work = work - lanczos_work(ts.As, ts.Ws, nkry, room)
+            if work < 0:
+                info["stop"] = "work"
+                break
         if expanded_dimension(shapes, room) > MAX_PADDED_DIMENSION:
             info["stop"] = "dimension"
             break
@@ -2764,10 +2784,120 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     return res, info
 
 
+# The rounds that a call at the default keywords runs by itself
+# (correlator_poles, remedy=). The projection of the resolvent on a space T
+# leaves the error <rho_a|(z-H+E0)^-1|rho_b> of the curve, exactly, with rho
+# = B|GS> - (z-H+E0)|x> the residual of the projected solution x at z = w +
+# i delta, so |rho_a| |rho_b|/(pi delta) bounds it at every w. On a line of
+# one pole that is share * variance / delta^2 of the peak (taskdmrg.POLE_ERROR
+# starts the rounds), the share being the height of the line over the peak,
+# and the weight of B|GS> outside of T adds to it: a missing part above
+# AUTO_MISSING starts them too. AUTO_BONDS is their expand_bonds. The rounds
+# take at most AUTO_WORK floating-point operations or AUTO_FACTOR times
+# those of the plain call, whichever is larger.
+AUTO_MISSING = 1e-6
+AUTO_BONDS = 16
+AUTO_WORK = 5e10
+AUTO_FACTOR = 4.0
+
+
+def lanczos_work(As, Ws, nkry, room=None):
+    """An estimate of the floating-point operations of a Lanczos of nkry
+    steps in the tangent space of the isometries As under the MPO Ws, with
+    room[l] more directions on bond l: the four products of one application
+    of H at every site and the reorthogonalization, twice per step."""
+    real = not any(np.iscomplexobj(np.zeros(0, dtype=x.dtype))
+                   for x in list(As) + list(Ws))
+    add = [0] + (list(room) if room is not None else [0] * (len(As) - 1)) + [0]
+    tot = 0.0
+    for l, (A, W) in enumerate(zip(As, Ws)):
+        a, d, b = A.shape
+        a, b, w = a + add[l], b + add[l + 1], max(W.shape[0], W.shape[-1])
+        tot += 8.0 * a * d * b * (a + b) * w + 8.0 * nkry * a * d * b
+    return tot * nkry * (1.0 if real else 4.0)
+
+
+def residual_bounds(ts, res, Wb, Wadag, es, delta):
+    """|rho_a(z)| |rho_b(z)|/(pi delta) at z = w + i delta for every w of es:
+    a bound of the error that the projection on ts and the Lanczos leave on
+    the curve there, in the units of the curve. rho_b = B|GS> - (z-H+E0)|x>
+    is the residual of the solution x of the poles res, and rho_a that of
+    A^dagger|GS>. Of the part outside of ts only the two-site one is
+    computed, at two two-site sweeps per w and operator."""
+    _, _, U, (store, m) = res
+    ws = np.asarray(res[0], dtype=float)
+    out = np.zeros(len(es))
+    if m == 0:
+        return out
+    plain = getattr(ts, "ts", ts)  # the tangent space of a StateAndTangent
+    xp = backend.xp()
+    norms = []
+    for W in [Wb] + ([] if Wadag is None else [Wadag]):
+        b = ts.project_operator(W)
+        flat = ts.flat(b)
+        c = U.conj().T @ backend.to_host(
+            backend.row_overlaps(store, flat, m))[:m]
+        outside = list(plain._state_discarded(plain.operator(W)))
+        out_h = (list(plain._state_discarded((ts.Ws, ts.LH, ts.RH)))
+                 if plain is not ts else None)
+        norms.append([])
+        for w in es:
+            z = w + 1j * delta
+            x = ritz_vector((ts, store, m), U @ (c / (z - ws)))
+            v = ts.flat(x)
+            inside = flat - z * v + ts.apply_h_many_flat(v[None, :])[0]
+            tot = float(xp.vdot(inside, inside).real)
+            T = x if out_h is None else x[1:]
+            for l, y in enumerate(plain._two_site_discarded(T)):
+                y = y + outside[l]
+                if out_h is not None:
+                    y = y + x[0][0] * out_h[l]
+                tot += float(xp.vdot(y, y).real)
+            norms[-1].append(np.sqrt(tot))
+    return np.array(norms[0]) * np.array(norms[-1]) / (np.pi * delta)
+
+
+def _remedy(ts, res, Wb, Wadag, nkry, es, delta):
+    """The rounds of expansion_rounds from the poles res of the plain space
+    ts, whose curve is in doubt: a first expansion by AUTO_BONDS fed by the
+    RITZ_FEEDS heaviest poles as well, then the rounds, inside the work of
+    AUTO_WORK and AUTO_FACTOR. (res, info): the poles of the last space and
+    the certificate, with "automatic" True and "rounds" 0 when no round
+    fits or nothing can be added."""
+    ws, wt, U, (store, m) = res
+    info = dict(rounds=0, changes=[], change=None, converged=False,
+                stop="nothing added", tol=EXPAND_TOL, nkry=int(nkry),
+                dimensions=[ts.dimension()], krylov_change=0.0,
+                krylov_ok=True, automatic=True)
+    shapes = [tuple(a.shape) for a in ts.As]
+    room = expansion_bounds(shapes, AUTO_BONDS)
+    work = max(AUTO_WORK, AUTO_FACTOR * lanczos_work(ts.As, ts.Ws, nkry))
+    if not any(room):
+        return res, info
+    if (lanczos_work(ts.As, ts.Ws, nkry, room) > work
+            or expanded_dimension(shapes, room) > MAX_PADDED_DIMENSION):
+        info["stop"] = "work"
+        return res, info
+    ops = [Wb] + ([] if Wadag is None else [Wadag])
+    y = _lorentzians(es, delta, ws) @ np.asarray(wt)
+    extra = [ritz_vector((ts, store, m), U[:, i])
+             for i in heaviest_poles(ws, wt, es, delta, RITZ_FEEDS)]
+    add = ts.expand(AUTO_BONDS, ops, extra=extra)
+    if sum(add) == 0:
+        ts.repad()
+        return res, info
+    ts.added = [p + q for p, q in zip(ts.added, add)]
+    ts.repad()
+    res, out = expansion_rounds(ts, Wb, Wadag, nkry, es, delta, AUTO_BONDS,
+                                before=y, work=work)
+    out["automatic"] = True
+    return res, out
+
+
 def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
                      pad_bonds=None, expand_bonds=None, expand_rounds=1,
                      es=None, delta=None, rounds_info=None, Wd=None,
-                     slope_info=None, eigenstate=True):
+                     slope_info=None, eigenstate=True, remedy=None):
     """The poles of <GS|A delta(w-H+E0) B|GS> from site arrays alone: Ms
     the ground-state MPS, Ws the Hamiltonian MPO, Wb the MPO of B and Wadag
     that of A^dagger (None when A = B^dagger). Shared by every backend that
@@ -2795,6 +2925,13 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     (poles), "d0", <GS|dH/dx|GS>, "seconds", the time of the slopes, and
     "krylov_seconds", that of the tangent space and the Lanczos before
     them. Not with expand_rounds="auto".
+
+    remedy (None by default), a function of the poles, their weights and
+    the selected variances (variance= has to be a function then), returns
+    (doubt, zs, limit): the curve is in doubt when doubt is True or when
+    residual_bounds is above limit at one of the frequencies zs. The rounds
+    of expansion_rounds then run from the plain space (_remedy) and their
+    result replaces it, with the certificate in rounds_info.
 
     eigenstate=False says that the state of Ms is not an eigenstate of H:
     the recursion then runs in the space of the state and its tangent
@@ -2841,15 +2978,38 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
             slope_info.update(slope=sl, residual=pinfo["residual"], d0=d0,
                               seconds=time.perf_counter() - t0,
                               krylov_seconds=t0 - t_krylov)
-    var = None
-    if callable(variance):
+    def selected(ws, weights, U, store, m):
         sel = np.zeros(len(ws), dtype=bool)
         if m > 0:
             sel = np.asarray(variance(ws, weights), dtype=bool)
-        var = np.full(len(ws), np.nan)
+        out = np.full(len(ws), np.nan)
         for k in np.where(sel)[0]:
-            var[k] = ts.two_site_variance(
+            out[k] = ts.two_site_variance(
                 ritz_vector((ts, store, m), U[:, k]))
+        return out
+
+    var = None
+    if callable(variance):
+        var = selected(ws, weights, U, store, m)
+        doubt = False
+        if remedy is not None:
+            doubt, zs, limit = remedy(ws, weights, var)
+            if not doubt and len(zs):
+                doubt = np.max(residual_bounds(
+                    ts, (ws, weights, U, (store, m)), Wb, Wadag, zs,
+                    delta)) > limit
+        if doubt:
+            res, info = _remedy(ts, (ws, weights, U, (store, m)), Wb, Wadag,
+                                nkry, es, delta)
+            if info["rounds"]:
+                ws, weights, U, (store, m) = res
+                var = selected(ws, weights, U, store, m)
+            info.update(state_guard(Ms, Ws, ws, weights, delta))
+            if not eigenstate:
+                info.update(state_error=0.0, state_ok=True)
+            info["warning"] = None
+            if rounds_info is not None:
+                rounds_info.update(info)
     elif variance and m > 0:
         var = np.array([ts.two_site_variance(ritz_vector((ts, store, m), U[:, k]))
                         for k in range(len(ws))])

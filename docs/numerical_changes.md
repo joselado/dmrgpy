@@ -6946,3 +6946,17 @@ No number of a converged state changes beyond roundoff. These calls raised and n
   (`tests/test_infinite_readers.py::test_windowed_local_gap`);
 - `overlap`, `apply_operator` and `summps` on v3 with `gs_method="idmrg"`
   (`::test_v3_idmrg_algebra_against_python`).
+## Four checks that did not see their error, 2026-12-24
+
+- `submode="TD"` and `"TDZ"` at the default `dt`, with a `delta` above 0.5:
+  the step is at most 0.05/`delta` now. With the couplings, `delta` and the
+  frequencies times 50 the curve was 3.6 percent of its peak off where the
+  lines lie low, and is below 0.1 percent off now
+  (`tests/test_audit_2026_12_23_spectral2.py::test_td_of_low_lines_under_a_wide_broadening`).
+- `submode="TASK"` with neither `pad_bonds` nor `expand_bonds`: the call
+  enlarges its tangent space by itself when its checks say that the curve
+  can be off, and warns when that does not converge inside a limit of cost.
+  On 5 spins with one magnon the curve was 12 percent of its peak off without
+  a warning and agrees with ED to rounding now. `variance=False` gives the
+  old curve. `get_stm_spectrum` takes the same route
+  (`tests/test_task_own_rounds.py`).

@@ -1134,9 +1134,15 @@ def _split_series_for(self,name,i,j,nt,dt,kwargs):
 
 # The time step of submode="TD" and "TDZ" when the caller gives none: the
 # largest DEFAULT_DT/2^m with dt*reach <= REACH_PHASE, reach being
-# excitation_reach. A given dt above REACH_WARN/reach is warned.
+# excitation_reach, and dt*delta <= DELTA_PHASE. A given dt above
+# REACH_WARN/reach is warned.
 DEFAULT_DT = 0.1
 REACH_PHASE = 1.0
+# The damped series exp(-delta*t) has to be sampled too: the trapezoid sum
+# is (dt*delta)^2/12 of the peak off, and the window of damping_periods
+# holds damping_periods/(dt*delta) samples, which linear prediction needs.
+# In the units of a hopping of 1 a delta of at most 0.5 keeps dt = 0.1.
+DELTA_PHASE = 0.05
 REACH_WARN = 1.5
 # A reach above a threshold by less than this part of it keeps the longer
 # step. One line at a round energy (a field of 10, 20 or 40) has a reach
@@ -1201,11 +1207,12 @@ def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
     return out
 
 
-def time_step(self,name,i,j,dt,submode,**kwargs):
+def time_step(self,name,i,j,dt,submode,delta=None,**kwargs):
     """(dt, reach) of a real-time submode, reach the excitation_reach of
     the pair. dt is as given, with a warning when it folds a visible part
     of the weight, or the default step: DEFAULT_DT where the reach is at
-    most REACH_PHASE/DEFAULT_DT = 10, halved until it fits above that.
+    most REACH_PHASE/DEFAULT_DT = 10 and delta at most
+    DELTA_PHASE/DEFAULT_DT = 0.5, halved until both fit above that.
     Powers of two keep mode="ED" and every backend, whose reach differs by
     the truncation, on one time grid. kwargs: mode, wf0 and e0 of
     excitation_reach."""
@@ -1214,7 +1221,10 @@ def time_step(self,name,i,j,dt,submode,**kwargs):
     if not np.isfinite(reach): reach = 0.0
     if dt is None:
         dt = DEFAULT_DT
-        while dt*reach > REACH_PHASE*(1.0+REACH_SLACK): dt = dt/2
+        while (dt*reach > REACH_PHASE*(1.0+REACH_SLACK)
+                or (delta is not None
+                    and dt*abs(delta) > DELTA_PHASE*(1.0+REACH_SLACK))):
+            dt = dt/2
     elif abs(dt)*reach > REACH_WARN:
         import warnings
         warnings.warn("submode=%r: dt=%.3g is too long for lines at energies "
@@ -1281,8 +1291,9 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
 
     dt, the time step. The default None is 0.1 when the lines of the pair
     lie at energies up to about 10, and 0.1 over a power of two, below the
-    inverse of their energy, above that (time_step, excitation_reach), so
-    that a Hamiltonian in large units is not sampled too coarsely. The
+    inverse of their energy and below 0.05/delta, above that (time_step,
+    excitation_reach), so that a Hamiltonian in large units is not sampled
+    too coarsely. The
     number of steps nt follows from it. An nt given alone is kept, and the
     total time is then nt times the step chosen. A given dt that is too
     long for the lines is warned.
@@ -1328,7 +1339,7 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     # the state of mode="ED", which edtk/dynamics.py hands over; the adjoint
     # run and the split share the one dt and nt fixed here
     state = {k:kwargs[k] for k in ("wf0","e0") if mode=="ED" and k in kwargs}
-    dt,_reach = time_step(self,name,i,j,dt,"TD",mode=mode,**state)
+    dt,_reach = time_step(self,name,i,j,dt,"TD",delta=delta,mode=mode,**state)
     if nt is None: nt=int(damping_periods/delta/dt)
     if lp_order is None: lp_order=min(20,max(4,nt//10))
     def fourier(ts,cs):

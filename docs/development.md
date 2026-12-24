@@ -7524,7 +7524,9 @@ What to know before touching it:
   pole of every line that reaches more than `POLE_SHARE` = 1e-2 of the
   largest line on `es` (`line_shares`, `checked_poles`), and raises one
   `TaskPoleWarning`, a `RuntimeWarning`, when such a line has
-  sqrt(variance) above `POLE_SPREAD` = 1 times delta. The curve is still
+  sqrt(variance) above `POLE_SPREAD` = 1 times delta (since 2026-12-24
+  also when its share times variance / delta^2 is above `POLE_ERROR`, see
+  the end of this item). The curve is still
   returned, and `return_poles=True` gives the variances and the flagged
   lines (`"loose_poles"`). A line whose weight is at most `WEIGHT_FLOOR`
   = 1e-12 times the product of the largest coefficients of A and B is
@@ -7582,6 +7584,22 @@ What to know before touching it:
   does not know the width. The rule is in the shared Python layer, so
   `"python"`, v3 and `julia_live` behave alike
   (`tests/test_task_pole_variance_warning.py`).
+
+  A default call then repairs the curve by itself (2026-12-24,
+  `task._remedy`). Let P project on the tangent space, and let x be the
+  solution of (z-H+E0)x = B|GS> inside it. With rho_b = B|GS> -
+  (z-H+E0)|x> and rho_a the same for A^dagger, the error of the curve is
+  <rho_a|(z-H+E0)^-1|rho_b> exactly. So |rho_a| |rho_b|/(pi delta) bounds
+  it at every frequency. Only the two-site part of a residual is computed,
+  which is all of it for a nearest-neighbour H. On one line this is its share times variance /
+  delta^2, meaning that a spread of delta allows an error of the whole
+  peak. The rounds of `expand_rounds="auto"` run with `AUTO_BONDS` = 16
+  when that number passes `POLE_ERROR` = 0.1 on a line, when the lines
+  together pass it (`residual_ceiling`, then `task.residual_bounds` at up
+  to `CEILING_POINTS` frequencies), or when the sum rule misses more than
+  `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and
+  the warning is raised when the curve still moves then
+  (`tests/test_task_own_rounds.py`).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs
@@ -11302,7 +11320,9 @@ default call is 2.7e-3, 2.6e-3 and 2.2e-3 of the peak off at delta 0.1,
 The time step of TD and TDZ follows the lines too
 (`timedependent.time_step`). The default is `DEFAULT_DT` = 0.1, halved
 until dt times the energy scale of the excitations of the pair
-(`excitation_reach`) is at most `REACH_PHASE` = 1. A given `dt` that is too
+(`excitation_reach`) is at most `REACH_PHASE` = 1, and until dt times
+`delta` is at most `DELTA_PHASE` = 0.05. The second one keeps the damping
+sampled when the lines lie low against `delta`. A given `dt` that is too
 long for them is used and warned. `REACH_PHASE` was measured on one
 truncated chain only. With `factor` above 1 the series is interpolated by a
 cubic spline of spacing exactly dt/factor. Before, the lines were shifted,
