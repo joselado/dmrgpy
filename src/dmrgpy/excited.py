@@ -621,7 +621,6 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
     from .algebra import arpacktk
     (es,wf) = arpacktk.excited_states(self,H,
                 nwf=nev, # number of states searched
-                nkeep=n, # number of states returned
                 which="SR", # smallest real part = "ground state" convention
                 recursive=recursive,
                 maxiter=maxit, # max number of IRAM restart cycles
@@ -634,13 +633,11 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
     # kept in the order of rayleigh_ritz, whose tie window is that of the
     # Ritz values of the whole search: a sort of the n returned energies
     # alone (sorteigen) orders a tied level by the noise of MPS
-    rough = np.max(_measure_nh_residuals(self,H,es,wf,warn=False),initial=0.)
-    es,wf = _polish(self,H,es,wf)
-    if rough>NH_SEARCH_TOL: # the final residuals cannot show a missing level
+    es,wf,missed = _polish(self,H,es,wf,n)
+    if missed: # the final residuals cannot show a missing level
         warnings.warn("get_excited_states: maxm=%d truncated the search of a "
-            "non-Hermitian H (largest residual %.1e), so a level between the "
-            "returned ones can be missing; raise maxm" % (self.maxm,rough),
-            RuntimeWarning,stacklevel=3)
+            "non-Hermitian H, so a level between the returned ones can be "
+            "missing; raise maxm" % self.maxm,RuntimeWarning,stacklevel=3)
     self.excited_residuals = _measure_nh_residuals(self,H,es,wf)
     return (es,wf)
 
@@ -648,47 +645,92 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
 # The steps (1+dt(H-E))^-1 of _polish, dt in the units of nhlevels._unit
 POLISH_DTS = (5.,5.,25.,25.,25.,25.)
 POLISH_ROUNDS = 4
+POLISH_EARLY = 2  # steps after which a state shows its neighbours
 # The residual of the search above which a level may have been skipped. At
 # maxm=8 on 8 random spins it was 4e-2 to 6e-2, and 2 of 11 calls skipped one.
+# Below it a polished pair counts as a level
 NH_SEARCH_TOL = 1e-3
+# A pair that keeps a residual between the two after its steps is a level that
+# maxm does not hold well
+NH_LEVEL_TOL = 1e-2
 
 
-def _polish(self,H,es,wfs):
-    """The pairs (es,wfs) of a search whose vectors maxm truncates, brought
-    to the best states of that bond dimension: steps of the resolvent at the
-    energy of each state, and the diagonalization in their span. The vectors
-    of a Krylov space need a larger bond dimension than the eigenstates that
-    they add up to. The new pairs are taken when no residual is larger
-    and no energy moved by more than its old residual allows. v3 and
-    "python", outside a sector."""
+def _polish(self,H,es,wfs,n):
+    """(es,wfs,missed): the n pairs of smallest real part out of the pairs of
+    a search whose vectors maxm truncates, brought to the best states of that
+    bond dimension, and whether a lower level can still be missing.
+
+    The vectors of a Krylov space need a larger bond dimension than the
+    eigenstates that they add up to. Steps of the resolvent at the energy of
+    each state repair that, followed by the diagonalization in their span.
+    When the search is rough (NH_SEARCH_TOL) its order of the levels is not
+    known either, so all its pairs are taken, and not the first n: a level of
+    the lowest n was then among the others. Two of them may end on one
+    level, which the diagonalization drops. v3 and "python"; elsewhere the
+    first n pairs as they are."""
     from .algebra import arnolditk,arpacktk
     from . import nhlevels
-    if arnolditk.arnoldimode!="DMRG" or len(wfs)==0 or \
-            getattr(self,"conserved_sector",None) or \
+    es,wfs = list(es),list(wfs)
+    old = _measure_nh_residuals(self,H,es[:n],wfs[:n],warn=False)
+    rough = len(es)>0 and max(old)>NH_SEARCH_TOL
+    if arnolditk.arnoldimode!="DMRG" or len(es)<n or \
+            max(old)<=NH_EXCITED_TOL or \
             not hasattr(getattr(self,"_session",None),"implicit_evolve_with"):
-        return es,wfs
+        return np.array(es[:n]),wfs[:n],rough
     from .nhdmrg import _residual_scale
     rscale,e_id = _residual_scale(H.to_terms())
+    def pairs(es,wfs,old=()):
+        rs = list(old)+list(_measure_nh_residuals(self,H,es[len(old):],
+                                                  wfs[len(old):],warn=False))
+        return [(complex(e),x,r) for e,x,r in zip(es,wfs,rs)]
+    def ordered(ps):
+        return [ps[k] for k in arpacktk._ritz_order("SR",[p[0] for p in ps])]
+    tol = NH_SEARCH_TOL
+    def split(ps):
+        """The n lowest levels found, and the pairs that can hide another"""
+        good = [p for p in ps if p[2]<=tol][:n]
+        cut = good[-1][0].real if len(good)==n else np.inf
+        return good,[p for p in ps if p[2]>tol and
+                p[0].real-p[2]*(rscale+abs(p[0]-e_id))<cut]
     Hop = self._session.build_operator(H.to_terms())
     betas = [dt/nhlevels._unit(H) for dt in POLISH_DTS]
-    old = _measure_nh_residuals(self,H,es,wfs,warn=False)
+    now = pairs(es,wfs,old) if rough else pairs(es[:n],wfs[:n],old)
+    constraint = _sector_constraint(self)
+    before = None
     for _ in range(POLISH_ROUNDS):
-        if max(old)<=NH_EXCITED_TOL: break
-        # a converged state stays in the span as it is
-        new = [x if r<=NH_EXCITED_TOL else
-               nhlevels._implicit_steps(self,Hop,x.cpp_handle,betas,1,
-                                        shift=complex(e))[0]
-               for e,x,r in zip(es,wfs,old)]
-        e1,new = arpacktk.rayleigh_ritz(self,H,new)
-        if len(e1)<len(es) or any(
-                abs(a-b)>100.*r*(rscale+abs(a-e_id))
-                for a,b,r in zip(es,e1,old)): break
-        res = _measure_nh_residuals(self,H,e1,new,warn=False)
-        if np.any(res>np.maximum(old,NH_EXCITED_TOL)): break
-        gain = max(res)<0.3*max(old)
-        es,wfs,old = e1,new,res
-        if not gain: break
-    return es,wfs
+        good,left = split(now)
+        move = [p for p in good if p[2]>NH_EXCITED_TOL]+left
+        if not move: break
+        rest = [p for p in now if not any(p is q for q in move)]
+        # the other levels stay in the span as they are. Of a pair that is no
+        # level yet, the state after the first steps still holds the levels
+        # next to its own one, and shows those that no pair stood for
+        span = [p[1] for p in rest if p[2]<=tol]
+        for e,x,r in move:
+            out = nhlevels._implicit_steps(self,Hop,x.cpp_handle,betas,
+                                           len(betas),shift=e)
+            if out is None: # the session does not make these steps
+                return np.array(es[:n]),wfs[:n],rough
+            span.append(out[-1])
+            if r>tol: span.append(out[POLISH_EARLY-1])
+        e1,new = arpacktk.rayleigh_ritz(self,H,span,constraint=constraint)
+        now = ordered(pairs(e1,new)+[p for p in rest if p[2]>tol])
+        # where maxm holds no level to NH_SEARCH_TOL, the best ones set it
+        tol = max(NH_SEARCH_TOL,10.*min([p[2] for p in now],default=0.))
+        good,left = split(now)
+        got = len(good),max([p[2] for p in good],default=np.inf)
+        if not left and before is not None and before[0]==got[0] and \
+                got[1]>0.3*before[1]: break
+        before = got
+    # a level that maxm holds worse than the others is returned, with the
+    # warning of its residual, and not skipped for a higher one
+    good = [p for p in now if p[2]<=max(tol,NH_LEVEL_TOL)][:n]
+    if len(good)<n: # the pairs of smallest residual fill it up
+        rest = sorted([p for p in now if not any(p is q for q in good)],
+                      key=lambda p: p[2])
+        good = ordered(good+rest[:n-len(good)])
+    if len(good)<n: return np.array(es[:n]),wfs[:n],rough
+    return np.array([p[0] for p in good]),[p[1] for p in good],rough
 
 
 def _measure_nh_residuals(self,H,es,wfs,warn=True):
