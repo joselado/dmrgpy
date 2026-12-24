@@ -3113,7 +3113,8 @@ alone are the same to the bit. Four rules follow:
 - Every hopping of such a chain skips a site, and a charge that is missing
   on two neighboring bonds opens only through H|psi> mixed into the density
   matrix. v3 takes at least the noise 1e-4 in the first half of the sweeps
-  there (`Chain::open_spin_charges`), and `"python"` mixes it in the block
+  there (`Chain::open_spin_charges`), `julia_live` the same at the full
+  `maxm` from the first sweep (`mpsjulialive/sector.py::fresh_noise`), and `"python"` mixes it in the block
   route (§4.5, `qndmrg._mixed_split`).
 - At fixed `Nf` alone the S^z of a Hubbard chain is a charge the sector does
   not fix, so `qndmrg.extra_charge` keeps the dense route of `"python"`. With

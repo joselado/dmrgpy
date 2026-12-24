@@ -96,6 +96,19 @@ def active(MBO):
     return bool(_qns(MBO)) and getattr(MBO, "_jl_sector_plan", None) is not None
 
 
+def fresh_noise(MBO):
+    """(noise, whether it was raised) of a fresh solve. In an Sz sector of
+    electrons on spinless modes every hopping skips a site, and only the
+    noise term of dmrg() opens a charge that is missing on two neighboring
+    bonds, so it is at least 1e-4 there, as in the open_spin_charges of
+    mpscpp3/chain_session.h. With the default 1e-7 a 12-orbital Hubbard
+    chain at Nf=12, Sz=0 ended 0.81 above the ground state."""
+    noise = float(MBO.noise)
+    if not active(MBO) or not any(_spins(MBO, [q for q, _ in _qns(MBO)])):
+        return noise, False
+    return max(noise, 1e-4), True
+
+
 def start_state(MBO, linkdims):
     """Random MPS of link dimension `linkdims` inside the chain's sector
     (a Julia MPS), or None outside sector mode"""
