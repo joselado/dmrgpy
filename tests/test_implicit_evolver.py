@@ -241,3 +241,48 @@ def test_the_labels_of_a_state_in_a_sector():
         assert g.is_graded(out)
         assert g.sector_of(out) == [("Nf", 2)]
         assert abs(s.overlap(out, out) - 1) < 1e-12
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_real_chain_with_hoppings_of_opposite_sign(version):
+    """A real H whose hoppings to the left and to the right have opposite
+    signs: the lowest levels are 0.02 apart in Re and 4.7 in Im. The Ritz
+    value of the lowest had a residual of a hundredth of H, which was not
+    small against the unit c = 1 of the certificate, and the upper level came
+    back certified."""
+    r = np.random.default_rng(4)
+    n, c = 7, fermionchain.Fermionic_Chain(7, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        t, d = 0.3 * r.normal(), 3 * r.uniform(0.5, 1.5)
+        h = h + (t + d) * c.Cdag[i] * c.C[i + 1]
+        h = h + (t - d) * c.Cdag[i + 1] * c.C[i]
+        h = h + 0.5 * r.normal() * c.N[i] * c.N[i + 1]
+    c.set_hamiltonian(h + sum(0.5 * r.normal() * c.N[i] for i in range(n)))
+    c.maxm = 16
+    ev = _ed(c)
+    np.random.seed(4)
+    assert c.gs_energy().real == pytest.approx(ev.real.min(), abs=1e-4)
+
+
+def test_get_nh_levels_follows_a_lower_ritz_value(monkeypatch):
+    """get_nh_levels() from states that hold little of the lowest level: its
+    Ritz value has not converged, and the level is followed as in
+    gs_energy(). It was left out of the list."""
+    c = _random_chain(6, "python", 30, 2.0)
+    s = nhlevels._prepare(c)
+    M = np.array(c.get_ED_obj().get_hamiltonian().todense())
+    ev = np.linalg.eigvals(M)
+    ev = ev[np.argsort(ev.real)]
+    Hop = s.build_operator(c.hamiltonian.to_terms())
+    np.random.seed(2)
+    wf = mps.random_mps(c)
+    near = [mps.MPS(c, cpp_handle=s.implicit_evolve_with(
+        Hop, wf.cpp_handle, [1.] * k, 1, shift=e)[0])
+        for e, k in ((ev[0], 6), (ev[1], 12))]
+    monkeypatch.setattr(nhlevels, "_right_states",
+                        lambda *a: [near[1], near[1] + 0.1 * near[0]])
+    es, rs, wfs = c.get_nh_levels(vectors=True)
+    assert abs(es[0] - ev[0]) < 1e-3
+    d = c.hamiltonian * wfs[0] - es[0] * wfs[0]
+    assert abs(d.dot(d) / wfs[0].dot(wfs[0]))**0.5 < 1e-2

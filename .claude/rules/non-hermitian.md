@@ -75,7 +75,10 @@ below.
 - The steps of that route are half-sweeps with the shift at the complex
   <H> and no step longer than `nhlevels.DT_MAX`, or than 18 over the bound
   of the distance of two levels in Im (`_im_spread`), and a lower Ritz value that
-  did not converge is followed (`_resolve_low`). Do NOT shift at Re <H>
+  did not converge is followed (`_resolve_low`), with its residual measured
+  against the largest coefficient of H and not the unit of the certificate
+  (`test_implicit_evolver.py::test_real_chain_with_hoppings_of_opposite_sign`).
+  Do NOT shift at Re <H>
   alone, and do NOT lengthen the steps: levels far apart in Im are then not
   told apart, and a higher one passes the certificate
   (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
