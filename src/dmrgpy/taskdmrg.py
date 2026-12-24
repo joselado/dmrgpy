@@ -356,8 +356,154 @@ def _spectrum_key(Ms,Ws,ops,settings):
     return h.hexdigest()
 
 
+# The check of session_spectrum(emax=) (2026-12-24). The spectrum is exact in
+# the one-site tangent space, which on a state of small bond dimension can
+# miss a transition or its dispersion: on a field-polarized Hubbard chain,
+# whose state is a product state, S^-|GS> of the interleaved chain lies
+# outside of it, and on one site per orbital the exchange of the flipped
+# spin does. Two numbers see it. "missing" is the part of sum_a ||S_a|GS>||^2
+# that is outside. "loose" is the largest share * variance / emax^2 of the
+# lines that can reach below emax, share the weight of the line over the
+# whole weight and variance its two-site variance: the line moves by about
+# variance over the energy of the discarded states, so this is about the
+# part of the bias window where the step is on the wrong side. The poles are
+# those of one Lanczos of PROBE_STEPS steps from one combination of the
+# starts, PROBE_MIX (S_y with a factor i, which keeps it real), a small
+# part of the block Krylov space of the spectrum.
+PROBE_STEPS = 30
+PROBE_MIX = (1.0,0.3j,0.6)
+MISSING_TOL = 1e-6
+# The limits of "loose". A state that the solve did not cut at maxm is exact
+# to the cutoff, so the space is the only error left, and the limit is
+# LOOSE_TOL: a spin exchange-coupled to a Hubbard dimer had its step 0.1 meV
+# off, 0.21 of the peak of dI/dV on a grid up to 6 meV, at 3e-4. In a state
+# cut at maxm the poles have a variance from the truncation itself, 4e-7 to
+# 1.5e-3 on 10 to 24 spins at maxm 8 to 40, and the limit there is
+# LOOSE_TOL_TRUNCATED. Above it are the polarized Hubbard chains, at 0.5 and
+# more, and 10 spins at maxm 4 to 6, at 2e-2 to 6e-2, where the full space
+# took the error against ED from 1.4e-2 and 3.6e-2 of the peak to 1.2e-3 and
+# 2.5e-3.
+LOOSE_TOL = 1e-4
+LOOSE_TOL_TRUNCATED = 2e-2
+# The rounds stop at this fraction of the limit, or below the limit in two
+# rounds in a row. One round is not enough: where a site is two MPS sites a
+# hop takes two rounds, and "loose" goes 2e-4, 0.4, 6e-4, 0.1. The error of
+# dI/dV against ED was then of the order of what is left: 2e-7 and 7e-7 of
+# the peak on 4 and 6 sites of the Hubbard chain, at 3e-7.
+LOOSE_STOP = 1e-2
+# A round adds the directions of one more bond to an excitation that spreads
+# from the site of the operator, so the rounds go with the length: at most
+# ENLARGE_ROUNDS per site of the MPS.
+ENLARGE_ROUNDS = 3
+
+
+def _probe(ts,ops,norms,emax):
+    """The check of the space ts for the operators ops (MPO arrays),
+    norms their ||O|GS>||^2 without the elastic part: a dict with
+    "missing", "loose" and "feeds", the Ritz vectors of the heaviest lines
+    that can reach below emax."""
+    from .pyitensor import task
+    bs = [ts.project_operator(W) for W in ops]
+    total = float(sum(norms))
+    out = dict(missing=0.,loose=0.,feeds=[])
+    if not total>0.: return out
+    held = float(sum(ts.norm(b)**2 for b in bs))
+    out["missing"] = max(0.,1.-held/total)
+    mix = [PROBE_MIX[k%3] for k in range(len(bs))]
+    b = [sum(c*x for c,x in zip(mix,xs)) for xs in zip(*bs)]
+    b = task.real_if_exact(b)
+    if not emax>0. or ts.norm(b)**2<=WEIGHT_FLOOR*total: return out
+    ws,wt,U,(store,m) = task.poles(ts,b,PROBE_STEPS)
+    share = np.abs(wt)/np.sum(np.abs(wt))
+    sel = np.flatnonzero(share>POLE_SHARE**2)
+    var = np.abs(task.ritz_variances((ts,store,m),U[:,sel]))
+    # a Ritz energy is an upper bound, and the line may belong lower
+    near = ws[sel]-3.*np.sqrt(var)<emax
+    sel,var = sel[near],var[near]
+    if len(sel)==0: return out
+    err = share[sel]*var/emax**2
+    out["loose"] = float(np.max(err))
+    out["feeds"] = [task.ritz_vector((ts,store,m),U[:,k])
+                    for k in sel[np.argsort(-err)][:task.RITZ_FEEDS]]
+    return out
+
+
+def in_doubt(check):
+    """Whether a check of _probe says that the space is not enough."""
+    return check["missing"]>MISSING_TOL or check["loose"]>check["tol"]
+
+
+def _full_space_fits(ts,nkry,nops):
+    """Whether the block Krylov space of nops operators in the tangent space
+    of full bonds stays inside the work the rounds of the correlator are
+    given (task.AUTO_WORK, task.AUTO_FACTOR)."""
+    from .pyitensor import task
+    bounds = task.structural_bounds([a.shape[1] for a in ts.As])
+    room = [max(0,b-a.shape[2]) for a,b in zip(ts.As,bounds)]
+    limit = max(task.AUTO_WORK,
+                task.AUTO_FACTOR*nops*task.lanczos_work(ts.As,ts.Ws,nkry))
+    return (nops*task.lanczos_work(ts.As,ts.Ws,nkry,room)<=limit and
+        task.expanded_dimension([a.shape for a in ts.As],room)
+        <=task.MAX_PADDED_DIMENSION)
+
+
+def _enlarge(ts,ops,norms,emax,nkry,check,tol):
+    """The rounds of the correlator (task.expansion_rounds) for a spectrum:
+    ts is expanded in place by task.AUTO_BONDS directions per bond, fed by
+    the operators and by the Ritz vectors of the lines in doubt, until the
+    check is below LOOSE_STOP*tol, or below tol twice in a row, nothing is
+    added, or the work is spent. Returns the last check."""
+    from .pyitensor import task
+    limit = max(task.AUTO_WORK,
+                task.AUTO_FACTOR*task.lanczos_work(ts.As,ts.Ws,nkry))
+    passed = False
+    for _ in range(ENLARGE_ROUNDS*len(ts.As)):
+        shapes = [tuple(a.shape) for a in ts.As]
+        room = task.expansion_bounds(shapes,task.AUTO_BONDS)
+        if (not any(room) or task.lanczos_work(ts.As,ts.Ws,nkry,room)>limit
+                or task.expanded_dimension(shapes,room)
+                >task.MAX_PADDED_DIMENSION): break
+        add = ts.expand(task.AUTO_BONDS,ops,extra=check["feeds"])
+        ts.repad()
+        if sum(add)==0: break
+        ts.added = [p+q for p,q in zip(ts.added,add)]
+        check = _probe(ts,ops,norms,emax)
+        if check["missing"]<=MISSING_TOL and check["loose"]<=(
+                tol if passed else LOOSE_STOP*tol): break
+        passed = check["missing"]<=MISSING_TOL and check["loose"]<=tol
+    return check
+
+
+def _checked_space(Ms,Ws,ops,nkry,emax,maxm):
+    """(space, check): the space the spectrum of the operators ops, pairs
+    of MPO arrays, has to be built in for the energies below emax: "plain",
+    the one-site tangent space, when its check passes, "full" when it does
+    not and the full bonds are cheap, and a TangentSpace enlarged by rounds
+    otherwise. maxm is the cap of the solve, which says whether the state
+    was cut at it. check is that of the space returned, None for "full"."""
+    from .pyitensor import task
+    ts = task.TangentSpace(Ms,Ws)
+    bounds = task.structural_bounds([a.shape[1] for a in ts.As])
+    if all(a.shape[2]>=b for a,b in zip(ts.As,bounds)): # complete
+        return "plain",None
+    Wo = [W for W,_ in ops]
+    norms = []
+    for W in Wo:
+        norms.append(task.state_variance(Ms,W)[0]) # of the operator
+    cut = max(M.shape[2] for M in Ms)>=maxm
+    tol = LOOSE_TOL_TRUNCATED if cut else LOOSE_TOL
+    fits = _full_space_fits(ts,nkry,len(Wo))
+    # the exact space is cheap: ask of the plain one what the rounds aim at
+    if fits and not cut: tol = LOOSE_STOP*tol
+    check = dict(_probe(ts,Wo,norms,emax),tol=tol)
+    if not in_doubt(check): return "plain",check
+    if fits: return "full",None
+    return ts,dict(_enlarge(ts,Wo,norms,emax,nkry,check,tol),tol=tol)
+
+
 def session_spectrum(self,ops_terms,nkry,pad_bonds=None,expand_bonds=None,
-        expand_rounds=1,residual=False,column=False,gauge=False):
+        expand_rounds=1,residual=False,column=False,gauge=False,emax=None,
+        check_info=None):
     """(e, mats, dim) of task.projected_spectrum on the chain's session,
     ops_terms a list of (terms of O, terms of O^dagger). pad_bonds and
     expand_bonds as in session_poles. With residual=True a fourth entry
@@ -373,6 +519,12 @@ def session_spectrum(self,ops_terms,nkry,pad_bonds=None,expand_bonds=None,
     With gauge=True a last entry gives it: a float (0.0 for a state that
     is real as exported, on every backend), or None when the complex gauge
     was kept.
+    With emax, the largest excitation energy the caller reads, and neither
+    pad_bonds nor expand_bonds, the space is checked first (_checked_space)
+    and enlarged when it does not hold the transitions below emax; a space
+    that passes gives the spectrum of a call without emax, to the bit. The
+    dict check_info gets "space" ("plain", "full" or "expanded") and
+    "check", its last "missing" and "loose" (None for a complete space).
 
     The result is kept on the chain under a digest of the arrays it was
     computed from (_spectrum_key), so a second call on the same state, the
@@ -402,16 +554,38 @@ def session_spectrum(self,ops_terms,nkry,pad_bonds=None,expand_bonds=None,
         Ws = s.mpo_site_arrays(s.hamiltonian_mpo())
         ops = [(_v3_arrays(s,t),_v3_arrays(s,td)) for t,td in ops_terms]
         dropped = _exported_real(Ms)
-    key = _spectrum_key(Ms,Ws,ops,(int(nkry),pad_bonds,expand_bonds,
+    def key_of(pad):
+        return _spectrum_key(Ms,Ws,ops,(int(nkry),pad,expand_bonds,
             int(expand_rounds),bool(column)))
+    key,ts = key_of(pad_bonds),None
     cache = self.__dict__.setdefault("_task_spectrum_cache",{})
+    if emax is not None and pad_bonds is None and expand_bonds is None:
+        spaces = self.__dict__.setdefault("_task_space_cache",{})
+        kc = (key,float(emax))
+        if kc not in spaces or (spaces[kc][0]=="expanded" and
+                                "%s|%r"%kc not in cache):
+            ts,check = _checked_space(Ms,Ws,ops,nkry,float(emax),
+                                      self.maxm)
+            if check is not None: check.pop("feeds",None)
+            spaces[kc] = (ts if isinstance(ts,str) else "expanded",check)
+            while len(spaces)>SPECTRUM_CACHE_SIZE:
+                spaces.pop(next(iter(spaces)))
+        space,check = spaces[kc]
+        if check_info is not None: check_info.update(space=space,check=check)
+        if space=="full": pad_bonds,key = "full",key_of("full")
+        elif space=="expanded": key = "%s|%r"%kc
     if key in cache:
         cache[key] = cache.pop(key) # most recent last
     else:
-        e,mats,dim,res = task.spectrum_from_arrays(Ms,Ws,ops,nkry,
-                pad_bonds=pad_bonds,expand_bonds=expand_bonds,
-                expand_rounds=expand_rounds,residual=True,
-                column=bool(column))
+        if isinstance(ts,task.TangentSpace):
+            e,mats,res = task.projected_spectrum(ts,ops,nkry,residual=True,
+                    column=bool(column))
+            dim = ts.dimension()
+        else:
+            e,mats,dim,res = task.spectrum_from_arrays(Ms,Ws,ops,nkry,
+                    pad_bonds=pad_bonds,expand_bonds=expand_bonds,
+                    expand_rounds=expand_rounds,residual=True,
+                    column=bool(column))
         cache[key] = (e,[_stored(m) for m in mats],dim,res)
         while len(cache)>SPECTRUM_CACHE_SIZE:
             cache.pop(next(iter(cache)))
