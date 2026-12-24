@@ -12519,11 +12519,24 @@ BiCGSTAB on 16 sites at `maxm=40`, 0.7 below the band, takes 17 s against
 against 1.5e-3. A sum
 takes the sketch from 4 states (`SKETCH_SUM_STATES_SECTOR`). The subspace
 expansion, CLIK-MPS and the MPO products have no projection and stay
-deterministic there. v3 holds a sector by QN blocks, and the sketch has
-none. Two things were tried and dropped: a sketch inside the charge blocks
-for every sum (as `blockkpm.py` does for KPM) is slower than the dense one
-with the projection up to a bond dimension of 64 and equal at 100, and one
-number of samples per bond gains less than 2%.
+deterministic there. Two things were tried on `"python"` and dropped: a sketch
+inside the charge blocks for every sum (as `blockkpm.py` does for KPM) is
+slower than the dense one with the projection up to a bond dimension of 64 and
+equal at 100, and one number of samples per bond gains less than 2%.
+
+On v3 the states of a sector are sketched inside their charge blocks
+(`mpscpp3/qnsketch.h`). The random vectors stay the product states of the
+dense sketch: contracted with the sites left of a bond, one of them gives each
+state of the bond the component of its own charge, so the same product states
+sample every charge. The QR and the eigenvalues are per charge, the weights
+of all charges are cut together, and the charge is exact with no projection.
+A charge gets 1.5 times its dimension in samples, at least 5 more, and one
+that keeps too many of them is doubled and the pass is done again. The result
+has its centre and its flux on the last site, so `sum_states` brings two
+states to one gauge before ITensor's `sum()`. Terms of different charge take
+the density matrices. The products of MPOs, the subspace expansion and the
+norms of CLIK-MPS stay deterministic in a sector there.
+
 
 **The evolution by its Chebyshev expansion** (`mpsalgebratk/chebexp.py`).
 With x = (H-e)/w, e and w the middle and the half width of the band,
@@ -12607,7 +12620,7 @@ times per step at `nkry=20`. One pass left the basis non-orthogonal by
 The final combination is one sum too, and the first of the N root steps,
 which starts from B|GS> at every frequency and for both signs of eta,
 builds its basis once per correlator, once per Krylov dimension.
-`"deterministic"`, and a sector on v3, keep the pairwise route. On 14 sites with
+`"deterministic"` keeps the pairwise route. On 14 sites with
 couplings of range 4 (v3, `maxm=40`,
 N=8, one frequency, the three routes timed in one series) one frequency
 took 178.5 s with the density matrices, 58.6 s with the sketched apply

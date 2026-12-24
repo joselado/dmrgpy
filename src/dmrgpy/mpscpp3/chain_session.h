@@ -30,6 +30,7 @@
 #include "TDVP/basisextension.h"
 #include "cbe.h" // controlled bond expansion, a port of pyitensor/cbe.py
 #include "sketch.h" // compressed sums of MPO-MPS products, pyitensor/sketch.py
+#include "qnsketch.h" // the same inside the charge blocks of a conserved sector
 #include "operator_set.h" // a sum of MPO terms kept as a set, pyitensor/mposet.py
 #include <chrono> // the seconds of a variational correction-vector sweep
 
@@ -674,6 +675,9 @@ arrows_differ(MPS const& a, MPS const& b)
         auto la = linkIndex(a,j), lb = linkIndex(b,j);
         if (la && lb && la.dir()!=lb.dir()) return true;
         }
+    // the charge of the sector sits on the centre, which ITensor's sum does
+    // not move to a common site when both states are in a canonical form
+    for (int j=1;j<=length(a);++j) if (div(a(j))!=div(b(j))) return true;
     return false;
     }
 
@@ -709,13 +713,17 @@ sum_states(std::vector<MPS> const& terms, Args const& args)
     for (auto const& x : terms) if (!state_vanishes(x)) kept.push_back(x);
     if (kept.empty()) return terms[0];
     if (kept.size()==1) return kept[0];
-    for (std::size_t k=1;k<kept.size();++k)
-        if (arrows_differ(kept[0],kept[k]))
-            {
-            for (auto& x : kept) common_arrows(x);
-            break;
-            }
-    return sum(kept,args);
+    // pairs, as ITensor's sum of a list, each pair with its own check: a
+    // sum has its centre on site 1, and the terms left may have it elsewhere
+    while (kept.size()>1)
+        {
+        std::vector<MPS> next;
+        for (std::size_t k=0;k+1<kept.size();k+=2)
+            next.push_back(sum_states(kept[k],kept[k+1],args));
+        if (kept.size()%2==1) next.push_back(kept.back());
+        kept = next;
+        }
+    return kept[0];
     }
 
 static inline double
@@ -1134,7 +1142,9 @@ class Chain
     // counterpart of pyitensor/chain.py's Chain.set_compress_method():
     // "deterministic" (density matrices in KPM and NH-KPM, exact products
     // in BiCGSTAB), "sketch" (sketch.h) or "auto" (the sketch).
-    // Always deterministic in a conserved sector.
+    // In a conserved sector the sums of states take qnsketch.h, and the
+    // products of MPOs, the subspace expansion and the norms of CLIK-MPS
+    // stay deterministic.
     void
     set_compress_method(std::string const& method)
         {
@@ -2426,7 +2436,7 @@ class Chain
     sum_mps(MPS const& wf1, MPS const& wf2) const
         {
         require_same_sites(wf1,wf2,"sum_mps");
-        if (sketch_from(2,SKETCH_SUM_STATES))
+        if (state_sketch_from(2,SKETCH_SUM_STATES))
             return sum_mps_weighted({wf1,wf2},{1.0,1.0});
         return sum_states(wf1,wf2,{"MaxDim",maxm_,"Cutoff",cutoff_});
         }
@@ -2455,13 +2465,13 @@ class Chain
         for (auto const& w : wfs) require_same_sites(wfs[0],w,"sum_mps_weighted");
         // the sketch is linear in the number of states, and finds a sum that
         // cancels to the rounding of its terms, as the exact sum does
-        if (wfs.size()>1 && sketch_from((int)wfs.size(),
+        if (wfs.size()>1 && state_sketch_from((int)wfs.size(),
                                         method=="exact" ? 0 : SKETCH_SUM_STATES))
             {
             std::vector<sketch::Term> t;
             for (size_t k=0;k<wfs.size();++k) t.push_back({coefs[k],nullptr,&wfs[k]});
             std::mt19937_64 own(0);
-            return sketch::compress_sum(t,maxm_,cutoff_,sketch_rng(own));
+            return compress_states(t,maxm_,cutoff_,sketch_rng(own));
             }
         std::vector<MPS> terms;
         for (size_t k=0;k<wfs.size();++k)
@@ -2494,10 +2504,10 @@ class Chain
         for (size_t k=0;k<xs.size();++k) if (a[k]!=Cplx(0)) t.push_back({a[k],&A,&xs[k]});
         for (size_t k=0;k<xs.size();++k) if (b[k]!=Cplx(0)) t.push_back({b[k],nullptr,&xs[k]});
         if (t.empty()) return scale_mps(xs[0],0.0);
-        if (t[0].K && takes_sketch())
+        if (t[0].K && takes_state_sketch())
             {
             std::mt19937_64 own(0);
-            return sketch::compress_sum(t,maxm_,cutoff_,sketch_rng(own));
+            return compress_states(t,maxm_,cutoff_,sketch_rng(own));
             }
         std::vector<MPS> ys;
         std::vector<Cplx> cs;
@@ -4862,11 +4872,11 @@ class Chain
     double
     residual_with(MPO const& A, MPS const& x, MPS const& b) const
         {
-        if (takes_sketch())
+        if (takes_state_sketch())
             {
             std::mt19937_64 rng(0);
-            auto r = sketch::compress_sum({{1.0,&A,&x},{-1.0,nullptr,&b}},
-                                          1000000,1E-3/(length(x)-1),rng);
+            auto r = compress_states({{1.0,&A,&x},{-1.0,nullptr,&b}},
+                                     1000000,1E-3/(length(x)-1),rng);
             return norm(r(length(r)));
             }
         auto Ax = exact_apply_mpo(A,x);
@@ -5894,11 +5904,11 @@ class Chain
         auto hs = mpo_from_terms(terms_hs);
         auto hsd = mpo_from_terms(terms_hs_dag);
 
-        if (takes_sketch())
+        if (takes_state_sketch())
             {
             std::mt19937_64 rng(0);
             auto add = [&](std::vector<sketch::Term> const& t)
-                { return sketch::compress_sum(t,kpmmaxm,kpmcutoff,rng); };
+                { return compress_states(t,kpmmaxm,kpmcutoff,rng); };
             if (symmetric)
                 {
                 // hs^T = hs and wfb = c conj(wfa): all moments from the
@@ -9508,10 +9518,10 @@ class Chain
     MPS
     apply_mpo(MPO const& K, MPS const& x, Args const& args) const
         {
-        if (sketch_from(maxLinkDim(K),SKETCH_APPLY_BOND))
+        if (state_sketch_from(maxLinkDim(K),SKETCH_APPLY_BOND))
             {
             std::mt19937_64 own(0);
-            return sketch::compress_sum({{1.0,&K,&x}},args.getInt("MaxDim",maxm_),
+            return compress_states({{1.0,&K,&x}},args.getInt("MaxDim",maxm_),
                                         args.getReal("Cutoff",cutoff_),sketch_rng(own));
             }
         return density_apply_mpo(K,x,args);
@@ -16747,7 +16757,8 @@ class Chain
         return out;
         }
 
-    // BiCGSTAB for A x = b. Without a conserved sector every product and
+    // BiCGSTAB for A x = b, by the sketch unless the compress method is
+    // "deterministic". There, without a conserved sector, every product and
     // every sum is formed exactly and truncated once, as "python"'s
     // _bicstab does (17017a9, the author's pick of 2026-11-21 for v3); in
     // a sector the exact helpers cannot place QN blocks, so the recurrence
@@ -16755,9 +16766,9 @@ class Chain
     MPS
     bicstab(MPO const& A, MPS const& b, double tol, int max_it, Args const& args) const
         {
-        if (has_sector_) return bicstab_truncating(A,b,tol,max_it,args);
-        if (takes_sketch())
+        if (takes_state_sketch())
             return bicstab_sketch(A,b,tol,max_it,args);
+        if (has_sector_) return bicstab_truncating(A,b,tol,max_it,args);
         MPS x = b;
         MPS r_old = exact_sum_truncated(b,(-1.0)*exact_apply_truncated(A,x,args),args);
         MPS r_ = r_old;
@@ -16785,7 +16796,7 @@ class Chain
         }
 
     // The same solve with every update one sketched sum of products
-    // (sketch.h), truncated once: the port of pyitensor's _bicstab_sketch
+    // (sketch.h, qnsketch.h in a sector), truncated once: the port of pyitensor's _bicstab_sketch
     MPS
     bicstab_sketch(MPO const& A, MPS const& b, double tol, int max_it, Args const& args) const
         {
@@ -16793,13 +16804,14 @@ class Chain
         int maxdim = args.getInt("MaxDim",maxm_);
         double cut = args.getReal("Cutoff",cutoff_);
         auto add = [&](std::vector<sketch::Term> const& t)
-            { return sketch::compress_sum(t,maxdim,cut,rng); };
+            { return compress_states(t,maxdim,cut,rng); };
         // The residual r of the recurrence leaves the true one as the
         // truncations of x add up (100 sites at maxm 32: a true 6.9e-2 of
         // ||b|| when r had converged), so a recurrence that ends starts
         // again from b - A x, as long as the true residual halves
         //
-        // x is summed exactly and truncated once by SVDs. A sketch drops its
+        // x is summed exactly and truncated once by SVDs (in a sector by
+        // the density matrices of sum_states). A sketch drops its
         // weight in random directions, which A amplifies by the bandwidth,
         // and an SVD mostly at low energy: at 100 sites and maxm 32 the
         // residual was 5.7e-2 with x sketched too, against 2.0e-2
@@ -16808,6 +16820,7 @@ class Chain
             MPS ap = p, ws = s;
             ap *= a;
             ws *= w;
+            if (hasQNs(x(1))) return sum_states({x,ap,ws},args);
             x = exact_sum_right_canonical({x,ap,ws});
             x.position(length(x),args);
             return x;
@@ -16817,6 +16830,7 @@ class Chain
         for (int k=0;k<max_it;)
             {
             MPS r = add({{1.0,nullptr,&b},{-1.0,&A,&x}});
+            if (state_vanishes(r)) return x;
             MPS r0 = r, p = r;
             for (;k<max_it;++k)
                 {
@@ -16824,6 +16838,8 @@ class Chain
                 Cplx rho = innerC(r0,r);
                 Cplx alpha = rho/innerC(r0,Ap);
                 MPS s = add({{1.0,nullptr,&r},{-alpha,nullptr,&Ap}});
+                if (state_vanishes(s)) // x + alpha p is the solution
+                    { x = exact_x(alpha,p,0.0,p,x); ++k; break; }
                 MPS As = add({{1.0,&A,&s}});
                 Cplx w = innerC(As,s)/innerC(As,As);
                 x = exact_x(alpha,p,w,s,x);
@@ -16840,7 +16856,8 @@ class Chain
         return best;
         }
 
-    // the recurrence before 2026-11-21, kept for a conserved sector
+    // the recurrence before 2026-11-21, kept for "deterministic" in a
+    // conserved sector
     MPS
     bicstab_truncating(MPO const& A, MPS const& b, double tol, int max_it, Args const& args) const
         {
@@ -16913,7 +16930,7 @@ class Chain
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
-        bool use_sketch = takes_sketch();
+        bool use_sketch = takes_state_sketch();
         std::mt19937_64 rng(0);
         auto v = 1.0*vi;
         auto am = 1.0*vi;
@@ -16977,6 +16994,42 @@ class Chain
                && sites_.length()>1;
         }
 
+    // The same for a sum whose terms and result are states, which has a form
+    // inside the charge blocks (qnsketch.h), so a sector takes it too
+    bool
+    takes_state_sketch() const
+        {
+        return compress_method_!="deterministic" && sites_.length()>1;
+        }
+
+    bool
+    state_sketch_from(int size, int start) const
+        {
+        return takes_state_sketch() && (compress_method_=="sketch" || size>=start);
+        }
+
+    // sum_i c_i K_i|x_i> by the sketch: that of sketch.h on dense sites, that
+    // of qnsketch.h in a conserved sector, and there the density matrices and
+    // the pairwise sums for terms of two sectors or a sum that vanishes
+    MPS
+    compress_states(std::vector<sketch::Term> const& terms, int maxdim,
+                    double cutoff, std::mt19937_64& rng) const
+        {
+        if (!hasQNs((*terms.at(0).x)(1)))
+            return sketch::compress_sum(terms,maxdim,cutoff,rng);
+        MPS out;
+        if (sketch::compress_blocks(terms,maxdim,cutoff,rng,out)) return out;
+        auto args = Args("MaxDim",maxdim,"Cutoff",cutoff);
+        std::vector<MPS> ys;
+        for (auto const& t : terms)
+            {
+            MPS y = t.K ? density_apply_mpo(*t.K,*t.x,args) : *t.x;
+            y *= t.c;
+            ys.push_back(y);
+            }
+        return ys.size()==1 ? ys[0] : sum_states(ys,args);
+        }
+
     // Whether an operation of this size takes it: from `start`, where it
     // is the faster one, under "auto", and always under "sketch"
     bool
@@ -16992,7 +17045,7 @@ class Chain
                    double kpmcutoff, bool use_sketch, std::mt19937_64& rng) const
         {
         if (use_sketch)
-            return sketch::compress_sum({{2.0,&m,&a},{-1.0,nullptr,&am}},
+            return compress_states({{2.0,&m,&a},{-1.0,nullptr,&am}},
                                         kpmmaxm,kpmcutoff,rng);
         auto ap = apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
         return sum_states(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
@@ -17004,7 +17057,7 @@ class Chain
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
-        bool use_sketch = takes_sketch();
+        bool use_sketch = takes_state_sketch();
         std::mt19937_64 rng(0);
         auto a = apply_mpo(m,vi,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
         auto am = 1.0*vi;
