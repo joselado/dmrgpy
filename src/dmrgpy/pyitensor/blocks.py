@@ -188,9 +188,14 @@ class PlainCharges:
 
     def __init__(self, sites, terms, tables):
         self.sites, self.terms, self.tables = sites, terms, tables
+        self._opened = {}
 
     def opened(self, keys, strict=False):
-        return sweeps_open_charges(self.sites, self.terms, keys, strict)
+        name = (strict,) + tuple(np.asarray(k).tobytes() for k in keys)
+        if name not in self._opened:
+            self._opened[name] = sweeps_open_charges(self.sites, self.terms,
+                                                     keys, strict)
+        return self._opened[name]
 
     def skips(self):
         """Whether a term of H acts on sites that are not neighbors. The
