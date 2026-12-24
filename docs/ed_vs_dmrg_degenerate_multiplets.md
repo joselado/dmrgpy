@@ -93,10 +93,12 @@ region of interest. A remaining copy of an already-found level is now the
 *lowest* eigenvalue of that operator — the extremal case Lanczos is reliable
 at — so it has to come out. Three details are load-bearing, each measured:
 
-* accept only the lowest verified level per round (plus its exact degenerate
-  partners), not every Ritz pair returned. Taking the higher ones on faith
-  admits an excited state while a ground copy is still missing: that alone was
-  6 of 8 instead of 8 of 8;
+* prove the list before it is returned. A round gives true eigenpairs, but a
+  copy of a lower level can be missing among them, and taking them on faith
+  admits an excited state in its place: that alone was 6 of 8 instead of 8 of
+  8. So the n-1 lowest states are deflated and the lowest level of the rest is
+  solved for. It is the n-th level, or a missing one, which is added, and the
+  proof runs again (until 2026-12-24 each round kept only its lowest level);
 * accept a pair only after a real residual check against `h` — `eigsh` returns
   `k` Ritz pairs whether or not the trailing ones converged;
 * re-orthogonalize against everything already found before accepting.
@@ -106,14 +108,11 @@ orthonormal, eigen-residual <1e-13) at dim 4096 for n=1,4,8,16 on a
 ferromagnetic chain, an antiferromagnetic one, a random-field chain with no
 degeneracy at all, and an interacting spinless-fermion chain.
 
-Cost: one ARPACK call per level rather than one in total — n=8 takes ~0.8 s
-at dim 4096 and ~4.4 s at dim 16384. Accepted deliberately; a fast wrong
-spectrum is worth less than a slow right one on the reference path. The
-rounds deliberately do *not* over-request eigenpairs: a round accepts only
-its own lowest level, so spare Ritz pairs are pure cost once deflation is
-doing the work (n=3 at dim 4096 went 1.71 s → 0.21 s on removing them, all
-18 checked (model, N, n) cases still exact). Over-requesting survives only
-in the non-deflated non-Hermitian branch, where it was measured to help.
+Cost: one ARPACK call for the levels, one for the proof, and one more for
+each time that a copy was missing. Until 2026-12-24 it was one call per level.
+The rounds do *not* over-request eigenpairs, since spare Ritz pairs are pure
+cost once deflation is doing the work. Over-requesting survives only in the
+non-deflated non-Hermitian branch, where it was measured to help.
 
 **Not fixed: the non-Hermitian branch** (`slg.eigs`). The projector above
 relies on eigenvectors being orthogonal, which a non-Hermitian matrix's are

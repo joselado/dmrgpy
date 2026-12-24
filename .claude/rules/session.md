@@ -86,6 +86,10 @@ below.
 
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
+- The sparse levels of ED are complete only after the proof round of
+  `algebra._deflated_lowest_hermitian`; do NOT return the list of one ARPACK
+  call, and do NOT loosen its tolerance
+  (`test_ed_degenerate_levels.py::test_a_level_lost_by_the_first_round_is_recovered`).
 - A state becomes the chain's normalized (`groundstate.unit_copy`), and a
   zero state raises (`test_audit_2026_09_25b_session.py`).
 - Every correlator starts from `ground_state_on_session`, so it measures a

@@ -7046,3 +7046,12 @@ A VUMPS run that stayed at a gauge mismatch between 1e-9 and 1e-6, because
 moves. `gs_certificate["error"]` is the estimate, and with `maxde=` the
 fluctuation judges the state as before
 (`tests/test_gs_convergence_check.py::test_a_state_that_maxm_truncates_warns`).
+
+## The correction vector of ED, 2026-12-24
+
+`submode="CVM"` on `mode="ED"` takes every frequency from one Lanczos run,
+which stops at a relative residual of 1e-9. It was one conjugate gradient
+solve per frequency. The curve moves by about 1e-10 of its peak, and its
+distance to the exact sum over the spectrum goes from between 1e-10 and 6e-10
+to between 1e-13 and 3e-11. A non-Hermitian H does not take this route
+(`tests/test_dynamical_correlator.py::test_ed_cvm_solves_every_frequency`).
