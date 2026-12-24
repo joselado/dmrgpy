@@ -75,7 +75,10 @@ below.
 - The steps of that route are half-sweeps with the shift at the complex
   <H> and no step longer than `nhlevels.DT_MAX`, or than 18 over the bound
   of the distance of two levels in Im (`_im_spread`), and a lower Ritz value that
-  did not converge is followed (`_resolve_low`). Do NOT shift at Re <H>
+  did not converge is followed (`_resolve_low`), with its residual measured
+  against the largest coefficient of H and not the unit of the certificate
+  (`test_implicit_evolver.py::test_real_chain_with_hoppings_of_opposite_sign`).
+  Do NOT shift at Re <H>
   alone, and do NOT lengthen the steps: levels far apart in Im are then not
   told apart, and a higher one passes the certificate
   (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
@@ -130,6 +133,10 @@ below.
   (`test_audit_2026_12_23_nonherm.py::test_ed_correlator_measures_the_given_state`,
   `::test_ed_nh_kpm_refuses_a_state_with_no_left_partner`). That KPM keeps
   H and H^dagger sparse (`::test_nh_kpm_sparse_dagger_is_the_dense_one`).
+- The small projected eigenproblems go through `algebra/smalleig.py`, which
+  solves again after a failed LAPACK iteration and refuses NaN by name:
+  `np.linalg.eigh` does not look for NaN, and answers with "Eigenvalues did not
+  converge" (`test_arpacktk_iram.py::test_small_eigenproblem_after_a_failed_iteration`).
 - Ritz levels closer than their residuals are separated one by one before
   the lowest is taken (`nhlevels._refine`), since the Ritz value of their
   mixture can lie below both; do NOT take the smallest Ritz value of such a

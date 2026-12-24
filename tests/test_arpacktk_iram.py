@@ -213,3 +213,34 @@ def test_mpsiram_generalized_dmrg_mode_matches_ed(itensor_version):
     arnolditk.arnoldimode = "DMRG"
     es, wfs = mpsiram_generalized(fc, a, m, which="SR", nev=1, tol=1e-6)
     assert abs(es[0].real - w[0]) < 1e-4
+
+
+@pytest.mark.parametrize("name", ["eig", "eigh"])
+@pytest.mark.parametrize("real", [True, False])
+def test_small_eigenproblem_after_a_failed_iteration(monkeypatch, name, real):
+    """LAPACK does not converge once: the pairs of the second try have the
+    accuracy of the first one, also next to a defective matrix, and a real
+    matrix keeps its conjugate pairs. NaN is refused by name."""
+    from dmrgpy.algebra import smalleig
+    rng = np.random.default_rng(3)
+    A = rng.normal(size=(8, 8))
+    if not real: A = A + 1j*rng.normal(size=(8, 8))
+    if name == "eigh": A = A + A.conj().T
+    else: A[:, 0], A[0, 1] = 0., 1.; A[0, 0] = A[1, 1] = 0.3; A[2:, 1] = 0.
+    f, calls = getattr(np.linalg, name), []
+    ref = f(A)[0]
+    def fails_once(B):
+        calls.append(1)
+        if len(calls) == 1:
+            raise np.linalg.LinAlgError("Eigenvalues did not converge")
+        return f(B)
+    monkeypatch.setattr(np.linalg, name, fails_once)
+    w, V = getattr(smalleig, name)(A)
+    assert len(calls) == 2
+    assert np.linalg.norm(A@V - V*w) < 1e-13*np.linalg.norm(A)
+    # the double level of a defective matrix moves by sqrt(eps)
+    assert all(np.min(np.abs(ref - x)) < 1e-6 for x in w)
+    if real: assert np.array_equal(np.sort_complex(w), np.sort_complex(w.conj()))
+    A[2, 2] = np.nan
+    with pytest.raises(np.linalg.LinAlgError, match="NaN"):
+        getattr(smalleig, name)(A)

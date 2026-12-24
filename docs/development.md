@@ -3971,8 +3971,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   Im the cap is longer, `DT_SPREAD`=18 over the distance: the norms of the
   terms of $H-H^\dagger$ bound it (`_im_spread`), so a chain with a loss on
   one site takes 80 steps in place of 117. And a Ritz value below the level taken,
-  with a residual up to `LOW_TOL`, is followed by resolvents at its own
-  value (`_resolve_low`). In exact arithmetic, on random 6-site chains with
+  with a residual up to `LOW_TOL` of the largest coefficient of H, is
+  followed by resolvents at its own value (`_resolve_low`, also for
+  `get_nh_levels()`). In exact arithmetic, on random 6-site chains with
   imaginary parts twice the real ones, the lowest level was missed in 17 of
   60 runs with the shift at Re <H>, in 18 of 300 with the complex shift, and
   in none of 300 with all three. `tests/test_implicit_evolver.py`.

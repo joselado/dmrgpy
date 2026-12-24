@@ -61,6 +61,7 @@ import numpy as np
 
 from . import imaginarytime as it
 from . import mps
+from .algebra import smalleig
 from .multioperatortk.staticoperator import symbolic
 
 TAU = 400.0      # the end of the grid, in units of 1/(largest coefficient of H)
@@ -264,10 +265,10 @@ def _rayleigh_ritz(snaps, H):
     S, M, Q = _gram(snaps, snaps), _gram(snaps, Hs), _gram(Hs, Hs)
     if not any(np.any(x.imag != 0) for x in (S, M, Q)):
         S, M, Q = S.real, M.real, Q.real  # real levels come out real
-    w, U = np.linalg.eigh(S)
+    w, U = smalleig.eigh(S)
     keep = w > GRAM_FLOOR * w.max()
     X = U[:, keep] / np.sqrt(w[keep])
-    th, Y = np.linalg.eig(X.conj().T @ M @ X)
+    th, Y = smalleig.eig(X.conj().T @ M @ X)
     C = X @ Y
     out = []
     for j in range(len(th)):
@@ -383,12 +384,19 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     H = symbolic(self.hamiltonian if H is None else H)
     if H is None: raise ValueError("set a Hamiltonian first")
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
-    acc = _accepted(_rayleigh_ritz(snaps, H), H, float(tol))
+    ritz = _rayleigh_ritz(snaps, H)
+    acc = [(snaps, p) for p in _accepted(ritz, H, float(tol))]
     rscale, e_id = _scale(H)
-    es = np.array([p[0] for p in acc], dtype=complex)
-    rs = np.array([p[1] / (rscale + abs(p[0] - e_id)) for p in acc])
+    # a lower level that did not converge, followed as ground_pair does
+    first = acc[0][1] if acc else None
+    states, pick, low = _resolve_low(self, H, snaps, ritz, snaps, first, None,
+                                     float(tol))
+    if pick is not first: acc.insert(0, (states, pick))
+    if low is not None: _warn_low(self, H, low, pick, float(tol))
+    es = np.array([p[0] for _, p in acc], dtype=complex)
+    rs = np.array([p[1] / (rscale + abs(p[0] - e_id)) for _, p in acc])
     if not vectors: return es, rs
-    return es, rs, [_combine(self, snaps, p[2]) for p in acc]
+    return es, rs, [_combine(self, x, p[2]) for x, p in acc]
 
 
 # Separation of levels closer than the residual of a Ritz pair (_refine)
@@ -488,7 +496,9 @@ def _phase_out(c):
     return d.real if np.max(np.abs(d.imag)) < 1e-13 * abs(d[k]) else c
 
 
-LOW_TOL = 3e-2  # largest relative residual of a Ritz value taken up here
+# largest residual of a Ritz value taken up here, over the largest coefficient
+# of H plus |theta - e_id|
+LOW_TOL = 0.1
 LOW_MAX = 3     # such values, the lowest ones
 LOW_DTS = (2., 2., 5., 5., 12., 12., 25., 25.)  # resolvent steps, times u
 LOW_NSNAP = 6   # states of them in the Rayleigh-Ritz
@@ -510,8 +520,15 @@ def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
     win = _tie_window([p[0] for p in ritz])
     def rel(p): return p[1] / (rscale + abs(p[0] - e_id))
     def below(p): return pick is None or p[0].real < pick[0].real - win
-    cands = sorted([p for p in ritz if cert_tol <= rel(p) < LOW_TOL
-                    and below(p)], key=lambda p: p[0].real)[:LOW_MAX]
+    # c of the certificate is 1 at most, and the errors of the steps go with H
+    size = max(rscale, _unit(H))
+    def reach(p):
+        # the level can lie below its Ritz value by about the residual
+        r = p[1] if rel(p) > 10. * cert_tol else 0.
+        return pick is None or p[0].real - r < pick[0].real - win
+    cands = sorted([p for p in ritz if cert_tol <= rel(p) and reach(p)
+                    and p[1] < LOW_TOL * (size + abs(p[0] - e_id))],
+                   key=lambda p: p[0].real)[:LOW_MAX]
     if not cands: return snaps, pick, low
     Hop = self._session.build_operator(H.to_terms())
     betas = [dt / _unit(H) for dt in LOW_DTS]
@@ -537,6 +554,20 @@ def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
     missed = [p for p in missed if below(p)]
     return snaps, pick, (min(missed, key=lambda p: p[0].real) if missed
                          else None)
+
+
+def _warn_low(self, H, low, pick, tol):
+    """The warning of ground_pair() and levels() for the pair low, below the
+    lowest level taken (pick, or None), that did not converge"""
+    import warnings
+    rscale, e_id = _scale(H)
+    warnings.warn("nhlevels: the Ritz value %s lies below the level taken, "
+                  "%s, but its relative residual %.3g stays above the "
+                  "certificate tolerance %g; it may be a lower level that did "
+                  "not converge; consider raising maxm (now %d)"
+                  % (complex(low[0]), None if pick is None else complex(pick[0]),
+                     low[1] / (rscale + abs(low[0] - e_id)), tol, self.maxm),
+                  RuntimeWarning, stacklevel=3)
 
 
 def _left_ritz(self, Hd, snaps, psir, theta, scale):
@@ -632,14 +663,7 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
         raise RuntimeError("nhlevels: no Ritz pair of the imaginary-time "
                            "states reached the residual tolerance")
     if low is not None:
-        import warnings
-        warnings.warn("nhlevels: the Ritz value %s lies below the level "
-                      "taken, %s, but its relative residual %.3g stays above "
-                      "the certificate tolerance %g; it may be a lower level "
-                      "that did not converge; consider raising maxm (now %d)"
-                      % (complex(low[0]), complex(pick[0]),
-                         low[1] / (rscale + abs(low[0] - e_id)), cert_tol,
-                         self.maxm), RuntimeWarning, stacklevel=2)
+        _warn_low(self, H, low, pick, cert_tol)
     theta, res, c = pick
     psir = _combine(self, snaps, _phase_out(c))
     psir = psir * (1.0 / np.sqrt(psir.dot(psir).real))

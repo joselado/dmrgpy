@@ -79,6 +79,8 @@ nothing more. Two more ARPACK modes build on it:
 """
 import numpy as np
 
+from . import smalleig
+
 from .arnolditk import random_state
 from . import arnolditk
 from .krylov import krylov_matrix_representation
@@ -210,17 +212,17 @@ def rayleigh_ritz(self, H, wfs, which="SR", nkeep=None, M=None, e=None,
             S[j, i] = np.conjugate(S[i, j])
     A = np.array([[wfs[i].aMb(H, wfs[j]) for j in range(nb)]
             for i in range(nb)], dtype=complex)
-    w, U = np.linalg.eigh(S)
+    w, U = smalleig.eigh(S)
     keep = w > GRAM_FLOOR * w.max()
     P = U[:, keep] / np.sqrt(w[keep])
     if constraint is not None:
         G = np.array([[wfs[i].aMb(constraint, wfs[j]) for j in range(nb)]
                 for i in range(nb)], dtype=complex)
         G = P.conj().T @ G @ P
-        g, V = np.linalg.eigh((G + G.conj().T) / 2)
+        g, V = smalleig.eigh((G + G.conj().T) / 2)
         P = P @ V[:, g < 0.5]
         if P.shape[1] == 0: return np.array([]), []
-    theta, Y = np.linalg.eig(P.conj().T @ A @ P)
+    theta, Y = smalleig.eig(P.conj().T @ A @ P)
     C = P @ Y
     order = _ritz_order(which, theta, e)
     if nkeep is not None: order = order[:nkeep]
@@ -439,7 +441,7 @@ def hessenberg_ritz(H, rnorm):
     numpy.linalg.eig already returns eigenvectors normalized to unit
     Euclidean norm, exactly what zneigh's own post-processing does by
     hand after zlahqr+ztrevc -- nothing extra needed here."""
-    ritz, Y = np.linalg.eig(H)
+    ritz, Y = smalleig.eig(H)
     bounds = rnorm * np.abs(Y[-1, :])
     return ritz, bounds, Y
 

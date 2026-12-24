@@ -6932,6 +6932,15 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   6-site chains, and in 1 of 40 now
   (`tests/test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`).
 
+- `gs_energy()` and `get_nh_levels()` of a non-Hermitian H on v3 and
+  `"python"`: a lower level that has not converged is now followed also when
+  the coefficients of H are larger than one, and `get_nh_levels()` follows it
+  too. A real 7-site chain with hoppings of about 3 and of opposite sign to the
+  left and to the right gave the level 0.02 above the lowest, with no warning.
+  It now gives the lowest one in 20 of 20 starts on both backends
+  (`tests/test_implicit_evolver.py::test_real_chain_with_hoppings_of_opposite_sign`,
+  `::test_get_nh_levels_follows_a_lower_ritz_value`). With hoppings of about 10
+  a level up to 0.03 above the lowest can still come back.
 - In a conserved sector `gs_energy()` of a non-Hermitian H took NH-DMRG and
   now takes the imaginary-time route on v3 and `"python"`, as without a
   sector, with NH-DMRG after it when the check fails. Where NH-DMRG stood
