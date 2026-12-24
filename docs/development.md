@@ -4630,6 +4630,11 @@ left, so it gives the truncation of the exact route, and two random
 reading that `sum_many`'s exact route keeps only the last operand on a
 one-site chain; that is not changed yet.
 
+**The correction vector on charge blocks (`blockresolvent.py`).** The solve of
+`submode="CVM_explicit"` for a Hermitian H sweeps the nonzero blocks of y when
+B|GS> has one value of a conserved charge, with the Lanczos solve and the
+certificate of the dense route. `blockresolvent.ENABLED = False` turns it off.
+
 **The KPM recursion on charge blocks (`blockkpm.py`).** The Chebyshev vectors
 of a pair whose operators have a definite charge keep it, so the recursion of
 `Chain._kpm_moments` runs on the nonzero blocks when H conserves a charge and

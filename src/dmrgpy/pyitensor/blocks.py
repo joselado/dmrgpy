@@ -82,7 +82,7 @@ def packed(tables):
     return keys
 
 
-def sweeps_open_charges(sites, terms, keys):
+def sweeps_open_charges(sites, terms, keys, strict=False):
     """Whether two-site updates can open every charge that H needs on a
     bond. The block form holds on a bond only the charges its state has,
     and an update sees a term through its two sites. A term that moves
@@ -92,7 +92,8 @@ def sweeps_open_charges(sites, terms, keys):
     across each of them (J1-J2). keys are the charges
     of the site states that H conserves. Read off the site operators, so a
     Jordan-Wigner string, which is diagonal, does not count. False when a
-    term moves charge on more than two sites."""
+    term moves charge on more than two sites, and with strict=True also when
+    one moves it further than to the next site."""
     seen = {}
 
     def moves(i, names): # the charges the product of the names moves
@@ -120,7 +121,7 @@ def sweeps_open_charges(sites, terms, keys):
                 near.update((i, x) for x in m)
             else:
                 far.extend((k, x) for k in range(i, j) for x in m)
-    return all(f in near for f in far)
+    return not far if strict else all(f in near for f in far)
 
 
 def charge_variance(psi, table):
@@ -155,8 +156,8 @@ class PlainCharges:
     def __init__(self, sites, terms, tables):
         self.sites, self.terms, self.tables = sites, terms, tables
 
-    def opened(self, keys):
-        return sweeps_open_charges(self.sites, self.terms, keys)
+    def opened(self, keys, strict=False):
+        return sweeps_open_charges(self.sites, self.terms, keys, strict)
 
 
 # -- H ----------------------------------------------------------------------

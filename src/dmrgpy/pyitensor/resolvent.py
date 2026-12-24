@@ -107,7 +107,8 @@ def _norm(mps):
 
 def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
                     monitor="imag", local_tol=None, maxiter=None,
-                    krylov=30, min_sweeps=2, y0=None, expand=None):
+                    krylov=30, min_sweeps=2, y0=None, expand=None,
+                    charges=None, cache=None):
     """y solving (z - H) y = b by two-site sweeps, and the record of the
     solve. b and a are MPS on the sites of the MPO H; a may be b itself.
 
@@ -124,6 +125,12 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     relative to |q| with a floor of 1e-10 |a||b|/|Im z|, the largest |G|
     can be, so a quantity that is zero by symmetry does not keep the
     sweeps going.
+
+    charges, a blocks.PlainCharges, lets the sweeps of a Hermitian H run
+    on charge blocks when b has one value of a conserved charge
+    (blockresolvent.py); cache is a dict the caller keeps while H and b
+    are the same. The first sweep after an expansion stays dense, since the
+    block form would cut the directions that carry no weight yet.
 
     Returns (y, record), y with its orthogonality centre on site 1 and
     record a dict: "G" (the final <a|y>), "G_sweeps" (per sweep),
@@ -151,15 +158,33 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     n = y.length()
     y.position(n)
     y.position(1, cutoff=cutoff, maxdim=maxdim)
-    if expand is not None and y0 is None:
+    blocky = None
+    on_blocks = (hermitian and charges is not None and not bk.is_device()
+                 and bk.pad_bonds() is None)
+    if on_blocks:
+        from . import blockresolvent
+        cache = {} if cache is None else cache
+        blocky = blockresolvent.start(y, b, H, z, cutoff, maxdim, charges,
+                                      cache, strict=True)
+    if expand is not None and y0 is None and blocky is None:
+        start = y
         y = expand(y)
+        expanded = y is not start
+    else:
+        expanded = False
     prev = None
     for k in range(int(nsweeps)):
         t0 = time.time()
         stats = dict(solves=0, matvecs=0, at_cap=0, discarded=0.0)
-        _galerkin_sweep(y, b, H, z, -1.0, 1.0, 0.0, cutoff, maxdim,
-                        local_tol, krylov, maxiter, stats=stats,
-                        hermitian=hermitian)
+        if on_blocks and blocky is None and k == int(expanded):
+            blocky = blockresolvent.start(y, b, H, z, cutoff, maxdim, charges,
+                                          cache)
+        if blocky is not None:
+            blocky.sweep(y, cutoff, maxdim, local_tol, maxiter, stats)
+        else:
+            _galerkin_sweep(y, b, H, z, -1.0, 1.0, 0.0, cutoff, maxdim,
+                            local_tol, krylov, maxiter, stats=stats,
+                            hermitian=hermitian)
         G = complex(inner(a, y))
         rec["G_sweeps"].append(G)
         rec["discarded"].append(stats["discarded"])

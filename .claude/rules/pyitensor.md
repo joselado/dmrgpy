@@ -119,6 +119,9 @@ below.
   (`::test_upper_band_edge_of_an_easy_axis_antiferromagnet`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
+- The sweeps of `CVM_explicit` run on charge blocks (`blockresolvent.py`)
+  when b has one value of a conserved charge; do NOT bound the start y as
+  tightly as b (`test_block_resolvent.py`).
 - The KPM recursion runs on charge blocks (`blockkpm.py`) when the vectors
   have one value of a conserved charge and the bond can reach 48; each block
   has its own number of samples, drawn again when it is too small
@@ -649,6 +652,22 @@ Since 2026-12-24 `Chain.excited_states` takes the blocks too
   with no sign of it. Do NOT serve such a chain here.
 - `dmrg._PenalizedSchedule` holds the budgets, the noise of the first sweep
   and the stop for both routes. Change them there.
+
+## The correction vector is swept on charge blocks
+
+Since 2026-12-24 `resolvent.resolvent_solve` tries `blockresolvent.start` on
+numpy when H is Hermitian, b has one value of a conserved charge and
+`cvm_maxm` is at least 16. What is load-bearing:
+
+- b is read with its own bounds, `SOURCE_LEAK` for the weight outside its
+  charge and `SOURCE_CUT` times the cutoff for its truncation. y is only the
+  start of the sweeps, so `START_LEAK` is loose; with the bound of b on both,
+  a dense first sweep left 2e-10 outside and every later solve stayed dense.
+- When every term of H moves charge at most to the next site, the block
+  sweeps start at once and the expansion of the start is skipped
+  (`strict=True`). Otherwise the expansion and one dense sweep come first,
+  since the block form would cut the directions that carry no weight yet.
+- The local solve is the Lanczos of the dense route, with its tolerance.
 
 ## The KPM recursion runs on charge blocks
 

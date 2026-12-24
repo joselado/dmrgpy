@@ -2903,7 +2903,11 @@ class Chain:
             return resolvent_solve(H, b, a, complex(z), int(maxdim),
                                    self.cutoff, int(nsweeps), float(tol),
                                    bool(hermitian), monitor=monitor, y0=y0,
-                                   expand=expand)
+                                   expand=expand, charges=charges,
+                                   cache=cache)
+        from .blocks import PlainCharges
+        charges = PlainCharges(self.sites, terms_h, self._site_charges())
+        cache = {}  # the block forms of H and b
         out = []
         y, z_prev = None, None
         for z in zs:
