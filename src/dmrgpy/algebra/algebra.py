@@ -227,7 +227,6 @@ def _deflated_lowest_hermitian(h,n):
   sigma = None # where deflated levels get parked; set after the first round
   k = min(n,dim-1) # no over-request: see _extra_states
   proven = False # no level is missing below the n-th
-  missing = False # the last proof found one
   while not proven and k>0:
     # the round that looks for a missing level leaves the n-th one in
     keep = sorted(range(len(es)),key=lambda i: es[i])[:n-1] \
@@ -246,9 +245,8 @@ def _deflated_lowest_hermitian(h,n):
         return y + sg*(V@c) # ... + (sigma-c0) |V><V| x
       A = slg.LinearOperator((dim,dim),matvec=mv,dtype=dt)
     complete = len(es)>=n # this round is the proof, unless it finds one
-    rtol = max(tol,PROOF_TOL) if complete and not missing else tol
-    def arpack(A=A,k=k,rtol=rtol):
-      return slg.eigsh(A,k=k,which="SA",maxiter=int(maxiter),tol=rtol,
+    def arpack(A=A,k=k):
+      return slg.eigsh(A,k=k,which="SA",maxiter=int(maxiter),tol=tol,
                        ncv=_ncv(k,dim))
     if hdev is None: e,vec = arpack()
     else: # the same round on the device (edtk/device.py), V padded to n
@@ -261,13 +259,6 @@ def _deflated_lowest_hermitian(h,n):
       top = sorted(es)[n-1]
       low = min([x for x in e if sigma is None or x<=sigma-1.0],default=None)
       if low is None or low>=top-1e-8*(1.0+abs(top)): break # proven
-      # a level was missing, and more of its copies may be: they are solved
-      # for at the full accuracy, in place of the levels above it
-      if not missing:
-        missing = True
-        k = max(2,sum(x>low+1e-8*(1.0+abs(low)) for x in sorted(es)[:n]))
-        k = min(k,dim-1-m)
-        continue
     got = 0
     for j in np.argsort(e):
       if sigma is not None and e[j]>sigma-1.0: continue # a deflated copy
@@ -296,7 +287,9 @@ def _deflated_lowest_hermitian(h,n):
     proven = len(es)>=n and \
             sorted(es)[n-1]<=min(es)+1e-8*(1.0+abs(min(es)))
     if len(es)<n: k = min(n-len(es),dim-1-len(es))
-    else: k,missing = 1,False # the proof
+    elif not complete: k = 1 # the proof
+    else: # a level was missing, and more of its copies may be
+      k = max(1,min(n-1,sum(x>low+1e-8*(1.0+abs(low)) for x in sorted(es)[:n])))
   if len(es)<n: # say so rather than hand back a short list silently
     import warnings
     warnings.warn("lowest_states: only %d of the %d requested levels "
@@ -306,14 +299,6 @@ def _deflated_lowest_hermitian(h,n):
 
 
 maxiter = 1e6 # maximum number of iterations
-
-# ARPACK tolerance of the round of _deflated_lowest_hermitian that looks for
-# a missing level, relative to |E-c| of about 3 norms of h. A vector with a
-# residual r holds a level at a distance g below it with an amplitude of at
-# most r/g, so a level more than 1e-8 below cannot hide in it. At machine
-# precision this round can stall for minutes where the n-th level sits in a
-# cluster of levels split by 1e-10; the levels returned do not come from it.
-PROOF_TOL = 1e-12
 
 
 
