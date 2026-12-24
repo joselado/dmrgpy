@@ -6831,6 +6831,21 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   the quench from the thermal state of the Hamiltonian of the chain,
   evolved with `h1`, on v3, `"python"` and ED, also in a conserved sector
   (`tests/test_thermal_quench.py`).
+- A `Spinon_Chain` at T>0 averaged over the states with empty and double
+  sites too: <Sz0 Sz1> of 4 sites was -0.053 at T=0.5, and is -0.132 now, that
+  of the spin chain. This holds for `vev`, the profiles, the correlators,
+  `get_distribution` and `evolve_and_measure`. The Kondo and ESR spectra of
+  such a chain are those of the spin chain too, at every T. A correlator of
+  operators that move a spinon raises at T>0.
+- `get_distribution` on DMRG of an operator that is a constant in the space,
+  such as the charge of the sector, had an integral between 0 and 1.22, or
+  raised. Its axis is at least ten broadenings wide now.
+- `get_spectral_function` and `get_spin_spectral_function` read a positional
+  `nex` as the temperature when H conserves no charge.
+- `get_rdm(i=-1)` stopped the process on v3. It is the last site now, as on
+  ED.
+- In a conserved sector, `submode="EX"` of a pair that changes the charge
+  refuses and names `submode="SECTOR"`.
 - `gs_energy_generalized` raised on ED, on v3 below 3 sites and on one site.
   For a Hermitian H it is a dense solve there now
   (`tests/test_dmrg_generalized.py`).

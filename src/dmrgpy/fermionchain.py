@@ -821,6 +821,39 @@ def _spinon_defects(n):
     return out
 
 
+# At T>0 an empty or double site costs this many T more than the band.
+THERMAL_PENALTY = 40.
+
+
+def _keeps_one_per_site(X):
+    """Whether every term of the operator X, of an interleaved chain, moves
+    no particle from one orbital to another"""
+    from .multioperatortk.staticoperator import symbolic
+    X = symbolic(X)
+    if X is None: return False
+    for t in X.simplify().op:
+        moved = {}
+        for (name,i) in t[1:]:
+            if name in ("N","Id","F"): continue
+            if name not in ("C","Cdag"): return False
+            o = int(i)//2
+            moved[o] = moved.get(o,0) + (1 if name=="Cdag" else -1)
+        if any(moved.values()): return False
+    return True
+
+
+def _spinon_thermal(name):
+    """The method `name`, taken from the thermal chain at T>0"""
+    def method(self,*args,**kwargs):
+        if kwargs.get("T",0.)>0.:
+            return getattr(self._thermal_chain(kwargs["T"]),name)(*args,
+                                                                  **kwargs)
+        return getattr(super(Spinon_Chain,self),name)(*args,**kwargs)
+    method.__name__ = name
+    method.__doc__ = getattr(Spinful_Fermionic_Chain,name).__doc__
+    return method
+
+
 DEFECT_TOL = 1e-4 # orbitals off one particle, above which gs_energy warns
 
 
@@ -899,7 +932,9 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
     particle per site: gs_energy() is the lowest eigenvalue of P H P in that
     space and get_gs() its state, also for an H that does not commute with
     P (a hopping). Every other method reads that state and evolves it with
-    H as it was given."""
+    H as it was given. A thermal average is that of P H P in the same space;
+    a correlator at T>0 takes an H and two operators that keep one particle
+    per site."""
     def _projected_hamiltonian(self):
         """The H' of _spinon_hamiltonian, one object per Hamiltonian"""
         H = self.hamiltonian
@@ -953,6 +988,62 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
         out.__class__ = Spinful_Fermionic_Chain
         out.restart() # the copied solve is the projected one
         return out
+    def _thermal_chain(self,T):
+        """The chain whose averages at temperature T are those of P H P:
+        no projector, and a penalty of THERMAL_PENALTY*T on every empty and
+        double site. Kept, since it keeps the thermal state."""
+        n = len(self.Nup)
+        q = dict(self.conserved_sector or {})
+        if q.get("Nf",n)!=n or (q.get("Sz",n)-n)%2:
+            raise _SpinonDefects("the conserved sector %s has no state with "
+                    "one particle per site, the space of a Spinon_Chain"
+                    % (q,))
+        groundstate.require_hamiltonian(self)
+        key = (T,groundstate.solver_key(self),self.itensor_version,
+               self.compress_method,self.mode)
+        kept = getattr(self,"_thermal_cache",None)
+        if kept is None or kept[0] is not self.hamiltonian or kept[1]!=key:
+            out = self._whole_space()
+            out._thermal_cache = None
+            out.set_hamiltonian(self._projected_hamiltonian()
+                                + THERMAL_PENALTY*T*_spinon_defects(n))
+            kept = self._thermal_cache = (self.hamiltonian,key,out)
+        return kept[2]
+    vev = _spinon_thermal("vev")
+    get_distribution = _spinon_thermal("get_distribution")
+    get_correlation_matrix = _spinon_thermal("get_correlation_matrix")
+    get_correlation_eigenvalues = _spinon_thermal(
+            "get_correlation_eigenvalues")
+    get_correlation_entropy = _spinon_thermal("get_correlation_entropy")
+    # the averages of these two run over eigenstates of H, at T=0 too
+    def get_kondo_spectrum(self,eV,*args,T=1.0,kB=8.617333262e-5,**kwargs):
+        return self._thermal_chain(kB*T).get_kondo_spectrum(eV,*args,T=T,
+                                                            kB=kB,**kwargs)
+    def get_esr_spectrum(self,f,*args,T=1.0,kB=8.617333262e-5,**kwargs):
+        return self._thermal_chain(kB*T).get_esr_spectrum(f,*args,T=T,kB=kB,
+                                                          **kwargs)
+    def get_gr(self,**kwargs):
+        if kwargs.get("T",0.)>0.: raise NotImplementedError(
+                "get_gr with T>0 on a Spinon_Chain: a spinon leaves the "
+                "space of one particle per site")
+        return super().get_gr(**kwargs)
+    def get_dynamical_correlator(self,mode="DMRG",name=None,i=None,j=None,
+                                 **kwargs):
+        if kwargs.get("T",0.)>0. and name is not None:
+            from . import operatornames
+            name = operatornames.str2MO(self,name,i=0 if i is None else i,
+                                        j=0 if j is None else j)
+            i,j = None,None
+            if not all(_keeps_one_per_site(X) for X in
+                       (self.hamiltonian,)+tuple(name)):
+                raise NotImplementedError(
+                    "get_dynamical_correlator with T>0 on a Spinon_Chain "
+                    "takes an H and operators that keep one particle per "
+                    "site, such as Sx, Sy and Sz and their products")
+            return self._thermal_chain(kwargs["T"]).get_dynamical_correlator(
+                    mode=mode,name=name,**kwargs)
+        return super().get_dynamical_correlator(mode=mode,name=name,i=i,j=j,
+                                                **kwargs)
     def bandwidth(self,h,**kwargs):
         """The bandwidth of h in the whole space, not the projected one"""
         return self._whole_space().bandwidth(h,**kwargs)

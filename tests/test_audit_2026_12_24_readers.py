@@ -145,3 +145,18 @@ def test_positional_arguments_of_a_spectral_function():
         hot = c.get_spectral_function(1, T=20, delta=0.2, es=es, mode="ED")[1]
     assert np.max(np.abs(a - b)) < 1e-10
     assert np.max(np.abs(a - hot)) > 1e-2
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_density_matrix_of_the_last_site(version):
+    """Site -1 is the last one, as on ED; v3 stopped the process on it"""
+    if version == 3 and not cppext.available(3):
+        pytest.skip("needs the v3 extension")
+    c = spinchain.Spin_Chain(["1/2", "1", "1/2", "1"], itensor_version=version)
+    c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(3)) + 0.3*c.Sz[0]
+                      + 0.2*c.Sx[2])
+    ref = c.get_rdm(i=3, mode="ED")
+    for i in (-1, 3):
+        assert c.get_rdm(i=i) == pytest.approx(ref, abs=1e-6)
+    with pytest.raises(IndexError):
+        c.get_rdm(i=4)

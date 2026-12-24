@@ -3,9 +3,11 @@ import numpy as np
 
 def reduced_dm(self,i=0,mode="DMRG"):
     """
-    Compute the reduced density matrix
+    Compute the reduced density matrix of site i, as in a list: -1 is the
+    last site, and a site outside of the chain is an IndexError
     """
     from .mode import resolve_mode
+    i = range(len(self.sites))[i] # v3 stops the process on a wrong site
     # On every backend, julia_live included: it used to be exempted
     # (`self.itensor_version!="julia_live" and ...`), so on julia_live
     # sc.mode="ED" died with "'State' object has no attribute 'jlmps'"
@@ -17,7 +19,6 @@ def reduced_dm(self,i=0,mode="DMRG"):
         # the last matrix of the site arrays of the state, in the order of
         # their local states, which is that of the MPS backends
         A = _ed_arrays(self,self.get_gs(mode="ED"))
-        i = range(len(A))[i]
         L = np.ones((1,1))
         for a in A[:i]:
             L = np.einsum("ab,asc,bsd->cd",L,a.conj(),a,optimize=True)
