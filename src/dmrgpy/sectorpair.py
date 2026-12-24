@@ -41,9 +41,15 @@ def changes_charge(self, name):
     return not all(keeps(op) for op in name)
 
 
-def without_sector(self, mode):
+def without_sector(self, mode, submode=None):
     """A copy of the chain with no conserved sector whose ground state is
     the one of the sector."""
+    if submode == "EX":
+        # its lowest states would be those of every sector
+        raise NotImplementedError(
+            "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
+            "a pair that changes the charge needs the lowest states of "
+            "another sector; submode=\"SECTOR\" sums over those")
     wf = self.get_gs(mode=mode) # a free read on a solved chain
     out = self.clone()
     out.set_conserved_sector()

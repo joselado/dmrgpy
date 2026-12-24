@@ -20,7 +20,7 @@ import pytest
 import scipy.linalg as sla
 
 from dmrgpy import bosonchain, capabilities as cap, cppext, fermionchain
-from dmrgpy import mixedchain, mode, spinchain, timedependent
+from dmrgpy import infinitechain, mixedchain, mode, spinchain, timedependent
 
 from _helpers import julia_live_param, setup_backend
 
@@ -582,7 +582,30 @@ class Probe:
         self.tol = tol
 
 
+def p_infinite_entanglement(backend):
+    """The AKLT chain: weights, entropy, correlation length, moment."""
+    ic = infinitechain.Infinite_Spin_Chain(["1"], itensor_version=backend)
+    bond = [(ic.get_operator(a, 0), ic.get_operator(a, 0, group=1))
+            for a in ("Sx", "Sy", "Sz")]
+    h = sum((a * b for a, b in bond), 0)
+    for a, b in bond:
+        for a2, b2 in bond:
+            h = h + (a * a2) * (b * b2) / 3.0
+    ic.set_hamiltonian(h)
+    ic.maxm = 2
+    return np.concatenate([
+        ic.get_entanglement_spectrum(),
+        [ic.get_bond_entropy(), ic.get_correlation_length()],
+        ic.get_magnetization()[:, 0]])
+
+
+def r_infinite_entanglement():
+    return np.array([0.5, 0.5, np.log(2), 1 / np.log(3), 0, 0, 0])
+
+
 PROBES = {
+    "infinite.entanglement": Probe(p_infinite_entanglement,
+                                   r_infinite_entanglement, tol=1e-5),
     "gs.energy": Probe(p_gs_energy),
     "gs.cbe": Probe(p_gs_cbe),
     "excited.penalty": Probe(p_excited, tol=1e-5),

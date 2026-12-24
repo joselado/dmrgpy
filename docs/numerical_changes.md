@@ -6654,6 +6654,9 @@ error of the calculation.
   error: 6e-7 of the peak at `kpmmaxm=100` on 20 spins, 1.4e-5 at 60
   (`tests/test_block_kpm.py`).
 - `get_bond_entropy` moves by rounding.
+- `vev` of an operator on a few sites is read from the environments of the
+  state instead of an MPO sweep. A value moves by rounding
+  (`tests/test_python_local_vev.py`).
 
 ## 2026-12-24: Sz sectors of spinful fermions on spinless modes
 
@@ -6831,12 +6834,57 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   the quench from the thermal state of the Hamiltonian of the chain,
   evolved with `h1`, on v3, `"python"` and ED, also in a conserved sector
   (`tests/test_thermal_quench.py`).
+- A `Spinon_Chain` at T>0 averaged over the states with empty and double
+  sites too: <Sz0 Sz1> of 4 sites was -0.053 at T=0.5, and is -0.132 now, that
+  of the spin chain. This holds for `vev`, the profiles, the correlators,
+  `get_distribution` and `evolve_and_measure`. The Kondo and ESR spectra of
+  such a chain are those of the spin chain too, at every T. A correlator of
+  operators that move a spinon raises at T>0.
+- `get_distribution` on DMRG of an operator that is a constant in the space,
+  such as the charge of the sector, had an integral between 0 and 1.22, or
+  raised. Its axis is at least ten broadenings wide now.
+- `get_spectral_function` and `get_spin_spectral_function` read a positional
+  `nex` as the temperature when H conserves no charge.
+- `get_rdm(i=-1)` stopped the process on v3. It is the last site now, as on
+  ED.
+- In a conserved sector, `submode="EX"` of a pair that changes the charge
+  refuses and names `submode="SECTOR"`.
 - `gs_energy_generalized` raised on ED, on v3 below 3 sites and on one site.
   For a Hermitian H it is a dense solve there now
   (`tests/test_dmrg_generalized.py`).
 - `Spinful_Fermionic_Chain_Native` had no `get_gaussian_state`. It has the one
   of the interleaved chain now, with the same modes
   (`tests/test_gaussian_mps.py`).
+
+- `get_gr` of a non-Hermitian H raised. It is now the average between the left
+  and the right ground state, on v3, `"python"` and ED, also in a conserved
+  sector (`tests/test_holes_thermal_nh_2026_12_24.py`).
+- `get_kondo_spectrum(mode="DMRG", order=2, submode="KPM", T=T)` raised at
+  T>0. It takes the thermal state of the sample now, on v3 and `"python"`, and
+  gives the curve of `mode="ED"` (`tests/test_holes_thermal_nh_2026_12_24.py`).
+- `wf.get_dm(inds=...)` raised on `Bosonic_Chain`, `SpinBoson_Chain` and
+  `Mixed_Spin_Fermion_Chain`, and for an ED state in a sector. It is the matrix
+  of $\langle a_j^\dagger a_i\rangle$ there now, with the modes of `get_gr` on
+  a mixed chain (`tests/test_holes_thermal_nh_2026_12_24.py`, also for the
+  next one).
+- `get_two_particle_density_matrix(T=T)` raised, and is the thermal average
+  now, on v3, `"python"` and ED, also in a conserved sector.
+- `get_spectral_function` and `get_spin_spectral_function` raised with
+  `mode="ED"` and on a v3 chain of 2 sites. They sum over every state of the
+  sectors there now (`tests/test_spectral_function_ed.py`).
+- `gs_energy_fluctuation(T=)` raised on DMRG and worked on ED. It is
+  $\sqrt{\langle(H-\langle H\rangle_T)^2\rangle_T}$ on both, so its square
+  over $T^2$ is the specific heat. `get_participation_entropy(T=, mode="ED")`
+  returned the number of the ground state, and raises `TypeError` now as DMRG
+  does.
+- `get_rdm(T=)` and `get_mutual_information(i=, j=, T=)` raised. They are those
+  of the thermal state now, on v3, `"python"` and ED, also in a sector.
+- On `"python"` in a conserved sector a term with two operators of one site
+  could be dropped as zero, in $H$ and in an observable. The product was taken
+  in the opposite order, so $n_ic_i^\dagger c_j$ vanished and
+  $c_i^\dagger n_ic_j$ did not. The same order was wrong in the test that
+  decides whether the charge blocks can be swept. This is an error of the same day
+  (commit 59f0e567).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 
@@ -6845,6 +6893,14 @@ more, BiCGSTAB and ROOTN take the random sketch now, projected on the
 sector. Where `maxm` cuts, the numbers move within the error of the
 truncation (`tests/test_sketch_sector.py`). `compress_method="deterministic"`
 gives the old ones.
+
+On v3 the same operations in a sector, and KPM and NH-KPM, take a sketch
+inside the charge blocks. The numbers move within the error of the truncation.
+On 12 sites with `kpmmaxm=20` the KPM curve is off ED by 6.9e-4 of the peak on
+spins and 9.5e-4 on fermions, against 5.1e-4 and 9.1e-4 with
+`"deterministic"`. On 30 sites at `maxm=60` a curve takes 12 s against 32 s on
+spins and 25 s against 83 s on fermions. `compress_method="sketch"` does not
+warn there any more.
 
 ## Real-time exponential by a Chebyshev expansion, 2026-12-24
 
@@ -6865,6 +6921,15 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   miss it before. `gs_energy()` went to NH-DMRG there, in 11 of 40 random
   6-site chains, and in 1 of 40 now
   (`tests/test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`).
+
+- In a conserved sector `gs_energy()` of a non-Hermitian H took NH-DMRG and
+  now takes the imaginary-time route on v3 and `"python"`, as without a
+  sector, with NH-DMRG after it when the check fails. Where NH-DMRG stood
+  still the energy changes: on 12 sites of a non-reciprocal chain with a
+  staggered imaginary field, whose lowest levels are a complex pair, it
+  returned a state of residual 0.14 with a warning, 0.011 above the level.
+  A sector where H conserves a further charge stays on NH-DMRG
+  (`tests/test_implicit_evolver.py::test_steps_in_a_sector_keep_it`).
 
 ## The correction vector of a non-Hermitian chain, 2026-12-24
 
@@ -6888,6 +6953,19 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   change there
   (`::test_highly_degenerate_level_is_found_several_times`).
 
+## Infinite chains, 2026-12-24
+
+No number of a converged state changes beyond roundoff. These calls raised and now answer:
+
+- `excitation_energies`, `excitation_gap`, `spectral_weights` and
+  `dynamical_structure_factor` with couplings that reach past the next cell,
+  on v3 and `"python"`
+  (`tests/test_infinite_long_range_excitations.py`);
+- `local_excitation_gap(window>0)` on v3, and on a cell of two sites on both
+  backends, where an odd window is rounded up with a warning
+  (`tests/test_infinite_readers.py::test_windowed_local_gap`);
+- `overlap`, `apply_operator` and `summps` on v3 with `gs_method="idmrg"`
+  (`::test_v3_idmrg_algebra_against_python`).
 ## Four checks that did not see their error, 2026-12-24
 
 - `submode="TD"` and `"TDZ"` at the default `dt`, with a `delta` above 0.5:

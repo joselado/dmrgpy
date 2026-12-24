@@ -99,9 +99,15 @@ LOCAL_TOL = 1e-6
 
 def available(self):
     """True when gs_energy may take the imaginary-time route by itself:
-    where it runs (_runs), and with no conserved sector, where the ground
-    state stays on NH-DMRG."""
-    return _runs(self) and not getattr(self, "conserved_sector", None)
+    where it runs (_runs). In a conserved sector H must not conserve a
+    further charge: one start need not hold the block of the lowest level
+    then, whose Ritz pair would be missing without a sign of it, and
+    NH-DMRG compares several starts there (nhdmrg._free_charge)."""
+    if not _runs(self): return False
+    if not getattr(self, "conserved_sector", None): return True
+    from .nhdmrg import _free_charge
+    H = symbolic(self.hamiltonian)
+    return H is not None and _free_charge(self, H, H.get_dagger()) is None
 
 
 def _runs(self):
@@ -209,7 +215,8 @@ def _evolve(self, handle, H, Hop, steps, nsnap):
             handle, betas = first[0].cpp_handle, betas[early:]
     out = _implicit_steps(self, Hop, handle, betas, nsnap)
     if out is not None: return out
-    # a conserved sector: two half-sweeps per step, the shift at Re <H>
+    # a state the session does not take: two half-sweeps per step, the shift
+    # at Re <H>
     snaps = []
     for k, dt in enumerate(steps):
         handle = s.implicit_step_with(Hop, handle, it.step_factors(dt, 2),
@@ -330,9 +337,13 @@ def _combine(self, snaps, c):
     # nearly parallel snapshots, and the default sums of the sessions (the
     # density-matrix one on "python", truncated pairwise ones on v3) floor
     # at about 1e-8 of the inputs, relative to the partial sums on v3
+    sector = getattr(self, "conserved_sector", None)
+    # v3 has no exact sum in a sector
+    kwargs = {} if sector and self.itensor_version == 3 else {"method": "exact"}
     handle = self._session.sum_mps_weighted([x.cpp_handle for x in snaps],
-                                            [complex(z) for z in c],
-                                            method="exact")
+                                            [complex(z) for z in c], **kwargs)
+    if sector and self.itensor_version == "python":
+        self._session._grade(handle, "nhlevels")
     return mps.MPS(self, cpp_handle=handle).copy()
 
 

@@ -197,3 +197,47 @@ def test_steps_are_bounded_by_the_spread_in_im(make):
     assert g.sum() == pytest.approx(nhlevels.TAU / u)
     assert g.max() <= max(nhlevels.DT_MAX / u,
                           nhlevels.DT_SPREAD / spread) * (1 + 1e-9)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_steps_in_a_sector_keep_it(version):
+    """Fermions with random complex terms at Nf = 3, whose lowest levels lie
+    in other sectors: the levels of the sector, each with its vector."""
+    r = np.random.default_rng(5)
+    c = fermionchain.Fermionic_Chain(7, itensor_version=version)
+    z = lambda: r.normal() + 1j * r.normal()
+    h = sum(z() * c.Cdag[i] * c.C[i + 1] + z() * c.Cdag[i + 1] * c.C[i]
+            + z() * c.N[i] * c.N[i + 1] for i in range(6))
+    h = h + sum(z() * c.N[i] for i in range(7))
+    c.set_hamiltonian(h)
+    c.maxm = 20
+    everything = _ed(c)
+    c.set_conserved_sector(Nf=3)
+    ev = np.array(c.get_excited(mode="ED", n=6))
+    assert everything.real.min() < ev.real.min() - 0.1
+    np.random.seed(1)
+    es, rs, wfs = c.get_nh_levels(vectors=True)
+    assert abs(es[0] - ev[0]) < 1e-5
+    x, nf = wfs[0], sum(c.N)
+    assert abs(x.dot(nf * x) / x.dot(x) - 3) < 1e-9
+    d = h * x - es[0] * x
+    assert abs(d.dot(d) / x.dot(x))**0.5 < 1e-3
+
+
+def test_the_labels_of_a_state_in_a_sector():
+    """Steps in both directions leave the bond labels right: the entries
+    outside the charge blocks are zero, and the norm is one."""
+    from dmrgpy.pyitensor import implicitevol as iev
+    c = _hopping(7, "python", 1.2, 0.8)
+    c.set_conserved_sector(Nf=2)
+    s = nhlevels._prepare(c)
+    Hop = s.build_operator(c.hamiltonian.to_terms())
+    np.random.seed(4)
+    g = s._grading()
+    e = iev.Evolver(s.random_mps(), Hop, grading=g)
+    for k in range(3):
+        e.step(0.4 * (k + 1), None, 1e-12, 12)
+        out = e.mps()
+        assert g.is_graded(out)
+        assert g.sector_of(out) == [("Nf", 2)]
+        assert abs(s.overlap(out, out) - 1) < 1e-12

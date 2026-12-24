@@ -172,6 +172,9 @@ hc.set_conserved_sector(Nf=n, Sz=0)               # half-filled Hubbard chain
                                    delta=0.2, nex=20)
 ```
 
+On a small chain `mode="ED"` sums over all the states of the two sectors, the
+reference for `nex`.
+
 The chemical potential $\mu=(E_0^{N+1}-E_0^{N-1})/2$ is subtracted by
 default, so the gap is centered at $\omega=0$. Pass `shift=None` to keep
 the raw frequencies. On an empty or a full band $\mu$ is not defined, so

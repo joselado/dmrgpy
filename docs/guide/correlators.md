@@ -39,6 +39,9 @@ $k<l$ as row and column, is
 d2 = fc.get_two_particle_density_matrix()
 ```
 
+With `T=` it is the average over the thermal state
+([Thermal averages](thermal-averages.md)).
+
 ## Operator distributions
 
 For a Hermitian operator $X$, the expectation

@@ -19,6 +19,10 @@ _N_GS_SUBMODES = ("KPM", "CVM", "CVM_explicit", "ROOTN", "TD", "TDZ", "EX",
                   "TASK")
 
 
+# The default broadening of the correlator route at T>0, in units of kT
+THERMAL_DELTA = 0.2
+
+
 def _task_backends():
     """The itensor_version values that have TASK, as the text of an error"""
     from ..taskdmrg import BACKENDS
@@ -182,12 +186,14 @@ class KondoSpectrumMixin():
               kondospectrumtk/twotime.py's module docstring for the
               construction, and
               examples/kondo_third_order_timing_ED_v3_pyitensor for a
-              three-way ED/v3/pyitensor timing comparison. The correlator
-              and two-time routes support T=0 only (the T>0 excited-state
-              Boltzmann sum this feature was originally scoped around was
-              never built for DMRG -- T=0 turned out to admit a cleaner,
-              diagonalization-free construction instead, which is what
-              shipped); submode="TASK" takes T>0 as the temperature of
+              three-way ED/v3/pyitensor timing comparison. The two-time and
+              potential terms (order=3) support T=0 only. The correlator
+              route of order=2 takes T>0 with submode="KPM", "TD", "CVM" or
+              "CVM_explicit" on itensor_version=3 and "python": the sample
+              is in its thermal state by purification, so any excited state
+              can be occupied, and the result is the one of mode="ED" at
+              that T. There `delta` is 0.2 kB*T by default and `es` has to
+              cover about -10 kB*T to max|eV| + 10 kB*T. submode="TASK" takes T>0 as the temperature of
               the electrodes with the sample in its ground state, see
               below. The potential-interference term (U!=0, order=3)
               is also supported for DMRG, via
@@ -390,6 +396,28 @@ class KondoSpectrumMixin():
             return self._get_kondo_spectrum_dmrg(eV, site, Jrho_s, U, T0,
                                                   omega0, Gamma0, order,
                                                   T=T, kB=kB, **kwargs)
+    def _check_thermal_correlator_route(self, order, submode, n_gs):
+        """What T>0 takes on the correlator route: the second order, from
+        the thermal correlator of the purified state (thermalmps.py)"""
+        from ..thermalmps import SUBMODES
+        if order != 2:
+            # the two-time Kondo term and the potential term are built on
+            # the T=0 limit of the step functions
+            raise ValueError(
+                "get_kondo_spectrum(mode=\"DMRG\", submode=%r, order=%r) only "
+                "supports T=0; at T>0 this route takes order=2, and the third "
+                "order is in submode=\"TASK\" and in mode=\"ED\""
+                % (submode, order))
+        if submode not in SUBMODES:
+            raise ValueError(
+                "get_kondo_spectrum(mode=\"DMRG\", submode=%r) only supports "
+                "T=0; T>0 takes submode=\"TASK\" or one of %s"
+                % (submode, ", ".join(SUBMODES)))
+        if n_gs != 1:
+            raise ValueError(
+                "get_kondo_spectrum: at T>0 submode=%r averages over the "
+                "thermal state, which holds a degenerate ground level "
+                "already; leave n_gs out" % (submode,))
     def _get_kondo_spectrum_krylov(self, eV, site, Jrho_s, U, T, T0, omega0,
                                     Gamma0, order, kB, nkry=100, p_cut=None,
                                     su2=None, tol=None):
@@ -506,17 +534,15 @@ class KondoSpectrumMixin():
                                                order=order, Fb=Fb)
             split_tol = Gamma0 # no broadening: the F kernel's own width
         else:
+            short = self.get_mode(mode="DMRG") != "DMRG"
             if T != 0.:
-                # the correlator and two-time routes are built on the T=0
-                # limit of the step functions and have no thermal form
-                raise ValueError(
-                    "get_kondo_spectrum(mode=\"DMRG\", submode=%r) only "
-                    "supports T=0; T>0 is implemented for submode=\"TASK\" "
-                    "(itensor_version=\"python\", 3 and \"julia_live\") "
-                    "and for mode=\"ED\"" % (submode,))
+                self._check_thermal_correlator_route(order, submode, n_gs)
+                if es is not None and short: # no session (mode.py)
+                    return self._get_kondo_spectrum_ed(eV, site, Jrho_s, U,
+                            T, T0, omega0, Gamma0, order, kB)
+                if delta is None: delta = THERMAL_DELTA*kB*T
             if delta is None: delta = 2e-6
             split_tol = delta
-            short = self.get_mode(mode="DMRG") != "DMRG"
             if (order == 3 and not short
                     and self.itensor_version not in ("python", 3,
                                                      "julia_live")):
@@ -533,7 +559,8 @@ class KondoSpectrumMixin():
                 from .secondorder_dc import second_order_dIdV_dc
                 dIdV = second_order_dIdV_dc(self, site, eV, T0=T0, U=U,
                                              mode="DMRG", submode=submode,
-                                             delta=delta, es=es, **dc_kwargs)
+                                             delta=delta, es=es, kT=kB*T,
+                                             **dc_kwargs)
                 if order == 3 and short:
                     # a chain too short for the session (mode.py): the
                     # correlators above fell back to ED, and so does the

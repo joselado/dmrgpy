@@ -451,13 +451,12 @@ below 3 sites (see "A real, confirmed `mpscpp3` bug" above), and
 returned `None` before the fallback existed, so `itensor_version==3` with
 `ns<3` and `"python"` with `ns<2` route to ED. `itensor_version="python"`
 never falls back for a missing extension (it has none).
-`groundstate.py::gs_energy_generalized` needs its own copy of the short-chain
-guard (it has no ED fallback to be routed to), and there it raises, because
-the symptom was worse than `None`: the outer self-consistent iteration
+`groundstate.py::gs_energy_generalized` goes to ED below these sizes too for
+a Hermitian H. A non-Hermitian H has no ED route there, so the function keeps
+its own short-chain guard and raises: without it the outer iteration
 returned the Rayleigh quotient of a state no sweep ever touched, a silently
-wrong number (-0.3049 for an exact -0.5); that guard sits before the
-non-Hermitian dispatch, since NH-DMRG escapes v3's abort by never calling
-`dmrg()` but its own sweep is two-site too. A conserved sector
+wrong number (-0.3049 for an exact -0.5). That guard sits before the
+non-Hermitian dispatch, since the sweep of NH-DMRG is two-site too. A conserved sector
 (`set_conserved_sector`) makes `get_mode` raise on DMRG with
 `itensor_version=2`, the one backend with no quantum numbers, rather
 than answer with the global ground state; falling back to

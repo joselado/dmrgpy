@@ -288,6 +288,9 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
             raise ValueError("evolve_and_measure: wf= and T>0 exclude each "
                     "other")
         from . import thermalmps
+        if h is None: h = self.hamiltonian
+        if T>0. and hasattr(self,"_thermal_chain"): # a Spinon_Chain
+            self = self._thermal_chain(T)
         return thermalmps.evolve_and_measure(self,T=T,nt=nt,dt=dt,h=h,
                 mode=self.get_mode(mode=mode),**kwargs)
     if mode=="DMRG": return evolve_and_measure_dmrg(self,nt=nt,dt=dt,h=h,**kwargs)

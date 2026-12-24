@@ -37,6 +37,13 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- `get_gr` of a non-Hermitian H has the left state as its bra, handed to
+  `resolvent_correlator` as one state with an extra spin 1/2
+  (`fermionchain._paired_chain`). Do NOT take the bra from the right state, and
+  do NOT leave out A^dagger for i = j. The identity with [(z - T)^-1]_ij holds
+  between any left and right eigenvector of one level, so it does not show a
+  wrong level, and the interacting case is the test of that
+  (`test_holes_thermal_nh_2026_12_24.py::test_green_function_with_loss_and_interactions`).
 - NH-DMRG sweeps the transposed left state, H^T|wl> = E|wl>, on v2, v3 and
   `"python"`; do not go back to the adjoint left state
   (`test_audit_2026_11_15_nh.py`).
@@ -73,6 +80,13 @@ below.
   told apart, and a higher one passes the certificate
   (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
   `::test_level_of_a_chain_with_strong_loss`).
+- In a conserved sector `gs_energy()` takes the same route, with the states
+  kept in the sector by the charge labels of their bonds on `"python"`
+  (`implicitevol.Evolver(grading=)`) and by the QN blocks on v3. Do NOT take it
+  when H conserves a further charge (`nhlevels.available`): one start need not
+  hold the block of the lowest level, and nothing shows it
+  (`test_implicit_evolver.py::test_steps_in_a_sector_keep_it`,
+  `test_audit_2026_12_23_levels17.py::test_non_hermitian_ground_state_of_two_unconnected_groups`).
 - The left state of an H with H^T != H is the inverse iteration under
   H^dagger from psir itself, whose overlap with it cannot vanish; the
   evolution from conj(psir) is the fallback
@@ -191,8 +205,8 @@ below.
   (`test_audit_2026_12_06_nh.py`).
 - **A non-Hermitian `gs_energy()` on DMRG is imaginary time first.**
   `nh_gs_method` (a setting, in `method_key`) defaults to
-  `"imaginary_time"`: `nhlevels.py` on v3 and `"python"` without a
-  sector, its pair checked by `nhdmrg()`'s own certificate and stored by
+  `"imaginary_time"`: `nhlevels.py` on v3 and `"python"`
+  (in a sector where H conserves no further charge), its pair checked by `nhdmrg()`'s own certificate and stored by
   `nhdmrg.store_nh_pair`; a failed check runs `nhdmrg()` and keeps its
   pair if it passes, and otherwise the pair of smaller backward error
   (`nhdmrg.backward_error`, the residual per unit norm, with kappa in

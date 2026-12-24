@@ -53,8 +53,9 @@ below.
   (`test_audit_2026_12_10_kpm_session.py`).
 - Sums of MPO-MPS products on `"python"` and v3 are truncated by a random
   sketch where it is faster (`compress_method="auto"`), sent to the session
-  by the setter; in a sector only `"python"` takes it, and only where the
-  result is projected on the sector afterwards (`Chain._sketched_sum`); do
+  by the setter; in a sector `"python"` projects the result on the sector
+  (`Chain._sketched_sum`) and v3 sketches the states inside the charge blocks
+  (`mpscpp3/qnsketch.h`), its MPO products and subspace expansion not; do
   NOT drop its last sweep (`test_sketched_sum.py`, `test_sketch_sector.py`).
   A state without sector labels is measured first (`Chain._sector_of`): do NOT
   take it to be in the sector of the chain, a sum over two sectors lost one
@@ -179,9 +180,12 @@ below.
   the error of the sketch at every step. The value goes to the session in
   the setter and wherever a session is built: pushed only at the entries of
   KPM and the inverse, `"deterministic"` was silently ignored by `H*wf`, the
-  thermal steps and the subspace expansion. And in a sector it is allowed
-  only where every vector is projected afterwards (`"python"`), since it
-  leaks up to 1e-3 of the weight per step (`test_sketched_sum.py`,
+  thermal steps and the subspace expansion. And in a sector the dense
+  sketch is allowed only where every vector is projected afterwards
+  (`"python"`), since it leaks up to 1e-3 of the weight per step; the block
+  sketch of v3 keeps the charge exactly. Its result has the centre and the
+  flux on the last site, so a sum with a state centred elsewhere goes through
+  `sum_states`, never through ITensor's `sum()`, which aborts the process (`test_sketched_sum.py`,
   `test_sketch_sector.py`). The residual of a solve
   (`residual_norm`, the sweeps of `inverse_solver="sweep"`) is the norm of a
   sketch at `implicit.RESIDUAL_WEIGHT` = 1e-3 shared by the bonds; do NOT

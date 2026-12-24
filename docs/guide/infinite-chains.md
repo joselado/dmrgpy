@@ -80,7 +80,7 @@ If it was not, `gs_energy()` also warns with the reason, and so do `vev`,
 `correlator` and the excitations of an unconverged VUMPS state, whose
 correlators can be wrong by 10 per cent while its energy is accurate.
 VUMPS starts from a random state, so on a hard model
-call `gs_energy()` a few times and keep the lowest energy. Entanglement entropies are not available for infinite chains.
+call `gs_energy()` a few times and keep the lowest energy.
 
 With iDMRG at finite `maxm`, a gapless chain can end in a dimerized
 state, with bonds that alternate in strength and an alternation that
@@ -138,6 +138,29 @@ $3\langle S^z_0S^z_1\rangle=-0.443147$, which is $e_\infty$. At the
 largest $r$ the data fall a little below the power law, because a finite
 `maxm` gives a finite correlation length.
 
+## Entanglement and correlation length
+
+The state on a cut has the Schmidt weights $w_i$, the eigenvalues of the
+reduced density matrix of half of the chain. The profiles and the
+entanglement are read from the solved state:
+
+```python
+m = ic.get_magnetization()             # <Sx>, <Sy>, <Sz> per site of the cell
+w = ic.get_entanglement_spectrum(0)    # the w_i, cut after site 0 of the cell
+s = ic.get_bond_entropy(0)             # -sum_i w_i log w_i
+xi = ic.get_correlation_length()       # in sites
+```
+
+On a fermionic chain `get_density()` gives the number of particles per site
+of the cell. The correlation length $\xi$ is the slowest decay
+$e^{-r/\xi}$ of any connected correlator of the state. At a critical point
+both numbers grow with `maxm`, as $S=\frac{c}{6}\ln\xi$ with $c$ the central
+charge, so a few values of `maxm` give $c$. In a gapped phase they converge,
+$\xi$ more slowly than the energy. In a topological superconductor the
+solver gives one of the two states that the fermion parity exchanges, and
+its entropy is smaller by $\ln 2$ than the one of a state of definite
+parity. A warning says so.
+
 ## Excitations
 
 In an infinite chain the excitations form bands $E(k)$.
@@ -164,11 +187,12 @@ momentum $k$ of $\sum_ne^{ikn}c^\dagger_n|\mathrm{GS}\rangle$, and one with
 one fermion less at that of $\sum_ne^{ikn}c_n|\mathrm{GS}\rangle$. So the
 lowest level of a band insulator follows its band, and that of a
 superconductor its quasiparticle energy $E_k$. The calculation needs
-`gs_method="vumps"` and couplings to the neighboring cell only. For a longer
-coupling, write the chain on a larger cell. The cell is treated as one site
+`gs_method="vumps"`, and the couplings can have any finite range. The cell
+is treated as one site
 here, so the cost grows as the product of its local dimensions. A cheaper and rougher
 estimate, `local_excitation_gap()` with `gs_method="idmrg"`, comes
-out about 10 per cent too high.
+out about 10 per cent too high. With `window=2` two more free sites on each
+side are kept, and it is closer.
 
 ## Dynamical structure factor
 

@@ -61,10 +61,11 @@ factors are taken from the same promoted handle, which they are. Only
 inside a degenerate multiplet are the *individual* pole weights
 basis-dependent; the multiplet sum is not.
 
-itensor_version=3 and itensor_version="python" only: no other backend has
-quantum numbers at all, and there is deliberately no ED fallback, since
-falling back would answer with the global excited states -- a different
-calculation wearing the same name.
+itensor_version=3, "python" and "julia_live" have the quantum numbers. On ED
+(mode="ED", or a chain too short for v3) the two spectral functions run the
+same sum on the eigenstates that ED finds in each sector, all of them where
+the sector can be diagonalized whole. submode="SECTOR" itself stays a DMRG
+submode: mode="ED", submode="ED" is that sum over every state.
 """
 
 import warnings
@@ -114,6 +115,29 @@ def _resolve_operators(self, name, i, j):
     return name[0], name[1]
 
 
+def _on_ed(self):
+    """Whether the states of this chain are those of ED"""
+    from .mode import resolve_mode
+    return resolve_mode(self, mode="DMRG") == "ED"
+
+
+def on_mode(self, kwargs):
+    """The chain that a spectral function sums on, with the mode= taken out
+    of kwargs: a copy pinned to ED for mode="ED" on a chain that is not"""
+    from . import groundstate
+    mode = kwargs.pop("mode", "DMRG")
+    if self.get_mode(mode=mode) != "ED" or _on_ed(self):
+        return self
+    if groundstate.state_supplied(self):
+        raise NotImplementedError(
+            "the spectral function on mode=\"ED\" is that of the ground state "
+            "of ED, and this chain holds a state set by hand; set mode=\"ED\" "
+            "on the chain before it")
+    out = self.copy()
+    out.mode = "ED"
+    return out
+
+
 def _check_backend(self):
     """Refuse, rather than silently compute something else, on every
     backend/Hamiltonian this method does not apply to.
@@ -123,7 +147,8 @@ def _check_backend(self):
     internal clone -- the caller's chain typically has none set, so that
     guard never fires for a submode="SECTOR" call.
     """
-    if self.itensor_version not in (3, "python", "julia_live"):
+    ed = _on_ed(self)
+    if not ed and self.itensor_version not in (3, "python", "julia_live"):
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"SECTOR\") needs conserved-"
             "sector support, which exists for itensor_version=3, \"python\" "
@@ -131,13 +156,6 @@ def _check_backend(self):
             "with setup_cpp(version=3) or setup_python(), or use "
             "submode=\"KPM\"/\"TD\"/\"CVM\", which work on every backend."
             % repr(self.itensor_version))
-    if self.itensor_version == 3 and self.ns < 3:
-        raise NotImplementedError(
-            "get_dynamical_correlator(submode=\"SECTOR\") on a %d-site "
-            "chain: ITensor v3's two-site DMRG aborts below 3 sites, and "
-            "the ED fallback cannot target a sector. Use "
-            "itensor_version=\"python\" for a chain this short."
-            % self.ns)
     if not self.is_hermitian(self.hamiltonian):
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"SECTOR\") assumes a "
@@ -284,6 +302,9 @@ class EmptyTargetSector(ValueError):
         self.info = info
 
 
+NEX = 20  # the states of a sector that the spectral functions sum over
+
+
 def _cap_nex(self, nex, target, quiet=False):
     """`nex` clipped to the number of states the target sector actually
     holds. Without this the default (20) overshoots small sectors -- the
@@ -291,8 +312,14 @@ def _cap_nex(self, nex, target, quiet=False):
     chain -- and the overlap-penalty search then spends most of the
     runtime hunting states that do not exist, warns about every one of
     them, and has its junk quietly discarded downstream. Slow, alarming,
-    and it still returns a plausible-looking spectrum."""
+    and it still returns a plausible-looking spectrum. None is NEX, and
+    on ED every state of a sector that is diagonalized whole."""
     dim = chargetk.sector_dimension(self, target)
+    if nex is None:
+        from .algebra import algebra
+        nex = NEX
+        if dim is not None and dim <= algebra.maxsize and _on_ed(self):
+            nex = max(dim, 1)
     if dim is not None and dim <= 0:
         raise EmptyTargetSector(
             "get_dynamical_correlator(submode=\"SECTOR\"): the target "
@@ -502,7 +529,22 @@ def _homogeneous_pairs(self, A, B, names):
 def _algebra(clone):
     """overlap(a,b) and aMb(a,M,b) on the clone's states: the chain-level
     ones on the session backends, the Julia MPS's own on julia_live, whose
-    states the chain-level MPS algebra does not take"""
+    states the chain-level MPS algebra does not take. On ED the states of a
+    sector are put into the full space, where an operator can connect two
+    sectors."""
+    if _on_ed(clone):
+        ed = clone._ed_reader()  # the clone is out of its sectors here
+
+        def full(wf):
+            cols = getattr(wf.MBO, "_sector_cols", None)
+            v = np.asarray(wf.v).reshape(-1)
+            if cols is None:
+                return v
+            out = np.zeros(ed.sector_dimension(), dtype=np.complex128)
+            out[cols] = v
+            return out
+        return (lambda a, b: np.vdot(full(a), full(b))), (
+            lambda a, M, b: np.vdot(full(a), ed.get_operator(M) @ full(b)))
     if clone.itensor_version == "julia_live":
         return (lambda a, b: a.dot(b)), (lambda a, M, b: a.aMb(M, b))
     return clone.overlap, clone.aMb
@@ -853,7 +895,7 @@ def _warn_truncation(method, captured, nex, weight_tol):
         "which this truncated Lehmann sum does not describe. "
         "Increase nex, or use get_dynamical_correlator(submode=\"KPM\") if "
         "the response is a broad continuum."
-        % (method, nex, ", ".join("%.1f%% (%s)" % (100 * v, k)
+        % (method, NEX if nex is None else nex, ", ".join("%.1f%% (%s)" % (100 * v, k)
                                   for k, v in captured.items()),
            weight_tol))
 
@@ -884,7 +926,7 @@ def _charge_sector_energy(self, info):
     return min(e, lowest)  # both are variational upper bounds
 
 
-def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
+def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
                       es=np.linspace(-4.0, 4.0, 800), shift="mu",
                       return_poles=False, weight_tol=0.9, **kwargs):
     """The single-particle spectral function of a fermionic chain,
@@ -911,6 +953,9 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
     state has N-1 or N+1 particles. mu is then not defined: `shift="mu"`
     raises ValueError, and `shift=None` returns the other term, with
     `mu` and `gap` None in the info dict.
+
+    nex is the number of states of each target sector, by default 20, and
+    all of them on ED.
 
     Returns `(es, A)`, or `(es, A, info)` with `return_poles=True`.
     """
@@ -971,7 +1016,7 @@ def spectral_function(self, i=0, j=None, spin=None, nex=20, delta=2e-2,
     return es, out
 
 
-def spin_spectral_function(self, i=0, j=None, nex=20, delta=2e-2,
+def spin_spectral_function(self, i=0, j=None, nex=None, delta=2e-2,
                            es=np.linspace(-0.5, 6.0, 800),
                            return_poles=False, weight_tol=0.9, **kwargs):
     """The dynamical spin structure factor of one site pair, resolved by
