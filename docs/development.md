@@ -393,12 +393,12 @@ snapshots. `test_itensor_version3_matches_python_backend` now compares the
 converged *state* (`vev` plus a short `correlator` sweep) rather than only
 the energy density, which was never the part that differed, so the
 divergence is guarded rather than merely documented; `tests/
-test_idmrg_correlator_v3.py` covers the new surface directly. What stays
-`"python"`-only: `local_excitation_gap`'s `window>0` variant (an explicit
-prototype rather than stable API) and the iMPS algebra over `IDMRGResult`
-(`imps_overlap`/`apply_mpo`/`imps_sum`), which `infinitechain.py` does not
-expose for `gs_method="idmrg"` anyway and which the VUMPS path already
-covers on this backend.
+test_idmrg_correlator_v3.py` covers the new surface directly. Since
+2026-12-24 `Chain::idmrg_superblock` exports the last superblock for the
+`window>0` variant of `local_excitation_gap`, and `idmrg_cell_tensor`/
+`idmrg_load_cell` export and load the cell for the iMPS algebra
+(`imps_overlap`/`apply_mpo`/`imps_sum`), both on the kernels of
+`pyitensor/idmrg.py`.
 Benchmarked (S=1/2 uniform Heisenberg chain, `maxm=30`, `maxiter=60`,
 `etol=1e-9`): v3 is ~2.6-2.7x slower than `"python"` at both `n_uc=1` and
 `n_uc=2`, with energy-density agreement between the two backends to

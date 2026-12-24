@@ -6887,3 +6887,17 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   7-fold one where it returned 2, so the list of the n lowest states can
   change there
   (`::test_highly_degenerate_level_is_found_several_times`).
+
+## Infinite chains, 2026-12-24
+
+No number of a converged state changes beyond roundoff. These calls raised and now answer:
+
+- `excitation_energies`, `excitation_gap`, `spectral_weights` and
+  `dynamical_structure_factor` with couplings that reach past the next cell,
+  on v3 and `"python"`
+  (`tests/test_infinite_long_range_excitations.py`);
+- `local_excitation_gap(window>0)` on v3, and on a cell of two sites on both
+  backends, where an odd window is rounded up with a warning
+  (`tests/test_infinite_readers.py::test_windowed_local_gap`);
+- `overlap`, `apply_operator` and `summps` on v3 with `gs_method="idmrg"`
+  (`::test_v3_idmrg_algebra_against_python`).
