@@ -714,6 +714,44 @@ class _Sweeper:
             out[(qb, Q)] = (Ub.conj().T @ M) @ Uk
         return out
 
+    @staticmethod
+    def _heff_views(LW, RW, space):
+        """_heff without copies of the environments and without writes in
+        place, so also for a device array."""
+        xp = bk.xp()
+        offs, dim = {}, 0
+        for Q, r, c in space:
+            offs[Q] = (dim, r, c)
+            dim += r*c
+        # (H_eff M)[Q+qb] = sum_b LW[b] M RW[b]^T, as one product over the
+        # channels of the group: [LW[1] .. LW[nb]] @ vstack(M RW[b]^T)
+        terms = []
+        for (qb, Q), lw in LW.items():
+            rw = RW.get((qb, Q))
+            Qp = Q + qb
+            if rw is None or Q not in offs or Qp not in offs:
+                continue
+            nb, rB, rK = lw.shape
+            lw2 = xp.transpose(lw, (1, 0, 2)).reshape(rB, nb*rK)
+            terms.append((Q, Qp, lw2, xp.transpose(rw, (0, 2, 1)), nb*rK))
+
+        def matvec(x):
+            M = {Q: x[o:o + r*c].reshape(r, c)
+                 for Q, (o, r, c) in offs.items()}
+            out = {}
+            for Q, Qp, lw2, rwT, nrk in terms:
+                T = xp.matmul(M[Q], rwT) # (nb, rK, cB)
+                y = lw2 @ T.reshape(nrk, -1)
+                prev = out.get(Qp)
+                out[Qp] = y if prev is None else prev + y
+            parts = []
+            for Q, (o, r, c) in offs.items():
+                y = out.get(Q)
+                parts.append(y.reshape(-1) if y is not None
+                             else xp.zeros(r*c, dtype=x.dtype))
+            return xp.concatenate(parts)
+        return matvec, offs, dim
+
     def local_solve(self, i, niter, noise, rng, penalty=None):
         """The lowest state of H_eff at the bond (i, i+1). Returns (energy,
         {Q: matrix}, layL, layR, LW, RW). penalty, for an excited state, is
@@ -727,41 +765,16 @@ class _Sweeper:
         space = [(Q, layL[Q][1], layR[Q][1]) for Q in sorted(layL)
                  if Q in layR]
         LW, RW = self.operators(i, layL, layR)
-        offs, off = {}, 0
-        for Q, r, c in space:
-            offs[Q] = (off, r, c)
-            off += r*c
-        dim = off
-        # (H_eff M)[Q+qb] = sum_b LW[b] M RW[b]^T, as one product over the
-        # channels of the group: [LW[1] .. LW[nb]] @ vstack(M RW[b]^T)
-        terms = []
-        for (qb, Q), lw in LW.items():
-            rw = RW.get((qb, Q))
-            Qp = Q + qb
-            if rw is None or Q not in offs or Qp not in offs:
-                continue
-            nb, rB, rK = lw.shape
-            lw2 = xp.transpose(lw, (1, 0, 2)).reshape(rB, nb*rK)
-            terms.append((Q, Qp, lw2, xp.transpose(rw, (0, 2, 1)), nb*rK))
+        # a plain solve takes two or three products, too few to pay for the
+        # contiguous copies of _heff
+        if penalty is None or bk.is_device():
+            matvec, offs, dim = self._heff_views(LW, RW, space)
+        else:
+            matvec, offs, dim = _heff(LW, RW, space, st.dtype)
 
         def unflatten(x):
             return {Q: x[o:o + r*c].reshape(r, c)
                     for Q, (o, r, c) in offs.items()}
-
-        def matvec(x):
-            M = unflatten(x)
-            out = {}
-            for Q, Qp, lw2, rwT, nrk in terms:
-                T = xp.matmul(M[Q], rwT) # (nb, rK, cB)
-                y = lw2 @ T.reshape(nrk, -1)
-                prev = out.get(Qp)
-                out[Qp] = y if prev is None else prev + y
-            parts = []
-            for Q, (o, r, c) in offs.items():
-                y = out.get(Q)
-                parts.append(y.reshape(-1) if y is not None
-                             else xp.zeros(r*c, dtype=x.dtype))
-            return xp.concatenate(parts)
 
         projs = []
         if penalty is not None:
@@ -772,13 +785,11 @@ class _Sweeper:
                     [p[Q].reshape(-1) if Q in p
                      else xp.zeros(r*c, dtype=st.dtype)
                      for Q, (o, r, c) in offs.items()]))
-            bare = matvec
+            bare, P = matvec, xp.stack(projs)
+            Pc = P.conj()
 
             def matvec(x):
-                y = bare(x)
-                for p in projs:
-                    y = y + (weight*xp.vdot(p, x))*p
-                return y
+                return bare(x) + (weight*(Pc @ x)) @ P
 
         # the start: the two-site tensor of the state
         parts = []
@@ -826,9 +837,7 @@ class _Sweeper:
                     _dmrg._DAVIDSON_RTOL, vtol=_dmrg._DAVIDSON_VTOL,
                     shift=self.shift)
             else:
-                full = diag
-                for p in projs:
-                    full = full + weight*xp.abs(p)**2
+                full = diag + weight*xp.sum(xp.abs(P)**2, axis=0)
                 e, vec = _dmrg._davidson_ground_state(
                     matvec, x0, full, max(niter, budget),
                     _dmrg._DAVIDSON_RTOL_PENALIZED, hdiag=diag,
@@ -890,6 +899,38 @@ class _Sweeper:
         return truncerr
 
 
+def _heff(left, right, space, dtype=complex):
+    """(matvec, {Q: (offset, rows, cols)}, dim) of
+    (H M)[Q + qb] = sum_b left[(qb, Q)][b] M[Q] right[(qb, Q)][b]^T
+    on the blocks [(Q, rows, cols)] of space, flattened one after the
+    other. numpy only: it writes into slices."""
+    offs, dim = {}, 0
+    for Q, r, c in space:
+        offs[Q] = (dim, r, c)
+        dim += r*c
+    terms = []
+    for (qb, Q), lw in left.items():
+        rw = right.get((qb, Q))
+        if rw is None or Q not in offs or Q + qb not in offs:
+            continue
+        nb, rB, rK = lw.shape
+        cB, cK = rw.shape[1:]
+        o, op = offs[Q][0], offs[Q + qb][0]
+        terms.append((slice(o, o + rK*cK), slice(op, op + rB*cB),
+                      (rK, cK), (rK*nb, cB), (rB, cB),
+                      lw.transpose(1, 2, 0).reshape(rB, rK*nb),
+                      rw.transpose(2, 0, 1).reshape(cK, nb*cB)))
+
+    def matvec(x):
+        y = np.zeros(dim, dtype=dtype)
+        for sin, sout, shin, shmid, shout, lwf, rwf in terms:
+            T = (x[sin].reshape(shin) @ rwf).reshape(shmid)
+            y[sout].reshape(shout)[...] += lwf @ T
+        return y
+
+    return matvec, offs, dim
+
+
 class _Overlap:
     """The environments of <phi|psi> between two _BlockState of one sector,
     {Q: (dim of Q in phi, dim of Q in psi)} per bond, phi conjugated."""
@@ -931,21 +972,35 @@ class _Overlap:
         tensor M of psi at the bond (i, i+1)."""
         xp = bk.xp()
         phi, dt = self.phi, self.psi.dtype
+        host = not bk.is_device()
         out = {}
         for Q, d in phi.bonds[i].items():
             if Q not in layL or Q not in layR:
                 continue
-            rows = []
-            for (qa, s), (_, r) in layL[Q][0].items():
+            (left, nr), (right, nc) = layL[Q], layR[Q]
+            rows = np.zeros((nr, d), dtype=dt) if host else []
+            for (qa, s), (o, r) in left.items():
                 a, E = phi.A[i].get((qa, s)), self.L[i - 1].get(qa)
-                rows.append(xp.zeros((r, d), dtype=dt) if a is None or E is None
-                            else E.conj().T @ a)
-            cols = []
-            for (s, qb), (_, c) in layR[Q][0].items():
+                if a is None or E is None:
+                    if not host:
+                        rows.append(xp.zeros((r, d), dtype=dt))
+                elif host:
+                    np.matmul(E.conj().T, a, out=rows[o:o + r])
+                else:
+                    rows.append(E.conj().T @ a)
+            cols = np.zeros((nc, d), dtype=dt) if host else []
+            for (s, qb), (o, c) in right.items():
                 b, E = phi.A[i + 1].get((Q, s)), self.R[i + 1].get(qb)
-                cols.append(xp.zeros((d, c), dtype=dt) if b is None or E is None
-                            else b @ E.conj())
-            out[Q] = xp.concatenate(rows, axis=0) @ xp.concatenate(cols, axis=1)
+                if b is None or E is None:
+                    if not host:
+                        cols.append(xp.zeros((c, d), dtype=dt))
+                elif host:
+                    np.matmul(E.conj().T, b.T, out=cols[o:o + c])
+                else:
+                    cols.append(E.conj().T @ b.T)
+            if not host:
+                rows, cols = xp.concatenate(rows), xp.concatenate(cols)
+            out[Q] = rows @ cols.T
         return out
 
 

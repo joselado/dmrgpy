@@ -34,6 +34,7 @@ from . import blocks as _blocks
 from . import qndmrg as _qn
 from . import tdvp
 from .mpscontainer import _link_at
+from .qndmrg import _heff
 from .tdvp import _lanczos_expm_multiply, _shifted
 
 # False sends every step to the dense route, the reference of
@@ -49,38 +50,6 @@ MIN_BOND = 16
 
 
 # -- the step ---------------------------------------------------------------
-
-def _heff(left, right, space):
-    """(matvec, {Q: (offset, rows, cols)}, dim) of
-    (H M)[Q + qb] = sum_b left[(qb, Q)][b] M[Q] right[(qb, Q)][b]^T
-    on the blocks [(Q, rows, cols)] of space, flattened one after the
-    other."""
-    offs, dim = {}, 0
-    for Q, r, c in space:
-        offs[Q] = (dim, r, c)
-        dim += r*c
-    terms = []
-    for (qb, Q), lw in left.items():
-        rw = right.get((qb, Q))
-        if rw is None or Q not in offs or Q + qb not in offs:
-            continue
-        nb, rB, rK = lw.shape
-        cB, cK = rw.shape[1:]
-        o, op = offs[Q][0], offs[Q + qb][0]
-        terms.append((slice(o, o + rK*cK), slice(op, op + rB*cB),
-                      (rK, cK), (rK*nb, cB), (rB, cB),
-                      lw.transpose(1, 2, 0).reshape(rB, rK*nb),
-                      rw.transpose(2, 0, 1).reshape(cK, nb*cB)))
-
-    def matvec(x):
-        y = np.zeros(dim, dtype=complex)
-        for sin, sout, shin, shmid, shout, lwf, rwf in terms:
-            T = (x[sin].reshape(shin) @ rwf).reshape(shmid)
-            y[sout].reshape(shout)[...] += lwf @ T
-        return y
-
-    return matvec, offs, dim
-
 
 def _evolve(left, right, space, mats, coeff, niter, shift):
     """exp(coeff*(H_eff - shift)) on the blocks mats."""
