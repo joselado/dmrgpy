@@ -101,6 +101,19 @@ def test_correlation_matrix_in_the_sector(v, cls):
         ctmode="explicit"), atol=1e-6)
 
 
+def test_correlation_matrix_of_an_ed_state_outside_the_sector():
+    """A state with no definite Sz keeps its entries that change the spin,
+    also when the chain that reads it is in a sector."""
+    fc, sc = [_chain(Interleaved, 3, "python") for _ in range(2)]
+    fc.mode = sc.mode = "ED"
+    fc.set_hamiltonian(fc.hamiltonian + 0.7*fc.Sx[0])
+    cm = fc.get_correlation_matrix()
+    assert abs(cm[0, 1]) > 0.1
+    sc.set_conserved_sector(Nf=3, Sz=-1)
+    assert np.allclose(sc.get_correlation_matrix(wf=fc.get_gs()), cm,
+                       atol=1e-8)
+
+
 def _lehmann(sector, pair, es, delta):
     """Sum over all states of the 3-orbital chain, from dense matrices."""
     fc = _chain(Interleaved, 3, "python", True)

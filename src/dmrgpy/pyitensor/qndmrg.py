@@ -1078,8 +1078,9 @@ def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None, shift=0.0,
     ends at site 1), from sweep `first` of the schedule. shift is the
     constant of H, as in dmrg.dmrg. degenerate is that of _block_split. mix
     is the weight of H|psi> in the splits of the first sweep (MIX_WEIGHT),
-    0 for none. Returns the energy of the last local solve; record, when a
-    list, gets one dmrg.sweep_entry per sweep."""
+    MIX_DECAY times less at each later one of the first half of the
+    schedule, 0 for none. Returns the energy of the last local solve;
+    record, when a list, gets one dmrg.sweep_entry per sweep."""
     _right_canonicalize(st)
     sw = _Sweeper(st, H, shift, degenerate)
     n = st.n
