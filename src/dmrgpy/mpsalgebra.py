@@ -123,6 +123,35 @@ def _terms_bound(self,h):
     return out
 
 
+def _checked_band(erange,scale,const):
+    """The band (emin,emax) of an operator with the coefficient scale
+    `scale` and the constant `const`. A band much narrower than the terms
+    is a solve that ended in the wrong level, as on a degenerate h: the
+    terms bound it then."""
+    emin,emax = float(erange[0]),float(erange[1])
+    if emax-emin<1e-3*scale:
+        const = float(np.real(const))
+        return const-scale,const+scale
+    return emin,emax
+
+
+def exponentials_dmrg(self,h,wfa,taus):
+    """[exp(tau*h)|wfa> for tau in taus] of a Hermitian h, in any order, by
+    the Chebyshev expansion, whose vectors serve all the tau inside a step
+    (mpsalgebratk/chebexp.py). None where the session does not run it, or
+    h is a constant."""
+    from .mpsalgebratk import chebexp
+    from .groundstate import coefficient_scale
+    from .multioperatortk.staticoperator import symbolic
+    from .thermal import band_edges
+    if not chebexp.available(self) or not self.is_hermitian(h): return None
+    h = symbolic(h)
+    scale,const = coefficient_scale(h)
+    if scale==0.: return None
+    return chebexp.evolve(self,h,wfa,taus,
+            _checked_band(band_edges(self,h),scale,const))
+
+
 def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     """exp(dt*h)|wfa> of a Hermitian h, for a real, imaginary or complex dt.
 
@@ -136,6 +165,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     terms of h (_terms_bound); when |z (E-e)| would pass 1 the call warns
     and takes more. erange=(emin,emax) gives the band, and then nt0 is a
     lower bound.
+
+    On itensor_version=3 and "python", without nt and nt0, the exponential
+    is the sum of its Chebyshev expansion instead (mpsalgebratk/chebexp.py).
 
     On julia_live the steps are second-order Taylor ones, nt0 of them, or
     nt (1000 by default) per unit of bandwidth."""
@@ -176,11 +208,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
         erange = band_edges(self,h)
     if erange is None: nst,eref = int(nt0),float(np.real(const))
     else:
-        width = float(erange[1]-erange[0])
-        eref = 0.5*float(erange[0]+erange[1])
-        # a band much narrower than the terms of h is a solve that ended in
-        # the wrong level, as on a degenerate h: bound it by the terms
-        if width<1e-3*scale: width,eref = 2.*scale,float(np.real(const))
+        erange = _checked_band(erange,scale,const)
+        width = erange[1]-erange[0]
+        eref = 0.5*(erange[0]+erange[1])
         need = int(np.ceil((1 if nt is None else nt)*abs(tau)*width-1e-9))
         if nt0 is None: nst = max(1,need)
         elif given: nst = max(1,need,int(nt0))
@@ -191,6 +221,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
                     "bandwidth, taking %d" % (int(nt0),need),RuntimeWarning,
                     stacklevel=3)
             nst = max(need,int(nt0))
+    from .mpsalgebratk import chebexp
+    if nt is None and nt0 is None and chebexp.available(self):
+        return chebexp.evolve(self,h,wfa,[tau],erange)[0]
     z = tau/nst
     push_sweep_params(self) # the MPOs are built at the session's mpomaxm
     # the roots are those of the polynomial of exp(-x), x = -z*(h-e)

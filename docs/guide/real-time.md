@@ -111,7 +111,8 @@ print(wf0.dot(wf1), wf0.dot(wfs[-1]))                   # the same amplitude
 Note that `evolve_WF` applies $e^{+iHt}$ for the operator it is given, so
 we pass `-h1` for the physical evolution. The number of steps of both
 calls grows with the time and with the bandwidth of $H$, so for long times
-we use `evolve_and_measure`.
+we use `evolve_and_measure`. For many times, one call of `evolve_WF` is
+faster than one `exponential` per time.
 
 ## Choosing the propagator
 

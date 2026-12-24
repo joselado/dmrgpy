@@ -1252,6 +1252,11 @@ PYBIND11_MODULE(_dmrgcpp, m)
              "||A x - b|| with A x and the difference formed exactly and "
              "the norm read off the orthogonality centre "
              "(Chain::residual_norm; mpsalgebra.check_bicgstab)")
+        .def("combination",&Chain::combination,
+             py::arg("A"),py::arg("wfs"),py::arg("a"),py::arg("b"),
+             "sum_k (a_k A + b_k)|wf_k> at the chain's maxm/cutoff, one "
+             "sketched sum where the session takes the sketch "
+             "(Chain::combination)")
         .def("combination_norm",&Chain::combination_norm,
              py::arg("A"),py::arg("wfs"),py::arg("a"),py::arg("b"),
              py::arg("maxdim"),

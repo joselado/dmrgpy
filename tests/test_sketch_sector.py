@@ -1,9 +1,12 @@
 """The random sketch of the sums of MPO-MPS products in a conserved sector,
-against the dense vectors of the states and ED."""
+on real states, and in the sums (a_k H + b_k)|x_k> of a Lanczos step or of a
+Chebyshev recursion. The references are the dense vectors of the states, and
+ED."""
 import numpy as np
 import pytest
 
 from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy.mpsalgebra import exponential_dmrg
 from dmrgpy.pyitensor.autompo import AutoMPO
 from dmrgpy.pyitensor.mpobuilder import to_mpo
 
@@ -42,8 +45,8 @@ def _chain(kind, version="python", sector=True, n=8, maxm=40):
 
 @pytest.mark.parametrize("kind", ["spin", "fermion"])
 def test_applies_and_sums_in_a_sector(kind):
-    """H|x>, a charged operator on |x>, and a sum of six states, against the
-    dense ones, all of one charge"""
+    """H|x>, a charged operator on |x>, a sum of six states and one of
+    H|x_k> and |x_k>, against the dense ones, all of one charge"""
     sc, D, up, Q = _chain(kind)
     x = [sc.get_gs()]
     for _ in range(5):
@@ -57,13 +60,15 @@ def test_applies_and_sums_in_a_sector(kind):
     raised = [(k, t + dict(Sz=2, Nf=1)[k]) for k, t in s.sector]
     hs = [a.cpp_handle for a in x]
     v = [_vector(a) for a in hs]
-    a = np.arange(1., 7.)
+    a, b = np.arange(1., 7.), np.array([1., -2., .5, 0., 3., 1.])
     c = np.exp(0.3j)
     for out, ref in ((s._apply_mpo(H, hs[1]), h @ v[1]),
                      (s.apply_charged_terms(up, hs[0], 64, 1e-13,
                                             raised), p @ v[0]),
                      (s.sum_mps_weighted(hs, a*c),
-                      c*sum(z*w for z, w in zip(a, v)))):
+                      c*sum(z*w for z, w in zip(a, v))),
+                     (s.combination(H, hs, a, 1j*b),
+                      sum(z*h @ w + 1j*y*w for z, y, w in zip(a, b, v)))):
         out = _vector(out)
         assert np.linalg.norm(out - ref) < 1e-6*np.linalg.norm(ref)
         n = np.vdot(out, q @ out)/np.vdot(out, out)
@@ -84,3 +89,49 @@ def test_resolvents_in_a_sector_match_ed(kind):
     x = sc.applyinverse(sc.hamiltonian - sc.gs_energy() + 0.7, b)
     r = sc.hamiltonian*x + (0.7 - sc.gs_energy())*x - b
     assert np.sqrt(abs(r.dot(r)/b.dot(b))) < 1e-4
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_combination_is_the_sum_of_its_terms(version):
+    """sum_k (a_k H + b_k)|x_k>, complex coefficients, one zero and one
+    list that sums to zero"""
+    sc, D, _, _ = _chain("spin", version=version, sector=False)
+    x = [sc.get_gs()]
+    x += [D*x[0], sc.Sx[3]*x[0]]
+    s = sc._session
+    sc.toMPO(sc.hamiltonian)
+    s.set_sweep_params(64, 10, 1e-13, 0.0)
+    H = sc.toMPO(sc.hamiltonian)
+    hx = [H*w for w in x]
+    from dmrgpy.mps import MPS
+    a, b = [1.0, 0.5j, 0.0], [-0.3, 0.0, 2.0 - 1.0j]
+    s.set_sweep_params(64, 10, 1e-13, 0.0)
+    out = MPS(sc, cpp_handle=s.combination(
+        H.cpp_handle, [w.cpp_handle for w in x], a, b))
+    for w in x + hx:
+        ref = sum(p*w.dot(y) + q*w.dot(z) for p, q, y, z in zip(a, b, hx, x))
+        assert abs(w.dot(out) - ref) < 1e-7
+    zero = s.combination(H.cpp_handle, [x[0].cpp_handle]*2, [1.0, -1.0],
+                         [0.0, 0.0])
+    assert abs(MPS(sc, cpp_handle=zero).norm()) < 1e-10
+
+
+@pytest.mark.parametrize("kind,version", [("spin", "python"),
+                                          ("fermion", "python"),
+                                          ("spin", 3)])
+def test_exponential_matches_the_dense_one(kind, version):
+    """exp(tau H)|x> for a real, an imaginary and a complex tau, by the
+    Chebyshev expansion, in a sector on "python" """
+    sc, D, _, _ = _chain(kind, version=version, sector=version == "python")
+    x = D*sc.get_gs()
+    ed = sc.get_ED_obj()
+    h, d = [np.asarray(ed.get_operator(o).todense())
+            for o in (sc.hamiltonian, D)]
+    e, v = np.linalg.eigh(h)
+    w = v.conj().T @ d @ v[:, 0]    # D|gs> in the eigenbasis
+    for tau in (-0.8, 2.5j, 0.3 - 1.0j):
+        y = exponential_dmrg(sc, sc.hamiltonian, x, dt=tau)
+        ref = np.vdot(w, np.exp(tau*e)*w)
+        assert abs(x.dot(y) - ref) < 1e-6*abs(ref)
+        ref = np.linalg.norm(np.exp(tau*e)*w)**2
+        assert y.dot(y).real == pytest.approx(ref, rel=1e-6)

@@ -6996,7 +6996,9 @@ compressed by SVD, since `summps`'s density-matrix algorithm squares the
 weights and resolves a cancellation only to about 1e-8 of its terms.
 `exponential` is `nt0` second-order Taylor steps in `mpsalgebra.jl`, built
 exactly and compressed at a relative cutoff of 1e-28. v2, v3 and `"python"`
-take order-8 steps since 2026-12-23 (`mpsalgebra.exponential_dmrg`):
+take order-8 steps since 2026-12-23 (`mpsalgebra.exponential_dmrg`), v3 and
+`"python"` only with a given `nt` or `nt0`, since their default is the
+Chebyshev expansion of 4.17:
 `ceil(|dt| W)` steps, W the bandwidth, each the Taylor polynomial about the
 middle of the band as its 8 linear factors, one MPO each. The MPO class
 (`mpsjulialive/mpo.py`, `mpo_ops.jl`) has `M*N` (N acting first, cut at
@@ -12424,7 +12426,10 @@ of a charged operator without a stated target, is formed by the
 deterministic route instead. The charge is then exact to rounding, and the
 error is that of the density matrices. A t-V chain of 20 sites with range 3
 at `maxm=40` applies H in 59 ms against 545 ms, and ROOTN on 10 sites at
-`maxm=24` takes 9.0 s against 42.7 s (spins) and 34.2 s (fermions). A sum
+`maxm=24` takes 9.0 s against 42.7 s (spins) and 34.2 s (fermions).
+BiCGSTAB on 16 sites at `maxm=40`, 0.7 below the band, takes 17 s against
+35 s (spins) and 22 s against 64 s (fermions), with a residual of 4e-4
+against 1.5e-3. A sum
 takes the sketch from 4 states (`SKETCH_SUM_STATES_SECTOR`). The subspace
 expansion, CLIK-MPS and the MPO products have no projection and stay
 deterministic there. v3 holds a sector by QN blocks, and the sketch has
@@ -12432,6 +12437,31 @@ none. Two things were tried and dropped: a sketch inside the charge blocks
 for every sum (as `blockkpm.py` does for KPM) is slower than the dense one
 with the projection up to a bond dimension of 64 and equal at 100, and one
 number of samples per bond gains less than 2%.
+
+**The exponential by its Chebyshev expansion** (`mpsalgebratk/chebexp.py`).
+With x = (H-e)/w, e and w the middle and the half width of the band,
+exp(tau H) = exp(tau e) sum_n c_n T_n(x), c_n = (2 - delta_n0) I_n(tau w). The
+vectors T_n(x)|psi> come from the recursion of KPM, each one sketched sum
+(`Chain.combination`, sum_k (a_k H + b_k)|x_k>, on both sessions), and the
+result is one more sum. A step takes |z| = |tau| w up to 4 for an imaginary
+tau and up to 1 for a real one, where the terms are larger than their sum.
+The coefficients c_n fall faster than exponentially beyond n = |z|, so T_n is
+truncated at the cutoff divided by the square of the largest coefficient
+from n on, at most 1e-4. Without this the last vectors, the most entangled
+ones, cost more than all the others. J1-J2 chain of 20 spins on v3 at
+`maxm=60`, one core, time and error against `maxm=240`:
+
+| tau | 8 factors per step (before) | Chebyshev |
+|---|---|---|
+| -0.5 | 0.48 s, 2.6e-5 | 0.16 s, 6.1e-6 |
+| -1j | 0.90 s, 5.9e-5 | 0.44 s, 7.8e-6 |
+| -3j | 32.4 s, 1.6e-4 | 8.2 s, 7.3e-5 |
+
+`evolve_WF` takes one recursion for all the times inside a step
+(`chebexp.evolve`): 41 times up to t=4 on 20 spins at `maxm=60` take 32 to
+37 s on v3 against 113 to 170 s, and 3.9 s against 12 s on 12 spins on
+`"python"`, 2e-7 from ED in the return amplitude (1e-7 before).
+v2 has no such sum and keeps the factors.
 
 **On a device** `kpmdevice.py` has its own kernels (`_sketched_step`), one
 per site. The last sweep carries the metric of the left part, so nothing is

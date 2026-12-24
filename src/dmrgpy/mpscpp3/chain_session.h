@@ -2477,6 +2477,36 @@ class Chain
         return out;
         }
 
+    // sum_k (a_k A + b_k)|x_k> at maxm_/cutoff_: one sketched sum, truncated
+    // once, where the session takes the sketch, and the applies and then the
+    // sum elsewhere. A zero coefficient costs nothing. As "python"'s
+    // Chain.combination.
+    MPS
+    combination(MPO const& A, std::vector<MPS> const& xs,
+                std::vector<Cplx> const& a, std::vector<Cplx> const& b) const
+        {
+        if (xs.empty() || xs.size()!=a.size() || xs.size()!=b.size())
+            throw std::invalid_argument("Chain::combination: need as many coefficients of each kind as states, at least one");
+        for (auto const& x : xs) require_sites(A,x,"combination");
+        std::vector<sketch::Term> t;
+        for (size_t k=0;k<xs.size();++k) if (a[k]!=Cplx(0)) t.push_back({a[k],&A,&xs[k]});
+        for (size_t k=0;k<xs.size();++k) if (b[k]!=Cplx(0)) t.push_back({b[k],nullptr,&xs[k]});
+        if (t.empty()) return scale_mps(xs[0],0.0);
+        if (t[0].K && takes_sketch())
+            {
+            std::mt19937_64 own(0);
+            return sketch::compress_sum(t,maxm_,cutoff_,sketch_rng(own));
+            }
+        std::vector<MPS> ys;
+        std::vector<Cplx> cs;
+        for (auto const& z : t)
+            {
+            ys.push_back(z.K ? apply_mpo(A,*z.x,{"MaxDim",maxm_,"Cutoff",cutoff_}) : *z.x);
+            cs.push_back(z.c);
+            }
+        return sum_mps_weighted(ys,cs);
+        }
+
     // ||A x - b|| formed exactly, which is how mpsalgebra.check_bicgstab
     // measures a BiCGSTAB answer: A x with nothing truncated
     // (exact_apply_mpo, bond dimension D_A D_x), the direct sum with -b

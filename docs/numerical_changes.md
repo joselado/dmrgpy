@@ -6757,3 +6757,12 @@ more, BiCGSTAB and ROOTN take the random sketch now, projected on the
 sector. Where `maxm` cuts, the numbers move within the error of the
 truncation (`tests/test_sketch_sector.py`). `compress_method="deterministic"`
 gives the old ones.
+
+## exponential() by a Chebyshev expansion, 2026-12-24
+
+On v3 and `"python"`, `exponential(tau*h, wf)` without `nt` and `nt0`, and
+`evolve_WF` without `dt`, sum the Chebyshev expansion of the exponential.
+The error of one exponential is 2 to 8 times
+smaller than before where the cutoff sets it (6e-6 against 2.6e-5 for tau=-0.5
+on 20 spins), and the same where `maxm` cuts
+(`tests/test_sketch_sector.py::test_exponential_matches_the_dense_one`).

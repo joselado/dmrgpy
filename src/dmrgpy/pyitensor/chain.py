@@ -1931,6 +1931,32 @@ class Chain:
         return sum_many(terms, cutoff=self.cutoff, maxdim=self.maxm,
                         method=method)
 
+    def combination(self, A, wfs, a, b):
+        """sum_k (a_k A + b_k)|wfs_k> at the session's cutoff/maxm, A an MPO
+        of this session: one sketched sum, truncated once, where the session
+        takes the sketch (set_compress_method), and the applies and then
+        the sum elsewhere. A zero coefficient costs nothing. As mpscpp3's
+        Chain::combination."""
+        wfs = list(wfs)
+        if not wfs or len(wfs) != len(a) or len(wfs) != len(b):
+            raise ValueError("combination: need as many coefficients of each "
+                             "kind as states, at least one")
+        for w in wfs:
+            self._check_wf_sites(w, "combination")
+        applied = [(complex(c), w) for c, w in zip(a, wfs) if c != 0]
+        plain = [(complex(c), w) for c, w in zip(b, wfs) if c != 0]
+        if not applied and not plain:
+            return wfs[0] * 0.0
+        terms = ([(c, A, w) for c, w in applied]
+                 + [(c, None, w) for c, w in plain])
+        if applied and self._takes_sketch():
+            out = self._sketched_sum(terms, self.cutoff, self.maxm)
+            if out is not None:
+                return out
+        states = ([self._apply_mpo(A, w) for _, w in applied]
+                  + [w for _, w in plain])
+        return self.sum_mps_weighted(states, [t[0] for t in terms])
+
     def residual_norm(self, terms, x, b):
         """||A x - b|| for the operator A of `terms`, with A x and the
         difference formed exactly, nothing truncated, and the norm read

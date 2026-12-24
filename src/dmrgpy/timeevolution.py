@@ -10,10 +10,13 @@ def evolve_WF(h,wf,ts=np.linspace(0.,10.,10),dt=None):
     if isinstance(wf,State): # ED version
         return [wf.MBO.exponential(1j*t*h,wf.copy()).copy() for t in ts]
     elif type(wf)==MPS: # DMRG version
-        from .mpsalgebra import exponential_dmrg
+        from .mpsalgebra import exponential_dmrg, exponentials_dmrg
         from .thermal import band_edges
         wfout = []
         if len(ts)==0: return wfout
+        if dt is None: # one expansion for all the times inside a step
+            out = exponentials_dmrg(wf.MBO,h,wf,[1j*t for t in ts])
+            if out is not None: return out
         edges = band_edges(wf.MBO,h) # once for all the times
         wf0,t0 = wf.copy(),0.0
         for t1 in ts:
