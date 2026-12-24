@@ -537,6 +537,7 @@ class Many_Body_Chain():
       self.e0 = None
       self._gs_solver_key = None
       self._gs_injected = None
+      self._gs_promoted = None # see groundstate.promoted_sector()
       self._gs_supplied = False
       self._dcex_excited_cache = None
       self._sector_states_cache = None
@@ -850,6 +851,7 @@ class Many_Body_Chain():
           pending = groundstate.pending_injection(self)
           current = groundstate.gs_is_current(self)
           supplied = groundstate.state_supplied(self)
+          left = dict(self.conserved_sector)
           self.wf0 = self.promote_mps(self.wf0) # while still in the sector
           self.conserved_sector = None
           self._drop_ED_obj()
@@ -858,6 +860,7 @@ class Many_Body_Chain():
           if self.wf0 is not None and (pending is not None or current):
               groundstate.mark_injected(self,self.wf0,
                       reconverge=(pending=="reconverge"),supplied=supplied)
+              self._gs_promoted = (left,self.wf0) # what SECTOR refers to
           return
       if self._session is None:
           # No live session to promote: the sector was only ever recorded
@@ -875,6 +878,7 @@ class Many_Body_Chain():
       pending = groundstate.pending_injection(self)
       current = groundstate.gs_is_current(self)
       supplied = groundstate.state_supplied(self)
+      left = dict(self.conserved_sector)
       self._session.promote_to_dense()
       self._site_epoch = self._site_epoch + 1 # the session has other sites
       self.conserved_sector = None
@@ -901,6 +905,7 @@ class Many_Body_Chain():
       if self.wf0 is not None and (pending is not None or current):
           groundstate.mark_injected(self,self.wf0,
                   reconverge=(pending=="reconverge"),supplied=supplied)
+          self._gs_promoted = (left,self.wf0) # what SECTOR refers to
       elif hasattr(self._session,"drop_promoted_gs"):
           # a setting changed since the solve: its energy answers no more
           self._session.drop_promoted_gs()
@@ -1131,6 +1136,12 @@ class Many_Body_Chain():
       MO = groundstate.own_operator(self,MO)
       if restart: self.restart() # restar the calculation
       else:
+          if groundstate.pending_injection(self)=="skip":
+              # a state that no read has taken yet belongs to the old
+              # Hamiltonian too: it is a start now and not the answer
+              groundstate.mark_injected(self,self.wf0,reconverge=True,
+                                        supplied=False)
+              self.skip_dmrg_gs = False
           groundstate.mark_warm_start(self) # the julia_live warm start
           self.computed_gs = False
           self.has_ED_obj = False
@@ -2019,8 +2030,16 @@ class Many_Body_Chain():
       the next read solved from a random start and replaced it. wf=None
       drops the state that was set, also when it was read already, so the
       next read solves from a fresh start. Nothing is
-      computed here. See groundstate.mark_injected() for the mechanism."""
-      if wf is None:
+      computed here. See groundstate.mark_injected() for the mechanism.
+
+      On a chain that answers by ED, `wf` is an ED state and goes to the ED
+      object, as with set_gs() and gs_energy(wf0=wf): reconverge=True leaves
+      the exact ground state, and an MPS raises TypeError."""
+      from .mode import resolve_mode
+      if wf is not None and resolve_mode(self)=="ED":
+        if reconverge: groundstate.unit_copy(wf) # refuse a zero state
+        groundstate.ed_ground_state(self,wf0=wf,reconverge=bool(reconverge))
+      elif wf is None:
         # a set state that was read, or swept from, is the session's too, and
         # an eigenstate of H does not leave the sweeps that start from it
         if hasattr(self._session,"clear_wavefunction"):

@@ -186,7 +186,11 @@ def _quantum_numbers(self, clone, sector, conserve, state_charges=False):
             "another submode.")
     if sector is not None:
         sector = {str(k): int(v) for k, v in dict(sector).items()}
-    chain_sector = dict(self.conserved_sector or {})
+    from . import groundstate
+    # after promote_to_dense() the chain keeps the state of the sector it
+    # left, and that sector is the reference as long as it holds the state
+    chain_sector = dict(self.conserved_sector
+                        or groundstate.promoted_sector(self) or {})
 
     if conserve is not None:
         names = tuple(conserve)
