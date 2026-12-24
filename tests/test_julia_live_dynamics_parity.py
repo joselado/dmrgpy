@@ -262,8 +262,8 @@ def test_one_site_chain_falls_back_to_ed():
     assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"), abs=1e-12)
     assert sc.gs_energy() == pytest.approx(-0.5 * np.hypot(0.8, 0.3),
                                            abs=1e-12)
-    with pytest.raises(RuntimeError, match="n=1"):
-        sc.gs_energy_generalized(sc.Sz[0] * 0 + 1.0)
+    assert sc.gs_energy_generalized(sc.Sz[0] * 0 + 2.0) == pytest.approx(
+        -0.25 * np.hypot(0.8, 0.3), abs=1e-12)
 
 
 def test_non_hermitian_excited_states_n1_is_the_ground_state():

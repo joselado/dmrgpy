@@ -172,7 +172,8 @@ lam = fc.gs_energy_generalized(A)   # smallest lambda
 
 DMRG solves this directly, with no inverse of $A$, and then checks that
 $\lambda$ is the smallest one: the lowest eigenvalue of $H-\lambda A$ has
-to be zero. A warning says when it is not. After this call the
+to be zero. A warning says when it is not. For small chains `mode="ED"`
+solves the full matrices. After this call the
 chain stores the generalized eigenstate as its ground state, and
 `fc.gs_energy()` returns its energy
 $\langle\psi|H|\psi\rangle/\langle\psi|\psi\rangle$, which is not

@@ -6795,6 +6795,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   the quench from the thermal state of the Hamiltonian of the chain,
   evolved with `h1`, on v3, `"python"` and ED, also in a conserved sector
   (`tests/test_thermal_quench.py`).
+- `gs_energy_generalized` raised on ED, on v3 below 3 sites and on one site.
+  For a Hermitian H it is a dense solve there now
+  (`tests/test_dmrg_generalized.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

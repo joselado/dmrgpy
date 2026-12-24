@@ -95,19 +95,19 @@ def test_two_sites_is_still_real_dmrg_on_pyitensor():
                                                       abs=1e-6)
 
 
-def test_generalized_solver_refuses_a_one_site_chain_rather_than_guessing():
-    """Same two-site limit, different consequence. `gs_energy_generalized`
-    has no ED fallback, and its outer self-consistent iteration still
-    returns a lambda -- the Rayleigh quotient of a state no sweep ever
-    touched -- so a one-site chain came back with a silently wrong number
-    (-0.3049 against an exact -0.5) rather than an obvious failure. It
-    raises now, on the non-Hermitian path too: NH-DMRG escapes ITensor
-    v3's short-chain abort because it never calls `dmrg()`, but its own
-    sweep is two-site as well, so it does not escape this."""
+def test_generalized_solver_of_a_one_site_chain():
+    """One site has no two-site update, and the self-consistent iteration
+    returned the Rayleigh quotient of a state no sweep ever touched
+    (-0.3049 against an exact -0.5). A Hermitian H goes to ED, as for
+    gs_energy(), and a non-Hermitian one, whose sweep is two-site too,
+    raises."""
     for h in ("hermitian", "non_hermitian"):
         sc = spinchain.Spin_Chain(["S=1/2"], itensor_version="python")
         sc.set_hamiltonian(0.8 * sc.Sz[0]
                            + (0.6j if h == "non_hermitian" else 0.6) * sc.Sx[0])
+        if h == "hermitian":
+            assert sc.gs_energy_generalized(sc.Id) == pytest.approx(-0.5)
+            continue
         with pytest.raises(RuntimeError, match="two-site DMRG"):
             sc.gs_energy_generalized(sc.Id)
 
