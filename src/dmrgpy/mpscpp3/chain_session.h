@@ -4668,7 +4668,9 @@ class Chain
     // expansion before the sweeps when a term of A skips a site and a
     // bond of wf is below full (start_takes_expansion): from Cdag_0|GS>
     // of a Hubbard chain the sweeps never opened its first bond, and
-    // <b|x> of z - H was 0.76 off on 4 sites (2026-12-18b audit).
+    // <b|x> of z - H was 0.76 off on 4 sites (2026-12-18b audit). Once a
+    // sweep does not improve and the bonds of x are below maxm_, each
+    // further sweep is preceded by an expansion (linear_solve's widen).
     std::pair<MPS,std::vector<double>>
     apply_inverse_sweep(std::vector<MOTerm> const& terms, MPS const& wf,
                         double tol, int nsweeps) const
@@ -4684,15 +4686,26 @@ class Chain
         MPS best = x;
         bool have = false;
         double best_res = std::numeric_limits<double>::infinity();
+        bool wide = false;
+        MPO K = A;
         for (int k=0;k<nsweeps;++k)
             {
             SweepStats st;
+            if (wide) x = expand_start(K,x);
             galerkin_sweep(x,wf,A,0.0,1.0,1.0,maxm_,1E-10,30,300,false,st);
             double res = residual_with(A,x,wf);
             history.push_back(res);
             bool improved = res<0.9*best_res;
             if (res<best_res) { best = x; best_res = res; have = true; }
-            if (res<=tol || !improved) break;
+            if (res<=tol) break;
+            if (!improved)
+                {
+                if (wide || maxLinkDim(x)>=maxm_) break;
+                wide = true;
+                auto ampo = ampo_from_terms(terms);
+                ampo += -innerC(wf,A,wf)/innerC(wf,wf).real(),"Id",1;
+                K = to_mpo_unit(ampo);
+                }
             }
         if (!have) best = x;
         return {best,history};

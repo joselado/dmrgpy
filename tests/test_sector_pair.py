@@ -75,3 +75,17 @@ def test_correction_vector_of_one_particle(version):
     exact = _exact(make, 1)
     assert all(info["converged"])
     assert np.max(np.abs(y - exact)) < 1e-4*np.max(np.abs(exact))
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_inverse_by_sweeps_on_one_particle(version):
+    """applyinverse by two-site sweeps on the same state: the residual
+    stalled at 0.26 of the right-hand side."""
+    s, _, _, sector, _ = _fermions(version)
+    s.set_conserved_sector(**sector)
+    c = _fermions(version)[0]
+    c.inverse_solver = "sweep"
+    b = c.C[3]*c.import_mps(s.get_gs())
+    A = (s.gs_energy() + 3 + 0.3j) - c.hamiltonian
+    r = A*c.applyinverse(A, b) + (-1)*b
+    assert abs(r.dot(r)) < 1e-8*abs(b.dot(b))

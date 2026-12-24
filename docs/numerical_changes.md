@@ -6746,3 +6746,6 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   converge (they warned), they now do. On 6 sites with C_3 on a state of two
   particles the curve was 8e-2 of its peak off at omega=3, and is 2e-6 off
   (`tests/test_sector_pair.py::test_correction_vector_of_one_particle`).
+- `applyinverse` by two-site sweeps (`inverse_solver="sweep"`, the default for
+  a shifted Hermitian H): the same cure, from a residual of 0.26 to 1e-11 on
+  that state (`::test_inverse_by_sweeps_on_one_particle`).

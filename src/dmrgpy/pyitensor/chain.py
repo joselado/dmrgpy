@@ -2851,9 +2851,17 @@ class Chain:
             if not self._start_takes_expansion(terms, x, self.maxm):
                 return x
             return self._expand_start(A, x, "applyinverse")
+
+        K = []
+
+        def widen(x):
+            if not K:
+                K.append(self._minus_energy(terms, A, wf))
+            return self._expand_start(K[0], x, "applyinverse")
         x, history = linear_solve(wf, A, self.cutoff, self.maxm, float(tol),
                                   nsweeps=int(nsweeps),
-                                  sketch=self._takes_sketch(), expand=expand)
+                                  sketch=self._takes_sketch(), expand=expand,
+                                  widen=widen)
         return x, history
 
     def resolvent_correlator(self, terms_h, terms_b, terms_a, wf, zs, maxdim,

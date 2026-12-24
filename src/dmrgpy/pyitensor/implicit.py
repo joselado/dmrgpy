@@ -53,6 +53,7 @@ from .tensor import ITensor, contract_many, dag
 from .index import Index
 from .mpsalgebra import inner, applyMPO
 from .mpsalgebra import sum as mps_sum
+from .mpscontainer import _link_at
 from .grading import LOSS_TOL, _site_array, block_svd
 from .svd import thin_svd
 from .nhdmrg import _sector_bond
@@ -531,7 +532,8 @@ def _residual(A, x, psi, sketch=False):
 
 
 def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
-                 krylov=30, maxiter=300, x0=None, sketch=False, expand=None):
+                 krylov=30, maxiter=300, x0=None, sketch=False, expand=None,
+                 widen=None):
     """x solving A x = psi for an MPO A, by two-site sweeps: at each bond
     the two-site tensor of x solves the projected problem
     A_eff theta = P[psi] by restarted GMRES, A_eff the two-site effective
@@ -551,7 +553,11 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
     start. expand, when given, is a function applied to a start that does
     not meet tol, before the sweeps (the start rule of a site-skipping A,
     Chain.apply_inverse_sweep); it returns the same state with its
-    centre on site 1."""
+    centre on site 1. widen is one that adds bond directions to x: once a
+    sweep no longer improves and the bonds are below maxdim, it is applied
+    before each further sweep, and only then the same test ends the solve.
+    Without it the sweeps of an x of small rank stall for an indefinite A
+    (resolvent.py's WIDEN_AFTER): 0.26 on 6 sites with one particle."""
     x = _fresh_copy(x0 if x0 is not None else psi)
     x.position(1)
     history = [_residual(A, x, psi, sketch)]
@@ -560,7 +566,10 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
     if expand is not None:
         x = expand(x)
     best, best_res = None, np.inf
+    n, wide = x.length(), False
     for _ in range(int(nsweeps)):
+        if wide:
+            x = widen(x)
         _galerkin_sweep(x, psi, A, 0.0, 1.0, 1.0, 0.0, cutoff, maxdim,
                         local_tol, krylov, maxiter)
         res = _residual(A, x, psi, sketch)
@@ -568,8 +577,13 @@ def linear_solve(psi, A, cutoff, maxdim, tol, nsweeps=10, local_tol=1e-10,
         improved = res < 0.9 * best_res
         if res < best_res:
             best, best_res = x.copy(), res
-        if res <= tol or not improved:
+        if res <= tol:
             break
+        if not improved:
+            if wide or widen is None or max(
+                    _link_at(x, i, i + 1).dim for i in range(1, n)) >= maxdim:
+                break
+            wide = True
     if best is None:  # nsweeps = 0: nothing was swept
         best = x
     return best, history
