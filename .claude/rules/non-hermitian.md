@@ -130,6 +130,10 @@ below.
   (`test_audit_2026_12_23_nonherm.py::test_ed_correlator_measures_the_given_state`,
   `::test_ed_nh_kpm_refuses_a_state_with_no_left_partner`). That KPM keeps
   H and H^dagger sparse (`::test_nh_kpm_sparse_dagger_is_the_dense_one`).
+- The small projected eigenproblems go through `algebra/smalleig.py`, which
+  solves again after a failed LAPACK iteration and refuses NaN by name:
+  `np.linalg.eigh` does not look for NaN, and answers with "Eigenvalues did not
+  converge" (`test_arpacktk_iram.py::test_small_eigenproblem_after_a_failed_iteration`).
 - Ritz levels closer than their residuals are separated one by one before
   the lowest is taken (`nhlevels._refine`), since the Ritz value of their
   mixture can lie below both; do NOT take the smallest Ritz value of such a

@@ -61,6 +61,7 @@ import numpy as np
 
 from . import imaginarytime as it
 from . import mps
+from .algebra import smalleig
 from .multioperatortk.staticoperator import symbolic
 
 TAU = 400.0      # the end of the grid, in units of 1/(largest coefficient of H)
@@ -264,10 +265,10 @@ def _rayleigh_ritz(snaps, H):
     S, M, Q = _gram(snaps, snaps), _gram(snaps, Hs), _gram(Hs, Hs)
     if not any(np.any(x.imag != 0) for x in (S, M, Q)):
         S, M, Q = S.real, M.real, Q.real  # real levels come out real
-    w, U = np.linalg.eigh(S)
+    w, U = smalleig.eigh(S)
     keep = w > GRAM_FLOOR * w.max()
     X = U[:, keep] / np.sqrt(w[keep])
-    th, Y = np.linalg.eig(X.conj().T @ M @ X)
+    th, Y = smalleig.eig(X.conj().T @ M @ X)
     C = X @ Y
     out = []
     for j in range(len(th)):
