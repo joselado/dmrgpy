@@ -83,7 +83,9 @@ that must not change the answer (units, order of the sites, gauge), hunts 13
 and 14 followed states and chains through a sequence of calls, and hunt 15 read
 every stored answer and its key. The full suite was not run on
 these commits. Its durable rules are in the rule files, each
-with its test in `tests/test_audit_2026_12_23_*.py`. One more record is not
+with its test in `tests/test_audit_2026_12_23_*.py`. The record
+`docs/audit_2026_12_24_review.md` is the review of the night of 2026-12-24
+(11 findings, all fixed or refused). One more record is not
 a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below).
