@@ -2450,7 +2450,9 @@ class Chain:
         herm = mpo_is_hermitian(Hshift)  # once, not per step; see tdvp_step
         nexpand = (START_GSE_STEPS if
                    self._start_takes_expansion(terms_h, psi1, self.maxm) else 0)
-        envs = {}  # the environments one step hands the next, see tdvp_step
+        # the environments one step hands the next, see tdvp_step, and what is
+        # measured on the state (qntdvp.py)
+        envs = {"bras": [psi2]}
         correlator = []
         for it in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),
@@ -2459,7 +2461,7 @@ class Chain:
             correlator.append(inner(psi2, psi1))
             if it < nexpand:
                 psi1 = self._expand_start(Hshift, psi1, "TDVP")
-                envs = {}
+                envs = {"bras": [psi2]}
             psi1 = _tdvp_step_fn(psi1, Hshift, dt, cutoff=self.cutoff, maxdim=self.maxm, niter=50,
                                  hermitian=herm, env_cache=envs,
                                  charges=self._site_charges())
@@ -2493,7 +2495,9 @@ class Chain:
         psi = wf.copy()
         norm0 = np.sqrt(abs(inner(psi, psi)))
         herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
-        envs = {}  # the environments one step hands the next, see tdvp_step
+        # the environments one step hands the next, see tdvp_step, and what is
+        # measured on the state (qntdvp.py)
+        envs = {"observable": A}
         correlator = []
         for _ in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),

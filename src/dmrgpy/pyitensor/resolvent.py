@@ -177,7 +177,7 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
         from . import blockresolvent
         cache = {} if cache is None else cache
         blocky = blockresolvent.start(y, b, H, z, cutoff, maxdim, charges,
-                                      cache, strict=True)
+                                      cache, bra=a, strict=True)
     if expand is not None and y0 is None and blocky is None:
         start = y
         y = expand(y)
@@ -194,7 +194,7 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
             y, blocky, on_blocks = widen(y), None, False
         if on_blocks and blocky is None and k == int(expanded):
             blocky = blockresolvent.start(y, b, H, z, cutoff, maxdim, charges,
-                                          cache)
+                                          cache, bra=a)
         if blocky is not None:
             blocky.sweep(y, cutoff, maxdim, local_tol, maxiter, stats)
         else:

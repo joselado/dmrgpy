@@ -840,11 +840,12 @@ class _SplitState(object):
     steps restore, the sign of its steps (+1 for e^{-i(H-E0)dt}, -1 for
     e^{+i(H-E0)dt}), the steps done, how many of the first steps take the
     start expansion, and the environments one "python" step hands the
-    next."""
-    def __init__(self,psi,norm0,sign,nexpand):
+    next, with the states it is overlapped with (pyitensor/qntdvp.py)."""
+    def __init__(self,psi,norm0,sign,nexpand,bras):
         self.psi,self.norm0,self.sign,self.nexpand = psi,norm0,sign,nexpand
         self.k = 0
-        self.envs = {}
+        self.bras = bras
+        self.envs = {"bras":bras}
 
 
 def _mps_norm(session,psi):
@@ -935,7 +936,7 @@ def _split_stepper(self,Hop,dt):
                         "the start; use tevol_method='TDVP_GSE'",
                         RuntimeWarning,stacklevel=8) # the chain method's caller
                 st.nexpand = 0
-            st.envs = {}
+            st.envs = {"bras":st.bras}
         if python: kw_step = {"hermitian":herm,"env_cache":st.envs}
         else: kw_step = {}
         if method in ("TDVP","AUTO"):
@@ -946,7 +947,7 @@ def _split_stepper(self,Hop,dt):
             if st.k < self.tdvp_gse_sweeps:
                 psi = expand(psi,self.tdvp_gse_krylov_order,
                              self.tdvp_gse_cutoff,0,"TDVP_GSE")
-                st.envs = {}
+                st.envs = {"bras":st.bras}
                 if python: kw_step["env_cache"] = st.envs
             psi = s.tdvp_step(Hop,psi,d,1,**kw_step)
         n = _mps_norm(s,psi)
@@ -1053,7 +1054,7 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
     def state(psi,norm0,sign):
         nexpand = START_GSE_STEPS if (takes and
                 _below_full_bonds(self,psi)) else 0
-        return _SplitState(psi,norm0,sign,nexpand)
+        return _SplitState(psi,norm0,sign,nexpand,[y0,x0])
     py = px = None
     if canonical.conjugation_sign(h)==1:
         py = _conjugation_phase(s,y0)

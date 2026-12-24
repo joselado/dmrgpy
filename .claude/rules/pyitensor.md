@@ -136,7 +136,22 @@ below.
 - The late sweeps of a plain ground state run on charge blocks
   (`qndmrg.plain_sweeps`), after one dense sweep at the full `maxm`, and only
   when two-site updates can open every charge; do NOT drop that test
-  (`test_block_plain_gs.py`).
+  (`test_block_plain_gs.py`). A first-neighbor term counts there only from
+  `blocks.NEAR_SHARE` of the longer term it covers: at 1e-10 to 0.01 of it
+  the energy was up to 8e-5 too high
+  (`test_block_review.py::test_a_weak_first_neighbor_term_opens_no_charge`).
+- A block route drops the part of a state outside its charge only when that
+  part is rounding, or when what is measured cannot see it to first order
+  (`blocks.blind`; the bra and the observable go with `env_cache`, and `bra=`
+  in `blockresolvent.start`). Do NOT judge by its weight alone: a response
+  linear in an amplitude of 1e-5 became exactly zero
+  (`test_block_review.py::test_response_to_a_weak_kick`,
+  `::test_correction_vector_of_a_small_part`).
+- The correction vector skips the expansion of its start only when no term of
+  H skips a site (`PlainCharges.skips`); do NOT read this off the charges
+  that move, since S^- of a spin moves no N_f: 0.71 of the peak off on an
+  electron coupled to spins
+  (`test_block_review.py::test_correction_vector_of_an_electron_coupled_to_spins`).
 - The block-sparse ground state of a `"python"` sector (`qndmrg.py`, on
   only where `qndmrg.extra_charge` finds no charge beyond the sector's)
   takes its MPO from the automaton compressed by charge blocks, never from
@@ -738,7 +753,8 @@ back as an ordinary dense MPS after every step. What is load-bearing:
   site is the part of H that does not conserve it (`MPO_TOL`).
 - A state that is not of definite charge (Sx|GS>, a product state along x,
   a ground state that is not converged) takes the dense step. The tolerance
-  of the first step is strict (`LEAK_CUTOFFS` times the cutoff, `LEAK_MAX`).
+  of the first step is strict (`LEAK_BLIND`, and `LEAK_CUTOFFS` times the
+  cutoff, `LEAK_MAX`, where `blocks.blind` allows it).
   Do NOT widen it: the norm lost is a part of the state.
 - The conversion is cut by the rule of the step (`_right_canonicalize`).
   Without it the small admixtures open directions of their own on every

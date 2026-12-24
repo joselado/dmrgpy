@@ -39,6 +39,11 @@ _ZERO = 1e-15
 # The share of the cutoff that the sweep reading the charges of a state may
 # drop per bond.
 FORWARD_CUT = 0.1
+# The strength of a first-neighbor term, relative to a longer one that moves
+# the same charge, from which the block sweeps rely on it (sweeps_open_charges).
+# On chains of 20 and 30 sites the block sweeps ended up to 8e-5 above the
+# dense ones at 1e-10 to 0.01, 2e-6 at 0.1 and 2e-8 at 0.2.
+NEAR_SHARE = 0.3
 # The cost of one term of the block matvec beyond its products, in complex
 # multiplications (5 to 8 microseconds at 5e9 per second), and in real ones.
 TERM_COST = 3.0e4
@@ -89,11 +94,11 @@ def sweeps_open_charges(sites, terms, keys, strict=False):
     charge between sites further apart (the hopping of one spin on a chain
     that stores up and down modes on alternate sites) opens nothing on the
     bonds it crosses, unless a first-neighbor term moves the same charge
-    across each of them (J1-J2). keys are the charges
-    of the site states that H conserves. Read off the site operators, so a
-    Jordan-Wigner string, which is diagonal, does not count. False when a
-    term moves charge on more than two sites, and with strict=True also when
-    one moves it further than to the next site."""
+    across each of them (J1-J2), with at least NEAR_SHARE of its strength.
+    keys are the charges of the site states that H conserves. Read off the
+    site operators, so a Jordan-Wigner string, which is diagonal, does not
+    count. False when a term moves charge on more than two sites, and with
+    strict=True also when one moves it further than to the next site."""
     seen = {}
 
     def moves(i, names): # the charges the product of the names moves
@@ -106,8 +111,8 @@ def sweeps_open_charges(sites, terms, keys, strict=False):
             seen[(i, names)] = frozenset(
                 abs(int(x)) for x in keys[i - 1][r] - keys[i - 1][c]) - {0}
         return seen[(i, names)]
-    near, far = set(), []
-    for _, factors in terms:
+    near, far = {}, {}
+    for c, factors in terms:
         by_site = {}
         for name, i in factors:
             by_site.setdefault(int(i), []).append(name)
@@ -118,10 +123,38 @@ def sweeps_open_charges(sites, terms, keys, strict=False):
         if len(found) == 2:
             (i, m), (j, _) = found
             if j == i + 1:
-                near.update((i, x) for x in m)
+                to, bonds = near, (i,)
             else:
-                far.extend((k, x) for k in range(i, j) for x in m)
-    return not far if strict else all(f in near for f in far)
+                to, bonds = far, range(i, j)
+            for k in bonds:
+                for x in m:
+                    to[(k, x)] = max(to.get((k, x), 0.0), abs(c))
+    if strict:
+        return not far
+    return all(near.get(k, 0.0) >= NEAR_SHARE*c for k, c in far.items())
+
+
+def blind(keys, target, tol, cutoff, bras=None, observable=None):
+    """Whether what is measured on a state cannot see, to first order, a
+    part of it outside the charge target. The weight of that part, at most
+    tol, is quadratic in its amplitude, but <psi|O|psi> with an O that
+    changes the charge, or <bra|psi> with a bra of another charge, is
+    linear in it: 100 percent off for a weak kick (1 - 2i eps S^x)|GS> with
+    eps = 8e-6. bras are the MPS the state is overlapped with, each to have
+    the same charge up to tol, and observable an MPO, to conserve it. With
+    neither the answer is no."""
+    if bras is None and observable is None:
+        return False
+    if observable is not None and block_operator(observable, keys) is None:
+        return False
+    from .tdvp import _gauge_center
+    for bra in bras or ():
+        bra = bra.copy()
+        _gauge_center(bra, 1)
+        made = block_state(bra, keys, tol, cutoff)
+        if made is None or target not in made[0].bonds[made[0].n]:
+            return False
+    return True
 
 
 def charge_variance(psi, table):
@@ -158,6 +191,11 @@ class PlainCharges:
 
     def opened(self, keys, strict=False):
         return sweeps_open_charges(self.sites, self.terms, keys, strict)
+
+    def skips(self):
+        """Whether a term of H acts on sites that are not neighbors"""
+        from ..timedependent import terms_skip_a_site
+        return terms_skip_a_site(self.terms)
 
 
 # -- H ----------------------------------------------------------------------

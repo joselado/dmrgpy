@@ -91,14 +91,21 @@ class Solver:
         _blocks.write_dense(self.y, self.phys, psi)
 
 
-def start(y, b, H, z, cutoff, maxdim, charges, cache, strict=False):
+def start(y, b, H, z, cutoff, maxdim, charges, cache, bra=None,
+          strict=False):
     """The Solver of (z - H) y = b from the dense y, or None. charges is a
-    blocks.PlainCharges, cache a dict kept over the solves with one H and
-    one b. strict asks that no term of H moves charge further than to the
-    next site: such an H needs no expansion of the start."""
+    blocks.PlainCharges, cache a dict kept over the solves with one H, one b
+    and one bra, the <a| of G = <a|y>, which has to lie in the charge of b:
+    G is linear in the part of b left out otherwise. strict asks that no
+    term of H skips a site: such an H needs no expansion of the start. The
+    charge that a term moves does not tell, since it can act on a site
+    without moving a charge that H conserves (S^- of a spin coupled to an
+    electron, 0.7 of the peak off when H conserves N_f only)."""
     n = y.length()
     if (not ENABLED or charges is None or not charges.tables or n < 3
             or (ENABLED != "always" and maxdim < MIN_BOND)):
+        return None
+    if strict and charges.skips():
         return None
     for keys, op in _blocks.operator_plans(H, charges.tables, cache):
         if not charges.opened(keys, strict):
@@ -107,8 +114,12 @@ def start(y, b, H, z, cutoff, maxdim, charges, cache, strict=False):
         source = cache.setdefault("source", {})
         name = tuple(int(q) for k in keys for q in k)
         if name not in source:
-            source[name] = _read(b, keys, SOURCE_LEAK,
-                                 SOURCE_CUT*float(cutoff))
+            made = _read(b, keys, SOURCE_LEAK, SOURCE_CUT*float(cutoff))
+            if made and bra is not None and bra is not b:
+                other = _read(bra, keys, SOURCE_LEAK, float(cutoff))
+                if not other or other[0].bonds[n] != made[0].bonds[n]:
+                    made = None
+            source[name] = made
         made = source[name] and _read(y, keys, START_LEAK, cutoff)
         if not made or made[0].bonds[n] != source[name][0].bonds[n]:
             continue

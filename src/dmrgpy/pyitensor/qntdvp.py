@@ -11,9 +11,12 @@ the chain needs no conserved sector.
 
 The charges are read off the tensors (blocks.py). The state is taken in
 block form only when the weight outside its heaviest charge is at most
-LEAK_CUTOFFS times the cutoff, and never above LEAK_MAX. A dense DMRG
-ground state of 20 to 40 sites has 1e-20 to 1e-10 there. A state with more
-of it (Sx|GS>, a product state along x) is evolved by the dense route.
+LEAK_BLIND, whose amplitude of 1e-8 is all that an observable can lose. A
+dense DMRG ground state of 20 to 40 sites has 1e-20 to 1e-10 there, so up
+to LEAK_CUTOFFS times the cutoff, and never above LEAK_MAX, is dropped too
+when the caller says what is measured and that cannot see it to first order
+(blocks.blind; "bras" and "observable" of env_cache). A state with more of
+it (Sx|GS>, a product state along x) is evolved by the dense route.
 
 The block form, the environments and the split are those of qndmrg.py.
 With LW and RW the block operators of the two sites of a bond, the forward
@@ -42,6 +45,9 @@ from .tdvp import _lanczos_expm_multiply, _shifted
 ENABLED = True
 # The largest weight outside its charge that a state may lose here.
 LEAK_MAX = 1e-9
+LEAK_BLIND = 1e-16
+# The share of the cutoff at which a state is read to find so little of it.
+BLIND_CUT = 1e-4
 LEAK_CUTOFFS = 100
 # The same for cutoff=0: rounding of a state of definite charge.
 LEAK_ROUND = 1e-18
@@ -187,8 +193,20 @@ def try_step(psi, H, dt, cutoff, maxdim, niter, shift, tables, cache):
     if ev is None:
         tol = max(LEAK_ROUND, min(LEAK_MAX, LEAK_CUTOFFS*float(cutoff)))
         for keys, op in plans:
-            made = _blocks.block_state(psi, keys, tol, float(cutoff),
-                                       dtype=complex)
+            made = None
+            if tol > LEAK_BLIND:
+                made = _blocks.block_state(psi, keys, LEAK_BLIND,
+                                           BLIND_CUT*float(cutoff),
+                                           dtype=complex)
+            if made is None:
+                made = _blocks.block_state(psi, keys, tol, float(cutoff),
+                                           dtype=complex)
+                if (made is not None and tol > LEAK_BLIND
+                        and not _blocks.blind(
+                            keys, next(iter(made[0].bonds[n])), tol,
+                            float(cutoff), cache.get("bras"),
+                            cache.get("observable"))):
+                    made = None
             if made is not None:
                 st, phys = made
                 break

@@ -343,7 +343,7 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     if self.itensor_version == "python":
         from .pyitensor.mpsalgebra import mpo_is_hermitian
         reuse = {"hermitian": mpo_is_hermitian(Hop.cpp_handle),
-                 "env_cache": {}}
+                 "env_cache": {"bras": [bras[0].cpp_handle]}}
     for k in range(nt+1):
         if bundle is not None:
             row = bundle.overlaps(wf_fwd.cpp_handle)
