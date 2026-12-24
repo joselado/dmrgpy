@@ -55,14 +55,14 @@ _QGRID = 2.0**20
 class _Local():
     """A d x d matrix acting on one digit, stored by columns"""
     def __init__(self,M,stride,d,k):
-        C = sparse.csc_matrix(np.asarray(M,dtype=np.complex128))
-        C.eliminate_zeros()
         self.M = np.asarray(M,dtype=np.complex128)
+        c,r = np.nonzero(self.M.T) # column by column
         self.stride = np.int64(stride)
         self.d = np.int64(d)
-        self.cols = (C.indptr.astype(np.int64),C.indices.astype(np.int64),
-                     C.data.astype(np.complex128))
-        self.nnz = C.nnz
+        self.cols = (np.searchsorted(c,np.arange(self.M.shape[1]+1)
+                                     ).astype(np.int64),
+                     r.astype(np.int64),self.M[r,c])
+        self.nnz = len(r)
         self.k = k # the digit
         self._adj = None
         # the nonzero entries as (row, column, value) arrays
@@ -99,7 +99,8 @@ def _terms(MO,obj):
     if not hasattr(obj,"local_operator"): return None
     strides = obj.digit_strides()
     dims = obj.localdim
-    made = dict() # (digit, bytes of the matrix) -> _Local, for this call
+    # (digit, stride, dimension, bytes of the matrix) -> _Local, kept on obj
+    made = obj.__dict__.setdefault("_local_made",dict())
     out = []
     for iop in multioperator._filter_small(MO.op):
         prods = [(complex(iop[0]),dict())]
@@ -121,7 +122,7 @@ def _terms(MO,obj):
                 M = dct[k]
                 if _is_eye(M): continue
                 if not np.any(M): zero = True ; break
-                key = (k,M.tobytes())
+                key = (k,int(strides[k]),int(dims[k]),M.tobytes())
                 if key not in made: made[key] = _Local(M,strides[k],dims[k],k)
                 fs.append(made[key])
             if not zero: out.append((c,fs))
@@ -333,17 +334,12 @@ def _placed(r,q,v,base,s):
         for (bi,si) in zip(base,s): yield bi+r,bi+q,si*v
 
 
-def place_terms(obj,terms):
-    """The full-space csr matrix of a list of (coefficient, list of
-    _Local on distinct digits). The terms on the same digits, and with the
-    same string, are first summed into the entries of one local matrix;
-    each entry then lands on every state of the other digits at once by
-    index arithmetic, with no product and no sum of full-space matrices
-    per term."""
-    strides = obj.digit_strides()
-    dims = [int(d) for d in obj.localdim]
-    N = obj.full_dimension()
-    order = [int(k) for k in np.argsort(-strides,kind="stable")]
+def _grouped(terms):
+    """The (coefficient, list of _Local) terms collected by the digits they
+    act on: {(core digits, string): [string factors, entries]}, the
+    entries as (row offset, column offset, value) arrays. The string, the
+    diagonal factors of a term that spans more than MAX_MERGED local
+    states, stays apart."""
     groups = dict() # (core digits, string) -> [string factors, entries]
     for c,fs in terms:
         if math.prod(int(f.d) for f in fs)<=MAX_MERGED: core,string = fs,[]
@@ -361,6 +357,21 @@ def place_terms(obj,terms):
             q = (q[:,None]+f.stride*fq).ravel()
             v = (v[:,None]*fv).ravel()
         groups.setdefault(key,[string,[]])[1].append((r,q,v))
+    return groups
+
+
+def place_terms(obj,terms):
+    """The full-space csr matrix of a list of (coefficient, list of
+    _Local on distinct digits). The terms on the same digits, and with the
+    same string, are first summed into the entries of one local matrix;
+    each entry then lands on every state of the other digits at once by
+    index arithmetic, with no product and no sum of full-space matrices
+    per term."""
+    strides = obj.digit_strides()
+    dims = [int(d) for d in obj.localdim]
+    N = obj.full_dimension()
+    order = [int(k) for k in np.argsort(-strides,kind="stable")]
+    groups = _grouped(terms)
     out = _Sum((N,N))
     diag = np.zeros(N,dtype=np.complex128)
     for (core,_),(string,parts) in groups.items():
@@ -389,11 +400,61 @@ def place_terms(obj,terms):
     return A
 
 
+def full_terms(obj,MO):
+    """The terms of the MultiOperator MO that place_terms and expectation
+    take, under the cap of a full-space build, or None when MO has a factor
+    with no local description"""
+    obj.check_full_space()
+    return _terms(MO,obj)
+
+
+def expectation(obj,terms,v):
+    """<v|A|v> on the full space for the operator A of place_terms, with no
+    matrix formed, or None when a term changes the state of too many digits
+    at once. For the terms on the same digits, v is an array X of the state
+    of these digits times the state of the rest, and each entry (r,q) of
+    their local matrix takes one scalar product of two rows of X."""
+    strides = obj.digit_strides()
+    dims = [int(d) for d in obj.localdim]
+    N = obj.full_dimension()
+    order = [int(k) for k in np.argsort(-strides,kind="stable")]
+    groups = _grouped(terms)
+    for core,_ in groups:
+        if math.prod(dims[k] for k in core)>MAX_MERGED: return None
+    v = np.asarray(v).reshape(-1)
+    out = 0j
+    for (core,_),(string,parts) in groups.items():
+        r,q,val = _merge(parts,N)
+        if len(val)==0: continue
+        shape,at,rest = [],[],1 # the digits between two core ones are one axis
+        s = np.ones(1) # the string on the states of the rest
+        values = {f.k:np.diag(f.M) for f in string}
+        for k in order:
+            if k in core:
+                shape += [rest,dims[k]]
+                at.append(len(shape)-1)
+                rest = 1
+                continue
+            rest *= dims[k]
+            if k in values: s = (s[:,None]*values[k]).ravel()
+            elif string: s = np.repeat(s,dims[k])
+        X = np.moveaxis(v.reshape(shape+[rest]),at,range(len(at)))
+        X = X.reshape(math.prod(dims[k] for k in core),-1)
+        Y = X*s if string else X
+        # the row of X of a local state, from its offset in the full index
+        ir,iq = np.zeros(len(r),dtype=np.int64),np.zeros(len(r),dtype=np.int64)
+        for k in order:
+            if k not in core: continue
+            ir = ir*dims[k]+(r//strides[k])%dims[k]
+            iq = iq*dims[k]+(q//strides[k])%dims[k]
+        for (i,j,c) in zip(ir,iq,val): out += c*np.vdot(X[i],Y[j])
+    return np.complex128(out)
+
+
 def full_matrix(obj,MO):
     """The full-space csr matrix of the MultiOperator MO, or None when MO
     has a factor with no local description"""
-    obj.check_full_space()
-    terms = _terms(MO,obj)
+    terms = full_terms(obj,MO)
     return None if terms is None else place_terms(obj,terms)
 
 
