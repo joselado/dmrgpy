@@ -6799,6 +6799,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   of `Nb` (`tests/test_boson_charge_gap.py`).
 - `wf.get_dm(inds=...)` raised on `Spinful_Fermionic_Chain_Native` for a DMRG
   state (`tests/test_native_electron_readers.py`).
+- `get_rdm(mode="ED")` and the site, pair and bond entropies of an ED state
+  raised on `SpinBoson_Chain` and `Majorana_Chain`
+  (`tests/test_ed_reduced.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

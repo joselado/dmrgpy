@@ -49,10 +49,30 @@ def _mixed(v):
                + 0.3*c.Sz[2] + 0.2*c.Sx[0])
 
 
+def _spins_and_bosons(v):
+    """Fields along x and y, and a source of bosons of complex amplitude"""
+    c = bosonchain.SpinBoson_Chain(["S=1/2", "B3", "S=1", "B4"],
+                                   itensor_version=v)
+    h = c.N[1] + 1.2*c.N[3] + 0.4*c.X[1] + 0.3*c.P[1] - 0.5*c.P[3]
+    h = h + 0.6*c.Sz[0]*c.X[1] + 0.5*c.Sx[2]*c.X[1] + 0.4*c.Sy[2]*c.P[3]
+    return c, h + (0.3*c.Sx[0] + 0.5*c.Sy[0] - 0.4*c.Sz[0] + 0.2*c.Sx[2]
+                   - 0.3*c.Sy[2] + 0.7*c.Sz[2] + 0.3*c.Sz[2]*c.Sz[2])
+
+
+def _majoranas(v):
+    """Four fermions; every term is even, so the parity is a good number"""
+    c = fermionchain.Majorana_Chain(8, itensor_version=v)
+    G = c.G
+    h = sum((1.1 - 0.1*i + (0.9 if i % 2 == 0 else 0))*1j*G[i]*G[i+1]
+            for i in range(7)) + 0.4j*G[0]*G[3] + 0.3j*G[2]*G[7]
+    return c, h + 0.8*G[1]*G[2]*G[3]*G[4] - 0.5*G[4]*G[5]*G[6]*G[7]
+
+
 MODELS = dict(spins=_spins, fermions=_fermions,
               interleaved=lambda v: _electrons(v, False),
               native=lambda v: _electrons(v, True), bosons=_bosons,
-              mixed=_mixed)
+              mixed=_mixed, spins_and_bosons=_spins_and_bosons,
+              majoranas=_majoranas)
 
 
 @pytest.mark.parametrize("version", BACKENDS)
@@ -69,6 +89,19 @@ def test_density_matrix_and_bond_entropy_are_those_of_dmrg(model, version):
     for b in range(n - 1):
         s = c.get_bond_entropy(wf, b, b + 1)
         assert c.get_bond_entropy(ed, b, b + 1) == pytest.approx(s, abs=1e-5)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("model", ["spins_and_bosons", "majoranas"])
+def test_pair_entropies_of_an_ed_state(model, version):
+    c, h = MODELS[model](version)
+    c.maxm, c.nsweeps = 60, 20
+    c.set_hamiltonian(h)
+    wf, ed = c.get_gs(), c.get_gs(mode="ED")
+    for i, j in ((0, 1), (0, 2), (3, 1)):
+        s = [c.get_pair_entropy(w, i, j) for w in (wf, ed)]
+        assert s[0] > 1e-3
+        assert s[1] == pytest.approx(s[0], abs=1e-5)
 
 
 @pytest.mark.parametrize("version", BACKENDS)

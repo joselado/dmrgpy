@@ -109,10 +109,10 @@ def _ed_arrays(self,wf):
     per site, split by QR. The first mode is the fastest index of the basis
     of the fermionic chains, and so is the first site of a spin chain; it is
     the slowest one on the other chains."""
-    from .fermionchain import (Spinful_Fermionic_Chain,
+    from .fermionchain import (Majorana_Chain, Spinful_Fermionic_Chain,
                                Spinful_Fermionic_Chain_Native)
     from .mixedchain import Mixed_Spin_Fermion_Chain
-    from .bosonchain import Bosonic_Chain
+    from .bosonchain import Bosonic_Chain, SpinBoson_Chain
     from .parafermionchain import Parafermionic_Chain
     from .fermionchain import Fermionic_Chain
     from .spinchain import Spin_Chain
@@ -120,7 +120,8 @@ def _ed_arrays(self,wf):
              Spinful_Fermionic_Chain:"modes",
              Spinful_Fermionic_Chain_Native:"modes",
              Mixed_Spin_Fermion_Chain:"sites", Bosonic_Chain:"sites",
-             Parafermionic_Chain:"sites"}
+             Parafermionic_Chain:"sites", SpinBoson_Chain:"sites",
+             Majorana_Chain:"modes"}
     if type(self) not in known:
         raise NotImplementedError("the density matrix of a site has no ED "
                 "route for a "+type(self).__name__+"; use a DMRG state of "
