@@ -182,6 +182,10 @@ Left open on 2026-12-23, by part of the code:
   sit just below the broadening, so nothing warns: 12 percent of the peak on 5
   spins with one magnon, up to 30 percent in 6 of 171 random curves.
   `pad_bonds="full"` is exact there. `POLE_SPREAD` was not moved.
+- **Decay rates of a Lindbladian** (2026-12-24). The levels after the steady
+  state are 1 to 10 percent off at `nk=28` and 60 on random 2 and 3 site
+  chains, while the default residual reads 1e-6; `exact_residuals=True` reads
+  1e-2. Whether it becomes the default is the author's choice.
 - **NRG and Kondo.** The thermal TASK near a Coulomb step fails its
   weight check and has no route of its own, `JOINED_WEIGHT_TOL` has no
   calibration, and `joined_weight` is not in `info`; the exact head of

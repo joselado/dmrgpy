@@ -344,7 +344,10 @@ class Lindblad_Chain():
                      mode="DMRG", substeps=1):
         """(lam, res, obs): eigenvalues of L, largest real part first (the
         steady state, lambda ~ 0, comes first), the convergence estimate
-        of each (res as in get_krylov_spectrum, exact_residuals included),
+        of each (res as in get_krylov_spectrum, exact_residuals included;
+        L is not normal, and for k > 0 the default one can be 1e-4 of the
+        true residual, so exact_residuals=True is the one to judge a decay
+        rate by),
         and obs(O, k) = Tr(O r_k)/Tr(r_k) for an
         operator O of the physical chain. Only the steady state has a
         nonzero trace, so for k > 0 obs gives Tr(O r_k) with ||r_k|| = 1.

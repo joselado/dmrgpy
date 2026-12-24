@@ -50,7 +50,9 @@ mz = [lc.steady_state_vev(sc.Sz[i]) for i in range(n)]
 ```
 
 `lam` is sorted by real part, the steady state first, and `res[k]` says
-which eigenvalues are converged. `mz` is the magnetization profile of the
+which eigenvalues are converged. For the gap and the levels after it, ask for
+`exact_residuals=True` and raise `nk` until they do not move. The default
+`res` can be much too small for them. `mz` is the magnetization profile of the
 steady state, a linear ramp from $+0.18$ to $-0.18$ that carries a spin
 current through the chain. Here the gap is $0.0927$ against $0.0926$
 from ED, and the profile agrees with ED to $10^{-4}$.
