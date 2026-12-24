@@ -177,6 +177,12 @@ Left open on 2026-12-23, by part of the code:
   `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
   truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
   exception instead of keeping the start.
+- **The rounds of a default TASK call** (2026-12-24). `get_poles`, and with it
+  the average over z of `zaverage.py`, knows no width and keeps the plain
+  tangent space, with the warning only. `AUTO_WORK` is not tuned to a time.
+- **The certificate of `get_dos`** (2026-12-24) is 10 times the doubling gap,
+  and the ratio reaches 20: 1 of 117 random chains is 8.6e-3 off in a moment
+  and 1.2e-2 of the peak in the curve, with 4.2e-3 reported and no warning.
 - **A missed decay mode of a Lindbladian** (2026-12-24). The residual of the
   gap says that the level is an eigenvalue. In 1 of 10 random chains a slower
   mode was missed, and the gap was 3 percent off with a residual of 4e-6 and no

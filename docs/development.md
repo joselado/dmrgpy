@@ -7600,6 +7600,18 @@ What to know before touching it:
   `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and
   the warning is raised when the curve still moves then
   (`tests/test_task_own_rounds.py`).
+
+  Against ED on random chains (single runs), curves more than 1e-2 of their
+  peak off:
+
+  | chains | curves | plain space | default call | warnings |
+  |---|---|---|---|---|
+  | 4 to 9 sites | 91 | 23 | 0 | 0 |
+  | 10 to 16 sites, 1 to 3 magnons | 39 | 6 | 0 | 3, on curves 6e-4 to 8e-3 off |
+
+  The rounds ran on 24 of the first 91, once without need. The largest error
+  without a warning is 5e-3. On the 39 longer chains all calls together take
+  5 times longer, and one call up to 50 times (at most 18 s).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs
