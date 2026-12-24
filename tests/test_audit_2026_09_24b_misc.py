@@ -105,13 +105,19 @@ def test_unproven_hermitian_operator_gives_an_orthonormal_eigenbasis(request, wh
     assert not A.is_hermitian() # the proof cannot see it, which is the point
     np.random.seed(7)           # the probe draws its witness from np.random
     out = mpsalgebra.disentangle_manifold(wfs, A)
-    assert np.max(np.abs(_gram(out) - np.eye(len(out)))) < 1e-12
+    # a unitary rotation of the input, so as orthonormal as that is: the
+    # solver leaves overlaps of 4e-9 in the parafermion manifold, and a
+    # basis from eig is off by 0.3 to 0.8
+    given = np.max(np.abs(_gram(wfs) - np.eye(len(wfs))))
+    assert given < 1e-7
+    assert np.max(np.abs(_gram(out) - np.eye(len(out)))) < 1e-12 + len(out)*given
     # the output spans the manifold, so H on it gives the levels back
     levels = np.sort(np.linalg.eigvalsh(get_representation(out, chain.hamiltonian)))
     assert np.max(np.abs(levels - np.sort(es))) < 1e-12
     # and A is diagonal on it, with its degenerate spectrum
     ma_out = get_representation(out, A)
-    assert np.max(np.abs(ma_out - np.diag(np.diag(ma_out)))) < 1e-12
+    assert (np.max(np.abs(ma_out - np.diag(np.diag(ma_out))))
+            < 1e-12 + len(out)*given)
 
 
 def test_non_hermitian_operator_still_takes_eig(spin_manifold):

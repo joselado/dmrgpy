@@ -71,6 +71,9 @@ def _fermions(n, version="python", phase=0.4):
     (lambda: _hubbard(4), {"Nf": 4, "Sz": 0}),
 ], ids=["real spins", "complex spins", "hubbard"])
 def test_excited_states_of_a_sector(make, sector, monkeypatch, request):
+    # the dense route; the charge blocks are in test_sector_block_excited.py
+    from dmrgpy.pyitensor import qndmrg
+    monkeypatch.setattr(qndmrg, "ENABLED", False)
     dtypes = []
     solve = pch.dmrg_excited
 

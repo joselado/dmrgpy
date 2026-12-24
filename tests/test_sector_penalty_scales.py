@@ -92,6 +92,9 @@ def median_scale(record):
 
 
 def test_excited_states_stop_on_the_scale_of_h_not_of_the_penalty(monkeypatch):
+    # the dense route: on charge blocks there is no charge penalty
+    from dmrgpy.pyitensor import qndmrg
+    monkeypatch.setattr(qndmrg, "ENABLED", False)
     record = []
     monkeypatch.setattr(dm, "_davidson_ground_state",
                         spy_on(dm, ("_local_ground_state_penalized",), record))
