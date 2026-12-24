@@ -6654,6 +6654,9 @@ error of the calculation.
   error: 6e-7 of the peak at `kpmmaxm=100` on 20 spins, 1.4e-5 at 60
   (`tests/test_block_kpm.py`).
 - `get_bond_entropy` moves by rounding.
+- `vev` of an operator on a few sites is read from the environments of the
+  state instead of an MPO sweep. A value moves by rounding
+  (`tests/test_python_local_vev.py`).
 
 ## 2026-12-24: Sz sectors of spinful fermions on spinless modes
 

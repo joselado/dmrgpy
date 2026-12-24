@@ -720,6 +720,19 @@ samples every charge. What is load-bearing:
 - At equal `kpmmaxm` the truncation gap is up to 3 times smaller than that of
   the dense sketch.
 
+## A vev of a few sites reads kept environments
+
+`Chain.vev` takes a sum of terms that span at most `localvev.MAX_SPAN*n` sites
+in all as one matrix per site between the overlap environments of the state,
+with no MPO (`pyitensor/localvev.py`, `tests/test_python_local_vev.py`). The
+environments stay in the session from call to call, so a loop over sites costs
+one overlap. What is load-bearing:
+
+- An environment is reused while the site tensors it holds are the same
+  objects. A site tensor is therefore replaced (`set_A`) and never written in
+  place. Do NOT key the environments by `id()` or by the state handle.
+- The terms still go through `_ampo`, which refuses a term out of the sector.
+
 ## The late sweeps of a plain ground state are block-sparse
 
 Since 2026-12-24 a plain `gs_energy()` (no sector, two-site route, numpy)

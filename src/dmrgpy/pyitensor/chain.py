@@ -1856,7 +1856,16 @@ class Chain:
 
     def vev(self, terms, wf, npow=1):
         self._check_wf_sites(wf, "vev")
-        A = self._mpo(terms)
+        if npow == 1 and not _bk.is_device():
+            from . import localvev
+            ampo = self._ampo(terms)
+            out, self._vev_env = localvev.vev(
+                ampo, wf, getattr(self, "_vev_env", None))
+            if out is not None:
+                return out
+            A = to_mpo(ampo, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm)
+        else:
+            A = self._mpo(terms)
         psi = wf.copy()
         nrm = inner(psi, psi).real ** 0.5
         psi = psi * (1.0 / nrm)
