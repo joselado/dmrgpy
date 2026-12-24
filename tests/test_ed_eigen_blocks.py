@@ -125,3 +125,25 @@ def test_a_coupling_far_below_the_norm_still_joins():
     assert np.max(np.abs(emu - ref)) < 1e-13
     split = np.diff(ref)[np.diff(ref) > 1e-13]
     assert np.min(split) < 1e-11 # the split by the weak field is there
+
+
+@pytest.mark.parametrize("j", [1.0, -1.0])
+def test_lowest_levels_by_blocks(j):
+    """The lowest levels and states of a dense solve come from the symmetry
+    blocks. The ground level of the ferromagnet on 8 spins has 9 members in
+    9 blocks and none is lost; the ground state of the antiferromagnet is
+    the same ray as that of the whole matrix"""
+    from dmrgpy.algebra import algebra
+    sc = spinchain.Spin_Chain(["S=1/2"] * 8, mode="ED")
+    sc.set_hamiltonian(j * sum(sc.SS(i, i + 1) for i in range(7)))
+    h = sc.get_ED_obj().get_hamiltonian()
+    exact, vs = np.linalg.eigh(h.toarray())
+    assert np.max(np.abs(sc.get_excited(n=12, mode="ED") - exact[:12])) < 1e-12
+    e, w = algebra.lowest_states(h, n=12)
+    assert np.max(np.abs(e - exact[:12])) < 1e-12
+    assert np.max(np.abs(h @ w.T - w.T * e)) < 1e-12
+    assert np.max(np.abs(w.conj() @ w.T - np.eye(12))) < 1e-12
+    if j > 0:
+        assert algebra._block_states(h, 1) is not None
+        w0 = algebra.lowest_states(h, n=1)[1][0]
+        assert abs(np.vdot(w0, vs[:, 0])) == pytest.approx(1, abs=1e-12)

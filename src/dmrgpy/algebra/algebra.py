@@ -399,6 +399,56 @@ def todense(m):
     else: return m
 
 
+# From this dimension on a dense Hermitian solve looks for the symmetry
+# blocks of the matrix first (edtk/eigenblocks.py): below it one eigh costs
+# less than the search
+BLOCK_MIN_DIM = 200
+
+
+def _lowest_blocks(h):
+  """(blocks, their dense matrices) of a Hermitian h of BLOCK_MIN_DIM states
+  or more that splits into symmetry blocks, else None"""
+  from ..edtk import eigenblocks
+  if h.shape[0]<BLOCK_MIN_DIM or not eigenblocks.use_blocks: return None
+  blocks = eigenblocks.find_blocks(h)
+  if blocks is None: return None
+  return blocks,eigenblocks._dense_blocks(h,blocks)
+
+
+def _block_levels(h,n):
+  """The n lowest eigenvalues of a Hermitian h, each block solved apart, or
+  None when h is one block. Every member of a level is there, since each
+  block gives its own n lowest."""
+  got = _lowest_blocks(h)
+  if got is None or n<1: return None
+  es = [dlg.eigvalsh(hb,subset_by_index=[0,min(n,len(b))-1])
+        for b,hb in zip(*got)]
+  return np.sort(np.concatenate(es))[:n]
+
+
+def _block_states(h,n):
+  """The n lowest eigenpairs of a Hermitian h from its symmetry blocks, as
+  lowest_states returns them, or None when h is one block, or when two of
+  the n+1 lowest levels are closer than 1e-6 of the infinity norm of h.
+  Inside a degenerate level the blocks would give another basis than the
+  dense solve of h; outside of one, a state is the same ray on both."""
+  got = _lowest_blocks(h)
+  if got is None: return None
+  blocks,hs = got[0],list(got[1])
+  es = [dlg.eigvalsh(hb,subset_by_index=[0,min(n+1,len(hb))-1]) for hb in hs]
+  at = np.concatenate([np.full(len(e),i) for i,e in enumerate(es)])
+  e = np.concatenate(es)
+  o = np.argsort(e,kind="stable")[:n+1]
+  if np.any(np.diff(e[o])<=1e-6*_infinity_norm(h)): return None
+  e,at = e[o][:n],at[o][:n]
+  vs = np.zeros((len(e),h.shape[0]),dtype=np.complex128)
+  for i in np.unique(at): # only the blocks these levels are in
+    k = np.flatnonzero(at==i) # its lowest levels, ascending
+    e[k],w = dlg.eigh(hs[i],subset_by_index=[0,len(k)-1])
+    vs[np.ix_(k,blocks[i])] = w.T
+  return e,vs
+
+
 def lowest_eigenvalues(h,n=10):
   """Get a ground state"""
   info = False
@@ -410,7 +460,9 @@ def lowest_eigenvalues(h,n=10):
       # real symmetric: real arithmetic, the same levels to rounding (the
       # values only, so no choice of vectors inside a level is involved)
       hr = _real_matrix(h) if real_arpack else None
-      eig = dlg.eigvalsh(todense(hr) if hr is not None else h.todense())
+      a = h if hr is None else hr
+      eig = _block_levels(a,n)
+      if eig is None: eig = dlg.eigvalsh(todense(a))
     else:
       eig = dlg.eigvals(h.todense())
       eig,eigvec = sorteigen(eig,eig)
@@ -450,8 +502,11 @@ def lowest_states(h,n=10,**kwargs):
       # in float64 for a real h, and only the levels asked for: 8 times
       # faster than all the vectors of the complex matrix at 1000 states
       hr = _real_matrix(h)
-      a = np.asarray(todense(h if hr is None else hr))
+      a = h if hr is None else hr
       if n<1: return np.zeros(0),np.zeros((0,a.shape[0]),dtype=np.complex128)
+      got = _block_states(a,int(n))
+      if got is not None: return got
+      a = np.asarray(todense(a))
       eig,vs = dlg.eigh(a,subset_by_index=[0,min(int(n),a.shape[0])-1])
       return eig,vs.T.astype(np.complex128)
     else: # non Hermitian matrix

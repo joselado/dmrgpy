@@ -96,6 +96,11 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
     # the solved E_0, EX from its own energy and submode="ED" not at all
     # (2026-09-24c audit, findings 1 and 2).
     injected = wf0 is not None or getattr(self,"_injected_state",False)
+    if submode=="ED" and herm and not injected:
+        # the full spectrum has the ground manifold in it, so no ground
+        # state is solved for
+        emu,vs = self.get_diagonalized_hamiltonian()
+        return dynamical_correlator_ED(h,A,B,emu=emu,vs=vs,**kwargs)
     if wf0 is None:  wf0 = self.get_gs_array() # compute ground state
     else:
         # the ray x/||x||, as set_gs() takes it: an explicit wf0=2x used to
@@ -156,12 +161,10 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         (_,y) = dynamical_correlator_kpm(h,e_low,wf0,A,B,chain=self,
                 es=es+(e_state-e_low),**kwargs)
         return es,y
-    elif submode=="ED":
+    elif submode=="ED": # of the state given, see above for the solved one
         emu,vs = self.get_diagonalized_hamiltonian()
-        if injected:
-            return dynamical_correlator_ED_state(A,B,wf0,e_state,
-                    emu=emu,vs=vs,**kwargs)
-        return dynamical_correlator_ED(h,A,B,emu=emu,vs=vs,**kwargs)
+        return dynamical_correlator_ED_state(A,B,wf0,e_state,
+                emu=emu,vs=vs,**kwargs)
     elif submode=="EX":
         from .. import dcex
         with _holding(self,wf0): # EX reads the state from self
