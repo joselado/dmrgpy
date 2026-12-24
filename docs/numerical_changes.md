@@ -6844,6 +6844,11 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_kondo_spectrum(mode="DMRG", order=2, submode="KPM", T=T)` raised at
   T>0. It takes the thermal state of the sample now, on v3 and `"python"`, and
   gives the curve of `mode="ED"` (`tests/test_holes_thermal_nh_2026_12_24.py`).
+- `wf.get_dm(inds=...)` raised on `Bosonic_Chain`, `SpinBoson_Chain` and
+  `Mixed_Spin_Fermion_Chain`, and for an ED state in a sector. It is the matrix
+  of $\langle a_j^\dagger a_i\rangle$ there now, with the modes of `get_gr` on
+  a mixed chain (`tests/test_holes_thermal_nh_2026_12_24.py`, also for the
+  next one).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

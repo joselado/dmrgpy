@@ -81,3 +81,43 @@ def test_green_function_with_loss_and_interactions(version, j):
                       + r.conj()@B@np.linalg.solve((z - E)*one + H, A@r)
                       for z in ES + 1j*DELTA])
     assert np.max(np.abs(wrong - exact)) > 1e-2
+
+
+def _bosons(version):
+    c = bosonchain.Bosonic_Chain(4, maxnb=[3]*4, itensor_version=version)
+    h = sum(-np.exp(0.3j)*c.Adag[i]*c.A[i+1]
+            - np.exp(-0.3j)*c.Adag[i+1]*c.A[i] for i in range(3))
+    h = h + sum((0.4*i - 1.0)*c.N[i] + 0.7*c.N[i]*c.N[i] for i in range(4))
+    return c, h, c.A, dict(Nb=3)
+
+
+def _mixed(version):
+    c = mixedchain.Mixed_Spin_Fermion_Chain(["fermion", "S=1/2", "fermion"],
+                                            itensor_version=version)
+    h = sum(-np.exp(0.3j)*d[0]*a[2] - np.exp(-0.3j)*d[2]*a[0]
+            for d, a in ((c.Cdagup, c.Cup), (c.Cdagdn, c.Cdn)))
+    h = h + 0.6*c.SS(0, 1) + 0.4*c.SS(1, 2) + 0.3*c.Sz[1] + 0.2*c.Nup[0]
+    h = h - 0.9*c.Ntot[0] - 0.8*c.Ntot[2] + 1.5*c.Nup[2]*c.Ndn[2]
+    return c, h, [c.Cup[0], c.Cdn[0], None, None, c.Cup[2], c.Cdn[2]], \
+        dict(Nf=2, Sz=1)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("model", [_bosons, _mixed])
+def test_one_body_density_matrix(model, version):
+    """get_dm of 1.3|GS> in a sector, <a_j^dag a_i> one by one, and its
+    trace, the number of particles"""
+    c, h, a, sector = model(version)
+    c.maxm = 60
+    c.set_hamiltonian(h)
+    c.set_conserved_sector(**sector)
+    inds = [k for k in range(len(a)) if a[k] is not None]
+    same = [[model is _bosons or (i - j) % 2 == 0 for j in inds] for i in inds]
+    exact = np.array([[c.vev(a[j].get_dagger()*a[i], mode="ED") if ok else 0.0
+                       for j, ok in zip(inds, row)]
+                      for i, row in zip(inds, same)])
+    assert np.trace(exact).real == pytest.approx(sector.get("Nb", 2))
+    assert np.max(np.abs(exact.imag)) > 1e-2
+    for mode in ("ED", "DMRG"):
+        got = (1.3*c.get_gs(mode=mode)).get_dm(inds=inds)
+        assert np.max(np.abs(got - 1.69*exact)) < 1e-5
