@@ -9,6 +9,7 @@ from dmrgpy import cppext, fermionchain, spinchain
 from dmrgpy.mpsalgebra import exponential_dmrg
 from dmrgpy.pyitensor.autompo import AutoMPO
 from dmrgpy.pyitensor.mpobuilder import to_mpo
+from dmrgpy.timeevolution import evolve_WF
 
 from test_sketched_sum import _matrix, _vector
 
@@ -136,3 +137,22 @@ def test_exponential_matches_the_dense_one(kind, version):
         assert abs(x.dot(y) - ref) < 1e-6*abs(ref)
         ref = np.linalg.norm(np.exp(tau*e)*w)**2
         assert y.dot(y).real == pytest.approx(ref, rel=1e-6)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_evolve_a_state_of_a_sector_on_the_free_chain(version):
+    """evolve_WF at several times, 0 among them, of a state solved in a
+    sector that the chain has left since"""
+    sc, D, _, _ = _chain("fermion", version=version)
+    ed = sc.get_ED_obj()
+    h, d = [np.asarray(ed.get_operator(o).todense())
+            for o in (sc.hamiltonian, D)]
+    e, v = np.linalg.eigh(h)
+    w = v.conj().T @ d @ v[:, 0]
+    x = D*sc.get_gs()
+    sc.set_conserved_sector()
+    for ts in ([0.0], [0.0, 2.0, -1.0]):
+        for t, y in zip(ts, evolve_WF(sc.hamiltonian, x, ts=ts)):
+            ref = np.vdot(w, np.exp(1j*t*e)*w)
+            assert abs(x.dot(y) - ref) < 1e-6
+            assert y.dot(y).real == pytest.approx(np.vdot(w, w).real, rel=1e-6)

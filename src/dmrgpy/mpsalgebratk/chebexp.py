@@ -51,6 +51,7 @@ def evolve(chain, h, wf, ts, erange):
     """The states exp(i t h)|wf> for the real times ts, in any order; erange
     is the band of h. The vectors T_n of one step serve every time inside
     it."""
+    from .. import mpsinterop
     from ..mps import MPS
     from ..mpsalgebra import push_sweep_params, arithmetic_params
     from ..sketchstream import sketch_stream
@@ -69,6 +70,7 @@ def evolve(chain, h, wf, ts, erange):
         for c in cs:
             top[:len(c)] = np.maximum(top[:len(c)], np.abs(c))
         left = np.maximum.accumulate(top[::-1])[::-1] # n or a later one
+        left = np.maximum(left, 1e-30) # d = 0
         cuts = np.clip(cut*LOOSE/left**2, cut, max(cut, CUTOFF_MAX))
         T, a, b = [v], [1.], [0.]
         for cn in cuts[1:]:
@@ -79,6 +81,7 @@ def evolve(chain, h, wf, ts, erange):
         return [s.sum_mps_weighted(T[:len(c)], [complex(z) for z in c])
                 for c in cs]
 
+    wf = mpsinterop.native(chain, wf) # of another chain or sector setting
     push_sweep_params(chain) # the MPO is built at the session's mpomaxm
     x = chain.toMPO((h - eref)*(1./w)).cpp_handle
     s, v, t0, out = chain._session, wf.cpp_handle, 0., []

@@ -12448,7 +12448,7 @@ exponentially beyond n = |t| w, so T_n is truncated at 1e-2 times the cutoff
 divided by the square of the largest coefficient from n on, between the
 cutoff and 1e-4. Without this the last vectors, the most entangled ones, cost
 more than all the others. J1-J2 chain of 20 spins (J2 = 0.3) on v3, one core,
-time and error against 4 times the `maxm`:
+one run each with a given band, time and error against 4 times the `maxm`:
 
 | `maxm`, t | 8 factors per step (before) | Chebyshev |
 |---|---|---|
@@ -12457,7 +12457,12 @@ time and error against 4 times the `maxm`:
 | 60, 1 | 23.8 s, 3.9e-5 | 2.0 s, 1.0e-5 |
 | 60, 3 | 85.6 s, 1.6e-4 | 20.6 s, 1.4e-4 |
 
-`evolve_WF` takes one recursion for all the times inside a step. A real or
+With the two solves of the band, as `exponential(-1j*t*h, wf)` runs, `maxm`
+60 takes 5 to 6 s against 19 to 26 s at t = 1, and 12 s against 70 s at
+t = 3.
+
+`evolve_WF` takes one recursion for all the times inside a step. 41 times up to
+t = 4 on the same chain at `maxm=60` take 22 to 41 s against 106 to 115 s. A real or
 complex exponent keeps the factors: exp(tau H) of a low state with tau > 0
 grows, and it amplifies the truncations of the vectors along the steps, up to
 1e-3 of the result on 8 sites against 2e-8 with the factors. The anneal of a
