@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import (capabilities, cppext, fermionchain, kpmdmrg,
-                    manybodydos, spinchain)
+                    manybodydos, mixedchain, spinchain)
 from dmrgpy.algebra.kpm import generate_profile
 
 BACKENDS = [pytest.param(3, marks=pytest.mark.skipif(
@@ -218,3 +218,28 @@ def test_purified_trace_of_mixed_spins_matches_ed():
         es, rho, rep = quiet(sc.get_dos, es=es, info=True)
         assert rep["converged"]
         assert np.max(np.abs(rho - ref))/ref.max() < PURIFIED_BOUND
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_dos_of_a_sector_at_its_default_bond_dimension(version):
+    """a Kondo chain with two electrons: the moments of the purified trace
+    against those of the levels of the sector"""
+    c = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1/2", "F", "1"],
+                                            itensor_version=version)
+    h = (-np.exp(.3j)*(c.Cdagup[0]*c.Cup[2] + c.Cdagdn[0]*c.Cdn[2])
+         + .3*c.Cdagup[0]*c.Cdn[2])
+    h = (h + h.get_dagger() + .7*c.SS(0, 1) + .9*c.SS(2, 3) + 1.1*c.SS(1, 2)
+         + .35*c.Sx[1] + .2*c.Sy[3] + 1.5*c.Nup[0]*c.Ndn[0] + .4*c.Ntot[2])
+    c.set_hamiltonian(h)
+    c.set_conserved_sector(Nf=2)
+    e = np.linalg.eigvalsh(c._ed_reader().get_hamiltonian().toarray())
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        out = c.get_dos(es=np.linspace(-2, 2, 5), delta=.4, info=True)
+    a, b = out[-1]["band"]
+    x = 1.8*(e - (a + b)/2)/(b - a)
+    mu = np.real(out[-1]["moments"])
+    ref = [np.mean(np.cos(k*np.arccos(x))) for k in range(len(mu))]
+    assert np.max(abs(mu - ref)) < 1e-6
+    assert out[-1]["converged"] and not any(
+        issubclass(x.category, manybodydos.DOSWarning) for x in w)

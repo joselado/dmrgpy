@@ -5216,12 +5216,16 @@ product `Y X`, so `clik.mpo_product(A, B)` swaps its arguments to return
 matrix elements grow one snapshot at a time (`clik.KrylovMatrices`, linear
 work per step, as in the paper), and convergence is the paper's tracking of
 the spectrum: the change of each eigenvalue when the last snapshot of each
-branch is dropped, read off restricted matrices. The exact residual is
-opt-in (`exact_residuals=True`), since it needs `<rho_i|G^dag G|rho_j>` for
+branch is dropped, read off restricted matrices. The exact residual of
+every level is opt-in (`exact_residuals=True`), since it needs `<rho_i|G^dag G|rho_j>` for
 every pair through an MPO of squared bond dimension. It is a
 quadratic form, a difference of numbers of order `||G||^2`, so it cannot
 certify residuals below about 1e-8 of the operator scale. Above that floor
-it agrees with the residual of the reconstructed MPS to three digits. Random starts come from
+it agrees with the residual of the reconstructed MPS to three digits.
+`Lindblad_Chain.get_spectrum` computes the residuals of its first
+`RESIDUAL_LEVELS` = 6 levels by default (`KrylovSpectrum.exact_residuals`),
+one sketched sum per level, and warns (`GapWarning`) when that of the
+slowest mode is above `GAP_TOL` of its |lambda|. Random starts come from
 `randomMPS(..., rng=)`, never from the global stream (2026-10-23 finding
 11).
 
@@ -7605,6 +7609,18 @@ What to know before touching it:
   `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and
   the warning is raised when the curve still moves then
   (`tests/test_task_own_rounds.py`).
+
+  Against ED on random chains (single runs), curves more than 1e-2 of their
+  peak off:
+
+  | chains | curves | plain space | default call | warnings |
+  |---|---|---|---|---|
+  | 4 to 9 sites | 91 | 23 | 0 | 0 |
+  | 10 to 16 sites, 1 to 3 magnons | 39 | 6 | 0 | 3, on curves 6e-4 to 8e-3 off |
+
+  The rounds ran on 24 of the first 91, once without need. The largest error
+  without a warning is 5e-3. On the 39 longer chains all calls together take
+  5 times longer, and one call up to 50 times (at most 18 s).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs
@@ -12350,7 +12366,13 @@ moments and 1e-4 of the peak in rho. At 20 sites the purified trace at 64
 takes 4 to 8 s, ten random draws 48 to 113 s. The doubling gap
 understates the moment error on J1-J2 by about 6 at 12 sites, and at 20
 sites the moments moved by 1.5e-2 from 64 to 128 with a gap of 9e-4, but
-rho by 5e-4 of its peak only.
+rho by 5e-4 of its peak only. The gap compares the first half of the moments
+only. On 117 random chains (3 to 9 sites, `kpmmaxm` 16 to 64, single runs)
+the largest moment error was 2.9 times the gap in the median, 7.2 at the 90
+percent quantile and 20 at most. So `info["certificate"]` is
+`MOMENT_FACTOR` = 10 times the gap, and the call warns above `MOMENT_TOL` =
+5e-3. With `kpmmaxm` left at its default the vectors get the full bond of
+the chain when that is at most `EXACT_BOND` = 128, and nothing is truncated.
 
 At delta=0.5 the purified trace needs more: rho off by 0.11% of its peak
 at `kpmmaxm=64` on the Heisenberg chain at 10 sites (ED), 0.2% between 64
@@ -12393,7 +12415,7 @@ time of about k/W; on the XX chain of 24 sites the moments follow the exact
 free-fermion ones up to an order of about 6, 18 and 30 at `kpmmaxm` 32, 64
 and 128. The KPM warnings of each draw are caught and summarized into one
 `DOSWarning` (on the purified route the gap of its one recursion): the
-largest doubling gap above `KPM_DOUBLING_TOL`, and the
+largest doubling gap times `MOMENT_FACTOR` above `MOMENT_TOL`, and the
 draws whose first two moments miss <r|r> and the MPO bracket <r|X|r>,
 computed here per draw as `check_kpm_first_moments` does. Both set `converged=False` and enter the
 certificate, since a recursion cut down to a single delta function passes

@@ -607,6 +607,20 @@ class KrylovSpectrum:
         self.alpha = alpha  # contour angle used
         self.substeps = 1   # TDVP steps per snapshot, set by krylov_spectrum
         self.sector_deflation = False   # set by Chain.krylov_spectrum
+        self.generator = None   # G, set by krylov_spectrum
+        self.rank = None        # the cap of the sketched residuals, or None
+
+    def exact_residuals(self, k):
+        """||G r - lambda r|| of the normalized eigenvectors k (indices),
+        each from one random sketch (sketched_residuals), or None where the
+        chain does not take the sketch."""
+        if self.residuals is not None:
+            return self.residuals[k]
+        if self.rank is None or len(k) == 0:
+            return None
+        return sketched_residuals(self.eigenvalues[k], self.coefficients[:, k],
+                                  self.M, self.generator, self.states,
+                                  maxdim=self.rank)
 
     def expectation(self, A, k):
         """<r_k|A|r_k>/<r_k|r_k> for an MPO A."""
@@ -742,4 +756,6 @@ def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
     out = KrylovSpectrum(lam, C, res, km.states, km.M, ndim, float(alpha),
                          changes)
     out.substeps = substeps
+    out.generator = G
+    out.rank = RESIDUAL_RANK * maxdim if sketch else None
     return out

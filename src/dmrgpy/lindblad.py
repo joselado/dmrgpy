@@ -171,6 +171,24 @@ class SteadyStateWarning(RuntimeWarning):
     state, so its expectation values can be wrong."""
 
 
+class GapWarning(RuntimeWarning):
+    """The slowest decaying mode found in a Lindblad spectrum is not
+    converged, so the dissipative gap can be wrong. A call
+    without the warning can still have missed a slower mode."""
+
+
+# The levels whose residual get_spectrum computes by default, the steady state
+# and the modes after it: 2 to 5 percent of the solve on 2 to 4 sites.
+RESIDUAL_LEVELS = 6
+# The residual of the slowest mode over its |lambda| above which the gap is
+# warned. On 10 random Lindbladians against the dense one, four gaps were 1e-2
+# or more off. Three of them warn, with a residual of 0.3 to 3, and the six
+# others are at most 6e-4 off without a warning. The fourth is silent, 3e-2
+# off with a residual of 4e-6: the level found is an eigenvalue, and a slower
+# mode was missed. A residual does not see that.
+GAP_TOL = 0.05
+
+
 def rate_unit(H, jumps):
     """The scale of the Lindbladian of H and the jumps that the first
     guess of the step is measured in: the largest coupling of H that
@@ -340,17 +358,24 @@ class Lindblad_Chain():
         self.certificate = None   # of the last DMRG spectrum
 
     def get_spectrum(self, nk=20, dt=None, alpha=None, gram_tol=1e-12,
-                     seed=0, start=None, exact_residuals=False,
+                     seed=0, start=None, exact_residuals=None,
                      mode="DMRG", substeps=1):
         """(lam, res, obs): eigenvalues of L, largest real part first (the
         steady state, lambda ~ 0, comes first), the convergence estimate
-        of each (res as in get_krylov_spectrum, exact_residuals included;
-        L is not normal, and for k > 0 the default one can be 1e-4 of the
-        true residual, so exact_residuals=True is the one to judge a decay
-        rate by),
+        of each, and
         and obs(O, k) = Tr(O r_k)/Tr(r_k) for an
         operator O of the physical chain. Only the steady state has a
         nonzero trace, so for k > 0 obs gives Tr(O r_k) with ||r_k|| = 1.
+        res[k] is the residual ||L r_k - lam_k r_k|| of the normalized mode
+        for the first exact_residuals levels, RESIDUAL_LEVELS = 6 by default
+        (True: every level, 0 or False: none), and the change of the level
+        when the last snapshots are left out for the others. L is not
+        normal, and for k > 0 that change can be 1e-4 of the residual, so
+        only the residual says something about a decay rate. A GapWarning
+        is raised when the residual of the slowest decaying mode is above
+        GAP_TOL of its |lam|, and self.certificate["gap_residual"] holds
+        the ratio. Only a chain whose compress_method is "deterministic"
+        gives no residuals unless exact_residuals=True.
         DMRG is get_krylov_spectrum on the doubled chain
         (itensor_version="python", or 3 for a chain on 3); mode="ED"
         diagonalizes L densely.
@@ -456,9 +481,11 @@ class Lindblad_Chain():
                                                  else sum(start[0])),
                                   substeps=substeps)
         lam, res, C = ks.eigenvalues, _res(ks), ks.coefficients
+        kept = np.arange(len(lam))
         if start is not None and ks.sector_deflation:
             keep = self._in_sector(ks, sum(start[0])) <= 0.5
             lam, res, C = lam[keep], res[keep], C[:, keep]
+            kept = kept[keep]
         inner = self._algebra()[0]
         one = self._identity()
         traces = np.array([inner(one, rho) for rho in ks.states])
@@ -479,11 +506,14 @@ class Lindblad_Chain():
         ratio, rate = steady_certificate(lam[order], max(nk - 1, 1)*dt,
                                          weight)
         return dict(ks=ks, lam=lam, res=res, C=C, traces=traces, rel=rel,
-                    one=one, dt=float(dt), ratio=ratio, rate=rate)
+                    one=one, dt=float(dt), ratio=ratio, rate=rate, kept=kept)
 
     def _spectrum_dmrg(self, nk, dt, alpha, gram_tol, seed, start=None,
-                       exact_residuals=False, substeps=1):
+                       exact_residuals=None, substeps=1):
         import warnings
+        levels = (RESIDUAL_LEVELS if exact_residuals is None else
+                  0 if exact_residuals is True else int(exact_residuals))
+        exact_residuals = exact_residuals is True
         given = dt is not None
         if not given:
             dt = DT / rate_unit(self.H, self.jumps)
@@ -507,10 +537,16 @@ class Lindblad_Chain():
         traces, one = run["traces"], run["one"]
         order = _steady_first(lam, run["rel"])
         lam, res, C = lam[order], res[order], C[:, order]
+        true = (res if exact_residuals else
+                ks.exact_residuals(run["kept"][order][:levels]))
+        if true is not None and not exact_residuals:
+            res = np.concatenate([true, res[levels:]])
         converged = bool(run["ratio"] <= STEADY_TOL)
         self.certificate = dict(ratio=run["ratio"], rate=run["rate"],
                                 converged=converged, dt=run["dt"],
                                 first_dt=float(dt), repetitions=repetitions)
+        if true is not None:
+            self._check_gap(lam, true, nk, run["dt"])
         if not converged and len(lam):
             if given or not repetitions:
                 tail = ""
@@ -542,6 +578,29 @@ class Lindblad_Chain():
                 return value / tr
             return value / np.sqrt(abs(np.vdot(c, ks.M @ c)))
         return lam, res, obs
+
+    def _check_gap(self, lam, res, nk, dt):
+        """The residual of the slowest decaying mode over its |lam| into the
+        certificate, and a GapWarning when it is above GAP_TOL."""
+        import warnings
+        floor = STEADY_ZERO_TOL*float(np.max(np.abs(lam), initial=0.0))
+        slow = [k for k in range(1, min(len(lam), len(res)))
+                if -lam[k].real > floor]
+        if not slow:
+            return
+        k = min(slow, key=lambda k: -lam[k].real)
+        ratio = float(res[k]/abs(lam[k]))
+        self.certificate["gap_residual"] = ratio
+        if ratio > GAP_TOL:
+            warnings.warn(
+                "Lindblad_Chain: the slowest decaying mode is not "
+                "converged: at lambda = %s its residual is %.2g, %.2g of "
+                "|lambda|, and the dissipative gap can be off by as much "
+                "(tolerance %g). Raise nk (now %d), or change dt (now "
+                "%.3g) or maxm (now %d), until the level does not move"
+                % (np.array2string(lam[k], precision=4), res[k], ratio,
+                   GAP_TOL, nk, dt, self.doubled.maxm),
+                GapWarning, stacklevel=4)
 
     def _algebra(self):
         """(inner, sandwich, mpo) on the doubled chain's session."""

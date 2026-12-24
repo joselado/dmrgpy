@@ -347,6 +347,16 @@ class KrylovSpectrum(_clik.KrylovSpectrum):
         super().__init__(*args, **kwargs)
         self.ops = ops
 
+    def exact_residuals(self, k):
+        """clik.KrylovSpectrum.exact_residuals on the session."""
+        if self.residuals is not None:
+            return self.residuals[k]
+        if len(k) == 0 or not hasattr(self.ops, "ritz_residuals"):
+            return None
+        return self.ops.ritz_residuals(self.generator, self.states,
+                                       self.eigenvalues[k],
+                                       self.coefficients[:, k], self.M)
+
     def expectation(self, A, k):
         c = self.coefficients[:, k]
         Am = matrix_elements(self.ops, self.states, A)
@@ -436,5 +446,6 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
     out = KrylovSpectrum(ops, lam, C, res, km.states, km.M, ndim,
                          float(alpha), changes)
     out.substeps = substeps
+    out.generator = G
     out.sector_deflation = sector
     return out

@@ -6973,6 +6973,13 @@ No number of a converged state changes beyond roundoff. These calls raised and n
   frequencies times 50 the curve was 3.6 percent of its peak off where the
   lines lie low, and is below 0.1 percent off now
   (`tests/test_audit_2026_12_23_spectral2.py::test_td_of_low_lines_under_a_wide_broadening`).
+- `get_dos` on DMRG with `kpmmaxm` left at its default: the Chebyshev vectors
+  get the full bond of the chain when it is at most 128, so a short chain has
+  no truncation error (2e-3 in a moment before, on a Kondo chain of 4 sites
+  with two electrons). `info["certificate"]` is the estimated error of the
+  moments, 10 times the residual, and the warning is raised above 5e-3 of
+  it, half of the residual that it took before
+  (`tests/test_many_body_dos.py::test_dos_of_a_sector_at_its_default_bond_dimension`).
 - `submode="TASK"` with neither `pad_bonds` nor `expand_bonds`: the call
   enlarges its tangent space by itself when its checks say that the curve
   can be off, and warns when that does not converge inside a limit of cost.
@@ -6980,3 +6987,9 @@ No number of a converged state changes beyond roundoff. These calls raised and n
   a warning and agrees with ED to rounding now. `variance=False` gives the
   old curve. `get_stm_spectrum` takes the same route
   (`tests/test_task_own_rounds.py`).
+- `Lindblad_Chain.get_spectrum()`: `res` holds the residual
+  $\lVert\mathcal L r_k-\lambda_k r_k\rVert$ for the first six levels, where
+  it held the change of the level with the number of snapshots. A
+  `GapWarning` says when the slowest mode found is not converged; it does
+  not see a slower mode that was missed. The levels do not move
+  (`tests/test_lindblad.py::test_a_wrong_gap_warns`).
