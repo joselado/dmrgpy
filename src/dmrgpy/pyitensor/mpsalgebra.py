@@ -1583,8 +1583,11 @@ def overlap_arrays(psi, conj=False):
     """The site arrays of psi for overlap_matrix, (chi_left, d, chi_right)
     on the array backend in use, conjugated for a bra"""
     xp = bk.xp()
-    out = [t if bk.is_device() else np.ascontiguousarray(t)
-           for t in _mps_arrays_lpr_device(psi)]
+    out = _mps_arrays_lpr_device(psi)
+    if not bk.is_device():
+        if not any(np.iscomplexobj(t) and np.any(t.imag != 0) for t in out):
+            out = [t.real for t in out]  # a real state: four times cheaper
+        out = [np.ascontiguousarray(t) for t in out]
     return [xp.conj(t) for t in out] if conj else out
 
 
@@ -1682,29 +1685,26 @@ def overlap_matrix(bras, kets, K=None, square=False):
         return np.zeros((len(B), len(X)), dtype=complex)
     dtype = np.result_type(B[0][0].dtype, X[0][0].dtype,
                            *([] if W is None else [W[0][0].dtype]))
-    if square and bras is kets:
-        # Hermitian: the upper triangle, the rest by conjugation
+    if square:
         Wc = [xp.conj(w.reshape(k, s, o, r).transpose(0, 2, 1, 3))
               .reshape(k * o, s * r) for w, (k, o, s, r) in W]
+
+    def pair(b, x):
+        if square:
+            return _overlap_pair_square(xp, b, x, W, Wc, dtype)
+        return _overlap_pair(xp, b, x, W, dtype)
+    if bras is kets and (square or W is None):
+        # Hermitian: the upper triangle, the rest by conjugation
         m = len(X)
         pairs = [(i, j) for i in range(m) for j in range(i, m)]
-        vals = [_overlap_pair_square(xp, B[i], X[j], W, Wc, dtype)
-                for i, j in pairs]
-        up = bk.to_host(xp.stack(vals))
+        up = bk.to_host(xp.stack([pair(B[i], X[j]) for i, j in pairs]))
         out = np.zeros((m, m), dtype=complex)
         for (i, j), v in zip(pairs, up):
             out[i, j] = v
             out[j, i] = np.conj(v)
         return out
-    if square:
-        Wc = [xp.conj(w.reshape(k, s, o, r).transpose(0, 2, 1, 3))
-              .reshape(k * o, s * r) for w, (k, o, s, r) in W]
-        vals = [_overlap_pair_square(xp, b, x, W, Wc, dtype)
-                for b in B for x in X]
-    else:
-        vals = [_overlap_pair(xp, b, x, W, dtype) for b in B for x in X]
-    out = bk.to_host(xp.stack(vals)).reshape(len(B), len(X))
-    return out.astype(complex)
+    out = bk.to_host(xp.stack([pair(b, x) for b in B for x in X]))
+    return out.reshape(len(B), len(X)).astype(complex)
 
 
 def _stacked(xp, arrays, conj):
