@@ -158,6 +158,8 @@ class MultiOperator():
           return out # return the sum
         elif isnumber(a): # if it is a number
             return self+a*identity() # return identity
+        elif type(a).__name__=="StaticOperator": # an MPO of toMPO()
+            return NotImplemented # its own __radd__ and __rsub__
         else:
             # a bare `raise` here reported "RuntimeError: No active
             # exception to reraise", which names neither operand

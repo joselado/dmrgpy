@@ -608,7 +608,8 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
             "and this chain allows %d (dimension of the space %s); use "
             "mode=\"ED\" or ask for fewer states"%(need,n,ncv,dim))
     send_session_parameters(self)
-    H = self.hamiltonian
+    from .multioperatortk.staticoperator import symbolic
+    H = symbolic(self.hamiltonian) # its terms, also when set as an MPO
     from .algebra import arpacktk
     (es,wf) = arpacktk.excited_states(self,H,
                 nwf=nev, # number of states searched
@@ -635,7 +636,8 @@ def _measure_nh_residuals(self,H,es,wfs):
     tolerance of excited_states_non_hermitian."""
     from .nhdmrg import _residual_scale
     from .algebra import arnolditk
-    rscale,e_id = _residual_scale(H.to_terms())
+    from .multioperatortk.staticoperator import symbolic
+    rscale,e_id = _residual_scale(symbolic(H).to_terms())
     on_mps = arnolditk.arnoldimode=="DMRG"
     tol = NH_EXCITED_TOL
     if on_mps:

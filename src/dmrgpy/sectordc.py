@@ -73,6 +73,7 @@ import numpy as np
 
 from . import operatornames
 from .multioperatortk import charge as chargetk
+from .multioperatortk.staticoperator import symbolic
 
 # How many reference-sector entries (a clone, its reference state and the
 # target sectors solved against it) to keep alive at once; beyond that the
@@ -574,8 +575,9 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
     # can have more members than nex, and their weight is still in
     # `inelastic`. It is all theirs when its mean energy above E_0 is zero
     is_open = bool(len(poles) and np.all(elastic) and inelastic > floor)
-    if is_open and hasattr(self.hamiltonian, "op"):  # H as terms
-        above = complex(aMb(wf0, B.get_dagger() * (self.hamiltonian * B),
+    h = symbolic(self.hamiltonian)
+    if is_open and hasattr(h, "op"):  # H as terms
+        above = complex(aMb(wf0, B.get_dagger() * (h * B),
                             wf0)).real / norm0 - float(np.real(e0)) * total
         if above <= ELASTIC_MEAN * energy_scale(self, e0) * inelastic:
             inelastic = 0.0

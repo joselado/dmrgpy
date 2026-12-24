@@ -59,6 +59,7 @@ import numpy as np
 
 from . import imaginarytime as it
 from . import mps
+from .multioperatortk.staticoperator import symbolic
 
 TAU = 400.0      # the end of the grid, in units of 1/(largest coefficient of H)
 TAU0 = 0.01      # the first panel, in the same units, as evolve_imaginary_time's default
@@ -77,25 +78,28 @@ LOCAL_TOL = 1e-6
 
 
 def available(self):
-    """True when the imaginary-time route can run on this chain: a v3
-    (3 sites or more) or "python" (2 or more) session with
-    implicit_step_with, and no conserved sector, which the implicit steps
-    refuse. Everything else stays on NH-DMRG."""
+    """True when gs_energy may take the imaginary-time route by itself:
+    where it runs (_runs), and with no conserved sector, where the ground
+    state stays on NH-DMRG."""
+    return _runs(self) and not getattr(self, "conserved_sector", None)
+
+
+def _runs(self):
+    """True when the imaginary-time levels run on this chain: a v3 (3
+    sites or more) or "python" (2 or more) session with
+    implicit_step_with. In a conserved sector they are its levels."""
     if self.itensor_version not in (3, "python"): return False
-    if getattr(self, "conserved_sector", None): return False
     if self.itensor_version == 3 and self.ns < 3: return False
     if self.ns < 2: return False
     return hasattr(getattr(self, "_session", None), "implicit_step_with")
 
 
 def _require(self):
-    if not available(self):
+    if not _runs(self):
         raise NotImplementedError(
             "the imaginary-time levels need an itensor_version=3 (3 sites or "
-            "more) or 'python' (2 or more) chain without a conserved sector "
-            "(got itensor_version=%r, %d sites, sector %r)"
-            % (self.itensor_version, self.ns,
-               getattr(self, "conserved_sector", None)))
+            "more) or 'python' (2 or more) chain (got itensor_version=%r, %d "
+            "sites)" % (self.itensor_version, self.ns))
 
 
 def _unit(H):
@@ -252,7 +256,7 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     are relative in the same way. From one random start, so a level
     that start does not reach (a symmetry sector it has no weight in) is
     missing."""
-    if H is None: H = self.hamiltonian
+    H = symbolic(self.hamiltonian if H is None else H)
     if H is None: raise ValueError("set a Hamiltonian first")
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
     acc = _accepted(_rayleigh_ritz(snaps, H), H, float(tol))
@@ -385,7 +389,7 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     are refined first (_refine), and a skipped pair that this does not
     converge is named in a warning. Raises RuntimeError when no Ritz pair
     is accepted or the two vectors do not pair."""
-    if H is None: H = self.hamiltonian
+    H = symbolic(self.hamiltonian if H is None else H)
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
     ritz = _rayleigh_ritz(snaps, H)
     acc = _accepted(ritz, H, float(tol))
@@ -457,7 +461,7 @@ def gs_energy_imaginary_time(self, **kwargs):
     if "H" in kwargs or not available(self):
         return fnh.gs_energy_nhdmrg(self, **kwargs)
     tol = fnh.certificate_tol(self, kwargs.get("tol"))
-    H = self.hamiltonian
+    H = symbolic(self.hamiltonian)
     try:
         E, psil, psir = ground_pair(self, H, cert_tol=tol)
     except (RuntimeError, np.linalg.LinAlgError) as e:

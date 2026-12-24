@@ -69,6 +69,29 @@ def _build(recipe,chain):
     finally: push_sweep_params(chain) # the chain's own values again
 
 
+def _sector_trace(chain,arrays):
+    """The trace of an MPO over the product states of the conserved sector
+    of the chain, from its site arrays (left link, bra, ket, right link):
+    one left environment per charge of the sites passed so far"""
+    import numpy as np
+    from .charge import chain_sites
+    items = sorted(chain.conserved_sector.items())
+    names = tuple(name for name,_ in items)
+    sites = chain_sites(chain)
+    envs = {(0,)*len(names):np.ones((1,),dtype=np.complex128)}
+    for i,W in enumerate(arrays,1):
+        W,new = np.asarray(W),{}
+        for s in range(W.shape[1]):
+            dq = sites.state_charge(i,s+1,names)
+            for q,v in envs.items():
+                k = tuple(a+b for a,b in zip(q,dq))
+                x = v@W[:,s,s,:]
+                new[k] = new[k]+x if k in new else x
+        envs = new
+    out = envs.get(tuple(int(q) for _,q in items))
+    return 0j if out is None else complex(out[0])
+
+
 def symbolic(h):
     """h as a MultiOperator, also when it is an MPO of toMPO(). For a route
     that reads the terms of H or shifts H by a number."""
@@ -236,10 +259,18 @@ class StaticOperator():
         Hamiltonians before ever building an MPO; this is for combining
         operators that only exist as already-built StaticOperators (e.g.
         two independently constructed products/exponentials)."""
-        if v==0: return self # allows sum([...]) starting from 0
+        from ..multioperator import MultiOperator, identity, isnumber
+        if isnumber(v): # a constant, v times the identity
+            if v==0: return self # allows sum([...]) starting from 0
+            v = complex(v)*identity()
+        if type(v)==MultiOperator:
+            # built from all the terms, which is exact: the sum of two MPOs
+            # is truncated relative to its norm, and next to a large
+            # constant that norm hides the other terms
+            return StaticOperator(self.multioperator()+v,self.MBO)
         if type(v)!=StaticOperator:
-            raise TypeError("Can only add a StaticOperator to another "
-                    "StaticOperator (got "+str(type(v))+")")
+            raise TypeError("Can only add a StaticOperator, a MultiOperator "
+                    "or a number to a StaticOperator (got "+str(type(v))+")")
         v = v.on_chain(self.MBO)
         A,B = self.cpp_handle,v.cpp_handle
         if not hasattr(self.MBO._session,"sum_operators"):
@@ -256,6 +287,7 @@ class StaticOperator():
                 s1+s2 if known else None,c1+c2 if known else None,
                 ("sum",self._recipe,v._recipe)+_truncation(self.MBO))
     def __sub__(self,v): return self + (-1)*v
+    def __rsub__(self,v): return (-1)*self + v
     def get_dagger(self):
         c = self.constant
         A = self.cpp_handle
@@ -271,11 +303,26 @@ class StaticOperator():
         # deepcopy would also choke on the handle, which has no
         # pickle/deepcopy support.
         return _shallow_copy(self)
+    def __copy__(self):
+        out = self.__class__.__new__(self.__class__)
+        out.__dict__.update(self.__dict__)
+        return out
+    def __getstate__(self):
+        """The recipe pickles, and the MPO is built when it is read"""
+        return dict(self.__dict__,_handle=None,_stamp=(None,None))
     def __deepcopy__(self,memo):
         return self.copy()
     def trace(self):
+        """The trace over the space of the chain: the sector alone when the
+        chain has one, as on ED"""
         A = self.cpp_handle
-        return self.MBO._session.trace_operator(A)
+        session = self.MBO._session
+        if getattr(self.MBO,"conserved_sector",None):
+            if self.MBO.itensor_version=="python":
+                from ..pyitensor.task import mpo_arrays
+                return _sector_trace(self.MBO,mpo_arrays(A))
+            return _sector_trace(self.MBO,session.mpo_site_arrays(A))
+        return session.trace_operator(A)
     def aMb(self,wf1,wf2):
         from .. import mpsinterop
         A = self.cpp_handle

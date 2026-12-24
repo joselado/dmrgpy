@@ -26,12 +26,13 @@ Here `A` and `B` are operator expressions, written as `h` is.
 - `sc.toMPO(A)`: the matrix product operator of `A`, built once, for an
   operator used many times. Two of them can be added, subtracted,
   multiplied by numbers and multiplied with each other, and `.trace()` is
-  their trace, so with `hm = sc.toMPO(h)` the moment
+  their trace, over the conserved sector when one is set, so with `hm = sc.toMPO(h)` the moment
   $\mathrm{Tr}\,H^2$ is `(hm*hm).trace()`. The product is truncated
   relative to its own norm, so it is right for a trace but not for an
   expectation value that is small next to that norm, such as
   $\langle (H-E)^2\rangle$: apply the operators one after the other, or
-  use `sc.gs_energy_fluctuation()`. To combine Hamiltonians, it is
+  use `sc.gs_energy_fluctuation()`. A Hamiltonian can be set as such an
+  operator, `sc.set_hamiltonian(hm)`. To combine Hamiltonians, it is
   simpler to sum the operator expressions before `set_hamiltonian`.
 - `sc.get_full_matrix(A)`: the matrix of `A` on a small chain, sparse
   (`.toarray()` gives the dense one) and restricted to the conserved

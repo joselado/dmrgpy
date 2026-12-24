@@ -62,7 +62,9 @@ es = parallel.pcall(energy, bs)    # one process per point
 ```
 
 `f` builds its own chain, since a chain holds the state of one solve and
-is not shared between processes. Pin one BLAS thread per process as
+is not shared between processes. It can return the chain and its states
+too. A returned chain solves its ground state again when it is read, and a
+returned state is kept as it is. Pin one BLAS thread per process as
 above, or the processes compete for the cores. `parallel.cores` is 1 by
 default, and the processes need the package `multiprocess`; without it
 `pcall` runs in serial. See `examples/utilities/parallel`.

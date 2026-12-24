@@ -37,6 +37,7 @@ import numpy as np
 
 from . import multioperator
 from .capabilities import REFUSAL
+from .multioperatortk.staticoperator import symbolic
 
 
 # The drift of <L|R> above which a result is warned (the author's pick of
@@ -61,8 +62,8 @@ def evolve_and_measure_biorthogonal(self, operator, wf, nt=1000, dt=1e-2,
         raise ValueError("wf is the start state of the quench and is "
                          "required: an eigenstate of H does not evolve")
     route = wavefunction_mode(wf, mode=mode)
-    O = multioperator.obj2MO(operator)
-    h = multioperator.obj2MO(self.hamiltonian)
+    O = multioperator.obj2MO(symbolic(operator))
+    h = multioperator.obj2MO(symbolic(self.hamiltonian))
     hermitian = bool(h.is_hermitian())
     nt = int(nt)
     if route == "ED":

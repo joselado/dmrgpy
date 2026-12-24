@@ -51,7 +51,10 @@ ground-state energy $E_0$. With `mode="ED"` and a start from
   given here must be that energy: with a lower shift the long steps stop
   projecting.
 
-It works for a Hermitian $H$. See
+It works for a Hermitian $H$. In a
+[conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
+the state keeps its charge, and long times give the lowest level of the
+sector. See
 `examples/finite_temperature/imaginary_time_log_grid`.
 
 ## METTS

@@ -164,7 +164,9 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
         return _julia_mps(self,jlmps)
     if tau==0.: return wfa.copy()
     from .groundstate import coefficient_scale
+    from .multioperatortk.staticoperator import symbolic
     from .sketchstream import sketch_stream
+    h = symbolic(h) # the terms of an MPO
     from .thermal import band_edges, taylor_exp_roots
     scale,const = coefficient_scale(h)
     if scale==0.: return (wfa*complex(np.exp(tau*const))).copy() # a constant
@@ -553,6 +555,8 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
     With the two-site sweeps (resolve_inverse_solver), delta is the same
     relative residual, now measured on the untruncated A x - wf, and maxn
     is not used: the sweeps stop after inverse_nsweeps."""
+    from .multioperatortk.staticoperator import symbolic
+    A = symbolic(A) # the terms of an MPO
     if delta is None: delta = self.cvm_tol # overwrite
     if maxn is None: maxn = self.cvm_nit # overwrite
     solver = resolve_inverse_solver(self,A)
@@ -727,6 +731,8 @@ def operator_norm(self,op,ntries=5,simplify=True,mode=None):
     mode= as the rest of the API rather than raising TypeError on it.
     The ED route works unchanged: State supports both op*wf and
     wf.overlap(wf)."""
+    from .multioperatortk.staticoperator import symbolic
+    op = symbolic(op) # the terms of an MPO
     if simplify: op = op.simplify() # simplify the operator
     out = [] # empty list
     for i in range(ntries):

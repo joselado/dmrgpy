@@ -68,7 +68,11 @@ def reduced_dm_projective(self,wf,i=0,j=None):
     takes the local state a to the top one. a runs over Sz = S, S-1, ..., -S
     on a spin and over (occupied, empty) on a spinless fermion site. For two
     sites P is the product P(i)*P(j), with the state of i the slow index;
-    on fermions the operators of the two sites anticommute."""
+    on fermions the operators of the two sites anticommute.
+
+    On the other chains a runs over the local states in the order of the
+    site arrays, and the matrix is the one of _general_dms."""
+    if not _projective(self): return _general_dms(self,wf,i,j)[-1]
     if ONE_CONTRACTION:
         dms = _contracted_dms(self,wf,i,j)
         if dms is not None: return dms[-1]
@@ -78,11 +82,127 @@ def reduced_dm_projective(self,wf,i=0,j=None):
 def site_and_pair_dms(self,wf,i,j):
     """(rho_i, rho_j, rho_ij), each one the matrix of reduced_dm_projective,
     from a single contraction where the backend has one"""
+    if not _projective(self): return _general_dms(self,wf,i,j)
     if ONE_CONTRACTION:
         dms = _contracted_dms(self,wf,i,j)
         if dms is not None: return dms
     return (_elementwise_dm(self,wf,i),_elementwise_dm(self,wf,j),
             _elementwise_dm(self,wf,i,j))
+
+
+def _projective(self):
+    """Whether the chain has the projectors P_a of reduced_dm_projective"""
+    from .fermionchain import Fermionic_Chain
+    from .spinchain import Spin_Chain
+    return type(self) in (Spin_Chain,Fermionic_Chain)
+
+
+def _string(site):
+    """The Jordan-Wigner string F on the local states of a site type, in the
+    order of the site arrays: (empty, occupied) for a spinless mode, (empty,
+    up, down, both) for an electron, and no string on any other site"""
+    if site==0: return _FSIGN
+    if site==1: return np.array([1.,-1.,-1.,1.])
+    return None
+
+
+def _ed_arrays(self,wf):
+    """The site arrays of an ED state: its vector as a tensor with one leg
+    per site, split by QR. The first mode is the fastest index of the basis
+    of the fermionic chains, and the first site is the slowest one on the
+    other chains."""
+    from .fermionchain import (Spinful_Fermionic_Chain,
+                               Spinful_Fermionic_Chain_Native)
+    from .mixedchain import Mixed_Spin_Fermion_Chain
+    from .bosonchain import Bosonic_Chain
+    from .parafermionchain import Parafermionic_Chain
+    known = {Spinful_Fermionic_Chain:"modes",
+             Spinful_Fermionic_Chain_Native:"modes",
+             Mixed_Spin_Fermion_Chain:"sites", Bosonic_Chain:"sites",
+             Parafermionic_Chain:"sites"}
+    if type(self) not in known:
+        raise NotImplementedError("the density matrix of a site has no ED "
+                "route for a "+type(self).__name__+"; use a DMRG state of "
+                "itensor_version=3 or \"python\"")
+    from .multioperatortk.charge import chain_sites
+    sites = chain_sites(self)
+    dims = [sites.dim(k+1) for k in range(len(self.sites))]
+    v = np.asarray(wf.v).reshape(-1)
+    # the sector of the state itself: the chain can have another one now, of
+    # the same dimension for instance
+    cols = getattr(wf.MBO,"_sector_cols",None)
+    if cols is not None and len(v)!=int(np.prod(dims)):
+        full = np.zeros(int(np.prod(dims)),dtype=v.dtype)
+        full[np.asarray(cols)] = v
+        v = full
+    if known[type(self)]=="modes":
+        m = int(round(np.log2(len(v))))
+        v = v.reshape([2]*m).transpose(range(m-1,-1,-1)).reshape(-1)
+        if type(self) is Spinful_Fermionic_Chain_Native:
+            # (up,down) = 00,01,10,11 to (empty, up, down, both)
+            v = v.reshape([4]*len(dims))
+            v = v[np.ix_(*[[0,2,1,3]]*len(dims))]
+    A,M = [],np.asarray(v).reshape(1,-1)
+    for d in dims[:-1]:
+        Q,M = np.linalg.qr(M.reshape(M.shape[0]*d,-1))
+        A.append(Q.reshape(-1,d,Q.shape[1]))
+    A.append(M.reshape(-1,dims[-1],1))
+    return A
+
+
+def _general_dms(self,wf,i,j=None):
+    """(rho_i,) or (rho_i, rho_j, rho_ij) on a chain of any site types, from
+    the site arrays of the state.
+
+    rho_ij[(s,t),(s',t')] is the conjugate of the matrix in which |s><s'| on
+    i and |t><t'| on j are the operators of the two sites alone, in their own
+    Jordan-Wigner order. With p the parity of a local state, the operators
+    of the chain carry F^(p_t+p_t') on every site between i and j, and F to
+    the power of the total change of parity on every site left of both. Its
+    eigenvalues are those of the state of the two sites, so the entropies of
+    fermions do not depend on the order of the modes in the chain."""
+    from . import mpsinterop
+    kind = mpsinterop.kind(wf)
+    if kind in ("python",3): A = mpsinterop.export_arrays(wf)
+    elif kind is None and hasattr(wf,"v"): A = _ed_arrays(self,wf)
+    else: raise NotImplementedError("the density matrix of a site of a "
+            +type(self).__name__+" needs a state of itensor_version=3 or "
+            "\"python\", or an ED state")
+    n = len(self.sites)
+    if len(A)!=n: raise ValueError("a state of %d sites on a chain of %d"
+            % (len(A),n))
+    i = range(n)[i]
+    if j is not None: j = range(n)[j]
+    signs = [_string(site) for site in self.sites]
+    signs = [np.ones(a.shape[1]) if f is None else f
+             for f,a in zip(signs,A)]
+    odd = [(1-f.astype(int))//2 for f in signs] # the parity of each state
+    fermion = any(np.any(p) for p in odd)
+    strings = (0,1) if fermion else (0,)
+    def one(T,p):
+        out = np.zeros(T[0].shape,dtype=np.complex128)
+        for l in strings:
+            out += np.where((p[:,None]+p[None,:])%2==l,T[l],0.)
+        return out
+    if j is None or i==j:
+        dm = one(_site_tensors(A,i,strings,signs),odd[i])
+        if j is None: return (dm,)
+        return dm,dm.copy(),_same_site(dm)
+    lo,hi = min(i,j),max(i,j)
+    T = _pair_tensors(A,lo,hi,strings,fermion,signs)
+    p,q = odd[lo],odd[hi]
+    b = (q[:,None]+q[None,:])%2 # change of parity on hi, and on both
+    l = (p[:,None,None,None]+p[None,:,None,None]+b[None,None])%2
+    rho = np.zeros(T[(0,0)].shape,dtype=np.complex128)
+    for (l0,b0),X in T.items():
+        rho += np.where((l==l0)&(b[None,None]==b0),X,0.)
+    d,e = rho.shape[0],rho.shape[2]
+    # one site alone: the string of hi crosses lo
+    dlo = one({k: np.einsum("abcc->ab",T[(k,0)]) for k in strings},p)
+    dhi = one({k: np.einsum("a,aabc->bc",signs[lo]**k,T[(k,k)])
+               for k in strings},q)
+    if i<j: return dlo,dhi,rho.transpose(0,2,1,3).reshape(d*e,d*e)
+    return dhi,dlo,rho.transpose(2,0,3,1).reshape(d*e,d*e)
 
 
 def _site_kind(self,k):
@@ -144,13 +264,14 @@ def _contracted_dms(self,wf,i,j=None):
 _FSIGN = np.array([1.,-1.]) # the string F on (empty, occupied)
 
 
-def _left_env(A,lo,string):
+def _left_env(A,lo,string,signs=None):
     """Contraction of the sites left of lo, (ket link, bra link), with F on
-    each of them when string is set"""
+    each of them when string is set. signs is the string of every site, the
+    one of a spinless mode when it is not given."""
     L = np.ones((1,1))
     for k in range(lo):
         X = np.tensordot(L,A[k],axes=(0,0)) # (bra, s, r)
-        if string: X = X*_FSIGN[None,:,None]
+        if string: X = X*(_FSIGN if signs is None else signs[k])[None,:,None]
         L = np.tensordot(X,A[k].conj(),axes=([0,1],[0,1]))
     return L
 
@@ -172,15 +293,15 @@ def _open_site(L,a):
     return X.transpose(2,0,1,3)
 
 
-def _site_tensors(A,i,strings):
+def _site_tensors(A,i,strings,signs=None):
     """{string: T}, T[s,s'] = <|s><s'|> on the site i, times F on every site
     left of it for string=1"""
     R = _right_env(A,i)
-    return {l: np.tensordot(_open_site(_left_env(A,i,l),A[i]),R,
+    return {l: np.tensordot(_open_site(_left_env(A,i,l,signs),A[i]),R,
                             axes=([2,3],[0,1])) for l in strings}
 
 
-def _pair_tensors(A,lo,hi,strings,fermion):
+def _pair_tensors(A,lo,hi,strings,fermion,signs=None):
     """{(l,b): T}, T[s,s',t,t'] = <|s><s'|_lo |t><t'|_hi> with the plain
     local matrices, times F on every site left of lo for l=1 and on every
     site between lo and hi for b=1 (fermions only)"""
@@ -190,13 +311,14 @@ def _pair_tensors(A,lo,hi,strings,fermion):
     d,e = A[lo].shape[1],A[hi].shape[1]
     out = {}
     for l in strings:
-        E0 = _open_site(_left_env(A,lo,l),A[lo])
+        E0 = _open_site(_left_env(A,lo,l,signs),A[lo])
         E0 = E0.reshape((d*d,)+E0.shape[2:])
         for b in ((0,1) if fermion else (0,)):
             E = E0
             for k in range(lo+1,hi):
                 X = np.tensordot(E,A[k],axes=(1,0)) # (ss', bra, u, ket r)
-                if b: X = X*_FSIGN[None,None,:,None]
+                if b: X = X*(_FSIGN if signs is None
+                             else signs[k])[None,None,:,None]
                 E = np.tensordot(X,A[k].conj(),axes=([1,2],[0,1]))
             T = np.tensordot(E,B,axes=([1,2],[0,2])) # (ss', t', t)
             out[(l,b)] = T.reshape(d,d,e,e).transpose(0,1,3,2)

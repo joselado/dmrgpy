@@ -2115,27 +2115,29 @@ class Chain:
         for b in betas (pyitensor/implicit.py, arXiv:2606.02930), each a
         two-site sweep with local GMRES, truncated to this chain's
         cutoff/maxm. shift_energy=True takes the shift from the energy of
-        wf. Mirrors mpscpp3's Chain::implicit_step."""
+        wf. In a conserved sector the state keeps its graded form
+        (grading.py). Mirrors mpscpp3's
+        Chain::implicit_step."""
         if not self.have_H:
             raise RuntimeError("Chain.implicit_step called before set_hamiltonian")
-        self._reject_sector("implicit_step")
         return _implicit_step(wf, self.H, [complex(b) for b in betas],
                               float(shift), self.cutoff, self.maxm,
                               nsweeps=int(nsweeps), tol=float(tol),
                               krylov=int(krylov), maxiter=int(maxiter),
-                              shift_energy=bool(shift_energy))
+                              shift_energy=bool(shift_energy),
+                              grading=self._grading())
 
     def implicit_step_with(self, H, wf, betas, shift, shift_energy=False,
                            nsweeps=1, tol=1e-10, krylov=10, maxiter=100):
         """implicit_step under the MPO H (build_operator) instead of the
         chain's own H, as mpscpp3's Chain::implicit_step_with: nhlevels.py
         steps the left state under H^dagger. H need not be Hermitian."""
-        self._reject_sector("implicit_step")
         return _implicit_step(wf, H, [complex(b) for b in betas],
                               float(shift), self.cutoff, self.maxm,
                               nsweeps=int(nsweeps), tol=float(tol),
                               krylov=int(krylov), maxiter=int(maxiter),
-                              shift_energy=bool(shift_energy))
+                              shift_energy=bool(shift_energy),
+                              grading=self._grading())
 
     def _site_charges(self):
         """The charges a Hamiltonian on these sites may conserve, for the

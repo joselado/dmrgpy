@@ -29,6 +29,7 @@ import random
 import numpy as np
 
 from .. import operatornames
+from ..multioperatortk.staticoperator import symbolic
 
 
 def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
@@ -177,7 +178,7 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     MB._session.set_sweep_params(MB.maxm, MB.nsweeps, MB.cutoff, MB.noise)
     MB._session.set_verbose(MB.verbose)
     MB._session.set_mpomaxm(max(MB.maxm, MB.mpomaxm))
-    MB._session.set_hamiltonian(MB.hamiltonian.to_terms())
+    MB._session.set_hamiltonian(symbolic(MB.hamiltonian).to_terms())
     terms_a, terms_b = A.to_terms(), B.to_terms()
     from .mettsvev import expansion_order
     gse_order = expansion_order(MB)

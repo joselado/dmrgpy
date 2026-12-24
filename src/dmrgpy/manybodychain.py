@@ -420,6 +420,42 @@ class Many_Body_Chain():
           from .mpsjulialive.sites import initialize
           initialize(self)
       else: raise ValueError("Unknown itensor_version %r" % self.itensor_version)
+  def __copy__(self):
+      out = self.__class__.__new__(self.__class__)
+      out.__dict__.update(self.__dict__)
+      return out
+  def __getstate__(self):
+      """What a pickle of the chain holds. A session of ITensor (v2, v3)
+      does not pickle, so the chain goes without it, without its ground
+      state and without its caches, and the restored chain solves on its
+      first ground-state read, as a copy does. On "python" and on ED the
+      whole chain pickles."""
+      if self._session is None or self.itensor_version not in (2,3):
+          return self.__dict__
+      if (getattr(self,"_gs_supplied",False)
+              or getattr(self,"_gs_injected",None) is not None):
+          import warnings
+          warnings.warn("the state given with set_gs() or set_initial_wf() "
+                  "is not kept in the pickle of an itensor_version=%s chain; "
+                  "pickle the state next to the chain and set it again"
+                  %self.itensor_version,stacklevel=2)
+      from copy import copy
+      out = copy(self)
+      out._reset_dmrg_state()
+      for k in ("_session","pychain_object","_session_ham_cache",
+                "_n_gs_manifold"): out.__dict__[k] = None
+      out.__dict__["_pickled_session"] = True
+      return out.__dict__
+  def __setstate__(self,state):
+      """Restore a pickled chain, with a new session when it had one"""
+      self.__dict__.update(state)
+      if not self.__dict__.pop("_pickled_session",False): return
+      from . import cppext
+      self._session = cppext.get_backend(self.itensor_version).Chain(self.sites)
+      self._send_compress_method()
+      if self.conserved_sector: self._apply_conserved_sector()
+      # states restored before their chain, which holds them
+      for wf in self.__dict__.pop("_pickled_states",[]): wf._restore()
   def __deepcopy__(self,memo):
       """Deepcopy that never tries to copy the in-process extension session
       (an opaque Chain object -- pybind11-backed for itensor_version 2/3,
@@ -1350,7 +1386,9 @@ class Many_Body_Chain():
       down to about 1e-10 of the largest coefficient. The zero operator
       (no terms, or every coefficient zero) returns True."""
       from .multioperator import MultiOperator
+      from .multioperatortk.staticoperator import symbolic
       if multioperator.isnumber(op): return bool(op==0)
+      op = symbolic(op) # the terms of an MPO
       if not isinstance(op,MultiOperator): # e.g. an already built operator
           return self.operator_norm(op,**kwargs)<1e-4 # legacy, no terms to scale by
       cmax = max([abs(t[0]) for t in op.op]+[0.])

@@ -31,8 +31,51 @@ def nambu_operators(operators):
     return operators+added,partner
 
 
+def _charge_groups(self,operators=None,basis="electron",dmmode=None,wf=None,
+                   T=0.,**kwargs):
+    """(operators, groups) in a conserved sector: the list of the matrix and
+    the indices of its operators for each charge that they carry. None when
+    there is no sector, when one charge holds them all, or when an operator
+    has no definite charge. An ED state wf= keeps the space it was made in,
+    so its own sector decides: one of the full space can mix the charges."""
+    sector = getattr(self,"conserved_sector",None)
+    if not sector: return None
+    if T==0. and getattr(wf,"mode",None)=="ED":
+        sector = getattr(wf.MBO,"conserved_sector",None)
+        if not sector: return None
+    if basis not in DM_BASES or dmmode=="full": return None
+    if operators is None:
+        from .. import fermionchain
+        if not fermionchain.isfermion(self): return None
+        operators = list(self.C)
+        if basis=="Nambu": operators += list(self.Cdag)
+    elif basis=="Nambu": operators = nambu_operators(operators)[0]
+    from ..multioperator import MultiOperator
+    from ..multioperatortk.charge import charge_components
+    if not all(isinstance(o,MultiOperator) for o in operators): return None
+    names = tuple(sorted(sector))
+    groups = dict()
+    for i,o in enumerate(operators):
+        parts = charge_components(self,o,names)
+        if parts is None or len(parts)!=1: return None
+        groups.setdefault(next(iter(parts)),[]).append(i)
+    if len(groups)<2: return None
+    return list(operators),list(groups.values())
+
+
 def get_correlation_matrix(self,T=0.,**kwargs):
     """Compute the correlation matrix of a finite temperature state"""
+    blocks = _charge_groups(self,T=T,**kwargs)
+    if blocks is not None:
+        # <X_i^dagger X_j> is zero between operators of different charge,
+        # and the product is not an operator of the sector
+        operators,groups = blocks
+        kwargs = {k:v for k,v in kwargs.items() if k!="basis"}
+        cm = np.zeros((len(operators),)*2,dtype=np.complex128)
+        for g in groups:
+            kwargs["operators"] = [operators[i] for i in g]
+            cm[np.ix_(g,g)] = get_correlation_matrix(self,T=T,**kwargs)
+        return cm
     if T==0.: return get_correlation_matrix_zeroT(self,**kwargs)
     else: return get_correlation_matrix_finiteT(self,T=T,**kwargs)
 

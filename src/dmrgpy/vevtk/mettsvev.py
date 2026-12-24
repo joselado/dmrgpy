@@ -27,6 +27,8 @@ import random
 
 import numpy as np
 
+from ..multioperatortk.staticoperator import symbolic
+
 
 _MATRIX_TOL = 1e-12 # relative, for the one-site matrix tests of _check_basis
 
@@ -50,7 +52,7 @@ def expansion_order(MB):
     plain evolution. Read off the supports of the terms, with the
     Jordan-Wigner strings in, so a string only makes the test stricter;
     an H with no terms to read takes the expansion."""
-    h = getattr(MB, "hamiltonian", None)
+    h = symbolic(getattr(MB, "hamiltonian", None))
     try: terms = h.to_terms()
     except AttributeError: return GSE_ORDER
     for _, factors in terms:
@@ -994,7 +996,7 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
                     "collapse needs a Hermitian one" % (caller, name))
         if mats is not None: mats[name] = m
     if mats is None: return
-    H = MB.hamiltonian
+    H = symbolic(MB.hamiltonian)
     cmax = max([abs(t[0]) for t in H.op]+[0.])
     if cmax == 0.: return
     H = H*(1./cmax)
@@ -1261,8 +1263,8 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
     MB._session.set_sweep_params(MB.maxm, MB.nsweeps, MB.cutoff, MB.noise)
     MB._session.set_verbose(MB.verbose)
     MB._session.set_mpomaxm(max(MB.maxm, MB.mpomaxm))
-    MB._session.set_hamiltonian(MB.hamiltonian.to_terms())
-    terms_ops = [op.to_terms() for op in ops]
+    MB._session.set_hamiltonian(symbolic(MB.hamiltonian).to_terms())
+    terms_ops = [symbolic(op).to_terms() for op in ops]
     gse_order = expansion_order(MB)
     if MB.itensor_version == "python":
         means, stderrs = MB._session.metts_vev(

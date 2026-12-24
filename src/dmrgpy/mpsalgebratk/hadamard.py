@@ -55,6 +55,54 @@ class _SessionStates:
         return mps.MPS(chain, cpp_handle=handle).copy()
 
 
+# A product with less than this of the largest norm squared it can have is
+# zero to rounding
+_ZERO_PRODUCT = 1e-24
+
+
+def _norm2(arrays):
+    """<psi|psi> of the state of the site arrays (left link, site, right
+    link)"""
+    L = np.ones((1, 1), dtype=complex)
+    for a in _host(arrays):
+        L = np.tensordot(np.tensordot(L, a, axes=(0, 0)), a.conj(),
+                         axes=([0, 1], [0, 1]))
+    return float(np.real(L.sum()))
+
+
+class _SectorStates(_SessionStates):
+    """The same on a chain with a conserved sector. The arrays are those of
+    the product basis. States of the sector vanish on every other product
+    state, so their product stays in the sector and goes back into its
+    storage. States outside of it are taken and returned on the dense
+    sites. A product that vanishes, such as the one of two states with no
+    configuration in common, is rounding with no definite charge, and comes
+    back as a zero state of the sector."""
+
+    def __init__(self, chain, session, wfs):
+        from .. import mpsinterop
+        super().__init__(chain, session)
+        self.inside = all(mpsinterop.in_sector_storage(wf) for wf in wfs)
+        self.first = wfs[0]
+        # the largest <x|x> of a product; a map (one state) has no such bound
+        self.bound = (float(np.prod([wf.dot(wf).real for wf in wfs]))
+                      if self.inside and len(wfs) > 1 else 0.)
+
+    def arrays(self, wf, conj):
+        from .. import mpsinterop
+        arrs = mpsinterop.export_arrays(wf)
+        return [a.conj() for a in arrs] if conj else arrs
+
+    def to_mps(self, arrays):
+        from .. import mpsinterop
+        if self.inside:
+            try: return mpsinterop.from_arrays(self.chain, arrays)
+            except mpsinterop.SectorWeightError:
+                if _norm2(arrays) > _ZERO_PRODUCT*self.bound: raise
+                return (self.first*0.).copy()
+        return mpsinterop._dense_from_arrays(self.chain, _host(arrays))
+
+
 class _JuliaStates:
     """Site arrays in and out of a julia_live MPS (mpsjulialive/arrays.jl),
     on the chain's own Julia site indices."""
@@ -88,7 +136,8 @@ def _host(arrays):
 def _check_session(self, wfs, where):
     """The array bridge of the chain's backend, after the checks every
     backend shares."""
-    if getattr(self, "conserved_sector", None):
+    sector = getattr(self, "conserved_sector", None)
+    if sector and self.itensor_version not in (3, "python"):
         raise ValueError("conserved-sector mode (%s): %s works on dense "
                 "sites only; clear the sector with set_conserved_sector()"
                 % (self.conserved_sector, where))
@@ -105,6 +154,7 @@ def _check_session(self, wfs, where):
         raise NotImplementedError(where+" needs itensor_version=3, "
                 "'python' or 'julia_live' (got itensor_version=%r); use "
                 "mode='ED' for a small chain" % (self.itensor_version,))
+    if sector: return _SectorStates(self, session, wfs)
     return _SessionStates(self, session)
 
 
@@ -183,6 +233,12 @@ def elementwise_map(self, wf, func, maxm=None, tol=1e-12, oversampling=8,
     from .. import mpsinterop
     wf = mpsinterop.common_one(self, wf)  # a state of this chain's session
     states = _check_session(self, [wf], "elementwise_map")
+    if getattr(states, "inside", False) and \
+            np.any(np.asarray(func(np.zeros(1, dtype=complex)))):
+        raise ValueError("elementwise_map in a conserved sector needs "
+                "func(0)=0: another func gives an amplitude to the product "
+                "states of the other sectors. Use mode=\"ED\", which "
+                "applies it to the states of the sector alone")
     if maxm is None: maxm = self.maxm
     from ..pyitensor import rsi
     return states.to_mps(rsi.hadamard_arrays(

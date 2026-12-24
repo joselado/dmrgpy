@@ -229,7 +229,8 @@ def conserved_qn_names(chain, operator, candidates=None):
         candidates = offered_qn_names(chain)
     sites = chain_sites(chain)
     from ..multioperator import obj2MO
-    terms = obj2MO(operator).to_terms()
+    from .staticoperator import symbolic
+    terms = obj2MO(symbolic(operator)).to_terms()
     out = []
     for name in candidates:
         q = terms_charge(sites, terms, (name,))

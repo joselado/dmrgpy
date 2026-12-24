@@ -123,9 +123,9 @@ the maximally mixed state, each of the $D$ states with weight $1/D$, so
 $\frac1D\mathrm{Tr}\,T_k(H)=\langle\Phi|T_k(H)|\Phi\rangle$ exactly. This
 is the purification of the state at infinite temperature, and one
 recursion of the vectors $T_k(H)|\Phi\rangle$, the Chebyshev
-vectors, on the doubled chain gives the trace. On a fermion chain the
-Jordan-Wigner string of a hopping crosses the ancillas, so there we
-average $\langle r|T_k(H)|r\rangle$ over random states $r$ instead. A
+vectors, on the doubled chain gives the trace. The other way is to
+average $\langle r|T_k(H)|r\rangle$ over random states $r$, which needs no
+ancillas and is the default on the other chains. A
 random MPS gives the exact trace on average at any bond dimension,
 because its distribution does not change under a rotation of one site,
 and the error is the spread between the random states.
@@ -138,13 +138,18 @@ es, rho_ising = sc.get_dos(delta=0.3)                  # purified trace
 
 - `delta`: the broadening, the half width of a level at the center of the
   band (default 0.5).
-- `method`: `"purification"` (the default on a spin chain) or `"random"`
-  (the default on other chains).
+- `method`: `"purification"` (the default on a spin chain and in a
+  conserved sector) or `"random"` (the default elsewhere).
 - `nsamples`: the number of random states (default 20). With `info=True`
   the method also returns the standard error of $\rho$ at each energy.
 - `state_maxm`: the bond dimension of each random state (default 8).
 - `kpmmaxm`: a setting of the chain, the bond dimension of the Chebyshev
   vectors (default `maxm`).
+
+In a [conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
+$\rho$ is the density of states of the sector and $D$ its dimension.
+The number of moments follows the whole band and not the band of the sector
+alone, so the line shape differs a little from the one of `mode="ED"`.
 
 For the fermion chain the two curves differ by up to about ten percent
 of the peak, the spread of 20 random states, which falls as one over the
