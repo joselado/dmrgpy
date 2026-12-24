@@ -73,6 +73,11 @@ below.
   is too small for large spins and bosons: 0.43 off at nt0=6 on four spins
   5/2, silent
   (`test_audit_2026_12_23_hunt5b.py::test_exponential_with_few_steps_on_large_spins`).
+- `exponential()` of an operator that is neither Hermitian nor anti-Hermitian
+  takes the number of steps from the bands of its two Hermitian parts
+  (`mpsalgebra.general_band`), which bound its norm. Do NOT take it from the
+  levels: they do not bound a non-normal operator
+  (`test_exponential_general.py`).
 - The sum of two operators, A + B of `toMPO`, is an exact direct sum
   compressed once by SVD, on `"python"`, v3 (`Chain::sum_mpo`) and
   `julia_live`; do NOT take a density-matrix sum

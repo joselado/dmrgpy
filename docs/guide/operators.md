@@ -68,10 +68,9 @@ What to know before using them:
   the state decides which of the two runs, so `mode=` is not needed. An
   MPS of another chain with the same sites is converted where it enters, see
   [States of another chain](#states-of-another-chain).
-- `exponential` needs a Hermitian or an anti-Hermitian `A` on DMRG, so
-  `sc.exponential(-1j*dt*h, wf)` is a real-time step of length `dt`
-  ([Evolved states](real-time.md#evolved-states)). For a general `A` use
-  `mode="ED"` on a small chain.
+- `exponential` takes any `A`. With `A = -1j*dt*h` it is a real-time step of
+  length `dt` ([Evolved states](real-time.md#evolved-states)), also for a
+  non-Hermitian `h`. The number of steps grows with the bandwidth of `A`.
 - `applyinverse` is solved iteratively, and it warns when the residual
   stays above the tolerance. With a number in place of `A` it divides the
   state by it, exactly.

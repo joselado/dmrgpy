@@ -128,15 +128,18 @@ def test_exponential_of_an_antihermitian_operator():
     assert got == pytest.approx(ref, abs=1e-6)
 
 
-def test_exponential_rejects_a_non_hermitian_operator_on_dmrg():
-    """The old `else` printed "Warning, using 3rd order taylor expansion
-    mode" and returned an unconverged number; there is no convergent DMRG
-    route for this case, so it must raise."""
+def test_exponential_of_a_ladder_operator_on_dmrg():
+    """S+ is neither Hermitian nor anti-Hermitian, and S+^2 = 0, so
+    exp(S+) = 1 + S+. The old `else` was an unconverged Taylor sum
+    (test_exponential_general.py has the other cases)."""
     sc = heisenberg(n=4)
     wf = sc.get_gs()
-    A = sc.Sx[0] + 1j * sc.Sy[0]   # S+, neither Hermitian nor anti-Hermitian
-    with pytest.raises(NotImplementedError):
-        sc.exponential(A, wf)
+    A = sc.Sx[0] + 1j * sc.Sy[0]
+    exact = wf + A*wf
+    out = sc.exponential(A, wf)
+    assert abs(exact.dot(out)) == pytest.approx(exact.dot(exact).real,
+                                                abs=1e-6)
+    assert out.dot(out).real == pytest.approx(exact.dot(exact).real, abs=1e-6)
 
 
 # ------------------------------- #15 the automatic fallback and self.mode

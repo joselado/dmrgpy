@@ -6774,6 +6774,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   `apply_operator`, `overlap` and `summps` raised for a cell of more than two
   sites, and the last three also for a coupling longer than the cell. They work
   on v3 and `"python"` (`tests/test_infinite_large_cell.py`).
+- `exponential(h, wf)` and `evolve_WF(h, wf)` raised on DMRG for an h that is
+  neither Hermitian nor anti-Hermitian, and run now
+  (`tests/test_exponential_general.py`).
 - `Lindblad_Chain` raised for a chain with fermions or parafermions, and
   takes every site type now (`tests/test_lindblad_fermions.py`).
 - `get_krylov_spectrum` raised in a conserved sector on DMRG. It gives the

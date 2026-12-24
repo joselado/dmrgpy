@@ -59,8 +59,9 @@ def _julia_mpo(self,A):
 
 
 def exponential(self,h,wf,mode=None,**kwargs):
-    """Compute exp(h)|wf>, h Hermitian or anti-Hermitian on DMRG. nt0= is
-    the number of steps, by default from the bandwidth (exponential_dmrg)"""
+    """Compute exp(h)|wf>. nt0= is the number of steps, by default from the
+    bandwidth of h (exponential_dmrg), or of its two Hermitian parts when h
+    is neither Hermitian nor anti-Hermitian (exponential_general)"""
     mode = wavefunction_mode(wf,mode=mode) # solver, see above
     if mode=="DMRG":
         wf = mpsinterop.native(self,wf)
@@ -88,12 +89,7 @@ def exponential(self,h,wf,mode=None,**kwargs):
             # what exponential_dmrg's own Hermiticity check needs
             return exponential_dmrg(self,-1j*h,wf,dt=1j,**kwargs)
         else:
-            raise NotImplementedError(
-                "exponential() needs a Hermitian or anti-Hermitian "
-                "operator on the DMRG backends (its Taylor polynomial "
-                "converges only when the step count can be set from the "
-                "operator's bandwidth). This one is neither; use "
-                "mode=\"ED\" on a small chain instead.")
+            return exponential_general(self,h,wf,**kwargs)
     elif mode=="ED":
         return self.get_ED_obj().exponential(h,wf,**kwargs)
     else: raise ValueError("Unrecognized mode "+repr(mode))
@@ -153,6 +149,62 @@ def evolutions_dmrg(self,h,wfa,ts):
             _checked_band(band_edges(self,h),scale,const))
 
 
+def _taylor_steps(self,h,wf,tau,nst,eref):
+    """exp(tau h)|wf> by nst steps of the factorized order-8 polynomial
+    about eref"""
+    from .sketchstream import sketch_stream
+    from .thermal import taylor_exp_roots
+    z = tau/nst
+    push_sweep_params(self) # the MPOs are built at the session's mpomaxm
+    # the roots are those of the polynomial of exp(-x), x = -z*(h-e)
+    # and 1-x/r = 1+a*(h-e), a = z/r
+    factors = [self.toMPO((1.-a*eref)+a*h)
+                    for a in [complex(z/r) for r in taylor_exp_roots(8)]]
+    with sketch_stream(self): # one generator for all the steps
+        for i in range(nst):
+            for f in factors: wf = f*wf
+    return (wf*complex(np.exp(tau*eref))).copy()
+
+
+def general_band(self,h):
+    """(W, e) of any operator h, with ||h - e|| <= W/2. With h = a + i b, a
+    and b Hermitian, W is the sum of their bandwidths and e the middle of
+    the two bands, since a non-normal h has no bound from its levels."""
+    from .multioperatortk.staticoperator import symbolic
+    from .groundstate import coefficient_scale
+    from .thermal import band_edges
+    h = symbolic(h)
+    hd = h.get_dagger()
+    width,mid = 0.,0.
+    for f,part in ((1.,0.5*(h+hd)),(1j,-0.5j*(h-hd))):
+        part = part.simplify()
+        scale,const = coefficient_scale(part)
+        if scale==0.: # a constant
+            mid = mid+f*float(np.real(const))
+            continue
+        lo,hi = _checked_band(band_edges(self,part),scale,const)
+        width,mid = width+hi-lo,mid+f*0.5*(lo+hi)
+    return width,mid
+
+
+def exponential_general(self,h,wf,dt=1.0,nt0=None,band=None):
+    """exp(dt*h)|wf> of an h that is neither Hermitian nor anti-Hermitian,
+    as the evolution under a non-Hermitian Hamiltonian, dt=-1j*t. The steps
+    are those of exponential_dmrg, their number set by general_band (band,
+    when given), so that ||z (h-e)|| <= 1/2 in each one. nt0 is a lower
+    bound of the number of steps."""
+    from .multioperatortk.staticoperator import symbolic
+    if nt0 is not None and int(nt0)<1:
+        raise ValueError("nt0 must be >= 1, got "+repr(nt0))
+    if not self.tevol_custom_exp:
+        raise NotImplementedError("leave tevol_custom_exp=True")
+    tau = complex(dt)
+    if tau==0.: return wf.copy()
+    width,mid = general_band(self,h) if band is None else band
+    nst = max(1,int(nt0 or 1),int(np.ceil(abs(tau)*width-1e-9)))
+    return _taylor_steps(self,symbolic(h),wf,tau,nst,mid)
+
+
 def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     """exp(dt*h)|wfa> of a Hermitian h, for a real, imaginary or complex dt.
 
@@ -198,9 +250,8 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     if tau==0.: return wfa.copy()
     from .groundstate import coefficient_scale
     from .multioperatortk.staticoperator import symbolic
-    from .sketchstream import sketch_stream
     h = symbolic(h) # the terms of an MPO
-    from .thermal import band_edges, taylor_exp_roots
+    from .thermal import band_edges
     scale,const = coefficient_scale(h)
     if scale==0.: return (wfa*complex(np.exp(tau*const))).copy() # a constant
     given = erange is not None
@@ -225,17 +276,7 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     from .mpsalgebratk import chebexp
     if tau.real==0. and nt is None and nt0 is None and chebexp.available(self):
         return chebexp.evolve(self,h,wfa,[tau.imag],erange)[0]
-    z = tau/nst
-    push_sweep_params(self) # the MPOs are built at the session's mpomaxm
-    # the roots are those of the polynomial of exp(-x), x = -z*(h-e)
-    # and 1-x/r = 1+a*(h-e), a = z/r
-    factors = [self.toMPO((1.-a*eref)+a*h)
-                    for a in [complex(z/r) for r in taylor_exp_roots(8)]]
-    wf = wfa
-    with sketch_stream(self): # one generator for all the steps
-        for i in range(nst):
-            for f in factors: wf = f*wf
-    return (wf*complex(np.exp(tau*eref))).copy()
+    return _taylor_steps(self,h,wfa,tau,nst,eref)
 
 # `if self.mode is not None: mode = self.mode` used to stand where
 # resolve_mode() is called in the next two functions. That idiom honours
