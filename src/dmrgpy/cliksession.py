@@ -184,6 +184,8 @@ def _step(ops, psi, G, z, niter, substeps=1):
             return out, np.inf
         psi = ops.scale(out, 1.0 / nrm)
         lognorm += np.log(nrm) + np.real(z / substeps) * e
+        if getattr(ops, "project", None) is not None: # see clik._step
+            psi = ops.normalized(ops.project(psi))
     return psi, lognorm
 
 
@@ -361,19 +363,21 @@ def is_left_zero_mode(ops, G, d, rtol=1e-10):
 def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
                     gram_tol=1e-12, seed=0, start_maxdim=10, niter=50,
                     starts=None, exact_residuals=False, traceless=False,
-                    sector_charge=None, substeps=1, ops=None):
+                    sector_charge=None, substeps=1, ops=None, project=None):
     """clik.krylov_spectrum, together with pyitensor Chain.krylov_spectrum's
     choice of the deflation vector, for the MultiOperator Gop on the v3
     chain `chain`. `hermitian` is whether Gop is Hermitian (the caller
     proves it on the MultiOperator). `starts` is a pair of lists of local
     vectors, one per site. `ops` replaces the v3 Session, as
-    mpsjulialive/clik.py's does on julia_live. Returns a KrylovSpectrum."""
+    mpsjulialive/clik.py's does on julia_live. `project` puts a state back
+    in a conserved sector after each step. Returns a KrylovSpectrum."""
     if nk < 1:
         raise ValueError("krylov_spectrum: nk must be at least 1, got %r" % (nk,))
     if dt <= 0:
         raise ValueError("krylov_spectrum: dt must be positive, got %r" % (dt,))
     if ops is None:
         ops = Session(chain, hermitian)
+    ops.project = project
     G = ops.mpo(Gop)
     ops.centered = _Centered(ops, G, Gop)
     deflate = None
@@ -389,7 +393,8 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
         m0 = max(1, min(int(ops.maxm), int(start_maxdim)))
         psi_p, psi_u = ops.random_starts(m0, int(seed))
     else:
-        psi_p, psi_u = (ops.product_state(vecs) for vecs in starts)
+        psi_p, psi_u = (ops.product_state(v) if isinstance(v, (list, tuple))
+                        else v for v in starts)
     if deflate is not None:
         psi_u = _deflated(ops, psi_u, deflate)
     km = KrylovMatrices(ops, G, hermitian)

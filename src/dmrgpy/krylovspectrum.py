@@ -264,6 +264,10 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
     itensor_version="python", 3 and "julia_live"; mode="ED" diagonalizes
     G densely and returns every eigenvalue, in the same order.
 
+    In a conserved sector the levels are those of the sector. G has to
+    conserve its charges, and the starts are random states of the sector,
+    which `seed` does not fix.
+
     dt=None starts from 0.5 over the typical coupling of G
     (generator_unit), so that the levels of s*H are s times those of H,
     and checks that step on the levels found (step_certificate): when it
@@ -291,9 +295,14 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
     if not given:
         dt = DT / generator_unit(G)
 
+    chain, starts, project = self, None, None
+    if self.conserved_sector:
+        chain, starts, project = _in_the_sector(self, G)
+
     def run(step):
-        return krylov_spectrum_dmrg(self, G, nk=nk, dt=step, alpha=alpha,
+        return krylov_spectrum_dmrg(chain, G, nk=nk, dt=step, alpha=alpha,
                                     gram_tol=gram_tol, seed=seed,
+                                    starts=starts, project=project,
                                     exact_residuals=exact_residuals)
     ks = run(dt)
     cert = step_certificate(ks.eigenvalues, dt, nk, gram_tol)
@@ -321,7 +330,7 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
         key = _operator_key(O)
         Om = kept.get(key)
         if Om is None:
-            Om = _operator_matrix(ks, operator_handle(self, O),
+            Om = _operator_matrix(ks, operator_handle(chain, O),
                                   key is not None and O.is_hermitian())
             if key is not None:
                 if len(kept) >= OBS_KEPT:
@@ -330,6 +339,37 @@ def get_krylov_spectrum(self, G=None, nk=20, dt=None, alpha=None,
         c = ks.coefficients[:, k]
         return np.vdot(c, Om @ c) / np.vdot(c, ks.M @ c)
     return ks.eigenvalues, _res(ks), obs
+
+
+def _in_the_sector(self, G):
+    """(chain, starts, project) for the levels of G in the conserved sector:
+    a copy of the chain with no sector, two random states of the sector, and
+    the projection on it. The evolution is in imaginary time, so a rounding
+    error in a sector whose levels lie higher would grow past the state. A
+    charge penalty in G does not do: the backward steps of TDVP make it
+    grow."""
+    from . import thermalmps
+    from .mps import MPS
+    from .multioperatortk import charge as chargetk
+    names = tuple(sorted(self.conserved_sector))
+    q = chargetk.multioperator_charge(self, G, names)
+    if q is None or any(q):
+        raise ValueError("get_krylov_spectrum: G does not conserve %s, so it "
+                         "has no levels in the sector" % ", ".join(names))
+    if self.itensor_version == "julia_live":
+        raise NotImplementedError(
+            "get_krylov_spectrum in a conserved sector runs on "
+            "itensor_version=\"python\" and 3, and with mode=\"ED\"")
+    out = self.clone()
+    out.set_conserved_sector()
+    onto = thermalmps.sector_projector(
+        out, *thermalmps._site_charges(self, doubled=False))
+    starts = tuple(out.import_mps(self.random_mps()).cpp_handle
+                   for _ in range(2))
+
+    def project(handle):
+        return onto(MPS(out, cpp_handle=handle)).cpp_handle
+    return out, starts, project
 
 
 OBS_KEPT = 32    # operators whose matrix obs() keeps, (2 nk)^2 numbers each
@@ -390,7 +430,8 @@ def _res(ks):
 
 def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
                          seed=0, starts=None, exact_residuals=False,
-                         traceless=False, sector_charge=None, substeps=1):
+                         traceless=False, sector_charge=None, substeps=1,
+                         project=None):
     """The clik.KrylovSpectrum of the MultiOperator G on this chain, with
     its stored states, for a caller that needs more than <r|O|r>
     (Lindblad_Chain reads traces off it). dt=None is the default step of
@@ -406,10 +447,6 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
             "\"julia_live\" only (got " + repr(self.itensor_version) + "); "
             "use mode=\"ED\" for a small chain or setup_python() to switch "
             "this one")
-    if self.conserved_sector:
-        raise NotImplementedError(
-            "get_krylov_spectrum does not support a conserved sector yet: "
-            "its random starts are not confined to it")
     if dt is None:
         dt = DT / generator_unit(G)
     if self.itensor_version == "julia_live":
@@ -446,14 +483,15 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
                 self, G, hermitian, nk=nk, dt=dt, alpha=alpha,
                 gram_tol=gram_tol, seed=seed, starts=starts,
                 exact_residuals=exact_residuals, traceless=traceless,
-                sector_charge=sector_charge, substeps=substeps)
+                sector_charge=sector_charge, substeps=substeps,
+                project=project)
     return self._session.krylov_spectrum(G.to_terms(), nk=nk, dt=dt,
                                          alpha=alpha, gram_tol=gram_tol,
                                          seed=seed, starts=starts,
                                          exact_residuals=exact_residuals,
                                          traceless=traceless,
                                          sector_charge=sector_charge,
-                                         substeps=substeps)
+                                         substeps=substeps, project=project)
 
 
 def _krylov_spectrum_ed(self, G):

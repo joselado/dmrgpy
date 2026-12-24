@@ -97,7 +97,7 @@ SHIFT_ABOVE = 100.0
 
 
 def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
-          substeps=1):
+          substeps=1, project=None):
     """exp(G z)|psi>, normalized, and the log of the norm it had, as
     `substeps` TDVP steps of z/substeps (see krylov_spectrum for why a
     strongly dissipative G needs more than one).
@@ -121,6 +121,15 @@ def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
     the expansion itself is costly. The paper avoids the leak with
     block-sparse U(1) symmetries; see docs/clik_mps_lindblad_plan.md,
     "Status 2026-10-30" and "Night of 2026-10-30"."""
+    if project is not None: # a state of a sector, see krylov_spectrum
+        lognorm = 0.0
+        for _ in range(substeps):
+            psi, part = _step(psi, G, z / substeps, cutoff, maxdim, niter,
+                              hermitian, one_site)
+            lognorm += part
+            psi = project(psi)
+            psi.normalize()
+        return psi, lognorm
     if substeps > 1:
         lognorm = 0.0
         for _ in range(substeps):
@@ -161,7 +170,7 @@ _GSE_ORDER = 3
 
 def evolve_branch(G, psi0, z, nk, cutoff, maxdim, niter=50, hermitian=None,
                   one_site=False, deflate=None, substeps=1, meter=None,
-                  bounded=False, growth_bound=None):
+                  bounded=False, growth_bound=None, project=None):
     """(states, substeps): nk normalized snapshots exp(G z m)|psi0>,
     m = 0..nk-1, with a global subspace expansion before each of the first
     _GSE_STEPS steps (before every step for one_site=True), and the number
@@ -191,7 +200,7 @@ def evolve_branch(G, psi0, z, nk, cutoff, maxdim, niter=50, hermitian=None,
         grown = []
         states = _branch_attempt(G, psi0, z, nk, cutoff, maxdim, niter,
                                  hermitian, one_site, deflate, substeps,
-                                 meter, gated, growth_bound, grown)
+                                 meter, gated, growth_bound, grown, project)
         if states is not None:
             _warn_takeover(grown, z)
             return states, substeps
@@ -204,7 +213,7 @@ def evolve_branch(G, psi0, z, nk, cutoff, maxdim, niter=50, hermitian=None,
 
 def _branch_attempt(G, psi0, z, nk, cutoff, maxdim, niter, hermitian,
                     one_site, deflate, substeps, meter, gated, bound=None,
-                    grown=None):
+                    grown=None, project=None):
     """One run of evolve_branch at a fixed sub-step count: the
     snapshots, or None at the first rejected step. A rejection restarts
     the whole branch, so that no snapshot taken at a count found unstable
@@ -225,16 +234,18 @@ def _branch_attempt(G, psi0, z, nk, cutoff, maxdim, niter, hermitian,
                                              route="CLIK-MPS")
         if not gated:
             psi, _ = _step(psi, G, z, cutoff, maxdim, niter, hermitian,
-                           one_site, substeps)
+                           one_site, substeps, project)
         else:
             try:
                 with np.errstate(over="raise", invalid="raise"):
                     new, lognorm = _step(psi, G, z, cutoff, maxdim, niter,
-                                         hermitian, one_site, substeps)
+                                         hermitian, one_site, substeps,
+                                         project)
                     verdict = _growth(lognorm, total, bound)
                     if verdict == "redo":
                         new, again = _step(psi, G, z, cutoff, maxdim, niter,
-                                           hermitian, one_site, 2 * substeps)
+                                           hermitian, one_site, 2 * substeps,
+                                           project)
                         if not abs(again - lognorm) <= _GROWTH_REPEAT * lognorm:
                             verdict = "reject"
                         lognorm = again
@@ -352,7 +363,7 @@ def _step_accepted(meter, old, new, lognorm):
 
 def probe_alpha_max(G, psi0, lam0, dt, cutoff, maxdim, nsteps=8,
                     angles=None, niter=50, hermitian=None, one_site=False,
-                    substeps=1):
+                    substeps=1, project=None):
     """The first angle of the increasing grid `angles` at which the
     complex contour stops being stable, or pi/2 if none does (the paper's
     Algorithm 3), found by bisection.
@@ -382,7 +393,7 @@ def probe_alpha_max(G, psi0, lam0, dt, cutoff, maxdim, nsteps=8,
         increments = []
         for _ in range(nsteps):
             psi, lognorm = _step(psi, G, z, cutoff, maxdim, niter, hermitian,
-                                 one_site, substeps)
+                                 one_site, substeps, project)
             increments.append(lognorm - (lam0 * z).real)
         return np.mean(increments[nsteps // 2:]) > 0.0
 
@@ -607,7 +618,8 @@ class KrylovSpectrum:
 def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
                     cutoff=1e-10, gram_tol=1e-12, seed=0, start_maxdim=10,
                     niter=50, starts=None, exact_residuals=False,
-                    one_site=False, deflate=None, substeps=1, sketch=False):
+                    one_site=False, deflate=None, substeps=1, sketch=False,
+                    onto=None):
     """The slowest eigenvalues of the MPO G (largest real part first) from
     the two-branch Krylov space described in the module docstring.
 
@@ -663,7 +675,11 @@ def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
     8e-6 (asymmetric hopping). At equal Krylov size the contour angle
     changed nothing measurable on those Hamiltonian chains; its gain in
     the paper is for Lindbladian modes that oscillate strongly next to
-    their decay."""
+    their decay.
+
+    onto(psi) puts a state back in a conserved sector after every step.
+    The evolution is in imaginary time, so a rounding error in a sector
+    whose levels lie higher would grow past the state."""
     if nk < 1:
         raise ValueError("krylov_spectrum: nk must be at least 1, got %r" % (nk,))
     if dt <= 0:
@@ -690,7 +706,7 @@ def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
     states, substeps = evolve_branch(G, psi_p, dt, nk, cutoff, maxdim, niter,
                                      herm, one_site, substeps=substeps,
                                      meter=meter, bounded=deflate is not None,
-                                     growth_bound=bound)
+                                     growth_bound=bound, project=onto)
     for psi in states:
         km.add(psi)
     if alpha is None and herm:
@@ -702,12 +718,13 @@ def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
         lam0 = project(km.M, km.Gm, gram_tol)[0][0]
         alpha = 0.25 * probe_alpha_max(G, psi_u, lam0, dt, cutoff, maxdim,
                                        niter=niter, hermitian=herm,
-                                       one_site=one_site, substeps=substeps)
+                                       one_site=one_site, substeps=substeps,
+                                       project=onto)
     states, _ = evolve_branch(G, psi_u, dt * np.exp(-1j * alpha), nk, cutoff,
                               maxdim, niter, herm, one_site, deflate,
                               substeps=substeps,
                               bounded=deflate is not None,
-                              growth_bound=bound)
+                              growth_bound=bound, project=onto)
     for psi in states:
         km.add(psi)
     lam, C, ndim = project(km.M, km.Gm, gram_tol)

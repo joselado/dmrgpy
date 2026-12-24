@@ -96,7 +96,8 @@ For a Hermitian $H$ each energy is an upper bound
 on the exact one at the same position. Two random starts give at most two
 members of a degenerate level, so a triplet shows only two of its three
 states. Levels that are far above the lowest one and close to each other,
-such as the magnons in a strong field, are not resolved. The call warns
+such as the magnons in a strong field, are not resolved. In a conserved
+sector the levels are those of the sector. The call warns
 then, and for a Hermitian $H$ we take them from `get_excited()`. The
 keywords are:
 

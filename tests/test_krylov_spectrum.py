@@ -103,10 +103,10 @@ def test_mpo_product_order():
 
 
 def test_refuses_what_it_cannot_do():
-    sc, _ = _heisenberg(4)
+    sc, h = _heisenberg(4)
     sc.set_conserved_sector(Sz=0)
-    with pytest.raises(NotImplementedError):
-        sc.get_krylov_spectrum()
+    with pytest.raises(ValueError):
+        sc.get_krylov_spectrum(-1*(h + sc.Sx[0]))
 
 
 def test_same_spectrum_on_the_jax_backend():
