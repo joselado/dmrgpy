@@ -6866,6 +6866,15 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   6-site chains, and in 1 of 40 now
   (`tests/test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`).
 
+- In a conserved sector `gs_energy()` of a non-Hermitian H took NH-DMRG and
+  now takes the imaginary-time route on v3 and `"python"`, as without a
+  sector, with NH-DMRG after it when the check fails. Where NH-DMRG stood
+  still the energy changes: on 12 sites of a non-reciprocal chain with a
+  staggered imaginary field, whose lowest levels are a complex pair, it
+  returned a state of residual 0.14 with a warning, 0.011 above the level.
+  A sector where H conserves a further charge stays on NH-DMRG
+  (`tests/test_implicit_evolver.py::test_steps_in_a_sector_keep_it`).
+
 ## The correction vector of a non-Hermitian chain, 2026-12-24
 
 - `CVM_explicit` and `CVM` of a non-Hermitian H on v3 and `"python"`, at
