@@ -432,7 +432,8 @@ class Many_Body_Chain():
       whole chain pickles."""
       if self._session is None or self.itensor_version not in (2,3):
           return self.__dict__
-      if self._gs_supplied or self._gs_injected is not None:
+      if (getattr(self,"_gs_supplied",False)
+              or getattr(self,"_gs_injected",None) is not None):
           import warnings
           warnings.warn("the state given with set_gs() or set_initial_wf() "
                   "is not kept in the pickle of an itensor_version=%s chain; "

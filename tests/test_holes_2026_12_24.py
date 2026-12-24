@@ -454,3 +454,10 @@ def test_vanishing_product_in_a_sector(version):
         x = fc.hadamard_product(*wfs, method=method)
         assert abs(x.dot(x)) < 1e-20
         assert (x + wfs[0]).dot(wfs[0]) == pytest.approx(1., abs=1e-10)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_pickle_of_a_chain_that_is_not_solved(version):
+    sc, h, _, _ = _spins(version, n=4)
+    out = pickle.loads(pickle.dumps(sc))
+    assert out.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"), abs=1e-8)
