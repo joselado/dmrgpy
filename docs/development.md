@@ -393,12 +393,12 @@ snapshots. `test_itensor_version3_matches_python_backend` now compares the
 converged *state* (`vev` plus a short `correlator` sweep) rather than only
 the energy density, which was never the part that differed, so the
 divergence is guarded rather than merely documented; `tests/
-test_idmrg_correlator_v3.py` covers the new surface directly. What stays
-`"python"`-only: `local_excitation_gap`'s `window>0` variant (an explicit
-prototype rather than stable API) and the iMPS algebra over `IDMRGResult`
-(`imps_overlap`/`apply_mpo`/`imps_sum`), which `infinitechain.py` does not
-expose for `gs_method="idmrg"` anyway and which the VUMPS path already
-covers on this backend.
+test_idmrg_correlator_v3.py` covers the new surface directly. Since
+2026-12-24 `Chain::idmrg_superblock` exports the last superblock for the
+`window>0` variant of `local_excitation_gap`, and `idmrg_cell_tensor`/
+`idmrg_load_cell` export and load the cell for the iMPS algebra
+(`imps_overlap`/`apply_mpo`/`imps_sum`), both on the kernels of
+`pyitensor/idmrg.py`.
 Benchmarked (S=1/2 uniform Heisenberg chain, `maxm=30`, `maxiter=60`,
 `etol=1e-9`): v3 is ~2.6-2.7x slower than `"python"` at both `n_uc=1` and
 `n_uc=2`, with energy-density agreement between the two backends to
@@ -1495,9 +1495,9 @@ excitation tensor `B(X)` inserted at every unit-cell position, weighted
 by momentum `k`. Multi-site unit cells are handled entirely inside
 `vumps.py` (which groups the `n_uc` sites into one effective supersite
 before ever building `AL`/`AR`/`C`), so this module only ever sees an
-already-grouped, single-supersite `VUMPSResult`; every bond term must
-have reach exactly 1 after grouping (checked once, inside
-`vumps.vumps_ground_state` itself, `idmrg_excitations._check_reach_one`).
+already-grouped, single-supersite `VUMPSResult`; a bond term
+may have any finite reach, and a coupling past the next supersite passes
+through several pending channels (`idmrg_excitations._pending_links`).
 This mirrors MPSKit.jl's own architecture (`QuasiparticleAnsatz`,
 `src/algorithms/excitation/quasiparticleexcitation.jl` /
 `src/environments/qp_envs.jl`), not just its published equations: a
@@ -1811,8 +1811,7 @@ the cell.
 Two things generalize, not one. Beyond the site count, the environments
 become fully channel-resolved -- `GL[n]`, `GR[n]` are `(Dw, D, D)`, one
 matrix per MPO channel -- because `vumps.py`'s reach-1 specialization (one
-accumulated `GL`, one `GR`, a list of one-site-away bond channels, guarded
-by `_check_reach_one`) is exactly what grouping bought: any coupling inside
+accumulated `GL`, one `GR`, a list of one-site-away bond channels) is exactly what grouping bought: any coupling inside
 the cell is on-site once the cell is one supersite, and ungrouped it is not.
 The channel-resolved form subsumes the reach-1 one; reading `vumps.py`'s own
 `_h_c_action` in that language shows its `_cap_right(C,GR)` is the `S`
@@ -1833,8 +1832,7 @@ The one exception to "`n_uc <= 2` stays grouped" is **reach**. A Hamiltonian
 whose couplings span more than one unit cell has no grouped reach-1
 representation on that cell at all, so `vumps_ground_state` routes it here
 regardless of `n_uc` (`idmrg_excitations.is_reach_one` off the grouped
-automaton is the test; `_check_reach_one` is now the raising wrapper around
-it, kept for the excitation ansatz, which genuinely cannot). This is what
+automaton is the test). This is what
 makes a long-range model affordable: a range-R coupling costs the sequential
 path R extra automaton channels, linear, where the only route available
 before -- rewrite the chain on an `n_uc >= R` cell so every coupling becomes

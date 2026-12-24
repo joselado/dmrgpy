@@ -134,7 +134,7 @@ _ROWS_BEFORE_GATE = (
     Capability("infinite.vev", 1, (_Y, _Y, _P)),
     Capability("infinite.excitations", 1, _NO_JULIA),
     Capability("infinite.spectral_weights", 1, _NO_JULIA),
-    Capability("infinite.local_gap", 1, (_P, _Y, _N)),
+    Capability("infinite.local_gap", 1, _NO_JULIA),
     Capability("infinite.dynamical_correlator", 1, _NO_JULIA),
     Capability("infinite.window_dynamics", 1, _NO_JULIA),
     Capability("infinite.cat_state", 1, (_N, _N, _N)),
@@ -237,6 +237,13 @@ _ROWS_BEFORE_GATE = (
 # The rows added after 2026-12-01. Each one is experimental=True, or it
 # names the tests of its validation gate in gate=.
 _ROWS_SINCE_GATE = (
+    # 1. The readers of an infinite chain: magnetization, density,
+    # entanglement of a cut, correlation length (2026-12-24).
+    Capability("infinite.entanglement", 1, _NO_JULIA,
+               gate=("tests/test_infinite_readers.py::"
+                     "test_aklt_entanglement_and_correlation_length",
+                     "tests/test_infinite_readers.py::"
+                     "test_cuts_and_profile_of_a_cell_against_a_long_chain")),
     # 1. The non-Hermitian ground state by a restarted Chebyshev filter on
     # an ellipse, applied by sketched sums (nhfilter.py), reached by the
     # setting nh_gs_method="filter" (2026-12-18). Experimental until its

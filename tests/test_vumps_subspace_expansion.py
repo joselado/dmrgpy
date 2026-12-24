@@ -57,7 +57,6 @@ def _solve_at(ic, D, seed=0, maxiter=800):
     sites_uc, W_bulk = idmrg._build_automaton(
         ic._h_intra.op, ic._h_inter.op, ic.site_types, ic.n_uc)
     W = vumps._group_automaton(W_bulk, ic.n_uc)
-    idmrg_exc._check_reach_one(W)
     d_g = int(np.prod([sites_uc.dim(p + 1) for p in range(ic.n_uc)]))
     pending = idmrg_exc._pending_channels(W)
     h1 = idmrg_exc._onsite_matrix(W)
