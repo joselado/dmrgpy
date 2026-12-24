@@ -31,6 +31,7 @@ paths:
   - "tests/test_audit_2026_12_18b_session.py"
   - "src/dmrgpy/sectordc.py"
   - "src/dmrgpy/kpmsector.py"
+  - "src/dmrgpy/sectorpair.py"
   - "src/dmrgpy/krylovspectrum.py"
   - "src/dmrgpy/rootndmrg.py"
   - "src/dmrgpy/algebra/rootn.py"
@@ -168,6 +169,15 @@ below.
   `EXPAND_TOL` (`task.krylov_change`); do NOT normalize the guard per
   site or by delta^2, and do NOT read the change as an error bound
   (`test_task_ritz_rounds.py`).
+- In a sector, a pair that changes the charge runs on a copy of the chain
+  without the sector that holds the state of the sector (`sectorpair.py`),
+  on every submode but KPM and SECTOR, on DMRG and ED. A clone starts with
+  no state, so the state is set with `import_mps`; do NOT rely on the clone,
+  which solves for the global ground state (`test_sector_pair.py`).
+- The sweeps of `CVM_explicit` that have not converged after three expand the
+  bonds of y before each further one (`widen`, `Kwiden` on v3). Do NOT take it
+  out: a y of small rank wandered for ever, 8e-2 of the peak off on 6 sites
+  (`test_sector_pair.py::test_correction_vector_of_one_particle`).
 - `submode="CVM"` takes the direct solve of `CVM_explicit` by default
   (`cvm_solver="direct"`) wherever `cvmexplicit.applies`: v3 and
   `"python"`, outside a sector, for operators given as terms. The

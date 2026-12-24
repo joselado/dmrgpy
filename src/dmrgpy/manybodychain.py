@@ -1633,6 +1633,12 @@ class Many_Body_Chain():
                     if k not in ("name","submode")}
               return kpmsector.dynamical_correlator(self,mode,name,chans,
                                                     **kw)
+      # the other submodes, on the same state without the sector
+      from . import sectorpair
+      if kwargs.get("submode","KPM") not in sectorpair.OWN_ROUTE \
+              and sectorpair.changes_charge(self,name):
+          return sectorpair.without_sector(self,mode
+                  ).get_dynamical_correlator(mode=mode,**kwargs)
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)
       elif mode=="ED":

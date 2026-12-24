@@ -8122,6 +8122,16 @@ too small for either route (0.5 to 1.2 off at maxm 16, 0.11 to 0.20 at
 maxm 32), and at maxm 16 the split is the worse of the two (0.65 against
 0.53 at delta 0.1).
 
+### 4.8a1 The other submodes for such a pair (`sectorpair.py`)
+
+A pair that changes the conserved charge (C and Cdag at fixed Nf, S+ and S-
+at fixed Sz) leaves the sector, but the correlator needs the sector only for
+its state. `Many_Body_Chain.get_dynamical_correlator` then runs every submode
+but KPM and SECTOR on a copy of the chain with no sector, whose ground state
+is set to the one of the sector (`import_mps`, or the vector on the full space
+on ED). On `"python"` the block routes of 4.17 find the charge again by
+themselves.
+
 ### 4.8a KPM in a sector for a pair that changes the charge (`kpmsector.py`)
 
 Since 2026-12-15 `submode="KPM"` takes a pair that changes the conserved

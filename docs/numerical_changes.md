@@ -6736,3 +6736,13 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 
 - `evolve_imaginary_time` warns when `<H>` rises along the evolution, which
   is an error of the truncation at `maxm`. No number changes.
+- In a conserved sector, `get_dynamical_correlator` takes a pair that changes
+  the charge with every submode, on DMRG and ED. Only KPM and SECTOR did
+  (`tests/test_sector_pair.py`).
+
+## The correction vector of a state of small rank, 2026-12-24
+
+- `CVM_explicit` and `CVM` on v3 and `"python"`: where the sweeps did not
+  converge (they warned), they now do. On 6 sites with C_3 on a state of two
+  particles the curve was 8e-2 of its peak off at omega=3, and is 2e-6 off
+  (`tests/test_sector_pair.py::test_correction_vector_of_one_particle`).

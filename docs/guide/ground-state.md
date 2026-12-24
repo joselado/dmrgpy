@@ -228,8 +228,9 @@ $J(1+\cos(\pi/n))=1.995\,J$.
 
 Inside a sector, every operator must conserve the charge. An operator that
 changes it, for example $c_i$ at fixed $N_f$ or $S^x_i$ at fixed $S^z$,
-is refused. To apply such an operator to the sector ground state,
-first convert the state to an ordinary MPS:
+is refused. The exception is a [dynamical correlator](dynamical-correlators.md),
+which takes such a pair in a sector as well. To apply such an operator to the
+sector ground state, first convert the state to an ordinary MPS:
 
 ```python
 fc.set_conserved_sector(Nf=6)
