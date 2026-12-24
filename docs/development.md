@@ -8034,6 +8034,19 @@ can be turned off process-wide with
 as `complex128` by design (`pyitensor/tensor.py`), so there is nothing for
 it to win there.
 
+**The local product of v3 (`mpscpp3/fastlocal.h`).** The projected H of DMRG
+and of two-site TDVP runs on plain arrays. A channel of the MPO whose
+environment is the identity takes no product, and the terms that end on one
+side of the bond are added into one matrix per pair of site states. A
+Heisenberg chain takes 16 link-sized products of 40, a native Hubbard chain 96
+of 192. Tensors with quantum numbers go to ITensor's `LocalOp`. The ground
+state of 40 spins at `maxm=64` is 1.75 times faster, one of 16 Hubbard sites
+2.8 times, and an evolution 2 to 3 times.
+
+**The two-site variance of TASK.** On each bond the two-site part of H|T> is
+F_T G_B + F_A G_T, with each half projected on the discarded space first, for a
+stack of poles at once (`TangentSpace._two_site_reduced`).
+
 **Krylov convergence in the pure-Python TDVP (`pyitensor/tdvp.py`).**
 `_lanczos_expm_multiply` builds a Krylov subspace up to `niter` (its
 callers pass 50, matching the compiled backend's `MaxIter`) and

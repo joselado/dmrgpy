@@ -38,6 +38,9 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- The two-site variances of TASK run as one stack, bounded by `batch_size`
+  over d-1, and the QRs of the complements stay on the host
+  (`test_task_ritz_rounds.py::test_the_two_site_variance_is_that_of_dense_vectors`).
 - `site_type.matrix(name)` is indexed `[ket, bra]`, so the product A B of two
   names of one site is `matrix(B) @ matrix(A)`. In the other order `N Cdag` is
   zero, and a term of H was dropped in a sector (`sector._vanishes`,
