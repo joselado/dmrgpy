@@ -311,6 +311,12 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     for _n in range(n_max):
         bras.append(Hop*bras[-1])  # bras[n] = H^n(B|GS>), built once, not per step
 
+    if any(not abs(w.dot(w)) > 0.0 for w in (wf_fwd,bras[0])):
+        # A|GS> or B|GS> is exactly zero, and so is the correlator; a step
+        # on a zero state raises, or aborts the process on v3
+        zero = np.zeros(nt,dtype=complex)
+        return dt*np.arange(nt),zero,zero.copy()
+
     ts = dt*np.arange(nt+1)
     f_t = np.exp(-ts*omega0)  # decreasing-angle contour f_D(t), Appendix A
     dz_dt = np.exp(-1j*alpha0*f_t)  # dz(t,alpha0)/dt

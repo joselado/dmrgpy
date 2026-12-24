@@ -7055,3 +7055,52 @@ solve per frequency. The curve moves by about 1e-10 of its peak, and its
 distance to the exact sum over the spectrum goes from between 1e-10 and 6e-10
 to between 1e-13 and 3e-11. A non-Hermitian H does not take this route
 (`tests/test_dynamical_correlator.py::test_ed_cvm_solves_every_frequency`).
+
+## Fixes of the evening hunt of 2026-12-24
+
+- `Spinon_Chain.get_magnetization(T=, mode="ED")` and
+  `get_correlator_spinless(T=, mode="ED")`: the average is over the states with
+  one particle per site, as every other reader. <Sx> and <Sy> were averaged
+  over empty and double sites too, up to 0.06 off, next to a right <Sz>
+  (`tests/test_audit_2026_12_24_spinon_thermal.py::test_averages_are_those_of_the_spin_chain`).
+- `get_correlator_spinless(mode="ED")` and `get_pairing(mode="ED")`: a site past
+  the end of the chain raises `IndexError`, where it returned 0, and a negative
+  site counts from the end as on DMRG
+  (`tests/test_audit_2026_12_24_hunt.py`).
+- `set_hamiltonian(H2, restart=False)` with a state that no read had taken yet
+  (`set_gs()`, `set_initial_wf()`, `promote_to_dense()`): the state is the start
+  of the next solve. `gs_energy()` returned <x|H2|x>, for instance -0.591 for
+  -2.398 on a promoted chain (`tests/test_audit_2026_12_24_hunt.py`).
+- `submode="SECTOR"` and `get_spectral_function()` after `promote_to_dense()`:
+  the reference is the sector that the chain left, whose state it still holds.
+  They measured the global ground state, 0.43 off a peak of 0.52 on 5 spinless
+  fermions with two particles
+  (`tests/test_audit_2026_12_24_hunt.py::test_sector_spectrum_of_a_promoted_chain`).
+- `set_initial_wf(x)` on a chain that answers by ED makes x the state, as
+  `set_gs(x)`. It was dropped without a message. An MPS raises `TypeError`.
+- An operator on a mode past the end of a fermionic chain raises `IndexError` on
+  `mode="ED"`, as on DMRG. It was the zero operator, also as a term of H.
+- `impurity_didv` and `shared_bath_didv` of a cluster that breaks the spin flip,
+  as in a magnetic field: the curve is the sum of the two spin spectra. It was
+  twice the spin-up one, so one Zeeman line was nearly lost and the other nearly
+  doubled (0.47 and 20.9 for 10.8 each on a free level). The curves without a
+  field do not change
+  (`tests/test_audit_2026_12_24_hunt.py::test_didv_of_a_cluster_in_a_field_has_both_zeeman_lines`).
+- `kondo_temperature(definition="local")` warns when the field polarizes the
+  impurity by more than 0.05. T_K is then too large and goes to 0.2 B. No number
+  changes.
+- `get_distribution(mode="ED")` at the default `scale`: the window follows X when
+  a value of X is above 9. The weight of the values from 9.5 to 10 was dropped
+  without a message, so a polarized chain of 10 sites with X = 2 Sz gave zero.
+  Larger values raised and now work, and an explicit `scale` that is too small
+  raises with the value to give.
+- `gap.sector_gap` with `|d|` below 1 (a density N/L): it returned the gap of a
+  neighbouring sector, 0 for 0.041 on 12 sites.
+- `analyticcontinuation.imag2real` of a function of one or two poles gives the
+  function, where it gave NaN at every frequency when the fit had more points
+  than the function needs.
+- `functionfit.fit` of a function whose minimum is above 1e8 returns the best
+  parameters, where it returned 0.
+- A real-time spectrum or `evolution_ABA` whose operator annihilates the state
+  exactly (`Cdag` on a full sector) is zero on v3 and `"python"`. It raised, or
+  it ended the process on v3.
