@@ -195,3 +195,24 @@ def test_windowed_local_gap(version):
             h = h + J[i % 2] * S[i] * S[i + 1]
     sc.set_hamiltonian(h)
     assert gap == pytest.approx(sc.get_gap(mode="ED"), abs=0.03)
+
+
+@pytest.mark.parametrize("cell,maxm", [(1, 12), (3, 12)])
+@pytest.mark.parametrize("version", VERSIONS)
+def test_vumps_converges_when_maxm_cuts_a_multiplet(version, cell, maxm):
+    """A Kitaev chain, whose Schmidt values come in pairs. A bond dimension
+    that cuts one leaves a slow rotation of AL and AR, and VUMPS stayed at a
+    mismatch of 1e-8 without end. Both solvers, against the exact energy."""
+    t, delta, mu = -1.0, 0.7, 0.4
+
+    def kitaev(g, i, j, c):
+        up, dn = g("Cdag", j, group=c), g("C", j, group=c)
+        return (t * (g("Cdag", i) * dn + up * g("C", i))
+                + delta * (g("C", i) * dn + up * g("Cdag", i))
+                - mu * g("N", i))
+    ic = _chain([0] * cell, kitaev, version, maxm=maxm, maxiter=120)
+    k = 2 * np.pi * (np.arange(400) + 0.5) / 400
+    xi = 2 * t * np.cos(k) - mu
+    exact = np.mean(xi - np.sqrt(xi**2 + (2 * delta * np.sin(k))**2)) / 2
+    assert ic.gs_energy() == pytest.approx(exact, abs=1e-10)
+    assert ic.converged

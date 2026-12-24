@@ -264,6 +264,18 @@ struct VumpsInnerTolerance
         }
     };
 
+// The last steps of a VUMPS run that stalls -- C++ twin of the state of
+// pyitensor/vumps.py's _StallAccelerator, see it for the reasons. The work is
+// in Chain::vumps_accelerate.
+struct VumpsStall
+    {
+    static constexpr double max_mismatch = 1e-6;
+    static constexpr size_t lag = 20, depth = 8;
+    struct Step { double mismatch; std::vector<Cplx> res, flat; };
+    std::vector<double> mismatches;
+    std::vector<Step> steps;
+    };
+
 // The environments of the last VUMPS iteration, the starts of the next two
 // solves, and the relative tolerance asked of them (< 0 is the final one).
 struct VumpsWarm
@@ -12274,6 +12286,7 @@ class Chain
         VmsEnv env;
         // the inner solves follow the mismatch, GL and GR start from the last
         VumpsInnerTolerance inner(tol,maxiter);
+        VumpsStall stall;
         VumpsWarm warm;
         for (it=0; it<maxiter; ++it)
             {
@@ -12314,6 +12327,7 @@ class Chain
                     vumps_gauge_mismatch(AC_new[n],C_new[n],AL[n],AR[n],D,rows[n].d,
                                          &C_new[(n-1+n_uc)%n_uc]));
             AC = AC_new; C = C_new;
+            auto AL_old = AL, AR_old = AR;
             for (int n=0;n<n_uc;++n)
                 {
                 auto [alnew,arnew] = vms_update_AL_AR(
@@ -12321,6 +12335,8 @@ class Chain
                 AL[n] = alnew; AR[n] = arnew;
                 }
             if (inner.update(mismatch)) { converged = true; break; }
+            if (it<maxiter-1)
+                vumps_accelerate(stall,mismatch,D,AL_old,AR_old,AL,AR,C);
             }
 
         // Refresh against the FINAL AL/AR -- what was built above reflects
@@ -13730,6 +13746,87 @@ class Chain
         return {AL_new,AR_new};
         }
 
+    // The (AL,AR) of the next iteration of a run that stalls, by Anderson
+    // extrapolation of its last steps, else `AL`, `AR` as they are -- C++ twin
+    // of pyitensor/vumps.py's _StallAccelerator.__call__. `AL0`, `AR0` entered
+    // the iteration, `AL`, `AR` came out of it; C[n] is the bond on the right
+    // of site n. The least squares goes through its normal equations, whose
+    // cutoff is the square of the 1e-3 there.
+    static void
+    vumps_accelerate(VumpsStall& st, double mismatch, int D,
+                     std::vector<std::vector<Cplx>> const& AL0,
+                     std::vector<std::vector<Cplx>> const& AR0,
+                     std::vector<std::vector<Cplx>>& AL,
+                     std::vector<std::vector<Cplx>>& AR,
+                     std::vector<std::vector<Cplx>> const& C)
+        {
+        auto& mm = st.mismatches;
+        mm.push_back(mismatch);
+        size_t n_uc = AL.size();
+        if (mismatch > VumpsStall::max_mismatch || mm.size() <= VumpsStall::lag
+            || (st.steps.empty() && mismatch < 0.5*mm[mm.size()-1-VumpsStall::lag]))
+            { st.steps.clear(); return; }
+        if (!st.steps.empty() && mismatch > 100*st.steps.front().mismatch)
+            { st.steps.clear(); mm.clear(); return; } // it went away: start over
+        VumpsStall::Step now;
+        now.mismatch = mismatch;
+        for (int side=0;side<2;++side)
+        for (size_t n=0;n<n_uc;++n)
+            {
+            auto const& f = side==0 ? AL[n] : AR[n];
+            auto const& x = side==0 ? AL0[n] : AR0[n];
+            std::vector<Cplx> diff(f.size());
+            for (size_t i=0;i<f.size();++i) diff[i] = f[i]-x[i];
+            int other = (int)f.size()/D; // D*d
+            auto w = side==0 ? vx_matmul(diff,other,D,C[n],D,D)
+                             : vx_matmul(C[(n+n_uc-1)%n_uc],D,D,diff,D,other);
+            now.res.insert(now.res.end(),w.begin(),w.end());
+            now.flat.insert(now.flat.end(),f.begin(),f.end());
+            }
+        if (st.steps.size() > VumpsStall::depth) st.steps.erase(st.steps.begin());
+        st.steps.push_back(now);
+        int m = (int)st.steps.size()-1;
+        if (m < 2) return;
+        auto const& s = st.steps;
+        size_t N = now.res.size();
+        std::vector<Cplx> gram((size_t)m*m,Cplx(0,0)), rhs(m,Cplx(0,0));
+        for (int a=0;a<m;++a)
+            {
+            for (int b=0;b<m;++b)
+                for (size_t i=0;i<N;++i)
+                    gram[a*m+b] += std::conj(s[a+1].res[i]-s[a].res[i])
+                                   *(s[b+1].res[i]-s[b].res[i]);
+            for (size_t i=0;i<N;++i)
+                rhs[a] += std::conj(s[a+1].res[i]-s[a].res[i])*now.res[i];
+            }
+        std::vector<double> ev; std::vector<Cplx> evec;
+        vx_hermitian_eig_full(gram,m,ev,evec);
+        std::vector<Cplx> gamma(m,Cplx(0,0));
+        for (int k=0;k<m;++k)
+            {
+            if (!(ev[k] > 1e-6*ev[m-1])) continue;
+            Cplx c(0,0);
+            for (int a=0;a<m;++a) c += std::conj(evec[a+(size_t)k*m])*rhs[a];
+            for (int a=0;a<m;++a) gamma[a] += evec[a+(size_t)k*m]*c/ev[k];
+            }
+        auto flat = now.flat;
+        for (int a=0;a<m;++a)
+            for (size_t i=0;i<flat.size();++i)
+                flat[i] -= gamma[a]*(s[a+1].flat[i]-s[a].flat[i]);
+        size_t pos = 0;
+        for (int side=0;side<2;++side)
+        for (size_t n=0;n<n_uc;++n)
+            {
+            auto& f = side==0 ? AL[n] : AR[n];
+            int other = (int)f.size()/D;
+            int rows = side==0 ? other : D, cols = side==0 ? D : other;
+            std::vector<Cplx> T(flat.begin()+pos,flat.begin()+pos+f.size());
+            pos += f.size();
+            auto [U,Vt] = vx_economy_svd(T,rows,cols);
+            f = vx_matmul(U,rows,D,Vt,D,cols);
+            }
+        }
+
     // ||AC-AL@C||+||AC-C@AR||, normalized by ||AC|| -- C++ analogue of
     // pyitensor/vumps.py's own _gauge_mismatch (called with the SAME
     // (AL,AR) that were held fixed while solving for this AC/C -- see
@@ -13853,6 +13950,7 @@ class Chain
         VumpsEnv env;
         // the inner solves follow the mismatch, GL and GR start from the last
         VumpsInnerTolerance inner(tol,maxiter);
+        VumpsStall stall;
         VumpsWarm warm;
         for (it=0; it<maxiter; ++it)
             {
@@ -13904,8 +14002,14 @@ class Chain
 
             AC = AC_new; C = C_new;
             auto [AL_new,AR_new] = vumps_update_AL_AR(AC,D,d_g,C);
-            AL = AL_new; AR = AR_new;
+            std::swap(AL,AL_new); std::swap(AR,AR_new); // *_new is the old one
             if (inner.update(mismatch)) { converged=true; break; }
+            if (it<maxiter-1)
+                {
+                std::vector<std::vector<Cplx>> al{AL}, ar{AR};
+                vumps_accelerate(stall,mismatch,D,{AL_new},{AR_new},al,ar,{C});
+                AL = al[0]; AR = ar[0];
+                }
             }
 
         // GL/GR/e_cell above are one step stale (built from this
