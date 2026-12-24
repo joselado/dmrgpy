@@ -58,6 +58,12 @@ below.
 - `evolve_and_measure(T=T)` evolves the purified state under h on the physical
   sites. The doubled chain carries no sector, so an h or an O that leaves the
   sector of the chain is refused before (`test_thermal_quench.py`).
+- The operators of the doubled chain carry their Jordan-Wigner string on the
+  physical sites only (`thermalmps.doubled_operator`), so a reader of its site
+  arrays puts no string on an ancilla. With one there, the thermal mutual
+  information of two free fermions came out 0.0038 for 0.0017
+  (`densitymatrix.thermal_dms`,
+  `test_thermal_mutual_information.py::test_free_fermions`).
 - The band edges of a purification are those of the physical sites
   (`thermal.purified_band_edges`), since H does not act on the ancillas, and its
   start is the product of singlets in closed form (`singlet_product`); do NOT

@@ -6853,6 +6853,36 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   of the interleaved chain now, with the same modes
   (`tests/test_gaussian_mps.py`).
 
+- `get_gr` of a non-Hermitian H raised. It is now the average between the left
+  and the right ground state, on v3, `"python"` and ED, also in a conserved
+  sector (`tests/test_holes_thermal_nh_2026_12_24.py`).
+- `get_kondo_spectrum(mode="DMRG", order=2, submode="KPM", T=T)` raised at
+  T>0. It takes the thermal state of the sample now, on v3 and `"python"`, and
+  gives the curve of `mode="ED"` (`tests/test_holes_thermal_nh_2026_12_24.py`).
+- `wf.get_dm(inds=...)` raised on `Bosonic_Chain`, `SpinBoson_Chain` and
+  `Mixed_Spin_Fermion_Chain`, and for an ED state in a sector. It is the matrix
+  of $\langle a_j^\dagger a_i\rangle$ there now, with the modes of `get_gr` on
+  a mixed chain (`tests/test_holes_thermal_nh_2026_12_24.py`, also for the
+  next one).
+- `get_two_particle_density_matrix(T=T)` raised, and is the thermal average
+  now, on v3, `"python"` and ED, also in a conserved sector.
+- `get_spectral_function` and `get_spin_spectral_function` raised with
+  `mode="ED"` and on a v3 chain of 2 sites. They sum over every state of the
+  sectors there now (`tests/test_spectral_function_ed.py`).
+- `gs_energy_fluctuation(T=)` raised on DMRG and worked on ED. It is
+  $\sqrt{\langle(H-\langle H\rangle_T)^2\rangle_T}$ on both, so its square
+  over $T^2$ is the specific heat. `get_participation_entropy(T=, mode="ED")`
+  returned the number of the ground state, and raises `TypeError` now as DMRG
+  does.
+- `get_rdm(T=)` and `get_mutual_information(i=, j=, T=)` raised. They are those
+  of the thermal state now, on v3, `"python"` and ED, also in a sector.
+- On `"python"` in a conserved sector a term with two operators of one site
+  could be dropped as zero, in $H$ and in an observable. The product was taken
+  in the opposite order, so $n_ic_i^\dagger c_j$ vanished and
+  $c_i^\dagger n_ic_j$ did not. The same order was wrong in the test that
+  decides whether the charge blocks can be swept. This is an error of the same day
+  (commit 59f0e567).
+
 ## Sketched sums in a conserved sector, 2026-12-24
 
 On `"python"`, in a conserved sector, one apply, one sum of 4 states or

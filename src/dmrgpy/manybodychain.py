@@ -1532,9 +1532,10 @@ class Many_Body_Chain():
   def get_site_entropy(self,wf,b):
       """Return the entanglement entropy of a site"""
       return entropy.site_entropy(self,wf,b)
-  def get_mutual_information(self,wf,i,j):
-      """Return the mutual information"""
-      return entropy.mutual_information(self,wf,i,j)
+  def get_mutual_information(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
+      """Return the mutual information of two sites in the state wf (default
+      the ground state), or in the thermal state with T>0"""
+      return entropy.mutual_information(self,wf,i,j,T=T,mode=mode)
   def get_pair_entropy(self,wf,i,j):
       """Return the entanglement entropy of two sites with the
       rest of the system"""
@@ -1687,25 +1688,31 @@ class Many_Body_Chain():
       """Single-particle spectral function A_ij(w) of a fermionic chain,
       assembled from the eigenstates of the N+1 and N-1 particle-number
       sectors (see sectordc.py). Frequencies are measured from the
-      chemical potential by default. itensor_version=3 and
-      itensor_version="python" only, like every sector-based method.
+      chemical potential by default. On v3, "python" and julia_live, and on
+      ED (mode="ED") with every state of the two sectors.
       With T>0, with submode=, or when H conserves no charge, it is the sum
       of two correlators of get_dynamical_correlator (thermalmps.py), whose
       w=0 is the chemical potential in H."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spectral_function"):
           return thermalmps.spectral_function(self,*args,**kwargs)
-      return sectordc.spectral_function(self,*args,**kwargs)
+      chain = sectordc.on_mode(self,kwargs)
+      out = sectordc.spectral_function(chain,*args,**kwargs)
+      self._spectral_function_info = chain._spectral_function_info
+      return out
   def get_spin_spectral_function(self,*args,**kwargs):
       """Dynamical spin structure factor S_ij(w), resolved into its Sz
       channels: S^{+-} and S^{-+} from the Sz+/-2 sectors, S^{zz} from the
-      ground state's own sector (see sectordc.py). itensor_version=3 and
-      itensor_version="python" only. With T>0, with submode=, or when H
+      ground state's own sector (see sectordc.py), on v3, "python",
+      julia_live and ED (mode="ED"). With T>0, with submode=, or when H
       conserves no charge, it is a sum of get_dynamical_correlator."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spin_spectral_function"):
           return thermalmps.spin_spectral_function(self,*args,**kwargs)
-      return sectordc.spin_spectral_function(self,*args,**kwargs)
+      chain = sectordc.on_mode(self,kwargs)
+      out = sectordc.spin_spectral_function(chain,*args,**kwargs)
+      self._spin_spectral_function_info = chain._spin_spectral_function_info
+      return out
   def get_dynamical_correlator_moments(self,**kwargs):
       """Return the raw KPM Chebyshev moments of a dynamical correlator,
       together with the rescaling data needed to reconstruct a spectrum
@@ -1955,7 +1962,9 @@ class Many_Body_Chain():
       """Compute the energy fluctuation sqrt(|<H^2>-<H>^2|), a measure of
       how sharply the computed state is an eigenstate of H (~0 when it
       is). This is the total, extensive; gs_energy(maxde=...) compares
-      this number divided by the number of sites with maxde."""
+      this number divided by the number of sites with maxde. With T= it
+      is the fluctuation in the thermal state, and its square over T^2 the
+      specific heat."""
       # Forward the kwargs. They used to be accepted and dropped on the
       # floor -- development.md 4.10's "**kwargs with no consumer" --
       # so gs_energy_fluctuation(mode="ED") returned the DMRG number
@@ -1968,18 +1977,19 @@ class Many_Body_Chain():
                   "power itself")
       h = self.get_hamiltonian()
       mode = self.get_mode(mode=kwargs.get("mode","DMRG"))
-      if mode=="DMRG" and self.itensor_version in (2,3,"python","julia_live"):
+      if mode=="DMRG" and not kwargs.get("T") \
+              and self.itensor_version in (2,3,"python","julia_live"):
           # <H^2>-<H>^2 through vev(npow=2) truncated H|psi> to maxm and
           # was set by that truncation rather than by the state (2026-09-24c
           # audit, finding 7); see vev.energy_variance. julia_live went
           # through vev(dh*dh), an O(L^2)-term square, before its vev took
           # npow= and wf=
-          unknown = set(kwargs)-{"mode","wf"}
+          unknown = set(kwargs)-{"mode","wf","T"}
           if unknown:
               raise TypeError("gs_energy_fluctuation() got unexpected "
                       "keyword argument(s) "+", ".join(sorted(unknown)))
           return np.sqrt(np.abs(vev.energy_variance(self,h,wf=kwargs.get("wf"))))
-      # the same quantity on ED: <(H-<H>)^2> rather than <H^2>-<H>^2,
+      # the same quantity on ED and at T>0: <(H-<H>)^2> rather than <H^2>-<H>^2,
       # whose roundoff floor (about 1e-7 on an 8-site chain, where E0^2 is
       # 11) sits far above the fluctuation of a converged state
       from . import multioperator
@@ -2174,7 +2184,8 @@ class Many_Body_Chain():
   # get_dynamical_correlator(submode="TD").
   def get_rdm(self,**kwargs):
       """
-      Compute the reduced density matrix
+      Compute the reduced density matrix of the site i, at a temperature T
+      (default 0)
       """
       return densitymatrix.reduced_dm(self,**kwargs) # return DM
   def get_kpm_scale(self):

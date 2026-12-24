@@ -37,6 +37,13 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- `get_gr` of a non-Hermitian H has the left state as its bra, handed to
+  `resolvent_correlator` as one state with an extra spin 1/2
+  (`fermionchain._paired_chain`). Do NOT take the bra from the right state, and
+  do NOT leave out A^dagger for i = j. The identity with [(z - T)^-1]_ij holds
+  between any left and right eigenvector of one level, so it does not show a
+  wrong level, and the interacting case is the test of that
+  (`test_holes_thermal_nh_2026_12_24.py::test_green_function_with_loss_and_interactions`).
 - NH-DMRG sweeps the transposed left state, H^T|wl> = E|wl>, on v2, v3 and
   `"python"`; do not go back to the adjoint left state
   (`test_audit_2026_11_15_nh.py`).

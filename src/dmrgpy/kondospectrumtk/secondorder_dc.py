@@ -2,6 +2,8 @@ import warnings
 
 import numpy as np
 
+from .stepfunctions import Theta
+
 # T=0 second-order dI/dV via the dynamical correlator, avoiding explicit
 # excited-state enumeration -- the natural DMRG-side counterpart of
 # second_order_dIdV (conductance.py, which sums explicitly over ED
@@ -92,8 +94,55 @@ def _cumulative_theta0_weight(chain, op, eVs, mode, submode, delta, es,
     return np.interp(eVs, x, cum) + np.interp(-eVs, x, cum)
 
 
+# How far the grid es has to pass the two ends of the spectrum at T>0, in
+# units of kT: past -max|eV| and max|eV| the thermal step Theta(-x) is
+# (x-1) e^-x, 7e-4 at x = 10, and below w=0 the weight falls as e^{w/kT}
+THERMAL_MARGIN = 10.
+
+
+def _thermal_theta_weight(chain, op, eVs, mode, submode, delta, es, kT,
+                          **kwargs):
+    """1/Z sum_if e^{-E_i/kT} |<f|op|i>|^2 [Theta((eV-eps_fi)/kT) +
+    Theta((-eV-eps_fi)/kT)], eps_fi = E_f - E_i, for every eV: the integral
+    of the two thermal steps of second_order_dIdV over the dynamical
+    structure factor at the temperature kT, which has weight at w<0 too."""
+    x, S = chain.get_dynamical_correlator(
+            mode=mode, submode=submode, name=(op.get_dagger(), op),
+            delta=delta, es=es, T=kT, **kwargs)
+    x = np.asarray(x, dtype=float)
+    order = np.argsort(x, kind="stable")
+    x, S = x[order], np.asarray(S)[order].real
+    from scipy.integrate import trapezoid
+    return np.array([trapezoid(S*(Theta((v-x)/kT) + Theta((-v-x)/kT)), x)
+                     for v in eVs])
+
+
+def _check_thermal_grid(eVs, es, delta, kT):
+    """The grid es of the T>0 route, which has no default"""
+    lo, hi = np.min(es), np.max(es)
+    top = np.max(np.abs(eVs)) if len(eVs) else 0.
+    if lo > -THERMAL_MARGIN*kT or hi < top + THERMAL_MARGIN*kT:
+        warnings.warn(
+            "second_order_dIdV_dc: at T>0 the transitions from the excited "
+            "states lie at w<0 and the steps are several kT wide, and es, "
+            "from %.4g to %.4g, does not cover -%g kT to max|eV| + %g kT "
+            "(%.4g to %.4g), so weight can be missing from the result"
+            % (lo, hi, THERMAL_MARGIN, THERMAL_MARGIN, -THERMAL_MARGIN*kT,
+               top + THERMAL_MARGIN*kT), RuntimeWarning, stacklevel=3)
+    if len(es) > 1:
+        x = np.sort(es)
+        step = np.max(np.diff(x)[(x[1:] > -THERMAL_MARGIN*kT) &
+                (x[:-1] < top + THERMAL_MARGIN*kT)], initial=0.)
+        if step > 1.2*delta:
+            warnings.warn(
+                "second_order_dIdV_dc: the spacing of es (%.3g) is larger "
+                "than delta (%.3g), so the integral over the correlator is "
+                "not resolved" % (step, delta), RuntimeWarning, stacklevel=3)
+
+
 def second_order_dIdV_dc(chain, site, eVs, T0=1.0, U=0.0, mode="DMRG",
-                          submode="KPM", delta=2e-6, es=None, **kwargs):
+                          submode="KPM", delta=2e-6, es=None, kT=0.,
+                          **kwargs):
     """T=0 second-order dI/dV (eq. "conductance"), computed via the
     dynamical correlator instead of the explicit excited-state sum
     conductance.second_order_dIdV uses -- see module docstring. Matches
@@ -125,7 +174,14 @@ def second_order_dIdV_dc(chain, site, eVs, T0=1.0, U=0.0, mode="DMRG",
 
     mode/submode: forwarded to chain.get_dynamical_correlator (e.g.
     mode="ED", submode="ED" for an exact small-system check; mode="DMRG",
-    submode="KPM"|"CVM" for itensor_version=3)."""
+    submode="KPM"|"CVM" for itensor_version=3).
+
+    kT: the temperature in the units of the Hamiltonian. Above 0 the
+    correlator is the thermal one (thermalmps.py on DMRG) and the steps are
+    the thermal ones of second_order_dIdV, so electrodes and sample are at
+    the same temperature. Then es has to run from about -10 kT to max|eV| +
+    10 kT with a spacing below delta, and delta has to be small against kT
+    and not against the lines."""
     eVs = np.asarray(eVs, dtype=float)
     if es is None:
         raise ValueError(
@@ -137,7 +193,13 @@ def second_order_dIdV_dc(chain, site, eVs, T0=1.0, U=0.0, mode="DMRG",
     Splus = chain.Sx[site] + 1j*chain.Sy[site]
     Sz = chain.Sz[site]
 
+    if kT > 0.:
+        _check_thermal_grid(eVs, np.asarray(es, dtype=float), delta, kT)
+
     def weight(op):
+        if kT > 0.:
+            return _thermal_theta_weight(chain, op, eVs, mode, submode,
+                                         delta, es, kT, **kwargs)
         return _cumulative_theta0_weight(chain, op, eVs, mode, submode,
                                           delta, es, **kwargs)
 

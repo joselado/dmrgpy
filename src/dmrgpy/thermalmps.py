@@ -239,6 +239,11 @@ def thermal_correlation_matrix(self, T, operators=None, basis="electron",
     if not T > 0.0:
         raise ValueError("get_correlation_matrix: T must be >= 0, got T=%r"
                          % T)
+    return thermal_overlaps(self, T, operators)
+
+
+def thermal_overlaps(self, T, operators):
+    """The matrix Tr[e^{-H/T} X_i^dagger X_j]/Tr e^{-H/T}"""
     doubled, wf = purified_state(self, T)
     # each operator on the state, truncated like it, and their overlaps
     xs = [doubled.applyoperator(doubled_operator(X), wf) for X in operators]

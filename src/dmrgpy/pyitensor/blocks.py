@@ -106,7 +106,7 @@ def sweeps_open_charges(sites, terms, keys, strict=False):
             t = sites.site_type(i)
             m = np.eye(sites.dim(i))
             for name in names:
-                m = m @ np.asarray(t.matrix(name))
+                m = np.asarray(t.matrix(name)) @ m # indexed [ket, bra]
             r, c = np.nonzero(np.abs(m) > 0)
             seen[(i, names)] = frozenset(
                 abs(int(x)) for x in keys[i - 1][r] - keys[i - 1][c]) - {0}
