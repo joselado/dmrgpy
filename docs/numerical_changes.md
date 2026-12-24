@@ -6895,6 +6895,13 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   frequencies times 50 the curve was 3.6 percent of its peak off where the
   lines lie low, and is below 0.1 percent off now
   (`tests/test_audit_2026_12_23_spectral2.py::test_td_of_low_lines_under_a_wide_broadening`).
+- `get_dos` on DMRG with `kpmmaxm` left at its default: the Chebyshev vectors
+  get the full bond of the chain when it is at most 128, so a short chain has
+  no truncation error (2e-3 in a moment before, on a Kondo chain of 4 sites
+  with two electrons). `info["certificate"]` is the estimated error of the
+  moments, 10 times the residual, and the warning is raised above 5e-3 of
+  it, half of the residual that it took before
+  (`tests/test_many_body_dos.py::test_dos_of_a_sector_at_its_default_bond_dimension`).
 - `submode="TASK"` with neither `pad_bonds` nor `expand_bonds`: the call
   enlarges its tangent space by itself when its checks say that the curve
   can be off, and warns when that does not converge inside a limit of cost.

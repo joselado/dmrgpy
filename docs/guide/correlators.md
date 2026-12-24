@@ -146,7 +146,7 @@ es, rho_ising = sc.get_dos(delta=0.3)                  # purified trace
   the method also returns the standard error of $\rho$ at each energy.
 - `state_maxm`: the bond dimension of each random state (default 8).
 - `kpmmaxm`: a setting of the chain, the bond dimension of the Chebyshev
-  vectors (default `maxm`).
+  vectors (default `maxm`, and on a short chain the full one).
 
 In a [conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
 $\rho$ is the density of states of the sector and $D$ its dimension.

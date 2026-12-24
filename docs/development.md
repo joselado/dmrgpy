@@ -12341,7 +12341,13 @@ moments and 1e-4 of the peak in rho. At 20 sites the purified trace at 64
 takes 4 to 8 s, ten random draws 48 to 113 s. The doubling gap
 understates the moment error on J1-J2 by about 6 at 12 sites, and at 20
 sites the moments moved by 1.5e-2 from 64 to 128 with a gap of 9e-4, but
-rho by 5e-4 of its peak only.
+rho by 5e-4 of its peak only. The gap compares the first half of the moments
+only. On 117 random chains (3 to 9 sites, `kpmmaxm` 16 to 64, single runs)
+the largest moment error was 2.9 times the gap in the median, 7.2 at the 90
+percent quantile and 20 at most. So `info["certificate"]` is
+`MOMENT_FACTOR` = 10 times the gap, and the call warns above `MOMENT_TOL` =
+5e-3. With `kpmmaxm` left at its default the vectors get the full bond of
+the chain when that is at most `EXACT_BOND` = 128, and nothing is truncated.
 
 At delta=0.5 the purified trace needs more: rho off by 0.11% of its peak
 at `kpmmaxm=64` on the Heisenberg chain at 10 sites (ED), 0.2% between 64
@@ -12384,7 +12390,7 @@ time of about k/W; on the XX chain of 24 sites the moments follow the exact
 free-fermion ones up to an order of about 6, 18 and 30 at `kpmmaxm` 32, 64
 and 128. The KPM warnings of each draw are caught and summarized into one
 `DOSWarning` (on the purified route the gap of its one recursion): the
-largest doubling gap above `KPM_DOUBLING_TOL`, and the
+largest doubling gap times `MOMENT_FACTOR` above `MOMENT_TOL`, and the
 draws whose first two moments miss <r|r> and the MPO bracket <r|X|r>,
 computed here per draw as `check_kpm_first_moments` does. Both set `converged=False` and enter the
 certificate, since a recursion cut down to a single delta function passes

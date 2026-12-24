@@ -138,6 +138,10 @@ below.
 - A finer time grid of nt points and factor f has (nt-1)*f intervals, so
   that its last time is the last time of the data
   (`test_audit_2026_12_23_spectral2.py::test_oversampling_keeps_the_line_in_place`).
+- The doubling gap of `get_dos` sees the first half of the moments only, so
+  its certificate is `MOMENT_FACTOR` = 10 times the gap and warns above
+  `MOMENT_TOL`; do NOT report the bare gap as the error
+  (`test_many_body_dos.py::test_dos_of_a_sector_at_its_default_bond_dimension`).
 - TASK's error bar is two numbers: the two-site variance of a pole and
   `missing_weight`, the part of `B|GS>` outside the one-site tangent space
   (`test_audit_2026_10_task.py`).

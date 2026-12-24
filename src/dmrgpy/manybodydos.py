@@ -79,6 +79,18 @@ DELTAS = 5
 # ED takes the full spectrum up to this dimension, and a stochastic trace
 # with dense random vectors above it.
 ED_FULL_DIM = 4096
+# With kpmmaxm left at its default, the Chebyshev vectors get the largest
+# bond the chain can have when that is at most EXACT_BOND: nothing is then
+# truncated, at up to 8 times the cost of a step at the default bond of 64.
+EXACT_BOND = 128
+# The doubling gap compares two estimates of the first half of the moments
+# only, and the truncation grows along the recursion. On 117 random chains
+# with a truncation the largest error of a moment was 2.9 times the gap in
+# the median, 7.2 at the 90 percent quantile and 20 at most, so the
+# certificate is MOMENT_FACTOR times the gap. The curve is then up to about
+# 1e-2 of its peak off at MOMENT_TOL, above which the call warns.
+MOMENT_FACTOR = 10.0
+MOMENT_TOL = 5e-3
 # A warning of this module points at the caller of chain.get_dos: _assemble
 # and _moments_dmrg, get_dos here, the chain method, its experimental
 # decorator, the caller.
@@ -110,8 +122,9 @@ def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
         "random" only.
     info: also return a dict: "stderr" (the standard error of rho per
         energy, None on the exact ED route), "residuals" (the doubling gap
-        of each draw), "certificate" (the largest of them and of the
-        first-moment gaps), "converged", "nmoments",
+        of each draw, of the first half of the moments), "certificate" (the
+        error of the moments they stand for, MOMENT_FACTOR times the largest
+        of them, or a larger first-moment gap), "converged", "nmoments",
         "band" (emin, emax), "moments" (the averaged Chebyshev moments)
         and "cost"."""
     mode = self.get_mode(mode=mode)
@@ -199,6 +212,23 @@ def _band_and_axis(self, h, delta):
     return emin, emax, centre, scale, _npol(self, scale, delta)
 
 
+def _kpm_bond(self):
+    """The bond dimension of the Chebyshev vectors on the chain self: that
+    of every KPM route (kpmdmrg.kpm_bond_dimension), raised to the largest
+    bond the chain can have where kpmmaxm was left at its default and that
+    bond is at most EXACT_BOND."""
+    from . import kpmdmrg
+    from .multioperatortk.charge import chain_sites
+    m = kpmdmrg.kpm_bond_dimension(self)
+    if self.kpmmaxm is not None:
+        return m
+    sites = chain_sites(self)
+    dims = [float(sites.dim(i+1)) for i in range(len(self.sites))]
+    left, right = np.cumprod(dims[:-1]), np.cumprod(dims[:0:-1])[::-1]
+    top = int(min(np.max(np.minimum(left, right), initial=1.0), 1e9))
+    return max(m, top) if top <= EXACT_BOND else m
+
+
 def _pairs(self):
     """The site arrays of the normalized |I> on the doubled chain, site and
     ancilla in turn, projected on the conserved sector of the physical
@@ -259,6 +289,7 @@ def _moments_purified(self, h, delta):
                  "kpm_n_scale", "mpomaxm", "verbose", "compress_method"):
         if hasattr(self, name):
             setattr(doubled, name, getattr(self, name))
+    doubled.kpmmaxm = _kpm_bond(doubled)
     I = MPS(doubled, cpp_handle=doubled._session.mps_from_site_arrays(
         _pairs(self))).copy()
     X = multioperator.MultiOperator()
@@ -391,7 +422,7 @@ def _moments_dmrg(self, h, delta, nsamples, state_maxm):
     the DMRG band edges."""
     from . import kpmdmrg
     from .mpsalgebra import truncation_override
-    kpm_m = kpmdmrg.kpm_bond_dimension(self)
+    kpm_m = _kpm_bond(self)
     if state_maxm >= kpm_m:
         new = max(1, kpm_m//8)
         warnings.warn(
@@ -410,8 +441,13 @@ def _moments_dmrg(self, h, delta, nsamples, state_maxm):
             wf = self.random_mps()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            mus = kpmdmrg.general_kpm_moments_cpp_ext(
-                self, X, wf, wf, npol, self.kpm_accelerate)
+            given = self.kpmmaxm
+            self.kpmmaxm = kpm_m
+            try:
+                mus = kpmdmrg.general_kpm_moments_cpp_ext(
+                    self, X, wf, wf, npol, self.kpm_accelerate)
+            finally:
+                self.kpmmaxm = given
         for w in caught:
             text = str(w.message)
             if issubclass(w.category, RuntimeWarning) and \
@@ -451,7 +487,6 @@ def _moments_dmrg(self, h, delta, nsamples, state_maxm):
 
 def _assemble(self, mus, draws, band, cost, gaps, es, kernel, info):
     from .algebra.kpm import generate_profile
-    from .kpmdmrg import KPM_DOUBLING_TOL, kpm_bond_dimension
     emin, emax, centre, scale = band
     if es is None:
         pad = 0.05*(emax - emin)
@@ -490,17 +525,18 @@ def _assemble(self, mus, draws, band, cost, gaps, es, kernel, info):
     if gaps is not None:
         known = [g for g in gaps if g is not None]
         if known:
-            certificate = max([certificate or 0.0] + known)
-            if max(known) > KPM_DOUBLING_TOL:
+            error = MOMENT_FACTOR*max(known)
+            certificate = max(certificate or 0.0, error)
+            if error > MOMENT_TOL:
                 converged = False
                 warnings.warn(
                     "get_dos: the Chebyshev vectors are truncated at "
-                    "kpmmaxm=%d, and the moments carry an error up to %.2e "
-                    "of the total weight (largest over %d draws, warned "
+                    "kpmmaxm=%d, and the moments carry an error of about "
+                    "%.1e of the total weight (largest over %d draws, warned "
                     "above %.0e); this is a bias that more draws do not "
                     "remove: raise kpmmaxm, or a coarser delta needs fewer "
-                    "moments" % (kpm_bond_dimension(self), max(known),
-                                 len(gaps), KPM_DOUBLING_TOL),
+                    "moments" % (cost["kpmmaxm"], error,
+                                 len(gaps), MOMENT_TOL),
                     DOSWarning, stacklevel=STACK)
         else:
             converged = False
@@ -508,7 +544,7 @@ def _assemble(self, mus, draws, band, cost, gaps, es, kernel, info):
                 "get_dos: no truncation certificate, since the doubling "
                 "check needs the accelerated recursion (kpm_accelerate is "
                 "off); the truncation at kpmmaxm=%d is not checked"
-                % kpm_bond_dimension(self), DOSWarning, stacklevel=STACK)
+                % cost["kpmmaxm"], DOSWarning, stacklevel=STACK)
     if not info:
         return es, rho
     rep = {"stderr": stderr, "residuals": gaps,
