@@ -1686,15 +1686,27 @@ class Many_Body_Chain():
       assembled from the eigenstates of the N+1 and N-1 particle-number
       sectors (see sectordc.py). Frequencies are measured from the
       chemical potential by default. itensor_version=3 and
-      itensor_version="python" only, like every sector-based method."""
+      itensor_version="python" only, like every sector-based method.
+      T>0 gives the thermal one, from get_dynamical_correlator(T=T) with
+      its submode= and mode= (thermalmps.py); its w=0 is the chemical
+      potential in H."""
       from . import sectordc
+      if not kwargs.get("T",0.)==0.:
+          from . import thermalmps
+          return thermalmps.spectral_function(self,*args,**kwargs)
+      kwargs.pop("T",None)
       return sectordc.spectral_function(self,*args,**kwargs)
   def get_spin_spectral_function(self,*args,**kwargs):
       """Dynamical spin structure factor S_ij(w), resolved into its Sz
       channels: S^{+-} and S^{-+} from the Sz+/-2 sectors, S^{zz} from the
       ground state's own sector (see sectordc.py). itensor_version=3 and
-      itensor_version="python" only."""
+      itensor_version="python" only. T>0 gives the thermal one, from
+      get_dynamical_correlator(T=T) with its submode= and mode=."""
       from . import sectordc
+      if not kwargs.get("T",0.)==0.:
+          from . import thermalmps
+          return thermalmps.spin_spectral_function(self,*args,**kwargs)
+      kwargs.pop("T",None)
       return sectordc.spin_spectral_function(self,*args,**kwargs)
   def get_dynamical_correlator_moments(self,**kwargs):
       """Return the raw KPM Chebyshev moments of a dynamical correlator,

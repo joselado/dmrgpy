@@ -274,7 +274,7 @@ def _on_ancilla(m, sites, i):
     return None
 
 
-def _mirrored(self, h):
+def _mirrored(self, h, caller="get_dynamical_correlator"):
     """h^T on the ancillas (odd sites): conj(h) for a Hermitian h, with each
     matrix replaced by its conjugate"""
     from .multioperatortk.charge import chain_sites
@@ -291,13 +291,74 @@ def _mirrored(self, h):
                 kept[key] = _on_ancilla(m, sites, i)
             if kept[key] is None:
                 raise capabilities.REFUSAL(
-                    "get_dynamical_correlator: T>0 on DMRG has no conjugate "
-                    "of the operator %r; use mode=\"ED\"" % name)
+                    "%s: T>0 on DMRG has no conjugate of the operator %r; "
+                    "use mode=\"ED\"" % (caller, name))
             terms = [[t[0]*x] + t[1:] + ([] if other == "Id"
                                          else [[other, 2*(i - 1) + 1]])
                      for t in terms for x, other in kept[key]]
         out.op += [t if len(t) > 1 else t + [["Id", 1]] for t in terms]
     return out
+
+
+def difference_chain(self, T, caller="get_dynamical_correlator"):
+    """The doubled chain with L = H - H^T set and the thermal state |Psi> of
+    this chain as its ground state, L|Psi> = 0 (thermal_correlator)"""
+    from .multioperatortk.staticoperator import symbolic
+    doubled, wf = purified_state(self, T)
+    h = symbolic(self.hamiltonian)
+    chain = doubled.clone()
+    for key, value in vars(self).items():
+        if key.startswith(("kpm", "cvm", "tevol", "tdvp", "cbe", "inverse")) \
+                and key in vars(chain) and "certificate" not in key:
+            setattr(chain, key, value)
+    chain.set_hamiltonian(doubled_operator(h) - _mirrored(self, h, caller))
+    chain.set_gs(chain.import_mps(wf))
+    return chain
+
+
+def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
+    """[S_AB(s w)] on the frequencies es for the (A, B, s) of parts, s = 1 or
+    -1: the thermal correlators that a spectral function is made of"""
+    if self.get_mode(mode=mode) == "ED":
+        kwargs.setdefault("submode", "ED")
+    es, out = np.asarray(es, dtype=float), []
+    for A, B, s in parts:
+        x = es if s > 0 else -es[::-1]
+        y = np.asarray(self.get_dynamical_correlator(
+            name=(A, B), T=T, es=x, delta=delta, mode=mode, **kwargs)[1])
+        out.append(y if s > 0 else y[::-1])
+    return out
+
+
+def spectral_function(self, i=0, j=None, spin=None, T=None, delta=2e-2,
+                      es=np.linspace(-4.0, 4.0, 800), mode="DMRG", **kwargs):
+    """(es, A_ij(w)) at temperature T, the thermal averages of c_i with
+    c_j^dag at w and of c_j^dag with c_i at -w. The frequencies are those of
+    H, whose chemical potential is at w=0."""
+    from .sectordc import _fermion_operators
+    if kwargs.pop("shift", None) is not None:
+        raise ValueError("get_spectral_function: at T>0 the frequencies are "
+                         "those of H, with its chemical potential at w=0; "
+                         "leave shift out")
+    j = i if j is None else j
+    C, Cdag = _fermion_operators(self, spin)
+    a, b = spectral_sum(self, [(C[i], Cdag[j], 1), (Cdag[j], C[i], -1)], T,
+                        es, delta, mode, **kwargs)
+    return np.array(es), a + b
+
+
+def spin_spectral_function(self, i=0, j=None, T=None, delta=2e-2,
+                           es=np.linspace(-0.5, 6.0, 800), mode="DMRG",
+                           **kwargs):
+    """(es, S_ij(w)) at temperature T, S = S^xx + S^yy + S^zz, as
+    sectordc.spin_spectral_function at T=0"""
+    from . import operatornames
+    j = i if j is None else j
+    Sp, Sm, Sz = (operatornames.name2MO(k, self) for k in ("Sp", "Sm", "Sz"))
+    zz, pm, mp = spectral_sum(self, [(Sz[i], Sz[j], 1), (Sm[i], Sp[j], 1),
+                                     (Sp[i], Sm[j], 1)], T, es, delta, mode,
+                              **kwargs)
+    return np.array(es), zz + 0.5*(pm + mp)
 
 
 def thermal_correlator(self, name, T, submode="KPM", **kwargs):
@@ -320,15 +381,7 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     if A is None or B is None:
         raise capabilities.REFUSAL("get_dynamical_correlator: T>0 on DMRG "
                                    "takes sums of operators, not an MPO")
-    doubled, wf = purified_state(self, T)
-    h = symbolic(self.hamiltonian)
-    chain = doubled.clone()
-    for key, value in vars(self).items():
-        if key.startswith(("kpm", "cvm", "tevol", "tdvp", "cbe", "inverse")) \
-                and key in vars(chain) and "certificate" not in key:
-            setattr(chain, key, value)
-    chain.set_hamiltonian(doubled_operator(h) - _mirrored(self, h))
-    chain.set_gs(chain.import_mps(wf))
+    chain = difference_chain(self, T)
     out = chain.get_dynamical_correlator(
         name=(doubled_operator(A), doubled_operator(B)), submode=submode,
         **kwargs)

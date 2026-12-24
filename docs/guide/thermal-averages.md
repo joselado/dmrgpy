@@ -76,6 +76,22 @@ runs over the sector. The chain is doubled, so this
 costs much more than the spectrum at $T=0$. `"KPM"` is the fastest of the
 four, by a factor of about 10.
 
+The functions built from this correlator take `T=` too:
+`get_spin_spectral_function` for the spin structure factor,
+`get_spectral_function` for the electron spectral function
+$A_{ij}(\omega)$, the sum of the addition and the removal part, and `get_gr`
+for the retarded Green's function:
+
+```python
+from dmrgpy import fermionchain
+fc = fermionchain.Fermionic_Chain(6)
+h0 = sum(-fc.Cdag[i]*fc.C[i+1] - fc.Cdag[i+1]*fc.C[i] for i in range(5))
+fc.set_hamiltonian(h0 + 2.0*sum((fc.N[i]-0.5)*(fc.N[i+1]-0.5) for i in range(5)))
+w, A = fc.get_spectral_function(i=0, T=0.5, delta=0.2, es=np.linspace(-4, 4, 201))
+```
+
+At $T>0$ the frequency $\omega=0$ is the chemical potential that is in $H$.
+
 ## Exact diagonalization
 
 For small chains we sum over the eigenstates,

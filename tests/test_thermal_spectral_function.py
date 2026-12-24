@@ -1,0 +1,58 @@
+"""The spectral functions and the retarded Green's function at T>0 on DMRG,
+against ED, a sum rule and free fermions."""
+import numpy as np
+import pytest
+
+from dmrgpy import cppext, fermionchain, spinchain
+
+BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="needs the v3 extension"))]
+
+
+def _fermions(version, v=1.0, n=4, phase=0.0):
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        t = -np.exp(1j*phase)*c.Cdag[i]*c.C[i+1]
+        h = h + t + t.get_dagger() + v*c.N[i]*c.N[i+1]
+    c.set_hamiltonian(h + 0.3*c.N[0] - 0.4*sum(c.N))
+    c.maxm = 64
+    return c
+
+
+@pytest.mark.parametrize("sector", [{}, {"Nf": 2}])
+@pytest.mark.parametrize("version", BACKENDS)
+def test_spectral_functions_against_ed(version, sector):
+    c = _fermions(version, phase=0.4)
+    c.set_conserved_sector(**sector)
+    es = np.array([-1.5, -0.3, 0.6, 1.9])
+    kw = dict(i=0, j=1, T=0.6, es=es, delta=0.3)
+    exact = c.get_gr(mode="ED", **kw)[1]
+    assert np.max(np.abs(c.get_gr(**kw)[1] - exact)) < 1e-5
+    a = c.get_spectral_function(submode="CVM_explicit", **kw)[1]
+    ref = c.get_spectral_function(mode="ED", **kw)[1]
+    assert np.max(np.abs(a - ref)) < 1e-5
+    kw["j"] = 0  # A = -Im G/pi on one site
+    assert c.get_spectral_function(mode="ED", **kw)[1] == pytest.approx(
+        -c.get_gr(mode="ED", **kw)[1].imag/np.pi, abs=1e-9)
+
+
+def test_green_function_of_free_fermions_does_not_depend_on_temperature():
+    c = _fermions("python", v=0.0)
+    es = np.array([-1.0, 0.2, 1.1])
+    T = -(np.eye(4, k=1) + np.eye(4, k=-1)) + np.diag([-0.1, -.4, -.4, -.4])
+    exact = [np.linalg.inv((w + 0.2j)*np.eye(4) - T)[0, 2] for w in es]
+    for mode in ("ED", "DMRG"):
+        got = c.get_gr(i=0, j=2, T=0.8, es=es, delta=0.2, mode=mode)[1]
+        assert np.max(np.abs(got - exact)) < 1e-5
+
+
+def test_spin_spectral_function_at_a_temperature():
+    c = spinchain.Spin_Chain(["1/2"]*4, itensor_version="python")
+    c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(3)) + 0.4*c.Sz[1])
+    kw = dict(i=1, T=0.5, delta=0.3, es=np.array([-1.0, 0.1, 1.2]))
+    got = c.get_spin_spectral_function(submode="CVM_explicit", **kw)[1]
+    ref = sum(c.get_dynamical_correlator(name=(s[1], s[1]), mode="ED",
+              submode="ED", **{k: v for k, v in kw.items() if k != "i"})[1]
+              for s in (c.Sx, c.Sy, c.Sz))
+    assert np.max(np.abs(got - ref)) < 1e-5

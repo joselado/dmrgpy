@@ -192,7 +192,7 @@ class Fermionic_Chain(Many_Body_Chain):
 
 
 def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
-           mode="DMRG"):
+           mode="DMRG",T=0.):
     """Retarded Green's function of the chain's ground state |GS>,
 
         G^R_ij(w) = <GS| c_i (w + i delta - (H - E0))^-1 c_j^dag |GS>
@@ -214,8 +214,12 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
     sweeps chain.inverse_nsweeps and tolerance chain.cvm_weight_tol; a
     frequency whose solve misses its certificate is returned with a
     RuntimeWarning naming the two keywords. itensor_version=2,
-    "julia_live", a conserved sector (c_j^dag leaves it) and a
-    non-Hermitian H raise NotImplementedError."""
+    "julia_live" and a non-Hermitian H raise NotImplementedError. In a
+    conserved sector c_j^dag|GS> is solved outside of it.
+
+    T>0 gives the thermal average of the same two terms, with every state in
+    place of |GS> and its energy in place of E0, in a sector over its states.
+    On DMRG it is solved on the purified state (thermalmps.py)."""
     from .cvm import check_delta
     from . import groundstate
     check_delta(delta)
@@ -233,6 +237,17 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
             raise ValueError("get_gr: %s must be a site index in [0,%d), "
                              "got %r" % (name,ns,k))
     groundstate.require_hamiltonian(self)
+    if not T>=0.: raise ValueError("get_gr: T must be >= 0, got %r"%(T,))
+    if T>0.:
+        if not self.is_hermitian(self.hamiltonian): raise NotImplementedError(
+            "get_gr: implemented for a Hermitian H only")
+        A,B = self.C[int(i)],self.Cdag[int(j)]
+        if self.get_mode(mode=mode)=="ED":
+            return (es,_gr_ed_thermal(self,es,delta,A,B,float(T)))
+        from .thermalmps import difference_chain,doubled_operator
+        chain,(A,B) = difference_chain(self,T,"get_gr"),(
+                        doubled_operator(X) for X in (A,B))
+        return (es,_gr_dmrg(chain,es,delta,A,B,e0=0.))
     if getattr(self,"conserved_sector",None):
         # c_j^dag|GS> and c_i|GS> are in other sectors
         from .sectorpair import without_sector
@@ -244,7 +259,7 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
         raise NotImplementedError("get_gr: the retarded Green's function "
                                   "is implemented for a Hermitian H only")
     if mode=="ED": G = _gr_ed(self,es,delta,int(i),int(j))
-    else: G = _gr_dmrg(self,es,delta,int(i),int(j))
+    else: G = _gr_dmrg(self,es,delta,self.C[int(i)],self.Cdag[int(j)])
     return (es,G)
 
 
@@ -277,8 +292,38 @@ def _gr_ed(self,es,delta,i,j):
     return np.asarray(gp-gh,dtype=np.complex128)
 
 
-def _gr_dmrg(self,es,delta,i,j):
-    """G^R of get_gr on mode="DMRG": both resolvents by the direct sweeps
+def _gr_ed_thermal(self,es,delta,A,B,T):
+    """G^R at T>0 on ED, sum_nm p_n [A_nm B_mn/(w+i delta-E_m+E_n)
+    + B_nm A_mn/(w+i delta+E_m-E_n)]: n runs over the states of the
+    conserved sector, if there is one, and m over all of them"""
+    from .algebra import algebra
+    ed = self._ed_reader()
+    full,cols = ed,None
+    if getattr(self,"conserved_sector",None):
+        out = self.clone()
+        out.set_conserved_sector()
+        full,cols = out._ed_reader(),ed._sector_cols
+    en,v = algebra.eigh(ed.get_hamiltonian())
+    em,w = algebra.eigh(full.get_hamiltonian())
+    v,w = np.asarray(v),np.asarray(w)
+    if cols is not None: # the states of the sector in the full space
+        u = np.zeros((w.shape[0],v.shape[1]),dtype=np.complex128)
+        u[cols] = v
+        v = u
+    p = np.exp(-(en-np.min(en))/T)
+    p = p/np.sum(p)
+    a,b = full.get_operator(A).tocsr(),full.get_operator(B).tocsr()
+    vh,wh = v.conj().T,w.conj().T
+    gp = (vh@(a@w))*(wh@(b@v)).T*p[:,None]
+    gh = (vh@(b@w))*(wh@(a@v)).T*p[:,None]
+    d = em[None,:]-en[:,None]
+    return np.array([np.sum(gp/(z-d))+np.sum(gh/(z+d))
+                     for z in np.asarray(es)+1j*delta],dtype=np.complex128)
+
+
+def _gr_dmrg(self,es,delta,A,B,e0=None):
+    """G^R of get_gr on mode="DMRG", for A = c_i and B = c_j^dag, on the
+    state of the chain of energy e0: both resolvents by the direct sweeps
     of the session's resolvent_correlator, the solver of
     submode="CVM_explicit", with its certificate read per frequency."""
     if self.itensor_version not in ("python",3) or \
@@ -296,7 +341,7 @@ def _gr_dmrg(self,es,delta,i,j):
     nsweeps = cvm.inverse_nsweeps(self)
     ground_state_on_session(self) # the chain's state, on the session too
     wf = self.get_gs()
-    e0 = self.gs_energy()
+    if e0 is None: e0 = self.gs_energy()
     terms_h = symbolic(self.hamiltonian).to_terms()
     def resolvent(A,B,zs):
         terms_a = (None if canonical.is_dagger_pair(A,B)
@@ -307,8 +352,8 @@ def _gr_dmrg(self,es,delta,i,j):
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(self._session,"get_gr") # see cvmexplicit
         return [dict(r) for r in recs]
-    rp = resolvent(self.C[i],self.Cdag[j],[e0+w+1j*delta for w in es])
-    rh = resolvent(self.Cdag[j],self.C[i],[e0-w-1j*delta for w in es])
+    rp = resolvent(A,B,[e0+w+1j*delta for w in es])
+    rh = resolvent(B,A,[e0-w-1j*delta for w in es])
     G = np.array([complex(p["G"])-complex(q["G"]) for p,q in zip(rp,rh)],
                  dtype=np.complex128)
     def passed(rec):
