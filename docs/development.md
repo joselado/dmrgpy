@@ -3940,7 +3940,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   is one half-sweep in place of the two of `implicit_step_with`, the
   direction alternates, the environments of one step are those of the next,
   and the right-hand side, the first residual and the shift share their
-  products with H. On `"python"` a real H runs in float64. A conserved
+  products with H. On `"python"` a real H runs in float64. The bond
+  dimension is `maxm`/4 (16 at least, `EARLY_DIM`) up to `EARLY_TAU`=6,
+  where the random start fills any bond with levels that die out later. A conserved
   sector on `"python"` keeps `implicit_step_with`. Three things make the
   result independent of how the levels spread in Im. The shift is the
   complex <H>. A step is at most `DT_MAX`=6 in the units of the grid, since

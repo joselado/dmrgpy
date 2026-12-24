@@ -75,6 +75,11 @@ READ_PANELS = 3  # these last ones, that NSNAP reads; half the steps before
 # arithmetic) 16 of 300 runs ended on a higher level without this cap, and 4
 # with it; the rest is what _resolve_low is for
 DT_MAX = 6.0
+# Up to this time, in the same units, the bond dimension is maxm/4 and not
+# below EARLY_DIM. The random start fills any maxm there and most of it is
+# levels that die out later, so these steps were half of the time at maxm=64
+EARLY_TAU = 6.0
+EARLY_DIM = 16
 NSNAP = 24       # states of the end of the grid the Rayleigh-Ritz uses
 GRAM_FLOOR = 1e-10  # Gram eigenvalues kept, relative to the largest
 RITZ_TOL = 1e-3     # accepted Ritz pair: residual below this times c + |theta - e_id|
@@ -159,12 +164,25 @@ def _prepare(self):
     return s
 
 
-def _evolve(self, handle, Hop, steps, nsnap):
+def _evolve(self, handle, H, Hop, steps, nsnap):
     """The normalized states at the last nsnap points of the grid, evolved
-    from the MPS handle under the MPO Hop with the shift at the running
+    from the MPS handle under H, Hop its MPO, with the shift at the running
     <H>."""
     s = self._session
-    out = _implicit_steps(self, Hop, handle, [dt / 2. for dt in steps], nsnap)
+    betas = [dt / 2. for dt in steps]
+    m = max(EARLY_DIM, int(self.maxm) // 4)
+    early = min(int(np.sum(np.cumsum(steps) * _unit(H) < EARLY_TAU)),
+                len(betas) - 2 * nsnap)
+    if early > 0 and m < self.maxm:
+        try:
+            s.set_sweep_params(m, self.nsweeps, self.cutoff, self.noise)
+            first = _implicit_steps(self, Hop, handle, betas[:early], 1)
+        finally:
+            s.set_sweep_params(self.maxm, self.nsweeps, self.cutoff,
+                               self.noise)
+        if first is not None:
+            handle, betas = first[0].cpp_handle, betas[early:]
+    out = _implicit_steps(self, Hop, handle, betas, nsnap)
     if out is not None: return out
     # a conserved sector: two half-sweeps per step, the shift at Re <H>
     snaps = []
@@ -313,7 +331,7 @@ def _right_states(self, H, tau, nsteps, nsnap):
     else:
         wf = mps.random_mps(self)
     wf = wf * (1.0 / np.sqrt(wf.dot(wf).real))
-    return _evolve(self, wf.cpp_handle, Hop, _grid(H, tau, nsteps), nsnap)
+    return _evolve(self, wf.cpp_handle, H, Hop, _grid(H, tau, nsteps), nsnap)
 
 
 def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
@@ -540,7 +558,7 @@ def _left_state(self, H, psir, theta, res, scale, tau, nsteps, nsnap):
     if snaps is not None:
         found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
         if found[0][0] <= max(1e-5, 10. * res / scale): return found[0][1]
-    snaps = _evolve(self, s.conjugate(psir.cpp_handle), Hdop,
+    snaps = _evolve(self, s.conjugate(psir.cpp_handle), Hd, Hdop,
                     _grid(H, tau, nsteps), int(nsnap))
     found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
     return min(found, key=lambda x: x[0])[1]
