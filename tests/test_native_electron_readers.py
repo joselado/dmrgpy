@@ -1,5 +1,5 @@
-"""get_gr and the two-particle density matrix of the chain of native electron
-sites, against the interleaved chain and against ED. H breaks the
+"""get_gr, the two-particle density matrix and get_dm of the chain of native
+electron sites, against the interleaved chain and against ED. H breaks the
 spin rotation and time reversal, so that a swap of the spins, a transpose or
 a wrong string would show."""
 import numpy as np
@@ -71,3 +71,22 @@ def test_native_two_particle_density_matrix(version, sector):
         if sector:
             N = sector["Nf"]
             assert np.trace(got).real == pytest.approx(N*(N-1)/2, abs=1e-6)
+
+
+@pytest.mark.parametrize("sector", SECTORS)
+@pytest.mark.parametrize("version", BACKENDS)
+def test_native_density_matrix_of_modes(version, sector):
+    """get_dm of the state 1.3|GS>, not normalized, against the matrix
+    elements of the interleaved chain on ED"""
+    inds = [4, 0, 3, 1]
+    ref = _chain(False, "python", sector)
+    dm = np.array([[ref.vev(ref.Cdag[j]*ref.C[i], mode="ED")
+                    if (i + j) % 2 == 0 or "Sz" not in sector else 0.0
+                    for j in inds] for i in inds])
+    assert np.max(np.abs(dm.imag)) > 1e-3
+    c = _chain(True, version, sector)
+    got = (1.3*c.get_gs()).get_dm(inds=inds)
+    assert np.max(np.abs(got - 1.69*dm)) < 1e-5
+    if not sector: # the ED state applies C_k, which a sector refuses
+        got = (1.3*c.get_gs(mode="ED")).get_dm(inds=inds)
+        assert np.max(np.abs(got - 1.69*dm)) < 1e-9
