@@ -714,7 +714,8 @@ BICGSTAB_RAISE = 1.
 def residual_norm_untruncated(self,A,x,b):
     """||A x - b|| for MPS x and b, nothing truncated where the backend
     allows it, by the routes check_bicgstab describes: the session's
-    residual_norm on "python" and on v3 outside a conserved sector,
+    residual_norm on "python" and on v3 (with "deterministic" outside a
+    conserved sector only),
     mpsjulialive's mps_residual_norm on julia_live, and on v2 and v3 in a
     sector the session's apply and sum with the maxm cap lifted and the
     cutoff at 0. Infinite for an x whose norm is not finite. The chain's
@@ -723,8 +724,9 @@ def residual_norm_untruncated(self,A,x,b):
     julia = _is_julia(x)
     exact = None if julia else getattr(self._session,"residual_norm",None)
     if exact is not None and self.itensor_version==3 and \
-            getattr(self,"conserved_sector",None):
-        exact = None # v3's residual_norm places dense blocks only
+            getattr(self,"conserved_sector",None) and \
+            self.compress_method=="deterministic":
+        exact = None # without the sketch v3's places dense blocks only
     old, oldcut = self.maxm, self.cutoff
     oldov = getattr(self,"_truncation_override",None)
     self.maxm, self.cutoff = vev._UNCAPPED, 0.
@@ -765,7 +767,7 @@ def check_bicgstab(self,A,x,wf,norm,delta):
     take by default have a floor set by ||A|| ||x||, and next to a level
     (||x|| >> ||wf||) it reads 1.0 on "python" and 0.54 on v3 for a true
     residual of 1.4e-7 and 2.4e-7 (8 sites, ||x||/||wf|| = 9e7). v2, and v3
-    in a conserved sector (its residual_norm is dense only), apply and sum
+    in a conserved sector without the sketch, apply and sum
     by the session's routes with the maxm cap lifted (as
     vev.energy_variance does) and the cutoff at 0, since a cutoff acts
     relative to ||A x||, about ||wf||, and its floor sqrt(cutoff) would

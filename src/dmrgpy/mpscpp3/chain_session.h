@@ -695,6 +695,12 @@ sum_states(MPS const& a, MPS const& b, Args const& args)
         {
         if (state_vanishes(b)) return a;
         if (state_vanishes(a)) return b;
+        QN qa, qb;
+        for (int j=1;j<=length(a);++j) { qa += div(a(j)); qb += div(b(j)); }
+        if (qa!=qb) // ITensor stops the process there
+            throw std::invalid_argument("a sum of states of two different sectors "
+                "has no place on the sites of a conserved sector. Bring the states "
+                "to dense sites first, with chain.promote_mps().");
         if (arrows_differ(a,b))
             {
             auto x = a, y = b;
@@ -2527,7 +2533,8 @@ class Chain
     // applyMPO overstates a converged residual next to a level up to 2e6
     // times (0.54 against 2.4e-7 on 8 sites at ||x||/||b|| = 9e7), and
     // <r|r> by innerC is a difference of numbers of order ||b||^2. The MPO
-    // is built at mpomaxm_, which the check lifts. Dense indices only.
+    // is built at mpomaxm_, which the check lifts. Dense indices only,
+    // and with the sketch a conserved sector too.
     // With the sketch A x - b is compressed to a weight of 1e-3, shared by
     // the bonds, as "python"'s residual_norm does: low by less than 1%, with
     // no floor either, at a cost linear in the bond dimension of A.
@@ -2535,7 +2542,7 @@ class Chain
     residual_norm(std::vector<MOTerm> const& terms, MPS const& x,
                   MPS const& b) const
         {
-        reject_sector("residual_norm");
+        if (!takes_state_sketch()) reject_sector("residual_norm");
         require_sites(x,"residual_norm");
         auto A = mpo_from_terms(terms);
         return residual_with(A,x,b);
@@ -4877,6 +4884,10 @@ class Chain
             std::mt19937_64 rng(0);
             auto r = compress_states({{1.0,&A,&x},{-1.0,nullptr,&b}},
                                      1000000,1E-3/(length(x)-1),rng);
+            // terms of two sectors, or a sum that vanishes, come from the
+            // density matrices, with the centre elsewhere
+            if (hasQNs(r(1)))
+                return state_vanishes(r) ? 0.0 : std::sqrt(std::abs(innerC(r,r)));
             return norm(r(length(r)));
             }
         auto Ax = exact_apply_mpo(A,x);
