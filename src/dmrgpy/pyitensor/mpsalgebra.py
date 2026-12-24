@@ -1447,7 +1447,7 @@ def _mpo_arrays_cached(K, x):
             and all(a is b for a, b in zip(cache[0], tensors))
             and cache[1] == sites):
         return cache[2]
-    out = _mpo_arrays(K, x)
+    out = _WArrays(_mpo_arrays(K, x))
     try:
         K._sketch_w_cache = (tensors, sites, out)
     except AttributeError:
@@ -1493,7 +1493,14 @@ def sketched_product(A, B, cutoff=0.0, maxdim=None, rng=None):
     if n < 2 or a is None or b is None or a[1] != b[1]:
         return None
     rng = np.random.default_rng(0) if rng is None else rng
-    out = sketch.compress_product(a[0], b[0], maxdim, cutoff, rng, xp=bk.xp())
+    real = [None if bk.is_device() else _real_mpo_form(c[0]) for c in (a, b)]
+    phase, arrs = 1.0, (a[0], b[0])
+    if None not in real:
+        phase, arrs = real[0][0] * real[1][0], (real[0][1], real[1][1])
+    out = sketch.compress_product(arrs[0], arrs[1], maxdim, cutoff, rng,
+                                  xp=bk.xp())
+    if phase != 1.0:
+        out[n - 1] = out[n - 1] * phase
     links = [Index(out[j].shape[3], tags="Link,l={}".format(j + 1))
              for j in range(n - 1)]
     tensors = []
@@ -1522,6 +1529,75 @@ def _sketch_arrays(terms):
     return arrays, int(np.ceil(1.2 * guess))
 
 
+# The imaginary part read as rounding, relative to the largest entry
+REAL_TOL = 1e-15
+
+
+def _real_form(arrays):
+    """(f, R) with arrays = f R, f a number of modulus one and R real
+    (float64) site arrays, when every array is real up to a phase of its
+    own; None otherwise. The solves return a real state in complex arrays,
+    and a real sum takes a third of the time of a complex one."""
+    out, phase = [], 1.0
+    for t in arrays:
+        if np.iscomplexobj(t):
+            if np.any(t.imag):
+                z = t.flat[int(np.argmax(np.abs(t)))]
+                f = z / abs(z)
+                r = t * np.conj(f)
+                if np.max(np.abs(r.imag)) > REAL_TOL * abs(z):
+                    return None
+                phase, t = phase * f, r
+            t = np.ascontiguousarray(t.real)
+        out.append(t)
+    return phase, out
+
+
+def _real_mpo_form(arrays):
+    """(f, R) of the MPO arrays w[k,o,s,r] as in _real_form, in a real gauge
+    (task.real_mpo), since the arrays of a real operator hold the S_y S_y
+    channels with imaginary entries. The answer is kept on
+    the list of arrays (_WArrays)."""
+    from .task import real_mpo
+    got = getattr(arrays, "real", False)
+    if got is False:
+        got = real_mpo(arrays, tol=1e-13, cut=False, phased=True)
+        if isinstance(arrays, _WArrays):
+            arrays.real = got
+    return got
+
+
+class _WArrays(list):
+    """The site arrays of an MPO, with their real form once it was asked
+    for"""
+    real = False
+
+
+def _real_terms(arrays):
+    """The terms (c, W, X) of _sketch_arrays in real arithmetic, and the
+    phase that multiplies their sum; None when an MPO, a state or the ratio
+    of two coefficients is complex"""
+    done, out = {}, []
+    for c, W, X in arrays:
+        for a in (X,) if W is None else (X, W):
+            if id(a) not in done:
+                done[id(a)] = (_real_form if a is X else _real_mpo_form)(a)
+                if done[id(a)] is None:
+                    return None
+        fx, X = done[id(X)]
+        fw, W = (1.0, None) if W is None else done[id(W)]
+        out.append((c * fx * fw, W, X))
+    top = max((c for c, _, _ in out), key=abs)
+    if top == 0:
+        return out, 1.0
+    phase = 1.0 if np.imag(top) == 0 else top / abs(top)
+    cs = [c * np.conj(phase) for c, _, _ in out]
+    if max(abs(np.imag(c)) for c in cs) > REAL_TOL * abs(top):
+        return None
+    return [(float(np.real(c)), W, X)
+            for c, (_, W, X) in zip(cs, out)], phase
+
+
 def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
     """sum_i c_i K_i|x_i> by a random sketch (sketch.py), in one
     truncation. terms: a list of (c, K, x), K an MPO or None for the
@@ -1537,10 +1613,14 @@ def sketched_sum(terms, cutoff=0.0, maxdim=None, rng=None):
     from . import sketch
     rng = np.random.default_rng(0) if rng is None else rng
     arrays, guess = _sketch_arrays(terms)
+    real = None if bk.is_device() else _real_terms(arrays)
+    arrays, phase = (arrays, 1.0) if real is None else real
     out = sketch.compress_sum(arrays, maxdim, cutoff, rng, guess=guess,
                               xp=bk.xp())
     x = terms[0][2]
     n = x.length()
+    if phase != 1.0:
+        out[n - 1] = out[n - 1] * phase
     sites = [next(i for i in x.A(j).inds if i.hastags("Site"))
              for j in range(1, n + 1)]
     links = [Index(out[j].shape[2], tags="Link,l={}".format(j + 1))

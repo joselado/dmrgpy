@@ -354,7 +354,7 @@ def real_up_to_phase(Ws, tol=1e-13):
     return phase, [xp.asarray(R) for R in out]
 
 
-def real_mpo(Ws, tol=1e-12, cut=True):
+def real_mpo(Ws, tol=1e-12, cut=True, phased=False):
     """The MPO arrays of the same operator as Ws in a real gauge when that
     operator is real, None otherwise.
 
@@ -372,17 +372,25 @@ def real_mpo(Ws, tol=1e-12, cut=True):
     whose span is smaller than its dimension at tol returns None too,
     rather than losing its weakest channels (a deep hopping of a Wilson
     chain), as chain._real_mpo does for the solve.
+    phased=True takes an operator that is real up to a phase f and returns
+    (f, arrays of the real operator).
     Done on the host: the tensors are those of an MPO."""
     xp = backend.xp()
     host = [np.asarray(backend.to_host(W)) for W in Ws]
+    phase = 1.0
     if all(not np.iscomplexobj(W) or not np.any(W.imag) for W in host):
-        return [xp.asarray(np.ascontiguousarray(np.real(W))) for W in host]
+        out = [xp.asarray(np.ascontiguousarray(np.real(W))) for W in host]
+        return (phase, out) if phased else out
     G = np.ones((1, 1))
     out = []
     for l, W in enumerate(host):
         X = np.tensordot(G, W, axes=(1, 0))
         a, d1, d2, b = X.shape
         if l == len(host) - 1:
+            if phased and np.any(X.imag):
+                top = X.flat[int(np.argmax(np.abs(X)))]
+                phase = top / abs(top)
+                X = X * np.conj(phase)
             if float(np.max(np.abs(X.imag))) > tol * float(np.max(np.abs(X))):
                 return None
             out.append(np.ascontiguousarray(X.real))
@@ -400,7 +408,8 @@ def real_mpo(Ws, tol=1e-12, cut=True):
         Q = U[:, :r]
         G = Q.T @ M
         out.append(np.ascontiguousarray(Q.reshape(a, d1, d2, r)))
-    return [xp.asarray(W) for W in out]
+    out = [xp.asarray(W) for W in out]
+    return (phase, out) if phased else out
 
 
 def _exact_phase_form(M, phase, tol=1e-12):

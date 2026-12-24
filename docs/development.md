@@ -12407,6 +12407,13 @@ couplings, and a thermal state of 14 sites from 15.5 to 8.9 s. Real-time
 evolution with the subspace expansion gains 3 to 7%, since TDVP itself
 dominates.
 
+**Real arithmetic** (`"python"` on NumPy). The solves return a real state in
+complex arrays, and the MPO of a real H has imaginary entries on single
+sites (the two S_y of S_y S_y). `sketched_sum` takes the phase out of every
+state, brings every MPO to a real gauge once (`_real_mpo_form`, kept on the
+MPO), and runs in float64 when the ratios of the coefficients are real too.
+The phase goes back to the last site. One sum takes 2 to 3 times less.
+
 **Conserved sectors.** A sketch mixes the charges of the directions it
 drops, up to 1e-3 of the weight in one step where `kpmmaxm` cuts, so it is
 off in a sector. The exception is the KPM recursion of `"python"`, whose
