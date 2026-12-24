@@ -284,6 +284,13 @@ _ROWS_SINCE_GATE = (
                      "test_a_dense_state_of_definite_charge_enters_a_sector",
                      "tests/test_mps_interop.py::"
                      "test_a_ground_state_moves_at_a_larger_size")),
+    # 5. vev(O, T=T) on DMRG by purification, for every chain and in a
+    # conserved sector (thermalmps.py, 2026-12-24).
+    Capability("thermal.vev", 5, _NO_JULIA,
+               gate=("tests/test_thermal_dmrg.py::"
+                     "test_thermal_average_is_the_exact_trace",
+                     "tests/test_thermal_dmrg.py::"
+                     "test_free_fermions_at_a_larger_size")),
     # 1. The charge gap E0(N+d) - E0(N) of a fermion chain (gap.py): a
     # penalty on N, or the shifted sector when the chain holds one.
     # julia_live has the code path (gs_energy and its sectors), no run.

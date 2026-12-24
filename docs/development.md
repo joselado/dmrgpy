@@ -12710,6 +12710,30 @@ every method that takes a state on the state of a copy and of another
 sector, so that an abort fails the test), and the conformance probe
 `state.interop`.
 
+### 4.19 Thermal averages of any chain on DMRG (`thermalmps.py`)
+
+`vev(O, T=T)` on v3 and `"python"` measures the purified state
+$|\Psi\rangle=e^{-H/2T}|I\rangle$ on a doubled chain, with a site and its
+ancilla in turn. $|I\rangle$ is `manybodydos._pairs`, the exact state of
+infinite temperature for every site type, projected on the conserved sector
+when one is set. The evolution is that of `Thermal_Spin_Chain`
+(`thermal.anneal`, or the implicit steps at low T by the same count). The
+operators go to the physical sites with their strings explicit
+(`doubled_operator`).
+
+In a sector the state needs a projection during the evolution. Rounding puts
+a weight of 1e-32 in the other sectors, and it grows as
+$e^{(E_{sector}-E_0)/T}$. `_projector` reads the charge of the physical sites
+by the sweep of `blocks._forward` and keeps the part of the sector, every
+`PROJECT_EVERY` Taylor steps.
+
+The certificate is `cut_weight`: at a bond that is full, the smallest Schmidt
+weight kept times the number of states, as an estimate of what was left out.
+Above `CUT_TOL` the call warns naming `maxm`. The last state of a chain is
+kept in a weak dictionary, so a copy or a pickle does not carry it. Measured
+on six kinds of chain, the averages agree with the exact trace to 1e-5 or
+better at `maxm=80`.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for

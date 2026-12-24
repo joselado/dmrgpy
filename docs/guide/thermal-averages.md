@@ -5,9 +5,11 @@ On these pages we compute thermal averages,
 $$\langle O\rangle_T=\frac{\mathrm{Tr}\,[e^{-\beta H}O]}{\mathrm{Tr}\,e^{-\beta H}},
 \qquad\beta=1/T.$$
 
-There are three methods, and they differ in what they give and in the
+There are several ways, and they differ in what they give and in the
 size they reach:
 
+- `vev(O, T=T)`, below: the thermal average on any chain, by the purified
+  state of the next item, which the code builds and keeps.
 - [Purification](purification.md): $e^{-\beta H}$ as a pure state on a
   chain with one ancilla per site. Static averages, with no statistical
   error, one state per temperature.
@@ -28,6 +30,28 @@ h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
 sc.set_hamiltonian(h)
 ```
 
+## Thermal average of an operator
+
+We give the temperature to `vev`:
+
+```python
+czz = sc.vev(sc.Sz[0]*sc.Sz[1], T=0.5)          # <Sz_0 Sz_1> at T=0.5
+e, e2 = sc.vev(h, T=0.5), sc.vev(h, T=0.5, npow=2)
+cv = (e2 - e**2).real/0.5**2                    # specific heat
+```
+
+This works for spins, fermions, bosons and mixed chains. In a
+[conserved sector](ground-state.md) it is the canonical average, the trace
+over the states of the sector only. The state of the last temperature is
+kept, so several operators at one `T` cost one evolution. The bond dimension
+`sc.maxm` controls the accuracy. It needs to be larger than for the ground
+state, most of all at intermediate temperatures, and the code warns when it is
+too small. The keywords are:
+
+- `T`: the temperature, in the units of $H$ (default 0).
+- `npow`: the power of the operator (default 1).
+- `mode`: `"ED"` for the exact trace on a small chain.
+
 ## Exact diagonalization
 
 For small chains we sum over the eigenstates,
@@ -42,8 +66,7 @@ es, cs = sc.get_dynamical_correlator(mode="ED", submode="ED", T=0.5,
                                      name=(sc.Sz[0], sc.Sz[0]))
 ```
 
-At $T>0$ the expectation value needs `mode="ED"`. The dynamical
-correlator returns the frequencies `es` and the thermal spectral function
+The dynamical correlator returns the frequencies `es` and the thermal spectral function
 `cs`, in the convention of [Dynamical correlators](dynamical-correlators.md).
 The
 [correlation matrix](entanglement.md#single-particle-correlation-matrix),

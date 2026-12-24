@@ -1546,7 +1546,8 @@ class Many_Body_Chain():
       operators: the list X_i (default the chain's C).
       basis: "electron" (default) or "Nambu", which adds the Cdag.
       wf: the state (default the ground state).
-      T: the temperature (default 0); T>0 is ED only.
+      T: the temperature (default 0). T>0 is the exact trace on ED, and
+          with mode="DMRG" the average of the purified state.
       dmmode: how C_ij is computed, "fast", "full", "explicit" or
           "simple". The default (None) chooses the fastest one for the
           state and the operators. "full" computes the matrix of the

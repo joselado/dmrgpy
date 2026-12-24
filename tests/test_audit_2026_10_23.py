@@ -63,14 +63,14 @@ def test_metts_accepts_basis_that_breaks_the_charge(v):
 # Finding 2: vev and excited_vev dropping keywords
 
 @pytest.mark.parametrize("v", NO_V3)
-def test_dmrg_vev_refuses_temperature_and_unknown_keywords(v):
+def test_dmrg_vev_reads_temperature_and_refuses_unknown_keywords(v):
     sc = heisenberg(4, v)
     O = sc.Sz[0]*sc.Sz[1]
-    with pytest.raises(NotImplementedError):
-        sc.vev(O, T=2.0)
     with pytest.raises(TypeError):
         sc.vev(O, bogus=1)
-    # the ED route still takes T, and T=0 on DMRG is the ground state
+    # DMRG dropped T; since 2026-12-24 it purifies, and T=0 is the ground
+    # state
+    assert sc.vev(O, T=2.0).real == pytest.approx(-0.0344746681073044, abs=1e-6)
     assert sc.vev(O, mode="ED", T=2.0).real == pytest.approx(-0.0344746681073044, abs=1e-8)
     assert sc.vev(O, T=0.).real == pytest.approx(sc.vev(O, mode="ED").real, abs=1e-6)
 

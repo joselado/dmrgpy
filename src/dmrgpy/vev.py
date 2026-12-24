@@ -38,8 +38,10 @@ def multi_vev(self,MO,wf=None,npow=1,T=0.):
     # swallowed here, so vev(O,T=2.0) returned the T=0 value, -0.2277 for an
     # exact thermal -0.0345 (2026-10-23 hole hunt, finding 2).
     if T!=0.:
-        raise NotImplementedError("vev with T>0 has no DMRG route: use "
-                "mode=\"ED\" or metts_vev()")
+        if wf is not None:
+            raise ValueError("vev: wf= and T>0 exclude each other")
+        from .thermalmps import thermal_vev
+        return thermal_vev(self,multioperator.obj2MO(MO),T,npow=npow)
     MO = multioperator.obj2MO(MO,name="vev_multioperator")
     if MO.name!="vev_multioperator": raise RuntimeError("multi_vev: operator name was not set by obj2MO, got %r" % MO.name)
     if npow==0: return 1.0

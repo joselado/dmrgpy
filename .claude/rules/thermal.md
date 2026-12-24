@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/dmrgpy/thermal.py"
+  - "src/dmrgpy/thermalmps.py"
   - "src/dmrgpy/vevtk/metts*.py"
   - "src/dmrgpy/pyitensor/metts.py"
   - "src/dmrgpy/mpsjulialive/metts.py"
@@ -41,6 +42,12 @@ below.
   adjoint when H is non-Hermitian, so both are measured
   (`get_magnetization_spinful`,
   `test_audit_2026_12_23_constant16.py::test_thermal_spin_profile_of_a_non_hermitian_chain`).
+- `vev(O, T=T)` on DMRG is the purified state of any chain
+  (`thermalmps.py`), from `manybodydos._pairs`. In a sector the state is
+  projected on it every `PROJECT_EVERY` Taylor steps; do NOT drop that, since
+  the rounding outside grows as e^{(E_sector - E_0)/T}, and do NOT take the
+  implicit steps there, which have no place for it
+  (`test_thermal_dmrg.py::test_sector_that_is_not_the_lowest_at_low_temperature`).
 - The band edges of a purification are those of the physical sites
   (`thermal.purified_band_edges`), since H does not act on the ancillas, and its
   start is the product of singlets in closed form (`singlet_product`); do NOT

@@ -500,15 +500,10 @@ class EDchain():
         else: # finite temperature
             if wf is not None:
                 raise ValueError("vev: wf= and T>0 exclude each other")
-            if npow!=1:
-                # thermal_vev_ex builds Tr[rho Op] out of the assembled
-                # operator and has no notion of a power; raise rather
-                # than silently answering the npow=1 question, which is
-                # exactly what this method used to do at T=0
-                raise NotImplementedError(
-                    "vev(..., npow=%d) is not implemented at finite "
-                    "temperature; pass the explicit product operator "
-                    "instead"%npow)
+            if npow!=1: # the matrix of the power, for the trace
+                if npow==0: return 1.0
+                op1 = op = self.MO2matrix(op)
+                for i in range(npow-1): op = op1@op
             from ..vevtk.thermalvev import thermal_vev_ex
             return thermal_vev_ex(self,op,T=T,**kwargs) # return thermal VEV
     def _check_states_fit(self,name,n,h):

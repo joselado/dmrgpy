@@ -292,7 +292,8 @@ def taylor_exp_roots(order):
     return np.roots([(-1.)**j/factorial(j) for j in range(order,-1,-1)])
 
 
-def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None):
+def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None,project=None,
+           every=4,verbose=True):
     """Return e^{-H/(2T)}|wf>, normalized, by imaginary-time steps.
 
     Purification convention: |Psi(beta)> = e^{-beta*H/2}|Psi(0)>, so that
@@ -332,7 +333,11 @@ def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None):
     written below about 7e-3, and a manifold split by 1e-2 at unit scale
     left unresolved). There is no early return now: the step count is
     finite at every T>0, and on an exact eigenstate the remaining steps
-    are no-ops."""
+    are no-ops.
+
+    project, when given, is a function applied to the state after every
+    `every` steps and after the last one (thermalmps.py keeps a sector with
+    it). verbose=False prints nothing."""
     T = float(T)
     if not T>0.: raise ValueError("anneal: T must be > 0, got "+repr(T))
     beta_half = 1./(2.*T) # half-beta part
@@ -381,8 +386,10 @@ def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None):
             # <wf|1-a(H-eref)|wf> = 1-a(<H>-eref), so the energy printed at
             # every step costs no extra application
             e = eref + (1.-wf.dot(wf1))/coefs[0]
-            print("Annealing, energy",np.real(e))
+            if verbose: print("Annealing, energy",np.real(e))
             for f in factors[1:]: wf1 = f*wf1 # the rest of the polynomial
+            if project is not None and ((i+1)%every==0 or i==nst-1):
+                wf1 = project(wf1)
             wf = wf1.normalize() # normalize
     return wf
 
@@ -407,15 +414,20 @@ _AUTO_TMAX = 0.05 # and the highest T, in units of the largest coupling
 def anneal_counts(tc,T,erange):
     """(applications of anneal(), solves of anneal_implicit()) to reach
     T, at the stepper settings of tc and the defaults of the grid"""
+    return step_counts(tc.hamiltonian,T,erange,tc.anneal_step,tc.anneal_order)
+
+
+def step_counts(h,T,erange,step=2.0,order=8):
+    """anneal_counts() for a Hamiltonian h and Taylor settings"""
     from . import imaginarytime
     beta_half = 1./(2.*float(T))
     width = float(erange[1])-float(erange[0])
-    nst = max(1,int(np.ceil(beta_half*width/tc.anneal_step-1e-9)))
-    u = imaginarytime._unit(tc.hamiltonian)
+    nst = max(1,int(np.ceil(beta_half*width/step-1e-9)))
+    u = imaginarytime._unit(h)
     tau0 = 0.01/u if u>0. else 0.01
     opts = _IMPLICIT_DEFAULTS
     steps = imaginarytime.log_grid(beta_half,tau0,opts["nsteps"])
-    return nst*int(tc.anneal_order), len(steps)*(opts["order"]//2)
+    return nst*int(order), len(steps)*(opts["order"]//2)
 
 
 def auto_anneal_method(tc,wf,T,erange):

@@ -202,7 +202,7 @@ both modes; `Fermionic_Chain` uses the same method, so its ED route no longer
 fails with a matmul error; `vev.excited_vev` is removed. NUMBERS CHANGE for
 `excited_vev`: on the 4-site XXZ chain (Jz=0.7) it returned the ground-state
 value three times and now returns one value per state, equal to ED to 1e-5.
-Pinned by `test_dmrg_vev_refuses_temperature_and_unknown_keywords` and
+Pinned by `test_dmrg_vev_reads_temperature_and_refuses_unknown_keywords` and
 `test_excited_vev_is_per_state`.
 
 **Where**: `src/dmrgpy/vev.py::multi_vev` (`**kwargs` never read),

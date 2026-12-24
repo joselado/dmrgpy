@@ -109,8 +109,8 @@ below.
   `test_audit_2026_09_25b_construction.py`).
 - `mode.resolve_mode` lets only a chain pinned to `"ED"` override a call's
   `mode=` (`test_audit_2026_09_25b_construction.py`).
-- The DMRG `vev` has no `**kwargs`: an unknown keyword raises, and so does
-  `T>0` (`test_audit_2026_10_23.py`).
+- The DMRG `vev` has no `**kwargs`: an unknown keyword raises, and `T>0` is
+  the purified average (`test_audit_2026_10_23.py`, `test_thermal_dmrg.py`).
 - `gs_energy_generalized` refuses a metric it cannot use, by a Python
   exception on every backend, and the entropy of a site or a pair is that
   of the normalized state (`test_audit_2026_10_23_leads.py`).
@@ -437,8 +437,9 @@ below.
   and backend on 6 to 10 sites, and the call takes 1 to 4.4 times a
   `gs_energy()` there (`test_audit_2026_12_23_gslayer.py`).
 - **The DMRG `vev` has no `**kwargs`**: an unknown keyword raises, and
-  `T>0` raises naming `mode="ED"` and `metts_vev()`
-  (`test_audit_2026_10_23.py`). The ED readers follow it: `EDchain.vev`
+  `T>0` was dropped there once. It is the average by purification since
+  2026-12-24 (`thermalmps.py`); `julia_live` and v2 still raise naming
+  `mode="ED"` and `metts_vev()` (`test_audit_2026_10_23.py`). The ED readers follow it: `EDchain.vev`
   reads its `**kwargs` only at T>0 (`n=` of `thermal_vev_ex`), the ED
   `get_excited`/`get_excited_states` take the DMRG keywords by name with
   the default n=2, and `State.applyinverse` takes `delta=`/`maxn=`; do NOT

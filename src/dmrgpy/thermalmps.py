@@ -1,0 +1,244 @@
+"""Thermal averages of any chain on DMRG, by purification.
+
+chain.vev(O, T=T) on itensor_version="python" and 3 comes here. The start is
+|I> = sum_s |s>|s>/sqrt(D) on a doubled chain, site and ancilla in turn
+(manybodydos._pairs), the state of infinite temperature of every site type,
+and in a conserved sector the one of the sector, which gives the canonical
+average. |Psi> = e^{-H/(2T)}|I>, with H on the physical sites, has
+<Psi|O|Psi> = Tr[e^{-H/T} O]/Tr e^{-H/T}. The evolution is that of
+Thermal_Spin_Chain (thermal.anneal, thermal.anneal_implicit).
+
+The last purified state of a chain is kept, so several averages at one
+temperature cost one evolution.
+"""
+
+import warnings
+import weakref
+
+import numpy as np
+
+from . import capabilities
+from . import multioperator
+
+# {chain: (key, Hamiltonian, doubled chain, state)}. Not an attribute of the
+# chain, so that a copy or a pickle of it does not carry the state.
+_kept = weakref.WeakKeyDictionary()
+# {chain: (key, Hamiltonian, (emin, emax))}
+_edges = weakref.WeakKeyDictionary()
+
+# Taylor steps between two projections on the sector. The weight that
+# rounding puts outside grows by at most e^(2*step) per step, e^4 here.
+PROJECT_EVERY = 4
+# The schmidt weight at the cut of a full bond above which the average is
+# warned, naming maxm.
+CUT_TOL = 1e-7
+# Taylor applications per implicit solve above which the implicit grid is
+# taken (thermal.anneal_counts), by backend.
+IMPLICIT_RATIO = {3: 4.0, "python": 8.0}
+
+
+class ThermalTruncationWarning(RuntimeWarning):
+    """The bond dimension limits a purified state."""
+
+
+def doubled_operator(O):
+    """O on the physical sites (even ones) of the doubled chain. Its strings
+    are explicit: the names A, Adag and F get none of their own."""
+    X = multioperator.MultiOperator()
+    X.op = [[c] + [[name, 2*(i - 1)] for (name, i) in factors]
+            for (c, factors) in O.to_terms()]
+    return X
+
+
+def _doubled_chain(self):
+    from .manybodychain import Many_Body_Chain
+    out = Many_Body_Chain([s for s in self.sites for _ in (0, 1)],
+                          itensor_version=self.itensor_version)
+    for name in ("maxm", "cutoff", "mpomaxm", "verbose", "compress_method",
+                 "nsweeps", "noise"):
+        setattr(out, name, getattr(self, name))
+    return out
+
+
+def _left_gauge(arrays):
+    """The arrays with the centre on the first site"""
+    arrays = [np.asarray(a) for a in arrays]
+    for k in range(len(arrays) - 1, 0, -1):
+        a = arrays[k]
+        q, r = np.linalg.qr(a.reshape(a.shape[0], -1).conj().T)
+        arrays[k] = q.conj().T.reshape((-1,) + a.shape[1:])
+        arrays[k - 1] = np.tensordot(arrays[k - 1], r.conj().T, axes=(2, 0))
+    return arrays
+
+
+def _site_charges(self):
+    """The charges of the sector on the sites of the doubled chain, zero on
+    the ancillas, as one integer per state, and the target"""
+    from .multioperatortk.charge import chain_sites
+    from .pyitensor.blocks import packed
+    sites = chain_sites(self)
+    n = len(self.sites)
+    tables, target, stride = [], 0, 1
+    for name, value in sorted(self.conserved_sector.items()):
+        t = []
+        for i in range(1, n + 1):
+            d = sites.dim(i)
+            t.append(np.array([sites.state_charge(i, s, (name,))[0]
+                               for s in range(1, d + 1)], dtype=np.int64))
+            t.append(np.zeros(d, dtype=np.int64))
+        tables.append(t)
+        target += stride*int(value)
+        stride *= 4*int(sum(np.max(np.abs(q)) for q in t)) + 3 # as packed()
+    return packed(tables), target
+
+
+def _projector(self, doubled):
+    """The projection of a state of the doubled chain on the sector of the
+    physical sites, by one sweep of singular values inside the charges"""
+    from .pyitensor.blocks import _forward
+    from . import mpsinterop
+    keys, target = _site_charges(self)
+
+    def project(wf):
+        a = _left_gauge(doubled._session.mps_site_arrays(wf.cpp_handle))
+        sites, _, X, q = _forward(a[0], a[1:], keys)
+        sites.append(np.where((q == target).reshape(X.shape[:-1] + (1,)),
+                              X, 0))
+        return mpsinterop.from_arrays(doubled, sites)
+    return project
+
+
+def cut_weight(arrays, maxm):
+    """The largest Schmidt weight at the cut of a bond that is full at maxm,
+    the smallest weight kept there times the number of states, 0 when no
+    bond is full. An estimate of what the bond dimension left out."""
+    arrays = _left_gauge(arrays)
+    X, worst = arrays[0], 0.0
+    norm = np.linalg.norm(X)
+    for B in arrays[1:]:
+        u, s, vh = np.linalg.svd(X.reshape(-1, X.shape[-1]),
+                                 full_matrices=False)
+        if len(s) >= maxm:
+            worst = max(worst, len(s)*float(s[-1]/norm)**2)
+        X = np.tensordot(s[:, None]*vh, B, axes=(1, 0))
+    return worst
+
+
+def _band(self, h, key):
+    kept = _edges.get(self)
+    if kept is not None and kept[0] == key and kept[1] is self.hamiltonian:
+        return kept[2]
+    from .thermal import band_edges
+    chain = self.clone()
+    chain.set_conserved_sector()
+    edges = band_edges(chain, h)
+    _edges[self] = (key, self.hamiltonian, edges)
+    return edges
+
+
+def purified_state(self, T):
+    """(doubled chain, normalized purified state) of the chain at T"""
+    from . import groundstate, mpsinterop, thermal
+    from .manybodydos import _pairs
+    from .multioperatortk.staticoperator import symbolic
+    groundstate.require_hamiltonian(self)
+    if self.itensor_version not in (3, "python"):
+        raise capabilities.REFUSAL(
+            "vev with T>0 on DMRG runs on itensor_version=3 and \"python\" "
+            "(got %r); use mode=\"ED\" or metts_vev()"
+            % (self.itensor_version,))
+    h = symbolic(self.hamiltonian)
+    if h is None:
+        raise capabilities.REFUSAL(
+            "vev with T>0 on DMRG needs a Hamiltonian given as a sum of "
+            "operators, not as an MPO")
+    if not self.is_hermitian(h):
+        raise capabilities.REFUSAL(
+            "vev with T>0 on DMRG needs a Hermitian Hamiltonian; use "
+            "mode=\"ED\"")
+    solver = (self.itensor_version, groundstate.solver_key(self))
+    key = (float(T), solver, self.compress_method)
+    kept = _kept.get(self)
+    if kept is not None and kept[0] == key and kept[1] is self.hamiltonian:
+        return kept[2], kept[3]
+    doubled = _doubled_chain(self)
+    wf = mpsinterop.from_arrays(doubled, _pairs(self))
+    if np.isfinite(T):
+        edges = _band(self, h, solver)
+        X = doubled_operator(h)
+        project = _projector(self, doubled) if self.conserved_sector else None
+        if project is None and _takes_implicit(self, X, T, edges):
+            wf = thermal.anneal_implicit(doubled, X, wf, T, erange=edges)
+        else:
+            wf = thermal.anneal(doubled, X, wf, T, erange=edges,
+                                project=project, every=PROJECT_EVERY,
+                                verbose=False)
+        lost = cut_weight(doubled._session.mps_site_arrays(wf.cpp_handle),
+                          self.maxm)
+        if lost > CUT_TOL:
+            warnings.warn(
+                "thermal average on DMRG: the bond dimension of the purified "
+                "state is full, with a weight of about %.1e at its cut; "
+                "raise maxm (now %d)" % (lost, self.maxm),
+                ThermalTruncationWarning, stacklevel=5)
+    _kept[self] = (key, self.hamiltonian, doubled, wf)
+    return doubled, wf
+
+
+def _takes_implicit(self, X, T, edges):
+    """Whether the implicit steps on a logarithmic grid are the cheaper
+    evolution, at low T (thermal.auto_anneal_method has the reasons)"""
+    from . import imaginarytime, thermal
+    unit = imaginarytime._unit(X.simplify())
+    if not (T <= thermal._AUTO_TMAX*unit and edges[1] > edges[0]):
+        return False
+    taylor, implicit = thermal.step_counts(X, T, edges)
+    return taylor >= IMPLICIT_RATIO[self.itensor_version]*implicit
+
+
+def thermal_vev(self, O, T, npow=1):
+    """Tr[e^{-H/T} O^npow]/Tr e^{-H/T} on DMRG"""
+    T = float(T)
+    if not T > 0.0:
+        raise ValueError("vev: T must be positive, got T=%r" % T)
+    doubled, wf = purified_state(self, T)
+    from . import vev
+    return vev.multi_vev(doubled, doubled_operator(O), wf=wf, npow=npow)
+
+
+def thermal_correlation_matrix(self, T, operators=None, basis="electron",
+                               dmmode=None):
+    """Tr[e^{-H/T} X_i^dagger X_j]/Tr e^{-H/T} on DMRG, with the keywords of
+    get_correlation_matrix_zeroT; every dmmode names the same matrix"""
+    from .entropytk import correlationentropy as ce
+    if basis not in ce.DM_BASES:
+        raise ValueError("get_correlation_matrix: basis=%r is not recognized;"
+                         " expected one of %s" % (basis, ce.DM_BASES))
+    if dmmode is not None and dmmode not in ce.DM_MODES:
+        raise ValueError("get_correlation_matrix: dmmode=%r is not "
+                         "recognized; expected one of %s"
+                         % (dmmode, ce.DM_MODES))
+    if operators is None:
+        if not hasattr(self, "C"):
+            raise ValueError("get_correlation_matrix: this chain (%s) is not "
+                             "fermionic; pass operators= explicitly"
+                             % type(self).__name__)
+        operators = list(self.C)
+        if basis == "Nambu":
+            operators += list(self.Cdag)
+    elif basis == "Nambu":
+        operators = ce.nambu_operators(operators)[0]
+    T = float(T)
+    if not T > 0.0:
+        raise ValueError("get_correlation_matrix: T must be >= 0, got T=%r"
+                         % T)
+    doubled, wf = purified_state(self, T)
+    # each operator on the state, truncated like it, and their overlaps
+    xs = [doubled.applyoperator(doubled_operator(X), wf) for X in operators]
+    n = len(xs)
+    out = np.zeros((n, n), dtype=np.complex128)
+    for i in range(n):
+        for j in range(i, n):
+            out[i, j] = xs[i].dot(xs[j])
+            out[j, i] = np.conj(out[i, j])
+    return out

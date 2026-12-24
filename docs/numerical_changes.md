@@ -6749,3 +6749,16 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `applyinverse` by two-site sweeps (`inverse_solver="sweep"`, the default for
   a shifted Hermitian H): the same cure, from a residual of 0.26 to 1e-11 on
   that state (`::test_inverse_by_sweeps_on_one_particle`).
+
+## Thermal averages on DMRG, 2026-12-24
+
+- `vev(O, T=T)` with T>0 raised on DMRG. On v3 and `"python"` it is now the
+  thermal average by purification, for every chain, and the canonical average
+  in a conserved sector (`tests/test_thermal_dmrg.py`).
+- `vev(O, T=T, npow=n)` raised on ED for n>1, and gives Tr[rho O^n] now.
+- `get_correlation_matrix(T=T, mode="DMRG")` ignored the mode and answered
+  with ED. It is now the matrix of the purified state on v3 and `"python"`.
+  Without `mode=` it stays the exact trace.
+- `get_rdm(mode="ED")` and the bond entropy of an ED state raised, and are
+  computed now. `get_gr` in a conserved sector raised, and runs now, in both
+  modes (`tests/test_ed_reduced.py`).

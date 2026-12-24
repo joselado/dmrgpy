@@ -64,7 +64,13 @@ def _charge_groups(self,operators=None,basis="electron",dmmode=None,wf=None,
 
 
 def get_correlation_matrix(self,T=0.,**kwargs):
-    """Compute the correlation matrix of a finite temperature state"""
+    """Compute the correlation matrix of a finite temperature state: T>0 is
+    the exact trace on ED by default, and with mode="DMRG" the average of
+    the purified state (thermalmps.py)"""
+    if T!=0. and kwargs.get("mode")=="DMRG" and self.get_mode()=="DMRG":
+        from ..thermalmps import thermal_correlation_matrix
+        return thermal_correlation_matrix(self,T,**{k:v for k,v in
+                                          kwargs.items() if k!="mode"})
     blocks = _charge_groups(self,T=T,**kwargs)
     if blocks is not None:
         # <X_i^dagger X_j> is zero between operators of different charge,

@@ -103,6 +103,11 @@ def p_charge_gap(b):
     return np.array(out + [fc.get_charge_gap()])
 
 
+def p_thermal_vev(b):
+    sc = _spin(b)
+    return sc.vev(sc.Sz[0]*sc.Sz[1], T=0.7)
+
+
 def p_bond_ramp(b):
     sc = _spin(b)
     sc.bond_ramp = True
@@ -581,6 +586,7 @@ PROBES = {
     "algebra.exponential": Probe(p_exponential, tol=1e-5),
     "chain.copy": Probe(p_copy),
     "vev": Probe(p_vev),
+    "thermal.vev": Probe(p_thermal_vev, tol=1e-5),
     "gs.fluctuation": Probe(p_fluctuation, tol=1e-5),
     "algebra.mps": Probe(p_mps_algebra),
     "algebra.mps_sum": Probe(p_mps_sum),
