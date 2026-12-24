@@ -697,10 +697,19 @@ numpy when H is Hermitian, b has one value of a conserved charge and
   charge and `SOURCE_CUT` times the cutoff for its truncation. y is only the
   start of the sweeps, so `START_LEAK` is loose; with the bound of b on both,
   a dense first sweep left 2e-10 outside and every later solve stayed dense.
+- `SOURCE_LEAK` is 1e-9, that of the KPM blocks. At 1e-10 a dense ground
+  state of 14 spins at `maxm=40` stayed on the dense sweeps, three times
+  slower.
+- `COST_RATIO`: a local solve takes tens of products, so its blocks pay off
+  earlier than those of a ground-state sweep, which takes two or three. Do
+  NOT carry the ratio over to `plain_sweeps`.
 - When every term of H moves charge at most to the next site, the block
   sweeps start at once and the expansion of the start is skipped
   (`strict=True`). Otherwise the expansion and one dense sweep come first,
   since the block form would cut the directions that carry no weight yet.
+  A Jordan-Wigner string squared (F_1 F_1 in a hopping of the native
+  spinful sites 2 and 3) is a number and does not count as a reach
+  (`PlainCharges.skips`).
 - The local solve is the Lanczos of the dense route, with its tolerance.
 
 ## The KPM recursion runs on charge blocks

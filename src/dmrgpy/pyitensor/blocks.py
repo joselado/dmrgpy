@@ -188,14 +188,38 @@ class PlainCharges:
 
     def __init__(self, sites, terms, tables):
         self.sites, self.terms, self.tables = sites, terms, tables
+        self._opened = {}
 
     def opened(self, keys, strict=False):
-        return sweeps_open_charges(self.sites, self.terms, keys, strict)
+        name = (strict,) + tuple(np.asarray(k).tobytes() for k in keys)
+        if name not in self._opened:
+            self._opened[name] = sweeps_open_charges(self.sites, self.terms,
+                                                     keys, strict)
+        return self._opened[name]
 
     def skips(self):
-        """Whether a term of H acts on sites that are not neighbors"""
-        from ..timedependent import terms_skip_a_site
-        return terms_skip_a_site(self.terms)
+        """Whether a term of H acts on sites that are not neighbors. The
+        factors of a site whose product is a number do not count, such as
+        the two Jordan-Wigner strings F_1 F_1 of a hopping between the
+        spinful sites 2 and 3."""
+        seen = {}
+
+        def acts(i, names):
+            t = self.sites.site_type(i)
+            if (t, names) not in seen:
+                m = np.eye(self.sites.dim(i))
+                for name in names:
+                    m = m @ np.asarray(t.matrix(name))
+                seen[(t, names)] = bool(np.any(m != m[0, 0]*np.eye(len(m))))
+            return seen[(t, names)]
+        for _, factors in self.terms:
+            by_site = {}
+            for name, i in factors:
+                by_site.setdefault(int(i), []).append(name)
+            on = [i for i, v in by_site.items() if acts(i, tuple(v))]
+            if on and max(on) - min(on) > 1:
+                return True
+        return False
 
 
 # -- H ----------------------------------------------------------------------

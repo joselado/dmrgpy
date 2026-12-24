@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from dmrgpy import spinchain
 from dmrgpy.pyitensor import blockresolvent
 from test_block_kpm import _hubbard, _spins
 
@@ -27,6 +28,7 @@ CASES = {
     "ladder operators": (lambda: _spins(dm=0.4), _ladder),
     "second neighbour": (_far, lambda c: (c.Sz[3], c.Sz[3])),
     "hubbard": (_hubbard, lambda c: (c.Cup[1], c.Cdagup[2])),
+    "end orbital": (_hubbard, lambda c: (c.Cup[0], c.Cdagup[0])),
 }
 
 
@@ -87,3 +89,21 @@ def test_truncated_solve_against_the_dense_one(monkeypatch):
     ref = curve(False, 80)
     block, dense = (np.max(np.abs(curve(m, 24) - ref)) for m in ("always", False))
     assert block < 2*dense + 1e-8*np.max(np.abs(ref))
+
+
+def test_a_ground_state_with_weight_outside_its_charge(monkeypatch):
+    """Dense sweeps that truncate leave a weight of 1e-10 to 1e-9 in other
+    charges. The blocks leave it out, and the curve is that of ED within the
+    error of the truncated ground state, as on the dense route."""
+    c = spinchain.Spin_Chain(["1/2"]*12, itensor_version="python")
+    c.set_hamiltonian(sum(c.SS(i, i + 1) for i in range(11)))
+    c.maxm = c.cvm_maxm = 40
+    gs = c.get_gs()
+    es = np.array([0.4, 1.4])
+    ops = lambda c: (c.Sz[6], c.Sz[6])
+    ed = _curve(c, ops, es, "ED", "CVM")
+    c.set_gs(gs + 2.5e-5*c.Sx[2]*gs)
+    taken = _spy(monkeypatch, True)
+    y = _curve(c, ops, es)
+    assert all(taken) and taken
+    assert np.max(np.abs(y - ed)) < 1e-6*np.max(np.abs(ed))

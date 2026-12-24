@@ -20,10 +20,16 @@ from .qntdvp import _heff
 # False keeps the dense sweeps, "always" skips the estimate of the cost.
 ENABLED = True
 MIN_BOND = 16
+# The blocks are taken up to this ratio of the estimated costs
+# (blocks.matvec_costs). A local solve takes tens of products, and the measured
+# times are 0.5 to 0.65 of the estimate on spins, and at most equal at 0.8 to
+# 1.1 on spinful fermions.
+COST_RATIO = 1.5
 # The largest weight of b outside its charge. H does not couple the two parts,
 # so what is left out changes G = <a|y> by at most this share of |b|^2/|Im z|
-# for a = b, and by its root for a pair whose a has as much outside.
-SOURCE_LEAK = 1e-10
+# for a = b, and by its root for a pair whose a has as much outside. A dense
+# ground state of 14 spins at maxm=40 has more than 1e-10 there.
+SOURCE_LEAK = 1e-9
 # The same for y, which is only the start of the sweeps.
 START_LEAK = 1e-4
 # The share of the cutoff at which b is cut when it is read: the dense sweep
@@ -139,7 +145,7 @@ def start(y, b, H, z, cutoff, maxdim, charges, cache, bra=None,
         if ENABLED != "always":
             w = [1] + [_link_at(H, k, k + 1).dim for k in range(1, n)] + [1]
             block, dense = _blocks.matvec_costs(st, op, w)
-            if block > dense:
+            if block > COST_RATIO*dense:
                 return None
         return Solver(st, phys, source[name][0], op, z, krylov)
     return None

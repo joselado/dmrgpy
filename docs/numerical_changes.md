@@ -6647,7 +6647,8 @@ error of the calculation.
   conserves a charge. The energies move by less than 1e-11 in the chains
   that were compared (`tests/test_block_plain_gs.py`).
 - `CVM_explicit` sweeps charge blocks when the operators have a definite
-  charge. A curve moves by up to 2e-8 of its peak in the cases measured
+  charge, a weight of 1e-9 outside it included. A curve moves by up to 2e-7
+  of its peak in the cases measured
   (`tests/test_block_resolvent.py`).
 - The KPM recursion runs on charge blocks when `kpmmaxm` is at least 48 and
   the operators have a definite charge. A curve moves by its truncation

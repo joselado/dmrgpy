@@ -1185,9 +1185,13 @@ def plain_sweeps(psi, H, charges, sweeps, first, record, shift, quiet):
     dims = [_link_at(psi, k, k + 1).dim for k in range(1, n)]
     if PLAIN != "always" and max(dims) < PLAIN_MIN_BOND:
         return None
+    # first the charges that the sweeps can open, read off the terms of H: the
+    # interleaved Hubbard chain has none, and is asked at every late sweep
+    tables = {k: t for k, t in charges.tables.items()
+              if charges.opened(blocks.packed([t]))}
     # the charges with one value in psi, read off their variance, which is
     # much cheaper than the block form: a multiplet mixes them for many sweeps
-    tables = {k: t for k, t in charges.tables.items()
+    tables = {k: t for k, t in tables.items()
               if blocks.charge_variance(psi, t) <= PLAIN_LEAK}
     if not tables:
         return None
