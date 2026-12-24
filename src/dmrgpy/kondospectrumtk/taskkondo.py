@@ -114,10 +114,17 @@ class TaskKondoSpectrum():
     broadening (Gamma0 of the call; 0 leaves the poles as they are) bounds
     the poles that are checked for being the partner of a degenerate ground
     state, which a truncated solve leaves off zero, and member_split is the
-    spread of the energies of the n_gs members, see _partners_to_zero."""
+    spread of the energies of the n_gs members, see _partners_to_zero.
+
+    emax, max|eV| of the call, asks for the check of the tangent space for
+    the transitions below it (taskdmrg.session_spectrum): on a state of
+    small bond dimension the space can miss the spin flip, or the exchange
+    that moves it, and it is then enlarged. space says which one the
+    spectrum was built in and space_check what the check left; None, the
+    default, builds in the plain space with no check."""
     def __init__(self, chain, site, nkry=100, kB=8.617333262e-5,
                  degeneracy_tol=1e-9, T=0., n_gs=1, manifold_window=0.,
-                 order=3, broadening=0., member_split=None):
+                 order=3, broadening=0., member_split=None, emax=None):
         from .. import taskdmrg
         taskdmrg._check_backend(chain, "get_kondo_spectrum(mode=\"DMRG\")")
         if isinstance(nkry, bool) or not isinstance(nkry, (int, np.integer)) or nkry < 1:
@@ -144,9 +151,12 @@ class TaskKondoSpectrum():
         # to its norm, that this drops (0.0 for a state that is real as
         # exported, None when the complex gauge is kept; see
         # taskdmrg.real_gauge_state)
+        info = {}
         e, mats, dim, res, self.imaginary_dropped = taskdmrg.session_spectrum(
                 chain, ops, int(nkry), residual=True, column=self.column_only,
-                gauge=True)
+                gauge=True, emax=emax, check_info=info)
+        self.space = info.get("space", "plain")
+        self.space_check = info.get("check")
         e = np.asarray(e, dtype=float)
         self.residual = np.asarray(res, dtype=float)
         # A state degenerate with the ground state comes out of the Ritz
@@ -256,6 +266,24 @@ class TaskKondoSpectrum():
             "pass n_gs= for a degenerate manifold."
             % (len(size), np.min(size), np.max(size), self.sigma,
                np.max(size)), RuntimeWarning, stacklevel=stacklevel)
+
+    def warn_space(self, stacklevel=5):
+        """Warn when the space of the spectrum does not hold the
+        transitions of the spin below emax, also after it was enlarged."""
+        from .. import taskdmrg
+        c = self.space_check
+        if c is None or not taskdmrg.in_doubt(c): return
+        import warnings
+        warnings.warn(
+            "get_kondo_spectrum(submode=\"TASK\"): the tangent space of the "
+            "ground state, enlarged as far as its work limit allows, misses "
+            "%.2g of the spectral weight of the spin, and the steps below "
+            "max|eV| may sit at a wrong energy (variance of the poles times "
+            "their weight, over max|eV|^2: %.2g). The ground state has a "
+            "small bond dimension: set cutoff=0 on the chain, with maxm large "
+            "enough, and solve again, or use mode=\"ED\" on a short chain."
+            % (c["missing"], c["loose"]), RuntimeWarning,
+            stacklevel=stacklevel)
 
     def _check_cold(self, mats, n_gs):
         """Raise unless the state the sums run from is the thermal state at

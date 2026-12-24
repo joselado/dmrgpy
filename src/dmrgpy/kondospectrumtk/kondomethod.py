@@ -292,6 +292,12 @@ class KondoSpectrumMixin():
               `delta` or time grid, which raise if passed, only `nkry`
               (default 100) and `n_gs`. Exact when maxm saturates the
               Hilbert space (cutoff=0) and nkry exhausts the Krylov space.
+              A ground state of small bond dimension, as that of a chain
+              polarized by a field, can leave the spin flip, or the
+              exchange that moves it, out of its tangent space: the space
+              is checked for the transitions below max|eV| and enlarged
+              when it misses them, with a warning when that is not enough
+              (cutoff=0 is then the control, and not maxm).
               At T=0 every pole is a sharp step, and a warning says how
               much of the weight below max|eV| is in poles the Krylov
               space has not converged (TaskKondoSpectrum.convergence).
@@ -519,7 +525,10 @@ class KondoSpectrumMixin():
                                            T=T, n_gs=n_gs,
                                            manifold_window=Gamma0 if n_gs > 1 else 0.,
                                            order=order, broadening=Gamma0,
-                                           member_split=member_split)
+                                           member_split=member_split,
+                                           emax=(np.max(np.abs(eV))
+                                                 if len(eV) else None))
+                    ks.warn_space()
                     # the poles the Krylov space has not converged are
                     # steps at energies that move with nkry
                     if len(eV):
