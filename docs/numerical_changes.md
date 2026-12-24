@@ -6909,3 +6909,9 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   a warning and agrees with ED to rounding now. `variance=False` gives the
   old curve. `get_stm_spectrum` takes the same route
   (`tests/test_task_own_rounds.py`).
+- `Lindblad_Chain.get_spectrum()`: `res` holds the residual
+  $\lVert\mathcal L r_k-\lambda_k r_k\rVert$ for the first six levels, where
+  it held the change of the level with the number of snapshots. A
+  `GapWarning` says when the slowest mode found is not converged; it does
+  not see a slower mode that was missed. The levels do not move
+  (`tests/test_lindblad.py::test_a_wrong_gap_warns`).

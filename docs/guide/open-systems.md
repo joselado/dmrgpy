@@ -50,11 +50,16 @@ mz = [lc.steady_state_vev(sc.Sz[i]) for i in range(n)]
 ```
 
 `lam` is sorted by real part, the steady state first, and `res[k]` says
-which eigenvalues are converged. For the gap and the levels after it, ask for
-`exact_residuals=True` and raise `nk` until they do not move. The default
-`res` can be much too small for them. `mz` is the magnetization profile of the
-steady state, a linear ramp from $+0.18$ to $-0.18$ that carries a spin
-current through the chain. Here the gap is $0.0927$ against $0.0926$
+which eigenvalues are converged. For the first six levels `res[k]` is
+the residual
+$\lVert\mathcal L r_k-\lambda_k r_k\rVert$ of the mode, a real error
+measure. A warning says when the gap is not converged; raise `nk` then
+until it does not move. A small residual means that the level exists. It
+does not exclude a slower mode that the calculation missed, so check the
+gap at a larger `nk` or from another `seed`. For the levels after the
+sixth, ask for `exact_residuals=True`, since the default `res` can be much
+too small. `mz` is the magnetization profile of the steady state,
+a linear ramp from $+0.18$ to $-0.18$ that carries a spin current through the chain. Here the gap is $0.0927$ against $0.0926$
 from ED, and the profile agrees with ED to $10^{-4}$.
 
 When $\mathcal L$ conserves a quantity, for example the particle number
@@ -115,9 +120,10 @@ keywords are:
   becomes worse. For $\mathcal L$ the evolution must run for several times
   $1/\Delta$ to reach the steady state, so `nk*dt` has to be large when
   the gap is small. A warning says when the step does not suit the result.
-- `exact_residuals=True`: `res[k]` becomes the residual
+- `exact_residuals=True`: every `res[k]` is the residual
   $\lVert G|r_k\rangle-\lambda_k|r_k\rangle\rVert$ of the normalized
   eigenvector. It is a real error measure, but it costs much more on a
-  large chain.
+  large chain. For a Lindbladian the default computes it for the first six
+  levels, and a number asks for that many.
 - `mode="ED"`: every eigenvalue of the dense $G$ or $\mathcal L$, in the
   same order, as a reference on a small chain.

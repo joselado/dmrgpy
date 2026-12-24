@@ -141,6 +141,12 @@ below.
   |lambda_0| only, and do NOT judge by nk*dt times the gap
   (`test_audit_2026_12_23_lindblad10.py::test_a_steady_state_that_is_not_reached_is_warned`,
   `::test_near_the_identity_lambda_0_is_second_order_in_the_error`).
+- The gap of a Lindblad chain is judged by the residual of its mode, which
+  `get_spectrum` computes for the first `RESIDUAL_LEVELS` = 6 levels by
+  default (`_check_gap`, `GAP_TOL`, `GapWarning`); do NOT judge it by the
+  change with the number of snapshots, which can be 1e-4 of the residual.
+  A small residual does not prove that no slower mode was missed
+  (`test_lindblad.py::test_a_wrong_gap_warns`).
 - The Arnoldi search of `get_excited_states` makes every linear combination
   of its basis in one sum (`arpacktk._combination`), and a state it leaves
   above 1e-6 takes steps of the resolvent at its own energy

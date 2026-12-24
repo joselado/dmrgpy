@@ -7,11 +7,13 @@ code shared with the doubled-chain MultiOperator but the matrices
 themselves), and trace preservation <<1|L = 0.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
 from dmrgpy import bosonchain, spinchain
-from dmrgpy.lindblad import Lindblad_Chain
+from dmrgpy.lindblad import GapWarning, Lindblad_Chain
 from dmrgpy.pyitensor.mpsalgebra import inner, randomMPS
 from dmrgpy.pyitensor.vectorize import identity_mps
 
@@ -200,3 +202,26 @@ def test_stiff_lindbladian_takes_tdvp_substeps():
         assert abs(n_dmrg[j] - obs_ed(bc.N[j], 0).real) < 1e-3
     assert min(abs(lam - lam_ed[1])) < 2e-2
     assert min(abs(lam - lam_ed[2])) < 2e-2
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_a_wrong_gap_warns(version):
+    """the gap of three spins with loss, dephasing and a field, against the
+    dense L: at a few snapshots it is wrong and says so, and where it does
+    not warn it is right"""
+    c = spinchain.Spin_Chain(["S=1/2"]*3, itensor_version=version)
+    c.maxm = 40
+    H = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + 0.6*c.Sz[i]*c.Sz[i+1]
+            for i in range(2)) + 0.4*c.Sx[0] + 0.7*c.Sz[1]
+    jumps = [0.3*(c.Sx[0] - 1j*c.Sy[0]), 0.4*c.Sz[1], 0.2*c.Sz[2]]
+    L = Lindblad_Chain(c, jumps, H)
+    gap = -L.get_spectrum(mode="ED")[0][1].real
+    warned = []
+    for nk in (5, 40):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            lam, res, _ = L.get_spectrum(nk=nk)
+        warned.append(any(issubclass(x.category, GapWarning) for x in w))
+        if not warned[-1]:
+            assert abs(-lam[1].real - gap) < 0.1*gap
+    assert warned[0]
