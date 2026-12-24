@@ -52,6 +52,30 @@ too small. The keywords are:
 - `npow`: the power of the operator (default 1).
 - `mode`: `"ED"` for the exact trace on a small chain.
 
+## Spectra at finite temperature
+
+The thermal spectral function is what a neutron experiment or an STM measures
+at temperature $T$,
+
+$$S_{AB}(\omega)=\frac1Z\sum_{nm}e^{-E_n/T}\langle n|A|m\rangle
+\langle m|B|n\rangle\,\delta(\omega-E_m+E_n).$$
+
+We give the temperature to `get_dynamical_correlator`:
+
+```python
+es, s = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), T=0.5,
+                 delta=0.1, es=np.linspace(-3, 3, 301))
+```
+
+It has weight at negative frequencies, where a thermal excitation gives its
+energy back. The calculation uses the purified state of the previous section,
+and takes the submodes `"KPM"` (default), `"TD"`, `"CVM"` and
+`"CVM_explicit"` of [Dynamical correlators](dynamical-correlators.md). A pair
+like $(C_i,C^\dagger_j)$ works in a conserved sector too. The average then
+runs over the sector. The chain is doubled, so this
+costs much more than the spectrum at $T=0$. `"KPM"` is the fastest of the
+four, by a factor of about 10.
+
 ## Exact diagonalization
 
 For small chains we sum over the eigenstates,

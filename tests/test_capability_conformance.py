@@ -108,6 +108,13 @@ def p_thermal_vev(b):
     return sc.vev(sc.Sz[0]*sc.Sz[1], T=0.7)
 
 
+def p_thermal_dynamical(b):
+    sc = _spin(b)
+    return sc.get_dynamical_correlator(
+        name=(sc.Sz[0], sc.Sz[1]), T=0.7, delta=0.4, es=np.array([-0.8, 1.1]),
+        submode="ED" if sc.mode == "ED" else "CVM_explicit")[1]
+
+
 def p_bond_ramp(b):
     sc = _spin(b)
     sc.bond_ramp = True
@@ -586,6 +593,7 @@ PROBES = {
     "algebra.exponential": Probe(p_exponential, tol=1e-5),
     "chain.copy": Probe(p_copy),
     "vev": Probe(p_vev),
+    "thermal.dynamical": Probe(p_thermal_dynamical, tol=1e-4),
     "thermal.vev": Probe(p_thermal_vev, tol=1e-5),
     "gs.fluctuation": Probe(p_fluctuation, tol=1e-5),
     "algebra.mps": Probe(p_mps_algebra),

@@ -12734,6 +12734,21 @@ kept in a weak dictionary, so a copy or a pickle does not carry it. Measured
 on six kinds of chain, the averages agree with the exact trace to 1e-5 or
 better at `maxm=80`.
 
+**Spectra at T>0** (`thermal_correlator`). The purified state is a zero mode
+of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on
+$|m\rangle|n^*\rangle$. So the thermal correlator is an ordinary one of the
+doubled chain, with $|\Psi\rangle$ as its ground state of energy zero, and the
+submodes run as they are. `_mirrored` writes $H^T$ term by term, with the
+conjugate of each matrix. Submodes on a complex contour (TDZ, TASK) are
+refused, since the negative frequencies grow there. In a sector only the state
+carries it, and the doubled chain has none, so A and B can change the charge.
+
+**`get_krylov_spectrum` in a sector** uses the same projection
+(`thermalmps.sector_projector`) after each step, on a copy of the chain without
+the sector, from two random states of the sector. A charge penalty in the
+generator does not work: a TDVP step also evolves backward, where the penalty
+grows, and the run overflows.
+
 ## 5. Backend performance: v3 vs the pure-Python backend
 
 The pure-Python backend (`itensor_version="python"`) trades raw speed for

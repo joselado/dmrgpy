@@ -48,6 +48,13 @@ below.
   the rounding outside grows as e^{(E_sector - E_0)/T}, and do NOT take the
   implicit steps there, which have no place for it
   (`test_thermal_dmrg.py::test_sector_that_is_not_the_lowest_at_low_temperature`).
+- `get_dynamical_correlator(T=T)` on DMRG runs under H - H^T with the purified
+  state as the zero mode (`thermalmps.thermal_correlator`). Do NOT run it
+  under H alone, whose spectrum is not that of E_m - E_n
+  (`test_thermal_spectrum.py`). On ED in a sector a pair that changes the
+  charge goes to `sectorpair.thermal_ed`, since the chain without the sector
+  would average over every sector
+  (`test_thermal_spectrum.py::test_sector_average_on_ed_is_the_lehmann_sum`).
 - The band edges of a purification are those of the physical sites
   (`thermal.purified_band_edges`), since H does not act on the ancillas, and its
   start is the product of singlets in closed form (`singlet_product`); do NOT

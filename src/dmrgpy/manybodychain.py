@@ -1606,7 +1606,12 @@ class Many_Body_Chain():
           computed (default 2).
       kpm_extrapolate_mode: how the moments are rescaled before the fit:
           "plain" (as they are, the default), "1/n" (times n+1) or
-          "power" (divided by a power law fitted to them)."""
+          "power" (divided by a power law fitted to them).
+
+      T: the temperature (default 0). At T>0 the correlator is the thermal
+      average, in a conserved sector the one over its states: on DMRG
+      with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM"
+      and "CVM_explicit"), on ED with submode="ED"."""
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
@@ -1623,6 +1628,18 @@ class Many_Body_Chain():
           name = operatornames.str2MO(self,name,i=0 if i is None else i,
                                       j=0 if j is None else j)
           kwargs["name"] = name
+      T = kwargs.get("T",0.)
+      if not T>=0.:
+          raise ValueError("get_dynamical_correlator: T must be >= 0, got "
+                           "T=%r" % (T,))
+      if T==0.: kwargs.pop("T",None)
+      elif mode=="DMRG":
+          from . import thermalmps
+          return thermalmps.thermal_correlator(self,**kwargs)
+      elif name is not None:
+          from . import sectorpair
+          if sectorpair.changes_charge(self,name):
+              return sectorpair.thermal_ed(self,**kwargs)
       # KPM in a conserved sector for a pair that changes the charge
       # (C/Cdag at fixed Nf, S+/S- or Sx at fixed Sz): one route for DMRG
       # and ED, kpmsector.py. A pair that keeps the charge goes on below.

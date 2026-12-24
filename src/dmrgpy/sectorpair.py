@@ -59,3 +59,40 @@ def without_sector(self, mode):
     v[cols] = np.asarray(wf.v).reshape(-1)
     out.set_gs(State(v, obj))
     return out
+
+
+def thermal_ed(self, name, T, submode="KPM", delta=2e-2,
+               es=np.linspace(-1.0, 10.0, 600)):
+    """The correlator at T>0 on ED of a pair that leaves the sector: the
+    initial states and Z are those of the sector, the final states those of
+    the full space"""
+    from .algebra import algebra
+    from .cvm import check_delta
+    from .edtk.dynamics import dynamical_sum_thermal_closed
+    check_delta(delta)
+    if submode != "ED":
+        raise NotImplementedError("get_dynamical_correlator: T>0 on ED is "
+                                  "implemented for submode=\"ED\", got %r"
+                                  % (submode,))
+    ed = self._ed_reader()
+    h = ed.get_hamiltonian()
+    if not algebra.is_hermitian(h):
+        raise NotImplementedError("get_dynamical_correlator: T>0 is not "
+                                  "implemented for non-Hermitian Hamiltonians")
+    out = self.clone()
+    out.set_conserved_sector()
+    full = out._ed_reader()
+    cols = ed._sector_cols
+    en, v = algebra.eigh(h)
+    em, w = algebra.eigh(full.get_hamiltonian())
+    v, w = np.asarray(v), np.asarray(w)
+    A = np.asarray(v.conj().T @ (full.get_operator(name[0]).tocsr()[cols] @ w))
+    B = np.asarray(w.conj().T @ (full.get_operator(name[1]).tocsc()[:, cols]
+                                 @ v))
+    p = np.exp(-(en - en.min())/T)
+    es = np.asarray(es, dtype=float)
+    s = dynamical_sum_thermal_closed(
+        np.asarray(en), np.asarray(em), es, float(delta),
+        np.ascontiguousarray(A, dtype=complex),
+        np.ascontiguousarray(B, dtype=complex), p/p.sum())
+    return es, 1j*s/(2*np.pi)

@@ -116,7 +116,8 @@ ts, c, err = sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), T,
 ```
 
 The result is in the time domain, on $t=0,\Delta t,\dots,(n_t-1)\Delta t$.
-For a spectrum, apply a window and a Fourier transform yourself. The
+For a spectrum, apply a window and a Fourier transform yourself, or take the
+one of the purified state in [Thermal averages](thermal-averages.md). The
 keywords `nt` and `dt` are the number of time steps and the time step.
 The exact reference on a small chain is the ED correlator of
 [Thermal averages](thermal-averages.md).

@@ -291,6 +291,12 @@ _ROWS_SINCE_GATE = (
                      "test_thermal_average_is_the_exact_trace",
                      "tests/test_thermal_dmrg.py::"
                      "test_free_fermions_at_a_larger_size")),
+    # 5. get_dynamical_correlator(T=T) on DMRG, that of the purified state
+    # under H - H^T (thermalmps.thermal_correlator, 2026-12-24).
+    Capability("thermal.dynamical", 5, _NO_JULIA,
+               gate=("tests/test_thermal_spectrum.py::test_thermal_spectrum",
+                     "tests/test_thermal_spectrum.py::"
+                     "test_weight_of_free_fermions_below_and_above_a_gap")),
     # 1. The charge gap E0(N+d) - E0(N) of a fermion chain (gap.py): a
     # penalty on N, or the shifted sector when the chain holds one.
     # julia_live has the code path (gs_energy and its sectors), no run.

@@ -71,9 +71,10 @@ def _left_gauge(arrays):
     return arrays
 
 
-def _site_charges(self):
-    """The charges of the sector on the sites of the doubled chain, zero on
-    the ancillas, as one integer per state, and the target"""
+def _site_charges(self, doubled=True):
+    """The charges of the sector on the sites of the chain, or of the doubled
+    chain with zero on the ancillas, as one integer per state, and the
+    target"""
     from .multioperatortk.charge import chain_sites
     from .pyitensor.blocks import packed
     sites = chain_sites(self)
@@ -85,7 +86,8 @@ def _site_charges(self):
             d = sites.dim(i)
             t.append(np.array([sites.state_charge(i, s, (name,))[0]
                                for s in range(1, d + 1)], dtype=np.int64))
-            t.append(np.zeros(d, dtype=np.int64))
+            if doubled:
+                t.append(np.zeros(d, dtype=np.int64))
         tables.append(t)
         target += stride*int(value)
         stride *= 4*int(sum(np.max(np.abs(q)) for q in t)) + 3 # as packed()
@@ -94,10 +96,15 @@ def _site_charges(self):
 
 def _projector(self, doubled):
     """The projection of a state of the doubled chain on the sector of the
-    physical sites, by one sweep of singular values inside the charges"""
+    physical sites"""
+    return sector_projector(doubled, *_site_charges(self))
+
+
+def sector_projector(doubled, keys, target):
+    """The projection of a state of the chain `doubled` on the charge
+    `target`, by one sweep of singular values inside the charges `keys`"""
     from .pyitensor.blocks import _forward
     from . import mpsinterop
-    keys, target = _site_charges(self)
 
     def project(wf):
         a = _left_gauge(doubled._session.mps_site_arrays(wf.cpp_handle))
@@ -241,4 +248,89 @@ def thermal_correlation_matrix(self, T, operators=None, basis="electron",
         for j in range(i, n):
             out[i, j] = xs[i].dot(xs[j])
             out[j, i] = np.conj(out[i, j])
+    return out
+
+
+# The submodes that take a state in the middle of the spectrum. TDZ and TASK
+# evolve on a complex contour, where the negative frequencies grow, and EX and
+# SECTOR sum over the lowest states of the chain.
+SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit")
+
+
+def _on_ancilla(m, sites, i):
+    """[(coefficient, name)] of the site i whose sum is the matrix m, a
+    multiple of one named operator plus one of the identity, or None"""
+    st = sites.site_type(i)
+    one = np.eye(len(m))
+    if np.allclose(m, m[0, 0]*one, atol=1e-12):
+        return [(complex(m[0, 0]), "Id")]
+    for name in sorted(st._OPS):
+        o = np.asarray(st.matrix(name))
+        A = np.stack([o.reshape(-1), one.reshape(-1)], axis=1)
+        x = np.linalg.lstsq(A, m.reshape(-1), rcond=None)[0]
+        if np.allclose(A @ x, m.reshape(-1), atol=1e-12):
+            return [(complex(c), k) for c, k in zip(x, (name, "Id"))
+                    if abs(c) > 1e-12]
+    return None
+
+
+def _mirrored(self, h):
+    """h^T on the ancillas (odd sites): conj(h) for a Hermitian h, with each
+    matrix replaced by its conjugate"""
+    from .multioperatortk.charge import chain_sites
+    sites = chain_sites(self)
+    kept = {}
+    out = multioperator.MultiOperator()
+    out.op = []
+    for c, factors in h.to_terms():
+        terms = [[complex(np.conj(c))]]
+        for name, i in factors:
+            key = (sites.site_type(i), name)
+            if key not in kept:
+                m = np.asarray(key[0].matrix(name)).conj()
+                kept[key] = _on_ancilla(m, sites, i)
+            if kept[key] is None:
+                raise capabilities.REFUSAL(
+                    "get_dynamical_correlator: T>0 on DMRG has no conjugate "
+                    "of the operator %r; use mode=\"ED\"" % name)
+            terms = [[t[0]*x] + t[1:] + ([] if other == "Id"
+                                         else [[other, 2*(i - 1) + 1]])
+                     for t in terms for x, other in kept[key]]
+        out.op += [t if len(t) > 1 else t + [["Id", 1]] for t in terms]
+    return out
+
+
+def thermal_correlator(self, name, T, submode="KPM", **kwargs):
+    """The dynamical correlator at temperature T on DMRG,
+
+        S(w) = 1/Z sum_nm e^{-E_n/T} <n|A|m><m|B|n> delta(w - (E_m - E_n)),
+
+    that of the purified state |Psi> under L = H - H^T, with H^T on the
+    ancillas: L|Psi> = 0, and L is E_m - E_n on |m>|n*>. In a conserved
+    sector n runs over the sector, and A and B can leave it."""
+    from .multioperatortk.staticoperator import symbolic
+    if submode not in SUBMODES:
+        raise NotImplementedError(
+            "get_dynamical_correlator: T>0 on DMRG takes submode %s, got %r"
+            % (", ".join(map(repr, SUBMODES)), submode))
+    if name is None:
+        raise ValueError("get_dynamical_correlator: name (the two-operator "
+                         "tuple) must be given")
+    A, B = (symbolic(x) for x in name)
+    if A is None or B is None:
+        raise capabilities.REFUSAL("get_dynamical_correlator: T>0 on DMRG "
+                                   "takes sums of operators, not an MPO")
+    doubled, wf = purified_state(self, T)
+    h = symbolic(self.hamiltonian)
+    chain = doubled.clone()
+    for key, value in vars(self).items():
+        if key.startswith(("kpm", "cvm", "tevol", "tdvp", "cbe", "inverse")) \
+                and key in vars(chain) and "certificate" not in key:
+            setattr(chain, key, value)
+    chain.set_hamiltonian(doubled_operator(h) - _mirrored(self, h))
+    chain.set_gs(chain.import_mps(wf))
+    out = chain.get_dynamical_correlator(
+        name=(doubled_operator(A), doubled_operator(B)), submode=submode,
+        **kwargs)
+    self.kpm_window_certificate = chain.kpm_window_certificate
     return out
