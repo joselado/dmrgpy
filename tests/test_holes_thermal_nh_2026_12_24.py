@@ -161,3 +161,18 @@ def test_specific_heat_from_the_energy_fluctuation(version):
     for mode in ("ED", "DMRG"):
         assert c.gs_energy_fluctuation(T=T, mode=mode)**2 == pytest.approx(
             exact, abs=1e-5)
+
+
+def test_full_spin_correlator_in_a_sector():
+    """The singlet is the ground state with and without the sector, and the
+    three components are equal"""
+    c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
+    c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(3)))
+    exact = c.get_full_SS_correlator(i=0, j=2, delta=0.2, submode="ED")[1]
+    c.set_conserved_sector(Sz=0)
+    es, got = c.get_full_SS_correlator(i=0, j=2, delta=0.2, submode="ED")
+    zz = c.get_dynamical_correlator(name=(c.Sz[0], c.Sz[2]), es=es,
+                                    delta=0.2, mode="ED", submode="ED")[1]
+    assert np.max(np.abs(exact)) > 1e-2
+    assert np.max(np.abs(got - exact)) < 1e-9
+    assert np.max(np.abs(got - zz)) < 1e-9
