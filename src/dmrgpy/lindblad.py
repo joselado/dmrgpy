@@ -19,8 +19,10 @@ nearest-neighbor H next-nearest-neighbor in L. Its eigenvalues have
 Re(lambda) <= 0; the steady state is the eigenvector at lambda = 0 and the
 dissipative gap is -Re(lambda_2).
 
-Spins and bosons only: on a doubled chain the Jordan-Wigner strings of
-fermions need their own treatment, which is not implemented.
+An operator of a fermion chain is a matrix on the product basis once its
+Jordan-Wigner strings are written out, and L needs nothing but A x 1 and
+1 x B^T of such matrices. So the strings of each sublattice run over its own
+sites only (_ket and _bra).
 """
 
 import re
@@ -91,9 +93,45 @@ def on_sublattice(mo, offset):
     return _rebuild(terms)
 
 
+def _plain(sites):
+    """Whether every site is a spin or a boson"""
+    return all(2 <= s <= 6 or 100 < s < 200 for s in sites)
+
+
+def _ket(chain, O):
+    """O x 1, with explicit Jordan-Wigner strings"""
+    if _plain(chain.sites):
+        return on_sublattice(O, 0)
+    from .thermalmps import doubled_operator
+    return doubled_operator(O)
+
+
+def _bra(chain, O):
+    """1 x O^*, with explicit Jordan-Wigner strings"""
+    if _plain(chain.sites):
+        return on_sublattice(conjugate(O), 1)
+    from .thermalmps import _mirrored
+    return _mirrored(chain, O)
+
+
+def _lindbladian(chain, H, jumps):
+    """vectorized_lindbladian() for a chain of any site types"""
+    if _plain(chain.sites):
+        return vectorized_lindbladian(H, jumps)
+    L = 0
+    if H is not None and not (np.isscalar(H) and H == 0):
+        L = -1j * (_ket(chain, H) - _bra(chain, H.get_dagger()))
+    for J in jumps:
+        JdJ = J.get_dagger() * J
+        L = L + (_ket(chain, J) * _bra(chain, J)
+                 - 0.5 * _ket(chain, JdJ) - 0.5 * _bra(chain, JdJ))
+    return L
+
+
 def vectorized_lindbladian(H, jumps):
     """The generator L of the module docstring as a MultiOperator on the
-    doubled chain; H may be None or 0 for pure dissipation."""
+    doubled chain, for spins and bosons; H may be None or 0 for pure
+    dissipation."""
     L = 0
     if H is not None and not (np.isscalar(H) and H == 0):
         L = -1j * (on_sublattice(H, 0) - on_sublattice(transpose(H), 1))
@@ -103,15 +141,6 @@ def vectorized_lindbladian(H, jumps):
                  - 0.5 * on_sublattice(JdJ, 0)
                  - 0.5 * on_sublattice(transpose(JdJ), 1))
     return L
-
-
-def _check_sites(sites):
-    for s in sites:
-        if not (2 <= s <= 6 or 100 < s < 200):
-            raise NotImplementedError(
-                "Lindblad_Chain supports spin and boson sites only (site "
-                "code " + repr(s) + "); fermions on a doubled chain need "
-                "their own Jordan-Wigner treatment")
 
 
 def _doubled_chain(chain):
@@ -127,8 +156,9 @@ def _doubled_chain(chain):
     if all(2 <= s <= 6 for s in chain.sites):
         return Spin_Chain([s for s in chain.sites for _ in (0, 1)],
                           itensor_version=version)
-    raise NotImplementedError("Lindblad_Chain: build the chain as a "
-                              "Spin_Chain or a Bosonic_Chain")
+    from .manybodychain import Many_Body_Chain
+    return Many_Body_Chain([s for s in chain.sites for _ in (0, 1)],
+                           itensor_version=version)
 
 
 DT = 2.0 # the first guess of the step between snapshots, in units of
@@ -293,7 +323,6 @@ class Lindblad_Chain():
     on the doubled chain, and the spectrum and steady state of it."""
 
     def __init__(self, chain, jumps, H=None):
-        _check_sites(chain.sites)
         if H is None:
             H = chain.hamiltonian
         self.chain = chain          # the physical chain
@@ -302,7 +331,7 @@ class Lindblad_Chain():
         if not self.jumps:
             raise ValueError("Lindblad_Chain: give at least one jump "
                              "operator; without them use the chain itself")
-        self.L = vectorized_lindbladian(H, self.jumps)
+        self.L = _lindbladian(chain, H, self.jumps)
         self.doubled = _doubled_chain(chain)
         self.doubled.maxm = chain.maxm
         self.doubled.cutoff = chain.cutoff
@@ -501,7 +530,7 @@ class Lindblad_Chain():
         inner, sandwich, mpo = self._algebra()
 
         def obs(O, k):
-            Om = mpo(on_sublattice(O, 0))
+            Om = mpo(_ket(self.chain, O))
             t = np.array([sandwich(one, Om, rho) for rho in ks.states])
             c = C[:, k]
             value = c @ t
@@ -536,6 +565,8 @@ class Lindblad_Chain():
         dc = self.doubled
         if hasattr(dc, "maxnb"):
             return dc.N[j]
+        if dc.sites[j] == 0:
+            return multioperator.obj2MO([["N", j]])
         S = (dc.sites[j] - 1) / 2.0
         return S * dc.Id - dc.Sz[j]
 
@@ -569,7 +600,8 @@ class Lindblad_Chain():
         dc = self.doubled
         count = np.ones(1)
         for i in range(len(self.chain.sites)):
-            d = dc.maxnb[2*i] if hasattr(dc, "maxnb") else dc.sites[2*i]
+            d = (dc.maxnb[2*i] if hasattr(dc, "maxnb")
+                 else dc.sites[2*i] or 2)
             count = np.convolve(count, np.ones(int(d)))
         return float(count[int(q)]/np.sum(count))
 
@@ -579,6 +611,11 @@ class Lindblad_Chain():
         if len(psi) != n or len(phi) != n:
             raise ValueError("Lindblad_Chain: start=(psi, phi) needs one "
                              "basis state per site, %d of them" % n)
+        if not (_plain(self.chain.sites) or set(self.chain.sites) == {0}):
+            raise NotImplementedError(
+                "Lindblad_Chain: start= reads the index of a basis state as "
+                "its charge, which holds for spins, bosons and spinless "
+                "fermions only")
         dc = self.doubled
         if dc.itensor_version == 3:
             dim = dc._session.site_dim

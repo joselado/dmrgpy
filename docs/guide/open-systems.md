@@ -26,7 +26,9 @@ jumps = [0.6*sp, 0.6*sm] + [0.4*sc.Sz[i] for i in range(n)]
 lc = Lindblad_Chain(sc, jumps)
 ```
 
-The chain is a spin chain or a boson chain.
+The chain can be a spin, boson, fermion, parafermion or mixed chain. For
+fermions the jumps are written with the operators of the chain, such as
+`0.6*fc.C[0]` for the loss of an electron at the first site.
 
 ## Steady state and dissipative gap
 
@@ -59,7 +61,7 @@ several eigenvalues come back at $\lambda\approx 0$. To stay in one sector
 we start from product states of that sector:
 
 - `start=(psi, phi)`: one local basis state per site (the occupation, for
-  bosons). The evolution starts from $|\psi\rangle\langle\psi|$ and from
+  bosons and spinless fermions). Electrons do not take it. The evolution starts from $|\psi\rangle\langle\psi|$ and from
   the traceless $|\psi\rangle\langle\phi|$. The sector of $\psi$ is kept
   when $\phi$ has the same charge, for example `start=([1,1,0],[0,1,1])`
   for two bosons on three sites.

@@ -6766,6 +6766,8 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_excited_states(method="state_averaged")` raised in a conserved sector
   and on v3. It runs in both now, on v3 through the `"python"` solver
   (`tests/test_state_averaged_dmrg.py`).
+- `Lindblad_Chain` raised for a chain with fermions or parafermions, and
+  takes every site type now (`tests/test_lindblad_fermions.py`).
 - `get_krylov_spectrum` raised in a conserved sector on DMRG. It gives the
   levels of the sector now on v3 and `"python"`
   (`tests/test_krylov_sector.py`).

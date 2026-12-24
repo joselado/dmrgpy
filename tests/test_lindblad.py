@@ -10,7 +10,7 @@ themselves), and trace preservation <<1|L = 0.
 import numpy as np
 import pytest
 
-from dmrgpy import bosonchain, fermionchain, spinchain
+from dmrgpy import bosonchain, spinchain
 from dmrgpy.lindblad import Lindblad_Chain
 from dmrgpy.pyitensor.mpsalgebra import inner, randomMPS
 from dmrgpy.pyitensor.vectorize import identity_mps
@@ -121,12 +121,6 @@ def test_driven_xxz_steady_state_against_ed():
     for i in range(n):
         assert abs(obs(sc.Sz[i], 0) - obs_ed(sc.Sz[i], 0)) < 1e-5
     assert abs(lc.steady_state_vev(sc.Sz[0]) - obs_ed(sc.Sz[0], 0)) < 1e-5
-
-
-def test_refuses_fermions():
-    fc = fermionchain.Fermionic_Chain(2, itensor_version="python")
-    with pytest.raises(NotImplementedError):
-        Lindblad_Chain(fc, [fc.C[0]], H=fc.N[0])
 
 
 def test_seeded_sector_bose_hubbard_against_ed():

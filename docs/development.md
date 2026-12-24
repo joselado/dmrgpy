@@ -5231,9 +5231,13 @@ so that the doubled chain also has the model's ED route. Physical site i becomes
 The bra side needs the transpose of every operator, and `get_dagger`
 cannot give it. `lindblad.transpose` uses an explicit table of names
 instead: `Sy` and `ISy` change sign, ladder operators swap, a listed set of
-real symmetric names stays the same, and any other name raises. Fermion
-sites raise, since Jordan-Wigner strings on a doubled chain need the
-superfermion treatment. The spectrum is `krylov_spectrum_dmrg` on the
+real symmetric names stays the same, and any other name raises. A chain
+with other sites (fermions, electrons, parafermions, mixed) takes
+`thermalmps.doubled_operator` for the ket and `thermalmps._mirrored`, the
+conjugate matrix by name, for the bra, on a plain `Many_Body_Chain`. Both write
+the Jordan-Wigner strings out, each over its own sublattice. L needs only
+A x 1 and 1 x B^T of the matrices of the product basis, so no superfermion
+representation is needed. The spectrum is `krylov_spectrum_dmrg` on the
 doubled chain. Traces come from `vectorize.identity_mps`, which has bond
 dimension d inside each pair and 1 between pairs, so
 `Tr(O r) = <<1|O x 1|r>>` is one linear functional per stored state. On

@@ -295,7 +295,9 @@ $\mathrm{Tr}(O\rho) = \langle\langle 1|(O\otimes 1)|\rho\rangle\rangle$.
    build $\mathcal{L}$ as a `MultiOperator` on the $2n$-site chain of the same
    site type. Spins and bosons only. Fermions raise: on a doubled chain the
    Jordan-Wigner strings need their own treatment (the superfermion
-   representation), and it is not part of this plan.
+   representation), and it is not part of this plan. Done on 2026-12-24
+   without it, with the strings of each sublattice written out
+   (`tests/test_lindblad_fermions.py`).
 3. The identity state $|1\rangle\rangle$ as an MPS, built directly in pyitensor:
    bond dimension $d$ inside each pair, 1 between pairs.
 4. ED reference, independent of step 2: build $\mathcal{L}$ as a sparse matrix
