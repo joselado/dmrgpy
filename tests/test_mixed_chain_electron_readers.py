@@ -58,8 +58,9 @@ def test_electrons_against_dense_matrices(version, mode):
     ref = np.array([[ev(a.conj().T @ b) for b in X] for a in X])
     cm = c.get_correlation_matrix(mode=mode, basis="Nambu")
     assert np.max(np.abs(cm - ref)) < 1e-6
-    assert np.max(np.abs(c.get_correlation_matrix(mode=mode)
-                         - ref[:4, :4])) < 1e-6
+    for dmmode in (None, "full"):
+        cm = c.get_correlation_matrix(mode=mode, dmmode=dmmode)
+        assert np.max(np.abs(cm - ref[:4, :4])) < 1e-6
 
 
 @pytest.mark.parametrize("sector", [{}, {"Nf": 2}, {"Nf": 2, "Sz": 1}])
