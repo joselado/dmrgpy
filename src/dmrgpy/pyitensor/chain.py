@@ -808,8 +808,8 @@ class Chain:
     def site_dim(self, site):
         return self.sites.dim(site)
 
-    def random_mps(self):
-        return self._default_mps()
+    def random_mps(self, real=False):
+        return self._default_mps(real=real)
 
     def product_mps(self, vecs):
         """The product state with local vector vecs[j-1] on site j (bond
@@ -2138,6 +2138,28 @@ class Chain:
                               krylov=int(krylov), maxiter=int(maxiter),
                               shift_energy=bool(shift_energy),
                               grading=self._grading())
+
+    def implicit_evolve_with(self, H, wf, betas, keep, shift=None, tol=1e-6,
+                             krylov=10, maxiter=100):
+        """The normalized states after the last `keep` of the implicit steps
+        with the coefficients betas, under the MPO H (build_operator):
+        (1 + b(H-s))^-1 (1 - b(H-s)) with s the energy <H> of the state
+        before the step, complex when H is not Hermitian, or, with a
+        complex shift given, the resolvent (1 + b(H-shift))^-1. One
+        half-sweep per step (pyitensor/implicitevol.py). For the
+        eigenvectors at the end of an evolution (nhlevels.py), not for its
+        curve in tau. None in a conserved sector and for a state it does not
+        take, where the caller makes the steps with implicit_step_with."""
+        from . import implicitevol as iev
+        if self._grading() is not None or not iev.available(wf, H):
+            return None
+        ev, out = iev.Evolver(wf, H), []
+        for k, b in enumerate(betas):
+            ev.step(b, shift, self.cutoff, self.maxm, tol=float(tol),
+                    krylov=int(krylov), maxiter=int(maxiter))
+            if k >= len(betas) - int(keep):
+                out.append(ev.mps())
+        return out
 
     def _site_charges(self):
         """The charges a Hamiltonian on these sites may conserve, for the

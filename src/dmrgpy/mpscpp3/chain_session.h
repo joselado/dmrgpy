@@ -3541,6 +3541,124 @@ class Chain
         return x;
         }
 
+    // The states after the last `keep` implicit steps with the
+    // coefficients betas under H, one half-sweep per step, the port of
+    // pyitensor/implicitevol.py: (1 + b(H-s))^-1 (1 - b(H-s)) with s the
+    // complex energy <H> of the state before the step, or with
+    // use_shift the resolvent (1 + b(H-shift))^-1 alone. The direction of
+    // the sweep alternates. The start of x is psi, so ahead of the sweep
+    // <x|H|psi> is the environment <psi|H|psi> that the step before left
+    // behind it, and <x|psi> is the identity: only the environments behind
+    // the sweep are built. In a conserved sector the QN blocks of the
+    // state and of H hold the charge.
+    std::vector<MPS>
+    implicit_evolve_with(MPO const& H, MPS const& wf,
+                         std::vector<Cplx> const& betas, int keep,
+                         bool use_shift, Cplx shift, double tol, int krylov,
+                         int maxiter) const
+        {
+        int n = length(wf);
+        if (n<3) throw std::invalid_argument("Chain::implicit_evolve_with needs at least 3 sites");
+        if (krylov<1 || maxiter<1)
+            throw std::invalid_argument("Chain::implicit_evolve_with: krylov and maxiter must be >= 1");
+        MPS x = wf;
+        x.position(1,{"Cutoff",-1.0,"MaxDim",std::max(maxm_,maxLinkDim(x))});
+        auto sargs = Args("Cutoff",cutoff_,"MaxDim",maxm_);
+        auto grow = [&](ITensor const& E, ITensor const& ket, int i, ITensor const& bra)
+            {
+            ITensor T = E ? E*ket : ket;
+            T *= H.A(i);
+            T *= bra;
+            return T;
+            };
+        // E[i]: <x|H|x> over the sites on the outer side of the bond next
+        // to i, valid ahead of the sweep; the sweep leaves the ones behind
+        std::vector<ITensor> E(n+2);
+        for (int i=n;i>=3;--i) E[i] = grow(E[i+1],x.A(i),i,dag(prime(x.A(i))));
+        std::vector<MPS> out;
+        int nb = betas.size();
+        for (int k=0;k<nb;++k)
+            {
+            bool right = (k%2==0);
+            int s = right ? 1 : -1;
+            MPS psi = x;
+            std::vector<ITensor> B(n+2);
+            ITensor BM, BO;
+            Cplx a0 = 0.0, c0 = betas[k], b0 = 1.0, d0 = 0.0;
+            double bn = 0.0;
+            // i is the site behind, j = i+s the one ahead
+            for (int i=(right ? 1 : n); right ? i<n : i>1; i+=s)
+                {
+                int j = i+s;
+                bool first = (i==(right ? 1 : n));
+                auto heff = [&,i,j](ITensor const& v, ITensor const& back)
+                    {
+                    ITensor w = back ? back*v : v;
+                    w *= H.A(i);
+                    w *= H.A(j);
+                    if (j+s>=1 && j+s<=n) w *= E[j+s];
+                    w.noPrime();
+                    return w;
+                    };
+                ITensor theta = x.A(i)*x.A(j);
+                ITensor r;
+                if (first)
+                    {
+                    ITensor h = heff(theta,ITensor());
+                    if (use_shift) a0 = 1.0 - c0*shift;
+                    else
+                        {
+                        Cplx e = eltC(dag(theta)*h)/eltC(dag(theta)*theta);
+                        a0 = 1.0 - c0*e; b0 = 1.0 + c0*e; d0 = -c0;
+                        }
+                    ITensor ax = a0*theta + c0*h;
+                    r = b0*theta;
+                    if (d0!=Cplx(0.0)) r += d0*h;
+                    bn = norm(r);
+                    if (use_shift)
+                        {
+                        // the solution has not the norm of psi: the
+                        // multiple of psi that solves best is the start
+                        Cplx f = eltC(dag(ax)*r)/eltC(dag(ax)*ax);
+                        theta *= f; ax *= f;
+                        }
+                    r -= ax;
+                    }
+                else
+                    {
+                    ITensor old = psi.A(i)*psi.A(j);
+                    ITensor ov = BO*old;
+                    ov.mapPrime(1,0);
+                    r = b0*ov - a0*theta - c0*heff(theta,B[i-s]);
+                    if (d0!=Cplx(0.0)) r += d0*heff(old,BM);
+                    }
+                auto mv = [&,i](ITensor const& v)
+                    { return a0*v + c0*heff(v,B[i-s]); };
+                theta = gmres_from(mv,theta,r,bn,tol,krylov,maxiter);
+                auto [U,S,V] = svd(theta,commonInds(theta,x.A(i)),sargs);
+                x.ref(i) = U;
+                x.ref(j) = S*V;
+                ITensor bra = dag(prime(U));
+                B[i] = grow(first ? ITensor() : B[i-s],U,i,bra);
+                if (d0!=Cplx(0.0)) BM = grow(BM,psi.A(i),i,bra);
+                ITensor lbra = dag(U);
+                for (auto const& I : inds(lbra))
+                    if (hasTags(I,"Link")) lbra = prime(lbra,I);
+                BO = BO ? BO*psi.A(i) : psi.A(i);
+                BO *= lbra;
+                }
+            int c = right ? n : 1;
+            double nrm = norm(x.A(c));
+            if (!(nrm>0.0)) throw std::runtime_error("Chain::implicit_evolve_with: the state vanished");
+            x.ref(c) /= nrm;
+            x.leftLim(c-1);
+            x.rightLim(c+1);
+            E = B;
+            if (k>=nb-keep) out.push_back(x);
+            }
+        return out;
+        }
+
     // One imaginary-time TDVP step of a METTS sample, up to its norm, which
     // the caller normalizes away. applyExp() stops at an absolute error of
     // 1E-10 in the norm of its result, about e^{-tau E}, so with a large
@@ -4457,6 +4575,71 @@ class Chain
             beta = norm(r);
             }
         return std::make_tuple(x,beta/bn,nmv);
+        }
+
+    // gmres_local from a start x whose residual r is known, relative to
+    // bn. It stops on the residual of the least-squares problem and does
+    // not form the true one again, so it is for tolerances far above
+    // rounding (implicit_evolve_with).
+    static ITensor
+    gmres_from(std::function<ITensor(ITensor const&)> const& A, ITensor x,
+               ITensor r, double bn, double tol, int krylov, int maxiter)
+        {
+        double beta = norm(r);
+        int nmv = 0;
+        while (beta>tol*bn && nmv<maxiter)
+            {
+            int m = std::min(krylov,maxiter-nmv);
+            std::vector<ITensor> V{r/beta};
+            std::vector<std::vector<Cplx>> Hh(m+1,std::vector<Cplx>(m,0.0));
+            std::vector<Cplx> cs(m,1.0), sn(m,0.0), g(m+1,0.0);
+            g[0] = beta;
+            int used = 0;
+            bool done = false;
+            for (int k=0;k<m;++k)
+                {
+                ITensor w = A(V[k]);
+                nmv += 1;
+                for (int j=0;j<=k;++j)
+                    {
+                    Cplx h = eltC(dag(V[j])*w);
+                    Hh[j][k] = h;
+                    w -= h*V[j];
+                    }
+                double hn = norm(w);
+                for (int j=0;j<k;++j)
+                    {
+                    Cplx t = std::conj(cs[j])*Hh[j][k] + std::conj(sn[j])*Hh[j+1][k];
+                    Hh[j+1][k] = -sn[j]*Hh[j][k] + cs[j]*Hh[j+1][k];
+                    Hh[j][k] = t;
+                    }
+                double rr = std::sqrt(std::norm(Hh[k][k]) + hn*hn);
+                if (rr==0.0) { cs[k] = 1.0; sn[k] = 0.0; }
+                else { cs[k] = Hh[k][k]/rr; sn[k] = hn/rr; }
+                Hh[k][k] = rr;
+                g[k+1] = -sn[k]*g[k];
+                g[k] = std::conj(cs[k])*g[k];
+                used = k+1;
+                done = (hn==0.0 || std::abs(g[k+1])<=tol*bn);
+                if (done) break;
+                V.push_back(w/hn);
+                }
+            std::vector<Cplx> y(used,0.0);
+            for (int i=used-1;i>=0;--i)
+                {
+                Cplx t = g[i];
+                for (int j=i+1;j<used;++j) t -= Hh[i][j]*y[j];
+                y[i] = Hh[i][i]==Cplx(0.0) ? Cplx(0.0) : t/Hh[i][i];
+                }
+            ITensor upd = y[0]*V[0];
+            for (int j=1;j<used;++j) upd += y[j]*V[j];
+            x += upd;
+            if (done || nmv>=maxiter) break;
+            r -= A(upd);
+            nmv += 1;
+            beta = norm(r);
+            }
+        return x;
         }
 
     // One two-site sweep (a right and a left half sweep) of x, in place,

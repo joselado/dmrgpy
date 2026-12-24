@@ -3900,9 +3900,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   `Many_Body_Chain.nh_gs_method` (a setting, in `sites.SETTINGS` and in
   `method_key`, so a stored answer of one route is never returned for the
   other). The default `"imaginary_time"` is `nhlevels.py`: implicit
-  log-grid steps (`Chain.implicit_step_with`, the steps of
-  `imaginarytime.py` under a given MPO, on v3 and `"python"`) with `H`
-  itself, the shift at the running Re<H>, a Rayleigh-Ritz in the span of
+  log-grid steps (`Chain.implicit_evolve_with`, on v3 and `"python"`,
+  below) with `H` itself, the shift at the running <H>, a complex number, a
+  Rayleigh-Ritz in the span of
   the last 24 states with a residual per Ritz pair from the Gram matrices,
   the Ritz vector of smallest real part among the pairs whose relative
   residual is below the certificate's tolerance, a tie inside NH-DMRG's
@@ -3911,8 +3911,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   are closer than their residuals, since a Ritz value of their mixture can
   lie below both), as one exact weighted sum
   (`Chain.sum_mps_weighted(method="exact")`, the direct sum truncated
-  once), and the left state from the same steps under `H^\dagger`
-  started at the conjugate of the right one. The pair goes through
+  once), and the left state from 18 resolvent steps of `H^\dagger` at
+  $E^*$ that start from the right one (`_left_state`), or the conjugate of
+  the right one when $H^T=H$ is proven. The pair goes through
   `nhdmrg()`'s certificate and is stored by `nhdmrg.store_nh_pair`, the
   storage NH-DMRG uses. The certificate of truncated MPS arithmetic
   (`nhdmrg._certificate`) decides the route: a failed one runs `nhdmrg()`
@@ -3923,10 +3924,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   goes to `gs_energy_nhdmrg` with the same keywords. v2, `julia_live` (its own branch, ITensorNHDMRG.jl), a
   conserved sector and v3 below 3 sites stay on NH-DMRG. The grid is in
   units of the largest coefficient off the identity, so an offset does not
-  shrink it. The cost is two evolutions of 136 implicit steps plus 48 MPO
-  applications for the Gram matrices: on easy chains 6 to 10 times an
-  NH-DMRG solve (10-site PT chain, `maxm=30`: 16 s against 2 s on
-  `"python"`), in exchange for reaching the levels where NH-DMRG stalls
+  shrink it. The cost is one evolution of 117 half-sweeps, plus the left
+  state and the Gram matrices, in exchange for reaching the levels where
+  NH-DMRG stalls
   (every distinct level of smallest real part of that chain up to 16
   sites, 9 of 9 on `"python"` and 8 of 9 on v3 at `maxm=30`; the stored
   pair, a Ritz vector compressed to `maxm`, has to hold all 16 tied
@@ -3934,6 +3934,23 @@ Notable, deliberate implementation details (not bugs to "fix"):
   not at 30, where the better of it and NH-DMRG's pair is kept with a
   warning). `Many_Body_Chain.get_nh_levels()` exposes the Ritz pairs
   themselves. `tests/test_nh_levels.py`.
+- `implicit_evolve_with` (`pyitensor/implicitevol.py`,
+  `Chain::implicit_evolve_with`) makes many implicit steps in one call, for
+  the eigenvectors at the end of an evolution and not for its curve. A step
+  is one half-sweep in place of the two of `implicit_step_with`, the
+  direction alternates, the environments of one step are those of the next,
+  and the right-hand side, the first residual and the shift share their
+  products with H. On `"python"` a real H runs in float64. A conserved
+  sector on `"python"` keeps `implicit_step_with`. Three things make the
+  result independent of how the levels spread in Im. The shift is the
+  complex <H>. A step is at most `DT_MAX`=6 in the units of the grid, since
+  the factor of a level at a distance Y in Im goes to -1 for $b\,Y\gg1$ and
+  a lower level gains nothing there. And a Ritz value below the level taken,
+  with a residual up to `LOW_TOL`, is followed by resolvents at its own
+  value (`_resolve_low`). In exact arithmetic, on random 6-site chains with
+  imaginary parts twice the real ones, the lowest level was missed in 17 of
+  60 runs with the shift at Re <H>, in 18 of 300 with the complex shift, and
+  in none of 300 with all three. `tests/test_implicit_evolver.py`.
 - `nh_gs_method="filter"` (`nhfilter.py`, experimental, row `nh.filter`)
   is a second route to the same pair, by a polynomial in place of
   e^{-tau H}. It is described in "The Chebyshev filter on an ellipse"

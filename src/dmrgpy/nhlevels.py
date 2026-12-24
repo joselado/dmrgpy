@@ -6,13 +6,15 @@ eigenvectors weighted by e^{-tau E_n}, so the levels of smallest real part
 grow fastest and every other one dies out relative to them. The steps are
 the implicit ones of imaginarytime.py (Zima, Stoudenmire, White, Parcollet
 and Kaye, arXiv:2606.02930): x -> (1 + b(H - s))^-1 (1 - b(H - s)) x on a
-logarithmic tau grid, each a two-site Galerkin sweep with local GMRES,
-which takes a non-Hermitian H as it is. With the shift s at the smallest
-real part every eigenvalue has Re(E - s) >= 0, and the Cayley factor
-(1 - b z)/(1 + b z) of such a z lies in the unit disk for b > 0, so the
-steps stay A-stable. The shift used here is the real part of the running
-<H>, which needs no estimate of the answer. The state is normalized after
-every step.
+logarithmic tau grid, each one half of a two-site Galerkin sweep with
+local GMRES (the session's implicit_evolve_with, pyitensor/implicitevol.py),
+which takes a non-Hermitian H as it is. With Re s at the smallest real part
+every eigenvalue has Re(E - s) >= 0, and the Cayley factor (1 - b z)/(1 + b z)
+of such a z lies in the unit disk for b > 0, so the steps stay A-stable. The
+shift used here is the running <H>, which needs no estimate of the answer.
+It is complex: the factor of a level goes to -1 far along the imaginary
+axis, so with Re <H> alone a level with a large Im is not told apart from
+the ones above it. The state is normalized after every step.
 
 One evolved state does not settle when several levels share the smallest
 real part, which is what PT symmetry does to a complex-conjugate pair and
@@ -36,14 +38,14 @@ ones whose relative residual is below the certificate's tolerance, the one
 of smallest real part, and breaks only a tie at the accuracy of the Ritz
 values (NH-DMRG's Ritz tie window) by residual (_select_ground). Levels
 closer than their residual, and a lower pair that misses the tolerance, are
-cleaned one by one and diagonalized again first (_refine). It builds
+cleaned one by one and diagonalized again first (_refine), and a lower Ritz
+value that has not converged is followed by itself (_resolve_low). It builds
 its Ritz vector as one weighted sum of the last
 states (sum_mps_weighted), takes its conjugate as the left state when
 H^T = H is proven (canonical.is_complex_symmetric), since that is then
-exactly the left eigenvector, and otherwise evolves a left state under
-H^dagger from the conjugate and reads the left Ritz vector closest to
-conj(E) and maximally overlapping with the right one, and biorthonormalizes
-the pair; gs_energy_imaginary_time
+exactly the left eigenvector, and otherwise takes the left state from
+resolvents of H^dagger at conj(E) that start from the right one
+(_left_state), and biorthonormalizes the pair; gs_energy_imaginary_time
 stores it as nhdmrg.gs_energy_nhdmrg stores NH-DMRG's, behind the same
 two-sided certificate. The route reads that certificate formed with
 truncated MPS arithmetic: when it fails, NH-DMRG runs and its pair is kept
@@ -63,7 +65,16 @@ from .multioperatortk.staticoperator import symbolic
 
 TAU = 400.0      # the end of the grid, in units of 1/(largest coefficient of H)
 TAU0 = 0.01      # the first panel, in the same units, as evolve_imaginary_time's default
-NSTEPS = 8       # steps per panel of the logarithmic grid
+NSTEPS = 8       # steps per panel of the logarithmic grid, in the last ones
+READ_PANELS = 3  # these last ones, that NSNAP reads; half the steps before
+# The longest step, in the units of TAU. A step (1-bz)/(1+bz), z = E - s,
+# has modulus 1 far along the imaginary axis, so a level at a distance Y in
+# Im from the state and D below it in Re gains on it only while dt Y < 1 or
+# so: by e^(36 D/Y) at most over the whole of a grid of 8 steps per panel. On
+# random chains with imaginary parts twice the real ones (6 sites, exact
+# arithmetic) 16 of 300 runs ended on a higher level without this cap, and 4
+# with it; the rest is what _resolve_low is for
+DT_MAX = 6.0
 NSNAP = 24       # states of the end of the grid the Rayleigh-Ritz uses
 GRAM_FLOOR = 1e-10  # Gram eigenvalues kept, relative to the largest
 RITZ_TOL = 1e-3     # accepted Ritz pair: residual below this times c + |theta - e_id|
@@ -115,10 +126,27 @@ def _unit(H):
 
 def _grid(H, tau, nsteps):
     """The logarithmic grid in units of H's largest coefficient off the
-    identity (_unit), so that the route is the same for s*H with tau/s."""
+    identity (_unit), so that the route is the same for s*H with tau/s. The
+    last READ_PANELS panels have nsteps steps and the ones before half of
+    them, more where a step would be longer than DT_MAX (its reason is
+    there)."""
     u = _unit(H)
     tau = TAU / u if tau is None else float(tau)
-    return it.log_grid(tau, TAU0 / u, int(nsteps))
+    nsteps, half = int(nsteps), max(1, int(nsteps) // 2)
+    panels = it.log_grid(tau, TAU0 / u, 1)
+    out = []
+    for k, t in enumerate(panels):
+        m = nsteps if k >= len(panels) - READ_PANELS else half
+        m = max(m, int(np.ceil(t * u / DT_MAX - 1e-9)))
+        out += [t / m] * m
+    return np.array(out)
+
+
+def _last_step(H, tau, nsteps):
+    """The step of the last panel without the cap DT_MAX, the resolution
+    1/dt that _refine cleans to"""
+    tau = TAU / _unit(H) if tau is None else float(tau)
+    return tau / 2. / int(nsteps)
 
 
 def _prepare(self):
@@ -134,8 +162,11 @@ def _prepare(self):
 def _evolve(self, handle, Hop, steps, nsnap):
     """The normalized states at the last nsnap points of the grid, evolved
     from the MPS handle under the MPO Hop with the shift at the running
-    Re <H>."""
+    <H>."""
     s = self._session
+    out = _implicit_steps(self, Hop, handle, [dt / 2. for dt in steps], nsnap)
+    if out is not None: return out
+    # a conserved sector: two half-sweeps per step, the shift at Re <H>
     snaps = []
     for k, dt in enumerate(steps):
         handle = s.implicit_step_with(Hop, handle, it.step_factors(dt, 2),
@@ -145,17 +176,44 @@ def _evolve(self, handle, Hop, steps, nsnap):
     return snaps
 
 
+def _implicit_steps(self, Hop, handle, betas, keep, shift=None):
+    """The states of the session's implicit_evolve_with after the last
+    `keep` steps, or None where the session does not make them."""
+    s = self._session
+    if not hasattr(s, "implicit_evolve_with"): return None
+    out = s.implicit_evolve_with(Hop, handle, betas, keep, shift=shift,
+                                 tol=LOCAL_TOL, krylov=10, maxiter=100)
+    if out is None: return None
+    return [mps.MPS(self, cpp_handle=x) for x in out]
+
+
+def _gram(bras, kets):
+    """The matrix <b_i|k_j> of two lists of states, Hermitian for one list
+    with itself, where one triangle is contracted"""
+    if bras[0].MBO.itensor_version == "python":
+        from .pyitensor.mpsalgebra import overlap_matrix
+        b = [x.cpp_handle for x in bras]
+        k = b if bras is kets else [x.cpp_handle for x in kets]
+        return overlap_matrix(b, k)
+    out = np.zeros((len(bras), len(kets)), dtype=complex)
+    for i, a in enumerate(bras):
+        for j, b in enumerate(kets):
+            if bras is kets and j < i:
+                out[i, j] = np.conj(out[j, i])
+            else:
+                out[i, j] = a.dot(b)
+    return out
+
+
 def _rayleigh_ritz(snaps, H):
     """[(theta, residual, c)] for every Ritz pair of H in the span of the
     states: c the coefficients of the unit-norm Ritz vector sum_i c_i
     snaps[i], residual ||H y - theta y|| for that vector, from the Gram
     matrices alone."""
     Hs = [H * b for b in snaps]
-    S = np.array([[a.dot(b) for b in snaps] for a in snaps])
-    M = np.array([[a.dot(hb) for hb in Hs] for a in snaps])
-    Q = np.array([[ha.dot(hb) for hb in Hs] for ha in Hs])
-    S = 0.5 * (S + S.conj().T)
-    Q = 0.5 * (Q + Q.conj().T)
+    S, M, Q = _gram(snaps, snaps), _gram(snaps, Hs), _gram(Hs, Hs)
+    if not any(np.any(x.imag != 0) for x in (S, M, Q)):
+        S, M, Q = S.real, M.real, Q.real  # real levels come out real
     w, U = np.linalg.eigh(S)
     keep = w > GRAM_FLOOR * w.max()
     X = U[:, keep] / np.sqrt(w[keep])
@@ -235,14 +293,26 @@ def _combine(self, snaps, c):
     return mps.MPS(self, cpp_handle=handle).copy()
 
 
+def _is_real(Hop):
+    """Whether every tensor of an MPO of the "python" backend is real"""
+    return not any(np.any(np.imag(Hop.A(i).array) != 0)
+                   for i in range(1, Hop.length() + 1))
+
+
 def _right_states(self, H, tau, nsteps, nsnap):
     _require(self)
     s = _prepare(self)
+    Hop = s.build_operator(H.to_terms())
     # an MPS even on a chain pinned to mode="ED", whose random_state() is
     # an ED vector with no handle
-    wf = mps.random_mps(self)
+    if self.itensor_version == "python" and _is_real(Hop):
+        # a real start of a real H evolves in float64, 2 to 3 times faster.
+        # It holds a level and its conjugate with the same weight. v3 draws
+        # real starts always
+        wf = mps.MPS(self, cpp_handle=s.random_mps(real=True))
+    else:
+        wf = mps.random_mps(self)
     wf = wf * (1.0 / np.sqrt(wf.dot(wf).real))
-    Hop = s.build_operator(H.to_terms())
     return _evolve(self, wf.cpp_handle, Hop, _grid(H, tau, nsteps), nsnap)
 
 
@@ -342,7 +412,100 @@ def _refine(self, H, snaps, ritz, pick, low, dt, cert_tol):
     return snaps, pick, low
 
 
-def _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap):
+LEFT_NSNAP = 8  # states of the resolvent steps that the left Ritz pair uses
+
+
+def _left_betas(H):
+    """The coefficients dt of the resolvent steps (1+z)^-1, z = dt
+    (H^dagger-theta*), of the left state: twice each dt from 1/u to TAU/u by
+    factors of two, u the unit of H. Every level above theta has Re z > 0
+    and falls off as 1/|1+z|"""
+    dts = TAU / _unit(H) / 2.**np.arange(int(np.log2(TAU)), -1, -1)
+    return [float(dt) for dt in dts for _ in range(2)]
+
+
+def _phase_out(c):
+    """The coefficients c of a state times a phase, real numbers when a
+    phase makes them so to rounding: real states then combine to a real
+    one"""
+    c = np.asarray(c, dtype=complex)
+    k = np.argmax(np.abs(c))
+    d = c * (np.conj(c[k]) / abs(c[k]))
+    return d.real if np.max(np.abs(d.imag)) < 1e-13 * abs(d[k]) else c
+
+
+LOW_TOL = 3e-2  # largest relative residual of a Ritz value taken up here
+LOW_MAX = 3     # such values, the lowest ones
+LOW_DTS = (2., 2., 5., 5., 12., 12., 25., 25.)  # resolvent steps, times u
+LOW_NSNAP = 6   # states of them in the Rayleigh-Ritz
+
+
+def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
+    """(states, pair, low) that replace (snaps, pick, low): the Ritz values
+    of H below pick that did not converge, followed one by one. ritz are the
+    pairs in the span of ritz_states.
+
+    A level at another Im than the state gains little on it (DT_MAX), so a
+    lower one can be left with a small weight. The Rayleigh-Ritz shows it
+    then, with a residual above cert_tol and often above the RITZ_TOL of an
+    accepted pair. From its Ritz vector the resolvents (1+dt(H-theta))^-1 at
+    its own complex theta make it grow against every other level, and a
+    Ritz value that belongs to no level does not converge. pick is None when
+    no pair was accepted."""
+    rscale, e_id = _scale(H)
+    win = _tie_window([p[0] for p in ritz])
+    def rel(p): return p[1] / (rscale + abs(p[0] - e_id))
+    def below(p): return pick is None or p[0].real < pick[0].real - win
+    cands = sorted([p for p in ritz if cert_tol <= rel(p) < LOW_TOL
+                    and below(p)], key=lambda p: p[0].real)[:LOW_MAX]
+    if not cands: return snaps, pick, low
+    Hop = self._session.build_operator(H.to_terms())
+    betas = [dt / _unit(H) for dt in LOW_DTS]
+    missed, found = [], (snaps, pick)
+    for p in cands:
+        state = _combine(self, ritz_states, p[2])
+        for _ in range(2):
+            states = _implicit_steps(self, Hop, state.cpp_handle, betas,
+                                     LOW_NSNAP, shift=complex(p[0]))
+            if states is None: return snaps, pick, low
+            pairs = _rayleigh_ritz(states, H)
+            p = min(pairs, key=rel)
+            if rel(p) < 0.1 * cert_tol: break
+            state = _combine(self, states, p[2])
+        good = [q for q in pairs if rel(q) < cert_tol and below(q)]
+        if good:
+            q = min(good, key=lambda q: q[0].real)
+            if found[1] is None or q[0].real < found[1][0].real - win:
+                found = states, q
+        elif rel(p) < RITZ_TOL and below(p):
+            missed.append(p)
+    snaps, pick = found
+    missed = [p for p in missed if below(p)]
+    return snaps, pick, (min(missed, key=lambda p: p[0].real) if missed
+                         else None)
+
+
+def _left_ritz(self, Hd, snaps, psir, theta, scale):
+    """(residual, state): the left Ritz vector of the level theta in the
+    span of the states, within 1e-4 of scale around conj(theta) and among
+    the pairs of nearly the smallest residual there the one that pairs best
+    with psir, since a level shared by two sectors has a left vector of
+    each. The residual is relative to scale, infinite when no Ritz value is
+    that close and the closest one is taken."""
+    pairs = _rayleigh_ritz(snaps, Hd)
+    def dist(p): return abs(p[0] - np.conj(theta))
+    near = [p for p in pairs if dist(p) <= 1e-4 * scale]
+    if not near:
+        return np.inf, _combine(self, snaps, min(pairs, key=dist)[2])
+    least = min(p[1] for p in near)
+    good = [p for p in near if p[1] <= max(10. * least, 1e-5 * scale)]
+    cands = [(p, _combine(self, snaps, _phase_out(p[2]))) for p in good]
+    p, psil = max(cands, key=lambda x: abs(x[1].dot(psir))
+                  / np.sqrt(x[1].dot(x[1]).real))
+    return p[1] / scale, psil
+
+
+def _left_state(self, H, psir, theta, res, scale, tau, nsteps, nsnap):
     """The left state of the level theta, whose right state is psir.
 
     When H^T = H is proven (canonical.is_complex_symmetric) it is
@@ -355,9 +518,14 @@ def _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap):
     tested as for an evolved state: a level shared by two sectors can
     make it small (0.08 to 0.13 at 20 sites, 0.3 at 12).
 
-    Otherwise it is evolved under H^dagger from conj(psir), and the left
-    Ritz vector closest to conj(theta) is taken, within a level shared by
-    two sectors the one that pairs best with psir."""
+    Otherwise it is the inverse iteration under H^dagger at conj(theta)
+    from psir itself (_left_betas). The part of psir in the left eigenspace
+    is P^dagger psir, P the projector on the level of H, and its overlap
+    with psir is <P^dagger psir|psir> = <psir|P psir> = 1: this start cannot
+    miss the left state, which conj(psir) can. These are 18 steps against
+    the 117 of an evolution under H^dagger from conj(psir), which runs when
+    the residual of the result, relative to scale, is above both 1e-5 and
+    ten times that of psir, res. The better one of the two is kept."""
     from .multioperatortk import canonical
     s = self._session
     if canonical.is_complex_symmetric(H):
@@ -366,16 +534,16 @@ def _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap):
             return psil
     Hd = H.get_dagger()
     Hdop = s.build_operator(Hd.to_terms())
-    lsnaps = _evolve(self, s.conjugate(psir.cpp_handle), Hdop,
-                     _grid(H, tau, nsteps), int(nsnap))
-    lpairs = _rayleigh_ritz(lsnaps, Hd)
-    window = 1e-4 * (rscale + abs(theta - e_id))
-    near = [p for p in lpairs if abs(p[0] - np.conj(theta)) <= window]
-    if near:
-        cands = [_combine(self, lsnaps, p[2]) for p in near]
-        return max(cands, key=lambda l: abs(l.dot(psir)) / np.sqrt(l.dot(l).real))
-    p = min(lpairs, key=lambda p: abs(p[0] - np.conj(theta)))
-    return _combine(self, lsnaps, p[2])
+    snaps = _implicit_steps(self, Hdop, psir.cpp_handle, _left_betas(H),
+                            LEFT_NSNAP, shift=complex(np.conj(theta)))
+    found = []
+    if snaps is not None:
+        found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
+        if found[0][0] <= max(1e-5, 10. * res / scale): return found[0][1]
+    snaps = _evolve(self, s.conjugate(psir.cpp_handle), Hdop,
+                    _grid(H, tau, nsteps), int(nsnap))
+    found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
+    return min(found, key=lambda x: x[0])[1]
 
 
 def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
@@ -393,18 +561,22 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
     ritz = _rayleigh_ritz(snaps, H)
     acc = _accepted(ritz, H, float(tol))
-    if not acc:
-        raise RuntimeError("nhlevels: no Ritz pair of the imaginary-time "
-                           "states reached the residual tolerance")
     # the poorly converged member of a tied set is skipped: on 16 sites
     # the lowest Ritz value of a 16-fold tied set had residual 5.7e-4
     # where the others had 2e-4 or less
     rscale, e_id = _scale(H)
-    pick, low = _select_ground(acc, [p[0] for p in ritz], rscale, e_id,
-                               float(cert_tol))
-    snaps, pick, low = _refine(self, H, snaps, ritz, pick, low,
-                               float(_grid(H, tau, nsteps)[-1]),
-                               float(cert_tol))
+    pick, low, first = None, None, snaps
+    if acc:
+        pick, low = _select_ground(acc, [p[0] for p in ritz], rscale, e_id,
+                                   float(cert_tol))
+        snaps, pick, low = _refine(self, H, snaps, ritz, pick, low,
+                                   _last_step(H, tau, nsteps),
+                                   float(cert_tol))
+    snaps, pick, low = _resolve_low(self, H, first, ritz, snaps, pick, low,
+                                    float(cert_tol))
+    if pick is None:
+        raise RuntimeError("nhlevels: no Ritz pair of the imaginary-time "
+                           "states reached the residual tolerance")
     if low is not None:
         import warnings
         warnings.warn("nhlevels: the Ritz value %s lies below the level "
@@ -414,10 +586,11 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
                       % (complex(low[0]), complex(pick[0]),
                          low[1] / (rscale + abs(low[0] - e_id)), cert_tol,
                          self.maxm), RuntimeWarning, stacklevel=2)
-    theta, _, c = pick
-    psir = _combine(self, snaps, c)
+    theta, res, c = pick
+    psir = _combine(self, snaps, _phase_out(c))
     psir = psir * (1.0 / np.sqrt(psir.dot(psir).real))
-    psil = _left_state(self, H, psir, theta, rscale, e_id, tau, nsteps, nsnap)
+    psil = _left_state(self, H, psir, theta, res,
+                       rscale + abs(theta - e_id), tau, nsteps, nsnap)
     ov = psil.dot(psir)
     if not (abs(ov) > 1e-10 * np.sqrt(psil.dot(psil).real)):
         raise RuntimeError("nhlevels: the left and right Ritz vectors do "

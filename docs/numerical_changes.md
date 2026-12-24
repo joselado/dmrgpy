@@ -6749,3 +6749,15 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `applyinverse` by two-site sweeps (`inverse_solver="sweep"`, the default for
   a shifted Hermitian H): the same cure, from a residual of 0.26 to 1e-11 on
   that state (`::test_inverse_by_sweeps_on_one_particle`).
+
+## The imaginary-time route of a non-Hermitian ground state, 2026-12-24
+
+- `gs_energy()` and `get_nh_levels()` of a non-Hermitian H on v3 and
+  `"python"` take other steps to the same levels, so a converged energy moves
+  inside its certificate only (below 1e-5 on the chains tested). What
+  changes is which level is found when the levels spread far in Im (strong
+  loss, imaginary couplings larger than the real ones): the shift is now the
+  complex <H>, and `get_nh_levels()` finds the lowest level where it could
+  miss it before. `gs_energy()` went to NH-DMRG there, in 11 of 40 random
+  6-site chains, and in 1 of 40 now
+  (`tests/test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`).

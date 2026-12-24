@@ -65,6 +65,17 @@ below.
 - A non-Hermitian `gs_energy()` on DMRG is imaginary time first
   (`nh_gs_method`, `nhlevels.py`), with its pair checked by the certificate
   of `nhdmrg()` (`test_audit_2026_11_21_nh.py`, `test_nh_levels.py`).
+- The steps of that route are half-sweeps with the shift at the complex
+  <H> and no step longer than `nhlevels.DT_MAX`, and a lower Ritz value that
+  did not converge is followed (`_resolve_low`). Do NOT shift at Re <H>
+  alone, and do NOT lengthen the steps: levels far apart in Im are then not
+  told apart, and a higher one passes the certificate
+  (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
+  `::test_level_of_a_chain_with_strong_loss`).
+- The left state of an H with H^T != H is the inverse iteration under
+  H^dagger from psir itself, whose overlap with it cannot vanish; the
+  evolution from conj(psir) is the fallback
+  (`test_implicit_evolver.py::test_left_state_by_inverse_iteration`).
 - ED orders a non-Hermitian spectrum by real part first
   (`algebra.eigen_order`), and takes the left state by its eigenvalue
   (`test_audit_2026_11_21_nh.py`).
