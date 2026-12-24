@@ -941,7 +941,8 @@ def _start_at_site_one(psi, penalty=None):
 
 
 def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
-         penalty=None, record=None, shift=0.0, fresh_lanczos=False):
+         penalty=None, record=None, shift=0.0, fresh_lanczos=False,
+         charges=None):
     """Two-site ground-state DMRG. Mutates psi in place and returns the
     final energy -- mirrors ITensor's own dmrg(psi,H,sweeps,args) signature
     (minus the Args bag, which this package uses explicit kwargs for
@@ -983,7 +984,12 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
 
     fresh_lanczos takes the Lanczos first sweep of a fresh start with a
     penalty too, for a sector solve whose H conserves a charge the sector
-    does not fix (Chain._gs_sweeps)."""
+    does not fix (Chain._gs_sweeps).
+
+    charges, a blocks.PlainCharges for a chain with no sector, lets
+    the sweeps that follow a dense one at the full bond dimension run on
+    charge blocks (qndmrg.plain_sweeps). The ramp and that first full sweep
+    stay dense, so that the state is free to choose its charge."""
     global _NOISE_RNG
     _NOISE_RNG = np.random.default_rng(0) # the same solve twice, bit for bit
     _start_at_site_one(psi, penalty)
@@ -1007,6 +1013,15 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
             record.append(sweep_entry(energy, bonds, maxdim))
         if not quiet:
             print("sweep {}: energy = {}".format(sweep_i, energy))
+        if (charges and penalty is None and sweep_i + 1 < sweeps.nsweep
+                and maxdim == sweeps.at(sweeps.nsweep - 1)[0]):
+            from . import qndmrg
+            if (qndmrg.PLAIN and not bk.is_device()
+                    and bk.pad_bonds() is None):
+                e = qndmrg.plain_sweeps(psi, H, charges, sweeps, sweep_i + 1,
+                                        record, shift, quiet)
+                if e is not None:
+                    return e
 
     return energy
 

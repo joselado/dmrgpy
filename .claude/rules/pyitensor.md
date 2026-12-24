@@ -6,6 +6,8 @@ paths:
   - "tests/test_audit_*mpobuilder*.py"
   - "tests/test_*gpu*.py"
   - "tests/test_audit_2026_12_23_pyreal.py"
+  - "tests/test_block_*.py"
+  - "tests/test_sector_block_*.py"
   - "tests/test_audit_2026_12_23_pytdvp.py"
   - "tests/test_audit_2026_12_23_hunt5b.py"
   - "tests/test_audit_2026_12_23_interop9.py"
@@ -117,6 +119,10 @@ below.
   (`::test_upper_band_edge_of_an_easy_axis_antiferromagnet`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
+- The late sweeps of a plain ground state run on charge blocks
+  (`qndmrg.plain_sweeps`), after one dense sweep at the full `maxm`, and only
+  when two-site updates can open every charge; do NOT drop that test
+  (`test_block_plain_gs.py`).
 - The block-sparse ground state of a `"python"` sector (`qndmrg.py`, on
   only where `qndmrg.extra_charge` finds no charge beyond the sector's)
   takes its MPO from the automaton compressed by charge blocks, never from
@@ -618,6 +624,31 @@ Since 2026-12-24 `Chain.excited_states` takes the blocks too
 - `dmrg._PenalizedSchedule` holds the budgets, the noise of the first sweep
   and the stop for both routes. Change them there.
 
+## The late sweeps of a plain ground state are block-sparse
+
+Since 2026-12-24 a plain `gs_energy()` (no sector, two-site route, numpy)
+hands its sweeps to `qndmrg.plain_sweeps` after the first dense sweep at the
+full bond dimension. The ramp and that sweep stay dense, so the state chooses
+its charge itself. The energies agree with the dense sweeps to 4e-12 on 40
+random chains (spins of mixed size, fermions, weak links, fields). What is
+load-bearing:
+
+- `blocks.sweeps_open_charges`: a block bond holds only the charges its state
+  has, and an update sees a term through its two sites. On the interleaved
+  Hubbard chain every hopping skips a site, and the block sweeps ended 2e-5
+  above the dense ones, which escape through rounding. Such an H stays dense.
+  A term that reaches further is fine when a first-neighbor term moves the
+  same charge across every bond it crosses (J1-J2).
+- `blocks.charge_variance` is asked first. A nearly degenerate multiplet (the
+  edge spins of an open spin-1 chain) mixes the charges for many sweeps, and
+  five refused conversions cost 24 percent of the solve.
+- The splits cut as the dense ones do, `degenerate=False`. Moved off the
+  degenerate groups, as in a sector, a truncated half-filled Hubbard chain
+  ended 2e-6 higher.
+- The sweep that reads the charges of a state cuts at `FORWARD_CUT` times the
+  cutoff. With nothing cut, the small admixtures opened a bond of 100 to
+  thousands, and the conversion cost more than all the sweeps after it.
+
 ## A TDVP step on charge blocks, outside a sector too
 
 Since 2026-12-24 the two-site step of `tdvp.tdvp_step` tries
@@ -627,7 +658,7 @@ TDZ). It is the same integrator on the nonzero blocks, and the state goes
 back as an ordinary dense MPS after every step. What is load-bearing:
 
 - The charges are read off the tensors, not declared. The sweep of
-  `qntdvp._forward` splits every site inside its charge blocks with nothing
+  `blocks._forward` splits every site inside its charge blocks with nothing
   cut, so an MPO whose compression mixed S+ and S- channels comes back to
   channels of definite charge. What remains off the charge zero on the last
   site is the part of H that does not conserve it (`MPO_TOL`).
@@ -647,7 +678,7 @@ back as an ordinary dense MPS after every step. What is load-bearing:
   step) and takes the dense step. Without the mark <n_1(t)> after Cup_0 on a
   3-site Hubbard chain was 0.05 off ED
   (`test_block_tdvp.py::test_a_step_after_an_expansion_keeps_its_directions`).
-- `_matvec_costs` decides by an estimate, and it was checked against the
+- `blocks.matvec_costs` decides by an estimate, and it was checked against the
   measured crossover on spins, bosons and fermions. METTS, one-site and CBE
   steps, non-Hermitian generators, padded bonds and a device stay dense.
 - Fusing the first product of the matvec over the channel groups of one

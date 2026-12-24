@@ -4600,6 +4600,15 @@ left, so it gives the truncation of the exact route, and two random
 reading that `sum_many`'s exact route keeps only the last operand on a
 one-site chain; that is not changed yet.
 
+**The late sweeps of a plain ground state on charge blocks
+(`qndmrg.plain_sweeps`).** After the bond ramp and one dense sweep at the full
+bond dimension, `dmrg.dmrg` converts H and the state to blocks (`blocks.py`,
+shared with the TDVP step below), runs the remaining sweeps with the sector
+code of `qndmrg.py`, and writes a dense MPS back. It returns to the dense
+sweeps when the state mixes charges, when H conserves none, when two-site
+updates could miss a charge, or when the blocks are estimated to cost more.
+`qndmrg.PLAIN = False` keeps every sweep dense.
+
 **The two-site TDVP step on charge blocks (`qntdvp.py`).** A spin chain
 that conserves $S^z$, evolved from a state of definite $S^z$, has tensors
 that are zero outside their charge blocks, also when no sector is set.

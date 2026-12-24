@@ -1270,7 +1270,7 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     psi is the right shift, since exp(-tau H) alone leaves the range of a
     double once tau times the energy reaches 700.
 
-    `charges`, the qntdvp.candidate_charges of the chain, lets a two-site
+    `charges`, the blocks.candidate_charges of the chain, lets a two-site
     step with a Hermitian H run on charge blocks where H conserves one of
     them and psi has one value of it (qntdvp.py). The state is the same up
     to the truncation."""

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import bosonchain, fermionchain, spinchain, timedependent
-from dmrgpy.pyitensor import qntdvp
+from dmrgpy.pyitensor import blocks, qntdvp
 
 
 @pytest.fixture
@@ -161,7 +161,7 @@ def test_a_product_state_reaches_the_block_step(monkeypatch):
     wf = sc.get_gs()
     sc.set_hamiltonian(h)
     monkeypatch.setattr(qntdvp, "MIN_BOND", 12)
-    monkeypatch.setattr(qntdvp, "_matvec_costs", lambda *a: (0, 1))
+    monkeypatch.setattr(blocks, "matvec_costs", lambda *a: (0, 1))
 
     def run(block):
         monkeypatch.setattr(qntdvp, "ENABLED", block)

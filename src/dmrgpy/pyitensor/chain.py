@@ -1542,8 +1542,17 @@ class Chain:
                         quiet=not self.verbose, noisy_start=fresh,
                         penalty=penalty, record=record,
                         shift=self._h_constant(),
+                        charges=self._plain_charges(),
                         fresh_lanczos=bool(fresh and EXTRA_CHARGE_LANCZOS
                                            and self._has_extra_charge()))
+
+    def _plain_charges(self):
+        """The charges the late sweeps of a plain ground state may use
+        (dmrg.dmrg), or None."""
+        if self.sector or not self._site_charges():
+            return None
+        from .blocks import PlainCharges
+        return PlainCharges(self.sites, self._h_terms, self._site_charges())
 
     def _has_extra_charge(self):
         """True in a sector when H conserves a charge the sector does not
@@ -2135,10 +2144,10 @@ class Chain:
 
     def _site_charges(self):
         """The charges a Hamiltonian on these sites may conserve, for the
-        block-sparse TDVP step (qntdvp.candidate_charges)."""
+        block-sparse TDVP step (blocks.candidate_charges)."""
         got = getattr(self, "_site_charges_cache", None)
         if got is None or got[0] is not self.sites:
-            from .qntdvp import candidate_charges
+            from .blocks import candidate_charges
             got = self._site_charges_cache = (self.sites,
                                               candidate_charges(self.sites))
         return got[1]

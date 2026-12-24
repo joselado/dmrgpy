@@ -133,6 +133,12 @@ ENABLED = "auto"
 # The block operators LW and RW are kept from one half-sweep to the next up
 # to this many bytes, and built again beyond it.
 KEEP_BYTES = 5e8
+# The late sweeps of a plain ground state, with no sector (plain_sweeps):
+# False keeps them dense, "always" skips the estimate of the cost. The largest weight outside its charge that the
+# state may have there, and the smallest bond dimension that is tried.
+PLAIN = True
+PLAIN_LEAK = 1e-6
+PLAIN_MIN_BOND = 24
 
 # The bond dimension of a fresh start of the block route is at most this
 # (start_maxm). sector.sector_mps draws 4m+8 product states and cuts their
@@ -494,9 +500,10 @@ class _Sweeper:
     RW of the sweep to the left that of the next one to the right. operators()
     takes the ones kept, and keep() stores them, up to KEEP_BYTES."""
 
-    def __init__(self, st, H):
+    def __init__(self, st, H, shift=0.0, degenerate=True):
         xp = bk.xp()
-        self.st, self.H = st, H
+        self.st, self.H, self.shift = st, H, shift
+        self.degenerate = degenerate
         n = st.n
         self.L = [None]*(n + 1)
         self.R = [None]*(n + 1)
@@ -634,7 +641,7 @@ class _Sweeper:
     def local_solve(self, i, niter, noise, rng, penalty=None):
         """The lowest state of H_eff at the bond (i, i+1). Returns (energy,
         {Q: matrix}, layL, layR, LW, RW). penalty, for an excited state, is
-        (overlaps, weight, budget, lanczos, shift): the _Overlap of each
+        (overlaps, weight, budget, lanczos): the _Overlap of each
         state found before, and the solver settings of
         dmrg._local_ground_state_penalized."""
         xp = bk.xp()
@@ -682,7 +689,7 @@ class _Sweeper:
 
         projs = []
         if penalty is not None:
-            overlaps, weight, budget, lanczos, shift = penalty
+            overlaps, weight, budget, lanczos = penalty
             for ov in overlaps:
                 p = ov.direction(i, layL, layR)
                 projs.append(xp.concatenate(
@@ -740,14 +747,16 @@ class _Sweeper:
             if penalty is None:
                 e, vec = _dmrg._davidson_ground_state(
                     matvec, x0, diag, max(niter, _dmrg.DAVIDSON_NITER),
-                    _dmrg._DAVIDSON_RTOL, vtol=_dmrg._DAVIDSON_VTOL)
+                    _dmrg._DAVIDSON_RTOL, vtol=_dmrg._DAVIDSON_VTOL,
+                    shift=self.shift)
             else:
                 full = diag
                 for p in projs:
                     full = full + weight*xp.abs(p)**2
                 e, vec = _dmrg._davidson_ground_state(
                     matvec, x0, full, max(niter, budget),
-                    _dmrg._DAVIDSON_RTOL_PENALIZED, hdiag=diag, shift=shift)
+                    _dmrg._DAVIDSON_RTOL_PENALIZED, hdiag=diag,
+                    shift=self.shift)
         return float(e), unflatten(vec), layL, layR, LW, RW
 
     def update(self, i, mats, layL, layR, LW, RW, cutoff, maxdim, direction):
@@ -756,7 +765,7 @@ class _Sweeper:
         Returns the truncation error."""
         st = self.st
         U, S, Vh, keep, truncerr = _block_split(mats, cutoff, maxdim,
-                                                degenerate=True)
+                                                degenerate=self.degenerate)
         st.bonds[i] = keep
         if direction == "right":
             st.set_left_fused(i, U, layL)
@@ -953,18 +962,21 @@ def _right_canonicalize(st):
 
 # -- the solve --------------------------------------------------------------
 
-def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None):
+def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None, shift=0.0,
+                first=0, quiet=True, degenerate=True):
     """Two-site ground-state DMRG on a _BlockState, in place (its centre
-    ends at site 1). Returns the energy of the last local solve; record,
-    when a list, gets one dmrg.sweep_entry per sweep."""
+    ends at site 1), from sweep `first` of the schedule. shift is the
+    constant of H, as in dmrg.dmrg. degenerate is that of _block_split.
+    Returns the energy of the last local solve; record, when a list, gets
+    one dmrg.sweep_entry per sweep."""
     _right_canonicalize(st)
-    sw = _Sweeper(st, H)
+    sw = _Sweeper(st, H, shift, degenerate)
     n = st.n
     for j in range(n, 1, -1):
         sw.extend_right(j)
     rng = np.random.default_rng(0) # the same solve twice, bit for bit
     energy = None
-    for k in range(sweeps.nsweep):
+    for k in range(first, sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(k)
         noise = noise if noisy_start and k == 0 else 0.0
         bonds = []
@@ -982,7 +994,50 @@ def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None):
             bonds.append((energy, terr))
         if record is not None and bonds:
             record.append(_dmrg.sweep_entry(energy, bonds, maxdim))
+        if not quiet:
+            print("sweep {}: energy = {}".format(k, energy))
     return energy
+
+
+def plain_sweeps(psi, H, charges, sweeps, first, record, shift, quiet):
+    """The sweeps from `first` on of a plain ground-state solve (dmrg.dmrg,
+    no sector) on charge blocks: psi, a dense MPS with its centre on site 1
+    that the sweeps before have brought to full bond dimension, is solved in
+    place. Returns the energy, or None, with psi as it was, when H conserves
+    no charge of charges.tables, when the sweeps on blocks could miss one
+    (charges.opened), when psi has more than
+    PLAIN_LEAK of its weight outside its heaviest charge (a degenerate
+    ground state, or one not settled yet), or when the blocks cost more. The splits cut as the dense ones do: moved off the
+    degenerate groups, a half-filled Hubbard chain of 8 sites at maxm=40
+    ended 2e-6 higher."""
+    from . import blocks
+    n = psi.length()
+    dims = [_link_at(psi, k, k + 1).dim for k in range(1, n)]
+    if PLAIN != "always" and max(dims) < PLAIN_MIN_BOND:
+        return None
+    # the charges with one value in psi, read off their variance, which is
+    # much cheaper than the block form: a multiplet mixes them for many sweeps
+    tables = {k: t for k, t in charges.tables.items()
+              if blocks.charge_variance(psi, t) <= PLAIN_LEAK}
+    if not tables:
+        return None
+    for keys, op in blocks.operator_plans(H, tables, {}):
+        if not charges.opened(keys):
+            continue
+        made = blocks.block_state(psi, keys, PLAIN_LEAK, sweeps.at(first)[1])
+        if made is None:
+            continue
+        st, phys = made
+        w = [1] + [_link_at(H, k, k + 1).dim for k in range(1, n)] + [1]
+        block, dense = blocks.matvec_costs(st, op, w)
+        if PLAIN != "always" and block > dense:
+            return None
+        energy = dmrg_blocks(st, op, sweeps, noisy_start=False,
+                             record=record, shift=shift, first=first,
+                             quiet=quiet, degenerate=False)
+        blocks.write_dense(st, phys, psi)
+        return energy
+    return None
 
 
 def dmrg_excited_blocks(st, H, found, weight, sweeps, stop_scale=None,
@@ -992,7 +1047,7 @@ def dmrg_excited_blocks(st, H, found, weight, sweeps, stop_scale=None,
     schedule, noise, solver settings and stop. Its centre ends at site 1.
     No charge penalty: the state cannot leave the sector."""
     _right_canonicalize(st)
-    sw = _Sweeper(st, H)
+    sw = _Sweeper(st, H, shift)
     n = st.n
     for j in range(n, 1, -1):
         sw.extend_right(j)
@@ -1001,7 +1056,7 @@ def dmrg_excited_blocks(st, H, found, weight, sweeps, stop_scale=None,
     schedule = _dmrg._PenalizedSchedule(sweeps, stop_scale, record)
     for k, maxdim, cutoff, noise, niter, budget in schedule:
         lanczos = _dmrg.FRESH_SWEEP_LANCZOS if k == 0 else None
-        penalty = (overlaps, weight, budget, lanczos, shift)
+        penalty = (overlaps, weight, budget, lanczos)
         bonds = []
         for way, sites in (("right", range(1, n)),
                            ("left", range(n - 1, 0, -1))):
@@ -1303,7 +1358,7 @@ def sector_gs(chain, sweeps, fresh, record):
             if real:
                 st = _real_blocks(st) or st
             energy = dmrg_blocks(st, H, sweeps, noisy_start=fresh,
-                                 record=record)
+                                 record=record, shift=chain._h_constant())
         except NotBlockable:
             chain._sector_draws = draws
             if record is not None:

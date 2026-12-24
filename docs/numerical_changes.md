@@ -6643,4 +6643,7 @@ error of the calculation.
 - The excited states of a conserved sector run on charge blocks. The
   energies agree with the dense route to 1e-8 or better, and the random
   starts are other ones (`tests/test_sector_block_excited.py`).
+- The last sweeps of a plain ground state run on charge blocks when H
+  conserves a charge. The energies move by less than 1e-11 in the chains
+  that were compared (`tests/test_block_plain_gs.py`).
 - `get_bond_entropy` moves by rounding.
