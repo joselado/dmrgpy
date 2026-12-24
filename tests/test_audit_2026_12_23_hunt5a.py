@@ -77,7 +77,7 @@ def hubbard(cls, sector, n=4, U=2.0):
     for C, Cd in ((fc.Cup, fc.Cdagup), (fc.Cdn, fc.Cdagdn)):
         h = h - sum(Cd[i]*C[i+1] + Cd[i+1]*C[i] for i in range(n-1))
     fc.set_hamiltonian(h)
-    fc.mode = "ED"  # an Sz sector of the interleaved chain exists on ED only
+    fc.mode = "ED"
     if sector: fc.set_conserved_sector(**sector)
     return fc
 

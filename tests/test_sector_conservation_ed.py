@@ -22,7 +22,7 @@ cancelling out on both sides.
 import numpy as np
 import pytest
 
-from dmrgpy import bosonchain, fermionchain, spinchain
+from dmrgpy import bosonchain, fermionchain, mixedchain, spinchain
 from dmrgpy.multioperator import MO2matrix
 
 TOL = 1e-8
@@ -173,11 +173,9 @@ def test_static_correlator_inside_a_sector():
         assert got == pytest.approx(ref, abs=1e-7)
 
 
-def test_interleaved_spinful_chain_gets_sz_only_from_ed():
-    """The interleaved spinful chain is 2n *spinless* fermionic sites on
-    the DMRG side, which know about Nf and nothing about spin -- so
-    mode="ED" is the only way to target an Sz sector on it, and DMRG must
-    say so instead of answering."""
+def test_interleaved_spinful_chain_sz_sector():
+    """The interleaved spinful chain at fixed Nf and Sz, ED against the
+    restricted full space, and DMRG against ED."""
     n = 3
     fc = fermionchain.Spinful_Fermionic_Chain(n)
     fc.mode = "ED"
@@ -193,10 +191,9 @@ def test_interleaved_spinful_chain_gets_sz_only_from_ed():
         ed_sector_energy(fc, h, number + 100 * sz, 3 + 100 * 1), abs=TOL)
     assert fc.vev(number, mode="ED").real == pytest.approx(3.0, abs=TOL)
     assert fc.vev(sz, mode="ED").real == pytest.approx(1.0, abs=TOL)
-    # ...and DMRG refuses rather than answering with an Nf-only sector
+    e = fc.gs_energy(mode="ED")
     fc.mode = None
-    with pytest.raises(NotImplementedError):
-        fc.gs_energy()
+    assert fc.gs_energy() == pytest.approx(e, abs=TOL)
 
 
 def test_native_hubbard_conserves_a_chosen_subset():
@@ -283,13 +280,10 @@ def test_an_unreachable_ed_only_sector_raises_at_the_first_calculation():
     """A quantum number only ED can represent is not validated when it is
     set (the ED object is built lazily), so an unreachable target has to
     surface at the first calculation rather than pass silently."""
-    n = 3
-    fc = fermionchain.Spinful_Fermionic_Chain(n)
+    fc = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1/2"])
     fc.mode = "ED"
-    h = sum(fc.Cdagup[i] * fc.Cup[i + 1] + fc.Cdagup[i + 1] * fc.Cup[i]
-            for i in range(n - 1))
-    fc.set_hamiltonian(h)
-    fc.set_conserved_sector(Sz=99)  # accepted here...
+    fc.set_hamiltonian(fc.SS(0, 1))
+    fc.set_conserved_sector(Nf=99)  # accepted here...
     with pytest.raises(ValueError, match="empty"):
         fc.gs_energy(mode="ED")  # ...and rejected here
 

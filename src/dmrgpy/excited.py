@@ -301,21 +301,19 @@ def sector_dimension(self):
     2*Sz units), and a site that does not carry a quantity adds 0 to it."""
     sector = dict(getattr(self,"conserved_sector",None) or {})
     if not sector: return None
-    from .pyitensor.sites.siteset import _site_class
+    from .multioperatortk.charge import chain_sites
     names = sorted(sector)
     target = tuple(int(sector[k]) for k in names)
-    try: types = [_site_class(int(code)) for code in self.sites]
+    try: sites = chain_sites(self)
     except (ValueError,TypeError,KeyError): return None
-    # a quantity no site table carries is the charge of an ED-only sector
-    # (Sz of the interleaved spinful chain, built from operators): not
-    # counted here, rather than counted as 0
-    if any(not any(k in t.qn_names() for t in types) for k in names):
+    # a quantity that no site carries is not counted, rather than counted
+    # as 0
+    if any(not any(k in own for own in sites.offered()) for k in names):
         return None
     counts = {tuple(0 for _ in names):1}
-    for t in types:
-        own = t.qn_names()
-        local = [tuple(int(t.charges(k)[st]) if k in own else 0
-                       for k in names) for st in range(t.dim)]
+    for i in range(1,sites.length()+1):
+        local = [sites.state_charge(i,st,names)
+                 for st in range(1,sites.dim(i)+1)]
         new = {}
         for q,c in counts.items():
             for l in local:

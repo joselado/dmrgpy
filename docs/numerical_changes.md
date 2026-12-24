@@ -6647,3 +6647,36 @@ error of the calculation.
   conserves a charge. The energies move by less than 1e-11 in the chains
   that were compared (`tests/test_block_plain_gs.py`).
 - `get_bond_entropy` moves by rounding.
+
+## 2026-12-24: Sz sectors of spinful fermions on spinless modes
+
+These calls raised and now answer:
+
+- `set_conserved_sector(Sz=...)` and `(Nf=..., Sz=...)` on DMRG, on
+  `Spinful_Fermionic_Chain` (and the classes made from it) and on
+  `Mixed_Spin_Fermion_Chain`. `Nf` alone stays refused on a chain with spin
+  and fermion sites
+  (`tests/test_interleaved_sz_sector.py::test_sector_energy_is_the_ed_one`,
+  `::test_mixed_chain_sector`);
+- `get_correlation_matrix`, `get_correlation_entropy` and
+  `get_four_correlation_tensor(ctmode="explicit")` in a sector that fixes
+  `Sz`, on every spinful chain and on ED: the entries that change the spin
+  are zero (`::test_correlation_matrix_in_the_sector`).
+
+What changes a number or the place of an error:
+
+- The default sectors of `submode="SECTOR"`, `get_spectral_function` and
+  `get_spin_spectral_function` on these two classes are now those of `Nf` and
+  `Sz` when H conserves both, as on `Spinful_Fermionic_Chain_Native`, and
+  not of `Nf` alone. A curve with all the states of the sectors is the
+  same. With a finite `nex` it holds more of the weight, and on a ground
+  level degenerate in Sz it is the curve of one Sz, with a warning.
+  `conserve=("Nf",)` gives the old sectors.
+- The ground state of a sector on `"python"` moves at the level of its
+  truncation when a term of H skips a site, since the first sweeps now mix
+  H|psi> into the density matrices. On a spinless ladder, a native Hubbard
+  ladder and a J1-J3 spin chain the energies agree with the old ones within
+  the spread of the random starts
+  (`::test_twelve_orbitals_agree_with_the_native_chain`).
+- On a chain pinned to `mode="ED"` an empty `Sz` sector now raises in
+  `set_conserved_sector` and not at the first calculation.

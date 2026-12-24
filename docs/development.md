@@ -277,25 +277,19 @@ fallbacks now answer on this chain instead of raising.
 
 Sectors on the mixed chain. `get_sector_charge_operators` gives total Sz in
 2*Sz units (2 Sz on spin sites, Nup-Ndn on fermion locations) and Nf when a
-fermion location exists. The DMRG site sets cannot represent these on a
-chain with both kinds, since type-0 sites carry only Nf and spin sites only
-Sz: both backends reject Nf alone and Sz alone, and accept Nf+Sz but grade
-only the spin sites' Sz. So `Mixed_Spin_Fermion_Chain` overrides
-`_ed_only_quantum_numbers` (everything on a chain with both kinds, Sz on an
-all-F chain, nothing on an all-spin chain) and `_apply_conserved_sector`.
-This is the shape of the base class's ED-only early return for the
-interleaved chain's Sz: `_sector_on_session` is False, the ED object targets
-the sector in `_apply_sector_to_ed`, and `mode.py`'s existing
-"not _sector_on_session" guard refuses a later `mode="DMRG"` at call time. A
-request with an ED-only quantum number is refused with NotImplementedError
-unless the chain is pinned to `mode="ED"`, and `set_conserved_sector`'s
-handler rolls the failed request back. `submode="SECTOR"` is refused through
-the same hook, since it sets Nf on an internal clone, and the message names
-KPM, TD and CVM. Pinned by `tests/test_mixed_chain_ed.py`;
+fermion location exists. On DMRG the modes of a fermion location carry Sz
+next to Nf through the spin labels of `_site_spins()` (§4.3a), and a spin
+site carries Sz, so Sz alone and (Nf, Sz) are sectors on every backend with
+sectors. Nf alone is not: a spin site has no Nf, and a DMRG site set needs a
+charge on every site. `Mixed_Spin_Fermion_Chain._ed_only_quantum_numbers`
+names that request, and `_apply_conserved_sector` refuses it with
+NotImplementedError unless the chain is pinned to `mode="ED"`;
+`set_conserved_sector`'s handler rolls the request back.
+`submode="SECTOR"` runs in (Nf, Sz) when H conserves both, and is refused
+through the same hook when it conserves only Nf. Pinned by
+`tests/test_mixed_chain_ed.py` and `tests/test_interleaved_sz_sector.py`;
 `tests/_dense_jw_reference.py` is the independent dense oracle, with a
-`dims` argument for spin-1 sites. DMRG sectors on such a chain would need a
-native 4-state fermion location (like `Spinful_Fermionic_Chain_Native`) or
-QN changes in C++.
+`dims` argument for spin-1 sites.
 
 `fermionchain.Spinful_Fermionic_Chain_Native` uses site-type code `1`
 instead (`HubbardSite`/`ElectronSite`, ITensor v3's own stock 4-state
@@ -3084,23 +3078,59 @@ Two asymmetries against the DMRG backends, both deliberate:
   not, so clearing the sector and re-solving is the whole answer. The
   promotion drops the ED object, which carries the sector it was built
   with, so `mode="ED"` answers in the full space afterwards.
-- **`Spinful_Fermionic_Chain` (Jordan--Wigner) can target `Sz` only under
-  ED**, because its DMRG session is $2n$ *spinless* fermionic sites that
-  carry `Nf` and nothing else, while its ED object has an explicit
-  up/down mode per orbital. `Many_Body_Chain._ed_only_quantum_numbers()`
-  names that case explicitly rather than having
-  `_apply_conserved_sector` infer it from a swallowed exception — which
-  would have silently thrown away the session's eager validation of
-  *every* request, including unreachable targets on ordinary chains.
-  `_sector_on_session` records whether the session actually carries the
-  sector, and `get_mode()` refuses DMRG when it does not, so an ED-only
-  sector can never be answered by a session that is not in it.
+- **One quantity alone on a chain with two kinds of sites is ED only**
+  (`Nb` or `Sz` on `SpinBoson_Chain`, `Nf` on `Mixed_Spin_Fermion_Chain`),
+  because a DMRG site set needs a charge on every site.
+  `Many_Body_Chain._ed_only_quantum_numbers()` names those requests
+  explicitly rather than having `_apply_conserved_sector` infer them from a
+  swallowed exception, which would have silently thrown away the session's
+  eager validation of *every* request, including unreachable targets on
+  ordinary chains. `_sector_on_session` records whether the session
+  actually carries the sector, and `get_mode()` refuses DMRG when it does
+  not, so an ED-only sector can never be answered by a session that is not
+  in it.
+
+**Sz on spinless modes.** `Spinful_Fermionic_Chain` stores orbital i as the
+spinless modes 2i (up) and 2i+1 (down), whose site type (code 0) carries only
+`Nf`. `Many_Body_Chain._site_spins()` gives one spin label per site, +1, -1 or
+0, and None on every other chain. When a sector fixes `Sz`,
+`_apply_conserved_sector` hands the labels to the session
+(`set_conserved_sector(qns, spins)`), and the occupied state of a labelled
+mode then carries Sz=+1 or -1 next to Nf=1: `SiteX(..., spins=)` on
+`"python"`, `labelled_fermion_site()` of `mpscpp3/get_sites.h` on v3, and the
+`conserve_sz="Up"`/`"Dn"` of ITensors' `"Fermion"` site on `julia_live`. The
+type codes, the operators and the dense sites do not change, and without
+`Sz` in the request no label is sent, so a dense solve and a sector of `Nf`
+alone are the same to the bit. Four rules follow:
+
+- Every other charge table of the chain reads the labels too
+  (`charge.chain_sites`, `charge.offered_qn_names`, `mpsinterop._graded`,
+  `V3Sweep`, `excited.sector_dimension`). `SiteX` raises when no site
+  carries a requested quantity. Without that, a site set built from the
+  codes alone would be graded by Nf only and look right at Sz=0.
+- The shuffled product states of a start permute sites of one type code and
+  one label, since an up and a down mode exchanged change Sz.
+- Every hopping of such a chain skips a site, and a charge that is missing
+  on two neighboring bonds opens only through H|psi> mixed into the density
+  matrix. v3 takes at least the noise 1e-4 in the first half of the sweeps
+  there (`Chain::open_spin_charges`), `julia_live` the same at the full
+  `maxm` from the first sweep (`mpsjulialive/sector.py::fresh_noise`), and `"python"` mixes it in the block
+  route (§4.5, `qndmrg._mixed_split`).
+- At fixed `Nf` alone the S^z of a Hubbard chain is a charge the sector does
+  not fix, so `qndmrg.extra_charge` keeps the dense route of `"python"`. With
+  `Sz` fixed too, the block-sparse route runs.
+
+The four-point tensor and the correlation matrix have entries that change
+Sz, and in a state of the sector those are zero. The sweeps compute them as
+such, and the routes with one operator per entry take
+`charge.conserving_part` of each product, on every spinful chain and on ED.
 
 Regression coverage: `tests/test_sector_conservation_ed.py` (sector
 energies against an independent full-space-then-restrict reference, ED
 against `itensor_version=3` sector by sector, both spinful chains,
-bosons, the enforcement errors, and the DMRG refusal on an ED-only
-sector) and `tests/test_ed_sector_direct_build.py` (the direct build against
+bosons, and the enforcement errors),
+`tests/test_interleaved_sz_sector.py` (Sz on the spinless modes, on both
+backends) and `tests/test_ed_sector_direct_build.py` (the direct build against
 the sliced full-space matrices on every ED class, the refusals in both
 directions, and a 30-site sector against free fermions and one magnon).
 
@@ -3561,8 +3591,8 @@ Notable, deliberate implementation details (not bugs to "fix"):
     per-site assignment comes from a small dynamic program over reachable
     partial charges (`sector_state_plan`), exact rather than greedy
     because a Hubbard chain at fixed `Nf` *and* `Sz` dead-ends a greedy
-    fill; arrangements are then shuffled within each site-type code,
-    which is charge-neutral by construction. Since 2026-12-06 every site
+    fill; arrangements are then shuffled within each site-type code
+    (and spin label, §4.3a), which is charge-neutral by construction. Since 2026-12-06 every site
     of a shuffled arrangement then takes a random local state among those
     with the same conserved charges (`sector_state_arrangements`), so the
     start spans the charges the sector leaves free. The shuffle alone
@@ -4986,7 +5016,16 @@ of charge `qa` on its left bond and the block of `qa + q_s` on its right
 bond. The two-site tensor is one matrix per charge of the middle bond, so
 the local problem lives on the blocks of the target charge and the SVD is
 block by block, with the singular values of all blocks merged and cut by
-`svd._truncate`. The state cannot leave its sector, so the sweep needs no
+`svd._truncate`. When a term of H skips a site, the first half of the
+sweeps of a fresh start truncates the density matrix of the state mixed
+with that of the part of H behind the bond on the state, with the weight
+1e-3 and ten times less at each sweep (`_mixed_split`), as the noise of
+ITensor's `dmrg()` does. The reason is that a two-site update sees a term
+only through its own two sites, and a bond holds only the charges its state
+has, so a charge missing on both bonds of a pair never opens: on the 24
+modes of a 12-orbital `Spinful_Fermionic_Chain` at (Nf, Sz) the plain sweeps
+ended 0.2 to 1.5 above the ground state in 8 of 9 solves. The state cannot
+leave its sector, so the sweep needs no
 penalty. The effective Hamiltonian acts as
 `sum_b LW[b] M RW[b]^T`, with `LW` and `RW` the environments contracted
 with the MPO tensor of their side for every channel `b` of the middle MPO
@@ -6869,9 +6908,7 @@ on basis-state order for every site type with a QN version (S=1/2, S=1,
 makes `promote_mps` a relabelling: `dense(psi)` with the site indices
 replaced by the dense set. An MPO applied to an MPS on QN sites uses
 `apply()` with the naive contraction, since the identity-MPO trick of
-`applyoperator` does not work with QN arrows. A chain with both spin and
-fermion sites keeps its sectors ED only, by `Mixed_Spin_Fermion_Chain`'s
-own rule.
+`applyoperator` does not work with QN arrows.
 
 **Site types.** `get_sites` builds every code of
 `pyitensor/sites/siteset.py`: `Electron` (code 1), S=3/2, 2 and 5/2
@@ -8699,8 +8736,8 @@ The impurity is a native spinful site with a penalty Upen (N_0-1)^2. It
 has no hopping, so its charge is conserved exactly and the penalty only
 has to lift the empty and doubly occupied states. This choice, and not
 `Mixed_Spin_Fermion_Chain`, is what gives the parity sectors: the native
-class has Sz quantum numbers (the interleaved and the mixed classes offer
-only Nf, so `set_conserved_sector(Sz=)` refuses there), and with one
+class had Sz quantum numbers when it was made (the interleaved and the mixed
+classes have them since 2026-12-24, §4.3a), and with one
 electron on the impurity Sz=0 holds the even states of total parity (an
 odd bath, which holds the bound quasiparticle of the screened singlet) and
 Sz=1 (2*Sz units) the odd ones (an even bath, the free doublet). `subgap_energies` is then two sector solves, no
@@ -12496,9 +12533,8 @@ dense set while a sector is set (1, a promoted state) or foreign (-1), and
 `in_sector_storage` whether they carry charges. A native state costs one
 such check and is returned as it is. Whether the chain is in a sector is
 `_sector_on_session`, what the session holds, never `conserved_sector`,
-which also names a quantum number only ED targets (Sz on the interleaved
-spinful chain in mode ED, whose session stays sector-free; a state there
-would have been graded by Sz on spinless sites).
+which also names a quantity only ED targets (Nf alone on a chain with spin
+and fermion sites in mode ED, whose session stays sector-free).
 
 The extension must be rebuilt after this change
 (`python install.py --extension-only`). An old v3 `.so` has no

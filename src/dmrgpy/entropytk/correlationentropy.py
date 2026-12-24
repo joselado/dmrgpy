@@ -1,5 +1,6 @@
 import numpy as np
 import scipy.linalg as lg
+from ..multioperatortk.charge import conserving_part
 
 
 # the documented enumerations get_correlation_matrix dispatches over, kept
@@ -108,13 +109,16 @@ def _thermal_pairs(self,ed,rho,operators=None,basis="electron",dmmode=None,
         pair = lambda i,j: Xd[i]@X[j]
     else: # only the product keeps the charge of the sector
         dag = [o.get_dagger() for o in operators]
-        pair = lambda i,j: ed.obj2matrix(dag[i]*operators[j])
+        def pair(i,j):
+            X = conserving_part(self,dag[i]*operators[j])
+            return None if X is None else ed.obj2matrix(X)
     n = len(operators)
     herm = is_hermitian(ed.get_hamiltonian())
     cm = np.zeros((n,n),dtype=np.complex128)
     for i in range(n):
         for j in range(i if herm else 0,n):
-            cm[i,j] = rho.trace(pair(i,j))
+            op = pair(i,j) # None where the entry is zero
+            if op is not None: cm[i,j] = rho.trace(op)
             if herm: cm[j,i] = np.conjugate(cm[i,j])
     return cm
 
@@ -195,12 +199,12 @@ def get_correlation_matrix_zeroT(self,operators=None,
     elif dmmode=="fast":
         return correlation_matrix_fast(operators,wf)
     elif dmmode=="explicit":
-        return correlation_matrix_explicit(operators,wf)
+        return correlation_matrix_explicit(operators,wf,self)
     elif dmmode=="full":
         from ..edtk.edchain import State
         if isinstance(wf,State): # an ED state has no session to sweep it,
             # and the matrix of the chain's own C is the same one
-            return correlation_matrix_explicit(self.C,wf)
+            return correlation_matrix_explicit(self.C,wf,self)
         return cpp_correlation_matrix(wf)
     else: # unreachable: dmmode was validated against DM_MODES above
         raise ValueError("get_correlation_matrix: dmmode=%s is not "
@@ -221,16 +225,18 @@ def get_correlation_matrix_zeroT(self,operators=None,
 
 
 
-def correlation_matrix_explicit(operators,wf):
+def correlation_matrix_explicit(operators,wf,self):
     """Compute the correlation entropy using a version that works
-    for Julia ITensor"""
+    for Julia ITensor. An entry that changes the charge of the sector of
+    the chain self is zero."""
     n = len(operators) # number of operators
     As = operators # operators
     Bs = [A.get_dagger() for A in As] # dagger operators
     m = np.zeros((n,n),dtype=np.complex128) # initialize
     for i in range(n):
         for j in range(i,n):
-            C = Bs[i]*As[j] # operator
+            C = conserving_part(self,Bs[i]*As[j]) # operator
+            if C is None: continue
             cij = wf.aMb(C,wf) # overlap
             m[i,j] = cij # original
             m[j,i] = np.conjugate(cij) # conjugate
@@ -252,8 +258,9 @@ def correlation_matrix_pairs(operators,wf,self):
     if sum(len(getattr(o,"op",())) for o in operators)>4*n: return None
     dag = [self.get_dagger(o) for o in operators]
     pairs = [(i,j) for i in range(n) for j in range(i,n)]
-    out = correlator.sweep_vevs(self,[dag[i]*operators[j] for (i,j) in pairs],
-                                wf=wf)
+    ops = [conserving_part(self,dag[i]*operators[j]) for (i,j) in pairs]
+    pairs = [p for (p,o) in zip(pairs,ops) if o is not None] # the rest is 0
+    out = correlator.sweep_vevs(self,[o for o in ops if o is not None],wf=wf)
     if out is None: return None
     cm = np.zeros((n,n),dtype=np.complex128)
     for (i,j),c in zip(pairs,out):
@@ -320,7 +327,7 @@ def get_highorder_correlation_matrix(self,operators=None,wf=None,**kwargs):
                     "set of single-fermion operators -- pass operators= "
                     "explicitly"%type(self).__name__)
     if not _four_point_serves(wf,operators):
-        return _pairs_explicit(wf,operators)
+        return _pairs_explicit(wf,operators,self)
     cm = _pairs_from_tensor(get_four_correlation_tensor(wf))
     dev = np.sum(np.abs(cm-np.conjugate(cm.T))) # non-Hermitian part
     if dev>1e-4: # internal consistency: this matrix must come out Hermitian
@@ -359,7 +366,7 @@ def _pairs_from_tensor(T):
     return cm
 
 
-def _pairs_explicit(wf,operators):
+def _pairs_explicit(wf,operators,self=None):
     """<X_i^dag X_j^dag X_l X_k>, i<j and k<l, one expectation value per
     entry of the upper triangle. The matrix is Hermitian for any X."""
     n = len(operators)
@@ -370,7 +377,9 @@ def _pairs_explicit(wf,operators):
     cm = np.zeros((len(pairs),len(pairs)),dtype=np.complex128)
     for a in range(len(pairs)):
         for b in range(a,len(pairs)):
-            out = wf.aMb(left[a]*right[b],wf) # overlap
+            X = conserving_part(self,left[a]*right[b])
+            if X is None: continue
+            out = wf.aMb(X,wf) # overlap
             cm[a,b] = out
             cm[b,a] = np.conjugate(out)
     return cm
@@ -636,18 +645,25 @@ def _four_correlation_vectors(wf):
     """The four field correlation tensor of an ED state from the n^2 vectors
     V_kl = Cdag_k C_l |wf>: <Cdag_i C_j Cdag_k C_l> = <V_ji|V_kl>, one matrix
     product. ED applies an operator with no truncation, so this is exact.
-    None where it does not serve: another kind of state, a sector (C leaves
-    it), or vectors above FOUR_VECTORS_BYTES."""
+    The vectors are those of the full space for a state of a sector, which C
+    leaves. None where it does not serve: another kind of state, or vectors
+    above FOUR_VECTORS_BYTES."""
     from ..algebra.algebra import ismatrix
     from ..edtk.edchain import State
     if not isinstance(wf,State): return None
     C = getattr(wf.MBO,"C",None)
     if not C or not all(ismatrix(c) for c in C): return None
-    n,dim = len(C),wf.v.shape[0]
+    cols = getattr(wf.MBO,"_sector_cols",None)
+    n = len(C)
+    dim = wf.v.shape[0] if cols is None else C[0].shape[1]
     if C[0].shape[1]!=dim or 32*n**2*dim>FOUR_VECTORS_BYTES: return None
     Cdag = wf.MBO.Cdag
     V = np.zeros((n,n,dim),dtype=np.complex128)
     v = np.asarray(wf.v).reshape(-1) # also a column vector
+    if cols is not None: # a state of a sector, in the full space
+        full = np.zeros(dim,dtype=np.complex128)
+        full[cols] = v
+        v = full
     for l in range(n):
         w = C[l]@v
         for k in range(n): V[k,l] = Cdag[k]@w
@@ -678,7 +694,8 @@ def get_four_correlation_tensor_explicit(wf,accelerate=True,**kwargs):
                 for l in range(n):
                     current,conjugate = (i,j,k,l),(l,k,j,i)
                     if accelerate and current>conjugate: continue
-                    Op = (Cdag[i]*C[j])*(Cdag[k]*C[l])
+                    Op = conserving_part(wf.MBO,(Cdag[i]*C[j])*(Cdag[k]*C[l]))
+                    if Op is None: continue
                     out = wf.aMb(Op,wf) # overlap
                     ct[i,j,k,l] = out
                     if accelerate and current!=conjugate:

@@ -267,7 +267,8 @@ def _graded(chain, arrays, project, sites=None):
                     for k, v in chain.conserved_sector.items())
     names = [k for k, _ in sector]
     if sites is None:
-        sites = SiteX(list(chain.sites), conserved=names)
+        sites = SiteX(list(chain.sites), conserved=names,
+                      spins=chain._site_spins())
     psi = PChain(list(chain.sites)).mps_from_site_arrays(arrays)
     psi = sectortk.promote_chain(psi, sites)
     psi.center = 1

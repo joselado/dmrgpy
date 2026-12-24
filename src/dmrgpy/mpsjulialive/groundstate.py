@@ -60,10 +60,14 @@ def get_gs_dmrg(self,ishermitian=True,wf0=None):
         # with the chain's bond-dimension ramp (get_gs.jl's
         # make_sweeps_ramped, pyitensor's _make_sweeps_ramped), which was
         # ignored here, every sweep running at the full maxm
+        noise,ramp = float(self.noise),ramp_keywords(self,warm=wf0 is not None)
+        if wf0 is None:
+            from .sector import fresh_noise
+            noise,raised = fresh_noise(self)
+            if raised: ramp = {} # at the full maxm, as v3 in a sector
         e0,wf0 = Mainjl.get_gs_dmrg(H.jlmpo,psi0,nsweeps=int(self.nsweeps),
             cutoff=float(self.cutoff),maxm=int(self.maxm),
-            ishermitian=ishermitian,noise=float(self.noise),
-            **ramp_keywords(self,warm=wf0 is not None))
+            ishermitian=ishermitian,noise=noise,**ramp)
     else: # for non-Hermitian, the specialized routine, noise-free on
         # purpose (nhdmrg.jl's note), so only the start above rescues it
         e0,wfl0,wfr0 = Mainjl.get_gs_nhdmrg(H.jlmpo,psi0,

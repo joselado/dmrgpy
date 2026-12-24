@@ -92,6 +92,15 @@ a right-orthonormal gauge first, so the first right sweep solves the right
 local problem. The start has bond dimension min(maxm, START_MAXM), and the
 split keeps or drops a group of degenerate Schmidt weights as a whole, as
 v3 does (_respect_degenerate).
+
+A two-site update sees a term of H only through the two sites it updates,
+and a bond of this route holds only the charges that its state has. When a
+term skips a site (the hopping of one spin on a chain that stores up and
+down modes on alternate sites) no update opens a charge that is missing on
+both bonds of the pair, and the sweeps end in a state of too few charges.
+So the first sweeps of a fresh start take the density matrix with a part
+of H|psi> mixed in, as the noise term of ITensor's dmrg() does
+(_mixed_split, MIX_WEIGHT). A chain with no such term does not take it.
 """
 
 import numpy as np
@@ -151,6 +160,13 @@ START_MAXM = 64
 # v3, whose tolerance is the same on the squared singular values): a cut
 # at maxm inside the group drops it, a cut by the cutoff keeps it.
 DEGENERATE_TOL = 1e-3
+
+# The weight of H|psi> in the density matrices of the first sweep of a fresh
+# start, relative to that of the state, when a term of H skips a site. It
+# falls by MIX_DECAY per sweep and is zero from half of the schedule on, so
+# that the last sweeps are plain ones.
+MIX_WEIGHT = 1e-3
+MIX_DECAY = 0.1
 
 
 class NotBlockable(Exception):
@@ -485,6 +501,58 @@ def _block_split(mats, cutoff, maxdim, degenerate=False):
     return Us, Ss, Vhs, keep, truncerr
 
 
+def _mixed_split(mats, images, weight, cutoff, maxdim, allowed, direction):
+    """The split of {Q: matrix} with the density matrix of the side behind
+    the centre (rows for "right", columns for "left") mixed with that of
+    images, a list over the channel groups of H of {Q: matrix}, the part of
+    H behind the bond on the state. Every group enters with its trace set
+    to weight/len(images) of that of the state. A charge outside `allowed`,
+    which the sites ahead cannot complete, is left out. Returns the kept
+    basis {Q: matrix}, orthonormal, the centre {Q: matrix}, the dimensions
+    and the discarded weight of the state."""
+    xp = bk.xp()
+    right = direction == "right"
+
+    def density(M): # of the rows, or of the columns
+        return M @ M.conj().T if right else M.conj().T @ M
+
+    def trace(ms):
+        return sum(float(bk.to_host(xp.linalg.norm(m)))**2
+                   for m in ms.values())
+    total = trace(mats)
+    rho = {Q: density(M) for Q, M in mats.items()}
+    for im in images:
+        im = {Q: m for Q, m in im.items() if Q in allowed}
+        t = trace(im)
+        if not t > 0:
+            continue
+        for Q, m in im.items():
+            p = (weight*total/len(images)/t)*density(m)
+            rho[Q] = p if Q not in rho else rho[Q] + p
+    vecs, p, owner = {}, [], []
+    for Q in sorted(rho):
+        w, v = xp.linalg.eigh(rho[Q])
+        w = np.clip(np.asarray(bk.to_host(w)).real[::-1], 0.0, None)
+        vecs[Q] = v[:, ::-1]
+        p.append(w)
+        owner.extend([Q]*len(w))
+    sv = np.sqrt(np.concatenate(p))
+    order = np.argsort(-sv, kind="stable")
+    n, _ = _truncate(sv[order], cutoff, maxdim if maxdim else None, 1)
+    n, _ = _respect_degenerate(sv[order], min(n, len(sv)),
+                               maxdim if maxdim else None)
+    counts = {}
+    for k in order[:n]:
+        counts[owner[k]] = counts.get(owner[k], 0) + 1
+    basis, centre = {}, {}
+    for Q, c in counts.items():
+        v = vecs[Q][:, :c]
+        basis[Q] = v if right else v.conj().T
+        if Q in mats:
+            centre[Q] = v.conj().T @ mats[Q] if right else mats[Q] @ v
+    return basis, centre, counts, max(0.0, 1.0 - trace(centre)/total)
+
+
 class _Sweeper:
     """The environments of a _BlockState under a BlockMPO, and the local
     solve and update of one bond.
@@ -511,6 +579,14 @@ class _Sweeper:
         tq = next(iter(st.bonds[n]))
         self.R[n] = {(0, tq): xp.ones((1, 1, 1), dtype=st.dtype)}
         self._kept, self._bytes = {}, 0
+        # the charges of every bond that the sites on its left and on its
+        # right can make, for _mixed_split
+        left, right = [{0}], [{tq}]
+        for i in range(1, n + 1):
+            left.append({Q + q for Q in left[-1] for q in st.qs[i]})
+        for i in range(n, 0, -1):
+            right.append({Q - q for Q in right[-1] for q in st.qs[i]})
+        self.allowed = [a & b for a, b in zip(left, right[::-1])]
 
     def operators(self, i, layL, layR):
         """(LW, RW) of the bond (i, i+1)."""
@@ -759,11 +835,45 @@ class _Sweeper:
                     shift=self.shift)
         return float(e), unflatten(vec), layL, layR, LW, RW
 
-    def update(self, i, mats, layL, layR, LW, RW, cutoff, maxdim, direction):
+    def _images(self, mats, LW, RW, direction):
+        """The part of H on the side behind the centre applied to the
+        two-site tensor, {Q: matrix} per channel group of the middle bond
+        (_mixed_split)."""
+        xp = bk.xp()
+        out = {}
+        for (qb, Q), w in (LW if direction == "right" else RW).items():
+            M = mats.get(Q)
+            if M is None:
+                continue
+            if direction == "right":
+                X = xp.transpose(w @ M, (1, 0, 2)).reshape(w.shape[1], -1)
+            else:
+                X = (M @ xp.transpose(w, (0, 2, 1))).reshape(-1, w.shape[1])
+            out.setdefault(qb, {})[Q + qb] = X
+        return list(out.values())
+
+    def update(self, i, mats, layL, layR, LW, RW, cutoff, maxdim, direction,
+               mix=0.0):
         """Split the two-site tensor back into the sites i and i+1, move
         the centre in `direction` and extend the environment behind it.
-        Returns the truncation error."""
+        Returns the truncation error. mix > 0 is the weight of H|psi> in the
+        split (_mixed_split)."""
         st = self.st
+        if mix > 0:
+            basis, centre, keep, truncerr = _mixed_split(
+                mats, self._images(mats, LW, RW, direction), mix, cutoff,
+                maxdim, self.allowed[i], direction)
+            st.bonds[i] = keep
+            if direction == "right":
+                st.set_left_fused(i, basis, layL)
+                st.set_right_fused(i + 1, centre, layR)
+                self.L[i] = self._project_left(LW, basis)
+            else:
+                st.set_left_fused(i, centre, layL)
+                st.set_right_fused(i + 1, basis, layR)
+                self.R[i] = self._project_right(RW, basis)
+            self.keep(i, LW, RW, direction)
+            return truncerr
         U, S, Vh, keep, truncerr = _block_split(mats, cutoff, maxdim,
                                                 degenerate=self.degenerate)
         st.bonds[i] = keep
@@ -963,12 +1073,13 @@ def _right_canonicalize(st):
 # -- the solve --------------------------------------------------------------
 
 def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None, shift=0.0,
-                first=0, quiet=True, degenerate=True):
+                first=0, quiet=True, degenerate=True, mix=0.0):
     """Two-site ground-state DMRG on a _BlockState, in place (its centre
     ends at site 1), from sweep `first` of the schedule. shift is the
-    constant of H, as in dmrg.dmrg. degenerate is that of _block_split.
-    Returns the energy of the last local solve; record, when a list, gets
-    one dmrg.sweep_entry per sweep."""
+    constant of H, as in dmrg.dmrg. degenerate is that of _block_split. mix
+    is the weight of H|psi> in the splits of the first sweep (MIX_WEIGHT),
+    0 for none. Returns the energy of the last local solve; record, when a
+    list, gets one dmrg.sweep_entry per sweep."""
     _right_canonicalize(st)
     sw = _Sweeper(st, H, shift, degenerate)
     n = st.n
@@ -979,18 +1090,19 @@ def dmrg_blocks(st, H, sweeps, noisy_start=True, record=None, shift=0.0,
     for k in range(first, sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(k)
         noise = noise if noisy_start and k == 0 else 0.0
+        mixed = mix*MIX_DECAY**k if k < sweeps.nsweep//2 else 0.0
         bonds = []
         for i in range(1, n):
             energy, mats, layL, layR, LW, RW = sw.local_solve(i, niter,
                                                                noise, rng)
             terr = sw.update(i, mats, layL, layR, LW, RW, cutoff, maxdim,
-                             "right")
+                             "right", mixed)
             bonds.append((energy, terr))
         for i in range(n - 1, 0, -1):
             energy, mats, layL, layR, LW, RW = sw.local_solve(i, niter,
                                                                noise, rng)
             terr = sw.update(i, mats, layL, layR, LW, RW, cutoff, maxdim,
-                             "left")
+                             "left", mixed)
             bonds.append((energy, terr))
         if record is not None and bonds:
             record.append(_dmrg.sweep_entry(energy, bonds, maxdim))
@@ -1041,11 +1153,12 @@ def plain_sweeps(psi, H, charges, sweeps, first, record, shift, quiet):
 
 
 def dmrg_excited_blocks(st, H, found, weight, sweeps, stop_scale=None,
-                        record=None, shift=0.0):
+                        record=None, shift=0.0, mix=0.0):
     """dmrg.dmrg_excited on a _BlockState, in place: the two-site sweeps
     penalized against the overlap with the _BlockStates found, with its
     schedule, noise, solver settings and stop. Its centre ends at site 1.
-    No charge penalty: the state cannot leave the sector."""
+    No charge penalty: the state cannot leave the sector. mix as in
+    dmrg_blocks."""
     _right_canonicalize(st)
     sw = _Sweeper(st, H, shift)
     n = st.n
@@ -1057,13 +1170,15 @@ def dmrg_excited_blocks(st, H, found, weight, sweeps, stop_scale=None,
     for k, maxdim, cutoff, noise, niter, budget in schedule:
         lanczos = _dmrg.FRESH_SWEEP_LANCZOS if k == 0 else None
         penalty = (overlaps, weight, budget, lanczos)
+        mixed = mix*MIX_DECAY**k if k < sweeps.nsweep//2 else 0.0
         bonds = []
         for way, sites in (("right", range(1, n)),
                            ("left", range(n - 1, 0, -1))):
             for i in sites:
                 e, mats, layL, layR, LW, RW = sw.local_solve(
                     i, niter, noise, rng, penalty)
-                sw.update(i, mats, layL, layR, LW, RW, cutoff, maxdim, way)
+                sw.update(i, mats, layL, layR, LW, RW, cutoff, maxdim, way,
+                          mixed)
                 for ov in overlaps:
                     if way == "right":
                         ov.extend_left(i)
@@ -1325,6 +1440,7 @@ def sector_gs(chain, sweeps, fresh, record):
     from . import chain as _chainmod
     from . import sector as _sectortk
     from .mpsalgebra import real_copy
+    from ..timedependent import terms_skip_a_site
     if not _served(chain) or sweeps.nsweep < 1:
         return None
     if ENABLED == "auto" and not _no_extra_charge(chain):
@@ -1357,8 +1473,10 @@ def sector_gs(chain, sweeps, fresh, record):
             st, phys = from_dense(wf, g, complex)
             if real:
                 st = _real_blocks(st) or st
+            mix = MIX_WEIGHT if fresh and terms_skip_a_site(chain._h_terms) else 0.0
             energy = dmrg_blocks(st, H, sweeps, noisy_start=fresh,
-                                 record=record, shift=chain._h_constant())
+                                 record=record, shift=chain._h_constant(),
+                                 mix=mix)
         except NotBlockable:
             chain._sector_draws = draws
             if record is not None:
@@ -1381,6 +1499,7 @@ class SectorExcited:
         """The next state, as a graded dense MPS, from a fresh in-sector
         start. accept() keeps it among the states found."""
         from . import sector as _sectortk
+        from ..timedependent import terms_skip_a_site
         chain, g = self.chain, self.chain._grading()
         chain._sector_draws += 1
         with bk.real_arithmetic(self.real):
@@ -1392,8 +1511,9 @@ class SectorExcited:
             st, _ = from_dense(wf, g, complex)
             if self.real:
                 st = _real_blocks(st) or st
-            dmrg_excited_blocks(st, self.H, self.found, weight, sweeps,
-                                stop_scale, record, shift)
+            dmrg_excited_blocks(
+                st, self.H, self.found, weight, sweeps, stop_scale, record,
+                shift, MIX_WEIGHT if terms_skip_a_site(chain._h_terms) else 0.0)
         self.last = st
         return to_dense(st, self.phys, g)
 

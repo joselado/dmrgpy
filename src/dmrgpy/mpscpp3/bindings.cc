@@ -350,13 +350,16 @@ PYBIND11_MODULE(_dmrgcpp, m)
              "dmrg()) or \"CBE\" (one-site DMRG with controlled bond "
              "expansion, cbe.h). cbe_delta is also read by TDVP_CBE.")
         .def("set_conserved_sector",&Chain::set_conserved_sector,py::arg("qns"),
+             py::arg("spins")=std::vector<int>{},
              "Confine every calculation on this chain to one quantum-number "
              "sector, e.g. [(\"Nf\",6)] for exactly 6 particles, [(\"Sz\",0)] "
              "for total Sz=0 (ITensor's integer 2*Sz units), or both on a "
              "Hubbard chain. Rebuilds the site set with QN-carrying indices "
              "and drops the Hamiltonian/ground state/caches built on the old "
              "one; an empty list restores the default dense behavior. Every "
-             "operator built while a sector is set must conserve it.")
+             "operator built while a sector is set must conserve it. spins "
+             "gives spinless fermion modes a spin, +1 or -1 per site, so "
+             "that a chain of them can hold an Sz sector.")
         .def("conserved_sector",&Chain::conserved_sector,
              "The (name,value) sector this chain is confined to, empty if none")
         .def("promote_to_dense",&Chain::promote_to_dense,

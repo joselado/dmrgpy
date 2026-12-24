@@ -41,60 +41,18 @@ def chain_sites(chain):
     chain, keyed by the site codes, since a correlator sweep asks for it
     once per operator.
 
-    A sector on ED can name a quantity that the site types do not carry
-    (`_ed_only_quantum_numbers`: Sz on the interleaved spinful chain,
-    whose sites are spinless modes). Its charges are then those of the
-    chain's own charge operator (`_OperatorCharges`).
+    The modes of a chain that stores spinful electrons on spinless modes
+    carry Sz too, by their spin labels (`Many_Body_Chain._site_spins`).
     """
     codes = tuple(chain.sites)
-    sector = getattr(chain, "conserved_sector", None) or {}
-    extra = (tuple(sorted(set(sector) & set(chain._ed_only_quantum_numbers())))
-             if sector else ())
-    key = (codes, extra)
+    key = (codes, chain._site_spins())
     cached = getattr(chain, "_charge_sites_cache", None)
     if cached is not None and cached[0] == key:
         return cached[1]
     from ..pyitensor.sites import SiteX
-    sites = SiteX(list(codes))
-    if extra:
-        ops = chain.get_sector_charge_operators()
-        sites = _OperatorCharges(sites, {k: ops[k] for k in extra})
+    sites = SiteX(list(codes), spins=key[1])
     chain._charge_sites_cache = (key, sites)
     return sites
-
-
-class _OperatorCharges:
-    """The site set `sites` with the charges of some quantities read off
-    the operators that measure them, {name: MultiOperator}, each a sum of
-    diagonal one-site terms, instead of the tables of the site types."""
-
-    def __init__(self, sites, operators):
-        self._sites = sites
-        self._tables = {}
-        for name, op in operators.items():
-            table = [np.zeros(sites.dim(i))
-                     for i in range(1, sites.length() + 1)]
-            for term in op.op:
-                factors = [f for f in term[1:] if f[0] != "Id"]
-                if term[0] == 0:
-                    continue
-                if len(factors) != 1:
-                    raise ValueError("the charge operator of %s is not a sum "
-                                     "of one-site operators" % name)
-                opname, i = factors[0]
-                mat = np.asarray(sites.site_type(i + 1).matrix(opname))
-                table[i] = table[i] + np.real(term[0]*np.diag(mat))
-            self._tables[name] = [np.rint(t).astype(int) for t in table]
-
-    def __getattr__(self, attr):  # only for what is not defined here
-        if attr == "_sites" or attr.startswith("__"):
-            raise AttributeError(attr)
-        return getattr(self._sites, attr)
-
-    def state_charge(self, i, st, names):
-        q = self._sites.state_charge(i, st, names)
-        return tuple(int(self._tables[n][i - 1][st - 1])
-                     if n in self._tables else x for n, x in zip(names, q))
 
 
 # Largest number of strings that one term may expand into: a product of Sx
@@ -206,10 +164,10 @@ def offered_qn_names(chain):
     """Every conserved quantity some site of this chain can carry, in a
     stable order. Empty for a chain with no sector support at all (the
     parafermion sites)."""
-    from ..pyitensor.sites import site_qn_names
+    from ..pyitensor.sites import offered_qn_names as site_names
     out = []
-    for code in chain.sites:
-        for name in site_qn_names(code):
+    for own in site_names(list(chain.sites), chain._site_spins()):
+        for name in own:
             if name not in out:
                 out.append(name)
     return tuple(out)
@@ -484,6 +442,24 @@ def charge_components(chain, MO, names):
         piece.op = terms
         out[charge] = piece
     return out
+
+
+def conserving_part(chain, MO):
+    """The part of MO that conserves the sector of the chain, None when
+    there is none. In a state of the sector every other part has the
+    expectation value zero, exactly (<Cdag_up C_dn> at fixed Sz), while a
+    session in a sector refuses to build it. MO itself comes back when the
+    chain is in no sector, and when it cannot be split or is a matrix of
+    ED, so that the caller decides."""
+    from ..multioperator import MultiOperator
+    sector = getattr(chain, "conserved_sector", None)
+    if not sector or not isinstance(MO, MultiOperator):
+        return MO
+    names = tuple(sorted(sector))
+    parts = charge_components(chain, MO, names)
+    if parts is None:
+        return MO
+    return parts.get(tuple(0 for _ in names))
 
 
 def _charge_str(names, charge):

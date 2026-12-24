@@ -370,14 +370,18 @@ def _permuted_arrangements(sites, sector, k, seed=0):
     """`k` in-sector product states: the same multiset of local basis
     states as sector_state_plan()'s, shuffled among the sites that can host
     them. Permuting within one site-type code keeps every state legal on
-    the site it lands on, and any permutation is charge-neutral by
-    construction, so all of these live in the requested sector."""
+    the site it lands on. The sites of a group also have the same charges
+    (the up and the down modes of an interleaved spinful chain do not), so
+    any permutation is charge-neutral and all of these live in the
+    requested sector."""
     base = sector_state_plan(sites, sector)
     names = tuple(k for k, _ in sector)
     codes = sites.site_codes()
     positions = {}
     for i, code in enumerate(codes):
-        positions.setdefault(code, []).append(i)
+        charges = tuple(sites.state_charge(i + 1, st, names)
+                        for st in range(1, sites.dim(i + 1) + 1))
+        positions.setdefault((code, charges), []).append(i)
     rng = np.random.RandomState(1234 + int(seed))
     out = [list(base)]  # the deterministic plan is always one of them
     for _ in range(1, k):

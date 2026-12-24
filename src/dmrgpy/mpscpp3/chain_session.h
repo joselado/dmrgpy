@@ -1231,9 +1231,27 @@ class Chain
     // than randomMPS -- this ITensor has no randomMPS(InitState,m>1) at
     // all (mps.cc's own Error), and randomMPS(SiteSet) refuses to guess a
     // sector.
+    //
+    // `spins` gives spinless fermion modes a spin (empty, or one label per
+    // site: +1 up, -1 down, 0 none), so that a chain which stores spinful
+    // electrons on them can hold an Sz sector (get_sites.h's
+    // labelled_fermion_site()). The type codes and the dense sites do not
+    // change.
     void
-    set_conserved_sector(std::vector<std::pair<std::string,int>> const& qns)
+    set_conserved_sector(std::vector<std::pair<std::string,int>> const& qns,
+                         std::vector<int> const& spins = {})
         {
+        if (!spins.empty())
+            {
+            if (spins.size()!=site_types_.size())
+                throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: "
+                      "%d spin labels for %d sites",int(spins.size()),int(site_types_.size())));
+            for (size_t k=0;k<spins.size();++k)
+                if (std::abs(spins[k])>1 || (spins[k]!=0 && site_types_[k]!=0))
+                    throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: "
+                          "a spin label is +1 or -1 and belongs to a spinless fermion mode, "
+                          "got %d on site %d of type code %d",spins[k],int(k+1),site_types_[k]));
+            }
         std::set<std::string> names;
         for (auto const& q : qns)
             {
@@ -1252,6 +1270,7 @@ class Chain
             // (and promote_to_dense() below can rebase a state onto them).
             sites_ = dense_sites_;
             sector_.clear();
+            sector_spins_.clear();
             has_sector_ = false;
             forget_everything_built_on_sites();
             return;
@@ -1263,7 +1282,7 @@ class Chain
         std::set<std::string> offered;
         for (size_t k=0;k<site_types_.size();++k)
             {
-            auto own = site_qn_names(site_types_.at(k));
+            auto own = site_qn_names(site_types_.at(k),spins.empty() ? 0 : spins[k]);
             bool any = false;
             for (auto const& nm : own) if (names.count(nm)) { any = true; offered.insert(nm); }
             if (!any)
@@ -1284,8 +1303,10 @@ class Chain
         // place, hence the try/catch rather than a pre-check.)
         auto old_sites = sites_;
         auto old_sector = sector_;
+        auto old_spins = sector_spins_;
         bool old_has = has_sector_;
-        sites_ = SpinX(site_types_,names);
+        sites_ = SpinX(site_types_,names,spins);
+        sector_spins_ = spins;
         sector_ = qns;
         has_sector_ = true;
         try { sector_state_plan(); }
@@ -1293,6 +1314,7 @@ class Chain
             {
             sites_ = old_sites;
             sector_ = old_sector;
+            sector_spins_ = old_spins;
             has_sector_ = old_has;
             throw; // nothing was invalidated, so the old H/wf0 stay valid
             }
@@ -1343,6 +1365,7 @@ class Chain
         bool had_energy = have_wf0_energy_;
         sites_ = dense_sites_;
         sector_.clear();
+        sector_spins_.clear();
         has_sector_ = false;
         forget_everything_built_on_sites();
         if (had_wf0) { wf0_ = promoted; have_wf0_ = true; }
@@ -1519,6 +1542,7 @@ class Chain
         else if (has_sector_) floor_dim = maxm_;
         auto sweeps = make_sweeps_ramped(nsweeps_,maxm_,floor_dim);
         bool fresh = !have_wf0_;
+        if (fresh) open_spin_charges(sweeps);
         if (!have_wf0_)
             {
             if (dmrg_method_=="CBE") reject_sector("dmrg_method='CBE'"); // cbe.h is dense-only
@@ -1756,6 +1780,7 @@ class Chain
         if (!have_H_) throw std::runtime_error("Chain::excited_states called before set_hamiltonian");
         if (!have_wf0_) gs_energy(); // ensure a ground state is available
         auto sweeps = make_sweeps();
+        open_spin_charges(sweeps);
         std::vector<MPS> wfs;
         auto psi0 = wf0_;
         psi0.normalize();
@@ -8164,6 +8189,11 @@ class Chain
         return build_ampo(sites_,sector_terms(terms));
         }
 
+    // The spin label of the site at position k (from 0) in this sector, 0
+    // when the sector was set without labels
+    int
+    site_spin(int k) const { return sector_spins_.empty() ? 0 : sector_spins_.at(k); }
+
     // The charge basis state `st` of site `i` carries, as a plain integer
     // per conserved quantity (same order as sector_).
     std::vector<int>
@@ -8307,11 +8337,13 @@ class Chain
         std::vector<int> target;
         for (auto const& sq : sector_) { names.push_back(sq.first); target.push_back(sq.second); }
         std::set<std::string> all;
-        for (auto c : site_types_) for (auto const& nm : site_qn_names(c)) all.insert(nm);
+        for (int i=0;i<N;i++)
+            for (auto const& nm : site_qn_names(site_types_.at(i),site_spin(i)))
+                all.insert(nm);
         for (auto const& nm : all)
             if (std::find(names.begin(),names.end(),nm)==names.end()) names.push_back(nm);
         int nq = int(names.size());
-        auto full = SpinX(site_types_,all);
+        auto full = SpinX(site_types_,all,sector_spins_);
         std::vector<std::vector<std::vector<int>>> charges(N+1);
         for (int i=1;i<=N;i++)
             for (int st=1;st<=int(dim(full(i)));++st)
@@ -8390,8 +8422,11 @@ class Chain
         {
         auto base = sector_state_plan();
         int N = int(base.size());
-        std::map<int,std::vector<int>> positions; // type code -> site positions
-        for (int i=0;i<N;i++) positions[site_types_.at(i)].push_back(i);
+        // site positions by type code and spin label: a permutation inside
+        // one group keeps every charge
+        std::map<std::pair<int,int>,std::vector<int>> positions;
+        for (int i=0;i<N;i++)
+            positions[{site_types_.at(i),site_spin(i)}].push_back(i);
         std::vector<std::vector<int>> out;
         out.push_back(base); // the deterministic plan is always one of them
         for (int r=1;r<k;r++)
@@ -15950,6 +15985,22 @@ class Chain
     Sweeps
     make_sweeps() const { return make_sweeps(nsweeps_,maxm_); }
 
+    // In an Sz sector of electrons on spinless modes (sector_spins_) every
+    // hopping skips a site, and only the noise term brings a charge that
+    // is missing on two neighboring bonds into the bonds. The default noise
+    // is of the order of the weights that maxm_ discards, so a missing
+    // charge was cut again: a 12-orbital Hubbard chain at Nf=10, Sz=-6 and
+    // maxm=40 stopped 7e-4 above the native chain, and 20 orbitals at half
+    // filling and maxm=80 1.2e-4, also after 30 sweeps. The first half of
+    // the schedule therefore takes at least this noise.
+    void
+    open_spin_charges(Sweeps& sweeps) const
+        {
+        if (sector_spins_.empty() || !h_skips_a_site_) return;
+        for (int sw=1;sw<=sweeps.nsweep()/2;sw++)
+            sweeps.setnoise(sw,std::max(sweeps.noise(sw),1e-4));
+        }
+
     // Ground-state sweep schedule with a bond-dimension ramp: instead of
     // running every sweep at the full target maxdim, grow the bond
     // dimension geometrically over the first few sweeps and then hold it
@@ -17040,6 +17091,7 @@ class Chain
     std::vector<int> site_types_;
     SiteSet dense_sites_;
     std::vector<std::pair<std::string,int>> sector_;
+    std::vector<int> sector_spins_; // set_conserved_sector()'s spins
     bool has_sector_ = false;
     // the truncation check of the last accelerated KPM recursion, -1 when
     // the last one did not measure it (kpm_moments_accelerated)

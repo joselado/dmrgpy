@@ -134,6 +134,12 @@ below.
   with no sector set, when H conserves a charge and the state has one value
   of it (`qntdvp.py`). A state that mixes charges takes the dense step, and
   so does the step after a subspace expansion (`test_block_tdvp.py`).
+- The first sweeps of a fresh solve of that route mix H|psi> into the
+  density matrix of each split when a term of H skips a site
+  (`qndmrg.MIX_WEIGHT`); do NOT drop it, since without it the up and down
+  modes of a 12-orbital Hubbard chain at (Nf, Sz) ended 0.2 to 1.5 above
+  the ground state, silently
+  (`test_interleaved_sz_sector.py::test_twelve_orbitals_agree_with_the_native_chain`).
 - The density-matrix apply and sum of `"python"` run on arrays with K and
   K^dag folded into one Q per site; do NOT go back to contracting them one
   at a time, and pass `right_orthogonal=` to the sum only for an input
@@ -532,7 +538,7 @@ it is on wherever H conserves no charge beyond those the sector fixes
 (`qndmrg.ENABLED = "auto"`, the guard below). It is about
 13 times faster than the dense route at 60 sites and faster than v3, and it
 needs no charge penalty, since a block tensor has nowhere to store an
-amplitude outside the sector. Five things in it are load-bearing:
+amplitude outside the sector. Six things in it are load-bearing:
 
 - The MPO is built from the machine of `mpobuilder._automaton_mpo`, whose
   channels carry definite charges, and compressed block by block
@@ -596,6 +602,22 @@ amplitude outside the sector. Five things in it are load-bearing:
   (`tests/test_sector_start.py`). The seed of every sector start of a
   chain is a base drawn from numpy's global stream at its first sector
   start plus the count of draws (`Chain._sector_seed`).
+- A bond of this route holds only the charges its state has, and a two-site
+  update sees a term of H only through the two sites it updates. So when a
+  term skips a site, a charge that is missing on two neighboring bonds never
+  opens. On `Spinful_Fermionic_Chain`, where every hopping skips a site, 9
+  of 9 solves of 12 orbitals at (Nf, Sz) ended above v3, the dense route
+  and the native chain (0.2 to 1.5, one of them 7e-5), with no warning.
+  Since 2026-12-24 the first half of the sweeps of such a fresh start mixes
+  the part of H behind the bond on the state into the density matrix that is
+  truncated (`_mixed_split`, weight `MIX_WEIGHT` = 1e-3 and a factor
+  `MIX_DECAY` = 0.1 per sweep), as the noise term of ITensor's `dmrg()`
+  does; the same solves are then at the energy of v3. The weight is relative
+  to the trace of each channel group, so it does not depend on the scale of
+  H. A chain where no term skips a site does not take it and keeps its
+  numbers. Do NOT let it run in the last sweeps, and do NOT replace it by
+  the noise of the Davidson start, which only fills charges the two bonds
+  hold already.
 - It calls `dmrg._davidson_ground_state` through the module, so a test
   that wraps it sees these solves too, and it shares the Davidson budget,
   the stops, `svd._truncate` and the first-sweep noise rule of the dense

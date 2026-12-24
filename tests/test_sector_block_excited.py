@@ -49,3 +49,27 @@ def test_levels_of_a_sector_against_ed(model, monkeypatch):
         S = np.array([[a.dot(b) for a in wfs] for b in wfs])
         assert np.abs(S - np.eye(5)).max() < 1e-5
     assert len(solves) >= 12
+
+
+def test_levels_where_every_hopping_skips_a_site():
+    """Up and down modes on alternate sites, at fixed Nf and Sz: the sweeps
+    open a missing charge only by the part of H|psi> in the first splits.
+    The native chain, one site per orbital, is the reference."""
+    n, out = 8, []
+    for cls in (fermionchain.Spinful_Fermionic_Chain_Native,
+                fermionchain.Spinful_Fermionic_Chain):
+        for seed in range(1 if out == [] else 3):
+            np.random.seed(seed)
+            f = cls(n, itensor_version="python")
+            h = 0
+            for i in range(n - 1):
+                for c, cd in ((f.Cup, f.Cdagup), (f.Cdn, f.Cdagdn)):
+                    h = h - cd[i]*c[i + 1] - cd[i + 1]*c[i]
+            for i in range(n):
+                h = h + 4*f.Nup[i]*f.Ndn[i] + 0.13*i*f.Nup[i]
+            f.set_hamiltonian(h)
+            f.maxm, f.nsweeps = 80, 15
+            f.set_conserved_sector(Nf=n, Sz=0)
+            out.append(np.sort(np.real(f.get_excited(n=3))))
+    for es in out[1:]:
+        assert es == pytest.approx(out[0], abs=1e-4)

@@ -24,7 +24,7 @@ both backends, before ITensors ever sees it.
 """
 
 from ..pyitensor import sector as pysector
-from ..pyitensor.sites.siteset import SiteX, site_qn_names
+from ..pyitensor.sites.siteset import SiteX
 
 
 def _qns(MBO):
@@ -37,16 +37,14 @@ def _bookkeeping_sites(MBO, names):
     """pyitensor site set graded by `names`, for charges only. Raises the
     same ValueError pyitensor.chain.Chain.set_conserved_sector raises for a
     name no site carries, or a site that carries none of them."""
-    codes = list(MBO.sites)
-    for name in names:
-        if not any(name in site_qn_names(code) for code in codes):
-            raise ValueError(
-                "set_conserved_sector: no site in this chain carries the "
-                "quantum number %s (this chain offers %s)"
-                % (name, ", ".join(sorted(set(
-                    n for code in codes for n in site_qn_names(code))))
-                   or "none at all"))
-    return SiteX(codes, conserved=names)
+    return SiteX(list(MBO.sites), conserved=names, spins=_spins(MBO, names))
+
+
+def _spins(MBO, names):
+    """The spin label of every site (Many_Body_Chain._site_spins), 0 for
+    none; read only when Sz is fixed"""
+    spins = MBO._site_spins() if "Sz" in names else None
+    return [0]*len(MBO.sites) if spins is None else [int(s) for s in spins]
 
 
 def apply(MBO):
@@ -81,10 +79,12 @@ def apply(MBO):
                 "supports spin sites up to S=5/2, spinless and spinful "
                 "fermion and boson sites; this chain has site code %s. Use "
                 "itensor_version=3 or \"python\", or mode=\"ED\"." % code)
+    from juliacall import convert as jlconvert
     from .juliasession import Main, to_julia_strvec
     from .sites import sites_text
     jl = Main.get_sites_qn(to_julia_strvec(sites_text(MBO)),
-                           "Nf" in names, "Sz" in names, "Nb" in names)
+                           "Nf" in names, "Sz" in names, "Nb" in names,
+                           jlconvert(Main.Vector[Main.Int], _spins(MBO, names)))
     MBO.jlsites = jl
     MBO._jl_sector_plan = [int(s) for s in plan]
     MBO._jl_sector_qns = qns
@@ -94,6 +94,19 @@ def apply(MBO):
 def active(MBO):
     """True when the chain's Julia site set carries a sector"""
     return bool(_qns(MBO)) and getattr(MBO, "_jl_sector_plan", None) is not None
+
+
+def fresh_noise(MBO):
+    """(noise, whether it was raised) of a fresh solve. In an Sz sector of
+    electrons on spinless modes every hopping skips a site, and only the
+    noise term of dmrg() opens a charge that is missing on two neighboring
+    bonds, so it is at least 1e-4 there, as in the open_spin_charges of
+    mpscpp3/chain_session.h. With the default 1e-7 a 12-orbital Hubbard
+    chain at Nf=12, Sz=0 ended 0.81 above the ground state."""
+    noise = float(MBO.noise)
+    if not active(MBO) or not any(_spins(MBO, [q for q, _ in _qns(MBO)])):
+        return noise, False
+    return max(noise, 1e-4), True
 
 
 def start_state(MBO, linkdims):

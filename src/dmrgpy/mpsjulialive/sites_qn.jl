@@ -10,13 +10,23 @@
 # S=1 Up,Z0,Dn; Fermion Emp,Occ; Electron Emp,Up,Dn,UpDn; Boson 0..d-1),
 # which is what makes the promotion a relabelling and nothing else.
 
+#
+# spins[i] is +1 or -1 on a Fermion site that holds an up or a down
+# electron, whose occupied state then carries Sz=+1 or -1 too, and 0
+# otherwise. ITensors gives such a site Sz only next to Nf or the parity, so
+# the parity stays when Nf is free.
+
 function get_sites_qn(ls::Vector{String}, conserve_nf::Bool,
-        conserve_sz::Bool, conserve_nb::Bool)
+        conserve_sz::Bool, conserve_nb::Bool, spins::Vector{Int})
   n = parse(Int,ls[1]) # number of sites
   sites = Any[]
   for i=1:n
     ni = parse(Int,ls[i+1]) # site code
-    if ni==0
+    if ni==0 && conserve_sz && spins[i]!=0
+      site = siteind("Fermion",i; conserve_nf=conserve_nf,
+                     conserve_nfparity=!conserve_nf,
+                     conserve_sz=(spins[i]>0 ? "Up" : "Dn"))
+    elseif ni==0
       site = siteind("Fermion",i; conserve_nf=conserve_nf,
                      conserve_nfparity=false)
     elseif ni==1

@@ -391,19 +391,14 @@ class Spinful_Fermionic_Chain(KondoSpectrumMixin,KondoScreeningMixin,ESRSpectrum
         """The same two quantities the native spinful chain offers, on the
         interleaved up/down representation this class uses (mode 2*i is
         up, 2*i+1 is down). Sz is in 2*Sz units, so each electron
-        contributes +-1.
-
-        Note these are the *ED* backend's quantum numbers, which is the
-        point: the DMRG side of this class is built on 2n spinless
-        fermionic sites that know about Nf and nothing about spin, so
-        mode="ED" is the only way to target an Sz sector on this chain."""
+        contributes +-1. The DMRG sites carry the same two, by the spin
+        labels of _site_spins()."""
         return {"Nf":sum(self.Ntot),
                 "Sz":sum(self.Nup) + (-1)*sum(self.Ndn)}
-    def _ed_only_quantum_numbers(self):
-        """Sz, for the reason spelled out above: the DMRG session of this
-        class is built on spinless fermionic sites, which carry Nf and no
-        notion of spin at all"""
-        return {"Sz"}
+    def _site_spins(self):
+        """Mode 2*i holds the up electron of orbital i and 2*i+1 the down
+        one"""
+        return (1,-1)*(self.ns//2)
     def get_density_spinful(self,**kwargs):
         """
         Return the density in each site, summing over spin channels
