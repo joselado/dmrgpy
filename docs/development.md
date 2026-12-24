@@ -3870,7 +3870,12 @@ Notable, deliberate implementation details (not bugs to "fix"):
   of the resolvent at its own energy (`excited._polish`): the vectors of the
   Krylov space need a larger bond dimension than the levels, and at
   `maxm=30` on a 10-site chain the search alone was 1e-4 off where the levels
-  are now 1e-10 off. It sends the chain's sweep
+  are now 1e-10 off. When a residual of the search is above `NH_SEARCH_TOL`
+  its order of the levels is not known either, so all n+6 states take the
+  steps and are diagonalized together, with the state after the first two
+  steps next to the last one, which shows the levels that no state stood for;
+  a pair that is no level yet and lies below the n-th one is followed again.
+  It sends the chain's sweep
   parameters to the session, caps the Krylov size by the dimension of the
   space (of the conserved sector, counted on the ED object up to 10^4
   states), keeps on `"python"` in a sector only the directions of the

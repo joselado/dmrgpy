@@ -165,8 +165,11 @@ below.
   of its basis in one sum (`arpacktk._combination`), and a state it leaves
   above 1e-6 takes steps of the resolvent at its own energy
   (`excited._polish`). Do NOT read the accuracy at a small maxm off the
-  search alone
-  (`test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`).
+  search alone, and do NOT polish the n lowest states only when it is rough: a
+  level of the lowest n was then among the others, or between them, and it was
+  skipped
+  (`test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`,
+  `::test_no_level_is_skipped_at_a_small_bond_dimension`).
 - The recursive generalized Arnoldi search deflates in the inner product
   of M, with <s|M|s> = 1; do NOT normalize <s|s> = 1 there, which returned
   one level three times for 0.01*M

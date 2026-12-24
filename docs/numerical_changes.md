@@ -6947,6 +6947,13 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   of that bond dimension. On 10 sites at `maxm=30` the energies were 1e-4 to
   2e-4 off against ED and are 1e-9 off
   (`tests/test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`).
+- When `maxm` truncates that search so much that its order of the levels is not
+  known, it could skip one of the n lowest levels. On random complex 6-site
+  chains at `maxm=4` one of the four lowest was missing in 5 of 11 draws, and
+  in none of the 4 of them that were repeated with the new steps, which take all
+  states of the search and not the n lowest. The warning that a level can be
+  missing stays, and in a conserved sector the states are now improved too
+  (`::test_no_level_is_skipped_at_a_small_bond_dimension`).
 - The same search keeps a space of the size that ARPACK keeps from one restart
   to the next. It returns more copies of a degenerate level, 4 to 6 of a
   7-fold one where it returned 2, so the list of the n lowest states can

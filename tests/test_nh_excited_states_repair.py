@@ -494,3 +494,29 @@ def test_states_at_a_bond_dimension_that_truncates_the_krylov_space(version):
     for e in ref:
         assert np.min(np.abs(es - e)) < 1e-6
     assert np.max(sc.excited_residuals) < 1e-3
+
+
+def test_no_level_is_skipped_at_a_small_bond_dimension():
+    """Random complex couplings on 6 sites at maxm=4 of 8: the search alone
+    has residuals of 5e-2, and the four lowest states of it, each brought to
+    its level, skipped one of the four lowest levels (this draw, and 5 of 11).
+    The other states of the search, and the states on the way, hold it."""
+    n, rng = 6, np.random.default_rng(2)
+    sc = spinchain.Spin_Chain(["S=1/2"] * n, itensor_version="python")
+    ops, h = (sc.Sx, sc.Sy, sc.Sz), 0
+    for i in range(n - 1):
+        for a in ops:
+            for b in ops:
+                h = h + 0.35 * (rng.normal() + 1j * rng.normal()) * a[i] * b[i + 1]
+    for i in range(n):
+        h = h + (rng.normal() * sc.Sz[i] + 0.5 * rng.normal() * sc.Sx[i]
+                 + 0.5j * rng.normal() * sc.Sz[i])
+    sc.set_hamiltonian(h)
+    sc.maxm = 4
+    ev = np.linalg.eigvals(dense(sc, h))
+    ev = ev[np.argsort(ev.real)]
+    np.random.seed(2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        es, _ = sc.get_excited_states(n=4)
+    assert matched(es, ev[:4], 3e-3) == 4
