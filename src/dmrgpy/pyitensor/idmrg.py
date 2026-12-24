@@ -3193,7 +3193,7 @@ def _psd_sqrt_factor(rho, rel_floor=1e-12):
     return np.sqrt(evals[keep])[:, None] * evecs[:, keep].conj().T
 
 
-def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim):
+def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim, weighted=False):
     """The standard two-sided fixed-point infinite-MPS canonicalization/
     compression procedure (see this module's "Applying a (bounded) MPO"
     section docstring above for the reference). B_list: raw (generally
@@ -3278,7 +3278,7 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim):
         rho_L_before = [np.real(rho) for rho in rho_L_before]
         rho_R_before = [np.real(rho) for rho in rho_R_before]
 
-    G_left, G_right = [None] * n_uc, [None] * n_uc
+    G_left, G_right, weight = [None] * n_uc, [None] * n_uc, [None] * n_uc
     for p in range(n_uc):
         X_p = _psd_sqrt_factor(rho_L_before[p])
         Y_p = _psd_sqrt_factor(rho_R_before[p]).conj().T
@@ -3288,6 +3288,7 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim):
         U_p, S_p, Vh_p = U_p[:, :keep], S_p[:keep], Vh_p[:keep, :]
         G_left[p] = U_p.conj().T @ X_p
         G_right[p] = (Y_p @ Vh_p.conj().T) * (1.0 / S_p)[None, :]
+        weight[p] = S_p / S_p[0]
 
     U_list_new = []
     for p in range(n_uc):
@@ -3318,6 +3319,20 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim):
         # check caught during development (deviations of 1, 50-1000s, or
         # more -- see this function's own docstring history).
         if not np.allclose(gram, ident, atol=1e-4):
+            # A Schmidt value next to the floor of _psd_sqrt_factor leaves a
+            # large relative deviation in directions that carry no weight.
+            # The nearest isometry is then the same state to that weight.
+            # Only the iMPS algebra asks for it (weighted=True): the cell
+            # extraction has its raw cell to keep, which is more accurate.
+            w = weight[(p + 1) % n_uc]
+            if (weighted and np.max(np.abs(gram - ident)
+                                    * np.outer(w, w)) < 1e-8):
+                u, _s, vh = np.linalg.svd(arr.reshape(-1, arr.shape[2]),
+                                          full_matrices=False)
+                if u.shape[1] == arr.shape[2]:
+                    U_list_new[p] = ITensor(U_list_new[p].inds,
+                                            (u @ vh).reshape(arr.shape))
+                    continue
             raise RuntimeError(
                 "idmrg apply_mpo: canonicalization produced a non-left-"
                 "canonical tensor at sublattice {} (max deviation from "
@@ -3371,7 +3386,8 @@ def apply_mpo(result, W_bulk, cutoff=1e-12, maxdim=None):
     W_tiled = [W_bulk[k % result.n_uc] for k in range(n_cell)]
     B = grow_by_mpo(W_tiled, cell, n_cell)
     B = [_t_noPrime(b, "Site") for b in B]
-    U_list_new, eta = _canonicalize_periodic(B, n_cell, cutoff, maxdim)
+    U_list_new, eta = _canonicalize_periodic(B, n_cell, cutoff, maxdim,
+                                             weighted=True)
     return PeriodicMPS(result.sites_uc, result.n_uc, U_list_new, eta)
 
 
@@ -3534,5 +3550,6 @@ def imps_sum(result_a, result_b, cutoff=1e-12, maxdim=None):
             "imps_sum: physical dimension mismatch per sublattice "
             "(result_a={}, result_b={})".format(dims_a, dims_b))
     raw = _periodic_direct_sum(cell_a, cell_b, n_cell)
-    U_list_new, eta = _canonicalize_periodic(raw, n_cell, cutoff, maxdim)
+    U_list_new, eta = _canonicalize_periodic(raw, n_cell, cutoff, maxdim,
+                                             weighted=True)
     return PeriodicMPS(result_a.sites_uc, n_uc, U_list_new, eta)

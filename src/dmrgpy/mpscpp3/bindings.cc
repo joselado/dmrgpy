@@ -700,6 +700,26 @@ PYBIND11_MODULE(_dmrgcpp, m)
                "this Chain's own VUMPS snapshot, so vumps_onsite_expectation/"
                "vumps_two_point_correlator/a further apply_mpo/imps_sum call "
                "see it -- see Chain::vumps_load_uniform_state's own comment.")
+        .def("vms_get_snapshot",[](Chain& self) {
+                py::list AL, AR, C;
+                auto const& dims = self.vms_dims();
+                int D = self.vms_bond();
+                for (size_t p=0;p<dims.size();++p)
+                    {
+                    auto pack = [&](std::vector<Cplx> const& x, std::vector<int> sh)
+                        {
+                        py::array_t<std::complex<double>> a(sh);
+                        std::copy(x.begin(),x.end(),a.mutable_data());
+                        return a;
+                        };
+                    AL.append(pack(self.vms_tensor('L',p),{D,dims[p],D}));
+                    AR.append(pack(self.vms_tensor('R',p),{D,dims[p],D}));
+                    C.append(pack(self.vms_tensor('C',p),{D,D}));
+                    }
+                return py::make_tuple(AL,AR,C);
+            }, "The state of the sequential multi-site VUMPS solver as three "
+               "lists over the sites of the cell: AL, AR (D,d,D) and C (D,D), "
+               "with AC[p] = AL[p] C[p] = C[p-1] AR[p].")
         .def("vumps_get_snapshot",[](Chain& self) {
                 int D=0, d_g=0; std::vector<Cplx> AL, AR, C;
                 self.vumps_get_snapshot(D,d_g,AL,AR,C);

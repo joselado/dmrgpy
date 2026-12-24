@@ -1318,10 +1318,9 @@ class Infinite_Many_Body_Chain:
         checking for apply_operator/overlap/summps: itensor_version=
         "python" only (the C++ backend keeps its state inside its own
         Chain and exposes none of these operations through this class),
-        and the grouped VUMPS tensors only (the sequential multi-site
-        solver, taken for n_uc>2 or a coupling reaching past one cell,
-        stores AL/AR/C as per-site lists that pyitensor.vumps's apply_mpo/
-        imps_sum do not accept). A VUMPS state comes without the bond
+        and always the grouped VUMPS tensors (the per-site ones of the
+        sequential solver, taken for n_uc>2 or a coupling reaching past one
+        cell, are folded by pyitensor.vumps.grouped_state). A VUMPS state comes without the bond
         directions that carry no weight (pyitensor.vumps.resolved_state);
         the stored one keeps them."""
         if self.itensor_version == 3:
@@ -1337,16 +1336,9 @@ class Infinite_Many_Body_Chain:
             return self._result
         if self.gs_method == "vumps":
             self._ensure_ground_state()
-            if getattr(self._vumps_result, "multisite", False):
-                raise NotImplementedError(
-                    "Infinite_Many_Body_Chain.{}: the VUMPS state of this "
-                    "chain comes from the sequential multi-site solver "
-                    "(n_uc>2, or a coupling reaching past one unit cell), "
-                    "whose per-site tensors pyitensor.vumps's iMPS algebra "
-                    "does not take; use a one- or two-site cell with "
-                    "nearest-cell couplings".format(caller))
             from .pyitensor import vumps
-            return vumps.resolved_state(self._vumps_result)
+            return vumps.resolved_state(
+                vumps.grouped_state(self._vumps_result))
         raise NotImplementedError(
             "Infinite_Many_Body_Chain.{}: gs_method={!r} is not implemented "
             "-- only \"idmrg\" and \"vumps\"".format(caller, self.gs_method))
@@ -1368,20 +1360,23 @@ class Infinite_Many_Body_Chain:
                 "itensor_version=\"python\" for gs_method=\"idmrg\", got "
                 "gs_method={!r}".format(caller, self.gs_method))
         self._ensure_ground_state()
-        try:
-            D, d_g, AL, AR, C = self._session3.vumps_get_snapshot()
-        except RuntimeError:
-            raise NotImplementedError(
-                "Infinite_Many_Body_Chain.{}: the VUMPS state of this "
-                "chain comes from the sequential multi-site solver "
-                "(n_uc>2, or a coupling reaching past one unit cell), "
-                "which keeps no grouped snapshot for the iMPS algebra; "
-                "use a one- or two-site cell with nearest-cell "
-                "couplings".format(caller)) from None
+        from .pyitensor import vumps
+        return vumps.resolved_state(self._v3_grouped())
+
+    def _v3_grouped(self):
+        """The VUMPS tensors of the compiled session with the cell grouped
+        into one site, from the grouped solver or from the sequential one."""
         from .pyitensor import vumps
         from .pyitensor.sites import SiteX
-        return vumps.resolved_state(_V3Uniform(
-            SiteX(list(self.site_types)), self.n_uc, D, d_g, AL, AR, C, 1.0))
+        sites_uc = SiteX(list(self.site_types))
+        try:
+            D, d_g, AL, AR, C = self._session3.vumps_get_snapshot()
+        except RuntimeError: # the state of the sequential solver
+            AL, AR, C = self._session3.vms_get_snapshot()
+            D, d_g = C[-1].shape[0], int(np.prod([a.shape[1] for a in AL]))
+            return vumps.grouped_state(vumps.UniformMPS(
+                sites_uc, self.n_uc, D, d_g, AL, AR, C, None, 1.0))
+        return _V3Uniform(sites_uc, self.n_uc, D, d_g, AL, AR, C, 1.0)
 
     def _v3_session_with(self, state):
         """A fresh compiled Chain of this cell that holds `state` (AL, AR,
@@ -1621,8 +1616,8 @@ class Infinite_Many_Body_Chain:
         itensor_version="python" under gs_method="idmrg"
         (pyitensor.idmrg.apply_mpo) and gs_method="vumps"
         (pyitensor.vumps.apply_mpo), and itensor_version=3 under
-        gs_method="vumps" (Chain::vumps_apply_mpo); grouped cells only,
-        i.e. n_uc<=2 with nearest-cell couplings. itensor_version=3 with
+        gs_method="vumps" (Chain::vumps_apply_mpo), on the grouped cell of
+        any n_uc and any reach of the couplings. itensor_version=3 with
         gs_method="idmrg" raises NotImplementedError. `cutoff`/`maxdim` default to this chain's
         own `cutoff`/`maxm`; an operator whose MPO bond dimension is above
         1 (a two-site gate) grows the bond dimension by that factor, and
@@ -1769,7 +1764,7 @@ class Infinite_Many_Body_Chain:
         itensor_version="python" (both gs_method) and itensor_version=3
         (gs_method="vumps"). Under gs_method="idmrg" the two
         gauge-consistent cells are compared; under gs_method="vumps" the
-        two grouped left-canonical tensors AL (grouped cells only, see
+        two grouped left-canonical tensors AL (of the grouped cell, see
         apply_operator). Both chains must have the same gs_method and the
         same unit cell (ValueError otherwise). Works on the chains
         apply_operator/summps return too."""
@@ -1933,23 +1928,14 @@ class Infinite_Many_Body_Chain:
         (idmrg_excitations.environment_from_mixed_gauge, which builds the
         automaton and GL, GR from them), so both backends have one
         implementation of the ansatz and of its fermion parity sectors.
+        A cell of more than two sites is solved site by site and grouped
+        here the same way, so the cost grows with the product of its local
+        dimensions.
 
         The string sector of a fermionic chain is built when a term of the
         Hamiltonian has a fermionic operator; a chain on fermionic sites
         written with the hard-core names (A, Adag) keeps one tangent
         space."""
-        if self.n_uc > 2:
-            raise NotImplementedError(
-                "excitation_energies/excitation_gap: n_uc>2 (got {}) is not "
-                "supported. The ground state itself is -- gs_method=\"vumps\" "
-                "uses the sequential multi-site algorithm there "
-                "(pyitensor/vumps_ms.py) -- but the tangent-space excitation "
-                "ansatz built on top of it (pyitensor/idmrg_excitations.py) "
-                "still expects the GROUPED single-supersite mixed gauge, so "
-                "it would read a list of per-site tensors as one tensor. "
-                "Porting the ansatz to the multi-site form is follow-up work; "
-                "until then use local_excitation_gap (gs_method=\"idmrg\", "
-                "n_uc<=2) or a smaller cell.".format(self.n_uc))
         if self.itensor_version not in ("python", 3) or self.gs_method != "vumps":
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.excitation_energies/excitation_gap: "
@@ -1966,21 +1952,15 @@ class Infinite_Many_Body_Chain:
             terms = list(self._h_intra.op) + list(self._h_inter.op)
             strings = any(is_fermionic(name) for term in terms
                           for name, _site in term[1:])
-            if self.itensor_version == 3:
-                try:
-                    _D, _d_g, AL, AR, C = self._session3.vumps_get_snapshot()
-                except RuntimeError:
-                    raise NotImplementedError(
-                        "Infinite_Many_Body_Chain.excitation_energies/"
-                        "excitation_gap: the VUMPS state of this chain "
-                        "comes from the sequential multi-site solver, "
-                        "which keeps no grouped snapshot for the "
-                        "excitation ansatz; use a one- or two-site cell "
-                        "with nearest-cell couplings") from None
+            if (self.itensor_version == 3
+                    or getattr(self._vumps_result, "multisite", False)):
+                from .pyitensor import vumps
+                g = (self._v3_grouped() if self.itensor_version == 3
+                     else vumps.grouped_state(self._vumps_result))
                 self._excitation_env = (
                     idmrg_excitations.environment_from_mixed_gauge(
                         self.site_types, self._h_intra.op, self._h_inter.op,
-                        self.n_uc, AL, AR, C, strings=strings))
+                        self.n_uc, g.AL, g.AR, g.C, strings=strings))
             else:
                 self._excitation_env = (
                     idmrg_excitations.build_excitation_environment(
@@ -2165,8 +2145,8 @@ class Infinite_Many_Body_Chain:
         same source vector every weight is an inner product against.
 
         Backend support mirrors `excitation_energies`: itensor_version=
-        "python" or itensor_version=3, both with gs_method="vumps" and
-        n_uc<=2, on the same kernels.
+        "python" or itensor_version=3, both with gs_method="vumps", on the
+        same kernels.
 
         On a fermionic chain the branches are those of the sector the
         operator reaches. An operator that conserves the fermion parity

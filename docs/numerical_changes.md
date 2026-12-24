@@ -6770,6 +6770,10 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   `Sz` alone on a chain with bosons and spins, raised on DMRG. They work on v3
   and `"python"` (`tests/test_mixed_nf_sector.py`). The v3 extension has to be
   rebuilt.
+- On an infinite chain the excitations, the spectral weights,
+  `apply_operator`, `overlap` and `summps` raised for a cell of more than two
+  sites, and the last three also for a coupling longer than the cell. They work
+  on v3 and `"python"` (`tests/test_infinite_large_cell.py`).
 - `Lindblad_Chain` raised for a chain with fermions or parafermions, and
   takes every site type now (`tests/test_lindblad_fermions.py`).
 - `get_krylov_spectrum` raised in a conserved sector on DMRG. It gives the

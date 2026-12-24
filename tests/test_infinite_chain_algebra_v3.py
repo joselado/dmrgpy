@@ -124,13 +124,3 @@ def test_kpm_finite_window_follows_backend():
                           window_chain_kwargs=dict(itensor_version=3), es=es)
     a, b = spectra[3], spectra["python"]
     assert np.max(np.abs(a - b)) < 1e-3 * max(1.0, np.max(np.abs(b)))
-
-
-def test_multisite_vumps_on_v3_raises():
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"] * 3, itensor_version=3)
-    ic.gs_method = "vumps"
-    ic.maxm = 2
-    ic.set_hamiltonian(sum(ic.SzC[i] * ic.SzC[i + 1] for i in range(2))
-                       + ic.SzC[2] * ic.SzR[0] + 0.5 * ic.SxC[0])
-    with pytest.raises(NotImplementedError):
-        ic.apply_operator(2 * ic.SxC[0])

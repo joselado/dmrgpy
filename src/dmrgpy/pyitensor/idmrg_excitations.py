@@ -24,11 +24,10 @@ algorithm's own truncated environments.
 
 == Scope ==
 
-- n_uc in {1, 2} (matching vumps.py's/infinitechain.py's own overall
-  restriction): a multi-site unit cell is handled entirely inside
-  vumps.py, which groups the n_uc sites into one effective supersite of
-  physical dimension d_g=prod(d_p) before ever building AL/AR/C -- this
-  module only ever sees the already-grouped, single-supersite result.
+- Any n_uc: this module only ever sees the grouped cell, one supersite of
+  physical dimension d_g=prod(d_p). vumps.py solves n_uc in {1, 2} in that
+  form, and vumps.grouped_state folds the per-site tensors of the
+  sequential solver into it.
   Momentum k is per unit cell.
 - Every bond term must have "reach" (supersite separation) exactly 1 after
   grouping -- checked once, inside `vumps.vumps_ground_state` itself

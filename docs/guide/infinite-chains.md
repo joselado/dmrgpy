@@ -164,8 +164,9 @@ momentum $k$ of $\sum_ne^{ikn}c^\dagger_n|\mathrm{GS}\rangle$, and one with
 one fermion less at that of $\sum_ne^{ikn}c_n|\mathrm{GS}\rangle$. So the
 lowest level of a band insulator follows its band, and that of a
 superconductor its quasiparticle energy $E_k$. The calculation needs
-`gs_method="vumps"`, `n_uc` of 1 or 2, and couplings to the neighboring
-cell only. A cheaper and rougher
+`gs_method="vumps"` and couplings to the neighboring cell only. For a longer
+coupling, write the chain on a larger cell. The cell is treated as one site
+here, so the cost grows as the product of its local dimensions. A cheaper and rougher
 estimate, `local_excitation_gap()` with `gs_method="idmrg"`, comes
 out about 10 per cent too high.
 

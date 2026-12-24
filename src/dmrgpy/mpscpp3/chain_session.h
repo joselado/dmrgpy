@@ -7619,6 +7619,27 @@ class Chain
     // DIFFERENT Chain, or to inspect a vumps_load_uniform_state()-loaded
     // state -- requires vumps_ground_state/vumps_load_uniform_state to
     // have been called first on this same Chain.
+    // The per-site tensors of the sequential multi-site solver, for the
+    // Python layer, which groups the cell (pyitensor/vumps.py,
+    // grouped_state): which = 'L', 'R' or 'C'.
+    std::vector<int>
+    vms_dims() const
+        {
+        if (!have_vms_snapshot_)
+            throw ITError("Chain::vms_get_snapshot: called before a "
+                           "multi-site vumps_ground_state");
+        std::vector<int> out;
+        for (auto const& r : vms_rows_) out.push_back(r.d);
+        return out;
+        }
+    int
+    vms_bond() const { return vms_D_; }
+    std::vector<Cplx> const&
+    vms_tensor(char which, size_t p) const
+        {
+        return (which=='L' ? vms_AL_ : which=='R' ? vms_AR_ : vms_C_).at(p);
+        }
+
     void
     vumps_get_snapshot(int& D, int& d_g, std::vector<Cplx>& AL,
                         std::vector<Cplx>& AR, std::vector<Cplx>& C) const
@@ -12060,7 +12081,7 @@ class Chain
         return prev;
         }
 
-    // Groups n_uc<=2 per-sublattice dense automaton rows (idmrg_build_row's
+    // Groups n_uc per-sublattice dense automaton rows (idmrg_build_row's
     // own IdmrgAutomatonRow, S=0/F=1/pending=2.. channel convention) into
     // one single-supersite dense automaton W (Dw,Dw,d_g,d_g) -- C++
     // analogue of pyitensor/vumps.py's own _group_automaton
@@ -12089,29 +12110,37 @@ class Chain
                     rows[0].flat[((size_t)l*rows[0].right_n+r)*d_g*d_g + si*d_g+so];
             return;
             }
-        // n_uc==2
-        int Dleft = rows[0].left_n, Dmid = rows[0].right_n, Dright = rows[1].right_n;
-        if (rows[1].left_n != Dmid || Dleft != Dright)
+        // one site after another: cur holds the first p sites as one
+        IdmrgAutomatonRow cur = rows[0];
+        for (int p=1;p<n_uc;++p)
+            {
+            auto const& next = rows[p];
+            if (next.left_n != cur.right_n)
+                throw std::runtime_error("Chain::vumps_ground_state: internal error -- grouped automaton's "
+                      "channel counts are inconsistent");
+            int Dl = cur.left_n, Dm = cur.right_n, Dr = next.right_n;
+            int d0 = cur.d, d1 = next.d, dg = d0*d1;
+            std::vector<Cplx> flat((size_t)Dl*Dr*dg*dg,Cplx(0,0));
+            for (int l=0;l<Dl;++l)
+            for (int m=0;m<Dm;++m)
+            for (int si0=0;si0<d0;++si0)
+            for (int so0=0;so0<d0;++so0)
+                {
+                Cplx a = cur.flat[((size_t)l*Dm+m)*d0*d0+si0*d0+so0];
+                if (a==Cplx(0,0)) continue;
+                for (int r=0;r<Dr;++r)
+                for (int si1=0;si1<d1;++si1)
+                for (int so1=0;so1<d1;++so1)
+                    flat[((size_t)l*Dr+r)*dg*dg + (si0*d1+si1)*(size_t)dg+so0*d1+so1] +=
+                        a*next.flat[((size_t)m*Dr+r)*d1*d1+si1*d1+so1];
+                }
+            cur.right_n = Dr; cur.d = dg; cur.flat = std::move(flat);
+            }
+        if (cur.left_n != cur.right_n)
             throw std::runtime_error("Chain::vumps_ground_state: internal error -- grouped automaton's "
                   "wraparound channel counts are inconsistent");
-        Dw = Dleft;
-        int d0 = rows[0].d, d1 = rows[1].d;
-        d_g = d0*d1;
-        W.assign((size_t)Dw*Dw*d_g*d_g,Cplx(0,0));
-        for (int l=0;l<Dw;++l)
-        for (int r=0;r<Dw;++r)
-        for (int si0=0;si0<d0;++si0)
-        for (int so0=0;so0<d0;++so0)
-        for (int si1=0;si1<d1;++si1)
-        for (int so1=0;so1<d1;++so1)
-            {
-            Cplx acc(0,0);
-            for (int m=0;m<Dmid;++m)
-                acc += rows[0].flat[((size_t)l*Dmid+m)*d0*d0+si0*d0+so0]
-                     * rows[1].flat[((size_t)m*Dw+r)*d1*d1+si1*d1+so1];
-            int pi = si0*d1+si1, po = so0*d1+so1;
-            W[((l*Dw+r)*d_g+pi)*d_g+po] = acc;
-            }
+        Dw = cur.left_n; d_g = cur.d;
+        W = std::move(cur.flat);
         }
 
     // False if a grouped automaton has any nonzero transition directly

@@ -1540,10 +1540,8 @@ def _multisite_ground_state(sites_uc, W_bulk, n_uc, D, tol, maxiter,
     `W`) have no single-tensor meaning here -- the state IS a list of
     per-site tensors -- so they are filled with the per-site lists and
     `d_g` reports the product it *would* have had. Consumers that need the
-    grouped form (`idmrg_excitations`' tangent-space ansatz, which builds
-    on a single supersite) therefore have to be taught the multi-site form
-    before they can be used at n_uc>2; `excitation_energies` raises for
-    that case rather than silently reading a list as a tensor."""
+    grouped form (`idmrg_excitations`' tangent-space ansatz and the iMPS
+    algebra) read the state through `grouped_state`."""
     from . import vumps_ms
     W_list = vumps_ms.uniform_automaton(
         [W_bulk[p].array for p in range(n_uc)])
@@ -2224,6 +2222,28 @@ class UniformMPS:
         self.eta = eta
 
 
+def grouped_state(state):
+    """The state of the sequential multi-site solver (AL, AR and C as lists
+    over the sites of the cell) with its cell contracted into one site, or
+    `state` itself when it is grouped already. AL[0]..AL[n-1] is an isometry
+    from the left, AR[0]..AR[n-1] one from the right, and the C of the bond
+    between two cells carries one into the other, so this is the mixed gauge
+    of the grouped cell. Its physical dimension is the product over the
+    cell."""
+    if not isinstance(state.AL, (list, tuple)):
+        return state
+    def fold(As):
+        out = np.asarray(As[0])
+        for A in As[1:]:
+            out = np.tensordot(out, A, axes=([2], [0]))
+            out = out.reshape(out.shape[0], -1, out.shape[-1])
+        return out
+    AL, AR, C = fold(state.AL), fold(state.AR), np.asarray(state.C[-1])
+    return UniformMPS(state.sites_uc, state.n_uc, C.shape[0], AL.shape[1],
+                      AL, AR, C, np.tensordot(AL, C, axes=([2], [0])),
+                      getattr(state, "eta", 1.0))
+
+
 # Schmidt values at or below this fraction of the largest are not resolved.
 # The canonicalization of a grown state drops those below 1e-6 (weight 1e-12,
 # `idmrg._psd_sqrt_factor`), so the cut costs it nothing. A state that is not
@@ -2295,7 +2315,8 @@ def imps_sum(result_a, result_b, cutoff=1e-12, maxdim=None):
     left, right, phys = (Index(D, tags="Link"), Index(D, tags="Link"),
                           Index(d_g, tags="Site"))
     B = ITensor((left, phys, right), raw)
-    AL_list, eta = idmrg._canonicalize_periodic([B], 1, cutoff, maxdim)
+    AL_list, eta = idmrg._canonicalize_periodic([B], 1, cutoff, maxdim,
+                                                weighted=True)
     AL_new = idmrg._to_array_lpr(AL_list[0])
     AR_new, C_new, AC_new = _complete_mixed_gauge(AL_new)
     D_new = AL_new.shape[0]
@@ -2378,7 +2399,8 @@ def apply_mpo(result, W_bulk, cutoff=1e-12, maxdim=None):
 
     B = idmrg.grow_by_mpo([W_tensor], [AL_tensor], 1)
     B = [_t_noPrime(b, "Site") for b in B]
-    AL_list_new, eta = idmrg._canonicalize_periodic(B, 1, cutoff, maxdim)
+    AL_list_new, eta = idmrg._canonicalize_periodic(B, 1, cutoff, maxdim,
+                                                    weighted=True)
     AL_new = idmrg._to_array_lpr(AL_list_new[0])
     AR_new, C_new, AC_new = _complete_mixed_gauge(AL_new)
     D_new = AL_new.shape[0]

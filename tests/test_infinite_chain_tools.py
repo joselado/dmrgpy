@@ -360,17 +360,3 @@ def test_itensor_version3_raises_not_implemented():
     with pytest.raises(NotImplementedError, match="python"):
         ic.summps(other)
     assert ic.e0 is None  # no solve was triggered
-
-
-def test_multisite_vumps_state_raises_not_implemented():
-    """A three-site cell runs the sequential multi-site VUMPS solver, whose
-    per-site tensors the grouped iMPS algebra does not take."""
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"] * 3, itensor_version="python")
-    ic.gs_method = "vumps"
-    ic.maxm = 1
-    ic.set_hamiltonian(-5.0 * (ic.SzC[0] + ic.SzC[1] + ic.SzC[2]))
-    ic.gs_energy()
-    with pytest.raises(NotImplementedError, match="multi-site"):
-        ic.apply_operator(2 * ic.SxC[0])
-    with pytest.raises(NotImplementedError, match="multi-site"):
-        ic.overlap(ic)

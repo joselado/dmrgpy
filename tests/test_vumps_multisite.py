@@ -193,12 +193,3 @@ def test_a_doubled_cell_reproduces_the_same_state(backend):
     n6 = [float(np.real(ic6.vev("N", p))) for p in range(6)]
     for p in range(6):
         assert n6[p] == pytest.approx(n3[p % 3], abs=1e-4)
-
-
-def test_excitations_reject_a_large_cell_clearly():
-    """The tangent-space ansatz still expects the grouped single-supersite
-    gauge, so it must say so rather than misread a list of per-site tensors
-    as one tensor."""
-    ic = _tfim(3, D=4, maxiter=50)
-    with pytest.raises(NotImplementedError, match="n_uc>2"):
-        ic.excitation_energies(0.0)

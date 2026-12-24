@@ -501,6 +501,15 @@ NOT drop the string of the odd sector
   (`environment_from_mixed_gauge`). The C++ functions `vumps_excitation_*`
   and `vumps_spectral_*` are not on the public route and have no string
   sector, so do NOT route a fermionic chain to them.
+- The excitations and the iMPS algebra take the state of the sequential solver
+  (`n_uc` > 2, or a coupling longer than the cell, for the algebra only) through
+  `vumps.grouped_state`, which contracts the cell into one site. The isometry
+  check of `idmrg._canonicalize_periodic` lets a deviation pass when its weight
+  in the state is below 1e-8 (`weighted=True`), and makes the tensor isometric:
+  unweighted it refused a converged state with a Schmidt value next to 1e-6. The
+  cell extraction of iDMRG keeps the strict check, since its raw cell is better
+  (`tests/test_idmrg_window_fermionic.py`,
+  `tests/test_infinite_large_cell.py`).
 - `kpm_finite` refuses a window that `mode.py` would send to ED
   (`::test_kpm_finite_refuses_a_window_that_dmrg_cannot_solve`).
 
