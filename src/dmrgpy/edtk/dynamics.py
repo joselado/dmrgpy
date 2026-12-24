@@ -687,6 +687,8 @@ def dynamical_correlator_inv(h0,wf0,e0,A,B,es=np.linspace(-1,10,600),
         delta=3e-2,mode="cv",**kwargs):
   """Calculate a correlation function AB in a frequency window"""
   ## default method
+  if mode=="cv": # every frequency from one Krylov space
+      return es,cv_spectrum(h0,wf0,A,B,np.asarray(es)+e0,delta,**kwargs)/np.pi
 #  iden = np.identity(h0.shape[0],dtype=np.complex128) # identity
   from scipy.sparse import identity
   iden = identity(h0.shape[0],dtype=np.complex128) # matrix to use
@@ -698,14 +700,70 @@ def dynamical_correlator_inv(h0,wf0,e0,A,B,es=np.linspace(-1,10,600),
           g = 1j*(g1-g2)/2.
           op = A@g@B # operator
           o = algebra.braket_wAw(wf0,op) # correlator
-      elif mode=="cv": # correction vector algorithm
-          o1,o2 = solve_cv_pair(h0,wf0,A,B,e+e0,delta=delta,**kwargs)
-          o = 1j*(o1 - o2)/2. # substract
       else: raise ValueError("dynamical_correlator_inv: unknown mode %r, "
                              "use \"full\" or \"cv\"" % (mode,))
       out.append(o)
   return es,np.array(out)/np.pi # return result
 
+
+
+# the largest Krylov space of cv_spectrum
+CV_MAX_KRYLOV = 20000
+
+
+def cv_spectrum(h0,wf0,si,sj,ws,delta,rtol=1e-9):
+    """<wf0|si delta/((w-h0)^2+delta^2) sj|wf0> at every w of ws, for a
+    Hermitian h0: the correction vector (h0-w-i*delta)^-1 sj|wf0>, whose
+    imaginary part this is, solved for all the frequencies at once.
+
+    The Krylov space of h0 from sj|wf0> is the same for every shift
+    w+i*delta, so one Lanczos run serves them all. The residual of each
+    shifted system follows from the last entry of (T-z)^-1 e_1, T the
+    tridiagonal projection of h0, by a recurrence that costs a few
+    operations per step; the run ends when the largest one, relative to the
+    right-hand side, is at most rtol. The vectors are not kept: only their
+    scalar products with si^dagger|wf0> enter. They lose their
+    orthogonality, as those of conjugate gradients do, which adds copies of
+    converged levels to T and leaves the sum as it is."""
+    from scipy.linalg import eigh_tridiagonal
+    from scipy.sparse import csr_matrix
+    b = np.asarray(sj@wf0).reshape(-1)
+    a = np.asarray(np.conjugate(si).T@wf0).reshape(-1)
+    z = np.asarray(ws,dtype=float).reshape(-1)+1j*delta
+    norm = np.linalg.norm(b)
+    if norm==0. or len(z)==0: return np.zeros(len(z),dtype=np.complex128)
+    h = algebra._real_matrix(h0)
+    if h is None: h = h0
+    elif not np.any(np.imag(b)): b = np.ascontiguousarray(np.real(b))
+    h = csr_matrix(h)
+    q,qold,beta = b/norm,0.,0.
+    al,be,c = [],[],[] # diagonal and off-diagonal of T, <a|q_j>
+    g,d = 1.,np.inf # |last entry| of (T-z)^-1 e_1, last pivot of T-z
+    scale = 0.
+    while True:
+        c.append(np.vdot(a,q))
+        r = h@q-beta*qold
+        x = float(np.real(np.vdot(q,r)))
+        r = r-x*q
+        d = x-z-beta**2/d
+        g = g*(beta if al else 1.)/np.abs(d)
+        al.append(x)
+        beta = float(np.linalg.norm(r))
+        scale = max(scale,abs(x)+beta)
+        if beta<=1e-14*scale or beta*np.max(g)<=rtol: break
+        if len(al)==CV_MAX_KRYLOV:
+            import warnings
+            warnings.warn("CVM on ED: the relative residual is still %.1e "
+                    "after %d products with H; take a larger delta"
+                    % (beta*np.max(g),len(al)),RuntimeWarning,stacklevel=4)
+            break
+        be.append(beta)
+        q,qold = r/beta,q
+    t,Y = eigh_tridiagonal(np.array(al),np.array(be))
+    from .polesum import PoleSum
+    s = PoleSum(z.real,delta,len(t),t[0],t[-1])
+    s.add(t,norm*Y[0]*(np.array(c)@Y))
+    return delta*s.result()
 
 
 # dimension from which solve_cv_pair applies H twice and does not square it
