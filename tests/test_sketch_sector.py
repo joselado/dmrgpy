@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy.mps import MPS
 from dmrgpy.mpsalgebra import exponential_dmrg
 from dmrgpy.pyitensor.autompo import AutoMPO
 from dmrgpy.pyitensor.mpobuilder import to_mpo
@@ -76,10 +77,38 @@ def test_applies_and_sums_in_a_sector(kind):
         assert np.linalg.norm(q @ out - n*out) < 1e-12*np.linalg.norm(out)
 
 
+@pytest.mark.parametrize("kind,real", [("spin", True), ("fermion", False)])
+def test_sum_in_the_charge_blocks_of_v3(kind, real):
+    """sum_k (a_k H + b_k)|x_k> on the QN indices of v3, by its overlaps and
+    its norm, which <x_i|H^p|x_k> give with no truncation"""
+    sc, D, _, _ = _chain(kind, version=3, n=6)
+    x = [sc.get_gs()]
+    for _ in range(3):
+        x.append((D*(sc.hamiltonian*x[-1])).normalize())
+    s, h = sc._session, sc.hamiltonian
+    H = sc.toMPO(h)
+    s.set_compress_method("sketch")
+    s.set_sweep_params(64, 10, 1e-13, 0.0)
+    a, b = np.array([1., -2., .5, 0.]), np.array([1., .5, 0., 3.])
+    if not real:
+        a, b = a*np.exp(0.3j), 1j*b
+    y = MPS(sc, cpp_handle=s.combination(
+        H.cpp_handle, [w.cpp_handle for w in x], a, b))
+    G, M, Q = [np.array([[u.dot(w) if o is None else u.aMb(o, w) for w in x]
+                         for u in x]) for o in (None, h, h*h)]
+    ref = M @ a + G @ b
+    n2 = np.vdot(a, Q @ a + M @ b) + np.vdot(b, ref)
+    assert np.max(np.abs([u.dot(y) for u in x] - ref)) < 1e-7
+    assert y.dot(y) == pytest.approx(n2, rel=1e-7)
+    z = sc.vev(sum(sc.Sz if kind == "spin" else sc.N), wf=y.normalize())
+    assert abs(z - (1. if kind == "spin" else 3.)) < 1e-10
+
+
+@pytest.mark.parametrize("version", ["python", 3])
 @pytest.mark.parametrize("kind", ["spin", "fermion"])
-def test_resolvents_in_a_sector_match_ed(kind):
+def test_resolvents_in_a_sector_match_ed(kind, version):
     """BiCGSTAB and the Lanczos basis of ROOTN"""
-    sc, D, _, _ = _chain(kind)
+    sc, D, _, _ = _chain(kind, version=version)
     sc.inverse_solver, sc.compress_method = "bicgstab", "sketch"
     sc.cvm_tol, sc.cvm_nit = 1e-6, 200
     kw = dict(name=(D, D), es=np.array([0.4, 1.2]), delta=0.3)
@@ -119,12 +148,12 @@ def test_combination_is_the_sum_of_its_terms(version):
 
 @pytest.mark.parametrize("kind,version", [("spin", "python"),
                                           ("fermion", "python"),
-                                          ("spin", 3)])
+                                          ("spin", 3), ("fermion", 3)])
 def test_exponential_matches_the_dense_one(kind, version):
-    """exp(tau H)|x>, in a sector on "python": by the Chebyshev expansion for
+    """exp(tau H)|x>, in a sector: by the Chebyshev expansion for
     an imaginary tau, whose truncations a growing exponential of a low state
     would amplify"""
-    sc, D, _, _ = _chain(kind, version=version, sector=version == "python")
+    sc, D, _, _ = _chain(kind, version=version, sector=(kind, version) != ("spin", 3))
     x = D*sc.get_gs()
     ed = sc.get_ED_obj()
     h, d = [np.asarray(ed.get_operator(o).todense())

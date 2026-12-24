@@ -15,9 +15,9 @@
 // coefficient is. Layouts: x(a,s,b), w(k,o,s,r), a sketch S(l,a,k), a right
 // carry P(b,r,c). The s of x may be a pair (s,t) whose second leg the MPO
 // does not touch, which is how a product of two MPOs is a sum of one term
-// (product()). Dense indices only: a sketch has no blocks, so the
-// callers do not come here in a conserved sector. Every error is a C++
-// exception, never ITensor's Error(), which aborts the process.
+// (product()). Dense indices only: the states of a conserved sector go
+// to qnsketch.h. Every error is a C++ exception, never ITensor's Error(),
+// which aborts the process.
 #pragma once
 #include <algorithm>
 #include <cmath>

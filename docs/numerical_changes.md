@@ -6846,6 +6846,14 @@ sector. Where `maxm` cuts, the numbers move within the error of the
 truncation (`tests/test_sketch_sector.py`). `compress_method="deterministic"`
 gives the old ones.
 
+On v3 the same operations in a sector, and KPM and NH-KPM, take a sketch
+inside the charge blocks. The numbers move within the error of the truncation.
+On 12 sites with `kpmmaxm=20` the KPM curve is off ED by 6.9e-4 of the peak on
+spins and 9.5e-4 on fermions, against 5.1e-4 and 9.1e-4 with
+`"deterministic"`. On 30 sites at `maxm=60` a curve takes 12 s against 32 s on
+spins and 25 s against 83 s on fermions. `compress_method="sketch"` does not
+warn there any more.
+
 ## Real-time exponential by a Chebyshev expansion, 2026-12-24
 
 On v3 and `"python"`, `exponential(-1j*t*h, wf)` without `nt` and `nt0`, and
