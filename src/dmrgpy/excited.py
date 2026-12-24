@@ -634,11 +634,55 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
     # kept in the order of rayleigh_ritz, whose tie window is that of the
     # Ritz values of the whole search: a sort of the n returned energies
     # alone (sorteigen) orders a tied level by the noise of MPS
+    es,wf = _polish(self,H,es,wf)
     self.excited_residuals = _measure_nh_residuals(self,H,es,wf)
     return (es,wf)
 
 
-def _measure_nh_residuals(self,H,es,wfs):
+# The steps (1+dt(H-E))^-1 of _polish, dt in the units of nhlevels._unit
+POLISH_DTS = (5.,5.,25.,25.,25.,25.)
+POLISH_ROUNDS = 4
+
+
+def _polish(self,H,es,wfs):
+    """The pairs (es,wfs) of a search whose vectors maxm truncates, brought
+    to the best states of that bond dimension: steps of the resolvent at the
+    energy of each state, and the diagonalization in their span. The vectors
+    of a Krylov space need a larger bond dimension than the eigenstates that
+    they add up to. The new pairs are taken when no residual is larger
+    and no energy moved by more than its old residual allows. v3 and
+    "python", outside a sector."""
+    from .algebra import arnolditk,arpacktk
+    from . import nhlevels
+    if arnolditk.arnoldimode!="DMRG" or len(wfs)==0 or \
+            getattr(self,"conserved_sector",None) or \
+            not hasattr(getattr(self,"_session",None),"implicit_evolve_with"):
+        return es,wfs
+    from .nhdmrg import _residual_scale
+    rscale,e_id = _residual_scale(H.to_terms())
+    Hop = self._session.build_operator(H.to_terms())
+    betas = [dt/nhlevels._unit(H) for dt in POLISH_DTS]
+    old = _measure_nh_residuals(self,H,es,wfs,warn=False)
+    for _ in range(POLISH_ROUNDS):
+        if max(old)<=NH_EXCITED_TOL: break
+        # a converged state stays in the span as it is
+        new = [x if r<=NH_EXCITED_TOL else
+               nhlevels._implicit_steps(self,Hop,x.cpp_handle,betas,1,
+                                        shift=complex(e))[0]
+               for e,x,r in zip(es,wfs,old)]
+        e1,new = arpacktk.rayleigh_ritz(self,H,new)
+        if len(e1)<len(es) or any(
+                abs(a-b)>100.*r*(rscale+abs(a-e_id))
+                for a,b,r in zip(es,e1,old)): break
+        res = _measure_nh_residuals(self,H,e1,new,warn=False)
+        if np.any(res>np.maximum(old,NH_EXCITED_TOL)): break
+        gain = max(res)<0.3*max(old)
+        es,wfs,old = e1,new,res
+        if not gain: break
+    return es,wfs
+
+
+def _measure_nh_residuals(self,H,es,wfs,warn=True):
     """||H x - E x||/(c + |E - e_id|) for every returned pair, with the
     scale of nhdmrg()'s certificate; warns for each one above the
     tolerance of excited_states_non_hermitian."""
@@ -662,6 +706,7 @@ def _measure_nh_residuals(self,H,es,wfs):
             r = np.sqrt(abs(d.dot(d)))
         out.append(r/(rscale+abs(e-e_id)))
     out = np.array(out)
+    if not warn: return out
     if on_mps:
         cause = ("the bond dimension (maxm=%d) or the cutoff (%g) limits "
                  "it, or the search did not converge (maxit=, ncv=)"

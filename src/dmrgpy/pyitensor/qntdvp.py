@@ -25,9 +25,12 @@ environment with RW (or LW with the new right environment). The operators
 LW of the left-to-right half-sweep are those of the right-to-left one, and
 RW of a step those of the next, so each is built once per step.
 
+A non-Hermitian H takes the same step, with the Arnoldi exponential of the
+dense one. The steps of clik.py on a Lindbladian pass no charges and stay
+dense, since it cancels to 1e-8 of its terms (tdvp.IN_PLACE_HERMITIAN).
+
 Not served, and dense as before: METTS (small bonds, and every second
-sample has no definite charge), a non-Hermitian generator (the reason is
-at tdvp.IN_PLACE_HERMITIAN), one-site steps, padded bonds, and a device
+sample has no definite charge), one-site steps, padded bonds, and a device
 backend, where many small kernels cost more than one large one.
 """
 
@@ -38,7 +41,7 @@ from . import qndmrg as _qn
 from . import tdvp
 from .mpscontainer import _link_at
 from .qndmrg import _heff
-from .tdvp import _lanczos_expm_multiply, _shifted
+from .tdvp import _shifted
 
 # False sends every step to the dense route, the reference of
 # tests/test_block_tdvp.py; "always" skips the cost estimate.
@@ -57,14 +60,14 @@ MIN_BOND = 16
 
 # -- the step ---------------------------------------------------------------
 
-def _evolve(left, right, space, mats, coeff, niter, shift):
+def _evolve(left, right, space, mats, coeff, niter, shift, expm):
     """exp(coeff*(H_eff - shift)) on the blocks mats."""
     matvec, offs, dim = _heff(left, right, space)
     x = np.zeros(dim, dtype=complex)
     for Q, (o, r, c) in offs.items():
         if Q in mats:
             x[o:o + r*c] = mats[Q].reshape(-1)
-    x = _lanczos_expm_multiply(_shifted(matvec, shift), x, coeff, niter=niter)
+    x = expm(_shifted(matvec, shift), x, coeff, niter=niter)
     return {Q: x[o:o + r*c].reshape(r, c) for Q, (o, r, c) in offs.items()}
 
 
@@ -72,8 +75,9 @@ class Evolver:
     """The block form of one evolved state under one H, with the
     environments and the block operators one half-sweep hands the next."""
 
-    def __init__(self, st, H):
+    def __init__(self, st, H, hermitian=True):
         self.st, self.H = st, H
+        self.expm = tdvp._krylov_expm(hermitian)
         self.sw = _qn._Sweeper(st, H)
         for j in range(st.n, 1, -1):
             self.sw.extend_right(j)
@@ -131,7 +135,7 @@ class Evolver:
                  if Q in layR]
         theta = _evolve(LW, RW, space,
                         {Q: left[Q] @ right[Q] for Q in left},
-                        -1j*tau, niter, shift)
+                        -1j*tau, niter, shift, self.expm)
         parts, _ = _blocks.split(theta, cutoff, maxdim)
         bond = st.bonds[i] = {Q: len(S) for Q, _, S, _ in parts}
         U = {Q: u for Q, u, _, _ in parts}
@@ -143,7 +147,7 @@ class Evolver:
             if not last:
                 C = _evolve(sw.L[i], RW, [(Q, bond[Q], layR[Q][1])
                                           for Q in sorted(bond)], C,
-                            1j*tau, niter, shift)
+                            1j*tau, niter, shift, self.expm)
             st.set_right_fused(i + 1, C, layR)
         else:
             C = {Q: u*s[None, :] for Q, u, s, _ in parts}
@@ -152,7 +156,7 @@ class Evolver:
             if not last:
                 C = _evolve(LW, sw.R[i], [(Q, layL[Q][1], bond[Q])
                                           for Q in sorted(bond)], C,
-                            1j*tau, niter, shift)
+                            1j*tau, niter, shift, self.expm)
             st.set_left_fused(i, C, layL)
 
 
@@ -171,7 +175,8 @@ def _stored(psi, plans, cache):
     return got[2], got[3]
 
 
-def try_step(psi, H, dt, cutoff, maxdim, niter, shift, tables, cache):
+def try_step(psi, H, dt, cutoff, maxdim, niter, shift, tables, cache,
+             hermitian=True):
     """The step of tdvp.tdvp_step on the charge blocks, writing the result
     into psi, whose centre is on site 1. Returns False, psi untouched, when
     the dense route has to make it: no charge is conserved, the state
@@ -223,7 +228,7 @@ def try_step(psi, H, dt, cutoff, maxdim, niter, shift, tables, cache):
             cache["block_from"] = 1.2*sum(dims)
             return False
     if not isinstance(ev, Evolver):
-        ev = Evolver(st, op)
+        ev = Evolver(st, op, hermitian)
     ev.step(dt, cutoff, maxdim, niter, shift)
     _blocks.write_dense(ev.st, phys, psi)
     cache["block"] = (plans, [psi.A(k) for k in range(1, n + 1)], ev, phys)

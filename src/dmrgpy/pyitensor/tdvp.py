@@ -1271,7 +1271,7 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     double once tau times the energy reaches 700.
 
     `charges`, the blocks.candidate_charges of the chain, lets a two-site
-    step with a Hermitian H run on charge blocks where H conserves one of
+    step run on charge blocks where H conserves one of
     them and psi has one value of it (qntdvp.py). The state is the same up
     to the truncation."""
     if hermitian is None:
@@ -1287,11 +1287,12 @@ def tdvp_step(psi, H, dt, cutoff, maxdim, niter=50, num_center=2,
     # the block form cuts by weight, and so drops the directions of zero
     # weight that an expansion adds for this very step
     expanded, psi.expanded = psi.expanded, False
-    if (charges and num_center == 2 and hermitian and not expanded
+    if (charges and num_center == 2 and not expanded
             and not bk.is_device() and bk.pad_bonds() is None):
         from . import qntdvp
         if qntdvp.try_step(psi, H, dt, cutoff, maxdim, niter, shift, charges,
-                           {} if env_cache is None else env_cache):
+                           {} if env_cache is None else env_cache,
+                           hermitian):
             return psi
     right_env = _stored_right_environments(env_cache, psi, H)
     if num_center == 1:

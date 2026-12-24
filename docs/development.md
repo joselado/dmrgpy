@@ -3862,8 +3862,17 @@ Notable, deliberate implementation details (not bugs to "fix"):
   search for n+6 levels with `ncv=40`, then `arpacktk.rayleigh_ritz`, the
   diagonalization of $H$ in the span of the states with their measured
   overlap matrix (floored at 1e-10 of its largest eigenvalue, vectors
-  formed by the exact MPS sum in groups of four, order by the Ritz tie
-  window of NH-DMRG), and the n lowest kept. It sends the chain's sweep
+  formed by one sketched MPS sum, order by the Ritz tie
+  window of NH-DMRG), and the n lowest kept. The orthogonalization, the
+  implicit shifts and the Ritz vectors are each one weighted sum
+  (`arpacktk._combination`) and not one sum per basis vector. The space kept over a
+  restart is `nev` plus the converged levels, at most half of the rest,
+  counted from `nev` each time as in `znaup2`. On v3 and
+  `"python"` a state whose residual is above 1e-6 then takes six half-sweeps
+  of the resolvent at its own energy (`excited._polish`): the vectors of the
+  Krylov space need a larger bond dimension than the levels, and at
+  `maxm=30` on a 10-site chain the search alone was 1e-4 off where the levels
+  are now 1e-10 off. It sends the chain's sweep
   parameters to the session, caps the Krylov size by the dimension of the
   space (of the conserved sector, counted on the ED object up to 10^4
   states), keeps on `"python"` in a sector only the directions of the
@@ -3903,9 +3912,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   `Many_Body_Chain.nh_gs_method` (a setting, in `sites.SETTINGS` and in
   `method_key`, so a stored answer of one route is never returned for the
   other). The default `"imaginary_time"` is `nhlevels.py`: implicit
-  log-grid steps (`Chain.implicit_step_with`, the steps of
-  `imaginarytime.py` under a given MPO, on v3 and `"python"`) with `H`
-  itself, the shift at the running Re<H>, a Rayleigh-Ritz in the span of
+  log-grid steps (`Chain.implicit_evolve_with`, on v3 and `"python"`,
+  below) with `H` itself, the shift at the running <H>, a complex number, a
+  Rayleigh-Ritz in the span of
   the last 24 states with a residual per Ritz pair from the Gram matrices,
   the Ritz vector of smallest real part among the pairs whose relative
   residual is below the certificate's tolerance, a tie inside NH-DMRG's
@@ -3914,8 +3923,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   are closer than their residuals, since a Ritz value of their mixture can
   lie below both), as one exact weighted sum
   (`Chain.sum_mps_weighted(method="exact")`, the direct sum truncated
-  once), and the left state from the same steps under `H^\dagger`
-  started at the conjugate of the right one. The pair goes through
+  once), and the left state from 18 resolvent steps of `H^\dagger` at
+  $E^*$ that start from the right one (`_left_state`), or the conjugate of
+  the right one when $H^T=H$ is proven. The pair goes through
   `nhdmrg()`'s certificate and is stored by `nhdmrg.store_nh_pair`, the
   storage NH-DMRG uses. The certificate of truncated MPS arithmetic
   (`nhdmrg._certificate`) decides the route: a failed one runs `nhdmrg()`
@@ -3926,10 +3936,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   goes to `gs_energy_nhdmrg` with the same keywords. v2, `julia_live` (its own branch, ITensorNHDMRG.jl), a
   conserved sector and v3 below 3 sites stay on NH-DMRG. The grid is in
   units of the largest coefficient off the identity, so an offset does not
-  shrink it. The cost is two evolutions of 136 implicit steps plus 48 MPO
-  applications for the Gram matrices: on easy chains 6 to 10 times an
-  NH-DMRG solve (10-site PT chain, `maxm=30`: 16 s against 2 s on
-  `"python"`), in exchange for reaching the levels where NH-DMRG stalls
+  shrink it. The cost is one evolution of 117 half-sweeps, plus the left
+  state and the Gram matrices, in exchange for reaching the levels where
+  NH-DMRG stalls
   (every distinct level of smallest real part of that chain up to 16
   sites, 9 of 9 on `"python"` and 8 of 9 on v3 at `maxm=30`; the stored
   pair, a Ritz vector compressed to `maxm`, has to hold all 16 tied
@@ -3937,6 +3946,28 @@ Notable, deliberate implementation details (not bugs to "fix"):
   not at 30, where the better of it and NH-DMRG's pair is kept with a
   warning). `Many_Body_Chain.get_nh_levels()` exposes the Ritz pairs
   themselves. `tests/test_nh_levels.py`.
+- `implicit_evolve_with` (`pyitensor/implicitevol.py`,
+  `Chain::implicit_evolve_with`) makes many implicit steps in one call, for
+  the eigenvectors at the end of an evolution and not for its curve. A step
+  is one half-sweep in place of the two of `implicit_step_with`, the
+  direction alternates, the environments of one step are those of the next,
+  and the right-hand side, the first residual and the shift share their
+  products with H. On `"python"` a real H runs in float64. The bond
+  dimension is `maxm`/4 (16 at least, `EARLY_DIM`) up to `EARLY_TAU`=6,
+  where the random start fills any bond with levels that die out later. A conserved
+  sector on `"python"` keeps `implicit_step_with`. Three things make the
+  result independent of how the levels spread in Im. The shift is the
+  complex <H>. A step is at most `DT_MAX`=6 in the units of the grid, since
+  the factor of a level at a distance Y in Im goes to -1 for $b\,Y\gg1$ and
+  a lower level gains nothing there. Where the levels cannot be far apart in
+  Im the cap is longer, `DT_SPREAD`=18 over the distance: the norms of the
+  terms of $H-H^\dagger$ bound it (`_im_spread`), so a chain with a loss on
+  one site takes 80 steps in place of 117. And a Ritz value below the level taken,
+  with a residual up to `LOW_TOL`, is followed by resolvents at its own
+  value (`_resolve_low`). In exact arithmetic, on random 6-site chains with
+  imaginary parts twice the real ones, the lowest level was missed in 17 of
+  60 runs with the shift at Re <H>, in 18 of 300 with the complex shift, and
+  in none of 300 with all three. `tests/test_implicit_evolver.py`.
 - `nh_gs_method="filter"` (`nhfilter.py`, experimental, row `nh.filter`)
   is a second route to the same pair, by a polynomial in place of
   e^{-tau H}. It is described in "The Chebyshev filter on an ellipse"
@@ -4641,9 +4672,13 @@ reading that `sum_many`'s exact route keeps only the last operand on a
 one-site chain; that is not changed yet.
 
 **The correction vector on charge blocks (`blockresolvent.py`).** The solve of
-`submode="CVM_explicit"` for a Hermitian H sweeps the nonzero blocks of y when
-B|GS> has one value of a conserved charge, with the Lanczos solve and the
-certificate of the dense route. `blockresolvent.ENABLED = False` turns it off.
+`submode="CVM_explicit"` sweeps the nonzero blocks of y when
+B|GS> has one value of a conserved charge, with the local solve (Lanczos for a
+Hermitian H, GMRES for another one) and the certificate of the dense route.
+The cycles of that GMRES get longer when one of them gains less than a factor
+of ten (`implicit.GMRES_GAIN`, also on v3). With 30 vectors they stood still
+for a frequency inside the levels of a non-Hermitian chain, and the sweeps
+then wandered. `blockresolvent.ENABLED = False` turns it off.
 
 **The KPM recursion on charge blocks (`blockkpm.py`).** The Chebyshev vectors
 of a pair whose operators have a definite charge keep it, so the recursion of
@@ -4675,7 +4710,8 @@ blocks and the singular values of all blocks cut together. The block form
 and its environments are kept in the `env_cache` of the trajectory, and the
 caller sees a dense MPS after every step. The dense step runs in every other
 case, and where an estimate of the cost says that the bonds are still too
-small. The state after a truncated evolution is as far from a run at a
+small. A non-Hermitian H takes the block step too, with the Arnoldi
+exponential, and the Lindbladian of `clik.py` stays dense. The state after a truncated evolution is as far from a run at a
 larger bond dimension as that of the dense step (3.29e-6 against 3.28e-6
 in the infidelity on a 12-site Hubbard chain at `maxm=60`)
 (`tests/test_block_tdvp.py`).
@@ -8234,6 +8270,18 @@ automatic spectral-radius estimator yet for a non-Hermitian operator
 (`chain_session.h`'s `maximum_energy()`, used for the Hermitian case,
 runs ordinary variational DMRG on `-H` and is meaningless once `H` isn't
 Hermitian).
+
+Half of the recursion is enough when $H^T=H$ and the left vector is the
+conjugate of the right one, as for $A^T=B$ on a chain with an imaginary
+potential. The moments are derivatives of Chebyshev polynomials of the matrix
+$h=((0,w),(w^\dagger,0))$, so the product identity
+$T_{2m+1}=2T_{m+1}T_m-h$ gives those of order $2m+1$ from the vectors of
+order $m$ and $m+1$ (`pyitensor/nhkpm.py`, `doubled`, and the `symmetric`
+argument of `nhkpm_moments` on v3 and `"python"`). `nonhermitian/kpm.py`
+takes it when `canonical.is_complex_symmetric` proves $H^T=H$ and the
+overlap of the two vectors is one up to `SYMMETRIC_TOL`. On `"python"` the
+recursion runs on charge blocks (`blockkpm.nh_moments`) when the vectors
+have one value of a conserved charge and the bond can reach 64.
 
 On the DMRG side, the `(z*Id-H)/E_max` operator and its dagger are built
 once per frequency as ordinary `MultiOperator`s in Python (`z*identity()

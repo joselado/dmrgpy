@@ -172,3 +172,26 @@ def test_a_product_state_reaches_the_block_step(monkeypatch):
                         lambda self, *a: (count.append(1), step(self, *a)))
     assert run(True) == pytest.approx(dense, abs=1e-4)
     assert 0 < len(count) < 30
+
+
+@pytest.mark.parametrize("model", [_spins, _fermions])
+def test_block_evolution_under_a_non_hermitian_h(model, steps):
+    """The no-jump average and the biorthogonal one after a quench to an H
+    with unequal local losses, against ED."""
+    def curves(mode):
+        c, _, O = model()
+        c.maxm = 64
+        wf = c.get_gs(mode=mode)
+        n = c.Sz if model is _spins else c.N
+        c.set_hamiltonian(c.hamiltonian + sum(
+            (0.3*i - 0.4j*(-1)**i - 0.1j*i)*n[i] for i in range(6)))
+        one = timedependent.evolve_and_measure(
+            c, operator=O, nt=12, dt=0.1, wf=wf, mode=mode)[1]
+        two = c.evolve_and_measure_biorthogonal(O, wf, nt=12, dt=0.1,
+                                                mode=mode)[1]
+        return np.array(one), np.array(two)
+    got = curves("DMRG")
+    assert steps[0] > 30
+    for a, b in zip(got, curves("ED")):
+        assert np.ptp(b.real) > 1e-2
+        assert a == pytest.approx(b, abs=1e-5)

@@ -812,8 +812,8 @@ class Chain:
     def site_dim(self, site):
         return self.sites.dim(site)
 
-    def random_mps(self):
-        return self._default_mps()
+    def random_mps(self, real=False):
+        return self._default_mps(real=real)
 
     def product_mps(self, vecs):
         """The product state with local vector vecs[j-1] on site j (bond
@@ -2202,6 +2202,28 @@ class Chain:
                               krylov=int(krylov), maxiter=int(maxiter),
                               shift_energy=bool(shift_energy),
                               grading=self._grading())
+
+    def implicit_evolve_with(self, H, wf, betas, keep, shift=None, tol=1e-6,
+                             krylov=10, maxiter=100):
+        """The normalized states after the last `keep` of the implicit steps
+        with the coefficients betas, under the MPO H (build_operator):
+        (1 + b(H-s))^-1 (1 - b(H-s)) with s the energy <H> of the state
+        before the step, complex when H is not Hermitian, or, with a
+        complex shift given, the resolvent (1 + b(H-shift))^-1. One
+        half-sweep per step (pyitensor/implicitevol.py). For the
+        eigenvectors at the end of an evolution (nhlevels.py), not for its
+        curve in tau. None in a conserved sector and for a state it does not
+        take, where the caller makes the steps with implicit_step_with."""
+        from . import implicitevol as iev
+        if self._grading() is not None or not iev.available(wf, H):
+            return None
+        ev, out = iev.Evolver(wf, H), []
+        for k, b in enumerate(betas):
+            ev.step(b, shift, self.cutoff, self.maxm, tol=float(tol),
+                    krylov=int(krylov), maxiter=int(maxiter))
+            if k >= len(betas) - int(keep):
+                out.append(ev.mps())
+        return out
 
     def _site_charges(self):
         """The charges a Hamiltonian on these sites may conserve, for the
@@ -3783,7 +3805,8 @@ class Chain:
             basis_ops=basis_ops, seed=seed, niter=niter, tdvp_niter=tdvp_niter,
             njobs=njobs, implicit=implicit, gse_order=gse_order)
 
-    def nhkpm_moments(self, terms_hs, terms_hs_dag, wfa, wfb, n, kpmmaxm, kpmcutoff):
+    def nhkpm_moments(self, terms_hs, terms_hs_dag, wfa, wfb, n, kpmmaxm,
+                      kpmcutoff, symmetric=False):
         """Non-Hermitian KPM (port of NHKPM.jl, see
         mpscpp3/chain_session.h's Chain::nhkpm_moments for the full
         algorithm comment and nonhermitian/kpm.py for the calling
@@ -3793,6 +3816,10 @@ class Chain:
         Python -- one call per requested frequency z). Returns mu_n,
         length n, with mu_n[k] = <wfb|vn_{2k-1}> in the 1-based notation
         of the reference.
+
+        symmetric=True says that hs^T = hs and that wfb is a multiple of
+        conj(wfa). The second half of the moments then follows from the
+        first half of the vectors (nhkpm.doubled), at half the sums.
 
         In a sector the two vectors and those of the recursion are projected
         on it, as in _kpm_moments: E_max bounds H inside the sector, and
@@ -3821,26 +3848,26 @@ class Chain:
                                             project=project)
             _warn_kpm_on_host("this MPO or vector")
 
+        from . import blockkpm, nhkpm
         from .mpsalgebra import sketchable, sketched_sum
         if (self._takes_sketch()
                 and sketchable([(1.0, hs, wfa), (1.0, hsd, wfa)])):
+            if project is None and not _bk.is_device():
+                got = blockkpm.nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm,
+                                          kpmcutoff, self._site_charges(),
+                                          symmetric)
+                if got is not None:
+                    return got
             rng = np.random.default_rng(0)
 
             def add(*terms):
                 return keep(sketched_sum(terms, cutoff=kpmcutoff,
                                          maxdim=kpmmaxm, rng=rng))
-            alpha0 = add((1.0, hsd, wfa))
-            alpha1 = add((2.0, hs, alpha0), (-1.0, None, wfa))
-            vn0, vn1 = wfa, add((2.0, hs, wfa))
-            mu = [inner(wfb, vn0)]
-            for _ in range(1, n):
-                vn0 = add((2.0, None, alpha1), (2.0, hsd, vn1),
-                          (-1.0, None, vn0))
-                alpha0 = add((2.0, hsd, alpha1), (-1.0, None, alpha0))
-                alpha1 = add((2.0, hs, alpha0), (-1.0, None, alpha1))
-                vn1 = add((2.0, hs, vn0), (-1.0, None, vn1))
-                mu.append(inner(wfb, vn0))
-            return mu
+            if symmetric:
+                return nhkpm.doubled(
+                    add, inner, lambda x, y: inner(self.conjugate(x), y),
+                    hs, hsd, wfa, wfb, n)
+            return nhkpm.moments(add, inner, hs, hsd, wfa, wfb, n)
 
         def total(a, b):
             return keep(mps_sum(a, b, cutoff=kpmcutoff, maxdim=kpmmaxm))

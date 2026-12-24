@@ -126,13 +126,14 @@ below.
   (`::test_upper_band_edge_of_an_easy_axis_antiferromagnet`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
-- The sweeps of `CVM_explicit` run on charge blocks (`blockresolvent.py`)
-  when b has one value of a conserved charge; do NOT bound the start y as
+- The sweeps of `CVM_explicit` run on charge blocks (`blockresolvent.py`),
+  for a non-Hermitian H too, when b has one value of a conserved charge; do NOT bound the start y as
   tightly as b (`test_block_resolvent.py`).
 - The KPM recursion runs on charge blocks (`blockkpm.py`) when the vectors
   have one value of a conserved charge and the bond can reach 48; each block
   has its own number of samples, drawn again when it is too small
-  (`test_block_kpm.py`).
+  (`test_block_kpm.py`). So does the non-Hermitian one, from 64 on
+  (`test_nhkpm_recursion.py`).
 - The late sweeps of a plain ground state run on charge blocks
   (`qndmrg.plain_sweeps`), after one dense sweep at the full `maxm`, and only
   when two-site updates can open every charge; do NOT drop that test
@@ -159,8 +160,8 @@ below.
   The excited states of a sector take the same route behind the same guard,
   with the schedule and the stop of the dense sweep from one place,
   `dmrg._PenalizedSchedule` (`test_sector_block_excited.py`).
-- A two-site TDVP step with a Hermitian H runs on charge blocks by itself,
-  with no sector set, when H conserves a charge and the state has one value
+- A two-site TDVP step runs on charge blocks by itself, for a non-Hermitian
+  H too, with no sector set, when H conserves a charge and the state has one value
   of it (`qntdvp.py`). A state that mixes charges takes the dense step, and
   so does the step after a subspace expansion (`test_block_tdvp.py`).
 - The first sweeps of a fresh solve of that route mix H|psi> into the
@@ -770,7 +771,7 @@ back as an ordinary dense MPS after every step. What is load-bearing:
   (`test_block_tdvp.py::test_a_step_after_an_expansion_keeps_its_directions`).
 - `blocks.matvec_costs` decides by an estimate, and it was checked against the
   measured crossover on spins, bosons and fermions. METTS, one-site and CBE
-  steps, non-Hermitian generators, padded bonds and a device stay dense.
+  steps, the Lindbladian, padded bonds and a device stay dense.
 - Fusing the first product of the matvec over the channel groups of one
   block gave nothing (0.47 against 0.49 ms at bond 40, 0.66 against 1.09 ms
   at 64). Do not try it again.

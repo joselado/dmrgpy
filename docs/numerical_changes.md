@@ -6804,3 +6804,37 @@ On v3 and `"python"`, `exponential(-1j*t*h, wf)` without `nt` and `nt0`, and
 numbers move within the truncation: on 20 spins at t=1 the error goes from
 3.9e-5 to 1.0e-5 at `maxm=60` and from 6.7e-4 to 8.0e-4 at `maxm=24`
 (`tests/test_sketch_sector.py::test_exponential_matches_the_dense_one`).
+
+## The imaginary-time route of a non-Hermitian ground state, 2026-12-24
+
+- `gs_energy()` and `get_nh_levels()` of a non-Hermitian H on v3 and
+  `"python"` take other steps to the same levels, so a converged energy moves
+  inside its certificate only (below 1e-5 on the chains tested). What
+  changes is which level is found when the levels spread far in Im (strong
+  loss, imaginary couplings larger than the real ones): the shift is now the
+  complex <H>, and `get_nh_levels()` finds the lowest level where it could
+  miss it before. `gs_energy()` went to NH-DMRG there, in 11 of 40 random
+  6-site chains, and in 1 of 40 now
+  (`tests/test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`).
+
+## The correction vector of a non-Hermitian chain, 2026-12-24
+
+- `CVM_explicit` and `CVM` of a non-Hermitian H on v3 and `"python"`, at
+  frequencies inside its levels: the local solve stood still at a finite
+  residual, and the sweeps did not converge (mostly with a warning). It converges now.
+  On random 8-site chains with complex fields the curves were up to 45
+  percent of their peak off against ED, and are below 1e-6 off
+  (`tests/test_nh_resolvent_sweeps.py`).
+- `submode="KPM"` of a non-Hermitian H with $H^T=H$ and $A^T=B$ takes half
+  of the vectors for the same moments. A curve that `kpmmaxm` truncates moves
+  inside its truncation error, by 3e-5 of its peak on 12 sites at 40.
+- `get_excited_states(n>1)` of a non-Hermitian H on v3 and `"python"`: the
+  states of a search that `maxm` truncates are now brought to the best ones
+  of that bond dimension. On 10 sites at `maxm=30` the energies were 1e-4 to
+  2e-4 off against ED and are 1e-9 off
+  (`tests/test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`).
+- The same search keeps a space of the size that ARPACK keeps from one restart
+  to the next. It returns more copies of a degenerate level, 4 to 6 of a
+  7-fold one where it returned 2, so the list of the n lowest states can
+  change there
+  (`::test_highly_degenerate_level_is_found_several_times`).

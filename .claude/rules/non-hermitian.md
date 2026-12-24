@@ -65,6 +65,18 @@ below.
 - A non-Hermitian `gs_energy()` on DMRG is imaginary time first
   (`nh_gs_method`, `nhlevels.py`), with its pair checked by the certificate
   of `nhdmrg()` (`test_audit_2026_11_21_nh.py`, `test_nh_levels.py`).
+- The steps of that route are half-sweeps with the shift at the complex
+  <H> and no step longer than `nhlevels.DT_MAX`, or than 18 over the bound
+  of the distance of two levels in Im (`_im_spread`), and a lower Ritz value that
+  did not converge is followed (`_resolve_low`). Do NOT shift at Re <H>
+  alone, and do NOT lengthen the steps: levels far apart in Im are then not
+  told apart, and a higher one passes the certificate
+  (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
+  `::test_level_of_a_chain_with_strong_loss`).
+- The left state of an H with H^T != H is the inverse iteration under
+  H^dagger from psir itself, whose overlap with it cannot vanish; the
+  evolution from conj(psir) is the fallback
+  (`test_implicit_evolver.py::test_left_state_by_inverse_iteration`).
 - ED orders a non-Hermitian spectrum by real part first
   (`algebra.eigen_order`), and takes the left state by its eigenvalue
   (`test_audit_2026_11_21_nh.py`).
@@ -84,6 +96,14 @@ below.
   MPS arithmetic decides only the retries and the route. Do NOT store or
   warn on the truncated one, and do NOT route by the exact one
   (`test_audit_2026_12_18b_nhcert.py`).
+- Half of the vectors give all moments of the non-Hermitian KPM when H^T = H
+  and the left vector is the conjugate of the right one (`nhkpm.doubled`). Do
+  NOT take it for any other pair
+  (`test_nhkpm_recursion.py::test_spectrum_against_ed`).
+- The GMRES of the non-Hermitian resolvent makes its cycles longer when they
+  stop to gain. Do NOT go back to a fixed restart: it stood still for a
+  frequency inside the levels, and spectra were up to 50 percent off
+  (`test_nh_resolvent_sweeps.py`).
 - The non-Hermitian KPM returns the density per area of the complex plane,
   with integral <psi_L|A B|psi_R>, through the factor 2/(pi E_max^2) of
   `kpm.spec_from_moments_nh`; E_max sets the resolution only. Do NOT drop
@@ -121,6 +141,12 @@ below.
   |lambda_0| only, and do NOT judge by nk*dt times the gap
   (`test_audit_2026_12_23_lindblad10.py::test_a_steady_state_that_is_not_reached_is_warned`,
   `::test_near_the_identity_lambda_0_is_second_order_in_the_error`).
+- The Arnoldi search of `get_excited_states` makes every linear combination
+  of its basis in one sum (`arpacktk._combination`), and a state it leaves
+  above 1e-6 takes steps of the resolvent at its own energy
+  (`excited._polish`). Do NOT read the accuracy at a small maxm off the
+  search alone
+  (`test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`).
 - The recursive generalized Arnoldi search deflates in the inner product
   of M, with <s|M|s> = 1; do NOT normalize <s|s> = 1 there, which returned
   one level three times for 0.01*M

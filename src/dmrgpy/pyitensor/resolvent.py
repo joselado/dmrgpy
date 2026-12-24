@@ -13,7 +13,8 @@ and P[b] from the overlap environments <y|b> (implicit._galerkin_sweep with
 a0 = z, c0 = -1). Nothing builds an MPO of z - H, and b enters only through
 P[b], so b is used as it is, exactly applied and never compressed. For a
 Hermitian H the local problem is solved by Lanczos (implicit.lanczos_fom),
-and GMRES(30) stays for a non-Hermitian H. Measured on 12 sites of a Kondo
+and GMRES stays for a non-Hermitian H, in cycles of 30 vectors that get
+longer when they gain little (implicit.gmres). Measured on 12 sites of a Kondo
 chain at cvm_maxm 32 and 48, at equal weights: near a pole (omega 0.3)
 Lanczos took 190 products with H_eff per local solve and 23 s and 28 s,
 GMRES(30) 252 products and 34 s and 40 s; away from it (omega 0) Lanczos
@@ -130,9 +131,8 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     can be, so a quantity that is zero by symmetry does not keep the
     sweeps going.
 
-    charges, a blocks.PlainCharges, lets the sweeps of a Hermitian H run
-    on charge blocks when b has one value of a conserved charge
-    (blockresolvent.py); cache is a dict the caller keeps while H and b
+    charges, a blocks.PlainCharges, lets the sweeps run on charge blocks
+    when b has one value of a conserved charge (blockresolvent.py); cache is a dict the caller keeps while H and b
     are the same. The first sweep after an expansion stays dense, since the
     block form would cut the directions that carry no weight yet.
 
@@ -171,13 +171,14 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     y.position(n)
     y.position(1, cutoff=cutoff, maxdim=maxdim)
     blocky = None
-    on_blocks = (hermitian and charges is not None and not bk.is_device()
+    on_blocks = (charges is not None and not bk.is_device()
                  and bk.pad_bonds() is None)
+    gm = None if hermitian else krylov
     if on_blocks:
         from . import blockresolvent
         cache = {} if cache is None else cache
         blocky = blockresolvent.start(y, b, H, z, cutoff, maxdim, charges,
-                                      cache, bra=a, strict=True)
+                                      cache, bra=a, strict=True, krylov=gm)
     if expand is not None and y0 is None and blocky is None:
         start = y
         y = expand(y)
@@ -194,7 +195,7 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
             y, blocky, on_blocks = widen(y), None, False
         if on_blocks and blocky is None and k == int(expanded):
             blocky = blockresolvent.start(y, b, H, z, cutoff, maxdim, charges,
-                                          cache, bra=a)
+                                          cache, bra=a, krylov=gm)
         if blocky is not None:
             blocky.sweep(y, cutoff, maxdim, local_tol, maxiter, stats)
         else:

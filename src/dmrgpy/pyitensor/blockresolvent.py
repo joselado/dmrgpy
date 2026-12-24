@@ -1,11 +1,12 @@
 """The sweeps of the resolvent solve (z - H) y = b on charge blocks.
 
-When a Hermitian H conserves a charge and b = B|GS> has one value of it, so
+When H conserves a charge and b = B|GS> has one value of it, so
 has the correction vector y. A sweep of implicit._galerkin_sweep with
 a0 = z, c0 = -1, b0 = 1, d0 = 0 then runs on the nonzero blocks of every
 tensor (blocks.py reads them off, no conserved sector is needed), with the
-block sweeper and the block operators of qndmrg.py, the same Lanczos solve
-of every bond (implicit.lanczos_fom) and the cut of the dense sweep.
+block sweeper and the block operators of qndmrg.py, the same solve of every
+bond (implicit.lanczos_fom for a Hermitian H, implicit.gmres for another one)
+and the cut of the dense sweep.
 resolvent.resolvent_solve takes it by itself and keeps a dense y.
 """
 
@@ -41,8 +42,8 @@ class Solver:
     """y and b in block form between the sweeps of one solve. start() makes
     it, or returns None when the dense sweep has to run."""
 
-    def __init__(self, y, phys, b, H, z):
-        self.y, self.phys, self.z = y, phys, z
+    def __init__(self, y, phys, b, H, z, krylov=None):
+        self.y, self.phys, self.z, self.krylov = y, phys, z, krylov
         _qn._right_canonicalize(y)
         self.sw = _qn._Sweeper(y, H, degenerate=False)
         for j in range(y.n, 1, -1):
@@ -50,7 +51,7 @@ class Solver:
         self.ov = _qn._Overlap(b, y)
 
     def _local(self, i, local_tol, maxiter):
-        from .implicit import lanczos_fom
+        from .implicit import gmres, lanczos_fom
         st, sw = self.y, self.sw
         layL = _qn._left_layout(st.bonds[i - 1], st.qs[i])
         layR = _qn._right_layout(st.bonds[i + 1], st.qs[i + 1])
@@ -65,8 +66,18 @@ class Solver:
             if Q in st.bonds[i]:
                 x0[o:o + r*c] = (st.left_fused(i, Q, layL)
                                  @ st.right_fused(i + 1, Q, layR)).reshape(-1)
-        x, res, nmv = lanczos_fom(matvec, self.z, rhs, x0, tol=local_tol,
-                                  maxiter=maxiter)
+        if self.krylov is None:
+            x, res, nmv = lanczos_fom(matvec, self.z, rhs, x0, tol=local_tol,
+                                      maxiter=maxiter)
+        else:
+            count = [0]
+
+            def shifted(v):
+                count[0] += 1
+                return self.z*v - matvec(v)
+            x, res = gmres(shifted, rhs, x0, tol=local_tol,
+                           krylov=self.krylov, maxiter=maxiter)
+            nmv = count[0]
         mats = {Q: x[o:o + r*c].reshape(r, c) for Q, (o, r, c) in offs.items()}
         return mats, res, nmv, layL, layR, LW, RW
 
@@ -92,7 +103,7 @@ class Solver:
 
 
 def start(y, b, H, z, cutoff, maxdim, charges, cache, bra=None,
-          strict=False):
+          strict=False, krylov=None):
     """The Solver of (z - H) y = b from the dense y, or None. charges is a
     blocks.PlainCharges, cache a dict kept over the solves with one H, one b
     and one bra, the <a| of G = <a|y>, which has to lie in the charge of b:
@@ -100,7 +111,8 @@ def start(y, b, H, z, cutoff, maxdim, charges, cache, bra=None,
     term of H skips a site: such an H needs no expansion of the start. The
     charge that a term moves does not tell, since it can act on a site
     without moving a charge that H conserves (S^- of a spin coupled to an
-    electron, 0.7 of the peak off when H conserves N_f only)."""
+    electron, 0.7 of the peak off when H conserves N_f only). krylov is
+    None for a Hermitian H (Lanczos), else the length of a GMRES cycle."""
     n = y.length()
     if (not ENABLED or charges is None or not charges.tables or n < 3
             or (ENABLED != "always" and maxdim < MIN_BOND)):
@@ -129,5 +141,5 @@ def start(y, b, H, z, cutoff, maxdim, charges, cache, bra=None,
             block, dense = _blocks.matvec_costs(st, op, w)
             if block > dense:
                 return None
-        return Solver(st, phys, source[name][0], op, z)
+        return Solver(st, phys, source[name][0], op, z, krylov)
     return None

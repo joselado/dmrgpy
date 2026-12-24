@@ -22,6 +22,12 @@ from ..algebra import kpm
 from ..algebra import algebra
 
 
+# The largest 1-|<conj(a)|b>|^2 of the unit vectors a = B|psi_R> and
+# b = A^dagger|psi_L> at which b is read as conj(a). A pair from a solve at
+# the residual 1e-5 has 1e-10.
+SYMMETRIC_TOL = 1e-9
+
+
 def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson"):
     """NH-KPM dynamical correlator for the DMRG backends (itensor_version
@@ -78,9 +84,19 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     wfa = mi*psir
     wfb = mj*psil
     from ..multioperatortk.staticoperator import symbolic
+    from ..multioperatortk import canonical
     ident = multioperator.identity()
     h = symbolic(self.hamiltonian) # its terms, also when set as an MPO
     out = np.zeros(len(es),dtype=np.complex128)
+    # H^T = H and A^T = B: the left vector is the conjugate of the right one,
+    # and half of the recursion gives all moments
+    kwargs = {}
+    if self.itensor_version in (3,"python") and canonical.is_complex_symmetric(h):
+        s = self._session
+        wfc = s.conjugate(wfa.cpp_handle)
+        ov = abs(s.overlap(wfc,wfb.cpp_handle))**2
+        if ov>(1.-SYMMETRIC_TOL)*wfa.dot(wfa).real*wfb.dot(wfb).real>0.:
+            kwargs = {"symmetric":True}
     from ..kpmdmrg import kpm_bond_dimension
     if self.itensor_version=="julia_live":
         # once per call: nhkpm.jl has no GPU route
@@ -105,7 +121,7 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         else:
             mu_n = self._session.nhkpm_moments(hs.to_terms(),
                     hs_dag.to_terms(),wfa.cpp_handle,wfb.cpp_handle,int(n),
-                    kpm_bond_dimension(self),float(self.kpmcutoff))
+                    kpm_bond_dimension(self),float(self.kpmcutoff),**kwargs)
         out[i] = kpm.spec_from_moments_nh(np.array(mu_n),E_max,
                                           kernel=kernel)
     return es,out

@@ -404,6 +404,19 @@ PYBIND11_MODULE(_dmrgcpp, m)
              py::arg("tol")=1E-10,py::arg("krylov")=10,py::arg("maxiter")=100,
              "implicit_step under the MPO H (build_operator) instead of the "
              "chain's own H")
+        .def("implicit_evolve_with",[](Chain& self, MPO const& H, MPS const& wf,
+                std::vector<Cplx> const& betas, int keep, py::object shift,
+                double tol, int krylov, int maxiter) {
+                bool use = !shift.is_none();
+                return self.implicit_evolve_with(H,wf,betas,keep,use,
+                    use ? shift.cast<Cplx>() : Cplx(0.0),tol,krylov,maxiter);
+            }, py::arg("H"),py::arg("wf"),py::arg("betas"),py::arg("keep"),
+             py::arg("shift")=py::none(),py::arg("tol")=1E-6,
+             py::arg("krylov")=10,py::arg("maxiter")=100,
+             "The normalized states after the last `keep` implicit steps under "
+             "the MPO H, one half-sweep each: (1 + b(H-s))^-1 (1 - b(H-s)) "
+             "with s the complex energy of the state, or the resolvent "
+             "(1 + b(H-shift))^-1 (pyitensor/implicitevol.py)")
         .def("product_mps",&Chain::product_mps,py::arg("vecs"),
              "The product state with one local vector per site")
         .def("mps_from_site_arrays",[](Chain& self,
@@ -876,11 +889,13 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("nhkpm_moments",[](Chain& self, std::vector<PyTerm> const& terms_hs,
                                std::vector<PyTerm> const& terms_hs_dag,
                                MPS const& wfa, MPS const& wfb, int n,
-                               int kpmmaxm, double kpmcutoff) {
+                               int kpmmaxm, double kpmcutoff, bool symmetric) {
                 return self.nhkpm_moments(terms_from_python(terms_hs),
-                    terms_from_python(terms_hs_dag),wfa,wfb,n,kpmmaxm,kpmcutoff);
+                    terms_from_python(terms_hs_dag),wfa,wfb,n,kpmmaxm,kpmcutoff,
+                    symmetric);
             }, py::arg("terms_hs"),py::arg("terms_hs_dag"),py::arg("wfa"),
                py::arg("wfb"),py::arg("n"),py::arg("kpmmaxm"),py::arg("kpmcutoff"),
+               py::arg("symmetric")=false,
                "Non-Hermitian KPM biorthogonal Chebyshev moments; "
                "terms_hs/terms_hs_dag are the z-shifted, rescaled operator "
                "(z*Id-H)/E_max and its dagger, see nonhermitian/kpm.py")

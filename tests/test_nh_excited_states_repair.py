@@ -161,12 +161,13 @@ def test_closed_krylov_space_then_implicit_restarts():
     assert np.all(ch.excited_residuals < 1e-8)
 
 
-def test_highly_degenerate_level_is_reported():
+def test_highly_degenerate_level_is_found_several_times():
     """A ferromagnet with a complex coupling on 6 sites, lowest level
-    7-fold. One Arnoldi search finds two or three copies, and some of its
-    states pass the Ritz bound with residuals of 3e-3 to 1e-2, as before
-    this change (the same numbers with the code of 2026-11-29): the
-    measured residual is what makes it loud."""
+    7-fold, ED vectors. One Arnoldi search holds one copy of a level and
+    rounding brings the others in, so how many come is not fixed, but every
+    state returned is an eigenstate. With a kept space that grew from one
+    restart to the next the search ended with two copies and higher levels
+    in place of the others."""
     sc = spinchain.Spin_Chain(["S=1/2"] * 6)
     h = 0
     for i in range(5):
@@ -174,10 +175,11 @@ def test_highly_degenerate_level_is_reported():
         h = h + (-1 + 0.5j) * ss - 0.5j * 0.25
     sc.set_hamiltonian(h)
     arnolditk.arnoldimode = "ED"
-    np.random.seed(0)
-    with pytest.warns(RuntimeWarning, match="not an eigenstate"):
-        sc.get_excited_states(n=8, ncv=30)
-    assert np.max(sc.excited_residuals) > 1e-6
+    for seed in range(3):
+        np.random.seed(seed)
+        es, _ = sc.get_excited_states(n=8, ncv=30)
+        assert np.max(sc.excited_residuals) < 1e-6
+        assert np.sum(np.abs(es + 1.25) < 1e-6) >= 3
 
 
 def _basis_state(ch, k):
@@ -446,6 +448,12 @@ def test_python_sector_above_lower_sectors_is_refused_or_right(nsites):
     ed, _ = nonreciprocal_chain(nsites)
     ed.set_conserved_sector(Nf=2)
     ref = ed.get_excited(mode="ED", n=2)
+
+    def same(es):
+        # the second level is a complex pair, tied in Re up to the noise
+        return (np.allclose(np.real(es), ref.real, atol=1e-6)
+                and np.allclose(np.abs(np.imag(es)), np.abs(ref.imag),
+                                atol=1e-6))
     np.random.seed(0)
     ch, h = chain("python")
     try:
@@ -453,7 +461,36 @@ def test_python_sector_above_lower_sectors_is_refused_or_right(nsites):
     except RuntimeError as err:
         assert "states of the sector" in str(err)
     else:
-        assert np.allclose(es, ref, atol=1e-6)
+        assert same(es)
     if cppext.available(3):
         ch, h = chain(3)
-        assert np.allclose(ch.get_excited(n=2), ref, atol=1e-6)
+        assert same(ch.get_excited(n=2))
+
+
+@pytest.mark.parametrize("version", [
+    pytest.param(3, marks=pytest.mark.skipif(
+        not cppext.available(3),
+        reason="requires the compiled mpscpp3 (ITensor v3) extension")),
+    "python"])
+def test_states_at_a_bond_dimension_that_truncates_the_krylov_space(version):
+    """The Krylov vectors need more bonds than the levels: at maxm=20 of 32
+    the search alone was 1e-3 off, and the resolvent steps at the end bring
+    the levels to the accuracy that maxm allows."""
+    n = 10
+    sc = spinchain.Spin_Chain(["S=1/2"] * n)
+    setup_backend(sc, version)
+    sc.set_hamiltonian(sum(a[i] * a[i + 1] for a in (sc.Sx, sc.Sy, sc.Sz)
+                           for i in range(n - 1)) + 0.3j * sc.Sz[0])
+    sc.maxm = 20
+    np.random.seed(1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        es, wfs = sc.get_excited_states(n=4)
+    from scipy.sparse import csc_matrix
+    from scipy.sparse.linalg import eigs
+    h = csc_matrix(sc.get_ED_obj().get_hamiltonian())
+    ref = eigs(h, k=10, sigma=-4.0)[0]
+    ref = ref[np.argsort(np.round(ref.real, 8))][:4]
+    for e in ref:
+        assert np.min(np.abs(es - e)) < 1e-6
+    assert np.max(sc.excited_residuals) < 1e-3
