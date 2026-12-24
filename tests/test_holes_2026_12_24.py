@@ -1,6 +1,7 @@
 """Combinations of settings and methods that raised, or gave a wrong
 number, though the physics allows them (2026-12-24). Every reference is ED
 or a dense matrix."""
+import pickle
 import warnings
 
 import numpy as np
@@ -378,3 +379,30 @@ def test_quench_correlator_refuses_a_non_hermitian_chain(version):
     y = [timedependent.evolution_DC(sc, name=(A, B), nt=5, dt=0.1, mode=m)[1]
          for m in ("ED", "DMRG")]
     assert np.abs(y[0] - y[1]).max() < 1e-5
+
+
+@pytest.mark.parametrize("case", ["terms", "mpo", "sector"])
+@pytest.mark.parametrize("version", BACKENDS)
+def test_pickle_of_a_solved_chain_and_its_states(version, case):
+    """A solved chain, an operator and a state of it, which a process of a
+    parallel scan returns, keep their expectation values"""
+    sc, h, A, B = _spins(version, n=5)
+    if case == "mpo":
+        h = _set_as_mpo(sc, h)
+    if case == "sector":
+        sc.set_conserved_sector(Sz=1)
+    e = sc.gs_energy()
+    wf = (A + 0.4*B)*sc.get_gs()
+    O = sc.toMPO(A*B)
+    ref = [wf.dot(wf), wf.dot(h*wf), wf.dot(O*wf)]
+    sc.stored = wf  # a state that the chain itself holds
+    for data in ((sc, wf, O), (wf, sc, O), (O, wf, sc)):
+        out = pickle.loads(pickle.dumps(data))
+        c = [x for x in out if isinstance(x, type(sc))][0]
+        w = [x for x in out if isinstance(x, type(wf))][0]
+        P = [x for x in out if isinstance(x, type(O))][0]
+        assert w.MBO is c and c.stored is w
+        new = [w.dot(w), w.dot(h*w), w.dot(P*w)]
+        assert np.abs(np.array(new) - np.array(ref)).max() < 1e-9
+        assert c.gs_energy() == pytest.approx(e, abs=1e-8)
+        assert abs(sc.overlap(wf, w) - ref[0]) < 1e-9

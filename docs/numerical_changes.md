@@ -6664,6 +6664,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   `::test_entropy_of_two_modes_of_a_spinful_chain`);
 - `hadamard_product`, `elementwise_map` and `get_participation_entropy` in
   a conserved sector (`::test_elementwise_products_in_a_sector`);
+- `pickle` of a solved v3 chain, of its states and of its `toMPO` operators,
+  which a parallel scan returns
+  (`::test_pickle_of_a_solved_chain_and_its_states`);
 - `get_correlation_matrix` and what is built on it, in a sector that fixes
   $S^z$ of a native Hubbard chain, and with `basis="Nambu"` in every sector
   (`::test_correlation_matrix_of_a_hubbard_sector`);

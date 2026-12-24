@@ -88,11 +88,40 @@ class MPS():
         # cost. No call site needs auditing for performance on that
         # basis; only for the correctness question above (does the
         # handle need to stay independent of whatever produced it).
-        out = _shallow_copy(self)
+        out = _shallow_copy(self) # __copy__ below
         out.name = name
         if self.cpp_handle is not None and hasattr(self.cpp_handle,"copy"):
             out.cpp_handle = self.cpp_handle.copy()
         return out
+    def __copy__(self):
+        out = self.__class__.__new__(self.__class__)
+        out.__dict__.update(self.__dict__)
+        return out
+    def __getstate__(self):
+        """A state of a v3 session pickles as its site arrays"""
+        state = dict(self.__dict__)
+        from . import mpsinterop
+        if mpsinterop.kind(self) in (2,3):
+            state["_pickled_arrays"] = (mpsinterop.export_arrays(self),
+                    mpsinterop.in_sector_storage(self))
+            state["cpp_handle"] = None
+        return state
+    def __setstate__(self,state):
+        self.__dict__.update(state)
+        if "_pickled_arrays" not in state: return
+        # its chain may hold it, and is then restored after it
+        if self.MBO.__dict__.get("_session") is None:
+            self.MBO.__dict__.setdefault("_pickled_states",[]).append(self)
+        else: self._restore()
+    def _restore(self):
+        """The handle of a pickled state, on the session of its chain"""
+        from . import mpsinterop
+        arrays,sector = self.__dict__.pop("_pickled_arrays")
+        wf = mpsinterop._dense_from_arrays(self.MBO,arrays)
+        if sector:
+            try: wf = mpsinterop.native(self.MBO,wf)
+            except mpsinterop.SectorWeightError: pass # of another sector
+        self.cpp_handle = wf.cpp_handle
     def __deepcopy__(self,memo):
         """Defer to copy(): see the note there for why copy() itself
         already does exactly the right thing per backend (a shallow copy

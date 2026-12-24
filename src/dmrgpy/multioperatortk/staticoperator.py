@@ -303,6 +303,13 @@ class StaticOperator():
         # deepcopy would also choke on the handle, which has no
         # pickle/deepcopy support.
         return _shallow_copy(self)
+    def __copy__(self):
+        out = self.__class__.__new__(self.__class__)
+        out.__dict__.update(self.__dict__)
+        return out
+    def __getstate__(self):
+        """The recipe pickles, and the MPO is built when it is read"""
+        return dict(self.__dict__,_handle=None,_stamp=(None,None))
     def __deepcopy__(self,memo):
         return self.copy()
     def trace(self):
