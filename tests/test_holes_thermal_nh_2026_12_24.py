@@ -142,3 +142,22 @@ def test_thermal_two_particle_density_matrix(version, sector):
         c.vev(0.5*(N*N - N), T=T, mode="ED"), abs=1e-9)
     got = c.get_two_particle_density_matrix(T=T)
     assert np.max(np.abs(got - exact)) < 1e-5
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_specific_heat_from_the_energy_fluctuation(version):
+    """T^2 dE/dT, from the levels"""
+    T = 0.5
+    c = spinchain.Spin_Chain(["S=1/2", "S=1", "S=1/2", "S=1/2"],
+                             itensor_version=version)
+    c.maxm = 60
+    c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(3)) + 0.4*c.Sz[1])
+    E = np.linalg.eigvalsh(c.get_ED_obj().get_operator(
+        c.hamiltonian).toarray())
+    p = np.exp(-(E - E[0])/T)
+    p = p/np.sum(p)
+    exact = np.sum(p*E**2) - np.sum(p*E)**2
+    assert exact > 0.1
+    for mode in ("ED", "DMRG"):
+        assert c.gs_energy_fluctuation(T=T, mode=mode)**2 == pytest.approx(
+            exact, abs=1e-5)

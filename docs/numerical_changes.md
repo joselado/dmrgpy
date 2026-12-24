@@ -6851,6 +6851,11 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   next one).
 - `get_two_particle_density_matrix(T=T)` raised, and is the thermal average
   now, on v3, `"python"` and ED, also in a conserved sector.
+- `gs_energy_fluctuation(T=)` raised on DMRG and worked on ED. It is
+  $\sqrt{\langle(H-\langle H\rangle_T)^2\rangle_T}$ on both, so its square
+  over $T^2$ is the specific heat. `get_participation_entropy(T=, mode="ED")`
+  returned the number of the ground state, and raises `TypeError` now as DMRG
+  does.
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

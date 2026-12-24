@@ -1955,7 +1955,9 @@ class Many_Body_Chain():
       """Compute the energy fluctuation sqrt(|<H^2>-<H>^2|), a measure of
       how sharply the computed state is an eigenstate of H (~0 when it
       is). This is the total, extensive; gs_energy(maxde=...) compares
-      this number divided by the number of sites with maxde."""
+      this number divided by the number of sites with maxde. With T= it
+      is the fluctuation in the thermal state, and its square over T^2 the
+      specific heat."""
       # Forward the kwargs. They used to be accepted and dropped on the
       # floor -- development.md 4.10's "**kwargs with no consumer" --
       # so gs_energy_fluctuation(mode="ED") returned the DMRG number
@@ -1968,18 +1970,19 @@ class Many_Body_Chain():
                   "power itself")
       h = self.get_hamiltonian()
       mode = self.get_mode(mode=kwargs.get("mode","DMRG"))
-      if mode=="DMRG" and self.itensor_version in (2,3,"python","julia_live"):
+      if mode=="DMRG" and not kwargs.get("T") \
+              and self.itensor_version in (2,3,"python","julia_live"):
           # <H^2>-<H>^2 through vev(npow=2) truncated H|psi> to maxm and
           # was set by that truncation rather than by the state (2026-09-24c
           # audit, finding 7); see vev.energy_variance. julia_live went
           # through vev(dh*dh), an O(L^2)-term square, before its vev took
           # npow= and wf=
-          unknown = set(kwargs)-{"mode","wf"}
+          unknown = set(kwargs)-{"mode","wf","T"}
           if unknown:
               raise TypeError("gs_energy_fluctuation() got unexpected "
                       "keyword argument(s) "+", ".join(sorted(unknown)))
           return np.sqrt(np.abs(vev.energy_variance(self,h,wf=kwargs.get("wf"))))
-      # the same quantity on ED: <(H-<H>)^2> rather than <H^2>-<H>^2,
+      # the same quantity on ED and at T>0: <(H-<H>)^2> rather than <H^2>-<H>^2,
       # whose roundoff floor (about 1e-7 on an 8-site chain, where E0^2 is
       # 11) sits far above the fluctuation of a converged state
       from . import multioperator
