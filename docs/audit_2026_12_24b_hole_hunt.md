@@ -49,7 +49,7 @@ was mostly read. `models` got no slot, so the main session ran its two scripts l
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `realtime`
 
-**Status**: OPEN. The integrator behind `"TEBD"` in TDZ and the default dt of `"MPO"` are a choice of the author.
+**Status**: FIXED. NUMBERS CHANGE. The default dt of the Taylor step follows its error and the band width, and `"TEBD"` takes the TDVP step in TDZ, with a warning. At most 7.2e-3 of the peak off on 6 and 24 sites. `tests/test_audit_2026_12_24_hunt.py::test_default_time_step_of_the_second_order_integrators`.
 
 **Where**: src/dmrgpy/tdz.py: the else branch of _advance_complex_time_step (evolve_taylor_step, reached for "TEBD" and "MPO"); src/dmrgpy/tdz.py dynamical_correlator_tdz (time_step gives the default dt, and only LAST_ORDER_TOL is checked). The drift guard that is missing here is src/dmrgpy/timedependent.py:323 (TAYLOR_DRIFT), _check_taylor_drift and _taylor_step_drift
 
@@ -104,7 +104,7 @@ python J=4 delta=0.4 TEBD TDZ max error 3.0e+08 of the peak; highest point 2.539
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `realtime`
 
-**Status**: OPEN. The default dt of TEBD is a choice of the author; the constant of the error law comes from one model.
+**Status**: FIXED. NUMBERS CHANGE. The default dt follows the error law of the reviewer, whose constant was checked on five chains (0.001 to 0.026, against the 0.07 used). At most 2.9e-3 of the peak off on 6 and 24 sites. `tests/test_audit_2026_12_24_hunt.py::test_default_time_step_of_the_second_order_integrators`.
 
 **Where**: src/dmrgpy/timedependent.py: time_step (constants DEFAULT_DT, REACH_PHASE), called by dynamical_correlator for every tevol_method; the consumers are quench_tebd in src/dmrgpy/pyitensor/chain.py and in src/dmrgpy/mpscpp3/chain_session.h:3280
 
@@ -1070,7 +1070,7 @@ Not recorded before: finding 159 of docs/audit_2026_12_23_hole_hunt.md is the sa
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `infinite`
 
-**Status**: OPEN. The cure of the reviewer was tried on the grouped `"python"` solver only.
+**Status**: FIXED on both backends and both solvers. Wrong solves at maxm=4: 0 of 986 and 0 of 253 (3-site cell) on v3, 0 of 181 and 0 of 47 on `"python"`. `tests/test_audit_2026_12_24_hunt.py::test_vumps_does_not_end_in_the_false_vacuum`.
 
 **Where**: src/dmrgpy/pyitensor/vumps.py:1124 (_rung_settled, used by the attempt loop of vumps_ground_state) and the same loop in src/dmrgpy/pyitensor/vumps_ms.py (ground_state, rung, about line 1105); v3: src/dmrgpy/mpscpp3/chain_session.h:305 (settled), 7278-7281 (grouped solver), 12409-12412 (sequential solver)
 
@@ -1754,7 +1754,7 @@ B. one particle, X = position 0..10 on 11 sites, uniform hopping
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `spectra`
 
-**Status**: OPEN. The cure changes the numbers of every band narrower than 10 delta and needs C++.
+**Status**: FIXED on ED, v3 and `"python"`. On `julia_live` a narrow band is right, and a sector of one energy level still raises (a `BoundsError` of the QN tensors, a division by zero before). NUMBERS CHANGE for bands narrower than 10 delta. `itensor_version=2` and `kpm_energy_truncate=True` keep the old scale. `tests/test_audit_2026_12_24_hunt.py::test_kpm_of_a_space_with_one_energy_level`.
 
 **Where**: src/dmrgpy/edtk/dynamics.py:279-303 (half = width*kpm_scale = 0), src/dmrgpy/algebra/kpm.py:663 (x/scale), src/dmrgpy/pyitensor/chain.py:4195 (_scaled_hamiltonian), src/dmrgpy/mpscpp3/chain_session.h:16715-16729 (scaled_hamiltonian)
 

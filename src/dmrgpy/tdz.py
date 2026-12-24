@@ -49,7 +49,7 @@ from . import operatornames
 from . import multioperator
 from .timedependent import _fourier_transform_correlator
 from .timedependent import lehmann_density_from_one_sided
-from .timedependent import time_step
+from .timedependent import time_step, step_integrator
 
 _MAX_SUPPORTED_ORDER = 4  # explicit Appendix-B g^(n) formulas only go this far
 
@@ -157,6 +157,10 @@ def _reconstruct_real_axis(alpha0, n_max, Jn, phi):
     return phi[0] + gsum
 
 
+# The methods that take the two-site TDVP step here
+_TWO_SITE = ("TDVP", "AUTO", "TEBD")
+
+
 def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False, reuse=None):
     """
     One complex-time evolution step of size dz (a possibly-complex
@@ -187,12 +191,10 @@ def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False, reuse=None):
     expansion at every step (pyitensor/cbe.py, mpscpp3/cbe.h), through
     Chain.tdvp_cbe_step.
 
-    self.tevol_method="AUTO" behaves exactly like "TDVP" here: TEBD has no
-    complex-time counterpart on any backend at all (there is no bond-gate
-    analogue of an imaginary/complex time step), so "AUTO" has nothing to
-    try-and-fall-back-from for this submode -- it just reduces to "TDVP"
-    directly rather than falling through to the "else" MPO-Taylor branch
-    the way an unrecognized/inapplicable tevol_method otherwise would.
+    self.tevol_method="AUTO" and "TEBD" behave exactly like "TDVP" here:
+    no session has a TEBD step of complex time. "TEBD" took the MPO-Taylor
+    step until 2026-12-24, which is unstable at a step made for TDVP;
+    dynamical_correlator_tdz warns about the switch.
 
     julia_live honors self.tevol_method too, through its own branch below
     ("TDVP"/"TDVP_GSE"/"AUTO" implemented, the last as an alias for
@@ -211,7 +213,7 @@ def _advance_complex_time_step(self, Hop, wf, dz, do_gse=False, reuse=None):
     if self.itensor_version=="julia_live":
         from .mpsjulialive.timedependent import advance_complex_time_step
         return advance_complex_time_step(self,Hop,wf,dz,do_gse=do_gse)
-    if self.itensor_version in (3, "python") and self.tevol_method in ("TDVP","AUTO"):
+    if self.itensor_version in (3, "python") and self.tevol_method in _TWO_SITE:
         handle = self._session.tdvp_step(Hop.cpp_handle, wf.cpp_handle, dz,
                                          **(reuse or {}))
     elif self.itensor_version in (3, "python") and self.tevol_method == "TDVP_CBE":
@@ -245,7 +247,7 @@ def _start_expansion_steps(self, wf):
     TDVP_GSE expands by its own rule, and MPO-Taylor is left as it is."""
     if self.itensor_version not in (3, "python", "julia_live"):
         return 0
-    if self.tevol_method not in ("TDVP", "AUTO", "TDVP_CBE"):
+    if self.tevol_method not in _TWO_SITE+("TDVP_CBE",):
         return 0
     from .timedependent import (_skips_a_site, _below_full_bonds,
                                 START_GSE_STEPS)
@@ -441,7 +443,12 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
     # instead of raising the TypeError that names the problem.
     name = operatornames.str2MO(self, name, i=i, j=j,
             require_symbolic_for="submode='TDZ'")
-    dt, reach = time_step(self, name, i, j, dt, "TDZ", delta=delta)
+    if self.tevol_method == "TEBD" and self.itensor_version in (3, "python"):
+        warnings.warn("submode='TDZ': tevol_method='TEBD' has no step of "
+                "complex time, two-site TDVP is used", RuntimeWarning,
+                stacklevel=4)
+    dt, reach = time_step(self, name, i, j, dt, "TDZ", delta=delta,
+            integrator=step_integrator(self, "TDZ"), periods=damping_periods)
     if nt is None:
         if tmax is None: nt = int(damping_periods/delta/dt)
         else: nt = int(tmax/dt)

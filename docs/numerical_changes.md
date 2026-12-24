@@ -7112,3 +7112,19 @@ on the small ones, and from
   the native one had it at the energy of an isolated orbital (0.36 of the peak
   on 4 sites). A space that passes the new check gives the same numbers
   (`tests/test_kondo_task_space.py`).
+- `submode="TD"` and `"TDZ"` with `tevol_method="TEBD"` or `"MPO"`, and `"TD"`
+  and `"TDZ"` on `itensor_version=2`: the default `dt` is shorter, so that the
+  second-order error stays near or below 1e-2 of the peak. It was up to 8.6e-2
+  with no warning on 6 sites, and TDZ blew up on 24 sites. `"TDZ"` with `"TEBD"`
+  takes the TDVP step and warns; it took the MPO step. These calls take longer. TDVP,
+  the default on v3 and `"python"`, does not change
+  (`tests/test_audit_2026_12_24_hunt.py::test_default_time_step_of_the_second_order_integrators`).
+- `submode="KPM"` on a band narrower than 10 `delta`: the line has the width
+  `delta`. It was narrower and higher (a peak of 1.50 goes to 1.32 at a band of
+  4.7 `delta`). A space of one energy level gives its line, and not 0 on ED or
+  NaN on v3. `itensor_version=2` and `kpm_energy_truncate=True` keep the old
+  scale (`test_kpm_of_a_space_with_one_energy_level`).
+- VUMPS takes at least 10 starts at bond dimensions 1 and 2. At `maxm=4`, 5% of
+  the solves of an Ising chain in a small longitudinal field ended in the
+  metastable state, and 0 of 1467 do now, on both backends and both solvers
+  (`test_vumps_does_not_end_in_the_false_vacuum`).

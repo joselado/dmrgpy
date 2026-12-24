@@ -3646,7 +3646,7 @@ class Chain:
         if self.kpm_energy_truncate:
             scaled_H, emin, emax, scale = self._scaled_hamiltonian_gs_anchored(kpm_scale)
         else:
-            scaled_H, emin, emax, scale = self._scaled_hamiltonian(kpm_scale)
+            scaled_H, emin, emax, scale = self._scaled_hamiltonian(kpm_scale, delta)
         # The calibrated moment count every KPM route in this codebase
         # shares (algebra/kpm.py::polynomials_for_broadening): 1/scale is
         # the physical half-width of the interval the spectrum was
@@ -4192,7 +4192,12 @@ class Chain:
                 wfs[i] = wf
         return wfs
 
-    def _scaled_hamiltonian(self, kpm_scale):
+    def _scaled_hamiltonian(self, kpm_scale, delta=0.0):
+        """(H scaled onto the Chebyshev interval, emin, emax, scale). A band
+        narrower than 10*delta, delta the broadening, is scaled as one of
+        that width about its own centre: the line keeps the width delta, and
+        a space of one energy level is no division by zero. emin and emax
+        stay the band edges, which fix the energy axis."""
         emin = self._minimum_energy()
         emax = self._maximum_energy()
         shift = -(emin + emax) / 2.0
@@ -4200,7 +4205,7 @@ class Chain:
         ampo.add(shift, "Id", 1)
         shift_mpo = to_mpo(ampo, cutoff=_BUILD_CUTOFF, maxdim=self.mpomaxm)
         m = mps_sum(self.H, shift_mpo, cutoff=self.cutoff, maxdim=self.mpomaxm)
-        scale = 1.0 / ((emax - emin) * kpm_scale)
+        scale = 1.0 / (max(emax - emin, 10.0 * delta) * kpm_scale)
         m = m * scale
         return m, emin, emax, scale
 

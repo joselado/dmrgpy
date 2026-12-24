@@ -1430,7 +1430,7 @@ COMPRESS_METHODS = ("auto", "deterministic", "sketch")
 SKETCH_APPLY_BOND = 3
 SKETCH_SUM_STATES = 3
 SKETCH_SUM_STATES_SECTOR = 4    # with the projection on the sector
-SKETCH_PRODUCT_BOND = 100
+SKETCH_PRODUCT_BOND = 25
 
 
 def sketchable(terms):

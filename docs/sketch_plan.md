@@ -12,7 +12,7 @@ missing routes, then speed, then new methods.
 Under `compress_method="auto"` the sketch takes a truncated sum that
 contains an MPO-MPS product from the sizes `SKETCH_APPLY_BOND` (3 on both
 backends), `SKETCH_SUM_STATES` (3 on `"python"`, 2 on v3) and
-`SKETCH_PRODUCT_BOND` (100; on v3 1 since the 2026-12-18b hunt). On `"python"` and v3 this covers KPM, NH-KPM,
+`SKETCH_PRODUCT_BOND` (25 since 2026-12-24; on v3 1 since the 2026-12-18b hunt). On `"python"` and v3 this covers KPM, NH-KPM,
 BiCGSTAB, the residual of a linear solve, ROOTN's Lanczos basis, the CLIK
 residuals, every `apply_operator` (so `A*wf`, `exponential()` and each
 factor of the Taylor anneal of the purification), and on v3 also the

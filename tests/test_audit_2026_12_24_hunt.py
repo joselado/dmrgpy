@@ -4,8 +4,8 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import (cppext, fermionchain, functionfit, gap, nrgspectral,
-                    spinchain, timedependent)
+from dmrgpy import (cppext, fermionchain, functionfit, gap, infinitechain,
+                    nrgspectral, spinchain, timedependent)
 from dmrgpy.padetk import bruteforcepade
 
 BACKENDS = ["python", 3]
@@ -202,3 +202,64 @@ def test_spectrum_of_an_operator_that_annihilates_the_state(version):
         c = timedependent.evolution_ABA(fc, A=ops[0], B=ops[1], nt=3,
                                         dt=0.1)[1]
         assert np.max(np.abs(c)) == 0.0
+
+
+@pytest.mark.parametrize("version,method,submode", [
+    (3, "TEBD", "TD"), ("python", "TEBD", "TD"), (3, "MPO", "TD"),
+    (3, "MPO", "TDZ"), (3, "TEBD", "TDZ")])
+def test_default_time_step_of_the_second_order_integrators(version, method,
+                                                           submode):
+    """The default dt keeps the error of TEBD and of the Taylor step small
+    in any units of H: 2.8e-2 (TD) and 8.6e-2 (TDZ) of the peak before"""
+    _skip(version)
+    n, J = 6, 3.0
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    sc.maxm = 20
+    sc.set_hamiltonian(J*sum(sc.SS(i, i+1) for i in range(n-1)))
+    kw = dict(name=(sc.Sz[0], sc.Sz[0]), delta=0.1*J,
+              es=np.linspace(-0.5*J, 3*J, 101))
+    ref = sc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+    sc.tevol_method = method
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        y = sc.get_dynamical_correlator(submode=submode, **kw)[1]
+    assert np.max(np.abs(y - ref)) < 1e-2*np.max(np.abs(ref))
+
+
+@pytest.mark.parametrize("version", ["ED"] + BACKENDS)
+def test_kpm_of_a_space_with_one_energy_level(version):
+    """One line of the full weight and of width delta at zero energy, in a
+    polarized sector and in a full band: 0 on ED and NaN on v3 before"""
+    _skip(version)
+    mode = "ED" if version == "ED" else "DMRG"
+    v = "python" if version == "ED" else version
+    delta, es = 0.05, np.linspace(-3, 3, 3001)
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=v)
+    sc.set_hamiltonian(sum(sc.SS(i, i+1) for i in range(3)))
+    sc.set_conserved_sector(Sz=4)
+    fc = fermionchain.Fermionic_Chain(4, itensor_version=v)
+    fc.set_hamiltonian(sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+                           for i in range(3)))
+    fc.set_conserved_sector(Nf=4)
+    for c, A, weight in ((sc, sc.Sz[0], 0.25), (fc, fc.N[0], 1.0)):
+        y = c.get_dynamical_correlator(name=(A, A), mode=mode, submode="KPM",
+                                       es=es, delta=delta)[1].real
+        assert np.sum(y)*(es[1]-es[0]) == pytest.approx(weight, rel=1e-2)
+        above = es[y > np.max(y)/2]
+        assert above[-1] - above[0] == pytest.approx(2*delta, rel=0.1)
+        assert abs(es[np.argmax(y)]) < 0.1*delta
+
+
+@pytest.mark.parametrize("version,solves", [(3, 150), ("python", 60)])
+def test_vumps_does_not_end_in_the_false_vacuum(version, solves):
+    """An Ising chain in a small longitudinal field at maxm=4: 5% of the
+    solves gave the state against the field, at -1.044261 per site"""
+    _skip(version)
+    for _ in range(solves):
+        ic = infinitechain.Infinite_Spin_Chain(["1/2"],
+                                               itensor_version=version)
+        ic.maxm = 4
+        ic.set_hamiltonian(-4*ic.SxC[0]*ic.SxR[0] - ic.SzC[0]
+                           - 0.04*ic.SxC[0])
+        # a ring of 14 sites
+        assert ic.gs_energy() == pytest.approx(-1.082848, abs=1e-5)

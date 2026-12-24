@@ -1186,6 +1186,24 @@ REACH_WARN = 1.5
 REACH_SLACK = 1e-3
 # The applications of H - E0 that excitation_reach takes.
 REACH_ORDER = 3
+# The error of the two second-order integrators, "TEBD" (Trotter) and "MPO"
+# (Taylor), in units of the peak: a line at energy R moves by about dt^2 R^3,
+# which is c dt^2 R^3/delta of the peak, R the reach. Measured on Heisenberg,
+# spinless, native Hubbard and transverse Ising chains of 4 to 8 sites
+# against the exact sum (2026-12-24), c is 0.001 to 0.026 for TEBD and 0.016
+# to 0.036 for MPO; on a Heisenberg chain of 36 sites it is 0.07 for TEBD.
+# The default dt keeps this estimate below STEP_ERROR, and a given dt is
+# warned above STEP_ERROR_WARN.
+STEP_ERROR_COEFFICIENT = {"TEBD":0.07,"MPO":0.04}
+STEP_ERROR = 1e-2
+STEP_ERROR_WARN = 5e-2
+# The Taylor step also grows a state at energy E above the ground state, by
+# (E dt)^4/8 per step, and the truncation puts some weight at the top of the
+# band. STEP_GROWTH bounds the exponent of that growth over the run for the
+# default dt: exp(10) on a weight of 1e-6 is not seen. On the models above
+# the curve was right up to about 20, which is where a given dt is warned.
+STEP_GROWTH = 10.
+STEP_GROWTH_WARN = 20.
 
 
 def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
@@ -1242,24 +1260,62 @@ def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
     return out
 
 
-def time_step(self,name,i,j,dt,submode,delta=None,**kwargs):
+def step_integrator(self,submode,split=False,mode="DMRG"):
+    """The integrator behind a real-time submode, "TEBD", "MPO" or "TDVP"
+    (every method of its family, and the exact evolution of mode="ED"), for
+    the choice of the time step. split: whether "TD" takes the split
+    evolution."""
+    if mode=="ED": return "TDVP"
+    if self.itensor_version==2: return "MPO"
+    if self.tevol_method=="MPO": return "MPO"
+    if submode=="TDZ" or split: return "TDVP" # TEBD has no complex step
+    if self.tevol_method=="TEBD": return "TEBD"
+    if self.tevol_method=="AUTO" and not _skips_a_site(symbolic(
+            self.hamiltonian)): return "TEBD"
+    return "TDVP"
+
+
+def _step_problem(self,integrator,reach,delta,periods):
+    """A function (error,growth) of dt for the second-order integrators, see
+    STEP_ERROR and STEP_GROWTH, or None for the others."""
+    if integrator not in STEP_ERROR_COEFFICIENT or not delta: return None
+    c,d = STEP_ERROR_COEFFICIENT[integrator],abs(delta)
+    width = 0.0
+    if integrator=="MPO":
+        h = symbolic(self.hamiltonian)
+        # two ground states; a non-Hermitian H has no band
+        if hasattr(h,"to_terms") and self.is_hermitian(h):
+            width = float(self.bandwidth(h))
+    def problem(dt):
+        dt = abs(dt)
+        return c*dt**2*reach**3/d, periods/(d*dt)*(dt*width)**4/8.
+    return problem
+
+
+def time_step(self,name,i,j,dt,submode,delta=None,integrator="TDVP",
+        periods=6,**kwargs):
     """(dt, reach) of a real-time submode, reach the excitation_reach of
     the pair. dt is as given, with a warning when it folds a visible part
     of the weight, or the default step: DEFAULT_DT where the reach is at
     most REACH_PHASE/DEFAULT_DT = 10 and delta at most
     DELTA_PHASE/DEFAULT_DT = 0.5, halved until both fit above that.
     Powers of two keep mode="ED" and every backend, whose reach differs by
-    the truncation, on one time grid. kwargs: mode, wf0 and e0 of
-    excitation_reach."""
+    the truncation, on one time grid. For the integrators "TEBD" and "MPO"
+    (step_integrator) it is halved further until their own error is small
+    (STEP_ERROR, STEP_GROWTH), over a run of periods/delta. kwargs: mode,
+    wf0 and e0 of excitation_reach."""
     pair = operatornames.str2MO(self,name,i=i,j=j)
     reach = excitation_reach(self,pair,**kwargs)
     if not np.isfinite(reach): reach = 0.0
+    problem = _step_problem(self,integrator,reach,delta,periods)
     if dt is None:
         dt = DEFAULT_DT
         while (dt*reach > REACH_PHASE*(1.0+REACH_SLACK)
                 or (delta is not None
                     and dt*abs(delta) > DELTA_PHASE*(1.0+REACH_SLACK))):
             dt = dt/2
+        while problem is not None and (problem(dt)[0]>STEP_ERROR
+                or problem(dt)[1]>STEP_GROWTH): dt = dt/2
     elif abs(dt)*reach > REACH_WARN:
         import warnings
         warnings.warn("submode=%r: dt=%.3g is too long for lines at energies "
@@ -1268,6 +1324,15 @@ def time_step(self,name,i,j,dt,submode,delta=None,**kwargs):
                 "or smaller, or leave dt out"
                 %(submode,dt,reach,np.pi/abs(dt),REACH_PHASE/reach),
                 RuntimeWarning,stacklevel=5) # the caller of the chain method
+    elif problem is not None and (problem(dt)[0]>STEP_ERROR_WARN
+            or problem(dt)[1]>STEP_GROWTH_WARN):
+        import warnings
+        warnings.warn("submode=%r: dt=%.3g is too long for the second-order "
+                "step of the integrator %r, which moves the lines or grows "
+                "states at the top of the band. Leave dt out, take a smaller "
+                "one%s"%(submode,dt,integrator,"" if self.itensor_version==2
+                    else ", or tevol_method='TDVP'"),
+                RuntimeWarning,stacklevel=5)
     return dt,reach
 
 
@@ -1328,7 +1393,9 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     lie at energies up to about 10, and 0.1 over a power of two, below the
     inverse of their energy and below 0.05/delta, above that (time_step,
     excitation_reach), so that a Hamiltonian in large units is not sampled
-    too coarsely. The
+    too coarsely. For tevol_method "TEBD" and "MPO", and on
+    itensor_version=2, it is halved further until the error of the
+    second-order step is small (STEP_ERROR). The
     number of steps nt follows from it. An nt given alone is kept, and the
     total time is then nt times the step chosen. A given dt that is too
     long for the lines is warned.
@@ -1374,7 +1441,10 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     # the state of mode="ED", which edtk/dynamics.py hands over; the adjoint
     # run and the split share the one dt and nt fixed here
     state = {k:kwargs[k] for k in ("wf0","e0") if mode=="ED" and k in kwargs}
-    dt,_reach = time_step(self,name,i,j,dt,"TD",delta=delta,mode=mode,**state)
+    use_split = split_applies(self,split,mode)
+    dt,_reach = time_step(self,name,i,j,dt,"TD",delta=delta,mode=mode,
+            integrator=step_integrator(self,"TD",use_split,mode),
+            periods=damping_periods,**state)
     if nt is None: nt=int(damping_periods/delta/dt)
     if lp_order is None: lp_order=min(20,max(4,nt//10))
     def fourier(ts,cs):
@@ -1383,7 +1453,7 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
                 lp_order=lp_order,lp_extend_factor=lp_extend_factor,
                 lp_fit_start_fraction=lp_fit_start_fraction,
                 lp_max_pole_radius=lp_max_pole_radius)
-    if split_applies(self,split,mode):
+    if use_split:
         # the series of the pair, and of the adjoint pair when the pair is
         # not provably its own adjoint, from one split evolution (see
         # split_series); lehmann_density_from_one_sided asks for them in

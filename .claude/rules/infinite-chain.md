@@ -64,6 +64,12 @@ is consulted for the finite algorithms.
   (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
   With negative hopping the Kitaev chain converges at every `maxm` tried
   (1 to 8 at mu = 0, 0.5, 3, both backends).
+- A rung of VUMPS at D of 1 and 2 takes at least 10 starts and does not stop
+  when two agree (`vumps._rung_attempts`, `VumpsRung::nstart`). A random start
+  ends in a metastable state about half of the time there, two such starts
+  agree, and the rungs above inherit it. Do NOT remove the early stop at the
+  larger rungs, where the time is
+  (`test_audit_2026_12_24_hunt.py::test_vumps_does_not_end_in_the_false_vacuum`).
 - A VUMPS run that stalls between 1e-9 and 1e-6 is extrapolated
   (`_StallAccelerator`, `Chain::vumps_accelerate`, both solvers on both
   backends). The stall comes when `maxm` cuts a multiplet of nearly equal

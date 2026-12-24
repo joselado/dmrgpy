@@ -1121,6 +1121,23 @@ def _rung_settings(final, tol, maxiter):
     return max(tol, _RAMP_TOL), max(maxiter // 2, min(maxiter, 50))
 
 
+# Up to this bond dimension a rung takes _SMALL_D_STARTS attempts and does not
+# stop early. A random start falls into a metastable state about half of the
+# time there (the false vacuum of an Ising chain in a small longitudinal
+# field), and the rungs above inherit it: 5% of the solves ended there at
+# maxm=4 when two attempts that agree ended the rung.
+_SMALL_D = 2
+_SMALL_D_STARTS = 10
+
+
+def _rung_attempts(D_cur, final, nrestarts):
+    """`(n, stops)` of one rung: the number of its attempts, and whether two
+    that agree (`_rung_settled`) end it before."""
+    if D_cur <= _SMALL_D:
+        return max(_SMALL_D_STARTS, nrestarts), False
+    return (nrestarts if final else min(nrestarts, 3)), True
+
+
 def _rung_settled(attempts, unit):
     """True when no further attempt of a rung is needed: two converged
     attempts share the lowest energy of the rung. `attempts` holds one
@@ -1650,7 +1667,8 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
     previous step, the rest random) are tried at the target D and up to 3 at
     each intermediate D', which also runs at a looser tolerance and half the
     iterations (`_rung_settings`). A step ends early once two converged
-    attempts share its lowest energy (`_rung_settled`). The best of them is
+    attempts share its lowest energy (`_rung_settled`), except at D' of 1 and
+    2, which take at least 10 attempts (`_rung_attempts`). The best of them is
     kept (`_better_attempt`: at the target, converged over non-converged,
     then lowest `e0`; a mid-iteration AL/AR
     can transiently hit a (near-)degenerate transfer-matrix spectrum,
@@ -1773,11 +1791,11 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
 
         def rung(D_cur, prev, low):
             final = D_cur == D
-            n_here = nrestarts if final else min(nrestarts, 3)
+            n_here, stops = _rung_attempts(D_cur, final, nrestarts)
             tol_here, maxiter_here = _rung_settings(final, tol, maxiter)
             local_best, done = None, []
             for attempt_i in range(n_here):
-                if _rung_settled(done, hunit):
+                if stops and _rung_settled(done, hunit):
                     break
                 init = (warm_start(prev, D_cur)
                         if attempt_i == 0 and prev is not None else None)

@@ -98,7 +98,8 @@ from .idmrg_excitations import _F_IDX, _S_IDX
 from .vumps import (_better_attempt, _climb_ramp, _dtype_of, _InnerTolerance,
                     _StallAccelerator,
                     _null_space_left, _null_space_right, _random_normal,
-                    _real_copies, _rung_settings, _rung_settled,
+                    _real_copies, _rung_attempts, _rung_settings,
+                    _rung_settled,
                     _solve_environment_map)
 
 
@@ -1101,11 +1102,11 @@ def ground_state(W_list, dims, D, tol=1e-10, maxiter=800, niter_lanczos=40,
 
         def rung(D_cur, prev, low):
             final = D_cur == D
-            n_here = nrestarts if final else min(nrestarts, 3)
+            n_here, stops = _rung_attempts(D_cur, final, nrestarts)
             settings = _rung_settings(final, tol, maxiter)
             local, done = None, []
             for i in range(n_here):
-                if _rung_settled(done, unit):
+                if stops and _rung_settled(done, unit):
                     break
                 init = None
                 if i == 0 and prev is not None:

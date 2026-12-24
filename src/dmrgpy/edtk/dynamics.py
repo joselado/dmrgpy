@@ -283,7 +283,6 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
     # EDchain driven directly, which no public entry point does.
     kpm_scale = getattr(chain,"kpm_scale",0.7)
     n_scale = getattr(chain,"kpm_n_scale",1)
-    half = width*kpm_scale # physical half-width of the rescaled interval
     # kpm_extrapolate, as on DMRG (kpmdmrg.dynamical_correlator_moments):
     # the moments of a broadening kpm_extrapolate_factor times wider,
     # continued to that factor times more by kpm.extrapolate_moments
@@ -297,6 +296,10 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
         transform = lambda mus: extrapolate_bounded(mus,bound,
                 lambda m: kpm.extrapolate_moments(m,fac=fac,
                     extrapolation_mode=mode))
+    # physical half-width of the rescaled interval. A band narrower than
+    # 10*delta is scaled as one of that width about its own centre: the line
+    # keeps the width delta, and one energy level is no division by zero
+    half = max(width,10.*delta)*kpm_scale
     npol = kpm.polynomials_for_broadening(half,delta,n_scale=n_scale)
     if kernel=="hodc": # in the rescaled units of m/half, as on DMRG
         hodc_eta = (hodc_eta if hodc_eta is not None else delta)/half

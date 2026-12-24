@@ -150,5 +150,7 @@ faster than one `exponential` per time.
 
 The same propagator is used by the `"TD"` and `"TDZ"` dynamical
 correlators ([Choosing a correlator method](correlator-methods.md)), except
-that `"TDZ"` takes the `"MPO"` step when `"TEBD"` is set. See
+that `"TDZ"` takes the `"TDVP"` step when `"TEBD"` is set. For `"TEBD"` and
+`"MPO"` the default `dt` of the correlators is shorter, so that the error of
+their second-order step stays below about 1% of the peak. See
 `examples/time_evolution/time_evolution_quench`.

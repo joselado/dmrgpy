@@ -157,7 +157,9 @@ def kpm_moments(self,mi,mj,delta,n_scale):
     emin = e0 if e0_is_lower_edge(self) else band_edge(self,H,"min")
     emax = band_edge(self,H,"max")
     shift = -(emin+emax)/2.0
-    scale = 1.0/((emax-emin)*self.kpm_scale)
+    # a band narrower than 10*delta is scaled as one of that width, as in
+    # pyitensor's Chain._scaled_hamiltonian
+    scale = 1.0/(max(emax-emin,10.*delta)*self.kpm_scale)
     # the shared calibrated moment count, see
     # algebra/kpm.py::polynomials_for_broadening and kpmdmrg.py
     from ..algebra.kpm import polynomials_for_broadening

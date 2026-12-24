@@ -606,6 +606,10 @@ dimension, and 3 at most run at the smaller ones. One converged attempt
 is not enough: the warm start of an easy-axis chain can converge to a
 saddle at D=4
 (`tests/test_audit_2026_12_23_vumps.py::test_easy_axis_chain_is_not_left_at_a_saddle`).
+At D of 1 and 2 a rung takes `max(10,nrestarts)` attempts and does not
+end early (`vumps._rung_attempts`, `VumpsRung::nstart`): a random start
+falls into a metastable state about half of the time there, and the rungs
+above inherit it. It costs 0.3 s per solve on `"python"`.
 A smaller rung only gives the start of the next one, so it runs to a
 mismatch of 1e-6 and with half the iterations, and there a lower energy
 wins over convergence (`_better_attempt`).
@@ -11421,6 +11425,16 @@ truncated chain only. With `factor` above 1 the series is interpolated by a
 cubic spline of spacing exactly dt/factor. Before, the lines were shifted,
 5.6e-2 of the peak at `factor=10`, and it is 2.4e-3 now at every factor
 (`tests/test_audit_2026_12_23_spectral2.py`).
+
+`"TEBD"` and `"MPO"` (`itensor_version=2` always takes the latter) are of
+second order, and their error is not that of TDVP. A line at energy R is
+c dt^2 R^3/delta of the peak off, with c up to 0.026 for TEBD on five short
+chains and 0.07 on 36 sites, and up to 0.036 for the Taylor step. The Taylor
+step also grows the states at the top of the band, by exp(nt (W dt)^4/8) with
+W the band width. `time_step(integrator=)` halves the default `dt` until the
+first is below `STEP_ERROR` and the exponent below `STEP_GROWTH`, and warns
+about a given `dt` that is far above them. W costs two ground states, for the
+Taylor step only.
 
 ### 4.10 Where "silently wrong" was structurally possible
 

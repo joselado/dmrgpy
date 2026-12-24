@@ -79,7 +79,9 @@ The keywords are:
   energy tolerance.
 - `ic.vumps_nrestarts`: the largest number of starts of VUMPS at the final
   bond dimension (default 4). It stops earlier when two converged starts
-  give the same lowest energy.
+  give the same lowest energy. A larger value also gives more starts at the
+  smallest bond dimensions, 10 by default, where the solver chooses between
+  a stable and a metastable state.
 - `ic.noise`, `ic.noise_iters`: for iDMRG, a noise (default $10^{-4}$)
   that keeps a particle-conserving model out of the empty or full state.
 

@@ -131,6 +131,15 @@ below.
   Hermitian H, which is one Chebyshev series for all times
   (`test_audit_2026_09_24c_realtime.py`,
   `test_audit_2026_12_23_ed.py::test_ed_time_series_is_the_eigenbasis_sum`).
+- The default `dt` of `"TEBD"` and `"MPO"` follows their own error,
+  c dt^2 R^3/delta, and for the Taylor step the band width W too, since it
+  grows the top of the band. Do NOT bound dt times the reach only: 18 and 36
+  sites have the same reach and only the second blew up. `"TDZ"` with `"TEBD"`
+  takes the TDVP step
+  (`test_audit_2026_12_24_hunt.py::test_default_time_step_of_the_second_order_integrators`).
+- KPM scales a band narrower than 10 delta as one of that width, in the scale
+  only: `emin` and `emax` stay the band edges, since `emin` is the origin of the
+  axis (`test_audit_2026_12_24_hunt.py::test_kpm_of_a_space_with_one_energy_level`).
 - The default `dt` of `"TD"`/`"TDZ"` is the largest 0.1/2^m that resolves
   the highest lines of B|GS> (`timedependent.time_step`,
   `excitation_reach`), and a given `dt` that folds them warns; do NOT fix

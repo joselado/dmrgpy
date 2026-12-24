@@ -293,19 +293,26 @@ struct VumpsRung
     bool final_rung;
     double agree, tol;
     int maxiter;
+    int nstart;    // attempts of this rung
+    bool stops;    // whether settled() may end it before nstart
     std::vector<std::pair<double,bool>> done; // (e_cell, converged)
 
-    VumpsRung(bool final_, double tol_, int maxiter_, double unit)
+    // At D of 1 and 2 at least 10 attempts and no early stop, see
+    // _rung_attempts in pyitensor/vumps.py
+    VumpsRung(int D, bool final_, int nrestarts, double tol_, int maxiter_, double unit)
         : final_rung(final_), agree(1e-9*unit),
           tol(final_ ? tol_ : std::max(tol_,1e-6)),
-          maxiter(final_ ? maxiter_ : std::max(maxiter_/2,std::min(maxiter_,50)))
+          maxiter(final_ ? maxiter_ : std::max(maxiter_/2,std::min(maxiter_,50))),
+          nstart(D<=2 ? std::max(10,nrestarts)
+                      : (final_ ? nrestarts : std::min(nrestarts,3))),
+          stops(D>2)
         { }
 
     // Two converged attempts share the lowest energy of the rung.
     bool
     settled() const
         {
-        if (done.empty()) return false;
+        if (done.empty() || !stops) return false;
         double low = done[0].first;
         for (auto const& a : done) low = std::min(low,a.first);
         int n = 0;
@@ -5873,7 +5880,7 @@ class Chain
         {
         if (!have_H_) throw std::runtime_error("Chain::kpm_dynamical_correlator called before set_hamiltonian");
         if (!have_wf0_) gs_energy(); // ensure a ground state is available
-        auto hs = scaled_hamiltonian(kpm_scale);
+        auto hs = scaled_hamiltonian(kpm_scale,delta);
         int n = kpm_polynomials_for_broadening(1.0/hs.scale,delta,kpm_n_scale);
         auto m1 = mpo_from_terms(terms_i);
         auto m2 = mpo_from_terms(terms_j);
@@ -7273,8 +7280,8 @@ class Chain
         d_ramp.push_back(D);
         for (int D_cur : d_ramp)
             {
-            int n_here = (D_cur==D) ? nrestarts : std::min(nrestarts,3);
-            VumpsRung rung(D_cur==D,tol,maxiter,hunit);
+            VumpsRung rung(D_cur,D_cur==D,nrestarts,tol,maxiter,hunit);
+            int n_here = rung.nstart;
             VumpsRunResult local_best; bool have_local=false;
             for (int attempt=0; attempt<n_here && !rung.settled(); ++attempt)
                 {
@@ -12404,8 +12411,8 @@ class Chain
 
         for (int D_cur : ramp)
             {
-            int n_here = (D_cur==D) ? nrestarts : std::min(nrestarts,3);
-            VumpsRung rung(D_cur==D,tol,maxiter,hunit);
+            VumpsRung rung(D_cur,D_cur==D,nrestarts,tol,maxiter,hunit);
+            int n_here = rung.nstart;
             VmsRun local; bool have_local=false;
             for (int attempt=0; attempt<n_here && !rung.settled(); ++attempt)
                 {
@@ -16709,8 +16716,13 @@ class Chain
 
     struct HamiltonianScale { MPO scaled_H; double emin, emax, scale; };
 
+    // delta is the broadening the scale has to serve: a band narrower than
+    // 10*delta is scaled as one of that width, about its own centre, so that
+    // the line keeps the width delta and a space of one energy level (a
+    // polarized sector, a full band) is no division by zero. emin and emax
+    // stay the band edges, which fix the energy axis.
     HamiltonianScale
-    scaled_hamiltonian(double kpm_scale)
+    scaled_hamiltonian(double kpm_scale, double delta=0.0)
         {
         double emin = minimum_energy();
         double emax = maximum_energy();
@@ -16723,7 +16735,7 @@ class Chain
         // (1.2 of the ED peak off at s=1.5e-14; 2026-09-25 audit)
         auto shift_mpo = to_mpo_unit(ampo);
         auto m = sum(H_,shift_mpo,{"MaxDim",mpomaxm_,"Cutoff",cutoff_});
-        double scale = (emax-emin)*kpm_scale;
+        double scale = std::max(emax-emin,10.0*delta)*kpm_scale;
         scale = 1.0/scale;
         m = m*scale;
         HamiltonianScale out; out.scaled_H = m; out.emin = emin; out.emax = emax; out.scale = scale;
