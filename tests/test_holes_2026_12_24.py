@@ -265,7 +265,7 @@ def _check_dos(mc, h, **kw):
         warnings.simplefilter("ignore")
         es, rho, info = mc.get_dos(delta=0.8, info=True, **kw)
     e = np.linalg.eigvalsh(mc.get_ED_obj().MO2matrix(h).toarray())
-    centre, scale = manybodydos._axis(*info["band"])
+    centre, scale = manybodydos._axis(*info["band"], 0.8)
     x = np.arccos((e - centre)/scale)
     mus = [np.mean(np.cos(k*x)) for k in range(len(info["moments"]))]
     assert np.abs(np.array(mus) - info["moments"]).max() < 1e-4

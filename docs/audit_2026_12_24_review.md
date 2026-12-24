@@ -61,14 +61,27 @@ Tests without a file name are in `tests/test_audit_2026_12_24_readers.py`.
     warns (63119f1d). In 281 solves 84 of the 87 that are more than 3e-6 of
     the scale of H off are flagged.
 
+16. **`get_dos` had two line widths.** ED took the axis of its own band and
+    DMRG the one of the whole space, and only ED kept a minimum width, so the
+    peaks differed by up to a factor of 2 in height. **Status**: fixed, one
+    axis on both,
+    `test_density_of_states_has_one_width_on_every_route`.
+
 A third round, on the additions of the afternoon, compared about 3000 more
-values with ED, free fermions and rings, and confirmed no further silent
-error.
+values with ED, free fermions and rings. It found finding 16 and the infinite
+chain below. Its coverage is thin for TD and TDZ, thermal Kondo spectra and
+Lindblad chains of electrons, and it had no boson or parafermion.
 
 ## Left open
 
 - At a local minimum of a small `maxm` the estimate of the error can be 30
   times too small.
+- An infinite chain whose `maxm` cuts the state gives no warning: the
+  transverse Ising chain at field 1.05 is 1.8e-3 off in energy at D=2, and a
+  superconductor with a cell of 3 is 4.2e-3 off in density at D=8.
+- Silent cases that remain in the random tests of the new certificates: one
+  of 299 TASK curves (1.7e-2 of its peak), one of 117 `get_dos` curves
+  (1.2e-2), and one of 10 Lindblad gaps (3e-2, a slower mode was missed).
 - Non-Hermitian levels: with hoppings of 10 a level up to 0.03 too high can
   come back silently, and in a sector at `maxm=6` one of two draws still
   skipped a level, with a warning. One v3 test failed once in 22 rounds and

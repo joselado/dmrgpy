@@ -84,6 +84,24 @@ def test_density_of_states_of_one_level(mode):
     assert np.trapezoid(y*x, x) == pytest.approx(1.5, abs=0.02)
 
 
+@pytest.mark.parametrize("sector,delta", [(-3, 0.1), (None, 0.6)])
+def test_density_of_states_has_one_width_on_every_route(sector, delta):
+    """The width of a level depends on the axis of the polynomials, so ED
+    and DMRG take the same axis, in a sector and at a wide broadening."""
+    sc = spinchain.Spin_Chain(["S=1/2"] * 5, itensor_version="python")
+    h = sum((1. + .2 * i) * (sc.Sx[i] * sc.Sx[i + 1] + sc.Sy[i] * sc.Sy[i + 1])
+            + .7 * sc.Sz[i] * sc.Sz[i + 1] + .3 * i * sc.Sz[i]
+            for i in range(4))
+    sc.set_hamiltonian(h)
+    if sector is not None:
+        sc.set_conserved_sector(Sz=sector)
+    es = np.linspace(-4., 4., 81)
+    ed, mps = [sc.get_dos(es=es, delta=delta, mode=m)[1]
+               for m in ("ED", "DMRG")]
+    assert np.max(np.abs(ed - mps)) < 1e-6 * np.max(ed)
+
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 def test_kpm_of_spinons_in_a_sector(version):
     c = fermionchain.Spinon_Chain(4, itensor_version=version)

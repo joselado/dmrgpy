@@ -6789,7 +6789,10 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   `get_dynamical_correlator` there, with a warning in the first case.
 - `get_dos(mode="ED")` was zero where the band of the sector is narrow against
   `delta` (one level in the sector gave an integral of 0). The half
-  width of its axis is at least five broadenings now
+  width of its axis is at least five broadenings now, on DMRG too, and in a
+  sector ED takes the axis of the whole band, as DMRG does. Before, the peaks
+  of the two routes differed by up to a factor of 2 in height. The default grid
+  of energies is wider where `delta` is not small against the band
   (`tests/test_audit_2026_12_24_readers.py`, also for the next three).
 - KPM of a `Spinon_Chain` in a sector raised on DMRG, and
   `Lindblad_Chain.get_spectrum(start=)` on spins with bosons. Both work now.

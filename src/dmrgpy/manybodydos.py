@@ -56,8 +56,8 @@ the sector alone, the part of a truncated vector in a sector outside of it
 would grow without bound. The random route is refused in a sector, since the
 random start there is a sum of product states of the sector, whose average
 is not the identity of the sector. On ED the sector is the space the
-operators are restricted to, and the axis is the one of its own band, so the
-line shapes of the two differ a little towards the edges.
+operators are restricted to, and the axis is the one of the whole band there
+too, since the width of a line depends on its place on the axis.
 """
 
 import warnings
@@ -74,7 +74,7 @@ STAT_TOL = 0.05
 # The band [emin, emax] is mapped onto [-BAND_FRACTION, BAND_FRACTION] of
 # the Chebyshev interval, a margin for the DMRG estimates of the edges.
 BAND_FRACTION = 0.9
-# On ED the half width of the axis is at least this many broadenings.
+# The half width of the axis is at least this many broadenings.
 DELTAS = 5
 # ED takes the full spectrum up to this dimension, and a stochastic trace
 # with dense random vectors above it.
@@ -208,7 +208,7 @@ def _band_and_axis(self, h, delta):
         self.set_conserved_sector()
     emin = self.lowest_eigenvalue(h)
     emax = -self.lowest_eigenvalue(-h)
-    centre, scale = _axis(emin, emax)
+    centre, scale = _axis(emin, emax, delta)
     return emin, emax, centre, scale, _npol(self, scale, delta)
 
 
@@ -347,6 +347,15 @@ def _npol(self, scale, delta):
                                           n_scale=self.kpm_n_scale)
 
 
+def _whole_band_ed(self, h):
+    """The band of H without the conserved sector, the axis of DMRG."""
+    from .algebra.algebra import hermitian_edge
+    self = self.clone()
+    self.set_conserved_sector()
+    M = self.toMPO(h, mode="ED").SO
+    return hermitian_edge(M)[0][0], hermitian_edge(M, which="LA")[0][0]
+
+
 def _moments_ed(self, h, delta, nsamples):
     """The exact moments from the full spectrum up to ED_FULL_DIM, and a
     stochastic trace with complex Gaussian vectors above it."""
@@ -356,16 +365,21 @@ def _moments_ed(self, h, delta, nsamples):
     D = M.shape[0]
     if D <= ED_FULL_DIM:
         es = _full_spectrum(M)
-        centre, scale = _axis(es[0], es[-1], delta)
+        emin, emax = (_whole_band_ed(self, h) if self.conserved_sector
+                      else (es[0], es[-1]))
+        centre, scale = _axis(emin, emax, delta)
         npol = _npol(self, scale, delta)
         x = (es - centre)/scale
         mus = _cheb_mean(x, npol)
-        return (mus, None, (es[0], es[-1], centre, scale),
+        return (mus, None, (emin, emax, centre, scale),
                 {"dimension": D, "route": "full spectrum",
                  "nmoments": npol}, None)
     from .algebra.algebra import hermitian_edge
-    emin = hermitian_edge(M)[0][0]
-    emax = hermitian_edge(M, which="LA")[0][0]
+    if self.conserved_sector:
+        emin, emax = _whole_band_ed(self, h)
+    else:
+        emin = hermitian_edge(M)[0][0]
+        emax = hermitian_edge(M, which="LA")[0][0]
     centre, scale = _axis(emin, emax, delta)
     npol = _npol(self, scale, delta)
     Hn = (M - centre*sp.identity(D, format="csr"))/scale
@@ -489,7 +503,9 @@ def _assemble(self, mus, draws, band, cost, gaps, es, kernel, info):
     from .algebra.kpm import generate_profile
     emin, emax, centre, scale = band
     if es is None:
-        pad = 0.05*(emax - emin)
+        # 5% of the band, or the tails of a level where delta sets the axis
+        width = emax - emin
+        pad = max(0.05*width, min(0.5*scale, 0.9*(scale - 0.5*width)))
         es = np.linspace(emin - pad, emax + pad, 400)
     es = np.asarray(es, dtype=float)
     x = (es - centre)/scale

@@ -132,7 +132,7 @@ def free_fermion_dos(n, es, rep):
     for e in eps:
         levels = np.concatenate([levels, levels + e])
     emin, emax = rep["band"]
-    centre, scale = manybodydos._axis(emin, emax)
+    centre, scale = manybodydos._axis(emin, emax, 1.0)
     x = (levels - centre)/scale
     mus = manybodydos._cheb_mean(x, rep["nmoments"])
     xs = (es - centre)/scale
