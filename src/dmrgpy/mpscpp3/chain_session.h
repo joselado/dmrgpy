@@ -28,6 +28,7 @@
 // called.
 #include "TDVP/tdvp.h"
 #include "TDVP/basisextension.h"
+#include "fastlocal.h" // the local products of DMRG and TDVP on plain arrays
 #include "cbe.h" // controlled bond expansion, a port of pyitensor/cbe.py
 #include "sketch.h" // compressed sums of MPO-MPS products, pyitensor/sketch.py
 #include "qnsketch.h" // the same inside the charge blocks of a conserved sector
@@ -1600,7 +1601,7 @@ class Chain
             // the observer records the sweeps for gs_sweep_record(), and
             // prints what ITensor's default one prints
             SweepRecorder obs(wf0_,dmrg_args());
-            energy = dmrg(wf0_,solver_hamiltonian(H_),sweeps,obs,dmrg_args())/hscale_up_;
+            energy = fastlocal::dmrg(wf0_,solver_hamiltonian(H_),sweeps,obs,dmrg_args())/hscale_up_;
             for (auto& r : obs.record)
                 for (int k=0;k<3;k++) r[k] /= hscale_up_; // energies, see solver_hamiltonian()
             gs_record = obs.record;
@@ -1779,7 +1780,7 @@ class Chain
             sweeps1.niter() = dmrg_niter_; // see dmrg_niter_
             // lam is read back from innerC below, so only the state of
             // this solve is used and the unit scale needs no undoing
-            dmrg(wf0_,solver_hamiltonian(Heff),sweeps1,dmrg_args());
+            fastlocal::dmrg(wf0_,solver_hamiltonian(Heff),sweeps1,dmrg_args());
             double a_psi = innerC(wf0_,A,wf0_).real();
             // positive, not only nonzero: A=-1 returned the largest
             // eigenvalue and an indefinite A a number that is no eigenvalue
@@ -1839,7 +1840,7 @@ class Chain
                 psi1 = fresh_start(maxm_);
                 auto args = dmrg_args();
                 args.add("Weight",weight*hscale_up_);
-                dmrg(psi1,Hs,wfs,sweeps,args);
+                fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
                 psi1.normalize();
                 double found = 0.0;
                 for (auto& w : wfs) found += std::norm(innerC(w,psi1));
@@ -3433,7 +3434,7 @@ class Chain
         // the rule above, 1 always normalizes.
         bool norm_preserving = (normalize < 0) ? (dt.imag() == 0.0)
                                                : (normalize != 0);
-        tdvp(psi,H,t,sweeps,{"Quiet",!verbose_,"Silent",!verbose_,
+        fastlocal::tdvp(psi,H,0.0,t,sweeps,{"Quiet",!verbose_,"Silent",!verbose_,
                               "NumCenter",num_center,
                               "Truncate",num_center==2,
                               "DoNormalize",norm_preserving});
@@ -3725,23 +3726,20 @@ class Chain
     // 1E-10 in the norm of its result, about e^{-tau E}, so with a large
     // positive energy E in H_ its first iteration already passes and the
     // state does not move. Once |dt|*|E| is above 1 the step is therefore
-    // taken under H_ - E, the pair {H_, -E Id} that tdvp() sums lazily, with
-    // E the energy of the state; the norm of the result is then 1 or more.
+    // taken under H_ - E, the number added to every local product, with E
+    // the energy of the state; the norm of the result is then 1 or more.
     // pyitensor/metts.py's _step_shift has the same rule.
     MPS
     metts_tdvp_step(MPS phi, Cplx dt, int niter) const
         {
         double E = innerC(phi,H_,phi).real()/innerC(phi,phi).real();
         if (!(std::abs(dt)*std::abs(E)>1.0)) return tdvp_step(H_,phi,dt,2,niter);
-        std::vector<MPO> Hset;
-        Hset.push_back(H_);
-        Hset.push_back((-E)*MPO(sites_));
         Cplx t = Cplx(0.0,-1.0)*dt;
         auto sweeps = Sweeps(1);
         sweeps.maxdim() = maxm_;
         sweeps.cutoff() = cutoff_;
         sweeps.niter() = niter;
-        tdvp(phi,Hset,t,sweeps,{"Quiet",!verbose_,"Silent",!verbose_,
+        fastlocal::tdvp(phi,H_,-E,t,sweeps,{"Quiet",!verbose_,"Silent",!verbose_,
                                 "NumCenter",2,"Truncate",true,
                                 "DoNormalize",false});
         return phi;
@@ -16666,7 +16664,7 @@ class Chain
             auto sweeps = make_sweeps(std::min(nsweeps_,5),std::min(maxm_,20));
             auto negH = (-hscale_up_)*H_; // -H at unit scale, see solver_hamiltonian()
             announce_solver_scale();
-            bandwidth_emax_ = -dmrg(psi,negH,sweeps,dmrg_args())/hscale_up_;
+            bandwidth_emax_ = -fastlocal::dmrg(psi,negH,sweeps,dmrg_args())/hscale_up_;
             have_bandwidth_max_ = true;
             }
         return bandwidth_emax_;

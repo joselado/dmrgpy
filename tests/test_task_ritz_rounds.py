@@ -350,6 +350,56 @@ def _state(Ms):
     return psi.ravel()
 
 
+@pytest.mark.parametrize("complex_h", [False, True])
+def test_the_two_site_variance_is_that_of_dense_vectors(complex_h):
+    """||P^{2perp} H|T>||^2 of a stack of two complex tangent vectors, with
+    H|T> a dense vector and the two-site projector of every bond written
+    out from the isometries: A on the left of the bond, B on its right,
+    and nothing of the kept spaces of A_l and B_{l+1}."""
+    rng = np.random.default_rng(8)
+    dims, chis = [2, 3, 2, 2, 3], [2, 4, 4, 3]
+    rand = lambda *sh: rng.normal(size=sh) + 1j*rng.normal(size=sh)
+    ws_, Ws = [1, 3, 3, 3, 3, 1], []
+    for l, d in enumerate(dims):
+        X = rand(ws_[l], d, d, ws_[l + 1])
+        X = X if complex_h else X.real
+        Ws.append(0.5*(X + X.conj().transpose(0, 2, 1, 3)))
+    ts = task.TangentSpace(_random_mps(dims, chis), Ws)
+    n, L = int(np.prod(dims)), len(dims)
+    H = np.ones((1, 1, 1))
+    for W in Ws:                            # W[left, out, in, right]
+        H = np.einsum("abw,wcdz->acbdz", H, W)
+        H = H.reshape(H.shape[0]*H.shape[1], -1, H.shape[-1])
+    H = H[:, :, 0]
+    V = np.array([ts.flat(ts.gauge([rand(*a.shape) for a in ts.As]))
+                  for _ in range(2)])
+    ref = np.zeros(2)
+    for k in range(2):
+        T = ts.unflat(V[k])
+        v = H @ sum(_state(ts.As[:l] + [T[l]] + ts.Bs[l + 1:]).reshape(n)
+                    for l in range(L))
+        for l in range(L - 1):
+            left, right = np.ones((1, 1)), np.ones((1, 1))
+            for A in ts.As[:l]:
+                left = np.einsum("xa,asb->xsb", left, A)
+                left = left.reshape(-1, A.shape[2])
+            for B in ts.Bs[:l + 1:-1]:
+                right = np.einsum("asb,by->asy", B, right)
+                right = right.reshape(B.shape[0], -1)
+            a, d = ts.As[l].shape[:2]
+            c = ts.Bs[l + 1].shape[2]*dims[l + 1]
+            y = np.einsum("xa,xsy,by->asb", left.conj(),
+                          v.reshape(left.shape[0], -1, right.shape[1]),
+                          right.conj()).reshape(a*d, c)
+            A = ts.As[l].reshape(a*d, -1)
+            B = ts.Bs[l + 1].reshape(-1, c)
+            y = y - A @ (A.conj().T @ y)
+            y = y - (y @ B.conj().T) @ B
+            ref[k] += np.linalg.norm(y)**2
+    assert min(ref) > 1e-3
+    assert ts.two_site_variances(V) == pytest.approx(ref, rel=1e-10)
+
+
 def test_a_ritz_feed_keeps_the_state_and_adds_its_residual():
     """A random MPS and a random Hermitian MPO: a Ritz vector of
     P(H-E0)P fed to expand() adds directions, the state, E0 and both gauge
