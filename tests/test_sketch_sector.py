@@ -120,8 +120,9 @@ def test_combination_is_the_sum_of_its_terms(version):
                                           ("fermion", "python"),
                                           ("spin", 3)])
 def test_exponential_matches_the_dense_one(kind, version):
-    """exp(tau H)|x> for a real, an imaginary and a complex tau, by the
-    Chebyshev expansion, in a sector on "python" """
+    """exp(tau H)|x>, in a sector on "python": by the Chebyshev expansion for
+    an imaginary tau, whose truncations a growing exponential of a low state
+    would amplify"""
     sc, D, _, _ = _chain(kind, version=version, sector=version == "python")
     x = D*sc.get_gs()
     ed = sc.get_ED_obj()
@@ -129,7 +130,7 @@ def test_exponential_matches_the_dense_one(kind, version):
             for o in (sc.hamiltonian, D)]
     e, v = np.linalg.eigh(h)
     w = v.conj().T @ d @ v[:, 0]    # D|gs> in the eigenbasis
-    for tau in (-0.8, 2.5j, 0.3 - 1.0j):
+    for tau in (-0.8, 1.2, 2.5j, 0.3 - 1.0j):
         y = exponential_dmrg(sc, sc.hamiltonian, x, dt=tau)
         ref = np.vdot(w, np.exp(tau*e)*w)
         assert abs(x.dot(y) - ref) < 1e-6*abs(ref)

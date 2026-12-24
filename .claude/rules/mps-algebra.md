@@ -56,11 +56,13 @@ below.
   by the setter; in a sector only `"python"` takes it, and only where the
   result is projected on the sector afterwards (`Chain._sketched_sum`); do
   NOT drop its last sweep (`test_sketched_sum.py`, `test_sketch_sector.py`).
-- `exponential()` of an MPS on `"python"` and v3 is the sum of its Chebyshev
-  expansion, whose vectors are truncated by the size of their coefficients;
-  do NOT send them all at the cutoff of the chain, 3 to 6 times slower
+- `exponential()` of an MPS with an imaginary exponent, and `evolve_WF`, on
+  `"python"` and v3 sum the Chebyshev expansion, whose vectors are truncated
+  by the size of their coefficients. Do NOT take it for a real exponent: one
+  that grows amplifies these truncations, 1e-3 off on 8 sites
   (`test_sketch_sector.py::test_exponential_matches_the_dense_one`).
-- `exponential()` with a given `nt` or `nt0`, and on v2, takes a few steps of a
+- `exponential()` with a real exponent, with a given `nt` or `nt0`, and on v2,
+  takes a few steps of a
   factorized polynomial of order 8, their number from the bandwidth of H,
   and a given number that is too small warns and is raised; do NOT go back
   to many second-order steps, whose MPO loses the weak bonds of H

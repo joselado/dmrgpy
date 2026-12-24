@@ -137,6 +137,11 @@ grading, where the blocks are known), then v3 on ITensor's QN storage.
 Validation: KPM, BiCGSTAB and ROOTN in a sector against ED in the sector,
 and against `"deterministic"`.
 
+On `"python"` this is done since 2026-12-24, by the dense sketch and a
+projection on the sector (`Chain._sketched_sum`). A sketch inside the charge
+blocks was tried there for every sum: it is slower up to a bond dimension of
+64 and equal at 100. v3 stays open.
+
 **`julia_live`.** It has no sketch. The elementwise product by RSI already
 runs there by sending the site arrays to Python (`mpsjulialive/arrays.jl`'s
 `mps_site_arrays` and `mps_from_site_arrays`), and TASK exports the MPO
@@ -195,6 +200,10 @@ give the correction vector G(omega)B|gs> at chosen frequencies, which can
 start the sweep solver of `CVM_explicit` and `inverse_solver="sweep"`
 close to its answer. So one piece of code serves the Chebyshev evolution
 and this warm start.
+
+Done on 2026-12-24 inside `exponential()` and `evolve_WF`
+(`mpsalgebratk/chebexp.py`), which already have their row and their tests.
+The warm start of the correction vector is open.
 
 Each method goes through the gate of a new physics method: a row in
 `src/dmrgpy/capabilities.py`, experimental until it names its tests,

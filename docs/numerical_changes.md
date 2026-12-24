@@ -6758,11 +6758,10 @@ sector. Where `maxm` cuts, the numbers move within the error of the
 truncation (`tests/test_sketch_sector.py`). `compress_method="deterministic"`
 gives the old ones.
 
-## exponential() by a Chebyshev expansion, 2026-12-24
+## Real-time exponential by a Chebyshev expansion, 2026-12-24
 
-On v3 and `"python"`, `exponential(tau*h, wf)` without `nt` and `nt0`, and
-`evolve_WF` without `dt`, sum the Chebyshev expansion of the exponential.
-The error of one exponential is 2 to 8 times
-smaller than before where the cutoff sets it (6e-6 against 2.6e-5 for tau=-0.5
-on 20 spins), and the same where `maxm` cuts
+On v3 and `"python"`, `exponential(-1j*t*h, wf)` without `nt` and `nt0`, and
+`evolve_WF` without `dt`, sum the Chebyshev expansion of the exponential. The
+numbers move within the truncation: on 20 spins at t=1 the error goes from
+3.9e-5 to 1.0e-5 at `maxm=60` and from 6.7e-4 to 8.0e-4 at `maxm=24`
 (`tests/test_sketch_sector.py::test_exponential_matches_the_dense_one`).

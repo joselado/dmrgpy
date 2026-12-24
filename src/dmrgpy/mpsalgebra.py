@@ -135,20 +135,21 @@ def _checked_band(erange,scale,const):
     return emin,emax
 
 
-def exponentials_dmrg(self,h,wfa,taus):
-    """[exp(tau*h)|wfa> for tau in taus] of a Hermitian h, in any order, by
-    the Chebyshev expansion, whose vectors serve all the tau inside a step
-    (mpsalgebratk/chebexp.py). None where the session does not run it, or
-    h is a constant."""
+def evolutions_dmrg(self,h,wfa,ts):
+    """[exp(1j*t*h)|wfa> for t in ts] of a Hermitian h at real times, in any
+    order, by the Chebyshev expansion, whose vectors serve all the times
+    inside a step (mpsalgebratk/chebexp.py). None where the session does
+    not run it, a time is complex or h is a constant."""
     from .mpsalgebratk import chebexp
     from .groundstate import coefficient_scale
     from .multioperatortk.staticoperator import symbolic
     from .thermal import band_edges
-    if not chebexp.available(self) or not self.is_hermitian(h): return None
+    if (not chebexp.available(self) or np.any(np.imag(ts))
+            or not self.is_hermitian(h)): return None
     h = symbolic(h)
     scale,const = coefficient_scale(h)
     if scale==0.: return None
-    return chebexp.evolve(self,h,wfa,taus,
+    return chebexp.evolve(self,h,wfa,np.real(ts),
             _checked_band(band_edges(self,h),scale,const))
 
 
@@ -166,8 +167,8 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     and takes more. erange=(emin,emax) gives the band, and then nt0 is a
     lower bound.
 
-    On itensor_version=3 and "python", without nt and nt0, the exponential
-    is the sum of its Chebyshev expansion instead (mpsalgebratk/chebexp.py).
+    On itensor_version=3 and "python" an imaginary dt, without nt and nt0,
+    takes the Chebyshev expansion instead (mpsalgebratk/chebexp.py).
 
     On julia_live the steps are second-order Taylor ones, nt0 of them, or
     nt (1000 by default) per unit of bandwidth."""
@@ -222,8 +223,8 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
                     stacklevel=3)
             nst = max(need,int(nt0))
     from .mpsalgebratk import chebexp
-    if nt is None and nt0 is None and chebexp.available(self):
-        return chebexp.evolve(self,h,wfa,[tau],erange)[0]
+    if tau.real==0. and nt is None and nt0 is None and chebexp.available(self):
+        return chebexp.evolve(self,h,wfa,[tau.imag],erange)[0]
     z = tau/nst
     push_sweep_params(self) # the MPOs are built at the session's mpomaxm
     # the roots are those of the polynomial of exp(-x), x = -z*(h-e)
