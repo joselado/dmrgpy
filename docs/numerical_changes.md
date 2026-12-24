@@ -7106,3 +7106,9 @@ on the small ones, and from
 - A real-time spectrum or `evolution_ABA` whose operator annihilates the state
   exactly (`Cdag` on a full sector) is zero on v3 and `"python"`. It raised, or
   it ended the process on v3.
+- `get_kondo_spectrum(mode="DMRG")` on a ground state of small bond dimension,
+  such as a Hubbard chain polarized by a field: the spin-flip step is there and
+  at its energy. The interleaved chain lost it (0.58 of the peak off ED), and
+  the native one had it at the energy of an isolated orbital (0.36 of the peak
+  on 4 sites). A space that passes the new check gives the same numbers
+  (`tests/test_kondo_task_space.py`).

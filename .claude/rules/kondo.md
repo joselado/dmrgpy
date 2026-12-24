@@ -56,6 +56,7 @@ paths:
   - "src/dmrgpy/atomtk/**"
   - "tests/test_audit_2026_12_23_nrg14.py"
   - "tests/test_audit_2026_12_24_hunt.py"
+  - "tests/test_kondo_task_space.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -70,6 +71,10 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- The TASK route of `get_kondo_spectrum` checks its tangent space for the
+  transitions below max|eV| (`taskdmrg._checked_space`): the weight of S_a|GS>
+  alone is not enough, since the exchange of the flipped spin can be missing
+  with the whole weight there (`test_kondo_task_space.py`).
 - Twice the spin-up spectrum is the sum over spin only with the spin flip. In a
   field the shell carries the spin-down partner of each tip (`StartShell.down`)
   and `impurity_didv` sums both (`test_audit_2026_12_24_hunt.py`); the pairing

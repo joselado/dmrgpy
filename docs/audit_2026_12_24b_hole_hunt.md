@@ -213,7 +213,7 @@ python  MPO       TD   ZeroDivisionError: division by zero
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `thermal`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_spinon_thermal.py::test_averages_are_those_of_the_spin_chain`.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_spinon_thermal.py::test_averages_are_those_of_the_spin_chain`.
 
 **Where**: src/dmrgpy/fermionchaintk/staticcorrelator.py:22-24 (get_correlator_spinless, mode="ED" branch, takes self.get_ED_obj().get_correlator), called at :89 and :96 by get_magnetization_spinful and at :124 by get_pairing_spinless. The missing wrappers are in the _spinon_thermal list at src/dmrgpy/fermionchain.py:1125-1137. The averaged object is src/dmrgpy/pyfermion/mbfermion.py:188 (MBFermion.get_correlator)
 
@@ -281,7 +281,7 @@ XXX spinon v=python 1 T=2.00 ED corrspinless err 4.01e-02 ref 5.06e-01
 
 `bug` &middot; severity **HIGH** &middot; NARROWED &middot; lens `kondoesr`
 
-**Status**: OPEN. A fix is in work.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_kondo_task_space.py`. The script below gives at most 5e-11 of the peak against ED on both chains and both backends after the fix. The spin location of a mixed chain, a lead of the reviewer, had the same cause and has its own test there.
 
 **Where**: src/dmrgpy/kondospectrumtk/taskkondo.py:~148-160 (TaskKondoSpectrum.__init__ calls taskdmrg.session_spectrum with no sum-rule check and no expansion); src/dmrgpy/taskdmrg.py:359 (session_spectrum takes expand_bonds/pad_bonds, but no caller in the Kondo route passes them and no missing weight is returned); src/dmrgpy/kondospectrumtk/kondomethod.py:~500 (terms(): warn_unconverged and warn_unresolved only)
 
@@ -368,7 +368,7 @@ In src/dmrgpy/kondospectrumtk/taskkondo.py, TaskKondoSpectrum.__init__, check tw
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `kondoesr`
 
-**Status**: OPEN. A fix is in work.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_kondo_task_space.py`. The script below gives at most 5e-11 of the peak against ED on both chains and both backends after the fix. The spin location of a mixed chain, a lead of the reviewer, had the same cause and has its own test there.
 
 **Where**: src/dmrgpy/kondospectrumtk/taskkondo.py:~148-160 and convergence()/warn_unconverged (they read the residual of P(H-E0)P and never the two-site variance); src/dmrgpy/kondospectrumtk/kondomethod.py:~500
 
@@ -617,7 +617,7 @@ DMRG python nstates=16 ValueError: get_excited_states: asked for 16 states, but 
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `nrg`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_didv_of_a_cluster_in_a_field_has_both_zeeman_lines`. The pairing routes of `nrgpairing` in a field were not looked at.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_didv_of_a_cluster_in_a_field_has_both_zeeman_lines`. The pairing routes of `nrgpairing` in a field were not looked at.
 
 **Where**: src/dmrgpy/nrgspectral.py:7014-7015 (spin_factor=2.0 of impurity_didv, applied at 7111 with no check of the shell); src/dmrgpy/nrgspectral.py:5994-5998 (dense_cluster_blocks builds only name+'_up' for tips=, so the down spin cannot be asked for there); default ops at 5989-5993 and 6271-6276 the same. sharedbath.shared_bath_didv passes the same spin_factor=2.0.
 
@@ -764,7 +764,7 @@ Not recorded before: finding T1 of docs/audit_2026_12_13_hole_hunt.md is the fli
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `nrg`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. A warning (`LOCAL_POLARIZATION_TOL`), no number changes. No test pins it.
+**Status**: FIXED on `evening/2026-12-24`. A warning (`LOCAL_POLARIZATION_TOL`), no number changes. No test pins it.
 
 **Where**: src/dmrgpy/nrgthermo.py:540, the branch definition == 'local' (default window from tk0 = W_WILSON/(4 chi_loc[-1]), no test of the polarization)
 
@@ -1132,7 +1132,7 @@ g.py (complete, <scratch>/hunt/infinite/g.out), the Ising lines:
 
 `bug` &middot; severity **LOW** &middot; NARROWED &middot; lens `readers`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. `tests/test_audit_2026_12_24_hunt.py::test_continuation_of_a_function_of_few_poles`.
+**Status**: FIXED on `evening/2026-12-24`. `tests/test_audit_2026_12_24_hunt.py::test_continuation_of_a_function_of_few_poles`.
 
 **Where**: src/dmrgpy/padetk/bruteforcepade.py:22 (_coefficients, reached by analyticcontinuation.imag2real)
 
@@ -1193,7 +1193,7 @@ An isolated exact zero at one point of a fraction that has not ended can still g
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `readers`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_sector_gap_of_a_density`.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_sector_gap_of_a_density`.
 
 **Where**: src/dmrgpy/gap.py:125 (acceptance abs(n1-target)<1e-1)
 
@@ -1256,7 +1256,7 @@ A user lagrange has to be multiplied by d**2 in the rescaled units, or its meani
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `readers`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. `tests/test_audit_2026_12_24_hunt.py::test_fit_of_a_function_with_a_large_minimum`.
+**Status**: FIXED on `evening/2026-12-24`. `tests/test_audit_2026_12_24_hunt.py::test_fit_of_a_function_with_a_large_minimum`.
 
 **Where**: src/dmrgpy/functionfit.py:6-7 (error = 1e8, x = 0)
 
@@ -1298,7 +1298,7 @@ A grep of docs/audit_*.md, the rule files and numerical_changes.md finds no reco
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `readers`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. `tests/test_audit_2026_12_24_hunt.py::test_static_correlators_read_the_same_sites_on_both_solvers` and `test_ed_refuses_a_mode_past_the_end`.
+**Status**: FIXED on `evening/2026-12-24`. `tests/test_audit_2026_12_24_hunt.py::test_static_correlators_read_the_same_sites_on_both_solvers` and `test_ed_refuses_a_mode_past_the_end`.
 
 **Where**: src/dmrgpy/pyfermion/mbfermion.py, get_correlator (about line 188 on): the site index of the pair goes into MultiOperator.add_operator as given
 
@@ -1338,7 +1338,7 @@ ED  -1    ValueError negative shift count
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `state`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_sector_spectrum_of_a_promoted_chain`. The `julia_live` branch was not run.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_sector_spectrum_of_a_promoted_chain`. The `julia_live` branch was not run.
 
 **Where**: src/dmrgpy/sectordc.py:456-476 (_supplied_state_energy returns None), :209-229 (the missing charges go to _reference_charges), :251-261 (measured on a clone with no state); src/dmrgpy/manybodychain.py:901-903 (promote_to_dense re-marks with supplied=False); src/dmrgpy/groundstate.py:1015-1018 (the docstring that says supplied=False is what SECTOR asks). The julia_live branch, manybodychain.py:858-860, reads the same but was not run.
 
@@ -1422,7 +1422,7 @@ Better: in src/dmrgpy/manybodychain.py promote_to_dense (session branch at the m
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `state`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_a_state_set_on_an_ed_chain_is_measured`. An ED state given to a DMRG chain, and an MPS given to `set_gs()` of an ED chain, stay as they were.
+**Status**: PARTIAL on `evening/2026-12-24`. NUMBERS CHANGE. `set_initial_wf()` is done, `tests/test_audit_2026_12_24_hunt.py::test_a_state_set_on_an_ed_chain_is_measured`. An MPS given to `set_gs()` of an ED chain is still dropped with no message, and an ED state given to a DMRG chain stays as it was.
 
 **Where**: src/dmrgpy/manybodychain.py:2008-2043 (set_initial_wf always goes to mark_injected, never to the ED object); src/dmrgpy/groundstate.py:2299-2329 (set_gs dispatches on wf.mode and not on the solver of the chain); groundstate.py:1027-1036 (mark_injected)
 
@@ -1505,7 +1505,7 @@ On a DMRG chain, set_initial_wf(ED state) should raise a clear TypeError. I woul
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `state`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_a_state_not_read_yet_is_a_start_for_a_new_hamiltonian`.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_a_state_not_read_yet_is_a_start_for_a_new_hamiltonian`.
 
 **Where**: src/dmrgpy/manybodychain.py:1133-1143 (the restart=False branch clears computed_gs and _gs_supplied but leaves _gs_injected and skip_dmrg_gs); src/dmrgpy/groundstate.py:1039-1045 (pending_injection still answers "skip")
 
@@ -1688,7 +1688,7 @@ v 3 copy.copy: KPM of the ORIGINAL changes by 0.1892 on a peak of 0.4668; its E 
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `spectra`
 
-**Status**: FIXED on `fix/hunt-2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_distribution_holds_the_largest_values_of_x`.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_distribution_holds_the_largest_values_of_x`.
 
 **Where**: src/dmrgpy/edtk/distribution.py:53 (default scale=10.0, passed to dm_vivj_energy at line 76), src/dmrgpy/algebra/kpm.py:644 and 663-664 (axis and `valid` cut at 0.95*scale)
 
