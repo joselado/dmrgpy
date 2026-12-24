@@ -12647,6 +12647,20 @@ class Chain
                 }
             AL_new[(a*d_g+p)*keep+d] = acc;
             }
+        // the isometry check of pyitensor's _canonicalize_periodic: a
+        // truncation that discards too much weight leaves a tensor that is
+        // not one, and the state read from it has no norm. The deviation
+        // in directions of no Schmidt weight does not count.
+        for (int a=0;a<keep;++a)
+        for (int b=0;b<keep;++b)
+            {
+            Cplx g(0,0);
+            for (int q=0;q<keep*d_g;++q) g += std::conj(AL_new[q*keep+a])*AL_new[q*keep+b];
+            double dev = std::abs(g-Cplx(a==b ? 1.0 : 0.0,0.0));
+            if (dev > 1e-4 && dev*(s[a]/s[0])*(s[b]/s[0]) > 1e-8)
+                throw ITError("canonicalization produced a non-left-canonical tensor "
+                              "(maxdim or cutoff discards too much weight)");
+            }
 
         CanonResult out; out.AL = std::move(AL_new); out.D = keep; out.eta = eta_R;
         return out;

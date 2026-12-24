@@ -568,10 +568,10 @@ class Lindblad_Chain():
         dc = self.doubled
         if hasattr(dc, "maxnb"):
             return dc.N[j]
-        if dc.sites[j] == 0:
+        if dc.sites[j] == 0 or dc.sites[j] > 100:  # a boson is 100 + levels
             return multioperator.obj2MO([["N", j]])
         S = (dc.sites[j] - 1) / 2.0
-        return S * dc.Id - dc.Sz[j]
+        return S * dc.Id - multioperator.obj2MO([["Sz", j]])
 
     def _in_sector(self, ks, q):
         """<(Q_ket - q)^2 + (Q_bra - q)^2> in every Ritz vector of ks, from
@@ -603,8 +603,9 @@ class Lindblad_Chain():
         dc = self.doubled
         count = np.ones(1)
         for i in range(len(self.chain.sites)):
+            s = dc.sites[2*i]
             d = (dc.maxnb[2*i] if hasattr(dc, "maxnb")
-                 else dc.sites[2*i] or 2)
+                 else s - 100 if s > 100 else s or 2)
             count = np.convolve(count, np.ones(int(d)))
         return float(count[int(q)]/np.sum(count))
 

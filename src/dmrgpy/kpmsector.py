@@ -101,7 +101,9 @@ def target_window(self, target, mode):
     else:
         out = []
         for sign in (1.0, -1.0):
-            c = self.clone()
+            # a chain of spinons solves P H P, and the band of H is asked
+            c = (self._whole_space() if hasattr(self, "_whole_space")
+                 else self.clone())
             c.set_conserved_sector(**target)
             c.maxm = min(self.maxm, 20)
             c.nsweeps = min(self.nsweeps, 5)

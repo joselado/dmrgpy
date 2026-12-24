@@ -199,11 +199,13 @@ def try_step(psi, H, dt, cutoff, maxdim, niter, shift, tables, cache,
         tol = max(LEAK_ROUND, min(LEAK_MAX, LEAK_CUTOFFS*float(cutoff)))
         for keys, op in plans:
             made = None
-            if tol > LEAK_BLIND:
+            # under a non-Hermitian H the weight that is left out can grow
+            # against the rest, so only what is at rounding is left out
+            if tol > LEAK_BLIND or not hermitian:
                 made = _blocks.block_state(psi, keys, LEAK_BLIND,
                                            BLIND_CUT*float(cutoff),
                                            dtype=complex)
-            if made is None:
+            if made is None and hermitian:
                 made = _blocks.block_state(psi, keys, tol, float(cutoff),
                                            dtype=complex)
                 if (made is not None and tol > LEAK_BLIND

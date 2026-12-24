@@ -618,8 +618,10 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
             and h.is_hermitian():
         kw_h = {"hermitian":1}
     def tdvp_run(start,n):
+        kw = dict(kw_h)
+        if self.itensor_version=="python": kw["keep_state"] = return_wf
         return self._session.evolve_and_measure_tdvp(
-                h.to_terms(),operator.to_terms(),start,int(n),dt,**kw_h)
+                h.to_terms(),operator.to_terms(),start,int(n),dt,**kw)
     def cbe_run(start,n):
         return self._session.evolve_and_measure_tdvp_cbe(
                 h.to_terms(),operator.to_terms(),start,int(n),dt)

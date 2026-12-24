@@ -634,7 +634,13 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
     # kept in the order of rayleigh_ritz, whose tie window is that of the
     # Ritz values of the whole search: a sort of the n returned energies
     # alone (sorteigen) orders a tied level by the noise of MPS
+    rough = np.max(_measure_nh_residuals(self,H,es,wf,warn=False),initial=0.)
     es,wf = _polish(self,H,es,wf)
+    if rough>NH_SEARCH_TOL: # the final residuals cannot show a missing level
+        warnings.warn("get_excited_states: maxm=%d truncated the search of a "
+            "non-Hermitian H (largest residual %.1e), so a level between the "
+            "returned ones can be missing; raise maxm" % (self.maxm,rough),
+            RuntimeWarning,stacklevel=3)
     self.excited_residuals = _measure_nh_residuals(self,H,es,wf)
     return (es,wf)
 
@@ -642,6 +648,9 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
 # The steps (1+dt(H-E))^-1 of _polish, dt in the units of nhlevels._unit
 POLISH_DTS = (5.,5.,25.,25.,25.,25.)
 POLISH_ROUNDS = 4
+# The residual of the search above which a level may have been skipped. At
+# maxm=8 on 8 random spins it was 4e-2 to 6e-2, and 2 of 11 calls skipped one.
+NH_SEARCH_TOL = 1e-3
 
 
 def _polish(self,H,es,wfs):

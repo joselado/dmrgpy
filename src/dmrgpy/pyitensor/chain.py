@@ -952,6 +952,13 @@ class Chain:
         from . import mpsalgebra as _ma
         if not _ma.sketchable(terms):
             return None
+        if self.sector and sector is None:
+            # states of two sectors, or one on the dense sites, which can
+            # hold several: the projection would drop a part of the sum
+            of = self._grading().sector_of
+            first = of(terms[0][2])
+            if first is None or any(of(x) != first for _, _, x in terms[1:]):
+                return None
         out = _ma.sketched_sum(terms, cutoff=cutoff, maxdim=maxdim,
                                rng=self._stream if rng is None else rng)
         return self._in_sector(out, terms[0][2], sector)
@@ -2556,7 +2563,8 @@ class Chain:
             psi1 = psi1 * norm0
         return correlator, psi1
 
-    def evolve_and_measure_tdvp(self, terms_h, terms_op, wf, nt, dt):
+    def evolve_and_measure_tdvp(self, terms_h, terms_op, wf, nt, dt,
+                                keep_state=False):
         """`wf` is copied before evolving: _tdvp_step_fn mutates its input
         MPS's tensor list in place (via set_A()), so evolving it directly
         would silently corrupt the caller's own wavefunction object --
@@ -2576,6 +2584,7 @@ class Chain:
         Neel quench at maxm=8, <psi|psi> fell to 0.982 by t=5 and <H> with
         it, a drift of 4.9e-2 where v3 drifts 1.8e-4 -- the same 1.8e-4
         once divided by the norm. See _renormalized()."""
+        # keep_state: the caller reads more off the last state than terms_op
         self._check_wf_sites(wf, "evolve_and_measure_tdvp")
         H = self._mpo(terms_h)
         A = self._mpo(terms_op)
@@ -2584,7 +2593,7 @@ class Chain:
         herm = mpo_is_hermitian(H)  # once, not per step; see tdvp_step
         # the environments one step hands the next, see tdvp_step, and what is
         # measured on the state (qntdvp.py)
-        envs = {"observable": A}
+        envs = {} if keep_state else {"observable": A}
         correlator = []
         for _ in range(nt):
             # Measure before evolving, so correlator[k] is C(k*dt),

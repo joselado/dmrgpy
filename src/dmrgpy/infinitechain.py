@@ -1649,11 +1649,14 @@ class Infinite_Many_Body_Chain:
         eta = norm_w / norm_self
         W_bulk[0] = ITensor(W_bulk[0].inds, W_bulk[0].array / np.sqrt(norm_w))
         if self.itensor_version == 3:
-            out = self._v3_session_with(result).vumps_apply_mpo(
-                [w.array.flatten().tolist() for w in W_bulk],
-                [int(w.array.shape[0]) for w in W_bulk],
-                [int(w.array.shape[-1]) for w in W_bulk],
-                float(cutoff), int(maxdim or 0))
+            apply = self._v3_session_with(result).vumps_apply_mpo
+            out = self._canonicalized(
+                "apply_operator",
+                lambda *args, cutoff, maxdim: apply(*args, float(cutoff),
+                                                    int(maxdim or 0)),
+                ([w.array.flatten().tolist() for w in W_bulk],
+                 [int(w.array.shape[0]) for w in W_bulk],
+                 [int(w.array.shape[-1]) for w in W_bulk]), cutoff, maxdim)
             new = self._v3_derived_state(out)
         else:
             if self.gs_method == "idmrg":

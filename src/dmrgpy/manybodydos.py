@@ -74,6 +74,8 @@ STAT_TOL = 0.05
 # The band [emin, emax] is mapped onto [-BAND_FRACTION, BAND_FRACTION] of
 # the Chebyshev interval, a margin for the DMRG estimates of the edges.
 BAND_FRACTION = 0.9
+# On ED the axis also reaches this many broadenings beyond the band.
+DELTAS = 3
 # ED takes the full spectrum up to this dimension, and a stochastic trace
 # with dense random vectors above it.
 ED_FULL_DIM = 4096
@@ -298,8 +300,11 @@ def _moments_purified(self, h, delta):
             [gap])
 
 
-def _axis(emin, emax):
-    """Centre and scale of the Chebyshev axis: x = (E - centre)/scale."""
+def _axis(emin, emax, delta=0.):
+    """Centre and scale of the Chebyshev axis: x = (E - centre)/scale. The
+    axis reaches DELTAS*delta beyond the band, since a level at its edge has
+    the width delta (a sector can hold one level only)."""
+    emin, emax = emin - DELTAS*delta, emax + DELTAS*delta
     width = max(emax - emin, 1e-12)
     centre = 0.5*(emin + emax)
     scale = 0.5*width/BAND_FRACTION
@@ -321,7 +326,7 @@ def _moments_ed(self, h, delta, nsamples):
     D = M.shape[0]
     if D <= ED_FULL_DIM:
         es = _full_spectrum(M)
-        centre, scale = _axis(es[0], es[-1])
+        centre, scale = _axis(es[0], es[-1], delta)
         npol = _npol(self, scale, delta)
         x = (es - centre)/scale
         mus = _cheb_mean(x, npol)
@@ -331,7 +336,7 @@ def _moments_ed(self, h, delta, nsamples):
     from .algebra.algebra import hermitian_edge
     emin = hermitian_edge(M)[0][0]
     emax = hermitian_edge(M, which="LA")[0][0]
-    centre, scale = _axis(emin, emax)
+    centre, scale = _axis(emin, emax, delta)
     npol = _npol(self, scale, delta)
     Hn = (M - centre*sp.identity(D, format="csr"))/scale
     rng = np.random.default_rng()

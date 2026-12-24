@@ -6783,6 +6783,17 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - The two spectral functions raised for an H that conserves no charge (a
   pairing term, a transverse field), and with `submode=`. They are sums of
   `get_dynamical_correlator` there, with a warning in the first case.
+- `get_dos(mode="ED")` was zero where the band of the sector is narrow against
+  `delta` (one level in the sector gave an integral of 0). Its axis reaches
+  three broadenings beyond the band now
+  (`tests/test_audit_2026_12_24_readers.py`, also for the next three).
+- KPM of a `Spinon_Chain` in a sector raised on DMRG, and
+  `Lindblad_Chain.get_spectrum(start=)` on spins with bosons. Both work now.
+- On v3, `apply_operator` and `summps` of an infinite chain returned a state
+  without a norm when `maxdim` cut too much. They raise now, as on
+  `"python"`.
+- `get_excited_states` of a non-Hermitian H warns when `maxm` truncated the
+  search, since a level between the returned ones can then be missing.
 - In a sector of `Sz` on `"python"`, `vev(Sx[i]*Sx[i])` raised, since the
   S+S+ of its expansion was refused though it is zero on a spin 1/2.
 - `get_dynamical_correlator(mode="ED", T=T)` raised without `submode="ED"`,
