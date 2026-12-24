@@ -147,3 +147,22 @@ def test_lowest_levels_by_blocks(j):
         assert algebra._block_states(h, 1) is not None
         w0 = algebra.lowest_states(h, n=1)[1][0]
         assert abs(np.vdot(w0, vs[:, 0])) == pytest.approx(1, abs=1e-12)
+
+
+@pytest.mark.parametrize("bz,solved", [(0.0, 2), (0.1, 4)])
+def test_blocks_at_opposite_sz_are_solved_once(bz, solved, monkeypatch):
+    """Without a field Sz and -Sz have the same block in reverse order; a
+    field splits them. Seven spins have blocks of 35, 21, 7 and 1 states,
+    and the ones below 16 states are always solved"""
+    h = _heisenberg(7, bz=bz).get_ED_obj().get_hamiltonian()
+    exact = np.linalg.eigvalsh(h.toarray())
+    sizes = []
+    eigh = np.linalg.eigh
+    monkeypatch.setattr(np.linalg, "eigh",
+                        lambda a: sizes.append(len(a)) or eigh(a))
+    be = eigenblocks.block_eigen(h)
+    assert sum(s >= 16 for s in sizes) == solved
+    v = be.dense()
+    assert np.max(np.abs(be.e - exact)) < 1e-12
+    assert np.max(np.abs(h @ v - v * be.e)) < 1e-12
+    assert np.max(np.abs(v.conj().T @ v - np.eye(len(exact)))) < 1e-12

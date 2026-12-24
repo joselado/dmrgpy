@@ -90,6 +90,25 @@ def in_basis(Ul,a,Ur):
     return out if phase is None else phase*out
 
 
+class _Twins():
+    """np.linalg.eigh of the blocks of one matrix, which solves two equal
+    blocks once. Without a field the block at -Sz is the one at Sz with its
+    states in the reverse order, since flipping every spin reverses the
+    index of a basis state. Two blocks are twins when every entry agrees,
+    with no tolerance, in the same order or in the reverse one."""
+    def __init__(self): self.seen = dict() # blocks by their sorted diagonal
+    def eigh(self,h):
+        if len(h)<16: return np.linalg.eigh(h) # cheaper than the search
+        key = np.sort(np.real(np.diag(h))).tobytes()
+        for h0,e,u in self.seen.get(key,()):
+            if np.array_equal(h,h0): return e,u
+            if np.array_equal(h,h0[::-1,::-1]):
+                return e,np.ascontiguousarray(u[::-1])
+        e,u = np.linalg.eigh(h)
+        self.seen.setdefault(key,[]).append((h,e,u))
+        return e,u
+
+
 class BlockEigen():
     """All eigenpairs of a block-diagonal Hermitian matrix, kept by block.
 
@@ -102,10 +121,11 @@ class BlockEigen():
         self.blocks = blocks
         self.label = np.empty(self.dim,dtype=np.int_)
         es,self.U = [],[]
+        twins = _Twins()
         for b,(idx,hb) in enumerate(zip(blocks,_dense_blocks(h,blocks))):
             self.label[idx] = b
             if real: hb = np.ascontiguousarray(np.real(hb))
-            e,u = np.linalg.eigh(hb)
+            e,u = twins.eigh(hb)
             es.append(e)
             self.U.append(u)
         e = np.concatenate(es)
