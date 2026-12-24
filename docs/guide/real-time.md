@@ -38,6 +38,10 @@ The keywords are:
 - `wf`: the initial state. Without it, the ground state of the chain is
   used.
 - `h`: the Hamiltonian of the evolution, if not the one of the chain.
+- `T`: the temperature of the initial state (default 0). For $T>0$ the
+  evolution starts from the thermal state $\rho=e^{-H/T}/Z$ of the
+  Hamiltonian of the chain, and gives $\mathrm{Tr}[\rho\,O(t)]$. The
+  Hamiltonian after the quench is then `h`.
 - `mode="ED"`: exact evolution, the reference for small chains.
 - `return_wf=True` (DMRG): also return the final state as a third output.
 
@@ -85,11 +89,11 @@ Sp0 = sc.Sx[0] + 1j*sc.Sy[0]               # S^+ on site 0
 (ts, sz3) = timedependent.evolution_ABA(sc, A=Sp0, B=sc.Sz[3], nt=200, dt=0.02)
 ```
 
-It takes the same keywords as `evolve_and_measure`, and starts from the
-ground state of the chain unless `wf` is given. Note that $A$ is applied as
-it is, so the state $A|\psi\rangle$ is not normalized. To get the
-expectation value in the normalized state, divide by
-$\langle\psi|A^\dagger A|\psi\rangle$. Here it is $\frac12$, since
+It takes the same keywords as `evolve_and_measure`, except `T`, and
+starts from the ground state of the chain unless `wf` is given. Note
+that $A$ is applied as it is, so the state $A|\psi\rangle$ is not
+normalized. To get the expectation value in the normalized state, divide
+by $\langle\psi|A^\dagger A|\psi\rangle$. Here it is $\frac12$, since
 $S^-_0S^+_0=\frac12-S^z_0$ and $\langle S^z_0\rangle=0$ in the singlet
 ground state.
 

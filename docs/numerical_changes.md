@@ -6791,6 +6791,10 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_gaussian_state` raised in a conserved sector. A state with the
   particle number of the sector is built in it now, on DMRG and ED
   (`tests/test_gaussian_mps.py`).
+- `evolve_and_measure(operator=O, h=h1, T=T)` raised a `TypeError`. It is now
+  the quench from the thermal state of the Hamiltonian of the chain,
+  evolved with `h1`, on v3, `"python"` and ED, also in a conserved sector
+  (`tests/test_thermal_quench.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

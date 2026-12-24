@@ -55,6 +55,9 @@ below.
   charge goes to `sectorpair.thermal_ed`, since the chain without the sector
   would average over every sector
   (`test_thermal_spectrum.py::test_sector_average_on_ed_is_the_lehmann_sum`).
+- `evolve_and_measure(T=T)` evolves the purified state under h on the physical
+  sites. The doubled chain carries no sector, so an h or an O that leaves the
+  sector of the chain is refused before (`test_thermal_quench.py`).
 - The band edges of a purification are those of the physical sites
   (`thermal.purified_band_edges`), since H does not act on the ancillas, and its
   start is the product of singlets in closed form (`singlet_product`); do NOT
