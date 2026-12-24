@@ -7155,7 +7155,7 @@ def _with_down(start, spin_factor):
                       obs=start.obs), partner
 
 
-def _spin_poles(r, name, partner, adaptive):
+def _both_spin_poles(r, name, partner, adaptive):
     """(omega, weight, sens) of one operator of a result; with a partner
     the poles of the two spins together, at half weight each, so that
     spin_factor = 2 makes their sum. sens is None when not adaptive."""
@@ -7273,7 +7273,7 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     for name in names:
         Az[name] = []
         for r in res:
-            om, wt, sn = _spin_poles(r, name, partner.get(name), adaptive)
+            om, wt, sn = _both_spin_poles(r, name, partner.get(name), adaptive)
             Az[name].append(spin_factor*curve(
                 es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
                 floor=floor, sens=sn, b_min=b_min))
@@ -7299,7 +7299,7 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     if not certify:
         comb = None
     elif adaptive:
-        poles = [{name: _spin_poles(r, name, partner.get(name), True)
+        poles = [{name: _both_spin_poles(r, name, partner.get(name), True)
                   + (r.omega_n[-1],) for name in names} for r in res]
         extra.update(_adaptive_checks(es, poles, out, T, b, omega0, floor,
                                       b_min, True, spin_factor, res,
