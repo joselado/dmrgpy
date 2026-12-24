@@ -1532,9 +1532,10 @@ class Many_Body_Chain():
   def get_site_entropy(self,wf,b):
       """Return the entanglement entropy of a site"""
       return entropy.site_entropy(self,wf,b)
-  def get_mutual_information(self,wf,i,j):
-      """Return the mutual information"""
-      return entropy.mutual_information(self,wf,i,j)
+  def get_mutual_information(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
+      """Return the mutual information of two sites in the state wf (default
+      the ground state), or in the thermal state with T>0"""
+      return entropy.mutual_information(self,wf,i,j,T=T,mode=mode)
   def get_pair_entropy(self,wf,i,j):
       """Return the entanglement entropy of two sites with the
       rest of the system"""
@@ -2183,7 +2184,8 @@ class Many_Body_Chain():
   # get_dynamical_correlator(submode="TD").
   def get_rdm(self,**kwargs):
       """
-      Compute the reduced density matrix
+      Compute the reduced density matrix of the site i, at a temperature T
+      (default 0)
       """
       return densitymatrix.reduced_dm(self,**kwargs) # return DM
   def get_kpm_scale(self):

@@ -6859,6 +6859,8 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   over $T^2$ is the specific heat. `get_participation_entropy(T=, mode="ED")`
   returned the number of the ground state, and raises `TypeError` now as DMRG
   does.
+- `get_rdm(T=)` and `get_mutual_information(i=, j=, T=)` raised. They are those
+  of the thermal state now, on v3, `"python"` and ED, also in a sector.
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

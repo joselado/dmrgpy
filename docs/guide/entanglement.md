@@ -97,6 +97,16 @@ $I(i,j)$ measures all the correlations, classical and quantum, between the
 two sites, so it shows which sites are coupled in the state even when no
 term of $H$ couples them. Same availability as the site entropy.
 
+At $T>0$ the chain is in a mixed state, and $S_i$ alone also counts the
+thermal entropy. The mutual information is still a measure of the
+correlations, and with `T=` it is that of the
+[thermal state](thermal-averages.md), as is $\rho_i$:
+
+```python
+mi = sc.get_mutual_information(i=0, j=5, T=0.5)   # mode="ED" for the exact one
+rho = sc.get_rdm(i=0, T=0.5)
+```
+
 ## Central charge
 
 For a critical open chain of length $L$, the entropy
