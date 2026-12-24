@@ -151,6 +151,13 @@ below.
   change of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of
   H, warns naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`;
   do NOT loosen it to quiet a test (`test_gs_convergence_check.py`).
+- The same solve warns naming `maxm` (`TruncatedGroundStateWarning`) when
+  the spread of the local energies of its last sweep, times n/5, is above
+  `GS_TRUNCATION_TOL` = 3e-6 of the scale of H: converged sweeps can sit in
+  a local minimum of that `maxm`. Do NOT raise it to 1e-5, which leaves such
+  minima silent, since the estimate can be 30 times too small there. `"converged"` in the
+  certificate speaks of the sweeps only, `"truncated"` of this one
+  (`test_gs_convergence_check.py::test_a_state_that_maxm_truncates_warns`).
 - A solve with `maxde=` is judged by its fluctuation once, at its end, on
   the four MPS backends (`groundstate.check_fluctuation`), and a miss warns
   with the value reached, again when the stored energy is reused. A solver

@@ -7026,3 +7026,13 @@ No number of a converged state changes beyond roundoff. These calls raised and n
   `GapWarning` says when the slowest mode found is not converged; it does
   not see a slower mode that was missed. The levels do not move
   (`tests/test_lindblad.py::test_a_wrong_gap_warns`).
+
+## A ground state that maxm truncates, 2026-12-24
+
+`gs_energy()` on v3 and `"python"` raises a `TruncatedGroundStateWarning`, a
+`RuntimeWarning`, when the truncation leaves an error on the energy of about
+3e-6 of the sum of the couplings or more. A Kondo chain of 4 cells at
+`maxm=24` stopped 1.7e-3 to 1.1e-2 above ED without a warning. No number
+moves. `gs_certificate["error"]` is the estimate, and with `maxde=` the
+fluctuation judges the state as before
+(`tests/test_gs_convergence_check.py::test_a_state_that_maxm_truncates_warns`).
