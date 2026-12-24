@@ -420,3 +420,20 @@ def test_entropy_of_an_ed_state_of_another_sector():
         fc.set_conserved_sector(**sector)
         assert np.abs(np.array(S) - [fc.get_site_entropy(wf, i)
                                      for i in range(3)]).max() < 1e-12
+
+
+def test_correlation_matrix_of_an_ed_state_of_mixed_charge():
+    """A state of the full space, or of a sector that does not fix Sz, keeps
+    the elements between operators of different charge"""
+    n = 4
+    fc = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    fc.set_hamiltonian(sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+                           for i in range(n-1)) + 0.3*fc.N[0])
+    wf = (0.8 + 0.6*fc.Cdag[0]*fc.Cdag[1])*fc.get_gs(mode="ED")
+    ops = list(fc.C) + list(fc.Cdag)
+    ref = np.array([[wf.dot(a.get_dagger()*(b*wf)) for b in ops] for a in ops])
+    ref = ref/wf.dot(wf)
+    assert np.abs(ref[:n, n:]).max() > 1e-2
+    fc.set_conserved_sector(Nf=2)
+    M = fc.get_correlation_matrix(basis="Nambu", wf=wf)
+    assert np.abs(M - ref).max() < 1e-10
