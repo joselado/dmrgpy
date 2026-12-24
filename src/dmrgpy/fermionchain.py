@@ -953,10 +953,13 @@ def _keeps_one_per_site(X):
 
 def _spinon_thermal(name):
     """The method `name`, taken from the thermal chain at T>0"""
+    from inspect import signature
+    plain = signature(getattr(Spinful_Fermionic_Chain,name))
     def method(self,*args,**kwargs):
-        if kwargs.get("T",0.)>0.:
-            return getattr(self._thermal_chain(kwargs["T"]),name)(*args,
-                                                                  **kwargs)
+        given = plain.bind_partial(self,*args,**kwargs).arguments
+        T = given.get("T",kwargs.get("T",0.)) # by position too
+        if T>0.:
+            return getattr(self._thermal_chain(T),name)(*args,**kwargs)
         return getattr(super(Spinon_Chain,self),name)(*args,**kwargs)
     method.__name__ = name
     method.__doc__ = getattr(Spinful_Fermionic_Chain,name).__doc__
@@ -1124,6 +1127,15 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
     get_correlation_eigenvalues = _spinon_thermal(
             "get_correlation_eigenvalues")
     get_correlation_entropy = _spinon_thermal("get_correlation_entropy")
+    get_correlated_orbitals = _spinon_thermal("get_correlated_orbitals")
+    get_correlated_density = _spinon_thermal("get_correlated_density")
+    get_four_correlation_tensor = _spinon_thermal(
+            "get_four_correlation_tensor")
+    get_two_particle_density_matrix = _spinon_thermal(
+            "get_two_particle_density_matrix")
+    get_rdm = _spinon_thermal("get_rdm")
+    get_mutual_information = _spinon_thermal("get_mutual_information")
+    gs_energy_fluctuation = _spinon_thermal("gs_energy_fluctuation")
     # the averages of these two run over eigenstates of H, at T=0 too
     def get_kondo_spectrum(self,eV,*args,T=1.0,kB=8.617333262e-5,**kwargs):
         return self._thermal_chain(kB*T).get_kondo_spectrum(eV,*args,T=T,
