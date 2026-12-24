@@ -76,6 +76,9 @@ particle-hole symmetric form of $U$ keeps the ground state at half
 filling; otherwise we fix the filling with a chemical potential or a
 penalty $\lambda(N-N_f)^2$ in $H$.
 
+In a [conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
+the state is built in the sector, and `nf` has to be its number of fermions.
+
 The correlation matrix of the MPS, `hc.vev(hc.Cdagup[i]*hc.Cup[j], wf=wf)`
 for each spin, is $\Lambda_{ij}$ of the filled orbitals, up to an error
 of roughly the square root of `eigval_cutoff`. The truncation at `maxm` adds to this.

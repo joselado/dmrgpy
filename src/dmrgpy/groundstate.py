@@ -1964,7 +1964,34 @@ def _generalized_message(cert):
             %(cert["solves"],cert["mu"],cert["tol"]))
 
 
-def gs_energy_generalized(self,A,lam0=None):
+def _generalized_ed(self,A):
+    """gs_energy_generalized() on ED: the lowest eigenpair of the dense
+    matrices, in the conserved sector when there is one. The eigenvector
+    becomes the state of the ED object, as after set_gs()."""
+    import scipy.linalg as sla
+    from .algebra import algebra
+    from .edtk.edchain import State
+    from .multioperator import obj2MO
+    ed = self.get_ED_obj()
+    h = np.asarray(algebra.todense(ed.get_hamiltonian()))
+    a = np.asarray(algebra.todense(ed.MO2matrix(obj2MO(A))))
+    w = sla.eigvalsh(a)
+    if not w[0]>1e-13*np.max(np.abs(w)):
+        raise RuntimeError("gs_energy_generalized: the lowest eigenvalue of "
+                "A is %g, so A is not positive definite"%w[0])
+    lam,v = sla.eigh(h,a,subset_by_index=[0,0])
+    lam = float(lam[0])
+    mu = float(sla.eigvalsh(h-lam*a,subset_by_index=[0,0])[0])
+    tol = GENERALIZED_TOL*(energy_scale(self,lam)
+            +abs(lam)*coefficient_scale(obj2MO(A))[0])
+    set_gs(self,State(v[:,0].astype(np.complex128),ed))
+    self.lam_generalized = lam
+    self.generalized_certificate = dict(mu=mu,tol=tol,
+            converged=abs(mu)<=tol,solves=1,restarts=0)
+    return lam
+
+
+def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
     """Smallest generalized eigenvalue lambda solving H|psi>=lambda*A|psi>
     for this chain's own Hamiltonian (self.hamiltonian, already set via
     set_hamiltonian()) and a Hermitian positive-definite metric operator
@@ -1980,10 +2007,14 @@ def gs_energy_generalized(self,A,lam0=None):
     (mpsjulialive/generalized.jl's get_gs_generalized, the same algorithm
     once more against ITensorMPS.jl's dmrg()/Sweeps/add()) -- see any of
     those docstrings for the derivation. mpscpp2 (itensor_version=2)
-    doesn't have this session method yet. There is also no ED
-    implementation of this method at all (unlike vev()/gs_energy()/...,
-    which all honor self.mode="ED" for cross-validation) -- self.mode="ED"
-    is rejected explicitly below rather than silently ignored.
+    doesn't have this session method yet.
+
+    On ED (mode="ED", or the fallbacks of mode.py, such as v3 below three
+    sites) a Hermitian H takes a dense generalized solve of the matrices
+    (_generalized_ed), where lam0 is not needed. The eigenvector is then the
+    state of the ED object, which every ED reader measures, while
+    gs_energy(mode="ED") stays the lowest eigenvalue of H, as after
+    set_gs(). A non-Hermitian H has no ED route here.
 
     Non-Hermitian self.hamiltonian is dispatched to a separate solver,
     nhdmrg.py's nhdmrg_generalized() (the non-Hermitian, complex-lambda,
@@ -2029,29 +2060,16 @@ def gs_energy_generalized(self,A,lam0=None):
     ground state instead, restart() and then gs_energy() before using any
     other method that reads self.wf0. A plain solve the stored state does
     not answer (maxm raised, maxde=) starts fresh and not from wg."""
-    require_two_site(self,"gs_energy_generalized()")
-    if self.mode=="ED":
-        raise NotImplementedError(
-            "gs_energy_generalized has no ED implementation -- unset "
-            "self.mode (or set it to \"DMRG\") to use the DMRG solver")
-    if self.itensor_version not in (3,"python","julia_live"):
+    from .mode import _check_mode
+    _check_mode(mode,"mode")
+    ed = "ED" in (mode,self.mode) # asked for, not a fallback
+    if not ed and self.itensor_version not in (3,"python","julia_live"):
         raise NotImplementedError(
             "gs_energy_generalized is only implemented for "
             "itensor_version=3, 'python' or 'julia_live' so far -- call "
             "chain.setup_cpp(version=3), chain.setup_python() or "
             "chain.setup_julia() first")
-    if self._session is None and self.itensor_version!="julia_live":
-        # itensor_version==3 but no compiled extension for it (sites.py's
-        # initialize() leaves self._session as None in that case, the
-        # same "extension not compiled" state mode.py's own get_mode()
-        # falls back to ED for elsewhere) -- there is no ED fallback for
-        # this method, so fail with an actionable message instead of an
-        # AttributeError on the calls below.
-        raise RuntimeError(
-            "gs_energy_generalized needs a compiled ITensor v3 extension "
-            "(itensor_version=3) but none is available for this chain -- "
-            "run `python install.py --itensor-version=3`, or call "
-            "chain.setup_python() to use the pure-Python backend instead")
+    if not ed: require_two_site(self,"gs_energy_generalized()")
     if self.hamiltonian is None:
         raise RuntimeError("gs_energy_generalized called before set_hamiltonian")
     if not self.is_hermitian(A):
@@ -2060,31 +2078,44 @@ def gs_energy_generalized(self,A,lam0=None):
         # on "python", for an exact -1.709-0.730j)
         raise ValueError("gs_energy_generalized needs a Hermitian positive "
                 "definite metric A, and this A is not Hermitian")
+    hermitian = self.is_hermitian(self.hamiltonian)
+    if hermitian and self.get_mode(mode=mode)=="ED":
+        return _generalized_ed(self,A)
+    if not hermitian and ed:
+        raise NotImplementedError("gs_energy_generalized has no ED "
+                "implementation for a non-Hermitian Hamiltonian -- use "
+                "mode=\"DMRG\"")
+    if self._session is None and self.itensor_version!="julia_live":
+        # itensor_version==3 but no compiled extension for it (sites.py's
+        # initialize() leaves self._session as None in that case, the
+        # same "extension not compiled" state mode.py's own get_mode()
+        # falls back to ED for) -- a non-Hermitian H has no ED route
+        # here, so fail with an actionable message instead of an
+        # AttributeError on the calls below.
+        raise RuntimeError(
+            "gs_energy_generalized needs a compiled ITensor v3 extension "
+            "(itensor_version=3) but none is available for this chain -- "
+            "run `python install.py --itensor-version=3`, or call "
+            "chain.setup_python() to use the pure-Python backend instead")
     if self.itensor_version=="python" and self.ns<2:
         # pyitensor's sweeps are two-site as well, so a one-site chain has
         # no update to make and the state never moves off its random start
-        # -- but unlike plain gs_energy(), which mode.py routes to ED for
-        # this size, there is no ED fallback here, and the outer
-        # self-consistent iteration still returns a lambda (the Rayleigh
-        # quotient of that untouched state), i.e. a silently wrong number
-        # rather than an obvious failure. Confirmed directly: a 1-site
-        # chain returned -0.3049 for an exact -0.5. Placed *before* the
-        # non-Hermitian dispatch below, unlike the itensor_version==3
-        # guard further down: NH-DMRG escapes v3's abort because it never
-        # calls ITensor's dmrg(), but it does not escape this one, its own
-        # sweep being two-site too (checked, same wrong-number symptom).
+        # -- while the outer self-consistent iteration still returns a
+        # lambda (the Rayleigh quotient of that untouched state), a silently
+        # wrong number: a 1-site chain returned -0.3049 for an exact -0.5.
+        # A Hermitian H went to ED above; the sweep of NH-DMRG is two-site
+        # too (checked, same wrong-number symptom).
         raise RuntimeError(
             "gs_energy_generalized: pyitensor's two-site DMRG can't handle "
             "a chain this short (n=%d < 2 sites) -- use mode=\"ED\" for the "
             "plain ground state, or a longer chain"%self.ns)
     if self.itensor_version=="julia_live" and self.ns<2:
-        # ITensorMPS's dmrg() refuses one site with a JuliaError, and the
-        # generalized solve has no ED fallback to take instead
+        # the same on julia_live, whose Hermitian solve went to ED above
         raise RuntimeError(
             "gs_energy_generalized: itensor_version='julia_live' can't "
             "handle a chain this short (n=%d < 2 sites) -- use mode=\"ED\" "
             "for the plain ground state, or a longer chain"%self.ns)
-    if not self.is_hermitian(self.hamiltonian):
+    if not hermitian:
         # Non-Hermitian H: dispatch to the NH-DMRG generalized solver
         # (nhdmrg.py's nhdmrg_generalized()/gs_energy_generalized_nhdmrg())
         # -- mirrors gs_energy()'s own non-Hermitian dispatch to NH-DMRG.
@@ -2093,33 +2124,12 @@ def gs_energy_generalized(self,A,lam0=None):
         # diagonalizing, producing a well-defined but physically
         # meaningless "eigenvalue" with no warning at all.
         #
-        # Deliberately checked *before* the itensor_version==3-and-ns<3
-        # guard below: that guard exists only because the Hermitian path
-        # calls real ITensor v3 dmrg() (whose two-site sweep aborts the
-        # whole process for short chains), but nhdmrg_generalized()'s own
-        # two-site sweep is hand-rolled directly against
-        # arnoldi_smallest_real/manual ITensor contractions and never
-        # calls dmrg() at all -- confirmed directly, a 2-site chain runs
-        # it without aborting -- so the non-Hermitian path must not be
-        # rejected for a short chain it can actually handle fine.
+        # A chain of 2 sites on v3 runs here too: this sweep never calls
+        # ITensor's dmrg(), which aborts the process below 3 sites and is
+        # why mode.py sends the Hermitian solve of such a chain to ED.
         from .nhdmrg import gs_energy_generalized_nhdmrg
         self.generalized_certificate = None # the Hermitian route's
         return gs_energy_generalized_nhdmrg(self,A,lam0=lam0)
-    if self.itensor_version==3 and self.ns<3:
-        # ITensor v3's two-site dmrg() aborts the whole process (SIGABRT,
-        # "LocalOp is default constructed") for chains shorter than 3
-        # sites -- see mode.py's own itensor_version==3 guard, which
-        # exists specifically to route every *other* DMRG entry point
-        # around this by falling back to ED. There is no ED fallback
-        # here, so this must be rejected explicitly (mirrored again,
-        # defense in depth, by Chain::gs_energy_generalized itself on
-        # the C++ side) rather than silently crashing the interpreter.
-        # Hermitian-path-only (see the non-Hermitian branch above for why
-        # NH-DMRG doesn't need this guard).
-        raise RuntimeError(
-            "gs_energy_generalized: ITensor v3's two-site DMRG can't "
-            "handle a chain this short (n=%d < 3 sites) -- use "
-            "itensor_version=\"python\" instead"%self.ns)
     from . import multioperator
     A = multioperator.obj2MO(A)
     session = _on_session(self)

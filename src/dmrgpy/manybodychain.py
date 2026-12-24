@@ -2133,7 +2133,8 @@ class Many_Body_Chain():
       H|psi>=lambda*A|psi> (H the chain's own Hamiltonian, A a Hermitian
       positive-definite metric MultiOperator), solved from a random start
       and checked against the lowest eigenvalue of H-lambda*A, which must
-      be zero (one more ground-state solve). See
+      be zero (one more ground-state solve). mode="ED" solves the dense
+      matrices, for a Hermitian H. See
       groundstate.gs_energy_generalized's docstring and its CAVEAT
       paragraph: afterward
       self.wf0 is an eigenstate of the shifted problem, not a plain

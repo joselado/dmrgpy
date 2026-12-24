@@ -173,30 +173,43 @@ def test_gs_energy_generalized_dispatches_non_hermitian_by_backend(itensor_versi
     fc.gs_energy_generalized(mo_identity())  # must not raise
 
 
-@pytest.mark.parametrize("itensor_version", [julia_live_param()])
-def test_gs_energy_generalized_rejects_ed_mode(itensor_version):
-    """self.mode="ED" must be rejected explicitly (there is no ED
-    implementation of this method, unlike vev()/gs_energy()/... which all
-    honor self.mode="ED" for cross-validation) rather than silently
-    running DMRG anyway as if self.mode had never been set."""
+@pytest.mark.parametrize("n,sector", [(4, None), (5, 2)])
+def test_gs_energy_generalized_on_ed(n, sector):
+    """The dense solve gives the lambda and the state of DMRG, in the full
+    space and in a conserved sector."""
+    out = []
+    for mode in ("DMRG", "ED"):
+        fc, a, m = _generalized_fermion_problem(n=n, seed=2)
+        _setup(fc, "python")
+        if sector is not None:
+            fc.set_conserved_sector(Nf=sector)
+        lam = fc.gs_energy_generalized(m, mode=mode)
+        assert fc.generalized_certificate["converged"]
+        assert fc.lam_generalized == lam
+        # the state of the chain is now the generalized eigenvector
+        ha, am = fc.vev(a, mode=mode).real, fc.vev(m, mode=mode).real
+        assert ha/am == pytest.approx(lam, abs=1e-6)
+        out.append([lam, ha, am])
+    assert out[0] == pytest.approx(out[1], abs=1e-5)
+    # another number than the one of H alone, so the metric counts
+    assert abs(out[1][0] - fc.gs_energy(mode="ED")) > 1e-2
+
+
+@pytest.mark.skipif(not cppext.available(3),
+                    reason="ITensor v3 extension not compiled")
+def test_gs_energy_generalized_of_two_sites_on_v3():
+    """v3's two-site dmrg() aborts the process below 3 sites, so the solve
+    of a short chain goes to ED, as every other ground state does."""
+    lams = []
+    for version in (3, "python"):
+        fc, a, m = _generalized_fermion_problem(n=2, seed=2)
+        _setup(fc, version)
+        lams.append(fc.gs_energy_generalized(m))
+    assert lams[0] == pytest.approx(lams[1], abs=1e-6)
+
+
+def test_gs_energy_generalized_refuses_a_singular_metric_on_ed():
     fc, a, m = _generalized_fermion_problem(n=4, seed=2)
-    _setup(fc, itensor_version)
     fc.mode = "ED"
-    with pytest.raises(NotImplementedError):
-        fc.gs_energy_generalized(m)
-
-
-def test_gs_energy_generalized_v3_short_chain_raises_not_crashes():
-    """ITensor v3's two-site dmrg() aborts the whole process (SIGABRT,
-    uncatchable) for chains shorter than 3 sites -- mode.py's own
-    itensor_version==3 guard exists specifically to route every *other*
-    DMRG entry point around this via an ED fallback, but there is no ED
-    fallback for gs_energy_generalized, so this must be rejected with an
-    ordinary, catchable RuntimeError instead of crashing the
-    interpreter."""
-    if not cppext.available(3):
-        pytest.skip("ITensor v3 extension not compiled")
-    fc, a, m = _generalized_fermion_problem(n=2, seed=2)
-    fc.setup_cpp(version=3)
-    with pytest.raises(RuntimeError):
-        fc.gs_energy_generalized(m)
+    with pytest.raises(RuntimeError, match="not positive"):
+        fc.gs_energy_generalized(fc.N[0])

@@ -120,6 +120,9 @@ below.
   the state of the session, and do NOT drop the certificate
   (`test_audit_2026_12_23_gslayer.py::test_generalized_eigenvalue_of_a_solved_chain`,
   `::test_generalized_certificate_leaves_a_wrong_sector`).
+- `gs_energy_generalized` of a Hermitian H goes to ED where `gs_energy` does
+  (`_generalized_ed`), a non-Hermitian one does not: NH-DMRG runs on 2 sites
+  on v3 (`test_dmrg_generalized.py`).
 - The state of `gs_energy_generalized` is not a ground state of H
   (`groundstate.generalized_state`): no plain solve sweeps from it, no
   backend switch carries it, and SECTOR refuses it unless it is the ground

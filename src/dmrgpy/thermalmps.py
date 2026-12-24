@@ -364,6 +364,50 @@ def spectral_route(self, kwargs, caller):
     return True
 
 
+def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
+                       mode="DMRG"):
+    """(ts, <O(t)>) after a quench from a thermal state,
+
+        <O(t)> = Tr[rho(0) e^{iht} O e^{-iht}], rho(0) = e^{-H/T}/Z,
+
+    with H the Hamiltonian of the chain and h that of the evolution. On DMRG
+    the purified state evolves under h on the physical sites
+    (timedependent.evolve_and_measure_dmrg). In a conserved sector rho(0) is
+    the canonical one, and h and O have to conserve it."""
+    from . import groundstate, timedependent
+    from .multioperatortk.charge import multioperator_charge
+    from .multioperatortk.staticoperator import symbolic
+    T = float(T)
+    if not T > 0.0:
+        raise ValueError("evolve_and_measure: T must be >= 0, got T=%r" % T)
+    if operator is None:
+        raise ValueError("evolve_and_measure: give the operator to measure")
+    groundstate.require_hamiltonian(self)
+    ops = [symbolic(x) for x in
+           (self.hamiltonian, self.hamiltonian if h is None else h, operator)]
+    if any(x is None for x in ops):
+        raise capabilities.REFUSAL("evolve_and_measure: T>0 takes sums of "
+                                   "operators, not an MPO")
+    H, h, O = (multioperator.obj2MO(x) for x in ops)
+    if not (self.is_hermitian(H) and self.is_hermitian(h)):
+        raise capabilities.REFUSAL("evolve_and_measure: T>0 needs a "
+                                   "Hermitian Hamiltonian")
+    if mode == "ED":
+        from .edtk.timedependent import thermal_evolve_and_measure
+        return thermal_evolve_and_measure(self.get_ED_obj(), h, O, T, nt, dt)
+    # the doubled chain has no sector, so nothing refuses these there
+    names = tuple(sorted(self.conserved_sector or {}))
+    for x in (h, O) if names else ():
+        if multioperator_charge(self, x, names) != (0,)*len(names):
+            raise ValueError("evolve_and_measure: h= and operator= have to "
+                             "conserve the sector %s" % self.conserved_sector)
+    chain, wf = _own_settings(self, *purified_state(self, T))
+    X = doubled_operator(h)
+    chain.set_hamiltonian(X)
+    return timedependent.evolve_and_measure_dmrg(
+        chain, operator=doubled_operator(O), h=X, wf=wf, nt=nt, dt=dt)
+
+
 def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     """[S_AB(s w)] on the frequencies es for the (A, B, s) of parts, s = 1 or
     -1: the thermal correlators that a spectral function is made of"""

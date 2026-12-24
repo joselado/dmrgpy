@@ -255,10 +255,15 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
 
 
 
-def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,**kwargs):
+def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     """Evolve and measure <psi(t)|operator|psi(t)>, psi(t) = e^{-iht}|wf>,
     with h the chain's Hamiltonian unless given. For a non-Hermitian h the
     state keeps the norm of wf (not on itensor_version=2).
+
+    T>0 starts from the thermal state of the chain's Hamiltonian instead of
+    wf (its ground state by default) and returns Tr[rho(0) O(t)]. The quench
+    is then h=, since a chain in the thermal state of its own Hamiltonian
+    does not evolve (thermalmps.evolve_and_measure).
 
     nt, dt and h are named here and forwarded to both modes, so one call
     gives the same time grid and the same Hamiltonian on DMRG and on ED:
@@ -278,6 +283,13 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,**kwargs):
         the expanded basis (default 1e-8).
     cbe_delta: "TDVP_CBE" expands each bond to (1+cbe_delta)*maxm states
         before a local step and trims it back to maxm (default 0.1)."""
+    if T!=0.:
+        if kwargs.pop("wf",None) is not None:
+            raise ValueError("evolve_and_measure: wf= and T>0 exclude each "
+                    "other")
+        from . import thermalmps
+        return thermalmps.evolve_and_measure(self,T=T,nt=nt,dt=dt,h=h,
+                mode=self.get_mode(mode=mode),**kwargs)
     if mode=="DMRG": return evolve_and_measure_dmrg(self,nt=nt,dt=dt,h=h,**kwargs)
     elif mode=="ED": 
         edobj = self.get_ED_obj() # get the ED object
