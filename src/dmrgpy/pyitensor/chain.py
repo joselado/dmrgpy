@@ -2887,12 +2887,15 @@ class Chain:
 
         K = []  # every cold start is the same state, so one operator
 
+        def widen(y):
+            if not K:
+                K.append(self._minus_energy(terms_h, H, b))
+            return self._expand_start(K[0], y, "the resolvent sweeps")
+
         def expand(y):
             if not self._start_takes_expansion(terms_h, y, maxdim):
                 return y
-            if not K:
-                K.append(self._minus_energy(terms_h, H, y))
-            return self._expand_start(K[0], y, "the resolvent sweeps")
+            return widen(y)
 
         def exact(terms):
             out = applyMPO(self._mpo(terms), wf, cutoff=0.0, maxdim=10**9,
@@ -2906,7 +2909,7 @@ class Chain:
                                    self.cutoff, int(nsweeps), float(tol),
                                    bool(hermitian), monitor=monitor, y0=y0,
                                    expand=expand, charges=charges,
-                                   cache=cache)
+                                   cache=cache, widen=widen)
         from .blocks import PlainCharges
         charges = PlainCharges(self.sites, terms_h, self._site_charges())
         cache = {}  # the block forms of H and b

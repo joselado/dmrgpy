@@ -45,6 +45,7 @@ import numpy as np
 from . import backend as bk
 from .implicit import _fresh_copy, _galerkin_sweep
 from .mpsalgebra import inner
+from .mpscontainer import _link_at
 
 # The relative change of the monitored quantity that ends the sweeps is
 # this fraction of the tolerance of the method, and the same fraction
@@ -74,6 +75,9 @@ def local_tolerance(tol, hermitian):
     if not hermitian:
         return LOCAL_TOL_GMRES
     return min(LOCAL_TOL, max(LOCAL_TOL_GMRES, LOCAL_TOL_RATIO * tol))
+# The sweeps after which an unconverged solve expands its bonds before each
+# further one (resolvent_solve's widen).
+WIDEN_AFTER = 3
 # Whether resolvent_correlator starts the solve at z from the solution at
 # the z before it, when the two are neighbours (warm_neighbour).
 WARM_START = True
@@ -108,7 +112,7 @@ def _norm(mps):
 def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
                     monitor="imag", local_tol=None, maxiter=None,
                     krylov=30, min_sweeps=2, y0=None, expand=None,
-                    charges=None, cache=None):
+                    charges=None, cache=None, widen=None):
     """y solving (z - H) y = b by two-site sweeps, and the record of the
     solve. b and a are MPS on the sites of the MPO H; a may be b itself.
 
@@ -131,6 +135,14 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     (blockresolvent.py); cache is a dict the caller keeps while H and b
     are the same. The first sweep after an expansion stays dense, since the
     block form would cut the directions that carry no weight yet.
+
+    widen, a function that returns y with more bond directions, is applied
+    before every sweep from WIDEN_AFTER on while the bonds of y are below
+    maxdim. Each split cuts y to its own rank, and where that is small (a
+    state of one particle has rank 2) the next bond sees one mode of its
+    surroundings only. The problem is indefinite for z inside the spectrum,
+    and the sweeps then wander: 5e-2 off after 10 of them on 6 sites, 4e-13
+    after one with the expansion.
 
     Returns (y, record), y with its orthogonality centre on site 1 and
     record a dict: "G" (the final <a|y>), "G_sweeps" (per sweep),
@@ -176,6 +188,10 @@ def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
     for k in range(int(nsweeps)):
         t0 = time.time()
         stats = dict(solves=0, matvecs=0, at_cap=0, discarded=0.0)
+        if (widen is not None and k >= WIDEN_AFTER and
+                max(_link_at(y, i, i + 1).dim for i in range(1, n)) < maxdim):
+            # a dense sweep: the block form would drop the new directions
+            y, blocky, on_blocks = widen(y), None, False
         if on_blocks and blocky is None and k == int(expanded):
             blocky = blockresolvent.start(y, b, H, z, cutoff, maxdim, charges,
                                           cache)

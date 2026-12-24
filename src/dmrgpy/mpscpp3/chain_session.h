@@ -4738,13 +4738,17 @@ class Chain
     // site; then a cold start whose bonds are below full at maxdim takes
     // one expansion after its canonicalization (expand_start), which
     // would remove one made before it (2026-12-18b audit, the start rule
-    // of quench_tdvp()).
+    // of quench_tdvp()). Kwiden, when given, expands the bonds of y before
+    // every sweep from the fourth on while they are below maxdim: the
+    // sweeps of a y of small rank (one particle) wander for z inside the
+    // spectrum (pyitensor/resolvent.py's widen).
     ResolventRecord
     resolvent_solve(MPO const& H, MPS const& b, MPS const& a, bool same,
                     Cplx z, int maxdim, int nsweeps, double tol,
                     bool hermitian, bool monitor_imag,
                     MPS const* y0 = nullptr, MPS* y_out = nullptr,
-                    MPO const* Kexpand = nullptr) const
+                    MPO const* Kexpand = nullptr,
+                    MPO const* Kwiden = nullptr) const
         {
         ResolventRecord rec;
         rec.bnorm = std::sqrt(std::abs(innerC(b,b)));
@@ -4765,6 +4769,7 @@ class Chain
             {
             auto t0 = std::chrono::steady_clock::now();
             SweepStats st;
+            if (Kwiden && k>=3 && maxLinkDim(y)<maxdim) y = expand_start(*Kwiden,y);
             galerkin_sweep(y,b,H,z,-1.0,1.0,maxdim,local_tol,30,
                            maxiter,hermitian,st);
             Cplx G = innerC(a,y);
@@ -4819,12 +4824,13 @@ class Chain
         auto H = mpo_from_terms(terms_h);
         MPS b = exact_apply_mpo(mpo_from_terms(terms_b),wf);
         MPS a = terms_a ? exact_apply_mpo(mpo_from_terms(*terms_a),wf) : b;
-        // the cold starts are expanded with H - <H> on b: a constant in H
+        // the cold starts and the sweeps that do not converge are expanded
+        // with H - <H> on b: a constant in H
         // hides the new directions below the cutoff
         bool skips = terms_skip_a_site(terms_h);
         MPO K = H;
         double nb = innerC(b,b).real();
-        if (skips && nb>0.0)
+        if (nb>0.0)
             {
             auto ampo = ampo_from_terms(terms_h);
             ampo += -innerC(b,H,b)/nb,"Id",1;
@@ -4844,14 +4850,14 @@ class Chain
             MPS ynew;
             auto rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
                                        nsweeps,tol,hermitian,monitor_imag,
-                                       warm ? &y : nullptr,&ynew,Kexpand);
+                                       warm ? &y : nullptr,&ynew,Kexpand,&K);
             if (warm && !resolvent_certified(rec,tol))
                 {
                 auto dropped = rec;
                 ynew = MPS();
                 rec = resolvent_solve(H,b,a,terms_a==nullptr,z,maxdim,
                                       nsweeps,tol,hermitian,monitor_imag,
-                                      nullptr,&ynew,Kexpand);
+                                      nullptr,&ynew,Kexpand,&K);
                 // the warm solve was paid for: its cost stays in the record
                 for (auto v : dropped.solves) rec.redo_solves += v;
                 for (auto v : dropped.at_cap) rec.redo_at_cap += v;
