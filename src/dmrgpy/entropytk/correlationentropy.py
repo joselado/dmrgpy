@@ -251,8 +251,9 @@ def get_correlation_matrix_zeroT(self,operators=None,
         return correlation_matrix_explicit(operators,wf,self)
     elif dmmode=="full":
         from ..edtk.edchain import State
-        if isinstance(wf,State): # an ED state has no session to sweep it,
-            # and the matrix of the chain's own C is the same one
+        if isinstance(wf,State) or not fermionchain.isfermion(self):
+            # an ED state has no session to sweep it, and the sweep has no
+            # C on a local moment; the matrix is the same one
             return correlation_matrix_explicit(operators,wf,self)
         return cpp_correlation_matrix(wf)
     else: # unreachable: dmmode was validated against DM_MODES above

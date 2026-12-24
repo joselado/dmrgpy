@@ -10,6 +10,7 @@ import pytest
 
 from dmrgpy import cppext
 from dmrgpy import fermionchain
+from dmrgpy import randommps
 from dmrgpy import spinchain
 from dmrgpy import timedependent
 from dmrgpy.timeevolution import evolve_WF
@@ -503,3 +504,28 @@ def test_td_dynamical_correlator_is_dt_independent():
     # halving dt must not move the answer more than the O(dt^2) residual
     # of the Riemann sum -- it used to move it by ~50%
     assert weights[1] == pytest.approx(weights[0], rel=0.05)
+
+
+@pytest.mark.parametrize("version,n,pin", [("python", 4, "ED"), (3, 2, None)])
+def test_precession_on_a_chain_that_ed_answers(version, n, pin):
+    """A ferromagnet polarized along x in a field along z: <Sy>(t) =
+    sin(t)/2, and the opposite after 2 Sz has turned one free spin around.
+    The chain is pinned to ED, or too short for v3"""
+    if version == 3 and not cppext.available(3):
+        pytest.skip("needs the v3 extension")
+    c = spinchain.Spin_Chain(["1/2"]*n, itensor_version=version)
+    c.mode = pin
+    J = -sum(c.SS(i, i+1) for i in range(n-1))
+    c.set_hamiltonian(J - sum(c.Sx))
+    kw = dict(nt=8, dt=0.2)
+    t, m = timedependent.evolve_and_measure(c, operator=c.Sy[0],
+                                            h=J + sum(c.Sz), **kw)
+    assert np.max(np.abs(m - np.sin(t)/2)) < 1e-8
+    t, m = timedependent.evolution_ABA(c, A=2*c.Sz[0], B=c.Sy[0],
+                                       h=sum(c.Sz), **kw)
+    assert np.max(np.abs(m + np.sin(t)/2)) < 1e-8
+    if pin:  # an MPS given as the state is evolved as one
+        kw.update(wf=randommps.random_mps(c), h=sum(c.Sz))
+        x, y = [timedependent.evolve_and_measure(c, operator=o, **kw)[1]
+                for o in (c.Sx[0], c.Sy[0])]
+        assert np.max(np.abs(y - y[0]*np.cos(t) - x[0]*np.sin(t))) < 1e-6
