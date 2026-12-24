@@ -55,6 +55,7 @@ paths:
   - "src/dmrgpy/atom.py"
   - "src/dmrgpy/atomtk/**"
   - "tests/test_audit_2026_12_23_nrg14.py"
+  - "tests/test_audit_2026_12_24_hunt.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -69,6 +70,10 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- Twice the spin-up spectrum is the sum over spin only with the spin flip. In a
+  field the shell carries the spin-down partner of each tip (`StartShell.down`)
+  and `impurity_didv` sums both (`test_audit_2026_12_24_hunt.py`); the pairing
+  routes of `nrgpairing` were not looked at.
 - The correlator route of `get_kondo_spectrum` at T > 0 (order=2) integrates
   the thermal correlator over all of w with the thermal steps `Theta`, and es
   has to start `THERMAL_MARGIN` kT below 0, where the transitions from the

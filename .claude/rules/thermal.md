@@ -38,6 +38,9 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- Every static reader of a chain goes through `self.vev`, on ED too: the raw ED
+  object does not know the projector of a `Spinon_Chain` at T > 0
+  (`test_audit_2026_12_24_spinon_thermal.py`).
 - At T > 0 the average of an operator is not the conjugate of that of its
   adjoint when H is non-Hermitian, so both are measured
   (`get_magnetization_spinful`,

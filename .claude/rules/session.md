@@ -67,6 +67,7 @@ paths:
   - "tests/test_audit_2026_12_23_mpo19.py"
   - "tests/test_audit_2026_12_23_carry20.py"
   - "tests/test_audit_2026_12_23_keys21.py"
+  - "tests/test_audit_2026_12_24_hunt.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -84,6 +85,15 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- A set state that no read has taken is only a start after
+  `set_hamiltonian(H, restart=False)`; it is never the answer for the new H
+  (`test_audit_2026_12_24_hunt.py`).
+- After `promote_to_dense()` the reference of SECTOR is the sector whose state
+  the chain still holds (`groundstate.promoted_sector`, keyed on the state
+  itself), and not a state "of the caller", which would refuse a multiplet
+  (`test_audit_2026_12_24_hunt.py::test_sector_spectrum_of_a_promoted_chain`).
+- The three setters of a state on an ED chain go through
+  `groundstate.ed_ground_state` (`test_a_state_set_on_an_ed_chain_is_measured`).
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
 - The sparse levels of ED are complete only after the proof round of

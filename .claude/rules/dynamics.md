@@ -57,6 +57,7 @@ paths:
   - "src/dmrgpy/multioperatortk/charge.py"
   - "tests/test_audit_2026_12_23_sectors14.py"
   - "tests/test_audit_2026_12_23_constant16.py"
+  - "tests/test_audit_2026_12_24_hunt.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -77,6 +78,12 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- A start that is exactly zero gives a zero correlator before any loop runs
+  (`timedependent._starts_from_zero`): no session can restore its norm, and v3
+  ends the process (`test_audit_2026_12_24_hunt.py`,
+  `test_task_ritz_rounds.py::test_an_operator_that_annihilates_the_state_gives_zero`).
+- The Chebyshev window of the ED `get_distribution` returns up to 0.95 of its
+  scale only, so the scale is at least max|x|/0.9 (`distribution._kpm_scale`).
 - `kpmmaxm` follows maxm exactly (`kpmdmrg.kpm_bond_dimension`), and
   the accelerated recursion warns naming `kpmmaxm` when the doubling
   identity of its moments fails above 1e-3; do NOT loosen it to quiet a
