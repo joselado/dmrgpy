@@ -45,3 +45,22 @@ def test_a_junction_in_a_field_holds_both_spins(monkeypatch, fields, T):
         ref = ref + junction.resolvent(w, W)
     A = info["spin_factor"]*junction.resolvent(om, wt)
     assert np.max(np.abs(A - ref)) < 1e-10*np.max(np.abs(ref))
+
+
+@pytest.mark.parametrize("B", [0.0, 0.2])
+def test_both_spins_given_by_hand_add_up_to_didv(B):
+    """The curves of d_up and d_dn of one level add up to its dI/dV, with
+    and without a field. Their sum was twice dI/dV"""
+    a = np.array([[0.0, 1.0], [0.0, 0.0]])
+    cu, cd = np.kron(a, np.eye(2)), np.kron(np.diag([1.0, -1.0]), a)
+    H = 0.5*B*(cu.T @ cu - cd.T @ cd)
+    E, F, _ = nrgspectral.dense_cluster_blocks(H, [cu], [cd], v=0)
+    es = np.array([-0.1, 0.0, 0.1])
+    kw = dict(D=1.0, Lambda=4.0, nz=2, b=0.5, keep=100)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning) # flip average, comb
+        st = nrgspectral.fermion_impurity_shell(
+            E, F, ops={"d_up": (1, F[1], 1.0), "d_dn": (-1, F[-1], 1.0)})
+        A = nrgspectral.impurity_didv(es, st, 0.03, 1e-2, **kw)[1]
+        ref = nrgspectral.impurity_didv(es, _level(B), 0.03, 1e-2, **kw)[1]
+    assert A["d_up"] + A["d_dn"] == pytest.approx(ref["d_up"], rel=1e-8)

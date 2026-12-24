@@ -4500,13 +4500,15 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
       DZ_TOL warns; None for chains given by hand).
 
     poles: one {name: (omega, weight, sens, omega_N)} per twist; out:
-    {name: the average curve}."""
+    {name: the average curve}; factor: what multiplies the curves, one
+    number or {name: number}."""
     cert = dict(comb={}, negative={}, narrowest=None)
     sel = np.abs(es) > floor if T == 0.0 else np.ones(len(es), bool)
     for name, avg in out.items():
         # the halves without the tip: -f' only averages, so the comb of
         # the curves it convolves bounds the comb of dI/dV
-        cur = np.array([factor*curve(
+        fac = factor[name] if isinstance(factor, dict) else factor
+        cur = np.array([fac*curve(
             es, om, wt, T=T, omega_N=wN, b=2.0*b,
             omega0=_curve_omega0(om, T, wN, omega0, tip_fermi),
             tip_fermi=False, floor=floor, sens=sn, b_min=2.0*b_min)
@@ -7132,24 +7134,45 @@ COMB_TOL = 0.05 # impurity_didv warns above this estimate of the comb
 SHARE_TOL = 0.99 # and below this share of the sum rule in the window
 
 
-def _with_down(start, spin_factor):
+def _spin_factors(start, spin_factor):
+    """{name: factor} of the operators of impurity_didv: spin_factor for
+    all of them, and with None 2, the sum over spin, for an operator whose
+    other spin the shell does not hold, 1 for the two of a pair
+    name + "up" and name + "dn", which the caller adds."""
+    if spin_factor is not None:
+        return {name: float(spin_factor) for name in start.ops}
+    out = {}
+    for name in start.ops:
+        text, s = str(name), start.shift[name][1]
+        other = text[:-2] + ("dn" if s == 1 else "up")
+        pair = (text.endswith("up" if s == 1 else "dn")
+                and start.shift.get(other) == (1, -s))
+        out[name] = 1.0 if pair else 2.0
+    return out
+
+
+def _with_down(start, factors):
     """The shell of impurity_didv, with the spin-down operators of
     start.down next to those of the spin up when the sum over spin
-    (spin_factor = 2) is asked of a cluster without the spin flip, and
-    {name: name of its partner}."""
-    if start.down is None or spin_factor != 2.0:
+    (factor 2, _spin_factors) is asked of a cluster without the spin flip,
+    and {name: name of its partner}."""
+    summed = [name for name in start.ops if factors[name] == 2.0]
+    if start.down is None or not summed:
         return start, {}
-    alone = sorted(set(start.ops) - set(start.down))
+    alone = sorted(set(summed) - set(start.down))
     if alone:
         warnings.warn("impurity_didv: the cluster breaks the spin flip (a "
                       "magnetic field?), and the other spin of %s is not "
                       "known, so twice its spectrum is not the sum over spin; "
-                      "give both spins in ops= with spin_factor=1, or take "
+                      "give both spins in ops=, as x_up and x_dn, or take "
                       "the blocks from dense_cluster_blocks"
                       % ", ".join(alone), RuntimeWarning, stacklevel=3)
     partner, ops, shift = {}, dict(start.ops), dict(start.shift)
     anti = None if start.anti is None else dict(start.anti)
-    for name, (blocks, dq, a) in start.down.items():
+    for name in summed:
+        if name not in start.down:
+            continue
+        blocks, dq, a = start.down[name]
         partner[name] = dn = name + " (spin down)"
         ops[dn], shift[dn] = blocks, dq
         if anti is not None:
@@ -7163,7 +7186,7 @@ def _with_down(start, spin_factor):
 def _both_spin_poles(r, name, partner, adaptive):
     """(omega, weight, sens) of one operator of a result; with a partner
     the poles of the two spins together, at half weight each, so that
-    spin_factor = 2 makes their sum. sens is None when not adaptive."""
+    the factor 2 makes their sum. sens is None when not adaptive."""
     cols = [r.by_operator[k] + ((r.sens_by_operator[k],) if adaptive else ())
             for k in ((name,) if partner is None else (name, partner))]
     if partner is None:
@@ -7178,7 +7201,7 @@ def _both_spin_poles(r, name, partner, adaptive):
 
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
-                  spin_factor=2.0, su2="auto", adaptive="auto", b_min=B_MIN,
+                  spin_factor=None, su2="auto", adaptive="auto", b_min=B_MIN,
                   keep_check=False, **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
@@ -7187,12 +7210,16 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     averaged over nz twists z = k/nz, each broadened by the log-Gaussian kernel of width
     b and, at T > 0, convolved with the Fermi function of the tip
     (curve, thermal_didv, omega0 default T/4; at T = 0 the floor of
-    curve, one for all twists). spin_factor multiplies the spin-up
-    spectrum: 2, the default, is the sum over spin. When the cluster
-    breaks the spin flip, as in a magnetic field, the sum is taken over
-    the two spectra, and the name of the spin-up operator holds it; an
-    operator whose spin-down partner is not known (ops given by hand)
-    warns. Another spin_factor multiplies the spin up alone. Extra keywords
+    curve, one for all twists). spin_factor multiplies the spectrum of an
+    operator. The default None gives the sum over spin once: 2 for an
+    operator whose other spin the shell does not hold, and 1 for the two of
+    a pair "x_up" and "x_dn" of ops, whose curves add up to dI/dV
+    (info["spin_factor"], {name: factor}). When the cluster
+    breaks the spin flip, as in a magnetic field, the sum of a factor 2 is
+    taken over the two spectra, and the name of the spin-up operator holds
+    it; an operator whose spin-down partner is not known (ops given by
+    hand) warns. A number is the factor of every operator: 2 the sum over
+    spin on each name, another one that spectrum alone. Extra keywords
     go to impurity_poles (n, Lambda, D, mesh, keep, ...). su2 is the
     route of impurity_poles, decided once for all twists (one conversion
     to multiplets, one warning of a fall-back); info["su2"] is the route
@@ -7259,7 +7286,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     adaptive = adaptive_route(adaptive, nz, kwargs, "impurity_didv")
     zs = twists(nz)
     names, given = list(start.ops), start
-    start, partner = _with_down(start, spin_factor)
+    factors = _spin_factors(start, spin_factor)
+    start, partner = _with_down(start, factors)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
     conv, why = _su2_route(start, su2, pkw)
     if why is not None:
@@ -7279,7 +7307,7 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
         Az[name] = []
         for r in res:
             om, wt, sn = _both_spin_poles(r, name, partner.get(name), adaptive)
-            Az[name].append(spin_factor*curve(
+            Az[name].append(factors[name]*curve(
                 es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
                 floor=floor, sens=sn, b_min=b_min))
         out[name] = np.mean(Az[name], axis=0)
@@ -7307,7 +7335,7 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
         poles = [{name: _both_spin_poles(r, name, partner.get(name), True)
                   + (r.omega_n[-1],) for name in names} for r in res]
         extra.update(_adaptive_checks(es, poles, out, T, b, omega0, floor,
-                                      b_min, True, spin_factor, res,
+                                      b_min, True, factors, res,
                                       "impurity_didv"))
         comb = extra.pop("comb")
     else:
@@ -7322,7 +7350,7 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                       "dn)" % share, RuntimeWarning, stacklevel=2)
     return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
                          start_cut=cut, su2=conv is not None,
-                         cut_ratio=cut_ratio, **extra)
+                         cut_ratio=cut_ratio, spin_factor=factors, **extra)
 
 
 def _keep_default(f, name):

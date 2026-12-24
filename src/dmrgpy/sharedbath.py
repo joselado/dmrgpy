@@ -315,15 +315,15 @@ def shared_bath_poles(start, Gamma, F, n=40, Lambda=2.0, D=0.5, z=0.0,
 
 @capabilities.experimental("stm.nrg_cluster")
 def shared_bath_didv(es, start, Gamma, F, T, nz=16, b=0.15, omega0=None,
-                     spin_factor=2.0, D=0.5, mesh="zp", **kwargs):
+                     spin_factor=None, D=0.5, mesh="zp", **kwargs):
     """dI/dV of the tips of start (shared_bath_poles) at the biases es,
     averaged over nz twists by nrgspectral.impurity_didv, with its checks
-    (the comb, the window share, the cut of the cluster) and its default
-    of adaptive broadening ("auto", with nz = 16). D and mesh as in
-    impurity_poles; extra keywords go to impurity_poles (su2 among them,
-    "auto" by default, as in shared_bath_poles). Returns (es,
-    {name: dI/dV}, info), info of impurity_didv with shared (as in
-    shared_bath_poles)."""
+    (the comb, the window share, the cut of the cluster) and its defaults
+    of adaptive broadening ("auto", with nz = 16) and of spin_factor (None,
+    the sum over spin once). D and mesh as in impurity_poles; extra
+    keywords go to impurity_poles (su2 among them, "auto" by default, as
+    in shared_bath_poles). Returns (es, {name: dI/dV}, info), info of
+    impurity_didv with shared (as in shared_bath_poles)."""
     st, gam, kw, rec = _channels(start, Gamma, F, D, mesh)
     es, out, info = nrgspectral.impurity_didv(
         es, st, gam, T, nz=nz, b=b, omega0=omega0, spin_factor=spin_factor,
