@@ -204,6 +204,11 @@ Left open on 2026-12-23, by part of the code:
   the probes has two cuts that were not taken (an early stop, one probe for an
   SU(2) symmetric H); a session in a sector refuses a term with more than four
   factors Sx or Sy.
+- **Truncated ground states.** Where `maxm` cuts, the sweeps have several
+  minima and no warning says so: a Kondo chain of 4 cells at `maxm=24` stops
+  1.7e-3 to 1.1e-2 above the level, by the start, in a sector and without
+  one, on v3 and `"python"` (2026-12-24). It is exact at `maxm=48`, and
+  `gs_energy_fluctuation()` is 0.1 there. More noise or sweeps do not help.
 - **NRG certificates.** `cut_ratio` does not separate good curves from bad
   ones. A run at keep/2 of the twist with the smallest ratio would, at about 2
   percent of a call with `nz=8` by a count of states, not measured.
