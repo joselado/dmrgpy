@@ -10216,8 +10216,11 @@ less with the twist and is narrower. Three pieces carry it.
   `SPARSE_ENTRIES`), with the entries of the fixed kernel at the width
   of that pole, its crossover h included; `_half_line_kernel` keeps one
   width, and from `NUMBA_ENTRIES` points times poles on it is summed
-  within the same cut (`window_sum` of `ysrtk/sparsekernel.py`), equal to
-  the full kernel to rounding. `broaden`, `thermal_didv`, `curve` and
+  within the same cut (`sparse_sum` of `ysrtk/sparsekernel.py`, the same
+  loop as for one width per pole), equal to the full kernel to rounding.
+  `_tip_convolution` sorts the poles by width into grids of step 2^j T/64,
+  j = 0 to 4, each summed by `_grid_convolution`; a sum below `THERMAL_SPLIT`
+  entries uses one grid. `broaden`, `thermal_didv`, `curve` and
   `curves` take `sens` and `b_min` (`adaptive_widths`); `curves` takes the union of the pairs
   (omega, sens). `thermal_didv` convolves every pole with -f' below
   `THERMAL_FAR` T, as the fixed kernel does. Above it, it convolves only
