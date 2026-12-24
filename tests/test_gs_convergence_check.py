@@ -16,7 +16,8 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, spinchain, ysr
+from dmrgpy import cppext, mixedchain, spinchain, ysr
+from dmrgpy.groundstate import TruncatedGroundStateWarning
 
 BACKENDS = [pytest.param(b, id=str(b), marks=pytest.mark.skipif(
     b == 3 and not cppext.available(3), reason="needs the v3 extension"))
@@ -173,3 +174,33 @@ def test_a_truncation_limited_solve_names_maxm(backend, seed, monkeypatch):
         assert "Raise maxm" in str(x.message)
         assert "nsweeps" not in str(x.message)
         assert c["truncation_limits"] is True
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_state_that_maxm_truncates_warns(backend):
+    """Four cells of a Kondo chain with four electrons, against ED. At
+    maxm=24 the sweeps converge 1e-3 to 1e-2 above the ground state, by the
+    start, and at maxm=48 the energy is exact."""
+    n = 8
+    for maxm in (24, 48):
+        c = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1/2"]*4,
+                                                itensor_version=backend)
+        h = 0
+        for i in range(0, n - 2, 2):
+            h = h - c.Cdagup[i]*c.Cup[i+2] - c.Cdagdn[i]*c.Cdn[i+2]
+        h = h + h.get_dagger()
+        for i in range(0, n, 2):
+            h = h + 0.3*c.SS(i, i+1) + 2.*c.Nup[i]*c.Ndn[i]
+        c.set_hamiltonian(h)
+        c.set_conserved_sector(Nf=4, Sz=2)
+        c.maxm = maxm
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            e = c.gs_energy()
+        off = e - c.gs_energy(mode="ED")
+        seen = any(issubclass(x.category, TruncatedGroundStateWarning)
+                   for x in w)
+        if maxm == 24:
+            assert seen and off > 1e-3
+        else:
+            assert not seen and abs(off) < 1e-9

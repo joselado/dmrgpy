@@ -179,7 +179,9 @@ Left open on 2026-12-23, by part of the code:
   `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
   truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
   exception instead of keeping the start.
-- **The rounds of a default TASK call** (2026-12-24). `get_poles`, and with it
+- **The rounds of a default TASK call** (2026-12-24). 1 of 299 random curves
+  is 1.7e-2 of its peak off without a warning, with a bound just below
+  `POLE_ERROR`. `get_poles`, and with it
   the average over z of `zaverage.py`, knows no width and keeps the plain
   tangent space, with the warning only. `AUTO_WORK` is not tuned to a time.
 - **The certificate of `get_dos`** (2026-12-24) is 10 times the doubling gap,
@@ -208,10 +210,9 @@ Left open on 2026-12-23, by part of the code:
   SU(2) symmetric H); a session in a sector refuses a term with more than four
   factors Sx or Sy.
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
-  minima and no warning says so: a Kondo chain of 4 cells at `maxm=24` stops
-  1.7e-3 to 1.1e-2 above the level, by the start, in a sector and without
-  one, on v3 and `"python"` (2026-12-24). It is exact at `maxm=48`, and
-  `gs_energy_fluctuation()` is 0.1 there. More noise or sweeps do not help.
+  minima, and more noise or sweeps do not help. It is warned since 2026-12-24
+  (`GS_TRUNCATION_TOL`), and the lowest state of that `maxm` is still not
+  found.
 - **NRG certificates.** `cut_ratio` does not separate good curves from bad
   ones. A run at keep/2 of the twist with the smallest ratio would, at about 2
   percent of a call with `nz=8` by a count of states, not measured.

@@ -34,7 +34,10 @@ bound on $E_0$ otherwise. The keywords that control accuracy are:
 - `sc.nsweeps`: the number of DMRG sweeps. After the solve, DMRG checks
   how much the energy changed in the last sweep. If it is still moving,
   you get a warning that names `nsweeps`, or `maxm` when the truncation
-  is the limit. This checks the sweeps only. To check that `maxm` is large enough, use the
+  is the limit. A second warning names `maxm` when the truncation leaves
+  an error on the energy above about $3\times 10^{-6}$ of the sum of the couplings.
+  The sweeps can then stop above the lowest energy, and another start can
+  give another one. For a finer check of `maxm`, use the
   [Energy fluctuation](#energy-fluctuation).
 - `gs_energy(maxde=1e-4)`: doubles `maxm` until the energy fluctuation per
   site ([Energy fluctuation](#energy-fluctuation)) is smaller than `maxde`,

@@ -257,7 +257,7 @@ def warn_unconverged(self):
     v = getattr(self,"_gs_sweeps_unconverged",None)
     if v is not None and v[0] is self.wf0: # the Hermitian sweep check
         warnings.warn("reusing the stored ground state: "+
-                      _sweep_message(v[1]),RuntimeWarning,stacklevel=3)
+                      _sweep_message(v[1]),_sweep_warning(v[1]),stacklevel=3)
     f = getattr(self,"_gs_frozen_wrong",None) # check_frozen_charge
     if f is not None and f[0]==getattr(self,"e0",None):
         warnings.warn("reusing the stored ground state, which leaves a "
@@ -280,6 +280,21 @@ def warn_unconverged(self):
 # (check_gs_convergence): the energy change over the last sweep, relative to
 # the energy scale of H, above which the solve warns naming nsweeps.
 GS_SWEEP_TOL = 1e-9
+# The estimate of what the truncation leaves on the energy, relative to the
+# same scale, above which the solve warns naming maxm. The estimate is the
+# spread of the local energies over the last sweep, what one cut costs, times
+# max(1, n/TRUNCATION_SITES) for the cuts of n sites. In 281 solves (random
+# chains, Kondo, J1-J2, Hubbard, 5 to 40 sites) against ED or a larger maxm,
+# 87 were more than 3e-6 of the scale off: 84 of them are flagged, and
+# nothing below 1e-6 is. At a local minimum the estimate can be 30 times too
+# small, so 1e-5 left 2 of 12 starts of a Kondo chain 2e-4 off silent.
+GS_TRUNCATION_TOL = 3e-6
+TRUNCATION_SITES = 5
+
+
+class TruncatedGroundStateWarning(RuntimeWarning):
+    """The bond dimension truncates the ground state enough to move its
+    energy, so the solve can stop above the lowest state of that maxm."""
 
 
 def coefficient_scale(MO):
@@ -322,8 +337,12 @@ def sweep_certificate(self,record,e0=None):
     sweep has no dE and is not judged. truncation_limits says that the
     local energies of the last sweep spread over more than ten times dE,
     so that the truncation, not the number of sweeps, is what moves the
-    energy; the warning then names maxm instead of nsweeps. Returns None
-    for an empty record."""
+    energy; the warning then names maxm instead of nsweeps.
+
+    error is the estimate of what the truncation leaves on the energy
+    (GS_TRUNCATION_TOL), and truncated says that it is above the tolerance:
+    the sweeps can then have converged to a local minimum. Returns None for
+    an empty record."""
     if not record: return None
     rec = [r if isinstance(r,dict) else dict(zip(("energy","emin","emax",
             "truncerr","maxdim"),r)) for r in record]
@@ -333,17 +352,21 @@ def sweep_certificate(self,record,e0=None):
     cert = dict(nsweeps=len(rec),energy=float(last["energy"]),
                 spread=spread,truncerr=float(last["truncerr"]),
                 maxdim=int(last["maxdim"]),scale=scale,tol=GS_SWEEP_TOL,
-                dE=None,converged=None,truncation_limits=None)
+                dE=None,converged=None,truncation_limits=None,
+                error=None,truncated=None)
     if len(rec)>=2:
         dE = abs(float(last["energy"])-float(rec[-2]["energy"]))
         cert["dE"] = dE
         cert["converged"] = bool(dE<=GS_SWEEP_TOL*scale)
         cert["truncation_limits"] = bool(spread>10.0*dE)
+        cert["error"] = spread*max(1.0,self.ns/TRUNCATION_SITES)
+        cert["truncated"] = bool(cert["error"]>GS_TRUNCATION_TOL*scale)
     return cert
 
 
 def _sweep_message(cert):
     if cert.get("maxde") is not None: return _fluctuation_message(cert)
+    if cert["converged"]: return _truncation_message(cert)
     head = ("the DMRG ground state did not converge: the energy changed by "
             "%.2e over the last of %d sweeps, above %.0e of the energy scale "
             "of H (%.3g); the energy and state are returned as they are. "
@@ -354,6 +377,25 @@ def _sweep_message(cert):
                 "truncation at maxdim=%d moves the energy, and more sweeps "
                 "will not." % (cert["spread"],cert["maxdim"]))
     return head+"Raise nsweeps."
+
+
+def _truncation_message(cert):
+    """The warning of a solve that converged in its sweeps to a state that
+    the bond dimension truncates."""
+    return ("the bond dimension truncates the DMRG ground state: the "
+            "estimated error of the energy is %.1e (%.0e of the energy scale "
+            "of H, warned above %.0e). The sweeps can have stopped at a local "
+            "minimum, and the error is then larger. Raise maxm: "
+            "the largest bond has %d states."
+            % (cert["error"],cert["error"]/cert["scale"],GS_TRUNCATION_TOL,
+               cert["maxdim"]))
+
+
+def _sweep_warning(cert):
+    """The category of _sweep_message(cert)."""
+    if cert.get("maxde") is None and cert["converged"]:
+        return TruncatedGroundStateWarning
+    return RuntimeWarning
 
 
 def _fluctuation_message(cert):
@@ -422,7 +464,8 @@ class seed_solve:
 def check_gs_convergence(self):
     """Check the Hermitian ground-state solve the session just ran (or whose
     state and energy it just handed back) and warn when it has not
-    converged in its sweeps (sweep_certificate()). The energy and the state
+    converged in its sweeps, or when the truncation moves its energy
+    (sweep_certificate()). The energy and the state
     are returned anyway, by the caller. The certificate is kept on the chain
     as gs_certificate, and an unconverged one as _gs_sweeps_unconverged,
     keyed to the state object as NH-DMRG's mark is, so that
@@ -432,11 +475,12 @@ def check_gs_convergence(self):
     certificate is None."""
     cert = sweep_certificate(self,_session_record(self),e0=self.e0)
     self.gs_certificate = cert
-    bad = (cert is not None and cert["converged"] is False
+    bad = (cert is not None and (cert["converged"] is False
+                                 or cert["truncated"])
            and not getattr(self,"_gs_seed",False)) # see seed_solve
     self._gs_sweeps_unconverged = (self.wf0,cert) if bad else None
     # stacklevel 5: the caller of Many_Body_Chain.gs_energy()
-    if bad: warnings.warn(_sweep_message(cert),RuntimeWarning,stacklevel=5)
+    if bad: warnings.warn(_sweep_message(cert),_sweep_warning(cert),stacklevel=5)
 
 
 # The check of the frozen spins of a solved state (check_frozen_charge):

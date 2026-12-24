@@ -3518,7 +3518,33 @@ scale of H, the sum of the magnitudes of its non-constant coefficients.
 The energy and the state are returned anyway. The warning names
 `nsweeps`. It names `maxm` instead when the local energies of the last
 sweep spread over more than ten times dE: then the truncation moves the
-energy from sweep to sweep, and more sweeps do not help. The certificate
+energy from sweep to sweep, and more sweeps do not help.
+
+The same record gives an estimate of what the truncation leaves on the
+energy (2026-12-24): the spread of the local energies over the last sweep,
+what one cut costs, times max(1, n/5) for the cuts of n sites. Above
+`GS_TRUNCATION_TOL` = 3e-6 of the scale of H the solve raises a
+`TruncatedGroundStateWarning` that names `maxm`. It costs nothing. Without
+it a solve that `maxm` truncates converges in its sweeps to a local minimum
+and says nothing. In 281 solves of 5 to 40 sites (random spins
+and fermions, Kondo, J1-J2, Hubbard, one run) against ED or a larger `maxm`:
+
+| above, in units of the scale | solves | warned before | estimate above | missed | flagged, error below a third |
+|---|---|---|---|---|---|
+| 1e-4 | 44 | 12 | 45 | 5 | 0 |
+| 1e-5 | 73 | 18 | 75 | 2 | 0 |
+| 3e-6 | 87 | 19 | 86 | 3 | 0 |
+| 1e-6 | 98 | 21 | 100 | 2 | 0 |
+
+The factor n/5 was chosen on these same solves. In 96 solves with other
+seeds 40 were more than 3e-6 off: the estimate flags 38 of them, the sweep
+check the other two, and none of the 42 converged ones is flagged. At a local minimum the
+estimate can be 30 times too small: the Kondo chain of 4 cells at `maxm=24`
+is 2e-4 of the scale off with an estimate of 7e-6, and a threshold of 1e-5
+left 2 of its 12 starts silent.
+
+The energy variance follows the error too, but it costs a contraction of its
+own and is quadratic in H, so it has no scale without the gap. The certificate
 is kept as `chain.gs_certificate`, and a stored state of an unconverged
 solve warns again on every reuse (`warn_unconverged`), as the NH-DMRG
 mark does. What decided the check:
@@ -7615,11 +7641,12 @@ What to know before touching it:
 
   | chains | curves | plain space | default call | warnings |
   |---|---|---|---|---|
-  | 4 to 9 sites | 91 | 23 | 0 | 0 |
+  | 4 to 9 sites | 260 | 58 | 1 | 0 |
   | 10 to 16 sites, 1 to 3 magnons | 39 | 6 | 0 | 3, on curves 6e-4 to 8e-3 off |
 
-  The rounds ran on 24 of the first 91, once without need. The largest error
-  without a warning is 5e-3. On the 39 longer chains all calls together take
+  The rounds ran on 63 of the first 260, 6 times without need. The curve that
+  is still wrong is 1.7e-2 of its peak off without a warning: its bound is
+  0.076, just below `POLE_ERROR`. On the 39 longer chains all calls together take
   5 times longer, and one call up to 50 times (at most 18 s).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
