@@ -46,6 +46,8 @@ its relative residual, so all the levels that share the smallest real part
 come out; `vectors=True` also returns their right states. A level in a
 symmetry sector the random start has no weight in does not appear. In a
 conserved sector the levels are those of the sector.
+At an exceptional point, where two levels and their states become one, the
+level comes out once, here and in `get_excited()`.
 `nhdmrg()` is non-Hermitian DMRG (NH-DMRG), which returns one pair.
 
 The energy is not a variational bound, so the result is checked with the

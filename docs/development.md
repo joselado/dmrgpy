@@ -3932,7 +3932,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   warned on is the exact residual (`nhdmrg.measure_exact`, 2026-12-18b
   hunt, finding 4). A raised route
   goes to `gs_energy_nhdmrg` with the same keywords. v2, `julia_live` (its own branch, ITensorNHDMRG.jl), a
-  conserved sector and v3 below 3 sites stay on NH-DMRG. The grid is in
+  conserved sector where H conserves a further charge (`nhdmrg._free_charge`,
+  one start need not hold the block of the lowest level) and v3 below 3 sites
+  stay on NH-DMRG. The grid is in
   units of the largest coefficient off the identity, so an offset does not
   shrink it. The cost is one evolution of 117 half-sweeps, plus the left
   state and the Gram matrices, in exchange for reaching the levels where
@@ -3952,8 +3954,11 @@ Notable, deliberate implementation details (not bugs to "fix"):
   and the right-hand side, the first residual and the shift share their
   products with H. On `"python"` a real H runs in float64. The bond
   dimension is `maxm`/4 (16 at least, `EARLY_DIM`) up to `EARLY_TAU`=6,
-  where the random start fills any bond with levels that die out later. A conserved
-  sector on `"python"` keeps `implicit_step_with`. Three things make the
+  where the random start fills any bond with levels that die out later. In a
+  conserved sector on `"python"` the bonds carry charge labels, each local
+  start and right-hand side is kept to the entries of the sector, and every
+  split is taken inside the charge blocks (`Evolver(grading=)`); on v3 the
+  quantum numbers of the indices do it. Three things make the
   result independent of how the levels spread in Im. The shift is the
   complex <H>. A step is at most `DT_MAX`=6 in the units of the grid, since
   the factor of a level at a distance Y in Im goes to -1 for $b\,Y\gg1$ and

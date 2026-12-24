@@ -210,7 +210,7 @@ class Many_Body_Chain():
       self.nh_gs_method = "imaginary_time" # how gs_energy()/get_gs()
           # solve a non-Hermitian H on DMRG: "imaginary_time" (implicit
           # imaginary-time steps with H and a Rayleigh-Ritz on the last
-          # states, nhlevels.py; v3 and "python" without a sector, with
+          # states, nhlevels.py; v3 and "python", with
           # NH-DMRG elsewhere and as its fallback), "filter" (a restarted
           # Chebyshev filter on an ellipse by sketched sums, nhfilter.py;
           # experimental, v3 and "python", with the imaginary-time route

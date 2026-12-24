@@ -32,6 +32,11 @@ A split keeps the leading eigenvectors U of theta theta^dagger and puts
 U^dagger theta on the next site. U is orthonormal to rounding and nothing
 is divided by a singular value, so the small ones do no harm.
 
+In a conserved sector the bond bases carry charge labels (grading.py). The
+start and the right-hand side of every local problem are kept to the entries
+of the sector, and every split is taken inside the charge blocks, so a step
+leaves the state in the sector exactly. The products are the dense ones.
+
 The local GMRES stops on the residual of its small least-squares problem
 and does not form the true one again: the tolerance of these solves (1e-6)
 is far above the loss of orthogonality of ten Krylov vectors.
@@ -47,10 +52,12 @@ implicit.py keeps its charges.
 import numpy as np
 
 from . import backend as bk
-from .implicit import _norm, gmres_cycle
+from .grading import _site_array
+from .implicit import _graded_copy, _norm, gmres_cycle
 from .index import Index
 from .mpsalgebra import _mpo_layout, _mps_arrays_lpr_device
 from .mpscontainer import MPS
+from .nhdmrg import _block_eigh_truncate
 from .svd import eigh_truncate
 from .tensor import ITensor
 
@@ -108,13 +115,26 @@ class Evolver:
     mirrored chain when `flipped`. A[i] are the site arrays (left, site,
     right) and R[i] = <x|H|x> over the sites i..n in the order (MPO, ket,
     bra). In a step L[i] is the same over the sites 1..i in the order (bra,
-    MPO, ket)."""
+    MPO, ket).
 
-    def __init__(self, psi, H):
+    grading: the conserved sector (grading.Grading), None without one. q[i]
+    are then the labels of the bond (i, i+1), the charge of the sites 1..i of
+    the chain as it lies, and sq[i] the charges of the site i."""
+
+    def __init__(self, psi, H, grading=None):
         w, self.sites = _mpo_layout(H)
-        psi = psi.copy()
-        psi.position(1)
+        self.grading = grading
+        if grading is None:
+            psi = psi.copy()
+            psi.position(1)
+        else:
+            psi = _graded_copy(psi, grading)
         self.n = n = psi.length()
+        if grading is not None:
+            self.sq = [None] + list(grading.site_q)
+            self.q = [np.zeros_like(grading.target)] + [
+                grading._labels(_site_array(psi, i)[3])
+                for i in range(1, n)] + [grading.target]
         w, A = _real(w), _real(_mps_arrays_lpr_device(psi))
         if w[0].dtype != A[0].dtype:
             w, A = [x.astype(complex) for x in w], [a.astype(complex)
@@ -148,6 +168,9 @@ class Evolver:
         for i in range(1, len(L)):
             self.R[n + 1 - i] = L[i].transpose(1, 2, 0)
         self.flipped = not self.flipped
+        if self.grading is not None:
+            self.sq = [None] + self.sq[:0:-1]
+            self.q = [self.grading.target - q for q in self.q[::-1]]
 
     def _coefs(self, c):
         """The coefficients of a step as real numbers for a real state, or
@@ -199,6 +222,17 @@ class Evolver:
         a, b = X[i], X[i + 1]
         return a.reshape(-1, a.shape[2]) @ b.reshape(b.shape[0], -1)
 
+    def _bond_labels(self, i):
+        """The labels of the rows (left bond, site i) and the columns (site
+        i+1, right bond) of the two-site tensor, each the charge left of the
+        bond between them, and the allowed entries, flattened"""
+        g, nq = self.grading, len(self.grading.names)
+        rows = (self.q[i - 1][:, None, :] + self.sq[i][None, :, :])
+        cols = (self.q[i + 1][None, :, :] - self.sq[i + 1][:, None, :])
+        rows, cols = rows.reshape(-1, nq), cols.reshape(-1, nq)
+        ok = g._key(rows)[:, None] == g._key(cols)[None, :]
+        return rows, bk.xp().asarray(ok.reshape(-1))
+
     # -- one step ------------------------------------------------------------
 
     def step(self, beta, shift, cutoff, maxdim, tol=1e-6, krylov=10,
@@ -222,6 +256,9 @@ class Evolver:
         LO = self.one[0]
         for i in range(1, n):
             R, L0 = self.R[i + 2], L[i - 1]
+            rows = None
+            if self.grading is not None:
+                rows, ok = self._bond_labels(i)
             th = self._theta(A, i)
             if i == 1:
                 if hth is None:
@@ -246,13 +283,16 @@ class Evolver:
                      - a0*th.reshape(-1) + self._close(i, X, R))
                 th = th.reshape(-1)
 
+            if rows is not None:  # rounding only
+                th, r = th*ok, r*ok
+
             def matvec(v):
                 return a0*v + c0*self._close(i, self._open(L0, v), R)
             x, res, nmv = _gmres(matvec, th, r, bnorm, tol, krylov, maxiter)
             self.stats["solves"] += 1
             self.stats["matvecs"] += nmv + 1
             self.stats["at_cap"] += int(res > tol)
-            self._split(i, x, cutoff, maxdim)
+            self._split(i, x if rows is None else x*ok, cutoff, maxdim, rows)
             bra = A[i].conj()
             L.append(self._left(i, L0, A[i], bra))
             if d0 != 0:
@@ -271,11 +311,17 @@ class Evolver:
         xp = bk.xp()
         return bk.scalar(xp.vdot(th, hth))/bk.scalar(xp.vdot(th, th))
 
-    def _split(self, i, x, cutoff, maxdim):
+    def _split(self, i, x, cutoff, maxdim, rows=None):
         a, d = self.A[i].shape[:2]
         e, b = self.A[i + 1].shape[1:]
         M = x.reshape(a*d, e*b)
-        U, keep = eigh_truncate(M @ M.conj().T, cutoff, maxdim)
+        rho = M @ M.conj().T
+        if rows is None:
+            U, keep = eigh_truncate(rho, cutoff, maxdim)
+        else:
+            U, keep, rep = _block_eigh_truncate(rho, self.grading._key(rows),
+                                                cutoff, maxdim)
+            self.q[i] = rows[rep]
         self.A[i] = U.reshape(a, d, keep)
         self.A[i + 1] = (U.conj().T @ M).reshape(keep, e, b)
 
@@ -286,8 +332,16 @@ class Evolver:
         n, A = self.n, self.A
         if self.flipped:
             A = [None] + [a.transpose(2, 1, 0) for a in A[:0:-1]]
-        links = [None] + [Index(A[i].shape[2], tags="Link,l=%d" % i)
-                          for i in range(1, n)] + [None]
+        if self.grading is None:
+            links = [Index(A[i].shape[2], tags="Link,l=%d" % i)
+                     for i in range(1, n)]
+        else:
+            q = self.q
+            if self.flipped:
+                q = [self.grading.target - x for x in q[::-1]]
+            links = [self.grading._link(q[i], "Link,l=%d" % i)
+                     for i in range(1, n)]
+        links = [None] + links + [None]
         out = []
         for i in range(1, n + 1):
             inds = [x for x in (links[i - 1], self.sites[i - 1], links[i])

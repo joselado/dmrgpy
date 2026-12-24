@@ -80,6 +80,13 @@ below.
   told apart, and a higher one passes the certificate
   (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
   `::test_level_of_a_chain_with_strong_loss`).
+- In a conserved sector `gs_energy()` takes the same route, with the states
+  kept in the sector by the charge labels of their bonds on `"python"`
+  (`implicitevol.Evolver(grading=)`) and by the QN blocks on v3. Do NOT take it
+  when H conserves a further charge (`nhlevels.available`): one start need not
+  hold the block of the lowest level, and nothing shows it
+  (`test_implicit_evolver.py::test_steps_in_a_sector_keep_it`,
+  `test_audit_2026_12_23_levels17.py::test_non_hermitian_ground_state_of_two_unconnected_groups`).
 - The left state of an H with H^T != H is the inverse iteration under
   H^dagger from psir itself, whose overlap with it cannot vanish; the
   evolution from conj(psir) is the fallback
@@ -192,8 +199,8 @@ below.
   (`test_audit_2026_12_06_nh.py`).
 - **A non-Hermitian `gs_energy()` on DMRG is imaginary time first.**
   `nh_gs_method` (a setting, in `method_key`) defaults to
-  `"imaginary_time"`: `nhlevels.py` on v3 and `"python"` without a
-  sector, its pair checked by `nhdmrg()`'s own certificate and stored by
+  `"imaginary_time"`: `nhlevels.py` on v3 and `"python"`
+  (in a sector where H conserves no further charge), its pair checked by `nhdmrg()`'s own certificate and stored by
   `nhdmrg.store_nh_pair`; a failed check runs `nhdmrg()` and keeps its
   pair if it passes, and otherwise the pair of smaller backward error
   (`nhdmrg.backward_error`, the residual per unit norm, with kappa in

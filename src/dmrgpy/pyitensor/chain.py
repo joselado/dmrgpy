@@ -2234,12 +2234,13 @@ class Chain:
         complex shift given, the resolvent (1 + b(H-shift))^-1. One
         half-sweep per step (pyitensor/implicitevol.py). For the
         eigenvectors at the end of an evolution (nhlevels.py), not for its
-        curve in tau. None in a conserved sector and for a state it does not
-        take, where the caller makes the steps with implicit_step_with."""
+        curve in tau. In a conserved sector the states stay graded by its
+        charges. None for a state it does not take, where the caller makes
+        the steps with implicit_step_with."""
         from . import implicitevol as iev
-        if self._grading() is not None or not iev.available(wf, H):
+        if not iev.available(wf, H):
             return None
-        ev, out = iev.Evolver(wf, H), []
+        ev, out = iev.Evolver(wf, H, grading=self._grading()), []
         for k, b in enumerate(betas):
             ev.step(b, shift, self.cutoff, self.maxm, tol=float(tol),
                     krylov=int(krylov), maxiter=int(maxiter))
