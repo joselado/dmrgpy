@@ -29,11 +29,9 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
         es,vs = algebra.eigh(h)
         p = np.exp(-(es-np.min(es))/T)
         p = p/np.sum(p)
-        if method=="KPM" and kwargs.get("scale",10.0) is None:
-            # one axis for all of the states
-            M = self.get_operator(X)
-            kwargs["scale"] = 2.*np.max(np.abs([algebra.hermitian_edge(M)[0],
-                    algebra.hermitian_edge(M,which="LA")[0]]))
+        if method=="KPM": # one axis for all of the states
+            kwargs["scale"] = _kpm_scale(self.get_operator(X),
+                                         kwargs.get("scale","auto"))
         out = 0.
         for w,v in zip(p,np.asarray(vs).T):
             if w<1e-14: continue
@@ -50,19 +48,33 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
       return distribution_inversion(wf,X=X,**kwargs)
 
 
-def distribution_kpm(wf0,X=None,scale=10.0,
+def _kpm_scale(M,scale):
+    """Half the width of the Chebyshev window of the values of M: 10, or
+    wider when the largest value |x| of M needs it ("auto", the default),
+    2 max|x| (None), or the one given. dm_vivj_energy returns the density up
+    to 0.95 of the scale only, so a scale given that leaves a value of M
+    above that raises."""
+    edge = np.max(np.abs([algebra.hermitian_edge(M)[0],
+                          algebra.hermitian_edge(M,which="LA")[0]]))
+    if scale is None: return 2.*edge
+    if isinstance(scale,str): return max(10.0,edge/0.9)
+    if edge>0.95*scale:
+        raise ValueError("get_distribution: scale=%g holds the values of X up "
+                "to %.4g, and X reaches %.4g; give scale=%.4g or more, or "
+                "leave it out" % (scale,0.95*scale,edge,edge/0.9))
+    return scale
+
+
+def distribution_kpm(wf0,X=None,scale="auto",
         delta=1e-1,xs=None):
     """Compute P(x) = <0|delta(x-X)|0> using the KPM, a density in x that
     integrates to <0|0> = 1 on a normalized state, returned on its own
-    grid or at the points xs if given"""
+    grid or at the points xs if given. scale as in _kpm_scale."""
     if X is None: raise ValueError("distribution_kpm: operator X must be provided")
     M = X # assign
     vi = wf0 # first wavefunction
     vj = wf0 # second wavefunction
-    if scale is None:
-        emax = algebra.hermitian_edge(M,which="LA")[0] # upper energy
-        emin = algebra.hermitian_edge(M)[0] # lower energy
-        scale = np.max(np.abs([emin,emax]))*2. # compute the scale
+    scale = _kpm_scale(M,scale)
     n = int(scale/delta) # number of polynomials
     # dm_vivj_energy returns pi/scale times the density (see its
     # docstring), so the normalization back is scale/pi, not 1/pi alone:

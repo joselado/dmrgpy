@@ -215,6 +215,9 @@ def destroy_bits(nm,isite):
   the occupation (ib>>k)&1 of level k. The operator takes a state with
   level isite filled to ib-2^isite, with the sign (-1) to the number of
   filled levels below isite, as fermi_sign gives it."""
+  if not 0<=isite<nm: # no state has it filled, which reads as a zero operator
+      raise IndexError("operator on level %s, outside the %d levels of the "
+                       "chain" % (isite,nm))
   dim = 1<<nm # dimension of the Fock space
   ib = np.arange(dim,dtype=np.int_)
   ib = ib[((ib>>isite)&1)==1] # states with this level filled

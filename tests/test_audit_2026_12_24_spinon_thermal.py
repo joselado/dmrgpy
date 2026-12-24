@@ -36,6 +36,11 @@ def test_averages_are_those_of_the_spin_chain(version):
     up = np.sort(np.diag(c.get_rdm(i=4, T=0.5, mode="ED")).real)
     sz = s.vev(s.Sz[2], T=0.5, mode="ED").real
     assert up == pytest.approx(np.sort([0.5 + sz, 0.5 - sz]), abs=1e-8)
+    ref = [[s.vev(S[i], T=0.5, mode="ED").real for S in (s.Sx, s.Sy, s.Sz)]
+           for i in range(3)]
+    for mode in ("ED", "DMRG"): # every component, not Sz alone
+        assert c.get_magnetization(T=0.5, mode=mode) == pytest.approx(
+            np.array(ref), abs=1e-5)
     out = [np.array(timedependent.evolve_and_measure(
         x, operator=x.Sz[0], T=0.5, h=_h(x) + x.Sx[1], nt=4, dt=0.1,
         mode=mode)[1]) for x, mode in ((s, "ED"), (c, "ED"), (c, "DMRG"))]

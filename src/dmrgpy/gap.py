@@ -26,7 +26,15 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
     is doubled while <A> misses the target, up to
     PENALTY_SCALE_LIMIT times the energy scale of h0, where the target
     sector of a conserved charge with integer spectrum is already the
-    lowest; past it a RuntimeError names the <A> reached."""
+    lowest; past it a RuntimeError names the <A> reached.
+
+    The spacing of the eigenvalues of A is taken as 1, or as |d| when d is
+    below 1 (a density N/L with d=1/L): a spacing much below that is not
+    resolved, so an integer charge is the best choice."""
+    if 0<abs(d)<1: # in units of d, where every tolerance below is meant
+        A = (1.0/abs(d))*A
+        if lagrange is not None: lagrange = lagrange*d**2
+        d = np.sign(d)
     mbo = self.copy() # copy the object
     e0 = mbo.gs_energy(mode=mode) # ground state energy
     n0 = mbo.vev(A,mode=mode).real # expectation value in the ground state
