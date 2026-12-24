@@ -90,7 +90,21 @@ def _tebd_or_tdvp(self,tebd_call,tdvp_call):
         return tdvp_call()
 
 
+def _solver(self,mode,wf=None):
+    """The mode that answers a time evolution: ED too on a chain pinned to
+    it, and where mode.py sends DMRG to ED (two sites on v3, no compiled
+    extension), whose ground state is not an MPS. An MPS given as wf is
+    evolved as one on a pinned chain; on two sites of v3 it is refused by
+    ED, since the two-site TDVP of v3 aborts the process there. An ED object, which edtk/dynamics.py passes, has no
+    choice to make."""
+    from .entropy import _is_ed_state
+    if getattr(self,"mode",None)=="ED" and not (wf is None
+            or _is_ed_state(wf) or isinstance(wf,np.ndarray)): return mode
+    return self.get_mode(mode=mode) if hasattr(self,"get_mode") else mode
+
+
 def evolution_DC(self,mode="DMRG",**kwargs):
+    mode = _solver(self,mode)
     if mode=="DMRG":  return evolution_dmrg_DC(self,**kwargs)
     if mode=="ED": 
         edobj = self.get_ED_obj() # get the ED object
@@ -293,6 +307,7 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
             self = self._thermal_chain(T)
         return thermalmps.evolve_and_measure(self,T=T,nt=nt,dt=dt,h=h,
                 mode=self.get_mode(mode=mode),**kwargs)
+    mode = _solver(self,mode,kwargs.get("wf"))
     if mode=="DMRG": return evolve_and_measure_dmrg(self,nt=nt,dt=dt,h=h,**kwargs)
     elif mode=="ED": 
         edobj = self.get_ED_obj() # get the ED object
@@ -691,6 +706,7 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
     nt, dt and h are forwarded to both modes, as in evolve_and_measure."""
     if A is None: A = multioperator.identity()
     if B is None: B = multioperator.identity()
+    mode = _solver(self,mode,wf)
     if mode=="DMRG":
         if wf is None: wf = self.get_gs() # get ground state
         wfA = A*wf # apply the operator

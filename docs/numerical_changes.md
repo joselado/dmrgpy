@@ -6887,6 +6887,10 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   (commit 59f0e567).
 - `get_full_SS_correlator()` without `es=` raised in a sector of $S^z$, where
   the three components had two default grids.
+- `timedependent.evolve_and_measure()` and `evolution_ABA()` raised an
+  `AttributeError` on a chain pinned to ED with `mode = "ED"`, and on two sites
+  with `itensor_version=3`, where the ground state is the one of ED. They run
+  on ED there now.
 - `Mixed_Spin_Fermion_Chain` has `get_density_fluctuation()`,
   `get_onsite_pairing()`, `get_charge_gap()` and
   `get_two_particle_density_matrix()`. `get_correlation_matrix()` and the
