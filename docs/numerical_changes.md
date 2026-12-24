@@ -6966,6 +6966,12 @@ No number of a converged state changes beyond roundoff. These calls raised and n
   (`tests/test_infinite_readers.py::test_windowed_local_gap`);
 - `overlap`, `apply_operator` and `summps` on v3 with `gs_method="idmrg"`
   (`::test_v3_idmrg_algebra_against_python`).
+
+A VUMPS run that stayed at a gauge mismatch between 1e-9 and 1e-6, because
+`maxm` cuts a multiplet of Schmidt values, converges now in most cases, so
+`converged` is True where it was False. The energy moves by less than 1e-12
+(`::test_vumps_converges_when_maxm_cuts_a_multiplet`).
+
 ## Four checks that did not see their error, 2026-12-24
 
 - `submode="TD"` and `"TDZ"` at the default `dt`, with a `delta` above 0.5:

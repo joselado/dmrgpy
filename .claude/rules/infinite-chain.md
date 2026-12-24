@@ -64,14 +64,20 @@ is consulted for the finite algorithms.
   (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
   With negative hopping the Kitaev chain converges at every `maxm` tried
   (1 to 8 at mu = 0, 0.5, 3, both backends).
-- OPEN: VUMPS can stall at a mismatch between 1e-9 and 1e-7 while the energy
-  is exact to 1e-12, so `converged` stays False at a tight `etol`. Seen on a
-  Kitaev chain (hopping 1, pairing 0.7, mu=0.4) with one site per cell at
-  `maxm=8`, and with two at 6 and 8. The two local solves are exact there
-  (residual below 1e-9, gap 2.8). AL and AR keep turning, by 1e-3 to 1 per
-  iteration, inside the bond directions whose Schmidt values are below 1e-4
-  and come in nearly equal pairs, while C moves by 1e-10 to 1e-8. A looser
-  flag would hide it; a damped update of AL and AR has not been tried.
+- A VUMPS run that stalls between 1e-9 and 1e-6 is extrapolated
+  (`_StallAccelerator`, `Chain::vumps_accelerate`, both solvers on both
+  backends). The stall comes when `maxm` cuts a multiplet of nearly equal
+  Schmidt values: AL and AR keep turning, by 1e-3 to 1 per iteration, inside
+  those bond directions, while AC and C are solved exactly and the energy is
+  exact to 1e-12. The iteration has eigenvalues close to 1 and to -1 there,
+  so a damped update cannot cure it. Do NOT start it above 1e-6
+  (`_STALL_MAX`): a Haldane chain at `maxm=16` that is 1e-5 away was led to a
+  state 5e-9 higher in energy. Do NOT shorten the wait of 20 iterations: at
+  12 a run that converged by itself took 46 iterations instead of 38. The
+  flag is unchanged. Still open: with one or three sites per cell and `maxm=8` the
+  Kitaev chain (hopping 1, pairing 0.7, mu=0.4) stops at 1e-9 instead of
+  2e-7, and tighter inner solves do not lower it
+  (`tests/test_infinite_readers.py::test_vumps_converges_when_maxm_cuts_a_multiplet`).
 - The primitives of `vumps_ms.py` are matrix products over all the channels
   at once. Do NOT go back to one `np.tensordot` per channel pair: they are
   called some 10^6 times per solve, and the calls cost more than the

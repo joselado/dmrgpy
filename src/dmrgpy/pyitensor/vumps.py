@@ -966,6 +966,70 @@ class _InnerTolerance:
         return False
 
 
+# A run whose mismatch is below _STALL_MAX and has not halved in _STALL_LAG
+# iterations is extrapolated from up to _STALL_DEPTH steps.
+_STALL_MAX = 1e-6
+_STALL_LAG = 20
+_STALL_DEPTH = 8
+
+
+class _StallAccelerator:
+    """Anderson extrapolation of AL and AR for a VUMPS run that stalls.
+
+    When the bond dimension cuts a multiplet of equal Schmidt values, the
+    states that keep one member or another of it have the same energy up to
+    the square of that small value. AL and AR then turn slowly inside this
+    family, at a constant pace, while AC and C hardly move: the iteration has
+    eigenvalues close to 1 and -1, and no damping removes both. The
+    extrapolation takes the fixed point from the last few steps instead.
+
+    A run that converges by itself never gets here, and the test that ends a
+    run is unchanged: the mismatch of the next iteration is measured against
+    the AL and AR given back here."""
+
+    def __init__(self):
+        self.mismatches, self.steps = [], []
+
+    def __call__(self, mismatch, old, new, C_left, C_right):
+        """The (AL, AR) of the next iteration. `old` and `new` are the lists
+        of the tensors [AL...], [AR...] that entered this iteration and that
+        came out of it, `C_left[n]` and `C_right[n]` the bond matrices to the
+        left and to the right of site n, which weigh a change of a tensor by
+        its effect on the state."""
+        self.mismatches.append(mismatch)
+        lag = self.mismatches[-_STALL_LAG - 1:]
+        if (mismatch > _STALL_MAX or len(lag) <= _STALL_LAG
+                or (not self.steps and mismatch < 0.5 * lag[0])):
+            self.steps = []
+            return new
+        if self.steps and mismatch > 100 * self.steps[0][0]:
+            self.steps, self.mismatches = [], []     # it went away: start over
+            return new
+        res = ([(f - x) @ C for f, x, C in zip(new[0], old[0], C_right)]
+               + [np.tensordot(C, f - x, axes=([1], [0]))
+                  for f, x, C in zip(new[1], old[1], C_left)])
+        res = np.concatenate([r.reshape(-1) for r in res])
+        flat = np.concatenate([f.reshape(-1) for f in new[0] + new[1]])
+        self.steps = self.steps[-_STALL_DEPTH:] + [(mismatch, res, flat)]
+        if len(self.steps) < 3:
+            return new
+        dres = np.array([b[1] - a[1] for a, b in
+                         zip(self.steps, self.steps[1:])]).T
+        dflat = np.array([b[2] - a[2] for a, b in
+                          zip(self.steps, self.steps[1:])]).T
+        gamma = np.linalg.lstsq(dres, res, rcond=1e-3)[0]
+        flat = flat - dflat @ gamma
+        out, i = ([], []), 0
+        for k, side in ((0, "right"), (1, "left")):
+            for f in new[k]:
+                T = flat[i:i + f.size].reshape(f.shape)
+                i += f.size
+                M = (T.reshape(-1, f.shape[2]) if k == 0
+                     else T.reshape(f.shape[0], -1))
+                out[k].append(_polar(M, side=side)[0].reshape(f.shape))
+        return out
+
+
 def _gmres(action, b, x0, rtol, restart=100, cycles=50):
     """`x` with `||b - action(x)|| <= rtol*||b||` for a flat `b`, by
     restarted GMRES from the start `x0`, or None when it stagnates. The
@@ -1823,6 +1887,7 @@ def _vumps_single_run(sites_uc, n_uc, D, d_g, W, pending, h1,
     # The tolerance of the inner solves follows the mismatch, and GL/GR start
     # from those of the last iteration.
     inner, warm = _InnerTolerance(tol, maxiter), {}
+    accelerate = _StallAccelerator()
     for it in range(maxiter):
         # C goes along: AL/AR were fitted from (AC, C) by the previous
         # iteration's `_update_AL_AR` (and satisfy AL C = AC = C AR exactly
@@ -1888,10 +1953,13 @@ def _vumps_single_run(sites_uc, n_uc, D, d_g, W, pending, h1,
                 it, e_cell / n_uc, mismatch))
 
         AC, C = AC_new, C_new
+        old = ([AL], [AR])
         AL, AR = _update_AL_AR(AC, C)
         if inner.update(mismatch):
             converged = True
             break
+        if it < maxiter - 1:
+            (AL,), (AR,) = accelerate(mismatch, old, ([AL], [AR]), [C], [C])
 
     if not converged and verbose:
         print("vumps_ground_state: reached maxiter={} without converging "

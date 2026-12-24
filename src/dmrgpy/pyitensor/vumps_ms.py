@@ -96,6 +96,7 @@ from . import idmrg_excitations as idmrg_exc
 from .dmrg import _lanczos_ground_state
 from .idmrg_excitations import _F_IDX, _S_IDX
 from .vumps import (_better_attempt, _climb_ramp, _dtype_of, _InnerTolerance,
+                    _StallAccelerator,
                     _null_space_left, _null_space_right, _random_normal,
                     _real_copies, _rung_settings, _rung_settled,
                     _solve_environment_map)
@@ -955,6 +956,7 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
     e_cell = 0.0
     # the inner solves follow the mismatch, as in vumps._vumps_single_run
     inner, warm = _InnerTolerance(tol, maxiter), {}
+    accelerate = _StallAccelerator()
     for it in range(maxiter):
         # C[n_uc-1] is the cell BOUNDARY bond -- by periodicity both the
         # cell's right edge (where r_AL lives) and its left edge (where
@@ -1006,11 +1008,15 @@ def single_run(W_list, dims, D, tol, maxiter, niter_lanczos, init=None,
 
         mismatch = gauge_mismatch(AC_new, C_new, AL, AR)
         AC, C = AC_new, C_new
+        old = (list(AL), list(AR))
         for n in range(n_uc):
             AL[n], AR[n] = update_AL_AR(AC[n], C[(n - 1) % n_uc], C[n])
         if inner.update(mismatch):
             converged = True
             break
+        if it < maxiter - 1:
+            AL, AR = accelerate(mismatch, old, (AL, AR),
+                                [C[n - 1] for n in range(n_uc)], C)
 
     # Refresh against the FINAL AL/AR: the environments and energy above
     # were built from this iteration's INPUT tensors, one update behind
