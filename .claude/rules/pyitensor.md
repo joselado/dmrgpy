@@ -132,7 +132,8 @@ below.
 - The KPM recursion runs on charge blocks (`blockkpm.py`) when the vectors
   have one value of a conserved charge and the bond can reach 48; each block
   has its own number of samples, drawn again when it is too small
-  (`test_block_kpm.py`).
+  (`test_block_kpm.py`). So does the non-Hermitian one, from 64 on
+  (`test_nhkpm_recursion.py`).
 - The late sweeps of a plain ground state run on charge blocks
   (`qndmrg.plain_sweeps`), after one dense sweep at the full `maxm`, and only
   when two-site updates can open every charge; do NOT drop that test

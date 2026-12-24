@@ -869,11 +869,13 @@ PYBIND11_MODULE(_dmrgcpp, m)
         .def("nhkpm_moments",[](Chain& self, std::vector<PyTerm> const& terms_hs,
                                std::vector<PyTerm> const& terms_hs_dag,
                                MPS const& wfa, MPS const& wfb, int n,
-                               int kpmmaxm, double kpmcutoff) {
+                               int kpmmaxm, double kpmcutoff, bool symmetric) {
                 return self.nhkpm_moments(terms_from_python(terms_hs),
-                    terms_from_python(terms_hs_dag),wfa,wfb,n,kpmmaxm,kpmcutoff);
+                    terms_from_python(terms_hs_dag),wfa,wfb,n,kpmmaxm,kpmcutoff,
+                    symmetric);
             }, py::arg("terms_hs"),py::arg("terms_hs_dag"),py::arg("wfa"),
                py::arg("wfb"),py::arg("n"),py::arg("kpmmaxm"),py::arg("kpmcutoff"),
+               py::arg("symmetric")=false,
                "Non-Hermitian KPM biorthogonal Chebyshev moments; "
                "terms_hs/terms_hs_dag are the z-shifted, rescaled operator "
                "(z*Id-H)/E_max and its dagger, see nonhermitian/kpm.py")

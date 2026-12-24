@@ -33,6 +33,9 @@ ENABLED = True
 # The recursion stays dense when no bond of it can reach this dimension: the
 # two routes take the same time at 40 to 60, and the blocks half of it at 100.
 MIN_BOND = 48
+# The same for the non-Hermitian recursion: the blocks took 1.5 times the dense
+# time at 40, as much at 64 and between a half and a third of it at 110.
+MIN_BOND_NH = 64
 # The largest weight outside its charge that a vector may lose here.
 LEAK_MAX = 1e-9
 LEAK_CUTOFFS = 100
@@ -48,7 +51,7 @@ GROWTH_MIN = 2
 def _rows(hx, ix, H, j):
     """{Q: ({key: (offset, dim)}, total)}: the right indices of the exact sum
     on bond j, by the charge Q of the output. key is (p, q) for the channels
-    p of H on the block q of |a>, and None for |b>."""
+    p of H on the block q of |a>, and k for the k-th state of ix."""
     out = {}
     if hx:
         for p, nw in H.groups[j].items():
@@ -56,10 +59,10 @@ def _rows(hx, ix, H, j):
                 pos, total = out.get(p + q, ({}, 0))
                 pos[(p, q)] = (total, nw*d)
                 out[p + q] = (pos, total + nw*d)
-    if ix:
-        for q, d in ix[1].bonds[j].items():
+    for k, (_, x) in enumerate(ix):
+        for q, d in x.bonds[j].items():
             pos, total = out.get(q, ({}, 0))
-            pos[None] = (total, d)
+            pos[k] = (total, d)
             out[q] = (pos, total + d)
     return out
 
@@ -90,17 +93,17 @@ def _site(hx, ix, H, j, left, right, dtype):
                     c = right[p2 + q + qs[s]][0][(p2, q + qs[s])][0]
                     block(p + q, t)[r:r + nw*a, c:c + nv*b] += (
                         w*B[None, :, None, :]).reshape(nw*a, nv*b)
-    if ix:
-        for (q, s), B in ix[1].A[j].items():
+    for k, (_, x) in enumerate(ix):
+        for (q, s), B in x.A[j].items():
             if q + qs[s] not in right:
                 continue
-            r, c = left[q][0][None][0], right[q + qs[s]][0][None][0]
+            r, c = left[q][0][k][0], right[q + qs[s]][0][k][0]
             block(q, s)[r:r + B.shape[0], c:c + B.shape[1]] += B
     return out
 
 
 def H_qs(hx, ix, j):
-    return (hx or ix)[1].qs[j]
+    return (hx or ix[0])[1].qs[j]
 
 
 def _eigh(g):
@@ -113,13 +116,13 @@ def _eigh(g):
 
 
 def combine(terms, H, maxdim, cutoff, rng, dtype, guess):
-    """sum of c H|x> or c|x> over terms (c, True or False, x), at most two of
-    them, one of each kind, as a _BlockState with its centre on site n and
+    """sum of c H|x> or c|x> over terms (c, True or False, x), at most one of
+    them with H, as a _BlockState with its centre on site n and
     the other sites left-orthonormal. guess[j] is {Q: dim} expected on bond
     j."""
     n, qs = H.n, terms[0][2].qs
     hx = next(((c, x) for c, h, x in terms if h), None)
-    ix = next(((c, x) for c, h, x in terms if not h), None)
+    ix = [(c, x) for c, h, x in terms if not h]
     while True:
         out, guess = _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess)
         if out is not None:
@@ -132,15 +135,15 @@ def _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess):
     L = max([s for g in size[1:n] for s in g.values()] + [sketch_dim(1)])
     omegas = [random_states(rng, L, len(q)) for q in qs[1:n]]
     rows = [_rows(hx, ix, H, j) for j in range(n + 1)]
-    # the coefficients of the two terms go into the first site
+    # the coefficients of the terms go into the first site
     Z = [None] + [_site(hx, ix, H, j, rows[j - 1], rows[j], dtype)
                   for j in range(1, n + 1)]
     pos0 = rows[0][0][0]
     top = np.zeros((1, rows[0][0][1]), dtype=dtype)
     if hx:
         top[0, pos0[(0, 0)][0]] = hx[0]
-    if ix:
-        top[0, pos0[None][0]] = ix[0]
+    for k, (c, _) in enumerate(ix):
+        top[0, pos0[k][0]] = c
     sk = [{0: np.repeat(top, L, axis=0)}]
     for j in range(1, n):
         new, om = {}, omegas[j - 1]
@@ -157,7 +160,7 @@ def _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess):
                 x *= f
         sk.append(new)
     # right to left: the range of the sum on every site and kept bond
-    target = next(iter((hx or ix)[1].bonds[n]))
+    target = next(iter((hx or ix[0])[1].bonds[n]))
     kept, sites, number = [None]*(n + 1), [None]*(n + 1), [None]*(n + 1)
     kept[n] = {target: 1}
     carry = {target: np.ones((rows[n][target][1], 1), dtype=dtype)}
@@ -235,14 +238,15 @@ def _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess):
     return (None, short) if short else (st, guess)
 
 
-def overlap(x, y):
-    """<x|y> of two states of one charge."""
+def overlap(x, y, conj=True):
+    """<x|y> of two states of one charge, or x^T y with conj=False."""
     E = {0: np.ones((1, 1))}
     for j in range(1, x.n + 1):
         out = {}
         for (q, s), B in y.A[j].items():
             if q in E and (q, s) in x.A[j]:
-                X = x.A[j][(q, s)].conj().T @ (E[q] @ B)
+                A = x.A[j][(q, s)]
+                X = (A.conj() if conj else A).T @ (E[q] @ B)
                 key = q + y.qs[j][s]
                 out[key] = X if key not in out else out[key] + X
         E = out
@@ -289,7 +293,7 @@ def _prepare(m, vectors, tables, maxdim, cutoff):
         _gauge_center(v, 1)
         gauged.append(v)
     for keys, op in _blocks.operator_plans(m, tables, {}):
-        made = []
+        made, op.keys = [], keys
         for v in gauged:
             got = _blocks.block_state(v, keys, tol, float(cutoff),
                                       dtype=complex)
@@ -310,6 +314,40 @@ def _prepare(m, vectors, tables, maxdim, cutoff):
     return None
 
 
+def _small(m, maxdim, tables, least):
+    """Whether no bond of the recursion can reach the dimension least"""
+    dims = [len(q) for q in next(iter(tables.values()))]
+    half = min(np.prod(dims[:len(dims)//2], dtype=float),
+               np.prod(dims[len(dims)//2:], dtype=float))
+    return min(half, maxdim) < least
+
+
+def nh_moments(w, wd, a, b, n, maxdim, cutoff, tables, symmetric):
+    """The moments of nhkpm.py on charge blocks, or None"""
+    from . import nhkpm
+    if not ENABLED or not tables or w.length() < 3 or (
+            ENABLED != "always" and _small(w, maxdim, tables, MIN_BOND_NH)):
+        return None
+    got = _prepare(w, [a, b], tables, maxdim, cutoff)
+    if got is None:
+        return None
+    op, (a, b), _, _ = got
+    opd = _blocks.block_operator(wd, op.keys)
+    if opd is None:
+        return None
+    rng = np.random.default_rng(0)
+
+    def add(*terms):
+        H = next((h for _, h, _ in terms if h is not None), op)
+        return combine([(c, h is not None, x) for c, h, x in terms], H,
+                       maxdim, cutoff, rng, complex,
+                       _guess(*[x for _, _, x in terms]))
+    if symmetric:
+        return nhkpm.doubled(add, overlap, lambda x, y: overlap(x, y, False),
+                             op, opd, a, b, n)
+    return nhkpm.moments(add, overlap, op, opd, a, b, n)
+
+
 def moments(m, vi, vj, n, maxdim, cutoff, check, tables):
     """The moments of Chain._kpm_moments_accelerated (vj is None) or of
     Chain._kpm_moments_full on charge blocks, and the direct moments of the
@@ -317,12 +355,8 @@ def moments(m, vi, vj, n, maxdim, cutoff, check, tables):
     serve them. check(moment, bound) raises on a moment out of bounds."""
     if not ENABLED or not tables or m.length() < 3:
         return None
-    if ENABLED != "always":
-        dims = [len(q) for q in next(iter(tables.values()))]
-        half = min(np.prod(dims[:len(dims)//2], dtype=float),
-                   np.prod(dims[len(dims)//2:], dtype=float))
-        if min(half, maxdim) < MIN_BOND:
-            return None
+    if ENABLED != "always" and _small(m, maxdim, tables, MIN_BOND):
+        return None
     got = _prepare(m, [vi] if vj is None else [vi, vj], tables, maxdim, cutoff)
     if got is None:
         return None

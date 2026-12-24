@@ -8252,6 +8252,18 @@ automatic spectral-radius estimator yet for a non-Hermitian operator
 runs ordinary variational DMRG on `-H` and is meaningless once `H` isn't
 Hermitian).
 
+Half of the recursion is enough when $H^T=H$ and the left vector is the
+conjugate of the right one, as for $A^T=B$ on a chain with an imaginary
+potential. The moments are derivatives of Chebyshev polynomials of the matrix
+$h=((0,w),(w^\dagger,0))$, so the product identity
+$T_{2m+1}=2T_{m+1}T_m-h$ gives those of order $2m+1$ from the vectors of
+order $m$ and $m+1$ (`pyitensor/nhkpm.py`, `doubled`, and the `symmetric`
+argument of `nhkpm_moments` on v3 and `"python"`). `nonhermitian/kpm.py`
+takes it when `canonical.is_complex_symmetric` proves $H^T=H$ and the
+overlap of the two vectors is one up to `SYMMETRIC_TOL`. On `"python"` the
+recursion runs on charge blocks (`blockkpm.nh_moments`) when the vectors
+have one value of a conserved charge and the bond can reach 64.
+
 On the DMRG side, the `(z*Id-H)/E_max` operator and its dagger are built
 once per frequency as ordinary `MultiOperator`s in Python (`z*identity()
 - self.hamiltonian`, then `.get_dagger()`), converted via the existing

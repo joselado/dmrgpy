@@ -96,6 +96,14 @@ below.
   MPS arithmetic decides only the retries and the route. Do NOT store or
   warn on the truncated one, and do NOT route by the exact one
   (`test_audit_2026_12_18b_nhcert.py`).
+- Half of the vectors give all moments of the non-Hermitian KPM when H^T = H
+  and the left vector is the conjugate of the right one (`nhkpm.doubled`). Do
+  NOT take it for any other pair
+  (`test_nhkpm_recursion.py::test_spectrum_against_ed`).
+- The GMRES of the non-Hermitian resolvent makes its cycles longer when they
+  stop to gain. Do NOT go back to a fixed restart: it stood still for a
+  frequency inside the levels, and spectra were up to 50 percent off
+  (`test_nh_resolvent_sweeps.py`).
 - The non-Hermitian KPM returns the density per area of the complex plane,
   with integral <psi_L|A B|psi_R>, through the factor 2/(pi E_max^2) of
   `kpm.spec_from_moments_nh`; E_max sets the resolution only. Do NOT drop

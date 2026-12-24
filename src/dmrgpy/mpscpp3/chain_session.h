@@ -5855,7 +5855,8 @@ class Chain
     nhkpm_moments(std::vector<MOTerm> const& terms_hs,
                   std::vector<MOTerm> const& terms_hs_dag,
                   MPS const& wfa, MPS const& wfb,
-                  int n, int kpmmaxm, double kpmcutoff) const
+                  int n, int kpmmaxm, double kpmcutoff,
+                  bool symmetric=false) const
         {
         if (n<1) throw std::invalid_argument("Chain::nhkpm_moments: n must be >= 1");
         auto hs = mpo_from_terms(terms_hs);
@@ -5866,6 +5867,33 @@ class Chain
             std::mt19937_64 rng(0);
             auto add = [&](std::vector<sketch::Term> const& t)
                 { return sketch::compress_sum(t,kpmmaxm,kpmcutoff,rng); };
+            if (symmetric)
+                {
+                // hs^T = hs and wfb = c conj(wfa): all moments from the
+                // vectors up to the order n (pyitensor/nhkpm.py, doubled)
+                using cplx = std::complex<double>;
+                auto product = [&](MPS const& x, MPS const& y)
+                    { return innerC(conjugate(x),y); };
+                cplx c = std::conj(product(wfb,wfa))/innerC(wfa,wfa);
+                std::vector<cplx> mu(n);
+                mu[0] = innerC(wfb,wfa);
+                MPS t0 = wfa, t1 = add({{1.0,&hsd,&wfa}}), v0, v1 = wfa;
+                for (int j=2;j<=n;j++)
+                    {
+                    auto op = (j%2==0) ? &hs : &hsd;
+                    std::vector<sketch::Term> terms{{2.0,op,&v1}};
+                    if (j%2==1) terms.push_back({2.0,nullptr,&t1});
+                    if (j>2) terms.push_back({-1.0,nullptr,&v0});
+                    MPS v = add(terms);
+                    MPS t = add({{2.0,op,&t1},{-1.0,nullptr,&t0}});
+                    v0 = v1; v1 = v;
+                    t0 = t1; t1 = t;
+                    if (j%2==1) mu[(j-1)/2] = innerC(wfb,v1);
+                    if (2*j-1>n)
+                        mu[j-1] = 2.0*c*(product(v1,t0)+product(t1,v0))-mu[0];
+                    }
+                return mu;
+                }
             MPS a0 = add({{1.0,&hsd,&wfa}});
             MPS a1 = add({{2.0,&hs,&a0},{-1.0,nullptr,&wfa}});
             MPS v0 = wfa;
