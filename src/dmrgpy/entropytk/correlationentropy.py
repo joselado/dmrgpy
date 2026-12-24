@@ -355,13 +355,21 @@ def correlation_matrix_fast(operators,wf):
 ## High order correlation entropy
 
 
-def get_highorder_correlation_matrix(self,operators=None,wf=None,**kwargs):
+def get_highorder_correlation_matrix(self,operators=None,wf=None,T=0.,
+                                     **kwargs):
     """The two-particle density matrix <X_i^dag X_j^dag X_l X_k> of the
     ground state, or of the ray of the state wf, with the pairs i<j as rows
     and k<l as columns. For the chain's own C it is read off the four-point
     tensor (_pairs_from_tensor) where that tensor comes from one engine;
-    otherwise every entry of the upper triangle is one expectation value."""
+    otherwise every entry of the upper triangle is one expectation value.
+    T>0 gives the thermal average, by default on DMRG (thermalmps.py)."""
     from .. import fermionchain, groundstate, mpsinterop
+    if not T>=0.: raise ValueError("get_highorder_correlation_matrix: T must "
+                                   "be >= 0, got T=%r" % (T,))
+    if T>0.:
+        if wf is not None: raise ValueError("get_highorder_correlation_matrix:"
+                " give wf= or T=, not both")
+        return _pairs_thermal(self,T,operators,**kwargs)
     if wf is None: wf = self.get_gs(**kwargs) # compute ground state
     wf = mpsinterop.native(self,wf) # on this chain's current sites
     wf = groundstate.unit_copy(wf) # as get_correlation_matrix
@@ -382,6 +390,34 @@ def get_highorder_correlation_matrix(self,operators=None,wf=None,**kwargs):
                 "matrix is not Hermitian (|M-M^dag| summed to "+str(dev)+
                 ", tolerance 1e-4)")
     return cm # return matrix
+
+
+def _pairs_thermal(self,T,operators=None,mode="DMRG"):
+    """Tr[rho X_i^dag X_j^dag X_l X_k], i<j and k<l, rho = e^{-H/T}/Z: with
+    the ED density matrix, or as the overlaps of X_l X_k on the purified
+    state on DMRG"""
+    if operators is None: operators = self.C
+    n = len(operators)
+    pairs = [(i,j) for i in range(n) for j in range(i+1,n)]
+    right = [operators[l]*operators[k] for (k,l) in pairs]
+    if self.get_mode(mode=mode)=="DMRG":
+        from ..thermalmps import thermal_overlaps
+        return thermal_overlaps(self,T,right)
+    from ..algebra.algebra import is_hermitian
+    from ..edtk.eigenblocks import full_trace
+    ed = self._ed_reader()
+    rho = full_trace(ed,T)
+    if rho is None or not is_hermitian(ed.get_hamiltonian()):
+        raise NotImplementedError("get_highorder_correlation_matrix: T>0 on "
+                "ED takes a Hermitian H that can be diagonalized whole")
+    cm = np.zeros((len(pairs),)*2,dtype=np.complex128)
+    for a in range(len(pairs)):
+        for b in range(a,len(pairs)):
+            X = conserving_part(self,right[a].get_dagger()*right[b])
+            if X is None: continue
+            cm[a,b] = rho.trace(ed.obj2matrix(X))
+            cm[b,a] = np.conjugate(cm[a,b])
+    return cm
 
 
 def _four_point_serves(wf,operators):

@@ -38,6 +38,11 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- `site_type.matrix(name)` is indexed `[ket, bra]`, so the product A B of two
+  names of one site is `matrix(B) @ matrix(A)`. In the other order `N Cdag` is
+  zero, and a term of H was dropped in a sector (`sector._vanishes`,
+  `blocks.sweeps_open_charges`;
+  `test_mixed_nf_sector.py::test_order_of_two_operators_of_one_site_in_a_sector`).
 - The implicit steps in a sector are graded inside the sweep
   (`implicit._graded_update`), and their start keeps the zero-weight
   directions of an expansion (`_graded_copy`); do NOT replace this by
@@ -719,6 +724,22 @@ samples every charge. What is load-bearing:
   the energy truncation, `compress_method="deterministic"` and a device.
 - At equal `kpmmaxm` the truncation gap is up to 3 times smaller than that of
   the dense sketch.
+- A sum with no charge block left (`ZeroSum`: X = N_2 N_3 with one particle)
+  goes to the dense recursion. It raised a KeyError before
+  (`test_block_kpm.py::test_an_operator_that_is_zero_in_the_sector`).
+
+## A vev of a few sites reads kept environments
+
+`Chain.vev` takes a sum of terms that span at most `localvev.MAX_SPAN*n` sites
+in all as one matrix per site between the overlap environments of the state,
+with no MPO (`pyitensor/localvev.py`, `tests/test_python_local_vev.py`). The
+environments stay in the session from call to call, so a loop over sites costs
+one overlap. What is load-bearing:
+
+- An environment is reused while the site tensors it holds are the same
+  objects. A site tensor is therefore replaced (`set_A`) and never written in
+  place. Do NOT key the environments by `id()` or by the state handle.
+- The terms still go through `_ampo`, which refuses a term out of the sector.
 
 ## The late sweeps of a plain ground state are block-sparse
 

@@ -140,7 +140,10 @@ and against `"deterministic"`.
 On `"python"` this is done since 2026-12-24, by the dense sketch and a
 projection on the sector (`Chain._sketched_sum`). A sketch inside the charge
 blocks was tried there for every sum: it is slower up to a bond dimension of
-64 and equal at 100. v3 stays open.
+64 and equal at 100. On v3 it is done since 2026-12-24 inside the charge blocks
+(`mpscpp3/qnsketch.h`), where random product states are enough: each state of
+a bond sees only the component of its own charge. The products of MPOs and the
+subspace expansion of a sector stay open there.
 
 **`julia_live`.** It has no sketch. The elementwise product by RSI already
 runs there by sending the site arrays to Python (`mpsjulialive/arrays.jl`'s

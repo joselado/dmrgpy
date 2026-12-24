@@ -814,6 +814,10 @@ class State():
     def norm(self):
         """sqrt(<psi|psi>), as MPS.norm."""
         return np.sqrt(self.dot(self).real)
+    def get_dm(self,**kwargs):
+        """The one-body density matrix, dmtk/densitymatrix.py"""
+        from ..dmtk.densitymatrix import dm
+        return dm(self,**kwargs)
     def get_correlation_entropy(self,**kwargs):
         from .. import entanglement
         return entanglement.get_correlation_entropy_from_wf(self,**kwargs)

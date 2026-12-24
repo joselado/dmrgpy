@@ -101,7 +101,7 @@ def _python_state(s):
 def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         terms_ij=None,pad_bonds=None,expand_bonds=None,expand_rounds=1,
         es=None,delta=None,rounds_info=None,terms_d=None,slope_info=None,
-        state_info=None):
+        state_info=None,remedy=None):
     """(w, weights, elastic, variances, dim) on the chain's session, which
     must hold the ground state (groundstate.ground_state_on_session).
     With terms_ij, the terms of the product A*B, a sixth entry is
@@ -131,7 +131,11 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
     <A B> and the elastic entry is 0. Without delta it is taken as an
     eigenstate, with a warning when it is far from one
     (_warn_mixed_state). The dict state_info, when given, gets
-    "eigenstate", whether it was taken as one."""
+    "eigenstate", whether it was taken as one.
+    remedy, a function of the poles, their weights, the selected variances
+    and the inelastic weight <A B> - elastic, says whether the curve is in
+    doubt; the rounds with Ritz feeds then run by themselves
+    (task.correlator_poles). It needs terms_ij."""
     s = self._session
     from .pyitensor import task
     task.check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
@@ -145,18 +149,19 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
         Ms,Ws,_ = real_gauge_state(Ms,Ws,cut=False)
         eigen = _is_eigenstate(self,Ms,Ws,delta)
         if state_info is not None: state_info["eigenstate"] = eigen
+        elastic = (_julia_vev(self,terms_i,wf)*_julia_vev(self,terms_j,wf)
+                   if eigen else 0.0)
+        ab = (None if terms_ij is None
+              else complex(_julia_vev(self,terms_ij,wf)))
         ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
                 pad_bonds=pad_bonds,expand_bonds=expand_bonds,
                 expand_rounds=expand_rounds,es=es,delta=delta,
                 rounds_info=rounds_info,Wd=Wd,slope_info=slope_info,
-                eigenstate=eigen)
+                eigenstate=eigen,remedy=_with_total(remedy,ab,elastic))
         if delta is None:
             _warn_mixed_state(self,Ms,Ws,ws,np.abs(wt),POLES_CURE)
-        elastic = (_julia_vev(self,terms_i,wf)*_julia_vev(self,terms_j,wf)
-                   if eigen else 0.0)
-        if terms_ij is None: return ws,wt,complex(elastic),var,dim
-        return (ws,wt,complex(elastic),var,dim,
-                complex(_julia_vev(self,terms_ij,wf)))
+        if ab is None: return ws,wt,complex(elastic),var,dim
+        return ws,wt,complex(elastic),var,dim,ab
     if self.itensor_version=="python":
         Ms,wf = _python_state(s)
         Ws = task.mpo_arrays(s.H)
@@ -174,15 +179,23 @@ def session_poles(self,terms_i,terms_j,terms_idag,nkry,variance=False,
     Ms,Ws,_ = real_gauge_state(Ms,Ws,cut=False)
     eigen = _is_eigenstate(self,Ms,Ws,delta)
     if state_info is not None: state_info["eigenstate"] = eigen
+    elastic = s.vev(terms_i,wf)*s.vev(terms_j,wf) if eigen else 0.0
+    ab = None if terms_ij is None else complex(s.vev(terms_ij,wf))
     ws,wt,var,dim = task.correlator_poles(Ms,Ws,Wb,Wadag,nkry,variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
             expand_rounds=expand_rounds,es=es,delta=delta,
             rounds_info=rounds_info,Wd=Wd,slope_info=slope_info,
-            eigenstate=eigen)
+            eigenstate=eigen,remedy=_with_total(remedy,ab,elastic))
     if delta is None: _warn_mixed_state(self,Ms,Ws,ws,np.abs(wt),POLES_CURE)
-    elastic = s.vev(terms_i,wf)*s.vev(terms_j,wf) if eigen else 0.0
-    if terms_ij is None: return ws,wt,complex(elastic),var,dim
-    return ws,wt,complex(elastic),var,dim,complex(s.vev(terms_ij,wf))
+    if ab is None: return ws,wt,complex(elastic),var,dim
+    return ws,wt,complex(elastic),var,dim,ab
+
+
+def _with_total(remedy,ab,elastic):
+    """remedy of session_poles with its last argument, the inelastic weight
+    of the sum rule, filled in; None without one."""
+    if remedy is None: return None
+    return lambda w,x,v: remedy(w,x,v,ab-complex(elastic))
 
 
 # A state the caller set counts as an eigenstate of H when its energy spread
@@ -481,6 +494,15 @@ def _warn_mixed_state(self,Ms,Ws,e,w,cure,key=None):
 POLE_SHARE = 1e-2 # a line counts above this share of the largest line
 POLE_SPREAD = 1.0 # and warns when sqrt(variance) > POLE_SPREAD * width
 CLUSTER = 0.1 # poles closer than CLUSTER * width are one line
+# share * variance / width^2 of a line, relative to the peak, bounds the error
+# that the tangent space leaves on the curve at that line (the residual of the
+# resolvent, task.AUTO_ERROR). On one or a few magnons on a polarized
+# background it was 0.1 to 1 with curves up to 30 percent off, which the test
+# of the spread alone let pass.
+POLE_ERROR = 0.1
+# the frequencies, at most, where the residual is computed when the sum of
+# the lines could pass POLE_ERROR and no single line does
+CEILING_POINTS = 4
 # A line whose weight is at most WEIGHT_FLOOR times the operator scale
 # (operator_scale) is rounding: on a 7-site Kondo chain at maxm=4, in
 # one solve where X|GS> vanished, rounding lines were flagged (seen once).
@@ -556,6 +578,23 @@ def weight_shares(ws, wt, width):
     return (g/g.max())[lab] if g.max()>0. else np.zeros(len(ws))
 
 
+def residual_ceiling(ws, wt, var, es, delta):
+    """An upper bound, at no cost, of the two-site part of
+    task.residual_bounds on es, from the variances of the checked poles:
+    (sum_lines sqrt(W var)/|w - w_line + i delta|)^2/(pi delta), W the
+    weight of a line and var the variance of its checked pole."""
+    if var is None or len(ws)==0: return np.zeros(len(es))
+    lab,a = _lines(ws,delta),np.abs(np.asarray(wt))
+    W = np.bincount(lab,weights=a)[lab]
+    var = np.abs(np.asarray(var,dtype=float))
+    k = np.isfinite(var)
+    # one pole per line: with the variance of every pole, its own weight
+    if np.all(k): W = a
+    amp = np.sqrt(W[k]*var[k])/np.hypot(
+        np.asarray(es)[:,None]-np.asarray(ws)[None,k],delta)
+    return amp.sum(axis=1)**2/(np.pi*delta)
+
+
 def checked_poles(ws, wt, share, width):
     """The mask of the poles whose variance the check reads: in every
     line with share above POLE_SHARE, the pole of largest weight (the
@@ -575,8 +614,9 @@ def checked_poles(ws, wt, share, width):
 
 def loose_poles(ws, wt, var, share, width, floor=0., ref=None):
     """The lines with share above POLE_SHARE whose largest sqrt(variance)
-    is above POLE_SPREAD * width (a number or one per pole), as a list of
-    dicts (omega, share, spread, width), the largest share first.
+    is above POLE_SPREAD * width (a number or one per pole), or whose
+    share * variance / width^2 is above POLE_ERROR, as a list of dicts
+    (omega, share, spread, width), the largest share first.
     Poles with a NaN variance are not read, nor lines whose total weight
     is at most floor (a correlator that vanishes, whose poles are
     rounding). With ref, the reference of the shares, every dict also
@@ -594,7 +634,8 @@ def loose_poles(ws, wt, var, share, width, floor=0., ref=None):
         if np.sum(a[lab==g])<=floor: continue
         k = np.where((lab==g)&np.isfinite(spread))[0]
         if len(k)==0: continue
-        if np.max(spread[k]/width[k])<=POLE_SPREAD: continue
+        rel = np.max(spread[k]/width[k])
+        if rel<=POLE_SPREAD and np.max(share[k])*rel**2<=POLE_ERROR: continue
         kk = k[np.argmax(spread[k]/width[k])]
         om = float(np.sum(a[k]*ws[k])/np.sum(a[k])) if np.sum(a[k])>0 \
             else float(ws[kk])
@@ -656,6 +697,16 @@ def forbidden_by_symmetry(self, A, B):
                     and not pb.is_zero():
                 return False
     return True
+
+
+def _vanishing(self,A,B,ws,wt,es,delta,scale):
+    """True for a curve at most VANISHING_CURVE of the largest one of the
+    operator scale that a conserved charge of H forbids."""
+    curve = (delta/(np.pi*((es[:,None]-np.asarray(ws)[None,:])**2
+                            +delta**2)))@np.asarray(wt)
+    top = float(np.max(np.abs(curve))) if len(ws) else 0.0
+    return (top <= VANISHING_CURVE*scale/(np.pi*delta)
+            and forbidden_by_symmetry(self,A,B))
 
 
 def _rounds_warn(rounds):
@@ -753,6 +804,16 @@ LOOSE_POLE_CURE_SET_STATE = ("The state was set on this chain and is not an "
     "\"TD\", which do not work in a tangent space.")
 
 
+def _warn_state(rounds, where, maxm=None):
+    """warn_unconverged_rounds for the rounds a call ran by itself: only the
+    Krylov check and the guard on the state, since warn_loose_poles speaks
+    for rounds that did not converge."""
+    if rounds["rounds"]:
+        r = dict(rounds,converged=True)
+        warn_unconverged_rounds(r,where,maxm=maxm)
+        rounds["warning"] = r.get("warning")
+
+
 class TaskRoundsWarning(RuntimeWarning):
     """The rounds of expand_rounds="auto" (task.expansion_rounds) ended
     with the curve still moving between the last two by more than their
@@ -821,28 +882,38 @@ def warn_unconverged_rounds(rounds, where, maxm=None):
 
 
 def warn_loose_poles(found, where, width_name="the broadening delta",
-        cure=None):
+        cure=None, error=None, rounds=None):
     """One TaskPoleWarning for the flagged lines found (loose_poles), or
     nothing when there are none. Inside a collect_loose_poles block they
     go to its list instead. width_name says what the width is, and cure
-    the text of the cure (LOOSE_POLE_CURE by default)."""
+    the text of the cure (LOOSE_POLE_CURE by default). error is
+    residual_ceiling over the peak of the curve, and rounds the certificate of the rounds the call ran by
+    itself; both are named in the text."""
     if not found: return
     if _COLLECTORS:
         _COLLECTORS[-1].extend(found)
         return
     import warnings
     found = sorted(found, key=lambda d: -d["share"])
-    p = found[0]
+    p = max(found, key=lambda d: d["share"]*(d["spread"]/d["width"])**2)
+    size = "" if error is None else (" The variances bound the error of the "
+        "curve by %.2g of its peak, and it is usually about ten times "
+        "smaller."%error)
+    if rounds is not None:
+        size += (" The call enlarged the tangent space by itself, in %d "
+            "round(s), and stopped at its limit of cost%s."%(rounds["rounds"],
+            "" if rounds["change"] is None else " with the curve still moving "
+            "by %.2g of its peak"%rounds["change"]))
     warnings.warn(TaskPoleWarning(
         "%s: %d line(s) of TASK poles that carry part of the result have "
-        "an energy spread sqrt(variance) above the width they are read "
-        "at (%s). The largest, at omega=%.6g with %.2g "
+        "an energy spread sqrt(variance) that is not small against the "
+        "width they are read at (%s). The largest, at omega=%.6g with %.2g "
         "of the largest line, has sqrt(variance)=%.3g against a width of "
         "%.3g. Such a pole is not one line at that resolution: the "
         "one-site tangent space of the ground state misses part of the "
-        "excitation, and the pole is displaced or split. %s"
+        "excitation, and the pole is displaced or split.%s %s"
         %(where,len(found),width_name,p["omega"],p["share"],p["spread"],p["width"],
-          LOOSE_POLE_CURE if cure is None else cure),found),
+          size,LOOSE_POLE_CURE if cure is None else cure),found),
         stacklevel=_caller_stacklevel())
 
 
@@ -851,7 +922,8 @@ def _int_pad(pad_bonds):
 
 
 def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
-        expand_bonds=None,expand_rounds=1,es=None,delta=None,derivative=None):
+        expand_bonds=None,expand_rounds=1,es=None,delta=None,derivative=None,
+        _remedy=False):
     """The discrete poles of <GS|A delta(w-H+E0) B|GS> in the tangent space.
 
     Returns a dict with "omega" (poles relative to E0), "weight" (complex,
@@ -939,6 +1011,7 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     "slope_seconds", the time of the slopes; the adaptive broadening of
     ysrtk.zaverage reads them. Not with expand_rounds="auto"."""
     _check_backend(self)
+    from .pyitensor import task
     from .pyitensor.task import check_expansion_keywords,auto_rounds
     check_expansion_keywords(pad_bonds,expand_bonds,expand_rounds)
     rounds = None
@@ -954,6 +1027,7 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
         if not delta>0.0:
             raise ValueError("delta must be positive, got %s"%delta)
         rounds = {}
+    elif _remedy: rounds = {} # filled by the rounds when they run
     from .multioperatortk import canonical
     A,B = operatornames.str2MO(self,name,i=i,j=j,
             require_symbolic_for="submode=\"TASK\"")
@@ -973,6 +1047,24 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
     if derivative is not None and rounds is not None:
         raise ValueError("get_poles: the slopes (derivative=) are not taken "
                 "with expand_rounds=\"auto\"")
+    doubt = None
+    if _remedy:
+        def doubt(w,x,v,total):
+            weight = float(np.sum(np.abs(x)))
+            if max(weight,abs(total))<=WEIGHT_FLOOR*scale: return False,[],0.
+            if _vanishing(self,A,B,w,x,es,delta,scale): return False,[],0.
+            if abs(total-np.sum(x))>task.AUTO_MISSING*max(weight,abs(total)):
+                return True,[],0.
+            share,ref = line_shares(w,x,es,delta,height=True)
+            # the same poles whatever variances the call asked for
+            v = np.where(checked_poles(w,x,share,delta),v,np.nan)
+            if loose_poles(w,x,v,share,delta,floor=WEIGHT_FLOOR*scale):
+                return True,[],0.
+            # the lines together: their residuals can add up between them
+            y = residual_ceiling(w,x,v,es,delta)
+            top = [k for k in np.argsort(-y) if y[k]>POLE_ERROR*ref
+                   and y[k]>=max(y[max(k-1,0):k+2])][:CEILING_POINTS]
+            return False,es[top],POLE_ERROR*ref
     sinfo = None if derivative is None else {}
     state = {}
     ws,wt,el,var,dim,ab = session_poles(self,terms(A),terms(B),Adag,
@@ -981,17 +1073,14 @@ def get_poles(self,name=None,i=0,j=0,nkry=100,variance=False,pad_bonds=None,
             expand_rounds=expand_rounds,es=es,delta=delta,
             rounds_info=rounds,
             terms_d=None if derivative is None else terms(derivative),
-            slope_info=sinfo,state_info=state)
+            slope_info=sinfo,state_info=state,remedy=doubt)
+    if _remedy and not rounds: rounds = None # the plain poles stand
     missing = ab-el-complex(np.sum(wt)) # rounding when at most the floor
     if rounds is not None:
         # a curve that a conserved charge forbids has no peak to be off by
         # a share of: its certificate stays as it is, and it is not warned
-        curve = (delta/(np.pi*((es[:,None]-np.asarray(ws)[None,:])**2
-                                +delta**2)))@np.asarray(wt)
-        top = float(np.max(np.abs(curve))) if len(ws) else 0.0
         rounds["vanishing"] = bool(state["eigenstate"] and
-                top <= VANISHING_CURVE*scale/(np.pi*delta)
-                and forbidden_by_symmetry(self,A,B))
+                _vanishing(self,A,B,ws,wt,es,delta,scale))
     weight = max(abs(ab),abs(el)+float(np.sum(np.abs(wt))))
     if abs(missing)>max(1e-6*weight,WEIGHT_FLOOR*scale):
         import warnings
@@ -1033,15 +1122,20 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     The method checks itself. The two-site variance is computed for the
     poles whose line (poles closer than CLUSTER*delta together) reaches
     more than POLE_SHARE of the largest line on es (line_shares), and a
-    TaskPoleWarning, a RuntimeWarning, is raised when one of them has
-    sqrt(variance) above POLE_SPREAD*delta: the pole is then not one
-    line at the resolution delta, and the curve near it can be off. The
-    curve is returned all the same.
+    line is in doubt when one of them has sqrt(variance) above
+    POLE_SPREAD*delta, or share*variance/delta^2 above POLE_ERROR. With
+    neither pad_bonds nor expand_bonds the call then enlarges its tangent
+    space by itself (the rounds of expand_rounds="auto" with
+    expand_bonds=task.AUTO_BONDS, inside a limit of cost), also when the
+    lines together or missing_weight say that the curve can be off. A
+    TaskPoleWarning, a RuntimeWarning, is raised when the rounds end with
+    the curve still moving, or when a line is in doubt at keywords the
+    caller gave. The curve is returned all the same.
 
     variance: None (the default) computes it for the poles the check
     reads, or for every pole with return_poles=True; True for every pole;
     "relevant" for the poles the check reads only; False for none, and
-    then nothing is checked. With an int pad_bonds below the bound the
+    then nothing is checked and the tangent space stays the plain one. With an int pad_bonds below the bound the
     padded directions inflate the variance, so it is not checked (the
     default computes it only with return_poles=True, as before); with
     pad_bonds="full" it is zero, and the default computes it only with
@@ -1052,6 +1146,9 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     of the checked poles with NaN for the others under
     variance="relevant", and "loose_poles" the lines the check flagged
     (loose_poles; empty when none, None when nothing was checked).
+    "curve_error" is the largest residual_ceiling over the peak of the
+    curve, and info["rounds"] is not None, with "automatic" True, when the
+    call enlarged its space.
     pad_bonds, expand_bonds and expand_rounds are get_poles()'s. With
     expand_rounds="auto" the rounds stop on the curve on es at this delta,
     info["rounds"] is their certificate, and a TaskRoundsWarning is raised
@@ -1071,22 +1168,39 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
         if return_poles: variance = True
         elif check and pad_bonds!="full": variance = "relevant"
         else: variance = False
+    # the default keywords: the call may enlarge its tangent space by itself
+    auto = check and pad_bonds is None and expand_bonds is None
     if variance=="relevant":
         variance = lambda w,wt: checked_poles(w,wt,
                 line_shares(w,wt,es,delta),delta)
+    elif variance is True and auto:
+        variance = lambda w,wt: np.ones(len(w),dtype=bool)
     p = get_poles(self,name=name,i=i,j=j,nkry=nkry,variance=variance,
             pad_bonds=pad_bonds,expand_bonds=expand_bonds,
-            expand_rounds=expand_rounds,es=es,delta=delta)
+            expand_rounds=expand_rounds,es=es,delta=delta,_remedy=auto)
     where = "get_dynamical_correlator(submode=\"TASK\")"
-    warn_unconverged_rounds(p["rounds"],where,maxm=self.maxm)
+    rounds = p["rounds"]
+    own = rounds is not None and bool(rounds.get("automatic"))
+    if own: _warn_state(rounds,where,maxm=self.maxm)
+    else: warn_unconverged_rounds(rounds,where,maxm=self.maxm)
     found = None
     if check and p["variance"] is not None:
         share,ref = line_shares(p["omega"],p["weight"],es,delta,height=True)
         found = loose_poles(p["omega"],p["weight"],p["variance"],share,
                             delta,floor=WEIGHT_FLOOR*p["scale"],ref=ref)
-        warn_loose_poles(found,where,cure=(
+        top = residual_ceiling(p["omega"],p["weight"],p["variance"],es,delta)
+        p["curve_error"] = float(np.max(top))/ref if ref>0. else 0.
+        if own and rounds["converged"]: found = [] # the curve has settled
+        elif own and not found and p["curve_error"]>POLE_ERROR:
+            v = np.nan_to_num(np.abs(p["variance"]))
+            k = int(np.argmax(share*v)) # no single line, but all together
+            found = [dict(omega=float(p["omega"][k]),share=float(share[k]),
+                spread=float(np.sqrt(v[k])),width=float(delta),
+                height=float(share[k]*ref))]
+        warn_loose_poles(found,where,error=p["curve_error"],
+            rounds=rounds if own else None,cure=(
             LOOSE_POLE_CURE_SET_STATE if not p["eigenstate"] else
-            None if p["rounds"] is None else LOOSE_POLE_CURE_ROUNDS))
+            None if rounds is None or own else LOOSE_POLE_CURE_ROUNDS))
     ws = np.concatenate([p["omega"],[0.]])
     wt = np.concatenate([p["weight"],[p["elastic"]]])
     lor = delta/(np.pi*((es[:,None]-ws[None,:])**2+delta**2))

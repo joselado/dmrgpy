@@ -127,7 +127,9 @@ below.
 - The default `dt` of `"TD"`/`"TDZ"` is the largest 0.1/2^m that resolves
   the highest lines of B|GS> (`timedependent.time_step`,
   `excitation_reach`), and a given `dt` that folds them warns; do NOT fix
-  it at 0.1, and do NOT bound it by the norm of H
+  it at 0.1, and do NOT bound it by the norm of H. It is at most 0.05/`delta`
+  too (`DELTA_PHASE`), since the damping has to be sampled as well
+  (`::test_td_of_low_lines_under_a_wide_broadening`)
   (`test_audit_2026_12_23_spectral2.py::test_td_at_its_default_step_does_not_depend_on_the_units`,
   `::test_an_elastic_line_does_not_hide_the_high_ones`).
 - The default angle of `"TDZ"` follows the total time and the reach, and the last order of its series is checked; do NOT go
@@ -143,6 +145,12 @@ below.
   (`TaskPoleWarning`) when a line that carries the curve has
   sqrt(variance) above `delta`; do NOT compute every variance by default
   (`test_task_pole_variance_warning.py`).
+- A default TASK call enlarges its own tangent space (`task._remedy`) when
+  share * variance / delta^2 of a line is above `POLE_ERROR` = 0.1, when
+  the lines together are, or when a weight above `AUTO_MISSING` is missing,
+  and warns when that does not converge inside `AUTO_WORK`. That number
+  bounds the error (strictly for a nearest-neighbour H), and a spread of
+  `delta` means a bound of 1; do NOT go back to the spread alone (`test_task_own_rounds.py`).
 - TASK on a state the caller set that is not an eigenstate of H, its energy
   spread above `EIGENSTATE_TOL` = 1e-3 of `delta`, runs in the span of the
   state and its tangent space (`task.StateAndTangent`), and the poles hold

@@ -1124,13 +1124,18 @@ def _has_neutral_sites(self):
                offered_qn_names(list(self.sites),self._site_spins()))
 
 
+def sweep_noise(self):
+    """The noise of the sweeps of this chain, with that floor"""
+    if self.itensor_version==3 and _has_neutral_sites(self):
+        return max(self.noise,NEUTRAL_NOISE)
+    return self.noise
+
+
 def _session_parameters(self):
     """Hand the chain's solver parameters to the session (every entry
     point that may sweep needs them)."""
-    noise = self.noise
-    if self.itensor_version==3 and _has_neutral_sites(self):
-        noise = max(noise,NEUTRAL_NOISE)
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,noise)
+    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+                                   sweep_noise(self))
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     # Bond-dimension ramp for the ground-state sweep schedule, see

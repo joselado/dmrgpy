@@ -453,7 +453,7 @@ def general_kpm_moments(self,X=None,A=None,B=None,
         X = X/scale # renormalize the operator for KPM
         shift = 0.0 # no additional shift
     else: # no scale provided
-        X,scale,shift = scale_operator(self,X,a=a,b=b)
+        X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta)
     num_p = int(3*scale/delta) # number of polynomials
     if wf is None: wf = self.get_gs() # no wavefunction provided
     # compute the wavefunctions; on julia_live as A*wf, the MPO product
@@ -550,14 +550,18 @@ def general_kpm(self,kernel="jackson",xs=None,hodc_order=6,hodc_eta=None,**kwarg
       return xs,fr(xs)+1j*fi(xs)
 
 
-def scale_operator(self,X,a=-0.9,b=0.9):
-    """Scale an operator so its spectra falls in the interval [a,b]"""
+def scale_operator(self,X,a=-0.9,b=0.9,delta=0.):
+    """Scale an operator so its spectra falls in the interval [a,b], and
+    inside of it when the band is narrow against the broadening delta: an X
+    that is a constant in the space has no width to divide by"""
     from .multioperatortk.staticoperator import symbolic
     X = symbolic(X) # the terms of an MPO
     A = self.lowest_eigenvalue(X) # compute the lowest eigenvalue
     B = -self.lowest_eigenvalue(-X) # compute the highest eigenvalue
     ab = b - a  # width of the output
-    AB = B - A # width of the input
+    AB = max(B - A,5.*delta*ab) # width of the input
+    A = 0.5*(A + B - AB) # the band stays in the centre
+    B = A + AB
     X = X - A # shift to zero
     X = X/AB*ab # redefine width
     X = X + a # shift to the right point
@@ -617,7 +621,7 @@ def kpm_moments_wfa_wfb(self,X=None,wfa=None,wfb=None,
         X = X/scale # renormalize the operator for KPM
         shift = 0.0 # no additional shift
     else: # no scale provided
-        X,scale,shift = scale_operator(self,X,a=a,b=b)
+        X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta)
     num_p = int(3*scale/delta) # number of polynomials
     if wfa is None or wfb is None:
         raise TypeError("Wavefunctions must be provided (wfa= and wfb=)")

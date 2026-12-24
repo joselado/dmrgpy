@@ -540,8 +540,7 @@ def push_compress_method(self):
     (arXiv:2504.06475), the last on itensor_version="python" and 3 only;
     the other backends have the deterministic truncation alone. In a
     conserved sector "python" projects every sketched state on the sector,
-    and v3 takes the deterministic truncation, since a sketch has no charge
-    blocks."""
+    and v3 sketches inside the charge blocks (mpscpp3/qnsketch.h)."""
     method = check_compress_method(self.compress_method)
     if self.itensor_version in ("python",3):
         self._session.set_compress_method(method)
@@ -549,13 +548,6 @@ def push_compress_method(self):
         raise NotImplementedError("compress_method='sketch' is implemented "
                 "for itensor_version='python' and 3 only (got "
                 "itensor_version=%r)"%(self.itensor_version,))
-    if (method=="sketch" and self.itensor_version==3
-            and getattr(self,"conserved_sector",None)):
-        import warnings
-        warnings.warn("compress_method='sketch' works on dense sites only on "
-                "itensor_version=3: the deterministic truncation is used in "
-                "the sector %s"%(self.conserved_sector,),RuntimeWarning,
-                stacklevel=3)
 
 
 def resolve_inverse_solver(self,A=None):

@@ -194,10 +194,17 @@ def site_entropy(self,wf,i):
     return entropy_dm(dm,normalize=False) # return the entropy
 
 
-def mutual_information(self,wf,i,j):
-    """Compute the mutual information"""
-    from .densitymatrix import site_and_pair_dms
+def mutual_information(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
+    """Compute the mutual information of the state wf, by default the ground
+    state, or of the thermal state at T>0"""
+    from .densitymatrix import site_and_pair_dms, thermal_dms
     from . import mpsinterop
+    if T:
+        if wf is not None: raise ValueError("get_mutual_information takes a "
+                "state or a temperature, not both")
+        di,dj,dij = thermal_dms(self,T,i,j,mode=mode)
+        return entropy_dm(di) + entropy_dm(dj) - entropy_dm(dij)
+    if wf is None: wf = self.get_gs(mode=mode)
     wf = _unit_state(mpsinterop.native(self,wf)) # as pair_entropy
     di,dj,dij = site_and_pair_dms(self,wf,i,j) # one contraction for the three
     return entropy_dm(di) + entropy_dm(dj) - entropy_dm(dij)

@@ -36,8 +36,8 @@ We give the temperature to `vev`:
 
 ```python
 czz = sc.vev(sc.Sz[0]*sc.Sz[1], T=0.5)          # <Sz_0 Sz_1> at T=0.5
-e, e2 = sc.vev(h, T=0.5), sc.vev(h, T=0.5, npow=2)
-cv = (e2 - e**2).real/0.5**2                    # specific heat
+e = sc.vev(h, T=0.5)                            # thermal energy
+cv = sc.gs_energy_fluctuation(T=0.5)**2/0.5**2  # specific heat
 ```
 
 This works for spins, fermions, bosons and mixed chains. In a

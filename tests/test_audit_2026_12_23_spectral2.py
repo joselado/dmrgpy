@@ -165,3 +165,24 @@ def test_obs_reads_the_levels_of_the_chain(version):
             Om = np.asarray(ed.get_operator(O).todense())
             ref = np.vdot(V[:, k], Om @ V[:, k]).real
             assert np.real(obs(O, k)) == pytest.approx(ref, abs=1e-3)
+
+
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_td_of_low_lines_under_a_wide_broadening(mode):
+    """H, delta and the frequencies times 50, against the Lehmann sum"""
+    es, delta, off = np.linspace(-3, 3, 13), 0.3, []
+    for s in (1.0, 50.0):
+        c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
+        c.maxm = 20
+        c.set_hamiltonian(s*(0.3*sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz)
+                                     for i in range(3)) + 0.05*c.Sz[0]))
+        ed = c.get_ED_obj()
+        e, U = np.linalg.eigh(ed.get_operator(c.hamiltonian).toarray())
+        A = ed.get_operator(c.Sz[1]).toarray()
+        ref = _lehmann((e - e[0])/s, abs(U.conj().T @ A @ U[:, 0])**2, es,
+                       delta)
+        y = c.get_dynamical_correlator(mode=mode, submode="TD", es=s*es,
+                                       name=(c.Sz[1], c.Sz[1]),
+                                       delta=s*delta)[1]
+        off.append(np.max(abs(s*y - ref))/ref.max())
+    assert max(off) < 1e-3
