@@ -6761,3 +6761,15 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   miss it before. `gs_energy()` went to NH-DMRG there, in 11 of 40 random
   6-site chains, and in 1 of 40 now
   (`tests/test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`).
+
+## The correction vector of a non-Hermitian chain, 2026-12-24
+
+- `CVM_explicit` and `CVM` of a non-Hermitian H on v3 and `"python"`, at
+  frequencies inside its levels: the local solve stood still at a finite
+  residual, and the sweeps did not converge (mostly with a warning). It converges now.
+  On random 8-site chains with complex fields the curves were up to 45
+  percent of their peak off against ED, and are below 1e-6 off
+  (`tests/test_nh_resolvent_sweeps.py`).
+- `submode="KPM"` of a non-Hermitian H with $H^T=H$ and $A^T=B$ takes half
+  of the vectors for the same moments. A curve that `kpmmaxm` truncates moves
+  inside its truncation error, by 3e-5 of its peak on 12 sites at 40.

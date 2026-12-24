@@ -126,8 +126,8 @@ below.
   (`::test_upper_band_edge_of_an_easy_axis_antiferromagnet`).
 - The sum of H and the charge penalty of a `"python"` sector solve is the
   direct sum, never compressed (`test_audit_2026_11_15_sector.py`).
-- The sweeps of `CVM_explicit` run on charge blocks (`blockresolvent.py`)
-  when b has one value of a conserved charge; do NOT bound the start y as
+- The sweeps of `CVM_explicit` run on charge blocks (`blockresolvent.py`),
+  for a non-Hermitian H too, when b has one value of a conserved charge; do NOT bound the start y as
   tightly as b (`test_block_resolvent.py`).
 - The KPM recursion runs on charge blocks (`blockkpm.py`) when the vectors
   have one value of a conserved charge and the bond can reach 48; each block

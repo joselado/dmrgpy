@@ -4510,7 +4510,8 @@ class Chain
     // pyitensor/implicit.py's gmres: Arnoldi with modified Gram-Schmidt,
     // the small least-squares problem by complex Givens rotations, a
     // restart every `krylov` products, stop at ||rhs - A x|| <= tol ||rhs||
-    // or after maxiter products. ITensor's own gmres() stalled on complex
+    // or after maxiter products. A cycle that drops the residual by less
+    // than a factor of ten doubles the next one (GMRES_GAIN there). ITensor's own gmres() stalled on complex
     // non-Hermitian local problems: on a 6-site non-Hermitian chain, 124
     // and 130 of the 200 local solves at each of two frequencies ended at its cap
     // and the correlator was wrong, where this one converges every solve.
@@ -4525,6 +4526,7 @@ class Chain
         ITensor r = rhs - A(x);
         long nmv = 1;
         double beta = norm(r);
+        long longest = fom_basis_bytes()/((long)sizeof(Cplx)*(long)dim(inds(r)));
         while (beta>tol*bn && nmv<maxiter)
             {
             int m = std::min<long>(krylov,maxiter-nmv);
@@ -4572,7 +4574,10 @@ class Chain
             for (int j=0;j<used;++j) x += y[j]*V[j];
             r = rhs - A(x);
             nmv += 1;
+            double before = beta;
             beta = norm(r);
+            if (beta>0.1*before)
+                krylov = std::max<long>(krylov,std::min<long>(2L*krylov,longest));
             }
         return std::make_tuple(x,beta/bn,nmv);
         }

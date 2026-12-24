@@ -4660,9 +4660,13 @@ reading that `sum_many`'s exact route keeps only the last operand on a
 one-site chain; that is not changed yet.
 
 **The correction vector on charge blocks (`blockresolvent.py`).** The solve of
-`submode="CVM_explicit"` for a Hermitian H sweeps the nonzero blocks of y when
-B|GS> has one value of a conserved charge, with the Lanczos solve and the
-certificate of the dense route. `blockresolvent.ENABLED = False` turns it off.
+`submode="CVM_explicit"` sweeps the nonzero blocks of y when
+B|GS> has one value of a conserved charge, with the local solve (Lanczos for a
+Hermitian H, GMRES for another one) and the certificate of the dense route.
+The cycles of that GMRES get longer when one of them gains less than a factor
+of ten (`implicit.GMRES_GAIN`, also on v3). With 30 vectors they stood still
+for a frequency inside the levels of a non-Hermitian chain, and the sweeps
+then wandered. `blockresolvent.ENABLED = False` turns it off.
 
 **The KPM recursion on charge blocks (`blockkpm.py`).** The Chebyshev vectors
 of a pair whose operators have a definite charge keep it, so the recursion of

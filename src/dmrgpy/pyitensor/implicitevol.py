@@ -47,6 +47,7 @@ implicit.py keeps its charges.
 import numpy as np
 
 from . import backend as bk
+from .implicit import _norm, gmres_cycle
 from .index import Index
 from .mpsalgebra import _mpo_layout, _mps_arrays_lpr_device
 from .mpscontainer import MPS
@@ -68,10 +69,6 @@ def available(psi, H):
     return _mpo_layout(H) is not None
 
 
-def _norm(v):
-    return float(np.sqrt(abs(bk.scalar(bk.xp().vdot(v, v)))))
-
-
 def _real(arrays):
     """The arrays as float64 when every imaginary part is exactly zero,
     otherwise as complex128"""
@@ -85,39 +82,22 @@ def _real(arrays):
 def _gmres(matvec, x, r, bnorm, tol, krylov, maxiter):
     """(x, relative residual, products) of matvec(x) = b from the start x
     with the residual r = b - matvec(x), relative to bnorm: restarted GMRES
-    with classical Gram-Schmidt, applied twice. The residual is read off
-    the least-squares problem, and that of a restart off the Krylov
-    vectors."""
+    (implicit.gmres_cycle). The residual is read off the least-squares
+    problem, and that of a restart off the Krylov vectors."""
     xp = bk.xp()
     beta, nmv = _norm(r), 0
     while beta > tol*bnorm and nmv < maxiter:
-        m = min(krylov, maxiter - nmv)
-        V = xp.zeros((m + 1, r.shape[0]), dtype=r.dtype)
-        V = bk.setrow(V, 0, r/beta)
-        Hh = np.zeros((m + 1, m), dtype=complex)
-        for k in range(m):
-            w = matvec(V[k])
-            nmv += 1
-            c, w = bk.project_rows(V, w, k + 1)
-            c2, w = bk.project_rows(V, w, k + 1)
-            Hh[:k + 1, k] = bk.to_host(c + c2)[:k + 1]
-            hn = _norm(w)
-            Hh[k + 1, k] = hn
-            e1 = np.zeros(k + 2, dtype=complex)
-            e1[0] = beta
-            y = np.linalg.lstsq(Hh[:k + 2, :k + 1], e1, rcond=None)[0]
-            left = e1 - Hh[:k + 2, :k + 1] @ y
-            res = float(np.linalg.norm(left))
-            if hn == 0.0 or res <= tol*bnorm:
-                break
-            V = bk.setrow(V, k + 1, w/hn)
-        if not xp.iscomplexobj(r):
-            y, left = y.real, left.real
-        x = x + xp.asarray(y) @ V[:k + 1]
-        if hn == 0.0 or res <= tol*bnorm or nmv >= maxiter:
-            return x, res/bnorm, nmv
-        r = xp.asarray(left) @ V[:k + 2]
-        beta = res
+        V, ls, k, beta, more = gmres_cycle(matvec, r, beta, tol*bnorm,
+                                           min(krylov, maxiter - nmv))
+        nmv += k
+        y = ls.solve()
+        real = not xp.iscomplexobj(r)
+        x = x + xp.asarray(y.real if real else y) @ V[:k]
+        if not more:
+            break
+        if beta > tol*bnorm and nmv < maxiter:
+            y = ls.residual()
+            r = xp.asarray(y.real if real else y) @ V[:k + 1]
     return x, beta/bnorm, nmv
 
 

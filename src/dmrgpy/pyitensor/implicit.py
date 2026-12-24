@@ -114,47 +114,107 @@ def _local_hpsi(L, Lbra, R, Rbra, H, b, i, order_out):
     return contract_many(pieces).transpose_to(order_out).reshape(-1)
 
 
+class _LeastSquares:
+    """min_y |beta e1 - H y| for the Hessenberg matrix H of an Arnoldi run,
+    by one Givens rotation per column, on the host."""
+
+    def __init__(self, beta):
+        self.g, self.cols, self.rot = complex(beta), [], []
+        self.rhs = []
+
+    def add(self, column, below):
+        """One more column of H, below its last entry; returns the residual"""
+        col = [complex(x) for x in column]
+        for k, (c, s) in enumerate(self.rot):
+            a, b = col[k], col[k + 1]
+            col[k], col[k + 1] = c.conjugate()*a + s*b, c*b - s*a
+        a = col[-1]
+        r = float(np.hypot(abs(a), below))
+        c, s = (a/r, below/r) if r > 0.0 else (1.0 + 0.0j, 0.0)
+        col[-1] = complex(r)
+        self.cols.append(col)
+        self.rot.append((c, s))
+        self.rhs.append(c.conjugate()*self.g)
+        self.g = -s*self.g
+        return abs(self.g)
+
+    def solve(self):
+        """y; a column that adds nothing (a singular H) gets zero"""
+        y = list(self.rhs)
+        for k in range(len(y) - 1, -1, -1):
+            d = self.cols[k][k]
+            y[k] = y[k]/d if d != 0.0 else 0.0j
+            for i in range(k):
+                y[i] -= self.cols[k][i]*y[k]
+        return np.array(y)
+
+    def residual(self):
+        """beta e1 - H y, the residual in the Krylov basis"""
+        x = [0.0j]*len(self.rot) + [self.g]
+        for k in range(len(self.rot) - 1, -1, -1):
+            c, s = self.rot[k]
+            a, b = x[k], x[k + 1]
+            x[k], x[k + 1] = c*a - s*b, s*a + c.conjugate()*b
+        return np.array(x)
+
+
+def _norm(v):
+    return float(np.sqrt(abs(bk.scalar(bk.xp().vdot(v, v)))))
+
+
+def gmres_cycle(matvec, r, beta, stop, m):
+    """One Arnoldi run of at most m steps on the residual r of norm beta,
+    with classical Gram-Schmidt applied twice. Returns (V, problem, k,
+    residual, whether V[k] is there): the update is y V[:k]."""
+    xp = bk.xp()
+    V = xp.zeros((m + 1, r.shape[0]), dtype=r.dtype)
+    V = bk.setrow(V, 0, r/beta)
+    ls = _LeastSquares(beta)
+    for k in range(m):
+        w = matvec(V[k])
+        c, w = bk.project_rows(V, w, k + 1)
+        c2, w = bk.project_rows(V, w, k + 1)
+        hn = _norm(w)
+        res = ls.add(bk.to_host(c + c2)[:k + 1].tolist(), hn)
+        if hn == 0.0:
+            return V, ls, k + 1, res, False
+        V = bk.setrow(V, k + 1, w/hn)
+        if res <= stop:
+            break
+    return V, ls, k + 1, res, True
+
+
+# The drop of the residual over one cycle below which the next is longer.
+GMRES_GAIN = 0.1
+
+
 def gmres(matvec, rhs, x0, tol=1e-10, krylov=10, maxiter=100):
     """Restarted GMRES for matvec(x) = rhs on flat vectors of the backend
     namespace. Stops when ||rhs - A x|| <= tol ||rhs|| or after maxiter
-    matrix-vector products. Returns (x, relative residual)."""
+    matrix-vector products. A restart loses the Krylov space, and for a
+    shift inside the spectrum the short cycles then stand still at a finite
+    residual. A cycle that gains less than GMRES_GAIN therefore doubles the
+    length of the next one, as long as its vectors fit in FOM_BASIS_BYTES.
+    Returns (x, relative residual)."""
     xp = bk.xp()
-    bnorm = float(np.sqrt(abs(bk.scalar(xp.vdot(rhs, rhs)))))
+    bnorm = _norm(rhs)
     if bnorm == 0.0:
         return xp.zeros_like(rhs), 0.0
     x = x0
     r = rhs - matvec(x)
-    beta = float(np.sqrt(abs(bk.scalar(xp.vdot(r, r)))))
+    beta = _norm(r)
     nmv = 1
+    longest = FOM_BASIS_BYTES // (int(r.size) * np.dtype(r.dtype).itemsize)
     while beta > tol * bnorm and nmv < maxiter:
-        m = min(krylov, maxiter - nmv)
-        V = [r / beta]
-        Hh = np.zeros((m + 1, m), dtype=complex)
-        k_used = 0
-        for k in range(m):
-            w = matvec(V[k])
-            nmv += 1
-            for jj in range(k + 1):
-                h = bk.scalar(xp.vdot(V[jj], w))
-                Hh[jj, k] = h
-                w = w - h * V[jj]
-            hn = float(np.sqrt(abs(bk.scalar(xp.vdot(w, w)))))
-            Hh[k + 1, k] = hn
-            k_used = k + 1
-            e1 = np.zeros(k_used + 1, dtype=complex)
-            e1[0] = beta
-            y, *_ = np.linalg.lstsq(Hh[:k_used + 1, :k_used], e1, rcond=None)
-            res = float(np.linalg.norm(Hh[:k_used + 1, :k_used] @ y - e1))
-            if hn == 0.0 or res <= tol * bnorm:
-                break
-            V.append(w / hn)
-        upd = V[0] * y[0]
-        for jj in range(1, k_used):
-            upd = upd + V[jj] * y[jj]
-        x = x + upd
+        V, ls, k, _, _ = gmres_cycle(matvec, r, beta, tol*bnorm,
+                                     min(krylov, maxiter - nmv))
+        y = ls.solve()
+        x = x + xp.asarray(y if xp.iscomplexobj(r) else y.real) @ V[:k]
         r = rhs - matvec(x)
-        nmv += 1
-        beta = float(np.sqrt(abs(bk.scalar(xp.vdot(r, r)))))
+        nmv += k + 1
+        before, beta = beta, _norm(r)
+        if beta > GMRES_GAIN * before:
+            krylov = max(krylov, min(2*krylov, longest))
     return x, beta / bnorm
 
 
