@@ -1,5 +1,6 @@
 """ESR-STM spectra: get_esr_spectrum, as a mixin for the chains whose sites
-carry a spin (Spin_Chain and the two spinful fermion chains).
+carry a spin (Spin_Chain, the two spinful fermion chains and
+Mixed_Spin_Fermion_Chain).
 
 The signal is the DC change of the tunnel current under a continuous RF
 drive, as a function of the RF frequency. The drive is Omega V cos(w t),

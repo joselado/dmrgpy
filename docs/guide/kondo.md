@@ -268,3 +268,6 @@ as $(t/U_h)^2$ once $U_h/t$ is a few tens; below that, higher orders in
 $t/U_h$ still matter. The weight of the steps drops with the double
 occupancy, and the steps move with the corrections to $J$. See
 `examples/kondo/kondo_third_order_hubbard_VS_heisenberg`.
+
+On a `Mixed_Spin_Fermion_Chain` the tip couples to the local moment or to the
+electron spin, whichever the location `site` holds.

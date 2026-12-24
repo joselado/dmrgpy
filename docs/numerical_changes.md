@@ -6791,6 +6791,10 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_gr` and `get_two_particle_density_matrix` were missing on
   `Spinful_Fermionic_Chain_Native`. The modes are those of its `C`, 2i up and
   2i+1 down on site i (`tests/test_native_electron_readers.py`).
+- `get_density`, `get_magnetization`, `get_gr`, `get_kondo_spectrum` and
+  `get_esr_spectrum` were missing on `Mixed_Spin_Fermion_Chain`. `site` is
+  the location of the chain, and `get_gr` counts 2k up and 2k+1 down on the
+  electron location k (`tests/test_mixed_chain_readers.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

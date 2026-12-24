@@ -1,5 +1,7 @@
 from .manybodychain import Many_Body_Chain
 from .spinchain import label2site
+from .kondospectrumtk.kondomethod import KondoSpectrumMixin
+from .esrstm import ESRSpectrumMixin
 
 _fermion_labels = ("F", "f", "fermion", "Fermion")
 
@@ -17,7 +19,8 @@ def get_site_label(label):
     else: raise ValueError("Unrecognized mixed-chain site label "+str(label))
 
 
-class Mixed_Spin_Fermion_Chain(Many_Body_Chain):
+class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,ESRSpectrumMixin,
+        Many_Body_Chain):
     """
     Chain mixing genuine spin sites and spinful-fermion locations in the
     same chain (e.g. for Kondo-lattice-like models coupling a literal
@@ -167,6 +170,22 @@ class Mixed_Spin_Fermion_Chain(Many_Body_Chain):
     def SS(self,i,j):
         """Spin-spin coupling between two locations (either kind)"""
         return self.Sx[i]*self.Sx[j] + self.Sy[i]*self.Sy[j] + self.Sz[i]*self.Sz[j]
+    def get_density(self,**kwargs):
+        """The electron number of every location, zero at a spin"""
+        from . import correlator
+        return correlator.profile_vevs(self,self.Ntot,**kwargs).real
+    def get_magnetization(self,**kwargs):
+        """(<Sx>,<Sy>,<Sz>) of every location, the spin of a spin site and
+        the electron spin of a fermion location, as an array (n,3)"""
+        from . import correlator
+        m = correlator.profile_vevs(self,self.Sx+self.Sy+self.Sz,**kwargs)
+        return m.real.reshape(3,len(self.Sx)).T
+    def get_gr(self,**kwargs):
+        """(es, G^R_ij(w)), the retarded Green's function of the electrons
+        (fermionchain.get_gr). i and j count two modes per location, 2k the
+        up and 2k+1 the down electron of the fermion location k"""
+        from .fermionchain import get_gr
+        return get_gr(self,**kwargs)
     def setup_cpp(self,version=3):
         """Switch the C++ DMRG backend -- only version=3 is supported
         here (see this class's docstring)."""
