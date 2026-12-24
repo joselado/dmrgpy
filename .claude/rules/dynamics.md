@@ -145,6 +145,12 @@ below.
   (`TaskPoleWarning`) when a line that carries the curve has
   sqrt(variance) above `delta`; do NOT compute every variance by default
   (`test_task_pole_variance_warning.py`).
+- A default TASK call enlarges its own tangent space (`task._remedy`) when
+  share * variance / delta^2 of a line is above `POLE_ERROR` = 0.1, when
+  the lines together are, or when a weight above `AUTO_MISSING` is missing,
+  and warns when that does not converge inside `AUTO_WORK`. That number
+  bounds the error (strictly for a nearest-neighbour H), and a spread of
+  `delta` means a bound of 1; do NOT go back to the spread alone (`test_task_own_rounds.py`).
 - TASK on a state the caller set that is not an eigenstate of H, its energy
   spread above `EIGENSTATE_TOL` = 1e-3 of `delta`, runs in the span of the
   state and its tangent space (`task.StateAndTangent`), and the poles hold

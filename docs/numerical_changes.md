@@ -6895,3 +6895,10 @@ numbers move within the truncation: on 20 spins at t=1 the error goes from
   frequencies times 50 the curve was 3.6 percent of its peak off where the
   lines lie low, and is below 0.1 percent off now
   (`tests/test_audit_2026_12_23_spectral2.py::test_td_of_low_lines_under_a_wide_broadening`).
+- `submode="TASK"` with neither `pad_bonds` nor `expand_bonds`: the call
+  enlarges its tangent space by itself when its checks say that the curve
+  can be off, and warns when that does not converge inside a limit of cost.
+  On 5 spins with one magnon the curve was 12 percent of its peak off without
+  a warning and agrees with ED to rounding now. `variance=False` gives the
+  old curve. `get_stm_spectrum` takes the same route
+  (`tests/test_task_own_rounds.py`).

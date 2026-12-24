@@ -112,7 +112,7 @@ def test_ritz_rounds_reach_ed_where_the_old_feeds_stall(version):
     sc.gs_energy()
     B = sc.Sz[6]
     ref = exact_curve(sc, B)
-    plain, _ = task_curve(sc, B)
+    plain, _ = task_curve(sc, B, variance=False)
     rounds, _ = task_curve(sc, B, expand_bonds=8, expand_rounds=4)
     auto, info = task_curve(sc, B, expand_bonds=8, expand_rounds="auto")
     assert error(plain, ref) > 0.2
@@ -138,7 +138,7 @@ def test_ritz_rounds_on_the_interleaved_hubbard_chain(version):
         fc.gs_energy()
     B = fc.Cdagup[3]
     ref = exact_curve(fc, B)
-    plain, _ = task_curve(fc, B)
+    plain, _ = task_curve(fc, B, variance=False)
     auto, info = task_curve(fc, B, expand_bonds=16, expand_rounds="auto")
     assert error(plain, ref) > 8e-3
     assert error(auto, ref) < 5e-3
@@ -168,7 +168,7 @@ def test_ritz_rounds_at_16_sites(model, version):
         warnings.simplefilter("ignore", RuntimeWarning)
         chain.gs_energy()
     ref = exact_curve(chain, B)
-    plain, _ = task_curve(chain, B)
+    plain, _ = task_curve(chain, B, variance=False)
     auto, info = task_curve(chain, B, expand_rounds="auto", **kw)
     assert error(plain, ref) > 1.5e-2
     assert error(auto, ref) < bound
