@@ -4197,8 +4197,11 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
                 b_min=b_min)
         return out
     kw = dict(b=b, omega0=omega0, sens=sens, b_min=b_min)
-    out = broaden(es, omega, weight, **kw)
-    near = np.where(np.abs(es) < THERMAL_FAR*T)[0]
+    out = np.zeros((len(es),) + np.shape(weight)[1:])
+    away = np.abs(es) >= THERMAL_FAR*T
+    if np.any(away):
+        out[away] = broaden(es[away], omega, weight, **kw)
+    near = np.where(~away)[0]
     if sens is None:
         if not len(near):
             return out
@@ -4215,9 +4218,8 @@ def thermal_didv(es, omega, weight, T, b=0.6, omega0=None, sens=None,
         return out
     om, wt = np.asarray(omega)[narrow], np.asarray(weight)[narrow]
     kn = dict(kw, sens=np.asarray(sens)[narrow])
-    far = np.where((np.abs(es) >= THERMAL_FAR*T)
-                   & _near_narrow_poles(es, om, b, omega0, kn["sens"],
-                                        b_min, T))[0]
+    far = np.where(away & _near_narrow_poles(es, om, b, omega0, kn["sens"],
+                                             b_min, T))[0]
     if len(far): # the narrow poles convolved instead of read as they are
         out[far] = out[far] + (
             _tip_convolution(es[far], None, om, wt, T, kn)
@@ -4267,13 +4269,40 @@ def _line_didv(es, omega, weight, T):
 
 
 def _tip_convolution(V, g, omega, weight, T, kw):
-    """int dw A_b(w) [-f'(w - V)] at the biases V, by a sum over the grid
-    g of THERMAL_POINTS points per T (None: the union of the windows of
-    V, which may lie far apart), with A_b = broaden(g, omega, weight,
-    **kw) computed once for every bias (thermal_didv)."""
+    """int dw A_b(w) [-f'(w - V)] at the biases V, by a sum over a grid of
+    THERMAL_POINTS points per T, g (None: the union of the windows of V,
+    which may lie far apart), with A_b = broaden(grid, omega, weight,
+    **kw) computed once for every bias (thermal_didv).
+
+    In a large sum the poles are split by width. The midpoint sum of a
+    smooth function converges exponentially in its step, so a pole many
+    steps wide gives the same integral, to rounding, on a grid that is
+    2^j times coarser (_grid_levels), at 2^-j of the cost: at b = 0.15 a
+    pole at 50 T is 480 steps wide on the grid of the narrow ones."""
     dx = T/THERMAL_POINTS
     if g is None:
         g = (_window_lattice(V, THERMAL_WINDOW*T, dx) + 0.5)*dx
+    if len(g)*len(omega) < THERMAL_SPLIT:
+        return _grid_convolution(V, g, dx, omega, weight, T, kw)
+    omega, weight = np.asarray(omega, dtype=float), np.asarray(weight)
+    level = _grid_levels(omega, dx, T, kw)
+    out = np.zeros((len(V),) + weight.shape[1:])
+    for j in np.unique(level):
+        sel = level == j
+        kj = kw if kw["sens"] is None else dict(
+            kw, sens=np.asarray(kw["sens"])[sel])
+        if j > 0:
+            dj = dx*2**int(j)
+            g = (_window_lattice(V, THERMAL_WINDOW*T, dj) + 0.5)*dj
+        else:
+            dj = dx
+        out += _grid_convolution(V, g, dj, omega[sel], weight[sel], T, kj)
+    return out
+
+
+def _grid_convolution(V, g, dx, omega, weight, T, kw):
+    """The sum of _tip_convolution over the points g, ascending, of a
+    lattice of step dx."""
     chunk = THERMAL_CHUNK
     if np.ndim(weight) == 2 and len(omega):
         # the kernel of a call has chunk x len(omega) entries: no more than
@@ -4285,15 +4314,64 @@ def _tip_convolution(V, g, omega, weight, T, kw):
                         for j in range(0, len(g), chunk)])
     At = A.T.copy() if A.ndim == 2 else None # a contiguous row per curve
     out = np.zeros((len(V),) + A.shape[1:])
+    lo = np.searchsorted(g, V - THERMAL_WINDOW*T, side="right")
+    hi = np.searchsorted(g, V + THERMAL_WINDOW*T, side="left")
     for i, v in enumerate(V):
-        x = g - v
-        m = np.abs(x) < THERMAL_WINDOW*T
-        k = 1.0/(4.0*T*np.cosh(x[m]/(2.0*T))**2)
+        m = slice(lo[i], hi[i])
+        k = 1.0/(4.0*T*np.cosh((g[m] - v)/(2.0*T))**2)
         if At is None:
             out[i] = np.sum(A[m]*k)*dx
         else:
             out[i] = np.sum(At[:, m]*k, axis=1)*dx
     return out
+
+
+THERMAL_SPLIT = 1 << 16 # points times poles from which _tip_convolution
+# splits the poles by width; below it one grid is cheaper than several
+GRID_DECAY = 38.0 # what a coarser grid leaves out is below exp(-GRID_DECAY)
+GRID_LEVELS = 4 # the coarsest grid is 2^4 times the finest, T/4
+_GRID_TABLE = [] # (ln b, ln R) of _grid_levels, filled once
+
+
+def _grid_levels(omega, dx, T, kw):
+    """The level j of each pole in _tip_convolution: its kernel times -f'
+    is summed on the lattice of step 2^j dx, with an error at rounding.
+
+    The error of the midpoint sum is the Fourier transform of the summand
+    at the frequencies Q = 2 pi n/step. The summand is a product, so its
+    transform is the convolution of the two: one of them is read above
+    q0, or the other one above Q - q0, for any q0. That of -f', pi T
+    q/sinh(pi T q), is below exp(-GRID_DECAY) from q0 = (GRID_DECAY +
+    ln(2 GRID_DECAY))/(pi T) on. For the log-Gaussian of a pole at x' the
+    contour x -> x exp(-i theta) gives the bound exp(-(W^2 + 2W -
+    theta^2)/b^2) at the frequency q, with W exp(W) = R b^2 sin(theta)/2
+    and R = q x' exp(b^2/4). The smallest R
+    where the best theta gives GRID_DECAY is tabulated in b. For a small b
+    it is 2 sqrt(GRID_DECAY)/b, the transform of a Gaussian of width b x',
+    and for a large b more, since the kernel is steeper below its peak. A
+    pole below omega0 holds a Gaussian reflected at w = 0, which has a
+    jump there: it stays on the finest grid (level 0)."""
+    if not _GRID_TABLE:
+        lb = np.linspace(np.log(1e-4), np.log(5.0), 400)
+        b2 = np.exp(2.0*lb)[:, None]
+        th = np.pi/2.0*np.logspace(-5.0, 0.0, 400)[None, :]
+        W = np.sqrt(1.0 + GRID_DECAY*b2 + th*th) - 1.0
+        R = np.min(np.log(2.0*W/(b2*np.sin(th))) + W, axis=1)
+        _GRID_TABLE.append((lb, R))
+    lb, R = _GRID_TABLE[0]
+    a, omega0 = np.abs(omega), kw["omega0"]
+    if kw["sens"] is None:
+        bk = np.full(len(a), float(kw["b"]))
+    else:
+        bk = adaptive_widths(kw["b"], kw["sens"], omega, omega0, kw["b_min"])
+    x = np.log(bk)
+    level = np.zeros(len(a), dtype=int)
+    ok = (a >= omega0) & (a > 0.0) & (x > lb[0]) & (x < lb[-1])
+    q = np.exp(np.interp(x[ok], lb, R) - 0.25*bk[ok]**2)/a[ok]
+    q0 = (GRID_DECAY + np.log(2.0*GRID_DECAY))/(np.pi*T)
+    step = 2.0*np.pi/((q + q0)*dx) # the largest step, in units of dx
+    level[ok] = np.clip(np.floor(np.log2(step)), 0, GRID_LEVELS)
+    return level
 
 
 def _narrow_poles(omega, b, omega0, sens, b_min, T):
