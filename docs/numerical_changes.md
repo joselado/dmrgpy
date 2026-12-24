@@ -6885,6 +6885,13 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   $c_i^\dagger n_ic_j$ did not. The same order was wrong in the test that
   decides whether the charge blocks can be swept. This is an error of the same day
   (commit 59f0e567).
+- `get_full_SS_correlator()` without `es=` raised in a sector of $S^z$, where
+  the three components had two default grids.
+- `Mixed_Spin_Fermion_Chain` has `get_density_fluctuation()`,
+  `get_onsite_pairing()`, `get_charge_gap()` and
+  `get_two_particle_density_matrix()`. `get_correlation_matrix()` and the
+  correlation entropy take there, by default, the up and the down electron of
+  each fermion location. They raised without `operators=`.
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

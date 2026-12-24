@@ -14,6 +14,9 @@ def get_full_SS_correlator(sc,mode="ED",i=0,j=None,**kwargs):
     # keeps its own state; set_gs() on the chain used to leave the last
     # state of the manifold set there, and later calls measured it
     sc = sc.copy()
+    # one grid for the three components: in a sector Sx and Sy take another
+    # route than Sz, with another default
+    kwargs.setdefault("es",np.linspace(-1.,10,400))
     do = 0. # initialize
     for wf in wfs: # loop over wavefunctions
         sc.set_gs(wf) # set this wavefunction as ground state

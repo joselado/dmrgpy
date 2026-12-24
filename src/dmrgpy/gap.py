@@ -255,8 +255,14 @@ def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge="Nf"):
     n1 = n0+d
     if "Sz" in sector:
         norb = nmax//2 # spinful: two modes per orbital
+        moments = hasattr(self,"kind") # local moments carry Sz too
         for k in range(abs(d)+1):
             sz = sector["Sz"]-abs(d)+2*k
+            if moments: # Mixed_Spin_Fermion_Chain
+                from .multioperatortk.charge import sector_dimension
+                if sector_dimension(self,dict(Nf=n1,Sz=sz))>0:
+                    targets.append(dict(Nf=n1,Sz=sz))
+                continue
             nup,ndn = (n1+sz)//2,(n1-sz)//2
             if (n1+sz)%2==0 and 0<=nup<=norb and 0<=ndn<=norb:
                 targets.append(dict(Nf=n1,Sz=sz))

@@ -7,7 +7,8 @@ from .entropytk.correlationentropy import _is_own_C,nambu_operators
 
 def _modes_per_site(self):
     """The number of consecutive modes of the chain's C on one site: up and
-    down on the two spinful chains, up, down and f on Spinful_F, one
+    down on the two spinful chains and on a fermion location of
+    Mixed_Spin_Fermion_Chain, up, down and f on Spinful_F, one
     otherwise. An ED state is measured through its ED object, which does
     not know the chain and carries the number as modes_per_site."""
     from . import fermionchain as fch
@@ -35,6 +36,7 @@ def get_correlation_entropy_density(self,**kwargs):
     natural orbital gives its entropy to the sites by its weight on them,
     so that the sum is get_correlation_entropy. The modes of one site (the
     two spins, the particle and the hole part of basis="Nambu") are added.
+    A spin of Mixed_Spin_Fermion_Chain has no electrons and gives zero.
     With operators= other than the chain's own C, whose entries have no
     site, it is one entry per operator, and in basis="Nambu" the part of a
     dagger that is not in the list goes to its operator."""
@@ -67,6 +69,11 @@ def get_correlation_entropy_density(self,**kwargs):
         for i,s in zip(partner,added): out[i] = out[i] + s
     if operators is None or _is_own_C(self,operators):
         out = out.reshape(-1,_modes_per_site(self)).sum(axis=1)
+        kind = getattr(self,"kind",None)
+        if operators is None and kind is not None: # zero at a spin
+            full = np.zeros(len(kind))
+            full[[k=="fermion" for k in kind]] = out
+            out = full
     return np.array(out) # return the density
 
  
