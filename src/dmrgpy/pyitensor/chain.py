@@ -3081,7 +3081,10 @@ class Chain:
 
     def _sector_key(self, factors):
         codes = tuple(zip(self.sites.site_codes(), self.sites.site_spins()))
-        return tuple((x, codes[s - 1]) for x, s in factors)
+        # and which factors share a site: C C is zero on one site and changes
+        # the charge on two
+        where = [s for _, s in factors]
+        return tuple((x, codes[s - 1], where.index(s)) for x, s in factors)
 
     def conserves_sector(self, factors):
         """True when the product term `factors` ([(name, 1-based site),
@@ -3099,7 +3102,8 @@ class Chain:
         """Raise the ValueError of the per-term path (_ampo) for the first
         product term that does not conserve the sector. Whether a term
         passes depends only on its names and the site types, so one term
-        per distinct (name, site type) sequence is checked."""
+        per distinct sequence of names, site types and shared sites is
+        checked."""
         if not self.sector:
             return
         done = set()
