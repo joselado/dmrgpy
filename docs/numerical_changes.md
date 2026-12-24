@@ -6851,8 +6851,11 @@ inside the charge blocks. The numbers move within the error of the truncation.
 On 12 sites with `kpmmaxm=20` the KPM curve is off ED by 6.9e-4 of the peak on
 spins and 9.5e-4 on fermions, against 5.1e-4 and 9.1e-4 with
 `"deterministic"`. On 30 sites at `maxm=60` a curve takes 12 s against 32 s on
-spins and 25 s against 83 s on fermions. `compress_method="sketch"` does not
-warn there any more.
+spins and 25 s against 83 s on fermions. BiCGSTAB at `maxm=40`, 1.0
+below the ground state, goes from 13 to 5.2 s on 30 spins and from 5.7 to
+4.2 s on 20 fermions, with a residual of 3.9e-4 against 5.9e-4 and 1.7e-3
+against 2.7e-3. The exponential at t=1 on 20 sites goes from 5.7 to 1.2 s and
+from 24 to 3.9 s. `compress_method="sketch"` does not warn there any more.
 
 ## Real-time exponential by a Chebyshev expansion, 2026-12-24
 
