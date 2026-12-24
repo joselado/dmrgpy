@@ -74,14 +74,18 @@ is consulted for the finite algorithms.
   (`_STALL_MAX`): a Haldane chain at `maxm=16` that is 1e-5 away was led to a
   state 5e-9 higher in energy. Do NOT shorten the wait of 20 iterations: at
   12 a run that converged by itself took 46 iterations instead of 38. The
-  flag is unchanged. Still open: with one or three sites per cell and `maxm=8` the
-  Kitaev chain (hopping 1, pairing 0.7, mu=0.4) stops at 1e-9 instead of
+  flag is unchanged. Still open: with one or three sites per cell and `maxm=8`
+  the Kitaev chain (hopping -1, pairing 0.7, mu=0.4) stops at 1e-9 instead of
   2e-7, and tighter inner solves do not lower it
   (`tests/test_infinite_readers.py::test_vumps_converges_when_maxm_cuts_a_multiplet`).
 - The primitives of `vumps_ms.py` are matrix products over all the channels
   at once. Do NOT go back to one `np.tensordot` per channel pair: they are
   called some 10^6 times per solve, and the calls cost more than the
   arithmetic.
+- Tried and dropped for the grouped solver (`vumps.py`): H_AC and H_C as
+  stacked matrix products over all the bond terms. Whole runs at D = 12 to 64
+  went from 27 percent faster to 45 percent slower on a busy machine, with no
+  trend in D.
 - The transfers of the excitation ansatz are `_SiteTransfer`, applied site
   by site. The rank-4 tensor is built only for the dense LU, at
   D*D <= `_RESOLVENT_DENSE_MAX`.
