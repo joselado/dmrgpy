@@ -71,6 +71,8 @@ x, p = sc.get_distribution(X=X, delta=0.1)
 - `delta`: the resolution, set through the number of Chebyshev moments.
   It is not calibrated as a broadening, so compare distributions computed
   with the same `delta`.
+- `T`: the temperature (default 0), for the distribution in the thermal
+  state.
 - `mode="ED"`: exact diagonalization, for small chains.
 
 ![Magnetization distribution of the Ising chain](img/correlators_distribution.png#only-light)

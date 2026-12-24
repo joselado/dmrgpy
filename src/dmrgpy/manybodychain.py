@@ -1753,7 +1753,9 @@ class Many_Body_Chain():
           (default 0.1); it is not calibrated as a broadening, so compare
           distributions computed with the same delta.
       kernel: the KPM kernel (default "jackson").
-      xs: the points at which p is returned (default the KPM grid)."""
+      xs: the points at which p is returned (default the KPM grid).
+      T: the temperature (default 0). At T>0 it is the distribution in the
+          thermal state, in a conserved sector over its states."""
       # get_mode(), like every neighbouring entry point: without it the
       # DMRG branch ran even when mode.py had routed everything else to ED
       # (mode="ED", or itensor_version=3 on a <3-site chain), handing
@@ -1762,6 +1764,16 @@ class Many_Body_Chain():
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
+      T = kwargs.pop("T",0.)
+      if not T>=0.: raise ValueError(
+          "get_distribution: T must be >= 0, got T=%r" % (T,))
+      if T>0.:
+          if kwargs.pop("wf",None) is not None: raise ValueError(
+              "get_distribution: give a state wf or a temperature T")
+          if mode=="DMRG":
+              from . import thermalmps
+              return thermalmps.thermal_distribution(self,T=T,**kwargs)
+          return self._ed_reader().get_distribution(T=T,**kwargs)
       if mode=="DMRG":
           from . import distribution
           return distribution.get_distribution(self,**kwargs)

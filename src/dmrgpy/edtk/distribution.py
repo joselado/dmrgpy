@@ -7,7 +7,7 @@ from .edchain import State
 _METHOD_KEYWORDS = {"KPM":("scale","delta","xs"),
                     "INV":("scale","delta","mode")}
 
-def get_distribution(self,X=None,wf=None,method="KPM",**kwargs):
+def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
     """Get a certain distribution, of the ground state or of the state wf.
 
     The norm of wf is kept, as on DMRG: the density integrates to
@@ -22,6 +22,20 @@ def get_distribution(self,X=None,wf=None,method="KPM",**kwargs):
                 "expected one of %s" % (method,", ".join(_METHOD_KEYWORDS)))
     refuse_unknown_keywords("get_distribution",
             {k:v for k,v in kwargs.items() if k not in _METHOD_KEYWORDS[method]})
+    if T>0.: # the average over the eigenstates, of the sector if one is set
+        h = self.get_hamiltonian()
+        if not algebra.is_hermitian(h): raise NotImplementedError(
+            "get_distribution: T>0 is implemented for a Hermitian H only")
+        es,vs = algebra.eigh(h)
+        p = np.exp(-(es-np.min(es))/T)
+        p = p/np.sum(p)
+        out = 0.
+        for w,v in zip(p,np.asarray(vs).T):
+            if w<1e-14: continue
+            x,y = get_distribution(self,X=X,wf=State(v,self),method=method,
+                                   **kwargs)
+            out = out + w*y
+        return x,out
     if wf is None: wf = self.get_gs_array() # ground state
     else: wf = self.state_vector(wf,what="get_distribution")
     X = self.get_operator(X)

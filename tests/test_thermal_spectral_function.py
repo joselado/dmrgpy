@@ -56,3 +56,20 @@ def test_spin_spectral_function_at_a_temperature():
               submode="ED", **{k: v for k, v in kw.items() if k != "i"})[1]
               for s in (c.Sx, c.Sy, c.Sz))
     assert np.max(np.abs(got - ref)) < 1e-5
+
+
+@pytest.mark.parametrize("sector", [{}, {"Nf": 2}])
+@pytest.mark.parametrize("version", BACKENDS)
+def test_counting_statistics_of_a_thermal_state(version, sector):
+    """The moments of the distribution of the charge of half of the chain
+    are those of the exact density matrix"""
+    c = _fermions(version, phase=0.4)
+    c.set_conserved_sector(**sector)
+    X = c.N[0] + c.N[1]
+    kw = dict(X=X, T=0.7, delta=0.05, xs=np.linspace(-2, 4, 1201))
+    x, p = c.get_distribution(**kw)
+    q = c.get_distribution(mode="ED", **kw)[1]
+    for y in (p, q):
+        m = [np.trapezoid(np.real(y)*x**k, x) for k in (0, 1)]
+        assert m[0] == pytest.approx(1.0, abs=5e-3)
+        assert m[1] == pytest.approx(c.vev(X, mode="ED", T=0.7).real, abs=5e-3)
