@@ -12414,7 +12414,10 @@ complex arrays, and the MPO of a real H has imaginary entries on single
 sites (the two S_y of S_y S_y). `sketched_sum` takes the phase out of every
 state, brings every MPO to a real gauge once (`_real_mpo_form`, kept on the
 MPO), and runs in float64 when the ratios of the coefficients are real too.
-The phase goes back to the last site. One sum takes 2 to 3 times less.
+The phase goes back to the last site. One sum takes 2 to 3 times less. The
+exact sum of BiCGSTAB does the same (`sum_many_real`), and since its x stays
+real the residuals do too: (H-z)x = b on 20 spins with range 3 at `maxm=40`
+takes 17 s against 23 to 33 s, with the same residual.
 
 **Conserved sectors.** A sketch mixes the charges of the directions it
 drops, up to 1e-3 of the weight in one step where `maxm` cuts. On

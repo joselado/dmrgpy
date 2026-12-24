@@ -4217,7 +4217,7 @@ class Chain:
         cancels is found to the rounding of its terms, as on the exact
         route, at a cost linear in the bond dimension of A. In a sector
         every vector is projected on that of b."""
-        from .mpsalgebra import sketched_sum
+        from .mpsalgebra import sketched_sum, sum_many_real
         sector = self.sector and (self._grading().sector_of(b) or self.sector)
         rng = np.random.default_rng(0)
 
@@ -4248,7 +4248,7 @@ class Chain:
                 As = add((1.0, A, s))
                 n2 = inner(As, As)
                 w = inner(As, s) / n2 if n2 != 0 else 0.0   # s = 0: exact
-                x = self._kept_in(sector, sum_many(
+                x = self._kept_in(sector, sum_many_real(
                     [x, p * alpha, s * w], cutoff=self.cutoff,
                     maxdim=self.maxm, method="exact"))
                 r = add((1.0, None, s), (-w, None, As))

@@ -901,6 +901,34 @@ def sum_many(chains, cutoff=0.0, maxdim=None, method=None):
     return result
 
 
+def sum_many_real(chains, **kwargs):
+    """sum_many of MPS, run in float64 when every chain is real up to one
+    common phase (_real_form), where the SVDs of the exact route take a
+    third of the time. The result has complex arrays, as everywhere."""
+    if bk.is_device():
+        return sum_many(chains, **kwargs)
+    real, top = [], None
+    for c in chains:
+        form = _real_form([c.A(i).array for i in range(1, c.length() + 1)])
+        if form is None:
+            return sum_many(chains, **kwargs)
+        top = form[0] if top is None else top
+        sign = form[0] * np.conj(top)
+        if abs(np.imag(sign)) > REAL_TOL:
+            return sum_many(chains, **kwargs)
+        real.append((np.real(sign), form[1]))
+    with bk.real_arithmetic():
+        out = []
+        for c, (sign, arrs) in zip(chains, real):
+            r = c.copy()
+            for i, a in enumerate(arrs, start=1):
+                r.set_A(i, ITensor(c.A(i).inds, a * sign if i == 1 else a))
+            r.center = c.center
+            out.append(r)
+        res = sum_many(out, **kwargs)
+    return complex_copy_inplace(res) * complex(top)
+
+
 def sum(A, B, cutoff=0.0, maxdim=None, method=None):
     """Direct sum of two MPS (or two MPO): the exact, standard MPS/MPO
     addition construction (concatenation at the boundaries, block-diagonal
