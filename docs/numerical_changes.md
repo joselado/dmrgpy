@@ -7051,9 +7051,11 @@ fluctuation judges the state as before
 
 `submode="CVM"` on `mode="ED"` takes every frequency from one Lanczos run,
 which stops at a relative residual of 1e-9. It was one conjugate gradient
-solve per frequency. The curve moves by about 1e-10 of its peak, and its
-distance to the exact sum over the spectrum goes from between 1e-10 and 6e-10
-to between 1e-13 and 3e-11. A non-Hermitian H does not take this route
+solve per frequency. The curve moves by about 1e-10 of its peak on small random
+chains, and by 1e-8 on 12 spins at `delta=0.1`. Its distance to the exact sum
+over the spectrum went from between 1e-10 and 6e-10 to between 1e-13 and 3e-11
+on the small ones, and from
+1.1e-8 to 6e-12 on the 12 spins. A non-Hermitian H does not take this route
 (`tests/test_dynamical_correlator.py::test_ed_cvm_solves_every_frequency`).
 
 ## Fixes of the evening hunt of 2026-12-24

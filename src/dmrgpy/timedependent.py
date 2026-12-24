@@ -217,11 +217,11 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     # session's own get_gs(), which aborts the process if set_hamiltonian
     # was never called -- reachable from a freshly built chain, see
     # groundstate.send_hamiltonian's docstring.
+    if _starts_from_zero(self,(A,B)):
+        return dt*np.arange(int(nt)),np.zeros(int(nt),dtype=np.complex128)
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
-    if _starts_from_zero(self,(A,B)):
-        return dt*np.arange(int(nt)),np.zeros(int(nt),dtype=np.complex128)
     # quench_tdvp and quench_tdvp_cbe expand their start A|GS> before
     # each of the first two steps when a term of H skips a site and a
     # bond of the start is below full (the rule of _skips_a_site); v3
@@ -639,7 +639,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     if (self.itensor_version in (3,"python")
-            and not _mps_norm(self._session,wf.cpp_handle) > 0.0):
+            and _mps_norm(self._session,wf.cpp_handle) == 0.0):
         # a zero state stays zero, see _starts_from_zero
         out = dt*np.arange(int(nt)),np.zeros(int(nt),dtype=np.complex128)
         return out + (wf.copy(),) if return_wf else out
@@ -900,7 +900,7 @@ def _starts_from_zero(self,ops):
     if self.itensor_version not in (3,"python"): return False
     gs = self.get_gs().cpp_handle
     s = self._session
-    return any(not _mps_norm(s,s.apply_operator(O.to_terms(),gs)) > 0.0
+    return any(_mps_norm(s,s.apply_operator(O.to_terms(),gs)) == 0.0
                for O in ops)
 
 

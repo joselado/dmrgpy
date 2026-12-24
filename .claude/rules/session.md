@@ -92,8 +92,8 @@ below.
   the chain still holds (`groundstate.promoted_sector`, keyed on the state
   itself), and not a state "of the caller", which would refuse a multiplet
   (`test_audit_2026_12_24_hunt.py::test_sector_spectrum_of_a_promoted_chain`).
-- The three setters of a state on an ED chain go through
-  `groundstate.ed_ground_state` (`test_a_state_set_on_an_ed_chain_is_measured`).
+- `set_initial_wf()` and `gs_energy(wf0=)` on an ED chain go through
+  `groundstate.ed_ground_state`; `set_gs()` of an MPS there is still dropped (`test_a_state_set_on_an_ed_chain_is_measured`).
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
 - The sparse levels of ED are complete only after the proof round of
