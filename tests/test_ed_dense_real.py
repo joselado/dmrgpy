@@ -1,7 +1,7 @@
 """Dense ED in real arithmetic for a real Hamiltonian
-(edchain.real_dense_eigh), and the thermal Lehmann sum with its kernel in
-closed form (dynamics.thermal_closed_kernel). Each is held against the
-route it replaced."""
+(edchain.real_dense_eigh), and the thermal Lehmann sum with its poles in
+bins (dynamics.thermal_pole_sum, edtk/polesum.py). Each is held against
+the route it replaced."""
 import numpy as np
 import pytest
 
@@ -29,7 +29,7 @@ def _both(f, *switches):
     return out
 
 
-@pytest.mark.parametrize("j,T", [(-1.0, 0.0)])
+@pytest.mark.parametrize("j,T", [(-1.0, 0.0), (1.0, 0.7)])
 def test_dense_correlator_matches_the_complex_route(j, T):
     """j=-1 is the ferromagnet, whose ground level is 7-fold: the real
     eigh picks another basis inside it, and the sum over the level does
@@ -40,7 +40,7 @@ def test_dense_correlator_matches_the_complex_route(j, T):
                 name=(sc.Sx[0], sc.Sx[2]), delta=0.1, T=T,
                 es=np.linspace(-1, 4, 200))[1]
     old, new = _both(run, (edchain, "real_dense_eigh"),
-                     (dynamics, "thermal_closed_kernel"))
+                     (dynamics, "thermal_pole_sum"))
     assert np.max(np.abs(new - old)) < 1e-12 * np.max(np.abs(old))
 
 
@@ -64,14 +64,21 @@ def test_complex_hamiltonian_keeps_the_complex_route():
     assert np.array_equal(old, new)
 
 
-def test_closed_kernel_matches_the_pair_of_divisions():
+@pytest.mark.parametrize("delta,binned", [(0.3, True), (0.1, True),
+                                          (1e-5, False)])
+def test_pole_sum_matches_the_term_by_term_sum(delta, binned):
+    """Complex matrix elements, and frequencies far outside the band, where
+    a sum of poles is small and an absolute error would show"""
+    from dmrgpy.edtk.polesum import PoleSum
     rng = np.random.default_rng(2)
-    n = 40
+    n = 250
     ex = np.sort(rng.uniform(0, 5, n)); ex -= ex[0]
     A = rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n))
-    B = rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n))
+    B = A.conj().T + 0.3 * rng.normal(size=(n, n))
     w = np.exp(-ex); w /= w.sum()
-    es = np.linspace(-1, 6, 300)
-    old = dynamics.dynamical_sum_thermal(ex, ex, es, 0.05, A, B, w)
-    new = dynamics.dynamical_sum_thermal_closed(ex, ex, es, 0.05, A, B, w)
+    es = np.concatenate([np.linspace(-6, 6, 200), [-1e4, -40., 40., 1e4]])
+    assert (PoleSum(es, delta, n * n, -5, 5).k is not None) == binned
+    old = dynamics.dynamical_sum_thermal(ex, ex, es, delta, A, B, w)
+    new = dynamics.dynamical_sum_thermal_closed(ex, ex, es, delta, A, B, w)
+    assert np.max(np.abs(new / old - 1)) < 1e-10
     assert np.max(np.abs(new - old)) < 1e-13 * np.max(np.abs(old))

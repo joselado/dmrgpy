@@ -103,3 +103,31 @@ def test_kpm_emax_is_the_top_level():
     m = h - e0*identity(h.shape[0])
     emax = eddynamics.get_kpm_emax(None, m, e0)
     assert emax == pytest.approx((n-1)/4. - e0, abs=1e-9)
+
+
+def test_vev_without_the_matrix():
+    """vev() of an operator reads its terms on the state, with Jordan-Wigner
+    strings and local spins of different size; the reference is the product
+    of the full-space single-site matrices"""
+    rng = np.random.default_rng(3)
+    fc, h = _spinful()
+    c = fc.C
+    sc = spinchain.Spin_Chain(["S=1/2", "S=1", "S=3/2", "S=1/2", "S=1"],
+                              mode="ED")
+    hs = sum(sc.SS(i, i+1) for i in range(4))
+    cases = [(fc, h, [h, 1j*c[0]*fc.Cdag[4] + c[5]*c[1],
+                      fc.Cdag[5]*c[0]*fc.Cdag[2]*c[3], fc.Nup[1]*fc.Ndn[2]]),
+             (sc, hs, [hs, hs*hs, 1j*sc.Sx[0]*sc.Sy[2] + sc.Sz[4],
+                       sc.Sx[0]*sc.Sx[1]*sc.Sx[2]*sc.Sx[3]*sc.Sx[4]])]
+    for chain, H, ops in cases:
+        chain.set_hamiltonian(H)
+        ed = chain.get_ED_obj()
+        n = ed.full_dimension()
+        v = rng.normal(size=n) + 1j*rng.normal(size=n)
+        v = v/np.linalg.norm(v)
+        for op in ops:
+            ref = np.vdot(v, mo2matrix_reference(op, ed)@v)
+            O = chain.toMPO(op, mode="ED")
+            # the second reading takes the matrix
+            assert ed.vev(O, wf=v) == pytest.approx(ref, abs=1e-12)
+            assert ed.vev(O, wf=v) == pytest.approx(ref, abs=1e-12)

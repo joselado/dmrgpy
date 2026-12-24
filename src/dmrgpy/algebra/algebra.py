@@ -144,10 +144,14 @@ def _deflated_lowest_hermitian(h,n):
   Lanczos is reliable at, so it has to come out. These details are
   load-bearing:
 
-    * accept only the lowest verified level per round (plus its exact
-      degenerate partners), not every Ritz pair returned. Taking the higher
-      ones on faith admits an excited state while a ground copy is still
-      missing -- that alone was 6 of 8 instead of 8 of 8.
+    * the list is complete only when a round proves it. A round returns
+      true eigenpairs, but a copy of a lower level can be missing among
+      them, and taking the list of one round on faith admits an excited
+      state in its place (6 of 8 instead of 8 of 8). So once n levels are
+      there, the n-1 lowest are deflated and the lowest level of the rest
+      is solved for: it is the n-th one, or a missing one, which is added,
+      and the proof is run again. Nothing is missing below the n-th level
+      then, since it would have come out as the lowest.
     * accept a pair only if it passes a real residual check against `h`.
       eigsh returns k Ritz pairs whether or not the trailing ones
       converged.
@@ -164,10 +168,12 @@ def _deflated_lowest_hermitian(h,n):
   ferromagnetic chain, an antiferromagnetic one, a random-field chain with
   no degeneracy at all, and an interacting spinless-fermion chain.
 
-  The cost is one ARPACK call per level rather than one in total: n=8 takes
-  ~0.8 s at dim 4096 and ~4.4 s at dim 16384. Accepted deliberately -- a
-  fast wrong spectrum is worth less than a slow right one on the reference
-  path.
+  The cost is one ARPACK call for the n levels, one for the proof and one
+  more for each time that a copy was missing. Until 2026-12-24 every round
+  kept its lowest level only, which took one call per level: 16 levels of a
+  12-site chain without degeneracy took 16 calls and 6.1 s, and 2 calls and
+  0.3 s now. When all n are members of the lowest level of the first round
+  there is no level below to look for, and no proof is run.
 
   The routine runs at unit scale: a matrix whose infinity norm is below 1
   is first multiplied by the power of two that brings that norm into
@@ -219,13 +225,16 @@ def _deflated_lowest_hermitian(h,n):
   hdev = device.upload(hs,dt) if device.on_device(dim) else None
   es,vs = [],[] # levels and (orthonormal) eigenvectors found so far
   sigma = None # where deflated levels get parked; set after the first round
-  while len(es)<n:
-    m = len(es)
-    k = min(n-m,dim-1-m) # no over-request: see _extra_states
-    if k<1: break
+  k = min(n,dim-1) # no over-request: see _extra_states
+  proven = False # no level is missing below the n-th
+  while not proven and k>0:
+    # the round that looks for a missing level leaves the n-th one in
+    keep = sorted(range(len(es)),key=lambda i: es[i])[:n-1] \
+            if len(es)>=n else range(len(es))
+    m = len(keep)
     if m==0: A = hs # nothing to deflate yet
     else:
-      V = np.array(vs).T # (dim,m)
+      V = np.array([vs[i] for i in keep]).T # (dim,m)
       if real: V = np.ascontiguousarray(V.real) # real vectors, see above
       Vh = np.conjugate(V.T)
       def mv(x,V=V,Vh=Vh,sg=sigma-c0):
@@ -235,6 +244,7 @@ def _deflated_lowest_hermitian(h,n):
         y = y - V@(Vh@y) # P (h-c0) P x
         return y + sg*(V@c) # ... + (sigma-c0) |V><V| x
       A = slg.LinearOperator((dim,dim),matvec=mv,dtype=dt)
+    complete = len(es)>=n # this round is the proof, unless it finds one
     def arpack(A=A,k=k):
       return slg.eigsh(A,k=k,which="SA",maxiter=int(maxiter),tol=tol,
                        ncv=_ncv(k,dim))
@@ -245,7 +255,11 @@ def _deflated_lowest_hermitian(h,n):
       e,vec = device.lowest_hermitian(hdev,Vp,sigma-c0 if m>0 else 0.,k,
                                       dt,arpack)
     e = e.real + c0 # levels of h
-    got,emin = 0,None
+    if complete:
+      top = sorted(es)[n-1]
+      low = min([x for x in e if sigma is None or x<=sigma-1.0],default=None)
+      if low is None or low>=top-1e-8*(1.0+abs(top)): break # proven
+    got = 0
     for j in np.argsort(e):
       if sigma is not None and e[j]>sigma-1.0: continue # a deflated copy
       w = vec[:,j].astype(dt)
@@ -259,18 +273,28 @@ def _deflated_lowest_hermitian(h,n):
       hw = _matvec(h,w)
       ev = np.real(np.conjugate(w)@hw) # Rayleigh quotient
       if np.linalg.norm(hw-ev*w)>1e-7*(1.0+abs(ev)): continue # not converged
-      if emin is None: emin = ev # the lowest level of this round
-      elif ev>emin+1e-8*(1.0+abs(emin)): break # a higher one: next round
       es.append(ev) ; vs.append(w) ; got += 1
-      if len(es)>=n: break
     if sigma is None and len(es)>0: # above every level, see above
       sigma = max(es[0]+10.0*(1.0+abs(es[0])),2.0*hinf+1.0)
-    if got==0: break # no progress this round, stop rather than spin
+    if got==0: # no progress this round, stop rather than spin
+      if complete:
+        import warnings
+        warnings.warn("lowest_states: a level below the %d returned may be "
+                "missing: a Ritz pair at %g did not converge"%(n,low))
+      break
+    # the lowest level of the first round is the ground level, and n members
+    # of it leave no room for a missing one (n=1 included)
+    proven = len(es)>=n and \
+            sorted(es)[n-1]<=min(es)+1e-8*(1.0+abs(min(es)))
+    if len(es)<n: k = min(n-len(es),dim-1-len(es))
+    elif not complete: k = 1 # the proof
+    else: # a level was missing, and more of its copies may be
+      k = max(1,min(n-1,sum(x>low+1e-8*(1.0+abs(low)) for x in sorted(es)[:n])))
   if len(es)<n: # say so rather than hand back a short list silently
     import warnings
     warnings.warn("lowest_states: only %d of the %d requested levels "
             "converged; the returned list is short, not padded"%(len(es),n))
-  order = np.argsort(np.array(es))
+  order = np.argsort(np.array(es))[:n]
   return np.array([es[i] for i in order]),[vs[i] for i in order]
 
 
@@ -399,6 +423,56 @@ def todense(m):
     else: return m
 
 
+# From this dimension on a dense Hermitian solve looks for the symmetry
+# blocks of the matrix first (edtk/eigenblocks.py): below it one eigh costs
+# less than the search
+BLOCK_MIN_DIM = 200
+
+
+def _lowest_blocks(h):
+  """(blocks, their dense matrices) of a Hermitian h of BLOCK_MIN_DIM states
+  or more that splits into symmetry blocks, else None"""
+  from ..edtk import eigenblocks
+  if h.shape[0]<BLOCK_MIN_DIM or not eigenblocks.use_blocks: return None
+  blocks = eigenblocks.find_blocks(h)
+  if blocks is None: return None
+  return blocks,eigenblocks._dense_blocks(h,blocks)
+
+
+def _block_levels(h,n):
+  """The n lowest eigenvalues of a Hermitian h, each block solved apart, or
+  None when h is one block. Every member of a level is there, since each
+  block gives its own n lowest."""
+  got = _lowest_blocks(h)
+  if got is None or n<1: return None
+  es = [dlg.eigvalsh(hb,subset_by_index=[0,min(n,len(b))-1])
+        for b,hb in zip(*got)]
+  return np.sort(np.concatenate(es))[:n]
+
+
+def _block_states(h,n):
+  """The n lowest eigenpairs of a Hermitian h from its symmetry blocks, as
+  lowest_states returns them, or None when h is one block, or when two of
+  the n+1 lowest levels are closer than 1e-6 of the infinity norm of h.
+  Inside a degenerate level the blocks would give another basis than the
+  dense solve of h; outside of one, a state is the same ray on both."""
+  got = _lowest_blocks(h)
+  if got is None: return None
+  blocks,hs = got[0],list(got[1])
+  es = [dlg.eigvalsh(hb,subset_by_index=[0,min(n+1,len(hb))-1]) for hb in hs]
+  at = np.concatenate([np.full(len(e),i) for i,e in enumerate(es)])
+  e = np.concatenate(es)
+  o = np.argsort(e,kind="stable")[:n+1]
+  if np.any(np.diff(e[o])<=1e-6*_infinity_norm(h)): return None
+  e,at = e[o][:n],at[o][:n]
+  vs = np.zeros((len(e),h.shape[0]),dtype=np.complex128)
+  for i in np.unique(at): # only the blocks these levels are in
+    k = np.flatnonzero(at==i) # its lowest levels, ascending
+    e[k],w = dlg.eigh(hs[i],subset_by_index=[0,len(k)-1])
+    vs[np.ix_(k,blocks[i])] = w.T
+  return e,vs
+
+
 def lowest_eigenvalues(h,n=10):
   """Get a ground state"""
   info = False
@@ -410,7 +484,9 @@ def lowest_eigenvalues(h,n=10):
       # real symmetric: real arithmetic, the same levels to rounding (the
       # values only, so no choice of vectors inside a level is involved)
       hr = _real_matrix(h) if real_arpack else None
-      eig = dlg.eigvalsh(todense(hr) if hr is not None else h.todense())
+      a = h if hr is None else hr
+      eig = _block_levels(a,n)
+      if eig is None: eig = dlg.eigvalsh(todense(a))
     else:
       eig = dlg.eigvals(h.todense())
       eig,eigvec = sorteigen(eig,eig)
@@ -450,8 +526,11 @@ def lowest_states(h,n=10,**kwargs):
       # in float64 for a real h, and only the levels asked for: 8 times
       # faster than all the vectors of the complex matrix at 1000 states
       hr = _real_matrix(h)
-      a = np.asarray(todense(h if hr is None else hr))
+      a = h if hr is None else hr
       if n<1: return np.zeros(0),np.zeros((0,a.shape[0]),dtype=np.complex128)
+      got = _block_states(a,int(n))
+      if got is not None: return got
+      a = np.asarray(todense(a))
       eig,vs = dlg.eigh(a,subset_by_index=[0,min(int(n),a.shape[0])-1])
       return eig,vs.T.astype(np.complex128)
     else: # non Hermitian matrix

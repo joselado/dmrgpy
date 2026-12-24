@@ -490,6 +490,9 @@ class EDchain():
             else:
                 from ..groundstate import unit_copy
                 wf0 = unit_copy(State(self.state_vector(wf,"vev"),self)).v
+            if npow==1 and type(op)==EDOperator and op.MBO is self:
+                out = op.expectation(wf0) # no matrix, where it can
+                if out is not None: return out
             op = self.MO2matrix(op) # return operator
             # apply the operator npow times to the state rather than
             # forming op^npow: the matrix is (sector) Hilbert-space sized
@@ -877,9 +880,20 @@ class EDOperator():
         """Init, takes as input a multioperator, or a number c for c
         times the identity, and the MBO"""
         self.MBO = MBO # store the many-body object
+        self._SO = None # the matrix, see SO
+        self._terms = None # its terms, while it is not built
+        self._read = False # whether expectation() was called
         if multioperator.isnumber(MO): MO = multioperator.MultiOperator(c=MO)
         if type(MO)==multioperator.MultiOperator: # multioperator
-            self.SO = MBO.get_operator(MO) # generate the static operator
+            # on the full space the terms are resolved here, which refuses a
+            # wrong name or site, and the matrix is built when SO is read:
+            # an expectation value does not need it (EDchain.vev)
+            if isinstance(MBO,EDchain) and MBO._sector_cols is None \
+                    and multioperator.local_build:
+                from . import sectorbuild
+                self._terms = sectorbuild.full_terms(MBO,MO)
+            if self._terms is None: # generate the static operator
+                self.SO = MBO.get_operator(MO)
         elif type(MO)==EDOperator:
             self.SO = edoperator_matrix(MBO,MO).copy() # dummy copy
         else:
@@ -893,6 +907,25 @@ class EDOperator():
                 "backend (toMPO(mode=\"DMRG\") -> StaticOperator) cannot "
                 "be reused under mode=\"ED\"; build them with "
                 "toMPO(mode=\"ED\"), or pass the MultiOperator itself.")
+    @property
+    def SO(self):
+        """The matrix of the operator"""
+        if self._SO is None:
+            from . import sectorbuild
+            A = sectorbuild.place_terms(self.MBO,self._terms)
+            fmt = getattr(self.MBO.get_identity(),"format",None)
+            self.SO = A.tocsc() if fmt=="csc" else A # as MO2matrix
+        return self._SO
+    @SO.setter
+    def SO(self,A): self._SO,self._terms = A,None
+    def expectation(self,v):
+        """<v|O|v> for a vector v, from the terms of an operator whose
+        matrix is not built yet; None when it takes the matrix, which is
+        so from the second call on: an operator that is kept pays for it"""
+        if self._terms is None or self._read: return None
+        self._read = True
+        from . import sectorbuild
+        return sectorbuild.expectation(self.MBO,self._terms,v)
     def __add__(self,a):
         if multioperator.isnumber(a): # adding a number
             out = self.copy() # make a copy
