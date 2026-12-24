@@ -12564,6 +12564,12 @@ has its centre and its flux on the last site, so `sum_states` brings two
 states to one gauge before ITensor's `sum()`. Terms of different charge take
 the density matrices. The products of MPOs, the subspace expansion and the
 norms of CLIK-MPS stay deterministic in a sector there.
+Three things were tried and dropped. The sum of x in BiCGSTAB with one sample
+per direction is slower (30 spins, `maxm=40`: 15.5 s against 3.2 s) and its
+residual is larger (5.9e-4 against 3.9e-4), so x stays with `sum_states`. One
+sketched sum in place of an apply and a sum in the steps of the
+non-Hermitian filter gains 14% of the solve. The sums of the purification of
+excited states are 6 to 7% of the call.
 
 
 **The evolution by its Chebyshev expansion** (`mpsalgebratk/chebexp.py`).

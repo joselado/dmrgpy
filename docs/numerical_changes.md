@@ -6914,7 +6914,8 @@ spins and 25 s against 83 s on fermions. BiCGSTAB at `maxm=40`, 1.0
 below the ground state, goes from 13 to 5.2 s on 30 spins and from 5.7 to
 4.2 s on 20 fermions, with a residual of 3.9e-4 against 5.9e-4 and 1.7e-3
 against 2.7e-3. The exponential at t=1 on 20 sites goes from 5.7 to 1.2 s and
-from 24 to 3.9 s. ROOTN at one frequency on 20 spins goes from 32 to
+from 24 to 3.9 s. exp(-H/2) goes from 16 to 8 s on spins and from 27 to
+10 s on fermions there. ROOTN at one frequency on 20 spins goes from 32 to
 8.8 s. NH-KPM on 8 spins at `kpmmaxm=10` goes from 21 to 5.4 s and is off ED by
 2.7e-3 against 5.0e-3. `compress_method="sketch"` does not warn there any more.
 

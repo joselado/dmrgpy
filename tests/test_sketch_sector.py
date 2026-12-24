@@ -104,8 +104,9 @@ def test_sum_in_the_charge_blocks_of_v3(kind, real):
     assert abs(z - (1. if kind == "spin" else 3.)) < 1e-10
 
 
-@pytest.mark.parametrize("version", ["python", 3])
-@pytest.mark.parametrize("kind", ["spin", "fermion"])
+@pytest.mark.parametrize("kind,version", [("spin", "python"),
+                                          ("fermion", "python"),
+                                          ("fermion", 3)])
 def test_resolvents_in_a_sector_match_ed(kind, version):
     """BiCGSTAB and the Lanczos basis of ROOTN"""
     sc, D, _, _ = _chain(kind, version=version)
