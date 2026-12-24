@@ -506,40 +506,14 @@ def _random_initial_state(D, d_g):
     drives (AL,AR,C) toward mutual consistency (see this module's own
     docstring, step 5) -- there is no need for a consistent starting gauge.
 
-    AL0 is obtained by reusing idmrg._canonicalize_periodic (the same
-    two-sided fixed-point canonicalization apply_mpo/imps_sum already rely
-    on) on a single random (D,d_g,D) tensor treated as a trivial n_uc=1
-    periodic chain -- already-validated machinery, not a fresh derivation.
-    AR0 is obtained by the standard reversal trick: canonicalizing the same
-    raw tensor with its left/right bond legs swapped gives a LEFT-canonical
-    tensor for the *reversed* chain, which is exactly a RIGHT-canonical
-    tensor once swapped back (verified algebraically: if left-canonicality
-    of the swapped tensor reads sum_{a,p} conj(T[a,p,m])T[a,p,m']=delta,
-    swapping back exchanges which index pair is "left" vs "right" so this
-    identity becomes exactly AR0's own right-canonicality condition
-    sum_{p,r} AR0[l,p,r]conj(AR0[l',p,r])=delta).
-
-    A fresh random tensor's own self-overlap transfer eigenvalue eta is
-    generically far from 1 (confirmed directly: eta in the 4-15 range for
-    small D*d_g here) -- _canonicalize_periodic's own G_left/G_right
-    construction is a pure re-gauging (X_p/Y_p are individually
-    trace-normalized to 1 regardless of eta, by _dominant_right/left_
-    fixed_point's own convention), NOT a renormalization, so it silently
-    reproduces the ORIGINAL eta in its output gram matrix instead of
-    Identity whenever the input isn't already close to eta=1 -- confirmed
-    directly (gram off from Identity by exactly eta, e.g. ~4.44 for a
-    D=1 test case) and, checking every existing caller, never previously
-    exercised: apply_mpo/imps_sum always feed it tensors built from an
-    already-converged (eta=1, by left-canonical SVD construction)
-    IDMRGResult. Dividing the raw random tensor by sqrt(its own eta) first
-    (computed via idmrg._dominant_right_fixed_point) avoids this precondition
-    gap entirely -- confirmed directly to bring the canonicalized output's own
-    eta to 1 (to ~1e-15) for D in (1,3,4)."""
+    Each is the isometry of a QR of the raw tensor, whose columns are near
+    orthogonal already. Until 2026-12-24 it was the exact canonical form,
+    from the two leading eigenvectors of the transfer matrix. The second one
+    lies in the dense disc of eigenvalues of a random tensor and took ARPACK
+    some 500 products, a fifth of a whole solve at D=40."""
     A0 = _random_raw_tensor(D, d_g)
-    AL0 = _canonicalize_raw(A0, D, d_g)
-    A0_rev = np.transpose(A0, (2, 1, 0)).copy()
-    AL0_rev = _canonicalize_raw(A0_rev, D, d_g)
-    AR0 = np.transpose(AL0_rev, (2, 1, 0)).copy()
+    AL0 = np.linalg.qr(A0.reshape(D*d_g, D))[0].reshape(D, d_g, D)
+    AR0 = np.linalg.qr(A0.reshape(D, d_g*D).T)[0].T.reshape(D, d_g, D)
 
     C0 = np.eye(D, dtype=AL0.dtype)
     return AL0, AR0, C0
