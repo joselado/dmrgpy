@@ -406,3 +406,17 @@ def test_pickle_of_a_solved_chain_and_its_states(version, case):
         assert np.abs(np.array(new) - np.array(ref)).max() < 1e-9
         assert c.gs_energy() == pytest.approx(e, abs=1e-8)
         assert abs(sc.overlap(wf, w) - ref[0]) < 1e-9
+
+
+def test_entropy_of_an_ed_state_of_another_sector():
+    """One particle against one hole: two sectors of the same dimension. The
+    entropies of the stored state do not follow the sector of the chain"""
+    fc, h, _, _ = _hubbard("python")
+    fc.set_conserved_sector(Nf=1)
+    wf = fc.get_gs(mode="ED")
+    S = [fc.get_site_entropy(wf, i) for i in range(3)]
+    assert abs(S[0] - S[2]) > 1e-2
+    for sector in (dict(Nf=5), dict()):
+        fc.set_conserved_sector(**sector)
+        assert np.abs(np.array(S) - [fc.get_site_entropy(wf, i)
+                                     for i in range(3)]).max() < 1e-12

@@ -128,7 +128,9 @@ def _ed_arrays(self,wf):
     sites = chain_sites(self)
     dims = [sites.dim(k+1) for k in range(len(self.sites))]
     v = np.asarray(wf.v).reshape(-1)
-    cols = getattr(self.get_ED_obj(),"_sector_cols",None)
+    # the sector of the state itself: the chain can have another one now, of
+    # the same dimension for instance
+    cols = getattr(wf.MBO,"_sector_cols",None)
     if cols is not None and len(v)!=int(np.prod(dims)):
         full = np.zeros(int(np.prod(dims)),dtype=v.dtype)
         full[np.asarray(cols)] = v
