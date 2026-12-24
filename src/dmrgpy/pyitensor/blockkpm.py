@@ -1,0 +1,342 @@
+"""The Chebyshev recursion of KPM on charge blocks.
+
+When H conserves a charge and the vectors B|GS> and A^dagger|GS> have one
+value of it, so has every Chebyshev vector T_k(H)B|GS>. The recursion then
+runs on the nonzero blocks of every tensor (blocks.py reads them off, no
+conserved sector is needed), and in real arithmetic when H and the vectors
+are real up to a phase. It is a route of Chain._kpm_moments, which falls
+back to the dense recursion when moments() returns None.
+
+One step, 2 H|a> - |b> at bond dimension at most maxdim, is the sketched sum
+of sketch.py (C. Camano, E. N. Epperly and J. A. Tropp, arXiv:2504.06475),
+with its three sweeps inside the blocks. A random product state has no
+definite charge, but contracted with the sites on the left of a bond it
+gives, on every right index, only its part in the charge of that index. So
+the same product states sample every charge of the bond at once, and each
+charge needs 1.5 times its own dimension instead of that of the bond.
+
+The site tensors of the exact sum are formed as one small matrix per charge
+and site state (_site), which both sweeps multiply by. Keeping H and |a>
+apart takes fewer multiplications and ten times more calls.
+"""
+
+import numpy as np
+
+from . import blocks as _blocks
+from . import qndmrg as _qn
+from .sketch import _host_eigh, _qr, random_states, sketch_dim
+from .svd import _truncate
+
+# False takes the dense recursion, "always" skips the estimate of the cost.
+ENABLED = True
+# The largest bond dimension of the recursion below which it stays dense.
+MIN_MAXDIM = 16
+# The largest weight outside its charge that a vector may lose here.
+LEAK_MAX = 1e-9
+LEAK_CUTOFFS = 100
+LEAK_ROUND = 1e-18
+# The imaginary part of a vector read as rounding, relative to its norm.
+REAL_TOL = 1e-14
+# Room for a block that grows from one step to the next, before the sketch
+# of a step is found too small and drawn again.
+GROWTH = 1.2
+GROWTH_MIN = 2
+
+
+def _rows(hx, ix, H, j):
+    """{Q: ({key: (offset, dim)}, total)}: the right indices of the exact sum
+    on bond j, by the charge Q of the output. key is (p, q) for the channels
+    p of H on the block q of |a>, and None for |b>."""
+    out = {}
+    if hx:
+        for p, nw in H.groups[j].items():
+            for q, d in hx[1].bonds[j].items():
+                pos, total = out.get(p + q, ({}, 0))
+                pos[(p, q)] = (total, nw*d)
+                out[p + q] = (pos, total + nw*d)
+    if ix:
+        for q, d in ix[1].bonds[j].items():
+            pos, total = out.get(q, ({}, 0))
+            pos[None] = (total, d)
+            out[q] = (pos, total + d)
+    return out
+
+
+def _site(hx, ix, H, j, left, right, dtype):
+    """The exact sum on site j, {(Q, t): matrix} from the left indices of
+    charge Q to the right ones of charge Q + q_t."""
+    out, qs = {}, H_qs(hx, ix, j)
+
+    def block(Q, t):
+        Z = out.get((Q, t))
+        if Z is None:
+            Z = out[(Q, t)] = np.zeros((left[Q][1], right[Q + qs[t]][1]),
+                                       dtype=dtype)
+        return Z
+    if hx:
+        A = hx[1].A[j]
+        for (p, p2), (W, ts) in H.sites[j - 1].items():
+            nw, nv = W.shape[:2]
+            for t, s in ts:
+                w = W[:, :, t, s][:, None, :, None]
+                for q in hx[1].bonds[j - 1]:
+                    B = A.get((q, s))
+                    if B is None or p2 + q + qs[s] not in right:
+                        continue
+                    a, b = B.shape
+                    r = left[p + q][0][(p, q)][0]
+                    c = right[p2 + q + qs[s]][0][(p2, q + qs[s])][0]
+                    block(p + q, t)[r:r + nw*a, c:c + nv*b] += (
+                        w*B[None, :, None, :]).reshape(nw*a, nv*b)
+    if ix:
+        for (q, s), B in ix[1].A[j].items():
+            if q + qs[s] not in right:
+                continue
+            r, c = left[q][0][None][0], right[q + qs[s]][0][None][0]
+            block(q, s)[r:r + B.shape[0], c:c + B.shape[1]] += B
+    return out
+
+
+def H_qs(hx, ix, j):
+    return (hx or ix)[1].qs[j]
+
+
+def combine(terms, H, maxdim, cutoff, rng, dtype, guess):
+    """sum of c H|x> or c|x> over terms (c, True or False, x), at most two of
+    them, one of each kind, as a _BlockState with its centre on site n and
+    the other sites left-orthonormal. guess[j] is {Q: dim} expected on bond
+    j."""
+    n, qs = H.n, terms[0][2].qs
+    hx = next(((c, x) for c, h, x in terms if h), None)
+    ix = next(((c, x) for c, h, x in terms if not h), None)
+    while True:
+        out, guess = _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess)
+        if out is not None:
+            return out
+
+
+def _pass(hx, ix, H, n, qs, maxdim, cutoff, rng, dtype, guess):
+    size = [{Q: sketch_dim(int(np.ceil(GROWTH*d)) + GROWTH_MIN)
+             for Q, d in g.items()} for g in guess]
+    L = max([s for g in size[1:n] for s in g.values()] + [sketch_dim(1)])
+    omegas = [random_states(rng, L, len(q)) for q in qs[1:n]]
+    rows = [_rows(hx, ix, H, j) for j in range(n + 1)]
+    # the coefficients of the two terms go into the first site
+    Z = [None] + [_site(hx, ix, H, j, rows[j - 1], rows[j], dtype)
+                  for j in range(1, n + 1)]
+    pos0 = rows[0][0][0]
+    top = np.zeros((1, rows[0][0][1]), dtype=dtype)
+    if hx:
+        top[0, pos0[(0, 0)][0]] = hx[0]
+    if ix:
+        top[0, pos0[None][0]] = ix[0]
+    sk = [{0: np.repeat(top, L, axis=0)}]
+    for j in range(1, n):
+        new, om = {}, omegas[j - 1]
+        for (Q, t), M in Z[j].items():
+            S = sk[-1].get(Q)
+            if S is not None:
+                X = om[:, t, None]*(S @ M)
+                key = Q + qs[j][t]
+                new[key] = X if key not in new else new[key] + X
+        total = sum(float(np.vdot(x, x).real) for x in new.values())
+        if total > 0:
+            f = 1.0/np.sqrt(total)
+            for x in new.values():
+                x *= f
+        sk.append(new)
+    # right to left: the range of the sum on every site and kept bond
+    target = next(iter((hx or ix)[1].bonds[n]))
+    kept, sites, number = [None]*(n + 1), [None]*(n + 1), [None]*(n + 1)
+    kept[n] = {target: 1}
+    carry = {target: np.ones((rows[n][target][1], 1), dtype=dtype)}
+    for j in range(n, 0, -1):
+        lay = _qn._right_layout(kept[j], qs[j])
+        mats = {}
+        for (Q, t), M in Z[j].items():
+            P = carry.get(Q + qs[j][t])
+            if P is None:
+                continue
+            full = mats.get(Q)
+            if full is None:
+                full = mats[Q] = np.zeros((M.shape[0], lay[Q][1]), dtype=dtype)
+            o, d = lay[Q][0][(t, Q + qs[j][t])]
+            full[:, o:o + d] = M @ P
+        if j == 1:
+            sites[1], kept[0] = {0: top @ mats[0]}, {0: 1}
+            break
+        sites[j], kept[j - 1], number[j - 1], carry = {}, {}, {}, {}
+        for Q in sorted(mats):
+            M, S = mats[Q], sk[j - 1].get(Q)
+            if S is None:
+                continue
+            rank = min(M.shape)
+            k = min(size[j - 1].get(Q, sketch_dim(1)), L, rank)
+            u = _qr((S[:k] @ M).T)
+            sites[j][Q] = u.T
+            carry[Q] = M @ u.conj()
+            kept[j - 1][Q] = u.shape[1]
+            number[j - 1][Q] = (k, rank)
+    # left to right: the cut, on the Schmidt values
+    st = _qn._BlockState(n, qs, kept, [None]*(n + 1), np.dtype(dtype))
+    for j in range(1, n + 1):
+        st.set_right_fused(j, sites[j], _qn._right_layout(kept[j], qs[j]))
+    carry, short = {0: np.ones((1, 1), dtype=dtype)}, None
+    for j in range(1, n + 1):
+        st.A[j] = {(q, s): carry[q] @ B for (q, s), B in st.A[j].items()
+                   if q in carry}
+        st.bonds[j - 1] = {q: c.shape[0] for q, c in carry.items()}
+        if j == n:
+            break
+        lay = _qn._left_layout(st.bonds[j - 1], qs[j])
+        fac = []
+        for Q in sorted(st.bonds[j]):
+            if Q not in lay:
+                continue
+            m = st.left_fused(j, Q, lay)
+            g = m.conj().T @ m
+            v, u = _host_eigh(0.5*(g + g.conj().T))
+            fac.append((Q, m, np.sqrt(np.clip(v, 0.0, None)), u))
+        s = np.concatenate([f[2] for f in fac])
+        owner = np.concatenate([np.full(len(f[2]), k)
+                                for k, f in enumerate(fac)])
+        order = np.argsort(-s, kind="stable")
+        keep, _ = _truncate(s[order], cutoff, maxdim, 1)
+        if s[order[0]] > 0: # a direction of rounding has no left vector
+            floor = 1e-14*s[order[0]]
+            keep = max(1, min(keep, int(np.count_nonzero(s > floor))))
+        counts = np.bincount(owner[order[:keep]], minlength=len(fac))
+        left, carry = {}, {}
+        for (Q, m, sv, u), c in zip(fac, counts):
+            if not c:
+                continue
+            k, rank = number[j][Q]
+            if k < rank and sketch_dim(int(c)) > k:
+                short = short or [dict(g) for g in guess]
+                short[j][Q] = max(2*short[j].get(Q, 1), int(c))
+            sc, uc = sv[:c], u[:, :c]
+            left[Q] = (m @ uc)/np.where(sc > 0, sc, 1.0)
+            carry[Q] = sc[:, None]*uc.conj().T
+        st.bonds[j] = {Q: c.shape[0] for Q, c in carry.items()}
+        st.set_left_fused(j, left, lay)
+    return (None, short) if short else (st, guess)
+
+
+def overlap(x, y):
+    """<x|y> of two states of one charge."""
+    E = {0: np.ones((1, 1))}
+    for j in range(1, x.n + 1):
+        out = {}
+        for (q, s), B in y.A[j].items():
+            if q in E and (q, s) in x.A[j]:
+                X = x.A[j][(q, s)].conj().T @ (E[q] @ B)
+                key = q + y.qs[j][s]
+                out[key] = X if key not in out else out[key] + X
+        E = out
+    return complex(sum(X[0, 0] for X in E.values()))
+
+
+def _norm2(st):
+    """<st|st> of a state with its centre on the last site."""
+    return float(sum(np.vdot(B, B).real for B in st.A[st.n].values()))
+
+
+def _phase(st):
+    """st divided by the phase of its largest entry, and that phase, when
+    this leaves it real; (st, None) otherwise."""
+    big = max((B.ravel()[np.argmax(np.abs(B))] for D in st.A[1:2]
+               for B in D.values()), key=abs)
+    f = big/abs(big)
+    A = [None] + [dict(D) for D in st.A[1:]]
+    A[1] = {k: B/f for k, B in A[1].items()}
+    for D in A[1:]:
+        top = max(np.abs(B).max() for B in D.values() if B.size)
+        if any(np.abs(B.imag).max() > REAL_TOL*top for B in D.values()
+               if B.size):
+            return st, None
+    A = [None] + [{k: np.ascontiguousarray(B.real) for k, B in D.items()}
+                  for D in A[1:]]
+    return _qn._BlockState(st.n, st.qs, st.bonds, A, np.dtype(float)), f
+
+
+def _guess(*states):
+    n = states[0].n
+    return [{Q: max(s.bonds[j].get(Q, 0) for s in states)
+             for Q in set().union(*[s.bonds[j] for s in states])}
+            for j in range(n + 1)]
+
+
+def _prepare(m, vectors, tables, maxdim, cutoff):
+    """(BlockMPO of m, block states, phases, dtype), or None."""
+    from .tdvp import _gauge_center
+    tol = max(LEAK_ROUND, min(LEAK_MAX, LEAK_CUTOFFS*float(cutoff)))
+    gauged = []
+    for v in vectors:
+        v = v.copy()
+        _gauge_center(v, 1)
+        gauged.append(v)
+    for keys, op in _blocks.operator_plans(m, tables, {}):
+        made = []
+        for v in gauged:
+            got = _blocks.block_state(v, keys, tol, float(cutoff),
+                                      dtype=complex)
+            if got is None:
+                break
+            made.append(got[0])
+        if len(made) < len(gauged):
+            continue
+        if len({next(iter(s.bonds[s.n])) for s in made}) > 1:
+            return None # a pair in two sectors: the dense route says zero
+        if ENABLED != "always":
+            if maxdim < MIN_MAXDIM:
+                return None
+        phases, dtype = [None]*len(made), complex
+        if op.real:
+            real = [_phase(s) for s in made]
+            if all(f is not None for _, f in real):
+                made, phases = [s for s, _ in real], [f for _, f in real]
+                dtype = float
+        return op, made, phases, dtype
+    return None
+
+
+def moments(m, vi, vj, n, maxdim, cutoff, check, tables):
+    """The moments of Chain._kpm_moments_accelerated (vj is None) or of
+    Chain._kpm_moments_full on charge blocks, and the direct moments of the
+    doubling check (None for a pair); None when the dense route has to
+    serve them. check(moment, bound) raises on a moment out of bounds."""
+    if not ENABLED or not tables or m.length() < 3:
+        return None
+    got = _prepare(m, [vi] if vj is None else [vi, vj], tables, maxdim, cutoff)
+    if got is None:
+        return None
+    op, states, phases, dtype = got
+    rng = np.random.default_rng(0)
+    vi, bra = states[0], states[-1]
+    am = vi
+    a = combine([(1.0, True, vi)], op, maxdim, cutoff, rng, dtype, _guess(vi))
+
+    def step(a, am):
+        return combine([(2.0, True, a), (-1.0, False, am)], op, maxdim,
+                       cutoff, rng, dtype, _guess(a, am))
+    if vj is not None:
+        f = 1.0 if phases[0] is None else np.conj(phases[1])*phases[0]
+        bound = np.sqrt(abs(overlap(vi, vi)*overlap(bra, bra)))
+        out = [f*overlap(bra, vi), f*overlap(bra, a)]
+        for _ in range(n):
+            ap = step(a, am)
+            out.append(f*overlap(bra, ap))
+            check(out[-1], bound)
+            a, am = ap, a
+        return out, None
+    mu0, mu1 = overlap(vi, vi), overlap(vi, a)
+    out, direct = [mu0, mu1], [mu0, mu1]
+    for _ in range(n//2):
+        ap = step(a, am)
+        out.append(2.0*_norm2(a) - mu0)
+        out.append(2.0*overlap(a, ap) - mu1)
+        direct.append(overlap(vi, ap))
+        check(out[-2], abs(mu0))
+        check(out[-1], abs(mu0))
+        a, am = ap, a
+    return out, direct

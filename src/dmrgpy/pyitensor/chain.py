@@ -4480,6 +4480,18 @@ class Chain:
             vi = self._kpm_project(vi.copy(), grading)
             if not accelerated:
                 vj = vi if same else self._kpm_project(vj.copy(), grading)
+        if (not self.kpm_energy_truncate and _bk.kpm_backend() == "numpy"
+                and not _bk.is_device() and _bk.pad_bonds() is None
+                and self.compress_method != "deterministic"):
+            from . import blockkpm
+            got = blockkpm.moments(m, vi, None if accelerated else vj, n,
+                                   kpmmaxm, kpmcutoff, self._check_kpm_moment,
+                                   self._site_charges())
+            if got is not None:
+                out, direct = got
+                if direct is not None:
+                    self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
+                return out
         if KPM_DEVICE and _bk.kpm_backend() == "jax":
             from . import kpmdevice
             vectors = (vi,) if accelerated else (vi, vj)
