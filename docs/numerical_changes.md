@@ -6861,6 +6861,12 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   does.
 - `get_rdm(T=)` and `get_mutual_information(i=, j=, T=)` raised. They are those
   of the thermal state now, on v3, `"python"` and ED, also in a sector.
+- On `"python"` in a conserved sector a term with two operators of one site
+  could be dropped as zero, in $H$ and in an observable. The product was taken
+  in the opposite order, so $n_ic_i^\dagger c_j$ vanished and
+  $c_i^\dagger n_ic_j$ did not. The same order was wrong in the test that
+  decides whether the charge blocks can be swept. This is an error of the same day
+  (commit 59f0e567).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

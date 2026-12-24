@@ -38,6 +38,11 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- `site_type.matrix(name)` is indexed `[ket, bra]`, so the product A B of two
+  names of one site is `matrix(B) @ matrix(A)`. In the other order `N Cdag` is
+  zero, and a term of H was dropped in a sector (`sector._vanishes`,
+  `blocks.sweeps_open_charges`;
+  `test_mixed_nf_sector.py::test_order_of_two_operators_of_one_site_in_a_sector`).
 - The implicit steps in a sector are graded inside the sweep
   (`implicit._graded_update`), and their start keeps the zero-weight
   directions of an expansion (`_graded_copy`); do NOT replace this by
