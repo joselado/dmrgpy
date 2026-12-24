@@ -719,6 +719,9 @@ samples every charge. What is load-bearing:
   the energy truncation, `compress_method="deterministic"` and a device.
 - At equal `kpmmaxm` the truncation gap is up to 3 times smaller than that of
   the dense sketch.
+- A sum with no charge block left (`ZeroSum`: X = N_2 N_3 with one particle)
+  goes to the dense recursion. It raised a KeyError before
+  (`test_block_kpm.py::test_an_operator_that_is_zero_in_the_sector`).
 
 ## A vev of a few sites reads kept environments
 

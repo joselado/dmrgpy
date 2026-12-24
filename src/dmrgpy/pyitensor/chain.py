@@ -1787,9 +1787,12 @@ class Chain:
                 for attempt in range(_EXCITED_SECTOR_TRIES):
                     changes = []
                     if block is not None:
-                        psi1 = block.solve(weight, sweeps, bandwidth, changes,
-                                           self._h_constant())
-                    else:
+                        try:
+                            psi1 = block.solve(weight, sweeps, bandwidth,
+                                               changes, self._h_constant())
+                        except _qndmrg.NotBlockable:
+                            block, changes = None, []
+                    if block is None:
                         psi1 = self._default_mps(real=real)
                         dmrg_excited(psi1, Hs, wfs, weight, sweeps,
                                      quiet=not self.verbose, penalty=penalty,
