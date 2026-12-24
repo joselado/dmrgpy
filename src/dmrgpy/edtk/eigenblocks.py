@@ -76,6 +76,20 @@ def _dense_blocks(h,blocks):
         i0 += d
 
 
+def in_basis(Ul,a,Ur):
+    """conj(Ul).T@a@Ur for a sparse a between two sets of vectors, with one
+    dense product. In real arithmetic when the vectors are real and a is
+    real or purely imaginary (Sy), with a float64 result when a is real."""
+    a = sparse.csr_matrix(a)
+    phase = None
+    if a.dtype.kind=="c" and not (np.iscomplexobj(Ul) or np.iscomplexobj(Ur)):
+        if not np.any(a.data.imag): a = a.real
+        elif not np.any(a.data.real): a,phase = a.imag,1j
+    if a.nnz>0.05*a.shape[0]*a.shape[1]: a = a.toarray() # no gain as sparse
+    out = np.conjugate(Ul).T@np.asarray(a@Ur)
+    return out if phase is None else phase*out
+
+
 class BlockEigen():
     """All eigenpairs of a block-diagonal Hermitian matrix, kept by block.
 
@@ -126,8 +140,8 @@ class BlockEigen():
         ac = sparse.csr_matrix(a)
         out = dict()
         for b,c in self.connected_pairs(ac):
-            sub = np.asarray(ac[self.blocks[b]][:,self.blocks[c]].toarray())
-            out[(b,c)] = np.conjugate(self.U[b]).T@sub@self.U[c]
+            out[(b,c)] = in_basis(self.U[b],
+                    ac[self.blocks[b]][:,self.blocks[c]],self.U[c])
         return out
     def transform(self,a):
         """<i|a|j> as a dense (dim,dim) array in level order, formed block

@@ -7,8 +7,6 @@ from contextlib import contextmanager
 from .edchain import EDOperator
 
 
-#from numba import jit
-
 is_hermitian = algebra.is_hermitian
 
 
@@ -512,30 +510,14 @@ def dynamical_correlator_ED_state(a0,b0,wf,e_state,delta=2e-2,emu=None,
     return es,ker@M
 
 
-from numba import jit
-
-@jit(nopython=True)
 def dynamical_sum(es,ws,delta,A,B,nex=1):
     """Return the sum giving the dynamical correlator, i.e.
-    sum_iw(ws+i*delta) - sum_iw(ws-i*delta). Both terms share the same
-    matrix element A[i,j]*B[j,i], so they are accumulated together in a
-    single pass over (i,j,iw) instead of two separate passes, each
-    recomputing that matrix element from scratch."""
+    sum_iw(ws+i*delta) - sum_iw(ws-i*delta), averaged over the initial
+    states i<nex: dynamical_sum_thermal_closed at equal weights. A holds
+    the rows and B the columns of these states only."""
     es = es-np.min(es) # remove minimum energy (ground state)
-    n = len(es) # number of eigenenergies
-    out = np.zeros(len(ws),dtype=np.complex128) # initialize
-    for i in range(nex): # loop over excited states
-      for iw in range(len(ws)): # loop over frequencies
-#        i = 0 # initial wavefunction (Ground state)
-        # this will not work properly if there are degeneracies
-        w = ws[iw]
-        acc = 0.0+0.0j
-        for j in range(n): # loop over eigenenergies
-            tmp = A[i,j]*B[j,i] # relevant matrix element
-            acc = acc + tmp*(1./(w+1j*delta+es[i]-es[j])
-                            - 1./(w-1j*delta+es[i]-es[j]))
-        out[iw] = out[iw] + acc
-    return out/nex # return dynamical correlator
+    return dynamical_sum_thermal_closed(es[:nex],es,ws,delta,A[:nex],B[:,:nex],
+                                        np.full(nex,1./nex))
 
 
 def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
@@ -595,11 +577,13 @@ def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
     # `weights` (computed from the full spectrum above) still counted them
     # in the normalization, a silent under-count at any T large enough for
     # those states to matter.
-    Ufull = np.array(vs) # (dim, n) -- every eigenstate, both axes
-    Uh = np.conjugate(np.transpose(Ufull))
-    A = np.array(Uh@(a0@Ufull)) # (n,n): <i|A|j>
-    B = np.array(Uh@(b0@Ufull)) # (n,n): <j|B|i>
-    if thermal_closed_kernel: # the kernel in closed form, see below
+    from .eigenblocks import in_basis
+    U = np.asarray(vs) # (dim, n) -- every eigenstate, both axes
+    if not np.any(np.imag(U)): U = np.ascontiguousarray(np.real(U))
+    A = in_basis(U,a0,U) # (n,n): <i|A|j>
+    if _is_adjoint(a0,b0): B = np.conjugate(A).T
+    else: B = in_basis(U,b0,U) # (n,n): <j|B|i>
+    if thermal_pole_sum: # the poles binned, see edtk/polesum.py
         out = dynamical_sum_thermal_closed(ex,ex,es,delta,A,B,weights)
     else:
         out = dynamical_sum_thermal(ex,ex,es,delta,A,B,weights) # perform the summation
@@ -618,20 +602,44 @@ def _finite_T_blocks(be,a0,b0,T,delta,es):
     weights = np.exp(-ex/T)
     weights = weights/weights.sum() # exact Boltzmann weight, full spectrum
     Ab = be.operator_blocks(a0) # <i|A|j>, i in b and j in c
-    Bb = be.operator_blocks(b0) # <j|B|i>
-    out = np.zeros(len(es),dtype=np.complex128)
-    kernel = (dynamical_sum_thermal_closed if thermal_closed_kernel
-              else dynamical_sum_thermal)
-    for (b,c),Am in Ab.items():
-        Bm = Bb.get((c,b))
-        if Bm is None: continue # no path b -> c -> b
+    if _is_adjoint(a0,b0):
+        Bb = {(c,b):np.conjugate(m).T for (b,c),m in Ab.items()}
+    else: Bb = be.operator_blocks(b0) # <j|B|i>
+    # no path b -> c -> b, no term
+    pairs = [(b,c) for (b,c) in Ab if (c,b) in Bb]
+    if not thermal_pole_sum:
+        out = np.zeros(len(es),dtype=np.complex128)
+        for (b,c) in pairs:
+            li,lj = be.levels[b],be.levels[c]
+            out += dynamical_sum_thermal(ex[li],ex[lj],es,delta,
+                    Ab[(b,c)],Bb[(c,b)],weights[li])
+        return (es,1j*out/(2*np.pi))
+    from .polesum import PoleSum
+    width = np.max(ex)
+    s = PoleSum(es,delta,sum(Ab[p].size for p in pairs),-width,width)
+    for (b,c) in pairs:
         li,lj = be.levels[b],be.levels[c]
-        out += kernel(ex[li],ex[lj],es,delta,np.ascontiguousarray(Am),
-                      np.ascontiguousarray(Bm),weights[li])
-    return (es,1j*out/(2*np.pi))
+        _add_pairs(s,ex[li],ex[lj],Ab[(b,c)],Bb[(c,b)],weights[li])
+    return (es,delta*s.result()/np.pi)
 
 
-@jit(nopython=True)
+def _is_adjoint(a,b):
+    """Whether the matrix b is a^dagger entry by entry, with no tolerance"""
+    from scipy.sparse import csr_matrix
+    d = csr_matrix(b)-csr_matrix(np.conjugate(a).T)
+    return d.nnz==0 or not np.any(d.data)
+
+
+def _add_pairs(s,ex_i,ex_j,A,B,weights):
+    """The poles E_j-E_i with weights p_i A_ij B_ji, given to the PoleSum s
+    a group of initial states at a time"""
+    from .polesum import CHUNK
+    step = max(1,CHUNK//max(1,len(ex_j)))
+    for i in range(0,len(ex_i),step):
+        k = slice(i,i+step)
+        s.add(ex_j[None,:]-ex_i[k,None],weights[k,None]*A[k]*B[:,k].T)
+
+
 def dynamical_sum_thermal(ex_i,ex_j,ws,delta,A,B,weights):
     """Thermal generalization of dynamical_sum() above: sums over *every*
     initial state i (not just the first `nex` near-degenerate ones),
@@ -643,56 +651,33 @@ def dynamical_sum_thermal(ex_i,ex_j,ws,delta,A,B,weights):
     -- deliberately *not* independently re-zeroed against their own
     separate minima here, since ex_i and ex_j only agree on their zero
     point because both were shifted the same way before being split."""
-    ni = len(ex_i)
-    nj = len(ex_j)
     out = np.zeros(len(ws),dtype=np.complex128) # initialize
-    for i in range(ni): # loop over every initial state
-      wi = weights[i]
-      if wi==0.0: continue # skip states with no Boltzmann weight at all
-      for iw in range(len(ws)): # loop over frequencies
-        w = ws[iw]
-        acc = 0.0+0.0j
-        for j in range(nj): # loop over the cropped final-state space
-            tmp = A[i,j]*B[j,i] # relevant matrix element
-            acc = acc + tmp*(1./(w+1j*delta+ex_i[i]-ex_j[j])
-                            - 1./(w-1j*delta+ex_i[i]-ex_j[j]))
-        out[iw] = out[iw] + wi*acc
+    AB = weights[:,None]*A*B.T
+    x = ex_i[:,None]-ex_j[None,:]
+    for iw,w in enumerate(ws): # loop over frequencies
+        out[iw] = np.sum(AB*(1./(w+1j*delta+x)-1./(w-1j*delta+x)))
     return out # return dynamical correlator
 
 
-# dynamical_correlator_finite_T sums with the kernel in closed form
-# (dynamical_sum_thermal_closed). A switch only so that the old loop can be
-# measured against it.
-thermal_closed_kernel = True
+# dynamical_correlator_finite_T sums the poles in bins (edtk/polesum.py). A
+# switch only so that the term by term sum can be measured against it.
+thermal_pole_sum = True
 
 
-@jit(nopython=True)
 def dynamical_sum_thermal_closed(ex_i,ex_j,ws,delta,A,B,weights):
     """dynamical_sum_thermal with its kernel in closed form,
 
         1/(x+i*delta) - 1/(x-i*delta) = -2i*delta/(x^2+delta^2),
 
-    x = w+E_i-E_j: one real division per term instead of two complex
-    ones, and the common factor -2i*delta taken out of the sum. The
-    terms and their order are the same, so the result agrees with
-    dynamical_sum_thermal to rounding (the difference of the two complex
-    divisions is itself exact to rounding, since their real parts are the
-    same number and cancel exactly)."""
-    ni = len(ex_i)
-    nj = len(ex_j)
-    d2 = delta*delta
-    out = np.zeros(len(ws),dtype=np.complex128) # initialize
-    for i in range(ni): # loop over every initial state
-      wi = weights[i]
-      if wi==0.0: continue # skip states with no Boltzmann weight at all
-      for iw in range(len(ws)): # loop over frequencies
-        w = ws[iw]
-        acc = 0.0+0.0j
-        for j in range(nj): # loop over the final states
-            x = w+ex_i[i]-ex_j[j]
-            acc = acc + (A[i,j]*B[j,i])*(1.0/(x*x+d2))
-        out[iw] = out[iw] + wi*acc
-    return out*(-2j*delta) # return dynamical correlator
+    x = w+E_i-E_j, and the sum over the pairs (i,j) done by
+    polesum.PoleSum, which agrees with the sum term by term to rounding."""
+    from .polesum import PoleSum
+    ex_i,ex_j = np.asarray(ex_i),np.asarray(ex_j)
+    if len(ex_i)==0 or len(ex_j)==0: return np.zeros(len(ws),dtype=np.complex128)
+    s = PoleSum(ws,delta,len(ex_i)*len(ex_j),np.min(ex_j)-np.max(ex_i),
+                np.max(ex_j)-np.min(ex_i))
+    _add_pairs(s,ex_i,ex_j,np.asarray(A),np.asarray(B),np.asarray(weights))
+    return s.result()*(-2j*delta) # return dynamical correlator
 
 
 def dynamical_correlator_inv(h0,wf0,e0,A,B,es=np.linspace(-1,10,600),
