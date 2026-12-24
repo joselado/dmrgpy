@@ -56,6 +56,14 @@ is consulted for the finite algorithms.
   its entropy misses log(2), and the correlators of odd operators decay with
   the transfer matrix that carries the string. `get_bond_entropy` warns, and
   `get_correlation_length` takes the larger of the two radii.
+- A topological superconductor can need a doubled cell. After the
+  Jordan-Wigner transformation its two states are those of an Ising chain, and
+  for positive hopping the order is antiferromagnetic, so the translation by
+  one cell exchanges them. `converged=False` is right there, and the energy
+  can be off by 0.1
+  (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
+  With negative hopping the Kitaev chain converges at every `maxm` tried
+  (1 to 8 at mu = 0, 0.5, 3, both backends).
 - The primitives of `vumps_ms.py` are matrix products over all the channels
   at once. Do NOT go back to one `np.tensordot` per channel pair: they are
   called some 10^6 times per solve, and the calls cost more than the

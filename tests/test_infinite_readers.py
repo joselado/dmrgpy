@@ -127,6 +127,28 @@ def test_topological_superconductor_warns_about_the_parity(version):
     assert s == pytest.approx(0.0, abs=1e-5)
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+def test_superconductor_that_needs_two_cells(version):
+    """Positive hopping, topological: the two parity-broken states alternate
+    from site to site, so one site per cell warns, and two are exact."""
+    t, d, mu = 1.0, 0.7, 0.4
+
+    def bond(g, i, j, c):
+        up, dn = g("Cdag", j, group=c), g("C", j, group=c)
+        return (t * (g("Cdag", i) * dn + up * g("C", i))
+                + d * (g("C", i) * dn + up * g("Cdag", i)) - mu * g("N", i))
+    k = (np.arange(2000) + 0.5) / 2000 * 2 * np.pi
+    xi = 2 * t * np.cos(k) - mu
+    exact = 0.5 * np.mean(xi - np.sqrt(xi**2 + (2 * d * np.sin(k))**2))
+    one = _chain([0], bond, version, maxm=2, maxiter=20)
+    with pytest.warns(RuntimeWarning, match="topological"):
+        one.gs_energy()
+    assert not one.converged
+    assert one.e0 > exact + 1e-3
+    two = _chain([0] * 2, bond, version, maxm=6, maxiter=60)
+    assert two.gs_energy() == pytest.approx(exact, abs=1e-6)
+
+
 @pytest.mark.skipif(not cppext.available(3), reason="requires mpscpp3")
 def test_v3_idmrg_algebra_against_python():
     """apply_operator and overlap on the cell of the iDMRG of v3."""

@@ -51,6 +51,14 @@ spinful site (`Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`). The
 Jordan-Wigner string is added automatically, in the Hamiltonian and in
 the correlators.
 
+In a topological superconductor the solver holds one of two states that the
+fermion parity exchanges. For one sign of the hopping these two states
+alternate from cell to cell, so the cell has to be doubled. On a chain of one
+site per cell this is the case for
+$H=+t\sum_i(c^\dagger_ic_{i+1}+\mathrm{h.c.})$ with $t>0$ and any
+nearest-neighbor pairing, and not for $t<0$. The solver warns that it did not
+converge.
+
 ## Two solvers
 
 `ic.gs_method` selects the algorithm:
