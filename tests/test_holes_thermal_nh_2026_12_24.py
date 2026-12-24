@@ -11,6 +11,23 @@ BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the v3 extension"))]
 
 
+@pytest.mark.parametrize("version", BACKENDS)
+def test_second_order_didv_of_an_excited_sample(version):
+    """dI/dV of a sample whose excited states are occupied, against the sum
+    over eigenstates, with a field that splits the two steps"""
+    c = spinchain.Spin_Chain(["S=1", "S=1/2", "S=1/2"], itensor_version=version)
+    c.maxm = c.cvm_maxm = 40
+    h = sum(c.SS(i, i+1) for i in range(2))
+    c.set_hamiltonian(h + 0.5*c.Sz[0]*c.Sz[0] + 0.3*c.Sz[0] + 0.1*c.Sx[2])
+    T, eV = 0.4, np.linspace(-2.5, 2.5, 7)
+    kw = dict(site=0, T=T, kB=1.0, U=0.1, order=2)
+    exact = c.get_kondo_spectrum(eV, **kw)[1]
+    es = np.arange(-4.8, 7.3, 0.04)
+    got = c.get_kondo_spectrum(eV, mode="DMRG", submode="KPM", es=es, **kw)[1]
+    assert np.max(np.abs(got - exact)) < 1e-2*np.max(exact)
+    assert np.ptp(exact) > 0.2*np.max(exact)
+
+
 def _lossy(version, U, n=5):
     """Complex hoppings that are not reciprocal, and loss; H^T is not H"""
     c = fermionchain.Fermionic_Chain(n, itensor_version=version)

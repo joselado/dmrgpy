@@ -6841,6 +6841,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_gr` of a non-Hermitian H raised. It is now the average between the left
   and the right ground state, on v3, `"python"` and ED, also in a conserved
   sector (`tests/test_holes_thermal_nh_2026_12_24.py`).
+- `get_kondo_spectrum(mode="DMRG", order=2, submode="KPM", T=T)` raised at
+  T>0. It takes the thermal state of the sample now, on v3 and `"python"`, and
+  gives the curve of `mode="ED"` (`tests/test_holes_thermal_nh_2026_12_24.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 
