@@ -75,6 +75,10 @@ READ_PANELS = 3  # these last ones, that NSNAP reads; half the steps before
 # arithmetic) 16 of 300 runs ended on a higher level without this cap, and 4
 # with it; the rest is what _resolve_low is for
 DT_MAX = 6.0
+# The cap where the levels cannot be far apart in Im: this over the bound of
+# _im_spread, when it is larger than DT_MAX. A loss on one site leaves the
+# grid as it is
+DT_SPREAD = 18.0
 # Up to this time, in the same units, the bond dimension is maxm/4 and not
 # below EARLY_DIM. The random start fills any maxm there and most of it is
 # levels that die out later, so these steps were half of the time at maxm=64
@@ -129,20 +133,41 @@ def _unit(H):
     return u if u > 0. else 1.0
 
 
-def _grid(H, tau, nsteps):
+def _im_spread(self, H):
+    """An upper bound of the difference between the Im of two levels of H.
+    Im E is a value of the quadratic form of (H-H^dagger)/2i, so the norm of
+    H-H^dagger bounds it, and that is at most the sum over its terms."""
+    from .pyitensor.sites.siteset import _site_class
+    from .nhdmrg import _is_identity_term
+    norms, total = {}, 0.0
+    for c, ops in (H - H.get_dagger()).simplify().to_terms():
+        if _is_identity_term(ops): continue
+        size = abs(c)
+        for name, i in ops:
+            key = self.sites[int(i) - 1], name
+            if key not in norms:
+                norms[key] = np.linalg.norm(
+                    np.asarray(_site_class(key[0]).matrix(name)), 2)
+            size *= norms[key]
+        total += size
+    return float(total)
+
+
+def _grid(self, H, tau, nsteps):
     """The logarithmic grid in units of H's largest coefficient off the
     identity (_unit), so that the route is the same for s*H with tau/s. The
     last READ_PANELS panels have nsteps steps and the ones before half of
-    them, more where a step would be longer than DT_MAX (its reason is
-    there)."""
+    them, more where a step would be longer than DT_MAX, or the longer one
+    that DT_SPREAD allows."""
     u = _unit(H)
     tau = TAU / u if tau is None else float(tau)
     nsteps, half = int(nsteps), max(1, int(nsteps) // 2)
     panels = it.log_grid(tau, TAU0 / u, 1)
+    cap = max(DT_MAX, DT_SPREAD * u / max(_im_spread(self, H), 1e-12 * u))
     out = []
     for k, t in enumerate(panels):
         m = nsteps if k >= len(panels) - READ_PANELS else half
-        m = max(m, int(np.ceil(t * u / DT_MAX - 1e-9)))
+        m = max(m, int(np.ceil(t * u / cap - 1e-9)))
         out += [t / m] * m
     return np.array(out)
 
@@ -331,7 +356,7 @@ def _right_states(self, H, tau, nsteps, nsnap):
     else:
         wf = mps.random_mps(self)
     wf = wf * (1.0 / np.sqrt(wf.dot(wf).real))
-    return _evolve(self, wf.cpp_handle, H, Hop, _grid(H, tau, nsteps), nsnap)
+    return _evolve(self, wf.cpp_handle, H, Hop, _grid(self, H, tau, nsteps), nsnap)
 
 
 def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
@@ -559,7 +584,7 @@ def _left_state(self, H, psir, theta, res, scale, tau, nsteps, nsnap):
         found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
         if found[0][0] <= max(1e-5, 10. * res / scale): return found[0][1]
     snaps = _evolve(self, s.conjugate(psir.cpp_handle), Hd, Hdop,
-                    _grid(H, tau, nsteps), int(nsnap))
+                    _grid(self, H, tau, nsteps), int(nsnap))
     found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
     return min(found, key=lambda x: x[0])[1]
 

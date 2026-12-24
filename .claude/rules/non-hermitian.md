@@ -66,7 +66,8 @@ below.
   (`nh_gs_method`, `nhlevels.py`), with its pair checked by the certificate
   of `nhdmrg()` (`test_audit_2026_11_21_nh.py`, `test_nh_levels.py`).
 - The steps of that route are half-sweeps with the shift at the complex
-  <H> and no step longer than `nhlevels.DT_MAX`, and a lower Ritz value that
+  <H> and no step longer than `nhlevels.DT_MAX`, or than 18 over the bound
+  of the distance of two levels in Im (`_im_spread`), and a lower Ritz value that
   did not converge is followed (`_resolve_low`). Do NOT shift at Re <H>
   alone, and do NOT lengthen the steps: levels far apart in Im are then not
   told apart, and a higher one passes the certificate

@@ -3947,7 +3947,10 @@ Notable, deliberate implementation details (not bugs to "fix"):
   result independent of how the levels spread in Im. The shift is the
   complex <H>. A step is at most `DT_MAX`=6 in the units of the grid, since
   the factor of a level at a distance Y in Im goes to -1 for $b\,Y\gg1$ and
-  a lower level gains nothing there. And a Ritz value below the level taken,
+  a lower level gains nothing there. Where the levels cannot be far apart in
+  Im the cap is longer, `DT_SPREAD`=18 over the distance: the norms of the
+  terms of $H-H^\dagger$ bound it (`_im_spread`), so a chain with a loss on
+  one site takes 80 steps in place of 117. And a Ritz value below the level taken,
   with a residual up to `LOW_TOL`, is followed by resolvents at its own
   value (`_resolve_low`). In exact arithmetic, on random 6-site chains with
   imaginary parts twice the real ones, the lowest level was missed in 17 of

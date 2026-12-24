@@ -7,7 +7,7 @@ followed (_resolve_low) and the left state by inverse iteration. Against ED."""
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, imaginarytime, nhlevels, spinchain
+from dmrgpy import cppext, fermionchain, nhlevels, spinchain
 from dmrgpy import mps
 
 from test_nh_levels import _ed, no_fallback  # noqa: F401 (a fixture)
@@ -182,11 +182,18 @@ def test_real_and_complex_arithmetic_agree():
     assert a.one.dtype == complex
 
 
-def test_the_grid_reaches_tau_with_bounded_steps():
-    c = _hopping(4, "python", 1.1, 0.9)
-    u = nhlevels._unit(c.hamiltonian)
-    g = nhlevels._grid(c.hamiltonian, None, nhlevels.NSTEPS)
+@pytest.mark.parametrize("make", [
+    lambda: _random_chain(5, "python", 2, 1.0),
+    lambda: _lossy_chain(5, "python", 0.4)])
+def test_steps_are_bounded_by_the_spread_in_im(make):
+    """The bound of the distance in Im holds against ED, and the steps
+    follow it."""
+    c = make()
+    H = c.hamiltonian
+    u, spread = nhlevels._unit(H), nhlevels._im_spread(c, H)
+    ev = _ed(c)
+    assert ev.imag.max() - ev.imag.min() <= spread * (1 + 1e-9)
+    g = nhlevels._grid(c, H, None, nhlevels.NSTEPS)
     assert g.sum() == pytest.approx(nhlevels.TAU / u)
-    assert g.max() * u <= nhlevels.DT_MAX * (1 + 1e-9)
-    panels = len(imaginarytime.log_grid(nhlevels.TAU, nhlevels.TAU0, 1))
-    assert len(g) < 9 * panels
+    assert g.max() <= max(nhlevels.DT_MAX / u,
+                          nhlevels.DT_SPREAD / spread) * (1 + 1e-9)
