@@ -226,13 +226,13 @@ def thermal_correlation_matrix(self, T, operators=None, basis="electron",
                          "recognized; expected one of %s"
                          % (dmmode, ce.DM_MODES))
     if operators is None:
-        if not hasattr(self, "C"):
+        from .fermionchain import electron_modes
+        modes = electron_modes(self)
+        if modes is None:
             raise ValueError("get_correlation_matrix: this chain (%s) is not "
                              "fermionic; pass operators= explicitly"
                              % type(self).__name__)
-        operators = list(self.C)
-        if basis == "Nambu":
-            operators += list(self.Cdag)
+        operators = modes[0] + (modes[1] if basis == "Nambu" else [])
     elif basis == "Nambu":
         operators = ce.nambu_operators(operators)[0]
     T = float(T)

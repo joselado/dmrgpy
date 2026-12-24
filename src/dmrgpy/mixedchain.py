@@ -167,6 +167,13 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,ESRSpectrumMixin,
                 self.Sy[loc] = -0.5*1j*Cdagp[up]*Cp[dn] + 1j*0.5*Cdagp[dn]*Cp[up]
                 self.Sz[loc] = 0.5*Np[up] - 0.5*Np[dn]
         self.Si = [self.Sx, self.Sy, self.Sz]
+        # up and down of each fermion location, the default operators of the
+        # correlation matrices (fermionchain.electron_modes)
+        up_dn = lambda up,dn: [o for k in range(n) if kinds[k]=="fermion"
+                               for o in (up[k],dn[k])]
+        self._electron_modes = None if "fermion" not in kinds else \
+                (up_dn(self.Cup,self.Cdn),up_dn(self.Cdagup,self.Cdagdn))
+        self.modes_per_site = 2 # of _electron_modes, on one location
     def SS(self,i,j):
         """Spin-spin coupling between two locations (either kind)"""
         return self.Sx[i]*self.Sx[j] + self.Sy[i]*self.Sy[j] + self.Sz[i]*self.Sz[j]
@@ -174,6 +181,32 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,ESRSpectrumMixin,
         """The electron number of every location, zero at a spin"""
         from . import correlator
         return correlator.profile_vevs(self,self.Ntot,**kwargs).real
+    def get_density_fluctuation(self,**kwargs):
+        """<N^2>-<N>^2 of the electrons of every location, zero at a spin"""
+        from . import correlator
+        d2 = correlator.profile_vevs(self,[N*N for N in self.Ntot],**kwargs)
+        return d2.real - self.get_density(**kwargs)**2
+    def get_onsite_pairing(self,**kwargs):
+        """<c_{i up} c_{i dn}> of every location, zero at a spin"""
+        from . import correlator
+        return correlator.profile_vevs(self,[u*d for u,d in
+                zip(self.Cup,self.Cdn)],**kwargs)
+    def get_charge_gap(self,**kwargs):
+        """E0(N+d) - E0(N), the energy to add d electrons (d=1 by default)
+        to the ground state next to the moments, with the keywords of
+        Fermionic_Chain.get_charge_gap (gap.charge_gap). In a sector with
+        Sz the lowest total Sz that d electrons reach is taken."""
+        from . import gap
+        return gap.charge_gap(self,sum(self.Ntot),
+                2*self.kind.count("fermion"),**kwargs)
+    def get_two_particle_density_matrix(self,**kwargs):
+        """<c_i^dag c_j^dag c_l c_k> of the electrons, with the pairs i<j as
+        rows and k<l as columns, see
+        Fermionic_Chain.get_two_particle_density_matrix. The modes are the
+        up and the down electron of each fermion location."""
+        from .entropytk.correlationentropy import \
+                get_highorder_correlation_matrix
+        return get_highorder_correlation_matrix(self,**kwargs)
     def get_magnetization(self,**kwargs):
         """(<Sx>,<Sy>,<Sz>) of every location, the spin of a spin site and
         the electron spin of a fermion location, as an array (n,3)"""
@@ -200,6 +233,8 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,ESRSpectrumMixin,
         from .edtk.mixededchain import MixedSpinFermionED
         ed = MixedSpinFermionED(self.sites)
         ed.hamiltonian = self.hamiltonian
+        ed._electron_modes = self._electron_modes # C of the electrons
+        ed.modes_per_site,ed.kind = self.modes_per_site,self.kind
         self._apply_sector_to_ed(ed) # conserved sector, if any
         self.ED_obj = ed
         self.has_ED_obj = True

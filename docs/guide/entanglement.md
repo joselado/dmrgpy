@@ -222,7 +222,8 @@ the [Correlators and distributions](correlators.md) page. The keywords are:
 
 - `operators`: a list of operators $X_a$, to compute
   $\langle X_a^\dagger X_b\rangle$ instead, for a subsystem or a rotated
-  basis (default the chain's own `C`).
+  basis (default the chain's own `C`, and on a `Mixed_Spin_Fermion_Chain` the
+  up and the down electron of each fermion location).
 
 ![Natural orbitals of the Hubbard chain](img/entanglement_natural_orbitals.png#only-light)
 ![Natural orbitals of the Hubbard chain](img/entanglement_natural_orbitals-dark.png#only-dark)

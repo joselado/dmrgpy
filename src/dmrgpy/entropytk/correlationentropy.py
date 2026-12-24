@@ -46,9 +46,10 @@ def _charge_groups(self,operators=None,basis="electron",dmmode=None,wf=None,
     if basis not in DM_BASES or dmmode=="full": return None
     if operators is None:
         from .. import fermionchain
-        if not fermionchain.isfermion(self): return None
-        operators = list(self.C)
-        if basis=="Nambu": operators += list(self.Cdag)
+        modes = fermionchain.electron_modes(self)
+        if modes is None: return None
+        operators = modes[0]
+        if basis=="Nambu": operators = modes[0]+modes[1]
     elif basis=="Nambu": operators = nambu_operators(operators)[0]
     from ..multioperator import MultiOperator
     from ..multioperatortk.charge import charge_components
@@ -142,12 +143,13 @@ def _thermal_pairs(self,ed,rho,operators=None,basis="electron",dmmode=None,
                 "expected one of %s and one of %s, or None"
                 % (basis,dmmode,DM_BASES,DM_MODES))
     if operators is None:
-        if not fermionchain.isfermion(self):
+        modes = fermionchain.electron_modes(self)
+        if modes is None:
             raise ValueError("get_correlation_matrix: this chain (%s) is not "
                     "fermionic, so there is no default set of operators; "
                     "pass operators= explicitly" % type(self).__name__)
-        operators = list(self.C)
-        if basis=="Nambu": operators += list(self.Cdag)
+        operators = modes[0]
+        if basis=="Nambu": operators = modes[0]+modes[1]
     elif dmmode=="full" and not _is_own_C(self,operators):
         raise ValueError("get_correlation_matrix: dmmode=\"full\" is the "
                 "matrix of the chain's own C operators; leave dmmode unset")
@@ -227,12 +229,10 @@ def get_correlation_matrix_zeroT(self,operators=None,
     if auto:
         dmmode = _default_dmmode(self,wf,basis,operators)
     if operators is None: # no operators provided
-        if fermionchain.isfermion(self):
-            if basis=="Nambu":
-              operators = [o for o in self.C]
-              operators += [o for o in self.Cdag]
-            else: # just normal basis
-              operators = self.C # fermionic operators
+        modes = fermionchain.electron_modes(self)
+        if modes is not None:
+            if basis=="Nambu": operators = modes[0]+modes[1]
+            else: operators = modes[0] # just normal basis
         else:
             raise ValueError("get_correlation_matrix: no operators= given "
                     "and this chain (%s) is not fermionic, so there is no "
@@ -253,7 +253,7 @@ def get_correlation_matrix_zeroT(self,operators=None,
         from ..edtk.edchain import State
         if isinstance(wf,State): # an ED state has no session to sweep it,
             # and the matrix of the chain's own C is the same one
-            return correlation_matrix_explicit(self.C,wf,self)
+            return correlation_matrix_explicit(operators,wf,self)
         return cpp_correlation_matrix(wf)
     else: # unreachable: dmmode was validated against DM_MODES above
         raise ValueError("get_correlation_matrix: dmmode=%s is not "
@@ -374,8 +374,8 @@ def get_highorder_correlation_matrix(self,operators=None,wf=None,T=0.,
     wf = mpsinterop.native(self,wf) # on this chain's current sites
     wf = groundstate.unit_copy(wf) # as get_correlation_matrix
     if operators is None:
-        if fermionchain.isfermion(self):
-            operators = self.C # fermionic operators
+        modes = fermionchain.electron_modes(self)
+        if modes is not None: operators = modes[0]
         else: # same shape as get_correlation_matrix_zeroT's own default
             raise ValueError("get_highorder_correlation_matrix: no "
                     "operators= given and this chain (%s) has no default "
@@ -396,7 +396,12 @@ def _pairs_thermal(self,T,operators=None,mode="DMRG"):
     """Tr[rho X_i^dag X_j^dag X_l X_k], i<j and k<l, rho = e^{-H/T}/Z: with
     the ED density matrix, or as the overlaps of X_l X_k on the purified
     state on DMRG"""
-    if operators is None: operators = self.C
+    if operators is None:
+        from ..fermionchain import electron_modes
+        operators = (electron_modes(self) or (None,))[0]
+        if operators is None: raise ValueError(
+                "get_highorder_correlation_matrix: this chain (%s) is not "
+                "fermionic; pass operators= explicitly" % type(self).__name__)
     n = len(operators)
     pairs = [(i,j) for i in range(n) for j in range(i+1,n)]
     right = [operators[l]*operators[k] for (k,l) in pairs]

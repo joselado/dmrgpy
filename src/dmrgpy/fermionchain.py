@@ -1214,6 +1214,15 @@ Fermionic_Hamiltonian = Fermionic_Chain
 Spinful_Fermionic_Hamiltonian = Spinful_Fermionic_Chain
 
 
+def electron_modes(self):
+    """(C, Cdag), the lists of single-electron operators that the
+    correlation matrices of a chain take by default, None without electrons.
+    On Mixed_Spin_Fermion_Chain and its ED object they are the up and the
+    down mode of each fermion location."""
+    if isfermion(self): return list(self.C),list(self.Cdag)
+    return getattr(self,"_electron_modes",None)
+
+
 def isfermion(self):
     """Function to determine if an object is a valid fermionic object"""
     from .pyfermion.mbfermion import MBFermion
