@@ -336,6 +336,34 @@ def thermal_distribution(self, X, T, **kwargs):
     return out
 
 
+def spectral_route(self, kwargs, caller):
+    """Whether a spectral function is made of dynamical correlators and not
+    of the states of the sectors (sectordc.py): at T>0, for a given submode=,
+    and for an H that conserves no charge"""
+    from .multioperatortk import charge
+    from .multioperatortk.staticoperator import symbolic
+    if not kwargs.get("T", 0.) >= 0.:
+        raise ValueError("%s: T must be >= 0, got %r" % (caller, kwargs["T"]))
+    if kwargs.get("T", 0.) > 0. or "submode" in kwargs:
+        return True
+    kwargs.pop("T", None)
+    h = symbolic(self.hamiltonian)
+    if (h is None or self.conserved_sector or kwargs.get("return_poles")
+            or kwargs.get("sector") is not None
+            or kwargs.get("conserve") is not None):
+        return False
+    offered = charge.offered_qn_names(self)
+    if not offered or charge.conserved_qn_names(self, h, offered):
+        return False
+    warnings.warn("%s: H conserves no charge, so there are no sectors to sum "
+                  "over; the correlators of get_dynamical_correlator are used "
+                  "instead, and w=0 is the chemical potential in H" % caller,
+                  RuntimeWarning, stacklevel=3)
+    for key in ("nex", "weight_tol", "quiet"):  # of the sum over states
+        kwargs.pop(key, None)
+    return True
+
+
 def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     """[S_AB(s w)] on the frequencies es for the (A, B, s) of parts, s = 1 or
     -1: the thermal correlators that a spectral function is made of"""
@@ -350,16 +378,16 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     return out
 
 
-def spectral_function(self, i=0, j=None, spin=None, T=None, delta=2e-2,
+def spectral_function(self, i=0, j=None, spin=None, T=0., delta=2e-2,
                       es=np.linspace(-4.0, 4.0, 800), mode="DMRG", **kwargs):
     """(es, A_ij(w)) at temperature T, the thermal averages of c_i with
     c_j^dag at w and of c_j^dag with c_i at -w. The frequencies are those of
     H, whose chemical potential is at w=0."""
     from .sectordc import _fermion_operators
     if kwargs.pop("shift", None) is not None:
-        raise ValueError("get_spectral_function: at T>0 the frequencies are "
-                         "those of H, with its chemical potential at w=0; "
-                         "leave shift out")
+        raise ValueError("get_spectral_function: without a sum over sectors "
+                         "the frequencies are those of H, with its chemical "
+                         "potential at w=0; leave shift out")
     j = i if j is None else j
     C, Cdag = _fermion_operators(self, spin)
     a, b = spectral_sum(self, [(C[i], Cdag[j], 1), (Cdag[j], C[i], -1)], T,
@@ -367,7 +395,7 @@ def spectral_function(self, i=0, j=None, spin=None, T=None, delta=2e-2,
     return np.array(es), a + b
 
 
-def spin_spectral_function(self, i=0, j=None, T=None, delta=2e-2,
+def spin_spectral_function(self, i=0, j=None, T=0., delta=2e-2,
                            es=np.linspace(-0.5, 6.0, 800), mode="DMRG",
                            **kwargs):
     """(es, S_ij(w)) at temperature T, S = S^xx + S^yy + S^zz, as

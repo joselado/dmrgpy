@@ -1611,7 +1611,7 @@ class Many_Body_Chain():
       T: the temperature (default 0). At T>0 the correlator is the thermal
       average, in a conserved sector the one over its states: on DMRG
       with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM"
-      and "CVM_explicit"), on ED with submode="ED"."""
+      and "CVM_explicit"), on ED with the sum over all states."""
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
@@ -1636,7 +1636,9 @@ class Many_Body_Chain():
       elif mode=="DMRG":
           from . import thermalmps
           return thermalmps.thermal_correlator(self,**kwargs)
-      elif name is not None:
+      elif kwargs.setdefault("submode","ED") in ("CVM","CVM_explicit"):
+          kwargs["submode"] = "ED" # the same Lorentzian sum
+      if T>0. and name is not None:
           from . import sectorpair
           if sectorpair.changes_charge(self,name):
               return sectorpair.thermal_ed(self,**kwargs)
@@ -1687,26 +1689,22 @@ class Many_Body_Chain():
       sectors (see sectordc.py). Frequencies are measured from the
       chemical potential by default. itensor_version=3 and
       itensor_version="python" only, like every sector-based method.
-      T>0 gives the thermal one, from get_dynamical_correlator(T=T) with
-      its submode= and mode= (thermalmps.py); its w=0 is the chemical
-      potential in H."""
-      from . import sectordc
-      if not kwargs.get("T",0.)==0.:
-          from . import thermalmps
+      With T>0, with submode=, or when H conserves no charge, it is the sum
+      of two correlators of get_dynamical_correlator (thermalmps.py), whose
+      w=0 is the chemical potential in H."""
+      from . import sectordc, thermalmps
+      if thermalmps.spectral_route(self,kwargs,"get_spectral_function"):
           return thermalmps.spectral_function(self,*args,**kwargs)
-      kwargs.pop("T",None)
       return sectordc.spectral_function(self,*args,**kwargs)
   def get_spin_spectral_function(self,*args,**kwargs):
       """Dynamical spin structure factor S_ij(w), resolved into its Sz
       channels: S^{+-} and S^{-+} from the Sz+/-2 sectors, S^{zz} from the
       ground state's own sector (see sectordc.py). itensor_version=3 and
-      itensor_version="python" only. T>0 gives the thermal one, from
-      get_dynamical_correlator(T=T) with its submode= and mode=."""
-      from . import sectordc
-      if not kwargs.get("T",0.)==0.:
-          from . import thermalmps
+      itensor_version="python" only. With T>0, with submode=, or when H
+      conserves no charge, it is a sum of get_dynamical_correlator."""
+      from . import sectordc, thermalmps
+      if thermalmps.spectral_route(self,kwargs,"get_spin_spectral_function"):
           return thermalmps.spin_spectral_function(self,*args,**kwargs)
-      kwargs.pop("T",None)
       return sectordc.spin_spectral_function(self,*args,**kwargs)
   def get_dynamical_correlator_moments(self,**kwargs):
       """Return the raw KPM Chebyshev moments of a dynamical correlator,

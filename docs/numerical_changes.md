@@ -6780,6 +6780,11 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_spectral_function`, `get_spin_spectral_function` and `get_gr` raised a
   `TypeError` for `T=`, and give the thermal ones now, on DMRG and ED
   (`tests/test_thermal_spectral_function.py`). `get_distribution(T=T)` too.
+- The two spectral functions raised for an H that conserves no charge (a
+  pairing term, a transverse field), and with `submode=`. They are sums of
+  `get_dynamical_correlator` there, with a warning in the first case.
+- `get_dynamical_correlator(mode="ED", T=T)` raised without `submode="ED"`,
+  which is the default there now.
 - `Lindblad_Chain` raised for a chain with fermions or parafermions, and
   takes every site type now (`tests/test_lindblad_fermions.py`).
 - `get_krylov_spectrum` raised in a conserved sector on DMRG. It gives the

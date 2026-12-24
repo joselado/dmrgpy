@@ -180,6 +180,12 @@ $E_0^{N+1}+E_0^{N-1}-2E_0^N$ and the two halves separately. On a spinful
 chain `spin="up"` or `spin="dn"` selects the spin, and the local density
 of states is the sum of the two.
 
+A Hamiltonian that conserves no charge, for instance with a pairing term,
+has no sectors. `get_spectral_function` then sums the two correlators of
+`get_dynamical_correlator`, and $\omega=0$ is the chemical potential that is
+in $H$. `submode="KPM"` or another one asks for the same route on any chain,
+also with `T=` for a finite temperature.
+
 For a broad continuum, we build the two halves with
 `get_dynamical_correlator`. The second operator acts first on the ground
 state, so $(c_i,c_i^\dagger)$ is the addition part and

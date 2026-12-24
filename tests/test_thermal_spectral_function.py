@@ -73,3 +73,37 @@ def test_counting_statistics_of_a_thermal_state(version, sector):
         m = [np.trapezoid(np.real(y)*x**k, x) for k in (0, 1)]
         assert m[0] == pytest.approx(1.0, abs=5e-3)
         assert m[1] == pytest.approx(c.vev(X, mode="ED", T=0.7).real, abs=5e-3)
+
+
+def test_ed_needs_no_submode_at_a_temperature():
+    c = _fermions("python")
+    kw = dict(name=(c.C[0], c.Cdag[1]), T=0.5, delta=0.2, mode="ED",
+              es=np.array([-0.5, 0.7]))
+    assert np.allclose(c.get_dynamical_correlator(**kw)[1],
+                       c.get_dynamical_correlator(submode="ED", **kw)[1])
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_spectral_function_of_a_superconductor(version):
+    """No charge is conserved, so there is no sum over sectors. The weight
+    of particles and holes is one, and the curve is the one of BdG."""
+    n, D = 6, 0.7
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        t = -c.Cdag[i]*c.C[i+1] + D*c.C[i]*c.C[i+1]
+        h = h + t + t.get_dagger()
+    c.set_hamiltonian(h - 0.6*sum(c.N))
+    c.maxm = 32
+    es = np.array([-1.3, 0.4, 2.1])
+    A = -(np.eye(n, k=1) + np.eye(n, k=-1)) - 0.6*np.eye(n)
+    B = D*(np.eye(n, k=-1) - np.eye(n, k=1))  # C_i C_j D + h.c.
+    H = np.block([[A, B], [B.T, -A]])
+    exact = [-np.linalg.inv((w + 0.3j)*np.eye(2*n) - H)[2, 2].imag/np.pi
+             for w in es]
+    with pytest.warns(RuntimeWarning, match="conserves no charge"):
+        got = c.get_spectral_function(i=2, es=es, delta=0.3, mode="ED")[1]
+    assert np.max(np.abs(got - exact)) < 1e-6
+    got = c.get_spectral_function(i=2, es=es, delta=0.3,
+                                  submode="CVM_explicit")[1]
+    assert np.max(np.abs(got - exact)) < 1e-5
