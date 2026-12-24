@@ -6733,3 +6733,6 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_dos` in a conserved sector, and `method="purification"` on every
   chain (`::test_density_of_states_in_a_sector`,
   `::test_density_of_states_of_fermions_by_purification`).
+
+- `evolve_imaginary_time` warns when `<H>` rises along the evolution, which
+  is an error of the truncation at `maxm`. No number changes.

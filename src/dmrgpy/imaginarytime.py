@@ -128,6 +128,9 @@ STILL = 0.1
 FAR = 1e4
 # the growth of the rounding above which a run warns (1e-3 in amplitude)
 ROUNDING_GAIN = 30.
+# the rise of <H> above its minimum, in units of the range of H, above which
+# a run warns: the exact evolution only lowers <H>
+RISE_TOL = 1e-6
 
 
 def damped_step(dtau, order, shift, scale):
@@ -165,10 +168,11 @@ class _GroundShift():
         self.gain = 0.      # growth of the ground state since <H> is still
         self.empty = False  # True once the state holds no ground state
         self.warned = False
+        self.rise = 0.      # the largest rise of <H> above its minimum
 
     def start(self, energy):
         """<H> of the start"""
-        self.energy = energy
+        self.energy = self.lowest = energy
 
     def pieces(self, dtau):
         """The parts of a grid step: one, unless the ground state would grow
@@ -206,6 +210,8 @@ class _GroundShift():
         return [(step_factors(dtau/m, self.order), self.low)]*max(m, 1)
 
     def measured(self, energy, dtau):
+        self.lowest = min(self.lowest, energy)
+        self.rise = max(self.rise, energy - self.lowest)
         u = dtau*(self.low - self.e0)  # of the step just taken
         self.tau += dtau
         drop = self.tau*max(0., (self.energy - energy)/dtau)
@@ -221,6 +227,17 @@ class _GroundShift():
             self.gain += u
             self.empty = self.gain >= GROUND_GAIN
         self.low = max(self.e0, energy - drop)
+
+    def finish(self, maxm, stacklevel=4):
+        """The check of the whole run: warns when <H> rose"""
+        if self.rise <= RISE_TOL*self.scale: return
+        import warnings
+        warnings.warn("evolve_imaginary_time: <H> rose by %.1e above its "
+                "minimum along the evolution, which the exact evolution never "
+                "does. This is the size of the error in the energy at least: "
+                "raise maxm (now %d), or nsteps (now %d) if that changes "
+                "nothing" % (self.rise, maxm, self.nsteps),
+                RuntimeWarning, stacklevel=stacklevel)
 
     def _check(self):
         if self.warned or self.gain <= ROUNDING_GAIN: return
@@ -561,6 +578,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
                                             int(krylov), int(maxiter))
             if follows: stepper.measured(energy(psi), part)
         if operators: vals.append(measure(psi))
+    if follows: stepper.finish(self.maxm)
     if nexpand: # v3 counts the expansions its certificate refused
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(session, "evolve_imaginary_time")
@@ -632,6 +650,7 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                                          int(maxiter))
             if follows: stepper.measured(energy(psi), part)
         if operators: vals.append(measure(psi))
+    if follows: stepper.finish(self.maxm, stacklevel=5)
     if expanded: warn_refused_expansions("evolve_imaginary_time")
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, _julia_mps(self, psi)

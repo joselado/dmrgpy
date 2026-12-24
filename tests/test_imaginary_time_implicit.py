@@ -2,6 +2,7 @@
 (arXiv:2606.02930): imaginarytime.py, pyitensor/implicit.py,
 mpscpp3's Chain::implicit_step and mpsjulialive/implicit.jl, and the
 METTS route built on them."""
+import warnings
 from math import factorial
 
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 import scipy.sparse as sp
 from scipy.sparse.linalg import spsolve
 
-from dmrgpy import spinchain, imaginarytime
+from dmrgpy import fermionchain, spinchain, imaginarytime
 from dmrgpy import cppext
 from _helpers import julia_live_param
 
@@ -233,3 +234,25 @@ def test_shift_is_the_lower_edge_after_a_set_state(backend):
     assert imaginarytime.metts_plan(sc, 0.05)["shift"] == pytest.approx(e0, abs=1e-8)
     out = sc.evolve_imaginary_time(wf, 30.)
     assert out.aMb(h, out).real == pytest.approx(e0, abs=1e-6)
+
+
+@pytest.mark.parametrize("maxm", [10, 40])
+def test_a_rise_of_the_energy_warns(maxm):
+    """The exact evolution only lowers <H>, so a rise is an error of the
+    truncation, and only the small bond dimension shows one."""
+    n = 10
+    fc = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    h = sum((0.37*i - 2)*fc.N[i] for i in range(n))
+    for r, t in ((2, 0.9), (3, 0.7)):
+        h = h + sum(t*(fc.Cdag[i]*fc.C[i+r] + fc.Cdag[i+r]*fc.C[i])
+                    for i in range(n - r))
+    fc.set_hamiltonian(h)
+    fc.maxm, fc.nsweeps = maxm, 12
+    wf = (fc.N[3] + 0.4)*fc.get_gs()
+    e0 = fc.gs_energy(mode="ED")
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _, vals = fc.evolve_imaginary_time_and_measure([h], wf, 200.)
+    rose = any("<H> rose" in str(x.message) for x in w)
+    assert rose == (maxm == 10)
+    assert (abs(vals[-1, 0].real - e0) < 1e-6) == (maxm == 40)

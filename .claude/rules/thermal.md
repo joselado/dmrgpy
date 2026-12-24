@@ -127,6 +127,10 @@ below.
 - The solves of a purification that do not depend on T are kept per
   Hamiltonian and solver settings, and an MPS start is handed out as a copy
   (`test_audit_2026_12_23_ed.py::test_temperature_sweep_of_one_purified_chain`).
+- `evolve_imaginary_time` with shift="ground" warns when `<H>` rises above
+  its minimum by 1e-6 of the range of H: the exact evolution only lowers it,
+  and on a truncated state the long steps gave 1.7e-3 of error with no sign
+  (`test_imaginary_time_implicit.py::test_a_rise_of_the_energy_warns`).
 - `evolve_imaginary_time` with shift="ground" follows the lowest level that
   the start shows, not E0 alone; do NOT take long trapezoid steps at E0 for
   a start outside the ground sector
