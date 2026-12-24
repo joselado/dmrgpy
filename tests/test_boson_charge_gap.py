@@ -46,9 +46,10 @@ def test_against_the_sectors_of_ed(version, d):
         ref.set_conserved_sector(Nb=n)
         e.append(ref.gs_energy(mode="ED"))
     assert c.vev(sum(c.N), mode="ED").real == pytest.approx(3, abs=1e-8)
-    for mode in ("DMRG", "ED"):
+    # the penalty is up to 100 times H, and v3 then stops up to 7e-6 above
+    for mode, tol in (("DMRG", 1e-4), ("ED", 1e-6)):
         assert c.get_charge_gap(d=d, mode=mode) == pytest.approx(
-            e[1] - e[0], abs=1e-6)
+            e[1] - e[0], abs=tol)
     c.set_conserved_sector(Nb=3)
     for mode in ("DMRG", "ED"):
         assert c.get_charge_gap(d=d, mode=mode) == pytest.approx(

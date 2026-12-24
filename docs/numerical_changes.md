@@ -6784,8 +6784,8 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
   pairing term, a transverse field), and with `submode=`. They are sums of
   `get_dynamical_correlator` there, with a warning in the first case.
 - `get_dos(mode="ED")` was zero where the band of the sector is narrow against
-  `delta` (one level in the sector gave an integral of 0). Its axis reaches
-  three broadenings beyond the band now
+  `delta` (one level in the sector gave an integral of 0). The half
+  width of its axis is at least five broadenings now
   (`tests/test_audit_2026_12_24_readers.py`, also for the next three).
 - KPM of a `Spinon_Chain` in a sector raised on DMRG, and
   `Lindblad_Chain.get_spectrum(start=)` on spins with bosons. Both work now.

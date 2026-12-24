@@ -49,6 +49,9 @@ ENABLED = True
 # The largest weight outside its charge that a state may lose here.
 LEAK_MAX = 1e-9
 LEAK_BLIND = 1e-16
+# The same under a non-Hermitian H. A ground state has 1e-15 (6 to 20 sites),
+# and a part of amplitude 1e-5 that somebody added 1e-10.
+LEAK_GROWING = 1e-13
 # The share of the cutoff at which a state is read to find so little of it.
 BLIND_CUT = 1e-4
 LEAK_CUTOFFS = 100
@@ -202,7 +205,8 @@ def try_step(psi, H, dt, cutoff, maxdim, niter, shift, tables, cache,
             # under a non-Hermitian H the weight that is left out can grow
             # against the rest, so only what is at rounding is left out
             if tol > LEAK_BLIND or not hermitian:
-                made = _blocks.block_state(psi, keys, LEAK_BLIND,
+                made = _blocks.block_state(psi, keys, LEAK_BLIND if hermitian
+                                           else min(tol, LEAK_GROWING),
                                            BLIND_CUT*float(cutoff),
                                            dtype=complex)
             if made is None and hermitian:

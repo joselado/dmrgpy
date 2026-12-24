@@ -142,6 +142,10 @@ KPM_SECTOR_PROJECT = True
 # projection. The sketch puts at most 1e-3 there where maxm cuts; more is an
 # operator or a state of another charge.
 SKETCH_LOSS_MAX = 1e-2
+# The weight outside the sector below which a state without labels is in it:
+# rounding leaves 1e-15. Ten times the cutoff when that is larger, since the
+# truncation of the sum removes such a part anyway.
+SECTOR_LOSS = 1e-13
 # Rank tolerance of the real gauge of an MPO (_real_mpo): a bond whose real
 # span is smaller than its dimension at this tolerance is not taken, and the
 # solve stays complex, so no weak channel is ever cut to get a real MPO.
@@ -953,15 +957,26 @@ class Chain:
         if not _ma.sketchable(terms):
             return None
         if self.sector and sector is None:
-            # states of two sectors, or one on the dense sites, which can
-            # hold several: the projection would drop a part of the sum
-            of = self._grading().sector_of
-            first = of(terms[0][2])
-            if first is None or any(of(x) != first for _, _, x in terms[1:]):
+            # the projection would drop a part of a sum over two sectors, or
+            # of a state that holds two
+            sector = self._sector_of(terms[0][2])
+            if sector is None or any(self._sector_of(x) != sector
+                                     for _, _, x in terms[1:]):
                 return None
         out = _ma.sketched_sum(terms, cutoff=cutoff, maxdim=maxdim,
                                rng=self._stream if rng is None else rng)
         return self._in_sector(out, terms[0][2], sector)
+
+    def _sector_of(self, x):
+        """The sector of the state x, off its labels, or by its weight in the
+        sector of the chain; None for a state that holds more"""
+        grading = self._grading()
+        sector = grading.sector_of(x)
+        if sector is None:
+            grading.project(x.copy())
+            if grading.last_loss < max(SECTOR_LOSS, 10*self.cutoff):
+                sector = [(k, int(v)) for k, v in self.sector]
+        return sector
 
     def _in_sector(self, out, x, sector=None):
         """out projected on `sector`, by default that of the state x; None

@@ -74,8 +74,8 @@ STAT_TOL = 0.05
 # The band [emin, emax] is mapped onto [-BAND_FRACTION, BAND_FRACTION] of
 # the Chebyshev interval, a margin for the DMRG estimates of the edges.
 BAND_FRACTION = 0.9
-# On ED the axis also reaches this many broadenings beyond the band.
-DELTAS = 3
+# On ED the half width of the axis is at least this many broadenings.
+DELTAS = 5
 # ED takes the full spectrum up to this dimension, and a stochastic trace
 # with dense random vectors above it.
 ED_FULL_DIM = 4096
@@ -302,12 +302,11 @@ def _moments_purified(self, h, delta):
 
 def _axis(emin, emax, delta=0.):
     """Centre and scale of the Chebyshev axis: x = (E - centre)/scale. The
-    axis reaches DELTAS*delta beyond the band, since a level at its edge has
-    the width delta (a sector can hold one level only)."""
-    emin, emax = emin - DELTAS*delta, emax + DELTAS*delta
+    scale is at least DELTAS*delta, since a level has the width delta (a
+    sector can hold one level only)."""
     width = max(emax - emin, 1e-12)
     centre = 0.5*(emin + emax)
-    scale = 0.5*width/BAND_FRACTION
+    scale = max(0.5*width/BAND_FRACTION, DELTAS*delta)
     return centre, scale
 
 
