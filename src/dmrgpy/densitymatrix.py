@@ -14,23 +14,21 @@ def reduced_dm(self,i=0,mode="DMRG"):
     # entropy). resolve_mode() answers "DMRG" on a julia_live chain that
     # asks for nothing else, so this costs that backend nothing.
     if resolve_mode(self,mode=mode)=="ED":
-        # No ED implementation exists (grep edtk/: there is no
-        # reduced_dm there), and this function is session-only, so
-        # without this guard an ED State reached self._session and died
-        # with the opaque "'State' object has no attribute 'cpp_handle'"
-        # -- the very symptom get_distribution's own get_mode() fix
-        # quotes. Say what happened instead, in that method's wording.
-        # Note reduced_dm_projective() below *does* work under ED and is
-        # what get_site_entropy/get_pair_entropy use, but it is not a
-        # drop-in: its basis is the projector list ([N,Cdag] /
-        # [Sz+1/2,S+]), so its diagonal comes out in the opposite order
-        # from ITensor's (empty,occupied) convention.
-        raise NotImplementedError(
-            "get_rdm has no ED implementation (the reduced density "
-            "matrix is read off an MPS bond, and the ED backend has no "
-            "MPS). Note mode.py routes to ED on its own when the "
-            "requested C++ extension is unavailable, or for "
-            "itensor_version=3 on a chain with fewer than 3 sites.")
+        # the last matrix of the site arrays of the state, in the order of
+        # their local states, which is that of the MPS backends
+        A = _ed_arrays(self,self.get_gs(mode="ED"))
+        i = range(len(A))[i]
+        L = np.ones((1,1))
+        for a in A[:i]:
+            L = np.einsum("ab,asc,bsd->cd",L,a.conj(),a,optimize=True)
+        R = np.ones((1,1))
+        for a in A[:i:-1]:
+            R = np.einsum("cd,asc,bsd->ab",R,a.conj(),a,optimize=True)
+        dm = np.einsum("ab,asc,btd,cd->ts",L,A[i].conj(),A[i],R,optimize=True)
+        n2 = np.trace(dm).real
+        if not n2>0.0: raise ValueError("get_rdm: the chain's state has "
+                "zero norm, so it has no density matrix")
+        return dm/n2
     wf = self.get_gs() # compute ground state
     # A density matrix of the ray: every backend's reduced_dm divided the
     # state by <wf|wf> rather than by its square root, a no-op only while
@@ -109,14 +107,17 @@ def _string(site):
 def _ed_arrays(self,wf):
     """The site arrays of an ED state: its vector as a tensor with one leg
     per site, split by QR. The first mode is the fastest index of the basis
-    of the fermionic chains, and the first site is the slowest one on the
-    other chains."""
+    of the fermionic chains, and so is the first site of a spin chain; it is
+    the slowest one on the other chains."""
     from .fermionchain import (Spinful_Fermionic_Chain,
                                Spinful_Fermionic_Chain_Native)
     from .mixedchain import Mixed_Spin_Fermion_Chain
     from .bosonchain import Bosonic_Chain
     from .parafermionchain import Parafermionic_Chain
-    known = {Spinful_Fermionic_Chain:"modes",
+    from .fermionchain import Fermionic_Chain
+    from .spinchain import Spin_Chain
+    known = {Spin_Chain:"reversed", Fermionic_Chain:"modes",
+             Spinful_Fermionic_Chain:"modes",
              Spinful_Fermionic_Chain_Native:"modes",
              Mixed_Spin_Fermion_Chain:"sites", Bosonic_Chain:"sites",
              Parafermionic_Chain:"sites"}
@@ -135,6 +136,9 @@ def _ed_arrays(self,wf):
         full = np.zeros(int(np.prod(dims)),dtype=v.dtype)
         full[np.asarray(cols)] = v
         v = full
+    if known[type(self)]=="reversed":
+        # and the local states go from m=-S to S, those of an MPS from S
+        v = v[::-1].reshape(dims[::-1]).transpose(range(len(dims)-1,-1,-1))
     if known[type(self)]=="modes":
         m = int(round(np.log2(len(v))))
         v = v.reshape([2]*m).transpose(range(m-1,-1,-1)).reshape(-1)

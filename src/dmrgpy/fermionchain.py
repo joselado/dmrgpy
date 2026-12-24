@@ -234,10 +234,11 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
                              "got %r" % (name,ns,k))
     groundstate.require_hamiltonian(self)
     if getattr(self,"conserved_sector",None):
-        raise NotImplementedError(
-            "get_gr: a conserved sector is set (%s), and c_j^dag|GS> and "
-            "c_i|GS> are in other sectors; clear it with "
-            "set_conserved_sector()" % (self.conserved_sector,))
+        # c_j^dag|GS> and c_i|GS> are in other sectors
+        from .sectorpair import without_sector
+        mode = self.get_mode(mode=mode)
+        return get_gr(without_sector(self,mode),es=es,delta=delta,i=i,j=j,
+                      mode=mode)
     mode = self.get_mode(mode=mode)
     if not self.is_hermitian(self.hamiltonian):
         raise NotImplementedError("get_gr: the retarded Green's function "

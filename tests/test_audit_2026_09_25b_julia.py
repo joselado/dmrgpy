@@ -319,26 +319,23 @@ def test_julia_kpm_same_vector_test_is_relative(version):
 # ---------------------------------------------------------------- lead
 
 @pytest.mark.parametrize("version", JULIA + [_backend("python")])
-def test_ed_requests_for_mps_only_quantities_raise_on_every_backend(version):
-    """get_rdm and the bond entropy have no ED implementation. On julia_live
-    get_rdm(mode="ED") returned the DMRG matrix and, with sc.mode="ED",
-    both died with "'State' object has no attribute 'jlmps'"; they now
-    raise NotImplementedError there as on v3 and "python". The site entropy
-    has an ED route and keeps it, and the DMRG bond entropy still answers."""
+def test_ed_requests_for_mps_quantities_on_every_backend(version):
+    """get_rdm and the bond entropy of an ED state, on a chain of every
+    backend. On julia_live get_rdm(mode="ED") returned the DMRG matrix and,
+    with sc.mode="ED", both died with "'State' object has no attribute
+    'jlmps'"; since 2026-12-24 ED answers itself."""
     _require_julia(version)
     sc = spinchain.Spin_Chain(["S=1/2"]*N4, itensor_version=version)
     sc.set_hamiltonian(_ham4(sc))
     sc.maxm, sc.nsweeps = 16, 12
     _quiet(sc.gs_energy)
     s_bond = np.real(sc.get_bond_entropy(sc.get_gs(), 1, 2))
-    with pytest.raises(NotImplementedError):
-        sc.get_rdm(i=1, mode="ED")
+    rho = sc.get_rdm(i=1)
+    assert sc.get_rdm(i=1, mode="ED") == pytest.approx(rho, abs=1e-5)
     sc.mode = "ED"
     wf = sc.get_gs()
-    with pytest.raises(NotImplementedError):
-        sc.get_rdm(i=1)
-    with pytest.raises(NotImplementedError):
-        sc.get_bond_entropy(wf, 1, 2)
+    assert sc.get_rdm(i=1) == pytest.approx(rho, abs=1e-5)
+    assert sc.get_bond_entropy(wf, 1, 2) == pytest.approx(s_bond, abs=1e-5)
     s_site = np.real(sc.get_site_entropy(wf, 1))
     # the ED ground state's own bond-(1,2) entropy, from its Schmidt values:
     # sites 0..1 against 2..3 is a 4x4 reshape of the state vector in

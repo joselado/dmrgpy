@@ -13,6 +13,11 @@ import numpy as np
 # returns (0 as soon as one bond was unentangled), so it was removed.
 
 
+def _is_ed_state(wf):
+    from .edtk.edchain import State
+    return isinstance(wf,State)
+
+
 def compute_entropy_single(self,psi,b=1):
     """Compute entanglement entropy in a bond"""
     # Bond b is the cut between sites b-1 and b, so with sites indexed
@@ -26,24 +31,10 @@ def compute_entropy_single(self,psi,b=1):
         raise IndexError("bond %s is out of range: this chain has %d "
                 "sites, so its bonds are 1..%d (bond b is the cut "
                 "between sites b-1 and b)"%(repr(b),self.ns,self.ns-1))
-    from .mode import resolve_mode
-    if resolve_mode(self)=="ED":
-        # MPS-only, like the rest of this function: there is no ED
-        # implementation of the bond entropy (the ED object has no MPS to
-        # cut). Say so, instead of handing an ED State to
-        # self._session and failing with the opaque "'State' object has
-        # no attribute 'cpp_handle'" -- same treatment as
-        # Many_Body_Chain.get_distribution_moments. Ahead of the
-        # julia_live branch, which used to come first and so failed the
-        # same way on 'jlmps' (2026-09-25 hole hunt 25b, lead
-        # session-julia-ed-guard-carveout-rdm-bond-entropy).
-        raise NotImplementedError(
-            "the bond entanglement entropy has no ED implementation (it "
-            "cuts an MPS bond, and the ED backend has no MPS). Note "
-            "mode.py routes to ED on its own when the requested C++ "
-            "extension is unavailable, or for itensor_version=3 on a "
-            "chain with fewer than 3 sites. Use get_site_entropy/"
-            "get_pair_entropy, which do have an ED route.")
+    if _is_ed_state(psi):
+        # the vector of the state as site arrays, cut as those of an MPS
+        from .densitymatrix import _ed_arrays
+        return _array_entropies(_ed_arrays(self,psi))[b-1]
     # The entropy belongs to the ray, so cut the normalized state: v2 and v3
     # take -sum w ln w over the raw Schmidt weights, and a state of norm^2 4
     # came out up to 3.5 too high there while "python" (which normalizes)
@@ -112,9 +103,12 @@ def all_bond_entropies(self,wf):
     the normalized state. One sweep on "python", where the centre moves one
     bond at a time and each bond is cut by the same two-site SVD as
     Chain.bond_entropy, and on v3, over the exported site arrays
-    (_array_entropies). v2, julia_live and ED keep the per-bond route (ED
-    raises there)."""
+    (_array_entropies), as on ED, over those of its vector. v2 and julia_live
+    keep the per-bond route."""
     from .mode import resolve_mode
+    if _is_ed_state(wf):
+        from .densitymatrix import _ed_arrays
+        return _array_entropies(_ed_arrays(self,wf))
     if not (ONE_SWEEP and self.itensor_version in ("python",3)
             and getattr(self,"ns",0)>=2 and resolve_mode(self)!="ED"):
         return np.array([wf.get_bond_entropy(b-1,b)
