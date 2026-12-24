@@ -4698,7 +4698,8 @@ blocks and the singular values of all blocks cut together. The block form
 and its environments are kept in the `env_cache` of the trajectory, and the
 caller sees a dense MPS after every step. The dense step runs in every other
 case, and where an estimate of the cost says that the bonds are still too
-small. The state after a truncated evolution is as far from a run at a
+small. A non-Hermitian H takes the block step too, with the Arnoldi
+exponential, and the Lindbladian of `clik.py` stays dense. The state after a truncated evolution is as far from a run at a
 larger bond dimension as that of the dense step (3.29e-6 against 3.28e-6
 in the infidelity on a 12-site Hubbard chain at `maxm=60`)
 (`tests/test_block_tdvp.py`).
