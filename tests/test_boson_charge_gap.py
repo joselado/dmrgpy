@@ -63,6 +63,14 @@ def test_attractive_bosons():
     assert c.get_charge_gap(d=-1, mode="ED") == pytest.approx(15, abs=1e-8)
 
 
+def test_nearly_degenerate_level():
+    """At mu = 1e-4 the empty chain is above the state of one boson per site
+    by 1e-4 per boson, which the levels per site must not hide"""
+    c = _bose_hubbard(0.0, 1e-4, maxnb=(10, 10))
+    assert c.get_charge_gap(d=1, mode="ED") == pytest.approx(U - 1e-4,
+                                                             abs=1e-8)
+
+
 def test_no_boson_above_the_highest_level():
     c = _bose_hubbard(0.3, 1.7, maxnb=(2, 2, 2))  # one per site at most
     with pytest.raises(ValueError):

@@ -153,12 +153,14 @@ def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     target is the reference, the lowest for d > 0 and the highest for
     d < 0. A level that holds N and N+1 then gives 0 for d = +1 and for
     d = -1, whatever superposition the solver returned."""
+    from . import groundstate
     from .multioperatortk.staticoperator import symbolic
     h0 = symbolic(mbo.hamiltonian)
     if lagrange is None: lagrange = _penalty_start(mbo,e0)
-    scale = _penalty_scale(mbo,e0) # read before any penalty
-    lam_max = PENALTY_SCALE_LIMIT*scale
-    tol = DEGENERACY_TOL*scale
+    # both read before any penalty; the norms of the boson operators bound
+    # the penalty and would make the window of a degenerate level too wide
+    lam_max = PENALTY_SCALE_LIMIT*_penalty_scale(mbo,e0)
+    tol = DEGENERACY_TOL*groundstate.energy_scale(mbo,e0)
     nint = int(round(n0))
     ref = nint
     if d!=0:
