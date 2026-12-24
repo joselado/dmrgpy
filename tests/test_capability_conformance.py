@@ -666,6 +666,7 @@ NO_PROBE = {
     "infinite.idmrg": "infinite chain: to write, against exact energies",
     "infinite.vev": "infinite chain: to write",
     "infinite.excitations": "infinite chain: to write",
+    "infinite.entanglement": "infinite chain: to write",
     "infinite.spectral_weights": "infinite chain: to write",
     "infinite.local_gap": "infinite chain: to write",
     "infinite.dynamical_correlator": "infinite chain: to write",

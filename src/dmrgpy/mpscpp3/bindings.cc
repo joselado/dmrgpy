@@ -583,6 +583,39 @@ PYBIND11_MODULE(_dmrgcpp, m)
                "disagreement between the two means the growth loop did not "
                "find its own local effective Hamiltonian's ground state; see "
                "Chain::idmrg_local_excitation_gap_detail's own comment.")
+        .def("idmrg_get_cell",[](Chain& self) {
+                py::list out;
+                int n = self.idmrg_cell_size();
+                for (int k=0;k<n;++k)
+                    {
+                    py::array_t<std::complex<double>> a(self.idmrg_cell_shape(k));
+                    auto const& x = self.idmrg_cell_tensor(k);
+                    std::copy(x.begin(),x.end(),a.mutable_data());
+                    out.append(a);
+                    }
+                return out;
+            }, "The gauge-consistent cell of a converged idmrg_ground_state() "
+               "as a list of (l,d,r) arrays -- see Chain::idmrg_cell_tensor.")
+        .def("idmrg_load_cell",[](Chain& self,
+                                  std::vector<std::vector<Cplx>> const& cell,
+                                  std::vector<std::vector<int>> const& shapes) {
+                self.idmrg_load_cell(cell,shapes);
+            }, py::arg("cell"),py::arg("shapes"),
+               "Holds an externally built cell (row-major tensors and their "
+               "(l,d,r) shapes) for idmrg_onsite_expectation/"
+               "idmrg_two_point_correlator -- see Chain::idmrg_load_cell.")
+        .def("idmrg_get_superblock",[](Chain& self) {
+                py::list out;
+                for (auto const& t : self.idmrg_superblock())
+                    {
+                    py::array_t<std::complex<double>> a(t.shape);
+                    std::copy(t.data.begin(),t.data.end(),a.mutable_data());
+                    out.append(a);
+                    }
+                return out;
+            }, "[HL(mpo,bra,ket), WL(l,in,out,r), WR(l,in,out,r), "
+               "HR(mpo,bra,ket)] of the last micro-step of "
+               "idmrg_ground_state() -- see Chain::idmrg_superblock.")
         .def("vms_onsite_expectation",[](Chain& self, std::string const& opname, int p) {
                 return self.vms_onsite_expectation(opname,p);
             }, py::arg("opname"),py::arg("p"),

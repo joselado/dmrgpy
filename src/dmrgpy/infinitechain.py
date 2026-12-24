@@ -287,6 +287,42 @@ def _transfer_spectral_radius(Es):
     return float(np.max(np.abs(w)))
 
 
+def _transfer_second_eigenvalue(cell):
+    """(|lambda_1|, |lambda_2/lambda_1|) of the transfer matrix of the
+    periodic tensors `cell`, plain (l, d, r) arrays. Dense up to
+    `idmrg._DENSE_EIG_MAX`, Arnoldi on the site tensors above it (see
+    `_transfer_spectral_radius`)."""
+    from .pyitensor import idmrg
+    chi = cell[-1].shape[2]
+    n = chi * chi
+    if n == 1:
+        return 1.0, 0.0
+    Es = idmrg._transfer_chain(cell, len(cell))
+    w = None
+    if n > idmrg._DENSE_EIG_MAX:
+        from scipy.sparse.linalg import ArpackError, LinearOperator, eigs
+
+        def matvec(x):
+            X = np.asarray(x).reshape(chi, chi)
+            for p in range(len(cell) - 1, -1, -1):
+                X = Es.apply_right(p, X)
+            return X.reshape(-1)
+
+        rng = np.random.default_rng(0)
+        v0 = rng.normal(size=n) + 1j * rng.normal(size=n)
+        try:
+            w = eigs(LinearOperator((n, n), dtype=complex, matvec=matvec),
+                     k=4, which="LM", tol=1e-12, maxiter=10000, v0=v0,
+                     ncv=min(n - 1, idmrg._ARPACK_NCV),
+                     return_eigenvectors=False)
+        except (ArpackError, ValueError):
+            w = None
+    if w is None:
+        w = np.linalg.eigvals(idmrg._compose_chain(Es).reshape(n, n))
+    a = np.sort(np.abs(w))[::-1]
+    return float(a[0]), float(a[1] / a[0])
+
+
 class _V3Uniform:
     """A grouped mixed-gauge VUMPS state of an itensor_version=3 chain as
     plain arrays: AL, AR of shape (D, d_g, D), C of shape (D, D), the
@@ -310,8 +346,10 @@ class Infinite_Many_Body_Chain:
     dynamical correlator (`td_dynamical_correlator`, itensor_version=
     "python" only -- see its own docstring for how it differs from
     `kpm_finite`), and the iMPS algebra (`apply_operator`, `overlap`,
-    `summps`, itensor_version="python" only, see the section comment
-    above `_require_ground_state`). No entanglement/entropy yet.
+    `summps`, see the section comment
+    above `_require_ground_state`), and the entanglement of a cut and the
+    correlation length (`get_bond_entropy`, `get_entanglement_spectrum`,
+    `get_correlation_length`).
 
     `itensor_version="python"` (default) or `3` -- the ITensor v3 C++
     backend (`mpscpp3/chain_session.h`'s `Chain::idmrg_ground_state`/
@@ -1241,11 +1279,180 @@ class Infinite_Many_Body_Chain:
             "itensor_version={!r}, gs_method={!r}".format(
                 self.itensor_version, self.gs_method))
 
+    # -- readers of the state: profiles, entanglement, correlation length --
+
+    def get_magnetization(self):
+        """(<Sx>, <Sy>, <Sz>) on the sites of the unit cell, an array of
+        shape (3, n_uc), as `Spin_Chain.get_magnetization` gives it per
+        site of a finite chain. For spin sites and spinful fermions (site
+        code 1). `vev` one by one, with its warnings."""
+        rows = []
+        for p in range(self.n_uc):
+            if self.site_types[p] == 1: # S+ = c^dag_up c_dn on this site
+                sp = complex(self.vev("S+", p))
+                rows.append((sp.real, sp.imag,
+                             complex(self.vev("Sz", p)).real))
+            else:
+                self._require_site_operator("get_magnetization", "Sz", p)
+                rows.append([complex(self.vev(name, p)).real
+                             for name in ("Sx", "Sy", "Sz")])
+        return np.array(rows, dtype=float).T
+
+    def get_density(self):
+        """The number of particles on each site of the unit cell, summed
+        over the spin on a spinful site: an array of n_uc numbers. Its mean
+        is the filling per site."""
+        out = []
+        for p in range(self.n_uc):
+            name = "Ntot" if self.site_types[p] == 1 else "N"
+            self._require_site_operator("get_density", name, p)
+            out.append(complex(self.vev(name, p)).real)
+        return np.array(out)
+
+    def _require_site_operator(self, caller, name, p):
+        """Raise ValueError when site p of the cell has no operator `name`."""
+        try:
+            self._pyitensor_sites().site_type(p + 1).matrix(name)
+        except (KeyError, ValueError):
+            raise ValueError(
+                "Infinite_Many_Body_Chain.{}: site {} of the unit cell has no "
+                "operator {!r}".format(caller, p, name)) from None
+
+    def _bond_weights(self, caller, p):
+        """The Schmidt weights (squared Schmidt values, sum 1, decreasing)
+        of the cut between site p of the cell and the next one."""
+        self._refuse_julia_live(caller)
+        if not (0 <= p < self.n_uc):
+            raise ValueError("{}: p must be in 0..{} (n_uc-1), got {!r}".format(
+                caller, self.n_uc - 1, p))
+        self._ensure_ground_state()
+        if self.gs_method == "idmrg":
+            if self._cell_is_dimerized():
+                self._warn_dimerized_cell(caller)
+            if self.itensor_version == 3:
+                w = self._session3.idmrg_cell_bond_weights()[p]
+            else:
+                from .pyitensor import idmrg
+                w = idmrg.cell_bond_weights(self._result)[p]
+        else:
+            self._warn_unconverged_vumps_state(caller)
+            state = (self._v3_tensors() if self.itensor_version == 3
+                     else self._vumps_result)
+            if isinstance(state.C, (list, tuple)): # one tensor per site
+                M = state.C[p]
+            elif p == self.n_uc - 1:
+                M = state.C
+            else: # a cut inside the grouped site
+                dl = int(np.prod([state.sites_uc.dim(q + 1)
+                                  for q in range(p + 1)]))
+                AC = np.tensordot(state.AL, state.C, axes=([2], [0]))
+                M = AC.reshape(AC.shape[0] * dl, -1)
+            w = np.linalg.svd(np.asarray(M), compute_uv=False)**2
+        w = np.maximum(np.asarray(w, dtype=float), 0.0)
+        return np.sort(w / w.sum())[::-1]
+
+    def get_entanglement_spectrum(self, p=0):
+        """The eigenvalues of the reduced density matrix of the half of the
+        chain to the left of the cut between site `p` of the unit cell and
+        the next site, in decreasing order and with sum 1. The cut between
+        two cells is `p=n_uc-1`. Both `gs_method`, on "python" and v3.
+
+        In a topological superconductor the MPS is one of the two states
+        that the fermion parity exchanges, and a warning says so: a state
+        of definite parity has every eigenvalue twice, at half its value."""
+        w = self._bond_weights("get_entanglement_spectrum", p)
+        self._warn_broken_parity("get_entanglement_spectrum")
+        return w
+
+    def get_bond_entropy(self, p=0):
+        """The von Neumann entropy -sum_i w_i log(w_i) (natural logarithm)
+        of `get_entanglement_spectrum(p)`, the infinite-chain counterpart of
+        the `get_bond_entropy` of a finite chain. At a critical point it
+        grows with `maxm` as (c/6) log(xi), with xi from
+        `get_correlation_length` and c the central charge."""
+        w = self._bond_weights("get_bond_entropy", p)
+        self._warn_broken_parity("get_bond_entropy")
+        w = w[w > 1e-16]
+        return float(max(0.0, -np.sum(w * np.log(w))))
+
+    def _transfer_cell(self, caller):
+        """(tensors, sites): the tensors whose tiling is the state, without
+        the bond directions that carry no weight, and the number of
+        physical sites that they cover."""
+        from .pyitensor import idmrg
+        state = self._python_state(caller)
+        if self.gs_method == "idmrg":
+            cell, n_cell = idmrg._correlator_cell(state)
+            return [idmrg._as_lpr(A) for A in cell], n_cell
+        return [np.asarray(state.AL)], self.n_uc
+
+    def _parity_transfer_radius(self, cell):
+        """The spectral radius of the transfer of the state against its
+        image under the fermion parity, relative to that of the state: 1
+        for a state with a parity, below 1 when the parity maps it to
+        another state. None on a chain without fermionic sites."""
+        from .pyitensor import idmrg
+        parity = self._cell_parities(len(cell))
+        if parity is None:
+            return None
+        flipped = [A * parity[k][None, :, None] for k, A in enumerate(cell)]
+        own = _transfer_spectral_radius(idmrg._transfer_chain(cell, len(cell)))
+        return _transfer_spectral_radius(idmrg._transfer_chain(
+            cell, len(cell), bra_list=flipped)) / own
+
+    def _warn_broken_parity(self, caller):
+        """Warn when a reader of the entanglement meets a state that breaks
+        the fermion parity (the topological phase of a superconductor)."""
+        if self._cell_parities(1) is None:
+            return
+        cell, _sites = self._transfer_cell(caller)
+        radius = self._parity_transfer_radius(cell)
+        if radius is not None and radius < 1.0 - 1e-6:
+            warnings.warn(
+                "Infinite_Many_Body_Chain.{}: the state is one of the two that "
+                "the fermion parity exchanges (a topological phase). A state "
+                "of definite parity has each eigenvalue of the entanglement "
+                "spectrum twice, at half its value, and an entropy larger by "
+                "log(2).".format(caller), RuntimeWarning, stacklevel=3)
+
+    def get_correlation_length(self):
+        """The longest correlation length of the state, in sites: every
+        connected correlator of local operators, the fermionic ones
+        included, decays at least as fast as exp(-r/xi). It is
+        -n/log|lambda|, with n the sites of the cell and lambda the largest
+        eigenvalue of its transfer matrix below the leading one, relative to
+        it. 0 for a product state, and `inf` when the leading eigenvalue is
+        degenerate (a superposition of ordered states). On a fermionic chain
+        whose state breaks the fermion parity, the correlators of odd
+        operators decay with the leading eigenvalue of the transfer with the
+        Jordan-Wigner string, which is counted too.
+
+        At a finite `maxm` a critical chain has a finite xi, which grows as
+        a power of `maxm`. In a gapped phase xi converges slowly and from
+        below, more slowly than the energy. Both `gs_method`, on "python"
+        and v3."""
+        self._refuse_julia_live("get_correlation_length")
+        cell, n_sites = self._transfer_cell("get_correlation_length")
+        if self.gs_method == "vumps":
+            self._warn_unconverged_vumps_state("get_correlation_length")
+        elif self._cell_is_dimerized():
+            self._warn_dimerized_cell("get_correlation_length")
+        lead, ratio = _transfer_second_eigenvalue(cell)
+        radius = self._parity_transfer_radius(cell)
+        if radius is not None and radius < 1.0 - 1e-6:
+            ratio = max(ratio, radius)
+        if ratio <= 1e-14:
+            return 0.0
+        if ratio >= 1.0 - 1e-10:
+            return float("inf")
+        return float(-n_sites / np.log(ratio))
+
     # -- iMPS algebra: apply an operator, overlap two states, sum two states --
     #
     # Thin public wrappers over pyitensor.idmrg's apply_mpo/imps_overlap/
     # imps_sum (gs_method="idmrg") and pyitensor.vumps's apply_mpo/imps_sum
-    # (gs_method="vumps"), itensor_version="python" only. The operator a
+    # (gs_method="vumps"). On itensor_version=3 the first family runs on the
+    # exported iDMRG cell and the second in C++. The operator a
     # caller hands apply_operator is an ordinary MultiOperator on the
     # central cell; `_cell_operator_mpo` turns it into the periodic W_bulk
     # list those functions take. The states those functions return
@@ -1277,10 +1484,8 @@ class Infinite_Many_Body_Chain:
         """The stored pyitensor state object (IDMRGResult/PeriodicMPS for
         gs_method="idmrg", VUMPSResult/UniformMPS for "vumps"), solving
         the ground state first if there is none yet. Shared argument
-        checking for apply_operator/overlap/summps: itensor_version=
-        "python" only (the C++ backend keeps its state inside its own
-        Chain and exposes none of these operations through this class),
-        and always the grouped VUMPS tensors (the per-site ones of the
+        checking for apply_operator/overlap/summps, on "python" and v3
+        (`_v3_state`): always the grouped VUMPS tensors (the per-site ones of the
         sequential solver, taken for n_uc>2 or a coupling reaching past one
         cell, are folded by pyitensor.vumps.grouped_state). A VUMPS state comes without the bond
         directions that carry no weight (pyitensor.vumps.resolved_state);
@@ -1290,7 +1495,7 @@ class Infinite_Many_Body_Chain:
         if self.itensor_version != "python":
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.{}: only itensor_version=\"python\" "
-                "and itensor_version=3 with gs_method=\"vumps\" are "
+                "and itensor_version=3 are "
                 "supported -- got itensor_version={!r}".format(
                     caller, self.itensor_version))
         if self.gs_method == "idmrg":
@@ -1306,28 +1511,32 @@ class Infinite_Many_Body_Chain:
             "-- only \"idmrg\" and \"vumps\"".format(caller, self.gs_method))
 
     def _v3_state(self, caller):
-        """The grouped VUMPS snapshot of an itensor_version=3 chain as
-        arrays (AL, AR, C, plus the pyitensor `sites_uc` that
+        """The state of an itensor_version=3 chain as arrays, solving the
+        ground state first if there is none yet. gs_method="vumps": the
+        grouped snapshot (AL, AR, C, plus the pyitensor `sites_uc` that
         `_cell_operator_mpo` needs), cut to the bond directions that carry
-        weight as on "python", solving the ground state first if there is
-        none yet. The iMPS algebra on v3 exists for
-        gs_method="vumps" only: the iDMRG unit cell lives in ITensor
-        objects inside the C++ Chain, with no accessor to export it or
-        to load a new one back, so gs_method="idmrg" raises."""
-        if self.gs_method != "vumps":
-            raise NotImplementedError(
-                "Infinite_Many_Body_Chain.{}: on itensor_version=3 the iMPS "
-                "algebra needs gs_method=\"vumps\" (the iDMRG cell of the "
-                "compiled backend cannot be exported or loaded back); use "
-                "itensor_version=\"python\" for gs_method=\"idmrg\", got "
-                "gs_method={!r}".format(caller, self.gs_method))
+        weight as on "python". gs_method="idmrg": the gauge-consistent cell
+        (Chain::idmrg_get_cell) as a pyitensor PeriodicMPS, on which the
+        kernels of "python" run."""
         self._ensure_ground_state()
+        if self.gs_method == "idmrg":
+            from .pyitensor import idmrg
+            from .pyitensor.index import Index
+            from .pyitensor.tensor import ITensor
+            sites_uc = self._pyitensor_sites()
+            cell = [np.ascontiguousarray(A)
+                    for A in self._session3.idmrg_get_cell()]
+            links = [Index(A.shape[0], tags="Link") for A in cell]
+            tensors = [ITensor((links[k], sites_uc.si(k % self.n_uc + 1),
+                                links[(k + 1) % len(cell)]), A)
+                       for k, A in enumerate(cell)]
+            return idmrg.PeriodicMPS(sites_uc, self.n_uc, tensors, 1.0)
         from .pyitensor import vumps
         return vumps.resolved_state(self._v3_grouped())
 
-    def _v3_grouped(self):
-        """The VUMPS tensors of the compiled session with the cell grouped
-        into one site, from the grouped solver or from the sequential one."""
+    def _v3_tensors(self):
+        """The VUMPS tensors of the compiled session: of the grouped cell, or
+        lists over its sites when the sequential solver ran."""
         from .pyitensor import vumps
         from .pyitensor.sites import SiteX
         sites_uc = SiteX(list(self.site_types))
@@ -1336,9 +1545,14 @@ class Infinite_Many_Body_Chain:
         except RuntimeError: # the state of the sequential solver
             AL, AR, C = self._session3.vms_get_snapshot()
             D, d_g = C[-1].shape[0], int(np.prod([a.shape[1] for a in AL]))
-            return vumps.grouped_state(vumps.UniformMPS(
-                sites_uc, self.n_uc, D, d_g, AL, AR, C, None, 1.0))
+            return vumps.UniformMPS(sites_uc, self.n_uc, D, d_g, AL, AR, C,
+                                    None, 1.0)
         return _V3Uniform(sites_uc, self.n_uc, D, d_g, AL, AR, C, 1.0)
+
+    def _v3_grouped(self):
+        """`_v3_tensors` with the cell grouped into one site."""
+        from .pyitensor import vumps
+        return vumps.grouped_state(self._v3_tensors())
 
     def _v3_session_with(self, state):
         """A fresh compiled Chain of this cell that holds `state` (AL, AR,
@@ -1373,6 +1587,16 @@ class Infinite_Many_Body_Chain:
             new._vumps_result = None
             new._session3 = self._v3_session_with(state)
             new._session3_has_vumps = True
+        elif self.itensor_version == 3: # an iDMRG cell, on a session of its own
+            from .pyitensor import idmrg
+            new._result = None
+            new._vumps_result = None
+            cell = [np.asarray(idmrg._as_lpr(A)) for A in state.cell_list]
+            new._session3 = self._make_cpp_chain()
+            new._session3.idmrg_load_cell(
+                [A.reshape(-1).tolist() for A in cell],
+                [list(A.shape) for A in cell])
+            new._session3_has_vumps = False
         elif self.gs_method == "idmrg":
             new._result = state
             new._vumps_result = None
@@ -1384,7 +1608,7 @@ class Infinite_Many_Body_Chain:
         new._gauge_mismatch = None
         new._cell_asymmetry = None
         new._excitation_env = None
-        if not isinstance(state, _V3Uniform):
+        if self.itensor_version != 3:
             new._session3 = None
             new._session3_has_vumps = False
         eta = complex(state.eta)
@@ -1580,8 +1804,8 @@ class Infinite_Many_Body_Chain:
         (pyitensor.vumps.apply_mpo), and itensor_version=3 under
         gs_method="vumps" (Chain::vumps_apply_mpo), on the grouped cell of
         any n_uc and any reach of the couplings. itensor_version=3 with
-        gs_method="idmrg" raises NotImplementedError. `cutoff`/`maxdim` default to this chain's
-        own `cutoff`/`maxm`; an operator whose MPO bond dimension is above
+        gs_method="idmrg" runs the kernels of "python" on its own cell.
+        `cutoff`/`maxdim` default to this chain's own `cutoff`/`maxm`; an operator whose MPO bond dimension is above
         1 (a two-site gate) grows the bond dimension by that factor, and
         truncating it back to a `maxdim` that discards more than about
         1e-4 of weight raises RuntimeError (the gauge fixing cannot hold
@@ -1610,7 +1834,7 @@ class Infinite_Many_Body_Chain:
         norm_w, norm_self = self._cell_norm(result, W_bulk, opnorm)
         eta = norm_w / norm_self
         W_bulk[0] = ITensor(W_bulk[0].inds, W_bulk[0].array / np.sqrt(norm_w))
-        if self.itensor_version == 3:
+        if self.itensor_version == 3 and self.gs_method == "vumps":
             apply = self._v3_session_with(result).vumps_apply_mpo
             out = self._canonicalized(
                 "apply_operator",
@@ -1726,8 +1950,8 @@ class Infinite_Many_Body_Chain:
         the parity exchanges, with the same averages of every operator
         that conserves it, so they are one state of the fermions.
 
-        itensor_version="python" (both gs_method) and itensor_version=3
-        (gs_method="vumps"). Under gs_method="idmrg" the two
+        itensor_version="python" and 3, both gs_method. Under
+        gs_method="idmrg" the two
         gauge-consistent cells are compared; under gs_method="vumps" the
         two grouped left-canonical tensors AL (of the grouped cell, see
         apply_operator). Both chains must have the same gs_method and the
@@ -1794,7 +2018,7 @@ class Infinite_Many_Body_Chain:
         well-posed case needs a state rescaled by hand, as the imps_sum
         examples do. Any other failure of the underlying function
         propagates with its own message. itensor_version="python" (both gs_method) and
-        itensor_version=3 (gs_method="vumps"), same gs_method
+        itensor_version=3, same gs_method
         and unit cell on both chains (ValueError otherwise); `cutoff`/
         `maxdim` default to this chain's own `cutoff`/`maxm`."""
         self._refuse_julia_live("summps")
@@ -1804,7 +2028,7 @@ class Infinite_Many_Body_Chain:
             cutoff = self.cutoff
         if maxdim is None:
             maxdim = self.maxm
-        if self.itensor_version == 3:
+        if self.itensor_version == 3 and self.gs_method == "vumps":
             if state_a.AL.shape[1] != state_b.AL.shape[1]:
                 raise ValueError(
                     "Infinite_Many_Body_Chain.summps: grouped physical "
@@ -2230,20 +2454,11 @@ class Infinite_Many_Body_Chain:
         at least as fast as growing the finite chain itself does. Costs
         d**(2*window) more in local Hilbert space dimension per extra site
         pair (d = the physical dimension), so window>2-3 gets expensive
-        quickly for d>2 (e.g. S=1). Only `n_uc=1` is supported for
-        `window>0` (raises NotImplementedError otherwise -- see
-        pyitensor.idmrg.local_excitation_gap_windowed's own docstring for
-        why n_uc=2 needs sublattice-position bookkeeping not implemented
-        yet).
+        quickly for d>2 (e.g. S=1). A cell of two sites is inserted whole,
+        so an odd `window` is rounded up there, with a warning.
 
-        Requires `gs_method="idmrg"` on either backend. `window=0` is
-        supported on both `itensor_version="python"` (pyitensor.idmrg.
-        local_excitation_gap) and `itensor_version=3` (its C++ port,
-        Chain::idmrg_local_excitation_gap). `window>0` is
-        `itensor_version="python"` only: pyitensor.idmrg.
-        local_excitation_gap_windowed is explicitly a prototype rather than
-        stable API (see its own docstring), so it was deliberately left out
-        of the v3 port rather than pinned down in C++ first."""
+        Requires `gs_method="idmrg"`, on `itensor_version="python"` and 3
+        with the same results."""
         self._refuse_julia_live("local_excitation_gap")
         if self.gs_method != "idmrg":
             raise NotImplementedError(
@@ -2251,35 +2466,26 @@ class Infinite_Many_Body_Chain:
                 "gs_method=\"idmrg\" is supported -- see "
                 "pyitensor.idmrg.local_excitation_gap's own docstring")
         self._require_ground_state("local_excitation_gap")
-        if self.itensor_version == 3:
-            if window != 0:
-                raise NotImplementedError(
-                    "Infinite_Many_Body_Chain.local_excitation_gap: "
-                    "window>0 is supported only for "
-                    "itensor_version=\"python\" -- "
-                    "pyitensor.idmrg.local_excitation_gap_windowed is a "
-                    "prototype, not stable API, and was deliberately not "
-                    "ported to the v3 C++ backend")
-            self._ensure_ground_state()
-            gap, e0_fresh, e0_stored = \
-                self._session3.idmrg_local_excitation_gap_detail(niter)
-            _warn_if_growth_missed_local_ground_state(e0_fresh, e0_stored)
-            return gap
-        if self.itensor_version != "python":
+        if self.itensor_version not in ("python", 3):
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.local_excitation_gap: only "
                 "itensor_version=\"python\" and itensor_version=3 are "
                 "supported, got {!r}".format(self.itensor_version))
         self._ensure_ground_state()
         from .pyitensor import idmrg
+        v3 = self.itensor_version == 3
         if window == 0:
-            gap, e0_fresh, e0_stored = idmrg.local_excitation_gap(
-                self._result, niter=niter, detail=True)
+            gap, e0_fresh, e0_stored = (
+                self._session3.idmrg_local_excitation_gap_detail(niter) if v3
+                else idmrg.local_excitation_gap(self._result, niter=niter,
+                                                detail=True))
             _warn_if_growth_missed_local_ground_state(e0_fresh, e0_stored)
             return gap
+        superblock = (
+            idmrg.superblock_from_arrays(*self._session3.idmrg_get_superblock())
+            if v3 else self._result.local_superblock)
         return idmrg.local_excitation_gap_windowed(
-            self._result, self._h_intra.op, self._h_inter.op, self.site_types,
-            self.n_uc, window=window, niter=niter)
+            superblock, self.n_uc, window=window, niter=niter)
 
     def kpm_finite(self, opname_i, p_i, opname_j, r, n_window,
                    window_chain_kwargs=None, **kwargs):

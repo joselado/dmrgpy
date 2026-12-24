@@ -661,9 +661,8 @@ def _tfim_chain(J=1.0, h=2.0, maxm=12, maxiter=200, etol=1e-10):
 # each side instead of just re-diagonalizing the frozen 2-site block --
 # window=0 (the default) reduces to exactly local_excitation_gap above;
 # window>0 measurably tightens the gap at the cost of an exponentially
-# larger local Hilbert space (d**(2*window) more), and is only supported
-# for n_uc=1 (see local_excitation_gap_windowed's own docstring for why
-# n_uc=2 isn't handled yet).
+# larger local Hilbert space (d**(2*window) more). Both backends and the
+# cell of two sites: tests/test_infinite_readers.py.
 
 def test_local_excitation_gap_windowed_improves_accuracy_for_polarized_xx_chain():
     """D=1 sanity check, exact answer known (see
@@ -700,34 +699,6 @@ def test_local_excitation_gap_windowed_matches_finite_size_tfim_gap():
     sc.set_hamiltonian(hf)
     finite_gap = sc.get_gap(mode="ED")
     assert local_gap == pytest.approx(finite_gap, abs=0.05)
-
-
-def test_local_excitation_gap_windowed_rejects_n_uc2():
-    """local_excitation_gap_windowed needs to know which sublattice
-    position each extra inserted site takes, which isn't tracked for
-    n_uc=2 -- see its own docstring."""
-    j_strong, j_weak = 1.0, 0.4
-    ic = infinitechain.Infinite_Spin_Chain(["1/2", "1/2"])
-    ic.gs_method = "idmrg"
-    h = (j_strong * (ic.SxC[0] * ic.SxC[1] + ic.SyC[0] * ic.SyC[1] + ic.SzC[0] * ic.SzC[1])
-         + j_weak * (ic.SxC[1] * ic.SxR[0] + ic.SyC[1] * ic.SyR[0] + ic.SzC[1] * ic.SzR[0]))
-    ic.maxm, ic.maxiter, ic.etol = 10, 50, 1e-9
-    ic.set_hamiltonian(h)
-    with pytest.raises(NotImplementedError):
-        ic.local_excitation_gap(window=1)
-
-
-def test_local_excitation_gap_windowed_itensor_version3_not_implemented():
-    """window>0 is deliberately NOT ported to the v3 C++ backend --
-    idmrg.local_excitation_gap_windowed is an explicit prototype rather
-    than stable API (see its own docstring), so it stays
-    itensor_version="python"-only even though window=0 is now supported
-    on both backends."""
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=3)
-    ic.gs_method = "idmrg"
-    ic.set_hamiltonian(ic.SxC[0] * ic.SxR[0] + ic.SyC[0] * ic.SyR[0] - 2.0 * ic.SzC[0])
-    with pytest.raises(NotImplementedError):
-        ic.local_excitation_gap(window=1)
 
 
 # -- Jordan-Wigner threading in idmrg._term_site_matrices --
