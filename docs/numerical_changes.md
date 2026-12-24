@@ -6773,3 +6773,8 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `submode="KPM"` of a non-Hermitian H with $H^T=H$ and $A^T=B$ takes half
   of the vectors for the same moments. A curve that `kpmmaxm` truncates moves
   inside its truncation error, by 3e-5 of its peak on 12 sites at 40.
+- `get_excited_states(n>1)` of a non-Hermitian H on v3 and `"python"`: the
+  states of a search that `maxm` truncates are now brought to the best ones
+  of that bond dimension. On 10 sites at `maxm=30` the energies were 1e-4 to
+  2e-4 off against ED and are 1e-9 off
+  (`tests/test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`).

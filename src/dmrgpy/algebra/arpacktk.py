@@ -103,7 +103,8 @@ def _weighted_sum(self, wfs, coefs):
     sector: the session's exact sum (sum_mps_weighted(method="exact"),
     the direct sum truncated once), in groups of EXACT_SUM_GROUP, since
     the coefficients of a Ritz vector of non-orthogonal states cancel and
-    the default sums floor at about 1e-8 of the inputs. In a sector (v3
+    the default sums floor at about 1e-8 of the inputs. The sketch, the
+    default, is linear in their number and takes all of them at once. In a sector (v3
     refuses the exact sum there): the session's default sum. Elsewhere
     (ED vectors, which it sums exactly, v2 and julia_live): the generic
     pairwise +."""
@@ -117,10 +118,13 @@ def _weighted_sum(self, wfs, coefs):
             h = session.sum_mps_weighted([w.cpp_handle for w in wfs], coefs)
             return MPS(self, cpp_handle=h).copy()
         handles = [w.cpp_handle for w in wfs]
+        group = EXACT_SUM_GROUP
+        if getattr(self, "compress_method", None) != "deterministic":
+            group = len(handles)
         while len(handles) > 1:
             out = []
-            for k in range(0, len(handles), EXACT_SUM_GROUP):
-                hs, cs = handles[k:k + EXACT_SUM_GROUP], coefs[k:k + EXACT_SUM_GROUP]
+            for k in range(0, len(handles), group):
+                hs, cs = handles[k:k + group], coefs[k:k + group]
                 out.append(session.sum_mps_weighted(hs, cs, method="exact"))
             handles, coefs = out, [1.0] * len(out)
         if coefs[0] != 1.0:
@@ -130,6 +134,25 @@ def _weighted_sum(self, wfs, coefs):
     for w, c in zip(wfs[1:], coefs[1:]):
         out = out + c * w
     return out
+
+
+def _overlaps(wfs, w):
+    """The array of <v|w> for v in wfs. On "python" one environment is built
+    for the whole list (pyitensor.mpsalgebra.overlap_matrix)."""
+    chain = getattr(w, "MBO", None)
+    if getattr(w, "cpp_handle", None) is not None and \
+            getattr(chain, "itensor_version", None) == "python":
+        from ..nhlevels import _gram
+        return np.asarray(_gram(list(wfs), [w]))[:, 0].astype(complex)
+    return np.array([v.dot(w) for v in wfs], dtype=complex)
+
+
+def _combination(wfs, coefs):
+    """sum_k coefs[k]*wfs[k] without the zero terms, in one sum on MPS"""
+    terms = [(c, w) for c, w in zip(coefs, wfs) if c != 0]
+    if not terms: return 0. * wfs[0]
+    return _weighted_sum(getattr(wfs[0], "MBO", None),
+                         [w for _, w in terms], [c for c, _ in terms])
 
 
 def _ritz_order(which, theta, e=None):
@@ -268,9 +291,8 @@ def arnoldi_extend(self, Op, V, H, resid, rnorm, k, npsteps,
         if wfskip:
             for s in wfskip:
                 w = w - s.dot(w) * s
-        coeffs = np.array([Vout[i].dot(w) for i in range(j + 1)], dtype=complex)
-        r = w
-        for i in range(j + 1): r = r - coeffs[i] * Vout[i]
+        coeffs = _overlaps(Vout, w)
+        r = _combination([w] + Vout, [1.] + list(-coeffs))
         if j > 0: Hnew[j, j - 1] = hsub
         Hnew[:j + 1, j] = coeffs
         wnorm = np.sqrt(abs(w.dot(w)))
@@ -284,8 +306,8 @@ def arnoldi_extend(self, Op, V, H, resid, rnorm, k, npsteps,
                 if wfskip:
                     for s in wfskip:
                         r = r - s.dot(r) * s
-                s = np.array([Vout[i].dot(r) for i in range(j + 1)], dtype=complex)
-                for i in range(j + 1): r = r - s[i] * Vout[i]
+                s = _overlaps(Vout, r)
+                r = _combination([r] + Vout, [1.] + list(-s))
                 Hnew[:j + 1, j] += s
                 rnorm2 = np.sqrt(abs(r.dot(r)))
                 prev = rnorm1
@@ -474,10 +496,8 @@ def apply_shifts(V, H, resid, shifts, kev, B=None):
     p = len(shifts)
     Vnew = []
     for i in range(kev + 1):
-        wf = Q[0, i] * V[0]
-        for j in range(1, min(kplusp, i + p + 1)):
-            wf = wf + Q[j, i] * V[j]
-        Vnew.append(wf)
+        m = min(kplusp, i + p + 1)
+        Vnew.append(_combination(V[:m], Q[:m, i]))
     betak = Hc[kev, kev - 1]
     sigmak = Q[kplusp - 1, kev - 1]
     resid_new = sigmak * resid
@@ -562,10 +582,7 @@ def mpsiram(self, H, which="SR", nev=1, ncv=None, tol=1e-8, maxiter=200,
     wfs = []
     for i in range(nsel):
         y = Y_sel[:, i]
-        wf = y[0] * V[0]
-        for j in range(1, len(V)):
-            wf = wf + y[j] * V[j]
-        wfs.append(wf.normalize())
+        wfs.append(_combination(V, y).normalize())
     es = np.array([wf.aMb(H, wf) for wf in wfs])
     # most-wanted first (Y_sel's last column was the most wanted)
     return es[::-1], wfs[::-1]

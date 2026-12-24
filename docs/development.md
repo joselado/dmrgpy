@@ -3859,8 +3859,15 @@ Notable, deliberate implementation details (not bugs to "fix"):
   search for n+6 levels with `ncv=40`, then `arpacktk.rayleigh_ritz`, the
   diagonalization of $H$ in the span of the states with their measured
   overlap matrix (floored at 1e-10 of its largest eigenvalue, vectors
-  formed by the exact MPS sum in groups of four, order by the Ritz tie
-  window of NH-DMRG), and the n lowest kept. It sends the chain's sweep
+  formed by one sketched MPS sum, order by the Ritz tie
+  window of NH-DMRG), and the n lowest kept. The orthogonalization, the
+  implicit shifts and the Ritz vectors are each one weighted sum
+  (`arpacktk._combination`) and not one sum per basis vector. On v3 and
+  `"python"` a state whose residual is above 1e-6 then takes six half-sweeps
+  of the resolvent at its own energy (`excited._polish`): the vectors of the
+  Krylov space need a larger bond dimension than the levels, and at
+  `maxm=30` on a 10-site chain the search alone was 1e-4 off where the levels
+  are now 1e-10 off. It sends the chain's sweep
   parameters to the session, caps the Krylov size by the dimension of the
   space (of the conserved sector, counted on the ED object up to 10^4
   states), keeps on `"python"` in a sector only the directions of the

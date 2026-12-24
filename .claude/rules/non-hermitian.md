@@ -141,6 +141,12 @@ below.
   |lambda_0| only, and do NOT judge by nk*dt times the gap
   (`test_audit_2026_12_23_lindblad10.py::test_a_steady_state_that_is_not_reached_is_warned`,
   `::test_near_the_identity_lambda_0_is_second_order_in_the_error`).
+- The Arnoldi search of `get_excited_states` makes every linear combination
+  of its basis in one sum (`arpacktk._combination`), and a state it leaves
+  above 1e-6 takes steps of the resolvent at its own energy
+  (`excited._polish`). Do NOT read the accuracy at a small maxm off the
+  search alone
+  (`test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`).
 - The recursive generalized Arnoldi search deflates in the inner product
   of M, with <s|M|s> = 1; do NOT normalize <s|s> = 1 there, which returned
   one level three times for 0.01*M
