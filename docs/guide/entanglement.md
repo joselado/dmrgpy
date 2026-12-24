@@ -100,10 +100,11 @@ term of $H$ couples them. Same availability as the site entropy.
 At $T>0$ the chain is in a mixed state, and $S_i$ alone also counts the
 thermal entropy. The mutual information is still a measure of the
 correlations, and with `T=` it is that of the
-[thermal state](thermal-averages.md), as is $\rho_i$:
+[thermal state](thermal-averages.md), as is $\rho_i$. On a chain of up to
+2000 states `mode="ED"` gives the exact values:
 
 ```python
-mi = sc.get_mutual_information(i=0, j=5, T=0.5)   # mode="ED" for the exact one
+mi = sc.get_mutual_information(i=0, j=5, T=0.5)
 rho = sc.get_rdm(i=0, T=0.5)
 ```
 
