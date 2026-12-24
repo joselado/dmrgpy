@@ -83,7 +83,9 @@ that must not change the answer (units, order of the sites, gauge), hunts 13
 and 14 followed states and chains through a sequence of calls, and hunt 15 read
 every stored answer and its key. The full suite was not run on
 these commits. Its durable rules are in the rule files, each
-with its test in `tests/test_audit_2026_12_23_*.py`. One more record is not
+with its test in `tests/test_audit_2026_12_23_*.py`. The record
+`docs/audit_2026_12_24_review.md` is the review of the night of 2026-12-24
+(11 findings, all fixed or refused). One more record is not
 a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below).
@@ -177,11 +179,6 @@ Left open on 2026-12-23, by part of the code:
   `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
   truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
   exception instead of keeping the start.
-- **TASK on a weakly entangled state** (found 2026-12-24). The one-site
-  tangent space misses part of the excitation, and the spread of the pole can
-  sit just below the broadening, so nothing warns: 12 percent of the peak on 5
-  spins with one magnon, up to 30 percent in 6 of 171 random curves.
-  `pad_bonds="full"` is exact there. `POLE_SPREAD` was not moved.
 - **Decay rates of a Lindbladian** (2026-12-24). The levels after the steady
   state are 1 to 10 percent off at `nk=28` and 60 on random 2 and 3 site
   chains, while the default residual reads 1e-6; `exact_residuals=True` reads
@@ -204,6 +201,11 @@ Left open on 2026-12-23, by part of the code:
   the probes has two cuts that were not taken (an early stop, one probe for an
   SU(2) symmetric H); a session in a sector refuses a term with more than four
   factors Sx or Sy.
+- **Truncated ground states.** Where `maxm` cuts, the sweeps have several
+  minima and no warning says so: a Kondo chain of 4 cells at `maxm=24` stops
+  1.7e-3 to 1.1e-2 above the level, by the start, in a sector and without
+  one, on v3 and `"python"` (2026-12-24). It is exact at `maxm=48`, and
+  `gs_energy_fluctuation()` is 0.1 there. More noise or sweeps do not help.
 - **NRG certificates.** `cut_ratio` does not separate good curves from bad
   ones. A run at keep/2 of the twist with the smallest ratio would, at about 2
   percent of a call with `nz=8` by a count of states, not measured.

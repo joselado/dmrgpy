@@ -185,6 +185,20 @@ $\langle\psi_L|$. So their heights are not those of the KPM.
 
 See `examples/non_hermitian/nhkpm_v3_VS_ED`.
 
+The retarded Green's function `get_gr` takes the left ground state as the
+bra,
+
+$$G^R_{ij}(\omega)=\frac{\langle\psi_L|c_i\,(z-H+E_0)^{-1}c_j^\dagger|\psi_R\rangle
++\langle\psi_L|c_j^\dagger\,(z+H-E_0)^{-1}c_i|\psi_R\rangle}
+{\langle\psi_L|\psi_R\rangle},\qquad z=\omega+i\delta.$$
+
+For $H=\sum_{ab}T_{ab}c_a^\dagger c_b$ this is $[(z-T)^{-1}]_{ij}$, the
+Green's function of the non-Hermitian hopping matrix:
+
+```python
+w, G = fc.get_gr(i=0, j=0, delta=0.3, es=np.linspace(-3., 3., 21))
+```
+
 ## Calls of the other pages
 
 These calls of the Hermitian pages also take a non-Hermitian $H$:

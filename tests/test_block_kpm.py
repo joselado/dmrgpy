@@ -103,3 +103,22 @@ def test_truncated_recursion_is_as_good_as_the_dense_one(monkeypatch):
     block, dense = (np.max(np.abs(curve(m, 24) - ref)) for m in ("always", False))
     assert dense > 1e-5*np.max(np.abs(ref)) # it does truncate
     assert block < 2*dense
+
+
+@pytest.mark.parametrize("accelerate", [True, False])
+def test_an_operator_that_is_zero_in_the_sector(accelerate, monkeypatch):
+    """X = N_2 N_3 with one particle: X|gs> = 0 has no charge block, and
+    T_k(0) = 1, 0, -1, 0, ..."""
+    monkeypatch.setattr(blockkpm, "ENABLED", "always")
+    n = 6
+    f = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    h = 0
+    for i in range(n - 1):
+        h = h - f.Cdag[i]*f.C[i + 1] - f.Cdag[i + 1]*f.C[i]
+    f.set_hamiltonian(h + sum(0.1*i*f.N[i] for i in range(n)))
+    f.set_conserved_sector(Nf=1)
+    f.kpm_accelerate = accelerate
+    mus = np.array(f.get_distribution_moments(
+        X=f.N[2]*f.N[3], scale=1.0, delta=0.2)[0])
+    exact = np.cos(np.pi/2*np.arange(len(mus)))
+    assert mus == pytest.approx(exact, abs=1e-9)

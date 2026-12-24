@@ -69,6 +69,12 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- The correlator route of `get_kondo_spectrum` at T > 0 (order=2) integrates
+  the thermal correlator over all of w with the thermal steps `Theta`, and es
+  has to start `THERMAL_MARGIN` kT below 0, where the transitions from the
+  occupied excited states lie; do NOT warn there by the T = 0 rule on the
+  lowest point of es
+  (`test_holes_thermal_nh_2026_12_24.py::test_second_order_didv_of_an_excited_sample`).
 - `channel_thermo` takes beta_bar = 0.75 for one channel and 1.5 for two, and
   `cut_entropy` bounds the entropy at T_N that the discarded states of the
   shells before would add (`nrgthermo.CUT_ENTROPY_TOL` = 3e-3). Do NOT read it

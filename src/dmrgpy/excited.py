@@ -146,7 +146,9 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
         self.excited_variances = np.abs(np.array(fluctuations))
         return energies,wfs
     wf0 = self.get_gs()
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+    from .groundstate import sweep_noise
+    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+                                   sweep_noise(self))
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     energies,fluctuations,handles = self._session.excited_states(

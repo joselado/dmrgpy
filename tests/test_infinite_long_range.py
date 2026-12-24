@@ -245,12 +245,3 @@ def test_finite_window_tiling_keeps_long_range_terms_inside_the_window():
     pairs = sorted(tuple(s for _n, s in term[1:]) for term in window.op)
     assert pairs == [(0, 2), (1, 3), (2, 4)]
     assert all(max(p) < n_window * n_uc for p in pairs)
-
-
-def test_excitation_ansatz_rejects_a_long_range_hamiltonian():
-    """The one algorithm that genuinely cannot do reach>1 says so, and
-    says the ground state still works."""
-    ic = _polarized_chain(1, [(2, J2)])
-    ic.gs_energy()
-    with pytest.raises(NotImplementedError, match="reaching 2 unit cells"):
-        ic.excitation_energies(0.0)

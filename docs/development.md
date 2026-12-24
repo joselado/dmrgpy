@@ -393,12 +393,12 @@ snapshots. `test_itensor_version3_matches_python_backend` now compares the
 converged *state* (`vev` plus a short `correlator` sweep) rather than only
 the energy density, which was never the part that differed, so the
 divergence is guarded rather than merely documented; `tests/
-test_idmrg_correlator_v3.py` covers the new surface directly. What stays
-`"python"`-only: `local_excitation_gap`'s `window>0` variant (an explicit
-prototype rather than stable API) and the iMPS algebra over `IDMRGResult`
-(`imps_overlap`/`apply_mpo`/`imps_sum`), which `infinitechain.py` does not
-expose for `gs_method="idmrg"` anyway and which the VUMPS path already
-covers on this backend.
+test_idmrg_correlator_v3.py` covers the new surface directly. Since
+2026-12-24 `Chain::idmrg_superblock` exports the last superblock for the
+`window>0` variant of `local_excitation_gap`, and `idmrg_cell_tensor`/
+`idmrg_load_cell` export and load the cell for the iMPS algebra
+(`imps_overlap`/`apply_mpo`/`imps_sum`), both on the kernels of
+`pyitensor/idmrg.py`.
 Benchmarked (S=1/2 uniform Heisenberg chain, `maxm=30`, `maxiter=60`,
 `etol=1e-9`): v3 is ~2.6-2.7x slower than `"python"` at both `n_uc=1` and
 `n_uc=2`, with energy-density agreement between the two backends to
@@ -1495,9 +1495,9 @@ excitation tensor `B(X)` inserted at every unit-cell position, weighted
 by momentum `k`. Multi-site unit cells are handled entirely inside
 `vumps.py` (which groups the `n_uc` sites into one effective supersite
 before ever building `AL`/`AR`/`C`), so this module only ever sees an
-already-grouped, single-supersite `VUMPSResult`; every bond term must
-have reach exactly 1 after grouping (checked once, inside
-`vumps.vumps_ground_state` itself, `idmrg_excitations._check_reach_one`).
+already-grouped, single-supersite `VUMPSResult`; a bond term
+may have any finite reach, and a coupling past the next supersite passes
+through several pending channels (`idmrg_excitations._pending_links`).
 This mirrors MPSKit.jl's own architecture (`QuasiparticleAnsatz`,
 `src/algorithms/excitation/quasiparticleexcitation.jl` /
 `src/environments/qp_envs.jl`), not just its published equations: a
@@ -1811,8 +1811,7 @@ the cell.
 Two things generalize, not one. Beyond the site count, the environments
 become fully channel-resolved -- `GL[n]`, `GR[n]` are `(Dw, D, D)`, one
 matrix per MPO channel -- because `vumps.py`'s reach-1 specialization (one
-accumulated `GL`, one `GR`, a list of one-site-away bond channels, guarded
-by `_check_reach_one`) is exactly what grouping bought: any coupling inside
+accumulated `GL`, one `GR`, a list of one-site-away bond channels) is exactly what grouping bought: any coupling inside
 the cell is on-site once the cell is one supersite, and ungrouped it is not.
 The channel-resolved form subsumes the reach-1 one; reading `vumps.py`'s own
 `_h_c_action` in that language shows its `_cap_right(C,GR)` is the `S`
@@ -1833,8 +1832,7 @@ The one exception to "`n_uc <= 2` stays grouped" is **reach**. A Hamiltonian
 whose couplings span more than one unit cell has no grouped reach-1
 representation on that cell at all, so `vumps_ground_state` routes it here
 regardless of `n_uc` (`idmrg_excitations.is_reach_one` off the grouped
-automaton is the test; `_check_reach_one` is now the raising wrapper around
-it, kept for the excitation ansatz, which genuinely cannot). This is what
+automaton is the test). This is what
 makes a long-range model affordable: a range-R coupling costs the sequential
 path R extra automaton channels, linear, where the only route available
 before -- rewrite the chain on an `n_uc >= R` cell so every coupling becomes
@@ -7387,6 +7385,12 @@ than chosen:
 5. matrix elements via `aMb` on the promoted handles, then the Lehmann
    sum in `dcex.py`'s convention.
 
+The two spectral functions run the same pipeline on a chain whose solver is
+ED (`sectordc.on_mode`). There the target sector is diagonalized whole up to
+`algebra.maxsize` states, and `_algebra` puts the vectors of a sector into
+the full space (`_sector_cols`) in the place of `promote_mps`.
+`submode="SECTOR"` itself stays refused on ED.
+
 Three consequences worth knowing:
 
 - **Everything must happen in one session.** ITensor Index identity is
@@ -7424,7 +7428,7 @@ Three consequences worth knowing:
   sector guard keys on `self.conserved_sector`, and the sector here lives
   on the clone — the caller's chain typically has none, so that guard
   never fires. `sectordc._check_backend` therefore rejects
-  `itensor_version=2`, `ns<3` on v3 and non-Hermitian
+  `itensor_version=2` and non-Hermitian
   Hamiltonians itself (`julia_live` is accepted: the sector solves run on
   a clone that shares the caller's dense Julia site set, and the poles
   are assembled with the Julia MPS's own `dot`/`aMb`), and
@@ -7530,7 +7534,9 @@ What to know before touching it:
   pole of every line that reaches more than `POLE_SHARE` = 1e-2 of the
   largest line on `es` (`line_shares`, `checked_poles`), and raises one
   `TaskPoleWarning`, a `RuntimeWarning`, when such a line has
-  sqrt(variance) above `POLE_SPREAD` = 1 times delta. The curve is still
+  sqrt(variance) above `POLE_SPREAD` = 1 times delta (since 2026-12-24
+  also when its share times variance / delta^2 is above `POLE_ERROR`, see
+  the end of this item). The curve is still
   returned, and `return_poles=True` gives the variances and the flagged
   lines (`"loose_poles"`). A line whose weight is at most `WEIGHT_FLOOR`
   = 1e-12 times the product of the largest coefficients of A and B is
@@ -7588,6 +7594,22 @@ What to know before touching it:
   does not know the width. The rule is in the shared Python layer, so
   `"python"`, v3 and `julia_live` behave alike
   (`tests/test_task_pole_variance_warning.py`).
+
+  A default call then repairs the curve by itself (2026-12-24,
+  `task._remedy`). Let P project on the tangent space, and let x be the
+  solution of (z-H+E0)x = B|GS> inside it. With rho_b = B|GS> -
+  (z-H+E0)|x> and rho_a the same for A^dagger, the error of the curve is
+  <rho_a|(z-H+E0)^-1|rho_b> exactly. So |rho_a| |rho_b|/(pi delta) bounds
+  it at every frequency. Only the two-site part of a residual is computed,
+  which is all of it for a nearest-neighbour H. On one line this is its share times variance /
+  delta^2, meaning that a spread of delta allows an error of the whole
+  peak. The rounds of `expand_rounds="auto"` run with `AUTO_BONDS` = 16
+  when that number passes `POLE_ERROR` = 0.1 on a line, when the lines
+  together pass it (`residual_ceiling`, then `task.residual_bounds` at up
+  to `CEILING_POINTS` frequencies), or when the sum rule misses more than
+  `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and
+  the warning is raised when the curve still moves then
+  (`tests/test_task_own_rounds.py`).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs
@@ -11308,7 +11330,9 @@ default call is 2.7e-3, 2.6e-3 and 2.2e-3 of the peak off at delta 0.1,
 The time step of TD and TDZ follows the lines too
 (`timedependent.time_step`). The default is `DEFAULT_DT` = 0.1, halved
 until dt times the energy scale of the excitations of the pair
-(`excitation_reach`) is at most `REACH_PHASE` = 1. A given `dt` that is too
+(`excitation_reach`) is at most `REACH_PHASE` = 1, and until dt times
+`delta` is at most `DELTA_PHASE` = 0.05. The second one keeps the damping
+sampled when the lines lie low against `delta`. A given `dt` that is too
 long for them is used and warned. `REACH_PHASE` was measured on one
 truncated chain only. With `factor` above 1 the series is interpolated by a
 cubic spline of spacing exactly dt/factor. Before, the lines were shifted,
@@ -12500,11 +12524,24 @@ BiCGSTAB on 16 sites at `maxm=40`, 0.7 below the band, takes 17 s against
 against 1.5e-3. A sum
 takes the sketch from 4 states (`SKETCH_SUM_STATES_SECTOR`). The subspace
 expansion, CLIK-MPS and the MPO products have no projection and stay
-deterministic there. v3 holds a sector by QN blocks, and the sketch has
-none. Two things were tried and dropped: a sketch inside the charge blocks
-for every sum (as `blockkpm.py` does for KPM) is slower than the dense one
-with the projection up to a bond dimension of 64 and equal at 100, and one
-number of samples per bond gains less than 2%.
+deterministic there. Two things were tried on `"python"` and dropped: a sketch
+inside the charge blocks for every sum (as `blockkpm.py` does for KPM) is
+slower than the dense one with the projection up to a bond dimension of 64 and
+equal at 100, and one number of samples per bond gains less than 2%.
+
+On v3 the states of a sector are sketched inside their charge blocks
+(`mpscpp3/qnsketch.h`). The random vectors stay the product states of the
+dense sketch: contracted with the sites left of a bond, one of them gives each
+state of the bond the component of its own charge, so the same product states
+sample every charge. The QR and the eigenvalues are per charge, the weights
+of all charges are cut together, and the charge is exact with no projection.
+A charge gets 1.5 times its dimension in samples, at least 5 more, and one
+that keeps too many of them is doubled and the pass is done again. The result
+has its centre and its flux on the last site, so `sum_states` brings two
+states to one gauge before ITensor's `sum()`. Terms of different charge take
+the density matrices. The products of MPOs, the subspace expansion and the
+norms of CLIK-MPS stay deterministic in a sector there.
+
 
 **The evolution by its Chebyshev expansion** (`mpsalgebratk/chebexp.py`).
 With x = (H-e)/w, e and w the middle and the half width of the band,
@@ -12588,7 +12625,7 @@ times per step at `nkry=20`. One pass left the basis non-orthogonal by
 The final combination is one sum too, and the first of the N root steps,
 which starts from B|GS> at every frequency and for both signs of eta,
 builds its basis once per correlator, once per Krylov dimension.
-`"deterministic"`, and a sector on v3, keep the pairwise route. On 14 sites with
+`"deterministic"` keeps the pairwise route. On 14 sites with
 couplings of range 4 (v3, `maxm=40`,
 N=8, one frequency, the three routes timed in one series) one frequency
 took 178.5 s with the density matrices, 58.6 s with the sketched apply

@@ -73,3 +73,20 @@ def test_levels_where_every_hopping_skips_a_site():
             out.append(np.sort(np.real(f.get_excited(n=3))))
     for es in out[1:]:
         assert es == pytest.approx(out[0], abs=1e-4)
+
+
+def test_a_start_without_blocks_takes_the_dense_route(monkeypatch):
+    """The second level comes from the blocks, and the next ones from the
+    dense sweeps next to it."""
+    solve, calls = qndmrg.SectorExcited.solve, []
+
+    def refuse(self, *args):
+        calls.append(1)
+        if len(calls) > 1:
+            raise qndmrg.NotBlockable("a start outside the sector")
+        return solve(self, *args)
+    monkeypatch.setattr(qndmrg.SectorExcited, "solve", refuse)
+    ref = _fermions().get_excited(n=4, mode="ED")
+    es = _fermions().get_excited_states(n=4, purify=False)[0]
+    assert len(calls) == 2
+    assert es == pytest.approx(ref, abs=1e-6)

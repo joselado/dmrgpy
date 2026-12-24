@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, infinitechain
-from dmrgpy.pyitensor import idmrg
 from dmrgpy.pyitensor import idmrg_excitations as ie
 
 # a product state at maxm=1 never passes the VUMPS gauge test
@@ -349,10 +348,10 @@ def test_resolvent_filled_directly_solves_its_map():
     src = _random_x(env, seed=2)[:env.D, :]
     phase = np.exp(1j*k)
     G = solve_L(src)
-    back = G - idmrg._apply_transfer_from_left(env.E_RL, G)/phase
+    back = G - env.E_RL.left(G)/phase
     assert np.abs(back - src).max() < 1e-10
     G = solve_R(src)
-    back = G - idmrg._apply_transfer(env.E_LR, G)*phase
+    back = G - env.E_LR.right(G)*phase
     assert np.abs(back - src).max() < 1e-10
 
 

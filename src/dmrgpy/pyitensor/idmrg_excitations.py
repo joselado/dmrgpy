@@ -29,10 +29,9 @@ algorithm's own truncated environments.
   form, and vumps.grouped_state folds the per-site tensors of the
   sequential solver into it.
   Momentum k is per unit cell.
-- Every bond term must have "reach" (supersite separation) exactly 1 after
-  grouping -- checked once, inside `vumps.vumps_ground_state` itself
-  (`idmrg_excitations._check_reach_one`, reused from this module), so a
-  `VUMPSResult` reaching this module has already passed that check.
+- Couplings of any finite reach. One that reaches past the next supersite
+  passes through more than one pending channel of the automaton, and those
+  transitions are the `links` of the environment (`_pending_links`).
 - gs_method="vumps" only, on itensor_version="python" and, through
   `environment_from_mixed_gauge`, on the snapshot of a v3 session -- unlike
   the growing/infinite-size algorithm (pyitensor/idmrg.py), VUMPS solves
@@ -170,7 +169,7 @@ def is_reach_one(W):
     `vumps.vumps_ground_state` uses this to *dispatch* (the sequential
     multi-site solver, pyitensor/vumps_ms.py, keeps full channel-resolved
     environments and so handles any finite reach; the grouped reach-1
-    specialization here does not), and `_check_reach_one` below to reject.
+    specialization there does not).
     """
     Dw = W.shape[0]
     pending = [c for c in range(Dw) if c not in (_S_IDX, _F_IDX)]
@@ -179,26 +178,6 @@ def is_reach_one(W):
             if not np.allclose(W[p, :, :, q], 0):
                 return False
     return True
-
-
-def _check_reach_one(W):
-    """Raise NotImplementedError if `is_reach_one` is False -- the
-    tangent-space excitation ansatz built in this module is specialized to
-    a reach-1 automaton ({GL, GR, bond_envs} rather than one matrix per
-    channel), so unlike the ground-state solver it cannot simply be routed
-    to the sequential multi-site path."""
-    if not is_reach_one(W):
-        raise NotImplementedError(
-            "idmrg_excitations: a Hamiltonian term with reach>1 unit "
-            "cell (a bond spanning more than 2 adjacent supersites) "
-            "was detected -- the tangent-space excitation ansatz "
-            "implemented here only supports nearest-adjacent-unit-"
-            "cell (reach<=1) couplings. The ground-state solvers do "
-            "support it (vumps.vumps_ground_state routes such a "
-            "Hamiltonian to the sequential multi-site algorithm), so a "
-            "gs_energy()/vev()/correlator() calculation on the same "
-            "chain will work; only excitation_energies/excitation_gap "
-            "are restricted here.")
 
 
 def _pending_channels(W):
@@ -216,6 +195,34 @@ def _pending_channels(W):
             continue
         out.append((W[_S_IDX, :, :, p], W[p, :, :, _F_IDX]))
     return out
+
+
+def _pending_links(W):
+    """[(i, j, mat), ...]: the transitions between two pending channels of
+    the automaton, i and j in the enumeration of `_pending_channels`. A
+    coupling that reaches R > 1 cells passes through R-1 of them, a
+    nearest-cell one through none."""
+    ps = [p for p in range(W.shape[0]) if p not in (_S_IDX, _F_IDX)]
+    return [(i, j, W[p, :, :, q]) for i, p in enumerate(ps)
+            for j, q in enumerate(ps) if np.any(np.abs(W[p, :, :, q]) > 0)]
+
+
+def _channel_order(links, n):
+    """The `n` pending channels in an order where every link goes from an
+    earlier one to a later one. It exists, since a term of finite reach
+    never comes back to a channel."""
+    before = [set() for _ in range(n)]
+    for i, j, _mat in links:
+        before[j].add(i)
+    order = []
+    while len(order) < n:
+        ready = [j for j in range(n) if j not in order
+                 and before[j] <= set(order)]
+        if not ready:
+            raise RuntimeError("idmrg_excitations: the pending channels of "
+                               "the automaton have a cycle")
+        order += ready
+    return order
 
 
 def _onsite_matrix(W):
@@ -290,6 +297,34 @@ def _op_transfer_matrix(ket, bra, M=None):
     # tensor each time, not a view").
     return np.ascontiguousarray(
         np.tensordot(ket, np.conj(bra), axes=([1], [1])).transpose(0, 2, 1, 3))
+
+
+class _SiteTransfer:
+    """The transfer of a ket tensor against a bra tensor, both (D,d,D),
+    applied to (D,D) matrices site by site, O(D^3 d). The (D,D,D,D) tensor
+    of `_op_transfer_matrix`, 650 MB at D=80, is built only when a solve
+    asks for the matrix."""
+
+    def __init__(self, ket, bra):
+        self.ket, self.bra = ket, bra
+
+    def right(self, X):
+        """`idmrg._apply_transfer(E, X)`."""
+        return idmrg._apply_site_transfer(self.ket, None, X, bra=self.bra)
+
+    def left(self, X):
+        """`idmrg._apply_transfer_from_left(E, X)`."""
+        return idmrg._apply_site_transfer_from_left(self.ket, None, X,
+                                                    bra=self.bra)
+
+    def apply(self, side):
+        return self.left if side == "left" else self.right
+
+    def matrix(self, side):
+        """The (D*D, D*D) matrix of `apply(side)`."""
+        n = self.ket.shape[0] ** 2
+        T = _op_transfer_matrix(self.ket, self.bra).reshape(n, n)
+        return T.T if side == "left" else T
 
 
 def _apply_op_ket(M, T):
@@ -456,8 +491,8 @@ def _dense_linear_map(D, action):
 
 
 def _mixed_fixed_points(E_mixed):
-    """(r, l): the dominant right/left fixed points of an arbitrary mixed
-    transfer tensor E_mixed (D,D,D,D), normalized so trace(l @ r) = 1 --
+    """(r, l): the dominant right/left fixed points of a mixed transfer
+    E_mixed, a `_SiteTransfer`, normalized so trace(l @ r) = 1 --
     reuses idmrg._dominant_right_fixed_point/_dominant_left_fixed_point
     directly (already-validated, generic eigenproblem code, not specific to
     a self-overlap transfer) rather than hand-deriving the fixed point in
@@ -472,9 +507,9 @@ def _mixed_fixed_points(E_mixed):
     fixed point's own eigenvalue is not close to 1 (the expected
     normalization for a converged VUMPS mixed-gauge state -- a large
     deviation signals `vumps_result` is not actually converged)."""
-    D = E_mixed.shape[0]
-    r, eta_r = idmrg._dominant_right_fixed_point([E_mixed])
-    l, eta_l = idmrg._dominant_left_fixed_point([E_mixed])
+    chain = idmrg._transfer_chain([E_mixed.ket], 1, bra_list=[E_mixed.bra])
+    r, eta_r = idmrg._dominant_right_fixed_point(chain)
+    l, eta_l = idmrg._dominant_left_fixed_point(chain)
     for name, eta in (("right", eta_r), ("left", eta_l)):
         if abs(abs(eta) - 1.0) > 1e-6:
             raise RuntimeError(
@@ -487,7 +522,8 @@ def _mixed_fixed_points(E_mixed):
     return r, l
 
 
-def _full_channel_contraction(left_full, ket, right_full, W, h1, pending):
+def _full_channel_contraction(left_full, ket, right_full, W, h1, pending,
+                              links=()):
     """sum over every nonzero automaton channel pair (c,c') of
     `left_full[c] -cap_left- (ket, with W[c,:,:,c'] applied if c!=c'-of-
     onsite-type) -cap_right- right_full[c']`, returned in (D,d_g,D) shape
@@ -498,15 +534,13 @@ def _full_channel_contraction(left_full, ket, right_full, W, h1, pending):
     a given term needs.
 
     `left_full`/`right_full`: dicts (or any `[]`-indexable-by-channel
-    object) covering every channel this module's reach<=1 automaton can
-    have -- {_S_IDX: ..., _F_IDX: ..., pending-channel-index: ...} for
+    object) covering every channel of the automaton -- {_S_IDX: ..., _F_IDX: ..., pending-channel-index: ...} for
     each pending channel (index = 2, 3, ... in `_pending_channels`' own
     enumeration order, matching W's own channel axis directly). Iterates
     the S->F (onsite h1), F->F (identity/background pass-through), S->S
-    (identity/background pass-through) and S->pending_p/pending_p->F (each
-    bond) transitions explicitly -- exactly the nonzero-transition set
-    `_check_reach_one` already guarantees is exhaustive for any Hamiltonian
-    this module accepts, so no other channel pair needs to be considered.
+    (identity/background pass-through), S->pending_p/pending_p->F (each
+    bond) and pending_p->pending_q (`links`, a coupling longer than one
+    cell) transitions explicitly, which are all that an automaton has.
 
     With (left_full, right_full) = (GL_full, GR_full) -- the *ordinary*,
     momentum-independent background environments {S: I, F: GL,
@@ -527,15 +561,18 @@ def _full_channel_contraction(left_full, ket, right_full, W, h1, pending):
                            _cap_right(_apply_op_ket(mat_a, ket), right_full[p]))
         Y = Y + _cap_left(left_full[p],
                            _cap_right(_apply_op_ket(mat_b, ket), right_full[F]))
+    for i, j, mat in links:
+        Y = Y + _cap_left(left_full[i + 2],
+                           _cap_right(_apply_op_ket(mat, ket), right_full[j + 2]))
     return Y
 
 
-def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D,
+def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, side, D,
                        lam=1.0):
     """A `solve(source) -> X` callable for (I - phase_factor*T + P)[X] =
-    source, T[X] = apply_fn(E_mixed, X) (`apply_fn` is
-    idmrg._apply_transfer_from_left for `_build_GBL`'s own use,
-    idmrg._apply_transfer for `_build_GBR`'s) -- built once per momentum
+    source, T[X] = E_mixed.apply(side)(X) with E_mixed a `_SiteTransfer`
+    (side "left" for `_build_GBL`'s own use, "right" for `_build_GBR`'s) --
+    built once per momentum
     and mixed-transfer direction, reused across every channel this
     momentum's GBL(k)/GBR(k) solve needs (`_build_GBL`/`_build_GBR` each
     call this exactly once, for their own shared self-loop channel).
@@ -559,12 +596,12 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D,
     (now-superseded) uniform-gauge resolvent handled its analogous k=0
     singularity: adding the r-outer-l-style projector P[X] = X0 *
     trace(Y0 @ X), X0 = T's own dominant *right* fixed point in the
-    apply_fn sense (= `l_mixed`'s own defining fixed-point, NOT
-    `r_mixed` -- `apply_fn`=apply_transfer_from_left's own forward-
+    sense of that map (= `l_mixed`'s own defining fixed-point, NOT
+    `r_mixed` -- the left action's own forward-
     iterated fixed point is `_dominant_left_fixed_point`'s result, an easy
     mix-up since the two dominant-fixed-point functions' own "left"/
     "right" naming refers to which SIDE of the transfer matrix they solve,
-    not which apply_fn direction they are the natural fixed point of), Y0
+    not which direction they are the natural fixed point of), Y0
     = conj(r_mixed) (the *adjoint* map's own fixed point -- derived
     directly, and confirmed the conjugate is required by the same
     empirical D=2 cross-check that found vumps.py's own r_AL/l_AR
@@ -578,8 +615,10 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D,
     at_zero = (lam is not None and r_mixed is not None
                and abs(phase_factor * lam - 1.0) < 1e-10)
 
+    transfer = E_mixed.apply(side)
+
     def action(X):
-        out = X - phase_factor * apply_fn(E_mixed, X)
+        out = X - phase_factor * transfer(X)
         if at_zero:
             out = out + l_mixed * np.trace(r_mixed.conj() @ X)
         return out
@@ -589,13 +628,7 @@ def _channel_resolvent(phase_factor, E_mixed, r_mixed, l_mixed, apply_fn, D,
         # matrix (transposed for the action from the left), plus one outer
         # product: filled directly, not column by column through `action`.
         n = D * D
-        if apply_fn is idmrg._apply_transfer:
-            T = E_mixed.reshape(n, n)
-        elif apply_fn is idmrg._apply_transfer_from_left:
-            T = E_mixed.reshape(n, n).T
-        else:
-            return _dense_linear_map(D, action)
-        Mat = -phase_factor * T
+        Mat = -phase_factor * E_mixed.matrix(side)
         Mat[np.diag_indices(n)] += 1.0
         if at_zero:
             Mat = Mat + np.outer(l_mixed.reshape(-1),
@@ -685,10 +718,9 @@ def _resolvents_for(env, k):
         phase = np.exp(1j * k)
         _store_momentum(cache, key, (
             _channel_resolvent(1.0 / phase, env.E_RL, env.r_RL, env.l_RL,
-                                idmrg._apply_transfer_from_left, env.D,
-                                lam=env.lam),
+                                "left", env.D, lam=env.lam),
             _channel_resolvent(phase, env.E_LR, env.r_LR, env.l_LR,
-                                idmrg._apply_transfer, env.D, lam=env.lam),
+                                "right", env.D, lam=env.lam),
         ), env.D)
     return cache[key]
 
@@ -713,13 +745,13 @@ def _build_GBL(env, B, k):
     AR-ket region, but the bra is always AL", the standard mixed-gauge
     tangent-space convention) and E_B(M) = _op_transfer_matrix(B, AL, M)
     (the excitation itself, inserted directly at this recursion step).
-    Because this module's automaton only has S->S/F->F (identity pass-
-    through), S->pending_p and pending_p->F nonzero transitions (any
-    reach<=1 automaton, `_check_reach_one`), this decomposes into a
+    Because the automaton only has S->S/F->F (identity pass-through),
+    S->pending_p, pending_p->F and pending_p->pending_q nonzero
+    transitions, the last without a cycle, this decomposes into a
     solvable order: channel S (a genuine self-loop via S->S, solved via
     `_channel_resolvent`), then each pending_p (a *direct* formula from
-    channel S, no self-loop, no solve needed -- only S transitions into a
-    pending channel), then channel F (another self-loop, via F->F, its own
+    channel S and the earlier pending ones, no self-loop, no solve
+    needed), then channel F (another self-loop, via F->F, its own
     inhomogeneous source built from the already-solved S and pending_p
     channels plus the S->F/pending_p->F transitions).
 
@@ -755,11 +787,17 @@ def _build_GBL(env, B, k):
     G_S = resolve(src_S / phase)
 
     G_pending = {}
-    for idx, (mat_a, mat_b) in enumerate(pending):
-        p = idx + 2
+    for idx in env.order:
+        mat_a = pending[idx][0]
         term_bg = idmrg._apply_transfer_from_left(E_RL(mat_a), G_S)
         term_src = idmrg._apply_transfer_from_left(E_B(mat_a), GL_full[_S_IDX])
-        G_pending[p] = (term_bg + term_src) / phase
+        for i, j, mat in env.links:
+            if j == idx:
+                term_bg = term_bg + idmrg._apply_transfer_from_left(
+                    E_RL(mat), G_pending[i + 2])
+                term_src = term_src + idmrg._apply_transfer_from_left(
+                    E_B(mat), GL_full[i + 2])
+        G_pending[idx + 2] = (term_bg + term_src) / phase
 
     rhs_F = idmrg._apply_transfer_from_left(E_RL(h1), G_S)
     rhs_F = rhs_F + idmrg._apply_transfer_from_left(E_B(h1), GL_full[_S_IDX])
@@ -815,11 +853,17 @@ def _build_GBR(env, B, k):
     G_F = resolve(src_F * phase)
 
     G_pending = {}
-    for idx, (mat_a, mat_b) in enumerate(pending):
-        p = idx + 2
+    for idx in reversed(env.order):
+        mat_b = pending[idx][1]
         term_bg = idmrg._apply_transfer(E_LR(mat_b), G_F)
         term_src = idmrg._apply_transfer(E_B(mat_b), GR_full[_F_IDX])
-        G_pending[p] = (term_bg + term_src) * phase
+        for i, j, mat in env.links:
+            if i == idx:
+                term_bg = term_bg + idmrg._apply_transfer(
+                    E_LR(mat), G_pending[j + 2])
+                term_src = term_src + idmrg._apply_transfer(
+                    E_B(mat), GR_full[j + 2])
+        G_pending[idx + 2] = (term_bg + term_src) * phase
 
     rhs_S = idmrg._apply_transfer(E_LR(h1), G_F)
     rhs_S = rhs_S + idmrg._apply_transfer(E_B(h1), GR_full[_F_IDX])
@@ -883,6 +927,8 @@ class ExcitationEnvironment:
         self.D, self.d_g = D, d_g
         self.V_L = V_L
         self.pending = _pending_channels(W)
+        self.links = _pending_links(W)
+        self.order = _channel_order(self.links, len(self.pending))
         self.h1 = _onsite_matrix(W)
         self.GL_full, self.GR_full = GL_full, GR_full
         self.E_RL, self.E_LR = E_RL, E_LR
@@ -1039,6 +1085,22 @@ def _parity_even_hamiltonian(env, Pd):
     the onsite part, and the sum of the bonds to the next cell."""
     if _parity_sign(env.h1, Pd) not in (0, 1):
         return False
+    if env.links:
+        # A coupling longer than one cell: every channel has the parity of
+        # what the term has applied so far.
+        signs = {}
+        for i in env.order:
+            into = [_parity_sign(env.pending[i][0], Pd)] + [
+                None if s is None else s * signs[h]
+                for h, j, m in env.links if j == i
+                for s in (_parity_sign(m, Pd),)]
+            into = [s for s in into if s != 0]
+            if None in into or len(set(into)) > 1:
+                return False
+            signs[i] = into[0] if into else 0
+            if signs[i] * (_parity_sign(env.pending[i][1], Pd) or 0) < 0:
+                return False
+        return True
     definite = True
     for mat_a, mat_b in env.pending:
         sa, sb = _parity_sign(mat_a, Pd), _parity_sign(mat_b, Pd)
@@ -1222,11 +1284,15 @@ def _string_environment(env, Pd, gauge):
     ALs = ph * env.AL
     V_Ls = (ph * env.V_L.reshape(D, d_g, Dx)).reshape(D * d_g, Dx)
     GL_full = {_S_IDX: env.GL_full[_S_IDX], _F_IDX: env.GL_full[_F_IDX]}
-    for idx, (mat_a, _mat_b) in enumerate(env.pending):
-        GL_full[idx + 2] = np.tensordot(_apply_op_ket(mat_a, ALs),
-                                        np.conj(ALs), axes=([0, 1], [0, 1]))
-    E_RL = _op_transfer_matrix(env.AR, ALs, None)   # ket=AR, bra=P.AL
-    E_LR = _op_transfer_matrix(ALs, env.AR, None)   # ket=P.AL, bra=AR
+    for idx in env.order:
+        T = _apply_op_ket(env.pending[idx][0], ALs)
+        for i, j, mat in env.links:
+            if j == idx:
+                T = T + _cap_left(GL_full[i + 2], _apply_op_ket(mat, ALs))
+        GL_full[idx + 2] = np.tensordot(T, np.conj(ALs),
+                                        axes=([0, 1], [0, 1]))
+    E_RL = _SiteTransfer(env.AR, ALs)   # ket=AR, bra=P.AL
+    E_LR = _SiteTransfer(ALs, env.AR)   # ket=P.AL, bra=AR
     lam = r_RL = l_RL = r_LR = l_LR = None
     if gauge is not None:
         # Both transfers have the eigenvalue eta, with the eigenvectors
@@ -1234,10 +1300,8 @@ def _string_environment(env, Pd, gauge):
         # l * trace(r^dag X); l = e and r = e^T make it e <e, X>.
         lam = gauge.eta
         uC = gauge.u @ env.C
-        e_L = _fixed_vector(
-            lambda X: idmrg._apply_transfer_from_left(E_RL, X), lam, uC.T, D)
-        e_R = _fixed_vector(
-            lambda X: idmrg._apply_transfer(E_LR, X), lam, uC, D)
+        e_L = _fixed_vector(E_RL.left, lam, uC.T, D)
+        e_R = _fixed_vector(E_LR.right, lam, uC, D)
         r_RL, l_RL = e_L.T, e_L
         r_LR, l_LR = e_R.T, e_R
     odd = ExcitationEnvironment(env.AL, env.AR, env.C, env.GL, env.GR, env.W,
@@ -1277,6 +1341,20 @@ def _add_parity_sectors(env, tol=_PARITY_Q_TOL):
     env.gauge = gauge
 
 
+def _state_environments(AL, AR, W, C):
+    """(GL, GR, e_cell) of a grouped mixed-gauge state, by the solver that
+    takes the reach of the couplings in W."""
+    if is_reach_one(W):
+        from . import vumps as _vumps  # lazy: vumps.py imports this module at load time
+        GL, GR, e_cell, _bond_envs = _vumps._environments(
+            AL, AR, W, _pending_channels(W), C=C)
+        return GL, GR, e_cell
+    from . import vumps_ms
+    GL, GR, e_cell = vumps_ms.environments([AL], [AR], [W], AL.shape[0],
+                                           C_cell=C)
+    return GL[0][_F_IDX], GR[0][_S_IDX], e_cell
+
+
 def _plain_environment(vumps_result):
     """Build an ExcitationEnvironment from a converged `vumps.VUMPSResult`
     (`vumps.vumps_ground_state`'s own return value) -- unlike an earlier,
@@ -1285,15 +1363,8 @@ def _plain_environment(vumps_result):
     passed in: AL, AR, C, GL, GR and the grouped automaton W are all
     already on `vumps_result`.
 
-    Rejects a `.multisite` result up front. `vumps_ground_state` used to
-    guarantee reach<=1 by raising for anything longer; it now DISPATCHES
-    such a Hamiltonian (and any n_uc>2 cell) to the sequential multi-site
-    solver instead, whose result holds per-site LISTS where this function
-    wants single grouped tensors -- so the check has to live here, where
-    it can name what is actually wrong, rather than surfacing as a shape
-    error twenty contractions later. `Infinite_Many_Body_Chain.
-    excitation_energies` has its own, earlier guard on the same two
-    conditions; this one covers a direct call.
+    A `.multisite` result is rejected: it holds per-site lists, and
+    `vumps.grouped_state` with `environment_from_mixed_gauge` is its way in.
 
     This is the plain tangent space; `build_excitation_environment` adds
     the parity sectors of a fermionic chain."""
@@ -1302,13 +1373,10 @@ def _plain_environment(vumps_result):
     if getattr(vumps_result, "multisite", False):
         raise NotImplementedError(
             "idmrg_excitations.build_excitation_environment: this VUMPSResult "
-            "came from the SEQUENTIAL multi-site solver (vumps_ms.py), which "
-            "vumps_ground_state uses for a unit cell longer than 2 sites or a "
-            "coupling reaching past one unit cell. Its AL/AR/C are per-site "
-            "lists, and the tangent-space excitation ansatz here is built on "
-            "the grouped, reach-1 mixed gauge -- rewrite the chain on a cell "
-            "of at most 2 sites that keeps every coupling within adjacent "
-            "cells if you need excitations.")
+            "came from the sequential solver (vumps_ms.py), so its AL/AR/C "
+            "are per-site lists. Group it with vumps.grouped_state and use "
+            "environment_from_mixed_gauge, as "
+            "Infinite_Many_Body_Chain.excitation_energies does.")
 
     AL, AR, C = vumps_result.AL, vumps_result.AR, vumps_result.C
     GL, GR, W = vumps_result.GL, vumps_result.GR, vumps_result.W
@@ -1317,27 +1385,35 @@ def _plain_environment(vumps_result):
     h1 = _onsite_matrix(W)
 
     I = np.eye(D, dtype=complex)
-    bond_envs = _vumps._precompute_bond_environments(AL, AR, pending)
+    links = _pending_links(W)
     Lvec_a, Rvec_b = {}, {}
-    for idx, (mat_a, mat_b, Lv, Rv) in enumerate(bond_envs):
-        Lvec_a[idx + 2] = Lv
-        Rvec_b[idx + 2] = Rv
+    if links:
+        from . import vumps_ms
+        Dw = W.shape[0]
+        Ls = vumps_ms._nilpotent_channels_left([AL], [W], D, Dw)[0]
+        Rs = vumps_ms._nilpotent_channels_right([AR], [W], D, Dw)[0]
+        for p in range(2, Dw):
+            Lvec_a[p], Rvec_b[p] = Ls[p], Rs[p]
+    else:
+        for idx, (mat_a, mat_b, Lv, Rv) in enumerate(
+                _vumps._precompute_bond_environments(AL, AR, pending)):
+            Lvec_a[idx + 2] = Lv
+            Rvec_b[idx + 2] = Rv
     GL_full = {_S_IDX: I, _F_IDX: GL}
     GL_full.update(Lvec_a)
     GR_full = {_F_IDX: I, _S_IDX: GR}
     GR_full.update(Rvec_b)
 
-    E_RL = _op_transfer_matrix(AR, AL, None)  # ket=AR, bra=AL
-    E_LR = _op_transfer_matrix(AL, AR, None)  # ket=AL, bra=AR
+    E_RL = _SiteTransfer(AR, AL)  # ket=AR, bra=AL
+    E_LR = _SiteTransfer(AL, AR)  # ket=AL, bra=AR
     r_RL, l_RL = _mixed_fixed_points(E_RL)
     r_LR, l_LR = _mixed_fixed_points(E_LR)
 
     V_L = _null_space_left(AL)
 
     AC = np.einsum('lpm,mr->lpr', AL, C)
-    bond_envs_full = [(mat_a, mat_b, GL_full[idx + 2], GR_full[idx + 2])
-                       for idx, (mat_a, mat_b) in enumerate(pending)]
-    H_AC = _vumps._h_ac_action(AC, GL, GR, bond_envs_full, h1)
+    H_AC = _full_channel_contraction(GL_full, AC, GR_full, W, h1, pending,
+                                     links)
     lam_AC = float((np.vdot(AC, H_AC) / np.vdot(AC, AC)).real)
 
     env = ExcitationEnvironment(AL, AR, C, GL, GR, W, D, d_g, V_L,
@@ -1377,8 +1453,7 @@ def _resolved_state(vumps_result, floor, below):
     C = np.diag(S[:r]).astype(complex)
     AL, AR = _vumps._update_AL_AR(AC, C)
     W = vumps_result.W
-    GL, GR, e_cell, _bond_envs = _vumps._environments(
-        AL, AR, W, _pending_channels(W), C=C)
+    GL, GR, e_cell = _state_environments(AL, AR, W, C)
     return _vumps.VUMPSResult(
         vumps_result.sites_uc, vumps_result.n_uc, r, vumps_result.d_g,
         AL, AR, C, AC, GL, GR, W, e_cell, vumps_result.converged,
@@ -1472,7 +1547,6 @@ def environment_from_mixed_gauge(site_types, h_intra_op, h_inter_op, n_uc,
     sites_uc, W_bulk = idmrg._build_automaton(h_intra_op, h_inter_op,
                                               site_types, n_uc)
     W = _vumps._group_automaton(W_bulk, n_uc)
-    _check_reach_one(W)
     AL = np.ascontiguousarray(AL, dtype=complex)
     AR = np.ascontiguousarray(AR, dtype=complex)
     C = np.ascontiguousarray(C, dtype=complex)
@@ -1482,8 +1556,7 @@ def environment_from_mixed_gauge(site_types, h_intra_op, h_inter_op, n_uc,
             "idmrg_excitations.environment_from_mixed_gauge: the tensors "
             "have physical dimension {}, the cell of the Hamiltonian "
             "{}".format(d_g, W.shape[1]))
-    GL, GR, e_cell, _bond_envs = _vumps._environments(
-        AL, AR, W, _pending_channels(W), C=C)
+    GL, GR, e_cell = _state_environments(AL, AR, W, C)
     AC = np.tensordot(AL, C, axes=([2], [0]))
     result = _vumps.VUMPSResult(sites_uc, n_uc, D, d_g, AL, AR, C, AC,
                                 GL, GR, W, e_cell, True, 0, 0.0)
@@ -1505,9 +1578,23 @@ class _Pieces:
         for (_a, b), L in zip(env.pending, self.Lp):
             WL = WL + _cap_left(L, _apply_op_ket(b, ALs))
         self.WL = WL
+        # ALs with everything that leaves its site in a pending channel
         self.aAL = [_apply_op_ket(a, ALs) for a, _b in env.pending]
+        for i, j, m in env.links:
+            self.aAL[j] = self.aAL[j] + _cap_left(self.Lp[i],
+                                                  _apply_op_ket(m, ALs))
         self.bAL = [_apply_op_ket(b, ALs) for _a, b in env.pending]
         self.bAR = [_apply_op_ket(b, AR) for _a, b in env.pending]
+        # AR with everything that a pending channel meets to its right
+        self.rAR = list(self.bAR)
+        for i, j, m in env.links:
+            self.rAR[i] = self.rAR[i] + _cap_right(_apply_op_ket(m, AR),
+                                                   self.Rp[j])
+        # the links by the channel that they enter and that they leave
+        self.into = [[(i, m, _apply_op_ket(m, AR)) for i, j, m in env.links
+                      if j == p] for p in range(npend)]
+        self.out = [[(j, m, _apply_op_ket(m, ALs)) for i, j, m in env.links
+                     if i == p] for p in range(npend)]
         self.cAL = ALs.conj().reshape(-1, env.D)
         self.cART = AR.conj().reshape(env.D, -1).T
 
@@ -1548,23 +1635,37 @@ def _h_eff_action(k, X, env):
     Z = _apply_op_ket(env.h1, B) + _cap_left(p.GL, B)
     for L, T in zip(p.Lp, bB):
         Z = Z + _cap_left(L, T)
+    # what leaves B in a pending channel
+    for j, into in enumerate(p.into):
+        for i, op, _opAR in into:
+            aB[j] = aB[j] + _cap_left(p.Lp[i], _apply_op_ket(op, B))
     # B in the center
     Y = Z + _cap_right(B, p.GR)
     for T, R in zip(aB, p.Rp):
         Y = Y + _cap_right(T, R)
     # B to the left
     T = Z
-    for Ta, bAR in zip(aB, p.bAR):
-        q = _cap_left(close_left(Ta) / phase, bAR)
-        Y = Y + q
+    G = {}
+    for j in env.order:
+        Ta = aB[j]
+        for i, _op, opAR in p.into[j]:
+            Ta = Ta + _cap_left(G[i], opAR)
+        G[j] = close_left(Ta) / phase
+        q = _cap_left(G[j], p.bAR[j])
         T = T + q
+        Y = Y + (_cap_left(G[j], p.rAR[j]) if p.out[j] else q)
     Y = Y + _cap_left(resolve_L(close_left(T) / phase), env.AR)
     # B to the right
     G_F = resolve_R(close_right(B) * phase)
     Y = Y + _cap_right(p.WL, G_F)
-    for aAL, bAL, Tb in zip(p.aAL, p.bAL, bB):
-        Y = Y + _cap_right(
-            aAL, close_right(_cap_right(bAL, G_F) + Tb) * phase)
+    G = {}
+    for i in reversed(env.order):
+        Tb = _cap_right(p.bAL[i], G_F) + bB[i]
+        for j, op, opAL in p.out[i]:
+            Tb = Tb + _cap_right(opAL, G[j]) + _cap_right(
+                _apply_op_ket(op, B), p.Rp[j])
+        G[i] = close_right(Tb) * phase
+        Y = Y + _cap_right(p.aAL[i], G[i])
     return env.V_L.conj().T @ Y.reshape(D * d_g, D)
 
 
@@ -1576,13 +1677,13 @@ def _h_eff_action_reference(k, X, env):
     AL, AR = env.ALs, env.AR
     B = (env.V_L @ X).reshape(D, d_g, D)
 
-    Y = _full_channel_contraction(env.GL_full, B, env.GR_full, env.W, env.h1, env.pending)
+    Y = _full_channel_contraction(env.GL_full, B, env.GR_full, env.W, env.h1, env.pending, env.links)
 
     GBL = _build_GBL(env, B, k)
-    Y = Y + _full_channel_contraction(GBL, AR, env.GR_full, env.W, env.h1, env.pending)
+    Y = Y + _full_channel_contraction(GBL, AR, env.GR_full, env.W, env.h1, env.pending, env.links)
 
     GBR = _build_GBR(env, B, k)
-    Y = Y + _full_channel_contraction(env.GL_full, AL, GBR, env.W, env.h1, env.pending)
+    Y = Y + _full_channel_contraction(env.GL_full, AL, GBR, env.W, env.h1, env.pending, env.links)
 
     Y_mat = Y.reshape(D * d_g, D)
     return env.V_L.conj().T @ Y_mat
@@ -1620,22 +1721,37 @@ def _h_eff_action_many(k, Xs, env):
     Z = _apply_op_ket(env.h1, B) + cap_left(p.GL, B)
     for L, T in zip(p.Lp, bB):
         Z = Z + cap_left(L, T)
+    # what leaves B in a pending channel
+    for j, into in enumerate(p.into):
+        for i, op, _opAR in into:
+            aB[j] = aB[j] + cap_left(p.Lp[i], _apply_op_ket(op, B))
     # B in the center
     Y = Z + cap_right(B, p.GR)
     for T, R in zip(aB, p.Rp):
         Y = Y + cap_right(T, R)
     # B to the left
     T = Z
-    for Ta, bAR in zip(aB, p.bAR):
-        q = cap_left(close_left(Ta) / phase, bAR)
-        Y = Y + q
+    G = {}
+    for j in env.order:
+        Ta = aB[j]
+        for i, _op, opAR in p.into[j]:
+            Ta = Ta + cap_left(G[i], opAR)
+        G[j] = close_left(Ta) / phase
+        q = cap_left(G[j], p.bAR[j])
         T = T + q
+        Y = Y + (cap_left(G[j], p.rAR[j]) if p.out[j] else q)
     Y = Y + cap_left(resolve_L(close_left(T) / phase), env.AR)
     # B to the right
     G_F = resolve_R(close_right(B) * phase)
     Y = Y + cap_right(p.WL, G_F)
-    for aAL, bAL, Tb in zip(p.aAL, p.bAL, bB):
-        Y = Y + cap_right(aAL, close_right(cap_right(bAL, G_F) + Tb) * phase)
+    G = {}
+    for i in reversed(env.order):
+        Tb = cap_right(p.bAL[i], G_F) + bB[i]
+        for j, op, opAL in p.out[i]:
+            Tb = Tb + cap_right(opAL, G[j]) + cap_right(
+                _apply_op_ket(op, B), p.Rp[j])
+        G[i] = close_right(Tb) * phase
+        Y = Y + cap_right(p.aAL[i], G[i])
     return env.V_L.conj().T @ Y.reshape(m, D * d_g, D)
 
 
@@ -1987,11 +2103,11 @@ def excitation_energies(env, k, n=1, return_vectors=False, sector=None):
 # excitation branch (docs/idmrg_improvement_plan.md item 2).
 # ---------------------------------------------------------------------------
 
-def _spectral_resolvent(phase_factor, E, X0, apply_fn, D):
+def _spectral_resolvent(phase_factor, E, X0, side, D):
     """A `solve(source) -> G` callable for the *transposed*, deflated
     geometric-series map
 
-        (I - phase_factor*T + Pi)[G] = source,   T[G] = apply_fn(E, G)
+        (I - phase_factor*T + Pi)[G] = source,   T[G] = E.apply(side)(G)
 
     where `T`'s dominant eigenvalue is exactly 1 with right eigenvector the
     identity and left eigenvector `X0` (normalized to trace(X0)=1), and
@@ -2029,8 +2145,10 @@ def _spectral_resolvent(phase_factor, E, X0, apply_fn, D):
     else:
         R0 = np.eye(D)
 
+    transfer = E.apply(side)
+
     def action(G):
-        out = G - phase_factor * apply_fn(E, G)
+        out = G - phase_factor * transfer(G)
         if R0 is not None:
             out = out + R0 * np.sum(X0 * G)
         return out
@@ -2039,13 +2157,7 @@ def _spectral_resolvent(phase_factor, E, X0, apply_fn, D):
         # I - phase_factor*E as a matrix plus one outer product, filled
         # directly as in `_channel_resolvent`
         n = D * D
-        if apply_fn is idmrg._apply_transfer:
-            T = E.reshape(n, n)
-        elif apply_fn is idmrg._apply_transfer_from_left:
-            T = E.reshape(n, n).T
-        else:
-            return _dense_linear_map(D, action)
-        Mat = -phase_factor * T
+        Mat = -phase_factor * E.matrix(side)
         Mat[np.diag_indices(n)] += 1.0
         if R0 is not None:
             Mat = Mat + np.outer(R0.reshape(-1), X0.reshape(-1))
@@ -2107,23 +2219,20 @@ def _spectral_cache(env):
         rho_L = C @ C.conj().T
         rho_R = rho_R / np.trace(rho_R)
         rho_L = rho_L / np.trace(rho_L)
-        cached = (AC, AC, _op_transfer_matrix(AR, AR),
-                  _op_transfer_matrix(AL, AL), rho_R, rho_L)
+        cached = (AC, AC, _SiteTransfer(AR, AR), _SiteTransfer(AL, AL),
+                  rho_R, rho_L)
     else:
         # The string sector, see `_spectral_source_vector`: the cells
         # between the excitation and an operator to its right carry P on
         # the ket, and the bra to the left of the excitation is P.AL.
         ph = env.cell_parity[None, :, None]
-        E_RR = _op_transfer_matrix(ph * AR, AR)
-        E_LL = _op_transfer_matrix(AL, env.ALs)
+        E_RR = _SiteTransfer(ph * AR, AR)
+        E_LL = _SiteTransfer(AL, env.ALs)
         defl_R = defl_L = None
         if env.gauge is not None:
             eta, D = env.gauge.eta, env.D
-            R0 = _fixed_vector(lambda X: idmrg._apply_transfer(E_RR, X),
-                               eta, env.gauge.w, D)
-            L0 = _fixed_vector(
-                lambda X: idmrg._apply_transfer_from_left(E_LL, X),
-                eta, env.gauge.u.T, D)
+            R0 = _fixed_vector(E_RR.right, eta, env.gauge.w, D)
+            L0 = _fixed_vector(E_LL.left, eta, env.gauge.u.T, D)
             defl_R = (R0, R0.conj())
             defl_L = (L0, L0.conj())
         cached = (AC, ph * AC, E_RR, E_LL, defl_R, defl_L)
@@ -2144,9 +2253,8 @@ def _spectral_resolvents_for(env, k):
         _, _, E_RR, E_LL, rho_R, rho_L = _spectral_cache(env)
         phase = np.exp(1j * k)
         _store_momentum(cache, key, (
-            _spectral_resolvent(phase, E_RR, rho_R, idmrg._apply_transfer, env.D),
-            _spectral_resolvent(1.0 / phase, E_LL, rho_L,
-                                 idmrg._apply_transfer_from_left, env.D),
+            _spectral_resolvent(phase, E_RR, rho_R, "right", env.D),
+            _spectral_resolvent(1.0 / phase, E_LL, rho_L, "left", env.D),
         ), env.D)
     return cache[key]
 

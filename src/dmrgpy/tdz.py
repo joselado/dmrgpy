@@ -435,7 +435,7 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
     # instead of raising the TypeError that names the problem.
     name = operatornames.str2MO(self, name, i=i, j=j,
             require_symbolic_for="submode='TDZ'")
-    dt, reach = time_step(self, name, i, j, dt, "TDZ")
+    dt, reach = time_step(self, name, i, j, dt, "TDZ", delta=delta)
     if nt is None:
         if tmax is None: nt = int(damping_periods/delta/dt)
         else: nt = int(tmax/dt)

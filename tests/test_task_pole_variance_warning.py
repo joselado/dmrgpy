@@ -16,11 +16,20 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, spinchain, taskdmrg, ysr
+from dmrgpy.pyitensor import task
 from dmrgpy.ysrtk import zaverage
 
 ED_POLE = 0.291217 # the ED pole near omega=0.3, 8 sites
 ED_WEIGHT = 0.9341471645250949 # ED weight at omega=0.3, eta=0.02
 ETA = 0.02
+
+
+@pytest.fixture
+def no_rounds(monkeypatch):
+    """a default call that may not enlarge its tangent space by itself, so
+    that it keeps the displaced pole and has to warn"""
+    monkeypatch.setattr(task, "AUTO_WORK", 0.0)
+    monkeypatch.setattr(task, "AUTO_FACTOR", 0.0)
 
 
 def two_spins_on_metal(version):
@@ -62,7 +71,7 @@ def heisenberg(n=6, version="python"):
 
 
 @pytest.mark.parametrize("version", ["python"])
-def test_displaced_pole_warns_once_and_curve_is_returned(version):
+def test_displaced_pole_warns_once_and_curve_is_returned(version, no_rounds):
     fc = two_spins_on_metal(version)
     for es in (np.array([0.0, 0.3]), np.linspace(-1., 1., 201)):
         (x, y), tw = call(fc, es=es)
@@ -81,6 +90,13 @@ def test_displaced_pole_warns_once_and_curve_is_returned(version):
         assert np.real(y[k])/ED_WEIGHT == pytest.approx(1.018, abs=2e-3)
 
 
+def test_a_default_call_puts_the_pole_back_by_itself():
+    """1.8 percent off in the plain tangent space"""
+    (x, y), tw = call(two_spins_on_metal("python"), es=np.array([0.0, 0.3]))
+    assert tw == []
+    assert np.real(y[1]) == pytest.approx(ED_WEIGHT, rel=1e-3)
+
+
 def test_expansion_puts_the_pole_back_and_silences_the_warning():
     fc = two_spins_on_metal("python")
     (x, y), tw = call(fc, es=np.array([0.0, 0.3]), expand_bonds=16,
@@ -89,7 +105,7 @@ def test_expansion_puts_the_pole_back_and_silences_the_warning():
     assert np.real(y[1]) == pytest.approx(ED_WEIGHT, rel=1e-5)
 
 
-def test_return_poles_fills_the_variance_the_check_read():
+def test_return_poles_fills_the_variance_the_check_read(no_rounds):
     fc = two_spins_on_metal("python")
     es = np.array([0.0, 0.3])
     (_, _, p), tw = call(fc, es=es, return_poles=True)
@@ -131,7 +147,7 @@ def test_converged_chain_does_not_warn(version):
 
 @pytest.mark.skipif(not cppext.available(3),
                     reason="v3 extension not compiled")
-def test_python_and_v3_flag_the_same_line():
+def test_python_and_v3_flag_the_same_line(no_rounds):
     lines = {}
     for version in ("python", 3):
         (_, _, p), tw = call(two_spins_on_metal(version),
@@ -155,7 +171,7 @@ def kondo(maxm):
 
 @pytest.mark.parametrize("maxm,n", [pytest.param(8, 1, id="maxm8"),
                                     pytest.param(64, 0, id="maxm64")])
-def test_stm_routes_warn_once(maxm, n):
+def test_stm_routes_warn_once(maxm, n, no_rounds):
     """get_stm_spectrum sums four TASK correlators and stm_poles four pole
     sets; each call gives one warning. At maxm=8 the 7-site Kondo chain
     has loose lines in all four; at maxm=64 none."""
@@ -180,7 +196,7 @@ def test_stm_routes_warn_once(maxm, n):
     assert np.isfinite(p["variance"]).sum() >= 1
 
 
-def test_zaverage_warns_once_over_the_twists():
+def test_zaverage_warns_once_over_the_twists(no_rounds):
     es = np.linspace(-1., 1., 101)
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
