@@ -2034,7 +2034,8 @@ class Many_Body_Chain():
 
       On a chain that answers by ED, `wf` is an ED state and goes to the ED
       object, as with set_gs() and gs_energy(wf0=wf): reconverge=True leaves
-      the exact ground state, and an MPS raises TypeError."""
+      the exact ground state, and an MPS raises TypeError. On a DMRG chain
+      an ED state raises TypeError."""
       from .mode import resolve_mode
       if wf is not None and resolve_mode(self)=="ED":
         if reconverge: groundstate.unit_copy(wf) # refuse a zero state
@@ -2061,7 +2062,10 @@ class Many_Body_Chain():
         if reconverge: self.skip_dmrg_gs = False # reconverge the calculation
         else: self.skip_dmrg_gs = True # take the state as it is
   def set_gs(self,wf):
-      """Set the ground state"""
+      """Make `wf` this chain's state, unswept, for every later reader; see
+      set_initial_wf(). On a chain that answers by ED it is an ED state (an
+      MPS raises TypeError). An ED state given to a DMRG chain is the state
+      of its calls with mode="ED" only."""
       from .groundstate import set_gs 
       groundstate.set_gs(self,wf) # set this as ground state
   def get_gs(self,best=False,n=1,mode="DMRG",**kwargs):
