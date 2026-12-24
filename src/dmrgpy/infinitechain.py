@@ -63,12 +63,11 @@ route: its growth loop consumes whatever automaton `pyitensor/idmrg.py`'s
 `_build_periodic_mpo` builds, and that has always carried one pending channel
 per site of a term's reach, so it needed no dispatch at all.
 
-Two things do NOT follow along, and they differ in kind:
+The readers and the excitations follow along on both backends:
 
-* `excitation_energies`/`excitation_gap` raise on either backend. The
-  tangent-space ansatz is genuinely reach-1 machinery ({GL, GR, bond_envs}
-  rather than one environment matrix per automaton channel), so there is
-  no sequential route for it to take. Rewrite the chain on a longer cell.
+* the tangent-space ansatz (`excitation_energies` and what is built on it)
+  walks the pending channels of the grouped automaton in order
+  (`idmrg_excitations._pending_links`).
 * `vev`/`correlator` follow along on both backends, `kpm_finite` too (it
   builds its own finite window). `itensor_version=3` reads whichever
   snapshot the run actually left behind -- `Chain::vms_onsite_expectation`/
@@ -190,10 +189,7 @@ def _canonicalize_hamiltonian(h, n_uc):
         # channel-resolved environments that consume it (see
         # pyitensor/vumps_ms.py, and vumps.vumps_ground_state's own
         # dispatch). gs_method="idmrg" needs no dispatch: its growth loop
-        # consumes whatever automaton is handed to it. The one thing a
-        # longer-range term still cannot do is the tangent-space
-        # excitation ansatz, which is genuinely reach-1 machinery and
-        # raises; see `_require_reach_one`.
+        # consumes whatever automaton is handed to it.
         sites = [site for _name, site in term[1:]]
         shift = -(min(sites) // n_uc) * n_uc     # floor division: cell index
         if shift:
@@ -593,10 +589,8 @@ class Infinite_Many_Body_Chain:
         sequential multi-site solver (see `pyitensor/vumps.py`'s own
         dispatch) and `gs_method="idmrg"`'s growth loop consumes whatever
         automaton `_build_periodic_mpo` hands it, which has always carried
-        one pending channel per site of a term's reach. Only
-        `excitation_energies`/`excitation_gap` are reach-1 and raise for
-        it -- see `_require_reach_one` below, which is the single caller
-        of that restriction and carries the full reasoning."""
+        one pending channel per site of a term's reach. The excitation
+        ansatz takes any reach too."""
         offsets = {"C": 0, "R": 1, "L": -1}
         if isinstance(group, str):
             try:
@@ -616,38 +610,6 @@ class Infinite_Many_Body_Chain:
             return ((self.site_types[i]**2 - 1)/4.
                     * multioperator.obj2MO([["Id", cell * self.n_uc + i]]))
         return multioperator.obj2MO([[name, cell * self.n_uc + i]])
-
-    def _require_reach_one(self, what):
-        """Raise NotImplementedError if this chain's Hamiltonian couples
-        cells further apart than nearest-neighbour, for a caller that only
-        implements the reach-1 case.
-
-        Both GROUND-STATE algorithms handle any finite reach and are not
-        gated by this: `gs_method="vumps"` routes such a Hamiltonian to the
-        sequential multi-site solver, and `gs_method="idmrg"`'s growth loop
-        consumes whatever automaton `_build_periodic_mpo` hands it, which
-        has always carried one pending channel per site of a term's reach.
-        Both were measured directly against an exactly-solvable polarized
-        chain carrying reach-2 and reach-3 Sz-Sz terms (agreement to 1e-14
-        or better) and against each other on a J1-J2 Heisenberg chain
-        written on a 1- and a 2-site cell.
-
-        The tangent-space excitation ansatz is the one that genuinely
-        cannot: it is built on the reach-1 {GL, GR, bond_envs} triple
-        rather than one environment matrix per automaton channel (see
-        pyitensor/idmrg_excitations.py's own `_check_reach_one`), so it
-        says so instead of returning a number its environments do not
-        represent."""
-        if self._reach_cells > 1:
-            raise NotImplementedError(
-                "{}: this chain's Hamiltonian has a coupling reaching {} unit "
-                "cells (a term spanning more than two adjacent cells), which "
-                "the tangent-space excitation ansatz does not implement -- it "
-                "keeps one accumulated environment plus one channel per "
-                "nearest-cell bond. gs_energy()/vev()/correlator() on this "
-                "same chain do work; rewrite it on a unit cell at least as "
-                "long as the coupling range if you need the "
-                "excitations.".format(what, self._reach_cells))
 
     def set_hamiltonian(self, h):
         """h: a MultiOperator built from this chain's SxL/SxC/SxR-style
@@ -680,7 +642,7 @@ class Infinite_Many_Body_Chain:
         # long-range one. Read off the canonicalized terms (whose leftmost
         # site is in cell 0 by construction), so it is the same number
         # idmrg._active_channels_at derives its pending-channel count from.
-        # The reach-1 algorithms gate on this; see `_require_reach_one`.
+        # `_check_julia_live_scope` reads it.
         self._reach_cells = max(
             [0] + [max(site for _name, site in term[1:]) // self.n_uc
                    for term in self._h_inter.op])
@@ -1979,7 +1941,7 @@ class Infinite_Many_Body_Chain:
         algorithm. It requires gs_method="vumps" and runs on
         itensor_version="python" and 3 with the same kernels (see
         `_get_excitation_environment`). Any converged bond dimension D>=1
-        is supported.
+        is supported, and couplings of any finite reach.
 
         On a fermionic chain the levels are the lowest `n` over the two
         fermion parities. A level that changes the parity (one added or
@@ -1999,13 +1961,6 @@ class Infinite_Many_Body_Chain:
         from its own generic start, since a single Krylov space holds only
         one direction of a degenerate eigenspace."""
         self._refuse_julia_live("excitation_energies")
-        # The ansatz is built on the grouped, reach-1 {GL, GR, bond_envs}
-        # triple (pyitensor/idmrg_excitations.py), which a longer-range
-        # Hamiltonian's extra pending channels have no place in -- unlike
-        # the ground state itself, for which gs_method="vumps" has the
-        # sequential route.
-        self._require_reach_one("Infinite_Many_Body_Chain.excitation_energies/"
-                                 "excitation_gap")
         env = self._get_excitation_environment()
         from .pyitensor import idmrg_excitations
         return idmrg_excitations.excitation_energies(env, k, n=n)
@@ -2191,7 +2146,6 @@ class Infinite_Many_Body_Chain:
                 "itensor_version=\"python\" or itensor_version=3 is "
                 "supported -- got itensor_version={!r}".format(
                     self.itensor_version))
-        self._require_reach_one("Infinite_Many_Body_Chain.spectral_weights")
         env = self._get_excitation_environment()
         from .pyitensor import idmrg_excitations
         M, odd = self._spectral_operator_matrix(opname, p, env)
