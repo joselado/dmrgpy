@@ -6788,6 +6788,9 @@ These calls raised on v3 and `"python"` and now give the answer of ED:
 - `get_rdm(mode="ED")` and the bond entropy of an ED state raised, and are
   computed now. `get_gr` in a conserved sector raised, and runs now, in both
   modes (`tests/test_ed_reduced.py`).
+- `get_gr` and `get_two_particle_density_matrix` were missing on
+  `Spinful_Fermionic_Chain_Native`. The modes are those of its `C`, 2i up and
+  2i+1 down on site i (`tests/test_native_electron_readers.py`).
 
 ## Sketched sums in a conserved sector, 2026-12-24
 

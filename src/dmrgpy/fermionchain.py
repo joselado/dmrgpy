@@ -641,6 +641,11 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         info: print each doubling of the penalty (default False).
         mode: "DMRG" or "ED"."""
         return gap.charge_gap(self,sum(self.Ntot),2*len(self.Ntot),**kwargs)
+    # both read the flat list C only, C[2*i] up and C[2*i+1] down on site i,
+    # so i and j of get_gr count the modes as on Spinful_Fermionic_Chain
+    get_gr = Fermionic_Chain.get_gr
+    get_two_particle_density_matrix = \
+            Fermionic_Chain.get_two_particle_density_matrix
     def get_density(self,**kwargs):
         """
         Return the density in each site, summing over spin channels
