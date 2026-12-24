@@ -216,7 +216,14 @@ class ThermalState():
     Hamiltonian. The eigenvectors of a non-Hermitian H are not orthogonal,
     and sum_n p_n <R_n|O|R_n> over the right ones is not a trace, so there
     the exponential of each block is formed, which holds at an exceptional
-    point too."""
+    point too.
+
+    rhos: the matrix of each block, or a pair (u,p) of its eigenvectors
+    and their weights. The first trace takes the large blocks of the second
+    kind from the eigenvectors, sum_n p_n <u_n|O|u_n>, which is one product
+    with the sparse O. The next one forms the matrices: many observables at
+    one temperature read them, one observable at many temperatures never
+    pays for them."""
     def __init__(self,blocks,rhos):
         d = np.array([len(b) for b in blocks],dtype=np.int64)
         dim = int(np.sum(d))
@@ -227,7 +234,19 @@ class ThermalState():
         for b,idx in enumerate(blocks):
             self.label[idx] = b
             self.pos[idx] = np.arange(len(idx))
-        self.rho = np.concatenate([np.asarray(r).reshape(-1) for r in rhos])
+        self.rhos = rhos
+        # whether the next trace has to form the matrices
+        self.read = max(d)<MIN_VECTOR_BLOCK
+        self._rho = None
+    @property
+    def rho(self):
+        """The matrices of all the blocks, one after another"""
+        if self._rho is None:
+            rhos = [(r[0]*r[1])@np.conjugate(r[0]).T if type(r)==tuple
+                    else np.asarray(r) for r in self.rhos]
+            self._rho = np.concatenate([r.reshape(-1) for r in rhos])
+            self.rhos = None
+        return self._rho
     def trace(self,O):
         """Tr[rho O] of a matrix O, from its stored entries"""
         m = sparse.coo_matrix(O)
@@ -237,11 +256,36 @@ class ThermalState():
                     "in a space of dimension %d" % (m.shape,dim))
         b,c = self.label[m.row],self.label[m.col]
         k = b==c
-        b,r,c = b[k],self.pos[m.row[k]],self.pos[m.col[k]]
-        return np.complex128(np.sum(m.data[k]
-                *self.rho[self.start[b]+c*self.size[b]+r]))
+        b,r,c,x = b[k],self.pos[m.row[k]],self.pos[m.col[k]],m.data[k]
+        if self._rho is None and not self.read:
+            self.read = True
+            return self._trace_vectors(b,r,c,x)
+        return np.complex128(np.sum(x*self.rho[self.start[b]
+                                               +c*self.size[b]+r]))
+    def _trace_vectors(self,b,r,c,x):
+        """The trace from the eigenvectors, for the entries x at the places
+        (r,c) of the blocks b"""
+        order = np.argsort(b,kind="stable")
+        ends = np.searchsorted(b[order],np.arange(len(self.size)+1))
+        out = 0.
+        for i,rho in enumerate(self.rhos):
+            k = order[ends[i]:ends[i+1]]
+            if len(k)==0: continue
+            if type(rho)==tuple:
+                u,p = rho
+                if len(u)<MIN_VECTOR_BLOCK:
+                    m = (u*p)@np.conjugate(u).T
+                    out += np.sum(x[k]*m[c[k],r[k]])
+                    continue
+                o = sparse.csr_matrix((x[k],(r[k],c[k])),shape=(len(u),)*2)
+                out += np.sum(np.conjugate(u)*(o@u),axis=0)@p
+            else: out += np.sum(x[k]*np.asarray(rho)[c[k],r[k]])
+        return np.complex128(out)
 
 
+# below this dimension the matrix of a block costs less than the setup of a
+# sparse product with its eigenvectors
+MIN_VECTOR_BLOCK = 400
 _THERMAL_ATTR = "_thermal_state_cache"
 
 
@@ -270,7 +314,7 @@ def thermal_state(edobj,T):
         else: blocks,e,parts = be.blocks,be.e,list(zip(be.levels,be.U))
         p = np.exp(-(e-np.min(e))/T)
         p = p/np.sum(p)
-        rhos = [(u*p[lev])@np.conjugate(u).T for lev,u in parts]
+        rhos = [(u,p[lev]) for lev,u in parts]
     else: rhos = _exponentials(h,blocks or whole,T)
     out = ThermalState(blocks or whole,rhos)
     setattr(edobj,_THERMAL_ATTR,(h,(T,use_blocks),out))

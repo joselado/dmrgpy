@@ -166,3 +166,25 @@ def test_blocks_at_opposite_sz_are_solved_once(bz, solved, monkeypatch):
     assert np.max(np.abs(be.e - exact)) < 1e-12
     assert np.max(np.abs(h @ v - v * be.e)) < 1e-12
     assert np.max(np.abs(v.conj().T @ v - np.eye(len(exact)))) < 1e-12
+
+
+@pytest.mark.parametrize("bz", [0.0, 0.1])
+def test_thermal_average_from_the_vectors(bz, monkeypatch):
+    """The first average at a temperature takes a large block from its
+    eigenvectors and the next one from its density matrix; both are the
+    full trace of the dense matrices"""
+    monkeypatch.setattr(eigenblocks, "MIN_VECTOR_BLOCK", 20)
+    sc = _heisenberg(7, bz=bz)
+    ed = sc.get_ED_obj()
+    e, u = np.linalg.eigh(ed.get_hamiltonian().toarray())
+    ops = [sc.Sz[0]*sc.Sz[3], sc.Sx[1]*sc.Sy[2] + sc.Sz[4], sc.Sx[0]]
+    for T in (0.2, 2.0):
+        p = np.exp(-(e - e[0])/T)
+        rho = (u*(p/np.sum(p))) @ u.conj().T
+        for op in ops:
+            m = ed.get_operator(op).toarray()
+            exact = np.trace(rho @ m)
+            assert abs(sc.vev(op, T=T, mode="ED") - exact) < 1e-13
+            st = eigenblocks.thermal_state(ed, T)
+            assert st._rho is not None or op is ops[0]
+            assert abs(st.trace(m) - exact) < 1e-13
