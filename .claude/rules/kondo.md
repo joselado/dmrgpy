@@ -74,7 +74,11 @@ below.
 - The TASK route of `get_kondo_spectrum` checks its tangent space for the
   transitions below max|eV| (`taskdmrg._checked_space`): the weight of S_a|GS>
   alone is not enough, since the exchange of the flipped spin can be missing
-  with the whole weight there (`test_kondo_task_space.py`).
+  with the whole weight there (`test_kondo_task_space.py`). Do NOT replace
+  the variance by the sum rule, and do NOT stop the rounds at the first one
+  below the limit: a hop takes two rounds on the interleaved chain, and the
+  number goes 2e-4, 0.4, 6e-4, 0.1. `expand_bonds` without Ritz feeds does not
+  cure it (0.36 of the peak left).
 - Twice the spin-up spectrum is the sum over spin only with the spin flip. In a
   field the shell carries the spin-down partner of each tip (`StartShell.down`)
   and `impurity_didv` sums both (`test_audit_2026_12_24_hunt.py`); the pairing

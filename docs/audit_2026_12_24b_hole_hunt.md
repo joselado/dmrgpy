@@ -1823,6 +1823,17 @@ Seen by a hunter or a reviewer and not confirmed by a second run.
   branch, so it is older), for instance 0.232 returned for -11.728 with
   `Mixed_Spin_Fermion_Chain(["F","3/2","1"])` and 2Sz=1. `"python"` and ED found
   every level in the runs that compared them.
+- From the fix of 5 and 6, no second reviewer: on v3 the native Hubbard
+  chain of 4 sites with a field of 0.2 meV and a gradient is 0.05 to 0.65 of
+  the peak off in `get_kondo_spectrum(mode="DMRG")`, with the plain and the full
+  space alike. The solve warns that it did not converge, so this looks like the
+  ground state of v3. Also, a state cut at maxm is enlarged only above 2e-2:
+  10 spins at maxm 4 to 6 stay 2e-2 off.
+- A second defect of the same evening was found by the tests and not by the
+  hunt: `vev` on ED without the matrix averaged every term apart, and the weight
+  of `Nup-Nup*Ndn`, 1.8e-19, was lost in rounding. Fixed before any merge
+  (`edtk/sectorbuild.expectation`,
+  `tests/test_audit_2026_12_10_kondo.py::test_screening_reads_the_charge_from_h_not_from_the_weight`).
 - Not executed: the module functions entanglement.get_correlation_entropy_density(chain, T=...) and entanglement.get_second_order_correlation_entropy(chain, T=...), called with a Spinon_Chain, take the unprojected chain, since only the chain methods are wrapped by _spinon_thermal. Read in the code only, same cause as the candidate.
 - Executed but loud, so no finding: in a conserved sector at T>0, vev(O, mode="ED") refuses an O that does not conserve the charge, while DMRG returns the correct value (0, or the average of the conserving part, for example of Sx_i Sy_j Sz_k). The two modes disagree on refusing, not on a number.
 - Executed but loud: get_distribution(X=..., T=...) with a non-Hermitian X fails with an opaque TypeError (float against complex) on v3 and with a KPM divergence message on ED, and neither says that X has to be Hermitian.
