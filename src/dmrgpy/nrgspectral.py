@@ -184,7 +184,13 @@ class StartShell(object):
     {lab: matrix}}, Hermitian operators that keep the labels, between all
     states of each label; spectral_poles returns their expectation
     values by the full density matrix, Tr(R^0 O), as r.expectation (the
-    Josephson current of nrgpairing.junction_poles)."""
+    Josephson current of nrgpairing.junction_poles).
+
+    down (None by default) is set by fermion_impurity_shell when the spin
+    flip is not a symmetry of the shell, as in a magnetic field: {name of
+    a spin-up operator: (blocks, shift, anti) of its spin-down partner},
+    without the operators whose partner is not known. impurity_didv sums
+    both spins then, instead of twice the spin up."""
 
     def __init__(self, E, F, ops, shift, anti=None, omega=1.0, info=None,
                  F2=None, Sp=None, F3=None, D=None, obs=None):
@@ -198,6 +204,7 @@ class StartShell(object):
         self.Sp = Sp
         self.D = D
         self.obs = obs
+        self.down = None
 
     @property
     def channels(self):
@@ -5821,12 +5828,15 @@ class ClusterEnergies(dict):
     that the shell can take the route on spin multiplets (nrgsu2).
     frame (None, or a dict) records the rotated frame of a gapped bath
     (dense_cluster_blocks with sublattice), which fermion_impurity_shell
-    puts in the info of the shell for nrgpairing."""
+    puts in the info of the shell for nrgpairing. down ({name + "_up":
+    (blocks, down)}) holds the spin-down partner of each tip operator,
+    next to the blocks it belongs to (StartShell.down)."""
 
-    def __init__(self, E, Sp=None, frame=None):
+    def __init__(self, E, Sp=None, frame=None, down=None):
         dict.__init__(self, E)
         self.Sp = Sp
         self.frame = frame
+        self.down = {} if down is None else down
 
 
 def _rotation(cu, cd, s, tol):
@@ -6039,7 +6049,7 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
     if v3 is not None:
         vd3 = weights(v3)
         F3 = {s: blocks(vd3, s) for s in (1, -1)}
-    frame = None
+    frame, down = None, {}
     if sublattice is not None:
         on = set(sg[vd != 0.0].tolist())
         if len(on) != 1:
@@ -6069,11 +6079,16 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
             ops["d2_up"] = (1, F2[1], float(vd2 @ vd2))
         if v3 is not None:
             ops["d3_up"] = (1, F3[1], float(vd3 @ vd3))
+        down = {name: (ops[name][1], Fx[-1]) for name, Fx in zip(
+            ops, (F,) if v2 is None else (F, F2) if v3 is None
+            else (F, F2, F3))}
     else:
         ops = {}
         for name, u in tips.items():
             w = weights(u)
             ops[str(name) + "_up"] = (1, blocks(w, 1), float(w @ w))
+            down[str(name) + "_up"] = (ops[str(name) + "_up"][1],
+                                       blocks(w, -1))
     # the total S^+ between the eigenstates, block by block: the columns
     # of a block only, not the matrix of the whole Fock space
     Sp = {}
@@ -6140,7 +6155,7 @@ def dense_cluster_blocks(H, cup, cdn, v=None, tips=None, tol=1e-10, v2=None,
                       - cu[b].T @ cu[b] - cd[b].T @ cd[b])
             tp = cu[a].T @ cu[b] + cd[a].T @ cd[b]
             ops[str(name)] = even_blocks(tz, tp, (0, 0), TAU)
-    return ClusterEnergies(E, Sp, frame=frame), Fs, ops
+    return ClusterEnergies(E, Sp, frame=frame, down=down), Fs, ops
 
 
 def _orbital_sum(orb, v, name="v"):
@@ -6307,6 +6322,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     if Sp is None:
         Sp = getattr(E, "Sp", None)
     frame = getattr(E, "frame", None) # dense_cluster_blocks(sublattice=)
+    down = { # the spin-down partner of an operator, not of its name alone
+        name: b[1] for name, b in getattr(E, "down", {}).items()
+        if ops is not None and name in ops and ops[name][1] is b[0]}
+    asked = flip
     even_ops = _pseudospin_entries(spins, charges, orbitals)
     if even_ops and (ops is not None or tips is not None
                      or parity or frame is not None):
@@ -6352,8 +6371,16 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                 ops["d2_up"] = (1, F2[1], 1.0)
             if F3 is not None:
                 ops["d3_up"] = (1, F3[1], 1.0)
+            down = {name: Fx[-1] for name, Fx in zip(ops, (F, F2, F3))}
     else:
+        given, orb = set(() if ops is None else ops), F
         F, ops = _combine_orbitals(F, v, tips, ops, v2=v2, v3=v3)
+        if tips is None:
+            down.update({name: Fx[-1] for name, Fx in zip(
+                ("d_up", "d2_up", "d3_up"), (F,) if v2 is None else F)
+                if name not in given})
+        else:
+            down.update({"%s_up" % (k,): orb[k][-1] for k in tips})
         if v3 is not None:
             F, F2, F3 = F
         elif v2 is not None:
@@ -6472,6 +6499,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
             flip = False
             Es = {lab_of(lab): (raw[lab] - mu*lab[0])[:n]
                   for lab, n in nk.items()}
+    broken = not flip and (asked or _flip_gap(raw) > FLIP_SPECTRUM_TOL
+                           or _flip_defect(Es, [
+                               Fx for Fx in (Fs, Fs2, Fs3)
+                               if Fx is not None]) > FLIP_BATH_TOL)
     if even_ops:
         ops = {} # the default tip of d is not built for a shell of spins
     opsb, shift, anti, norms = {}, {}, {}, {}
@@ -6488,6 +6519,12 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
             lab: float(norm)*np.eye(len(e)) for lab, e in Es.items()}
     if any(a is None for a in anti.values()):
         anti = None
+    partner = None
+    if broken and not parity and frame is None and not even_ops:
+        partner = {name: ({(lab_of(up), lab_of(lo)): M.T for (lo, up), M
+                           in cutb(_as_blocks(down[name]), -1).items()},
+                          (1, -1), None if anti is None else anti[name])
+                   for name in ops if name in down and shift[name] == (1, 1)}
     for name, (spec, comps) in even_ops.items():
         _spin_shell_ops(name, spec, E, nk, lab_of, opsb, shift, anti, comps)
     out = {} if info is None else dict(info)
@@ -6529,8 +6566,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
                 Em).items()}
         Es = Em
         out.update(ground=where[out["ground"]][0], charge_mod=2)
-    return StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
-                      F2=Fs2, Sp=Sps, F3=Fs3)
+    shell = StartShell(Es, Fs, opsb, shift, anti=anti, omega=omega, info=out,
+                       F2=Fs2, Sp=Sps, F3=Fs3)
+    shell.down = partner
+    return shell
 
 
 def _pseudospin_entries(*given):
@@ -7088,6 +7127,50 @@ COMB_TOL = 0.05 # impurity_didv warns above this estimate of the comb
 SHARE_TOL = 0.99 # and below this share of the sum rule in the window
 
 
+def _with_down(start, spin_factor):
+    """The shell of impurity_didv, with the spin-down operators of
+    start.down next to those of the spin up when the sum over spin
+    (spin_factor = 2) is asked of a cluster without the spin flip, and
+    {name: name of its partner}."""
+    if start.down is None or spin_factor != 2.0:
+        return start, {}
+    alone = sorted(set(start.ops) - set(start.down))
+    if alone:
+        warnings.warn("impurity_didv: the cluster breaks the spin flip (a "
+                      "magnetic field?), and the other spin of %s is not "
+                      "known, so twice its spectrum is not the sum over spin; "
+                      "give both spins in ops= with spin_factor=1, or take "
+                      "the blocks from dense_cluster_blocks"
+                      % ", ".join(alone), RuntimeWarning, stacklevel=3)
+    partner, ops, shift = {}, dict(start.ops), dict(start.shift)
+    anti = None if start.anti is None else dict(start.anti)
+    for name, (blocks, dq, a) in start.down.items():
+        partner[name] = dn = name + " (spin down)"
+        ops[dn], shift[dn] = blocks, dq
+        if anti is not None:
+            anti[dn] = a
+    return StartShell(start.E, start.F, ops, shift, anti=anti,
+                      omega=start.omega, info=start.info, F2=start.F2,
+                      Sp=start.Sp, F3=start.F3, D=start.D,
+                      obs=start.obs), partner
+
+
+def _spin_poles(r, name, partner, adaptive):
+    """(omega, weight, sens) of one operator of a result; with a partner
+    the poles of the two spins together, at half weight each, so that
+    spin_factor = 2 makes their sum. sens is None when not adaptive."""
+    cols = [r.by_operator[k] + ((r.sens_by_operator[k],) if adaptive else ())
+            for k in ((name,) if partner is None else (name, partner))]
+    if partner is None:
+        out = tuple(cols[0])
+    else:
+        om = np.concatenate([c[0] for c in cols])
+        order = np.argsort(om, kind="stable")
+        out = tuple(np.concatenate([c[i] for c in cols])[order]
+                    *(0.5 if i == 1 else 1.0) for i in range(len(cols[0])))
+    return out if adaptive else out + (None,)
+
+
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                   spin_factor=2.0, su2="auto", adaptive="auto", b_min=B_MIN,
@@ -7100,7 +7183,11 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     b and, at T > 0, convolved with the Fermi function of the tip
     (curve, thermal_didv, omega0 default T/4; at T = 0 the floor of
     curve, one for all twists). spin_factor multiplies the spin-up
-    spectrum: 2 is the sum over spin, which SU(2) allows. Extra keywords
+    spectrum: 2, the default, is the sum over spin. When the cluster
+    breaks the spin flip, as in a magnetic field, the sum is taken over
+    the two spectra, and the name of the spin-up operator holds it; an
+    operator whose spin-down partner is not known (ops given by hand)
+    warns. Another spin_factor multiplies the spin up alone. Extra keywords
     go to impurity_poles (n, Lambda, D, mesh, keep, ...). su2 is the
     route of impurity_poles, decided once for all twists (one conversion
     to multiplets, one warning of a fall-back); info["su2"] is the route
@@ -7166,6 +7253,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                          % _WHERE_TO)
     adaptive = adaptive_route(adaptive, nz, kwargs, "impurity_didv")
     zs = twists(nz)
+    names, given = list(start.ops), start
+    start, partner = _with_down(start, spin_factor)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
     conv, why = _su2_route(start, su2, pkw)
     if why is not None:
@@ -7181,11 +7270,10 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     _warn_cut(cut_ratio, res[0].keep, "impurity_didv", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = {}, {}
-    for name in start.ops:
+    for name in names:
         Az[name] = []
         for r in res:
-            om, wt = r.by_operator[name]
-            sn = r.sens_by_operator[name] if adaptive else None
+            om, wt, sn = _spin_poles(r, name, partner.get(name), adaptive)
             Az[name].append(spin_factor*curve(
                 es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
                 floor=floor, sens=sn, b_min=b_min))
@@ -7198,7 +7286,7 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
         if keep is not None:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                half = impurity_didv(es, start, Gamma, T, nz=nz, b=b,
+                half = impurity_didv(es, given, Gamma, T, nz=nz, b=b,
                                      omega0=omega0, spin_factor=spin_factor,
                                      su2=su2, adaptive=adaptive, b_min=b_min,
                                      _certify=False,
@@ -7211,9 +7299,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     if not certify:
         comb = None
     elif adaptive:
-        poles = [{name: (r.by_operator[name][0], r.by_operator[name][1],
-                         r.sens_by_operator[name], r.omega_n[-1])
-                  for name in start.ops} for r in res]
+        poles = [{name: _spin_poles(r, name, partner.get(name), True)
+                  + (r.omega_n[-1],) for name in names} for r in res]
         extra.update(_adaptive_checks(es, poles, out, T, b, omega0, floor,
                                       b_min, True, spin_factor, res,
                                       "impurity_didv"))

@@ -230,10 +230,12 @@ def even_odd_shell(start):
         Fp[s], Fm[s] = _rotate(start.F[s], F2[s])
     info = dict(start.info)
     info["basis"] = "even_odd"
-    return nrgspectral.StartShell(start.E, Fp, start.ops, start.shift,
-                                  anti=start.anti, omega=start.omega,
-                                  info=info, F2=Fm,
-                                  Sp=getattr(start, "Sp", None))
+    out = nrgspectral.StartShell(start.E, Fp, start.ops, start.shift,
+                                 anti=start.anti, omega=start.omega,
+                                 info=info, F2=Fm,
+                                 Sp=getattr(start, "Sp", None))
+    out.down = getattr(start, "down", None) # both spins in a field
+    return out
 
 
 def _channels(start, Gamma, F, D, mesh):
@@ -261,6 +263,7 @@ def _channels(start, Gamma, F, D, mesh):
         one = nrgspectral.StartShell(eo.E, Fk, eo.ops, eo.shift,
                                      anti=eo.anti, omega=eo.omega,
                                      info=eo.info, Sp=eo.Sp)
+        one.down = eo.down
         g = Gamma*(Np, Nm)[keep]
         rec.update(channels=("even", "odd")[keep:keep + 1], Gamma=(g,))
         return one, g, {}, rec

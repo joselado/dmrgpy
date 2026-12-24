@@ -536,6 +536,11 @@ def _crossing(T, y, level):
     return None
 
 
+# the largest |<Sz>| at which definition="local" is silent: T_K is then
+# about 1% high, measured at rho J = 0.1 and a second coupling
+LOCAL_POLARIZATION_TOL = 0.05
+
+
 def kondo_temperature(res, definition="wilson", window=None):
     """Kondo temperature of an NRGResult.
 
@@ -560,7 +565,9 @@ def kondo_temperature(res, definition="wilson", window=None):
 
     definition="local" (needs B != 0): chi_loc(0) as the mean of chi_loc
     over the window (default: below 0.01 T_K estimated from the last
-    shell), T_K = w/(4 chi_loc(0)).
+    shell), T_K = w/(4 chi_loc(0)). B has to be small against T_K:
+    the error is about 5 (B chi_loc)^2, and it warns when the polarization
+    B chi_loc is above LOCAL_POLARIZATION_TOL.
 
     Returns a dict with T_K and chi0 (= w/(4 T_K) for "crossing"); for
     "wilson" and "crossing" also T_cross, slope_even, slope_odd,
@@ -580,6 +587,13 @@ def kondo_temperature(res, definition="wilson", window=None):
                              "longer chain")
         c = res.chi_loc[sel]
         chi0 = float(np.mean(c))
+        if abs(res.B)*chi0 > LOCAL_POLARIZATION_TOL:
+            warnings.warn("kondo_temperature: the field B=%.3g polarizes the "
+                          "impurity to <Sz>=%.3g, so chi_loc is not the "
+                          "linear response and T_K comes out too large (it "
+                          "goes to %.3g B, whatever J is); take B well below "
+                          "T_K" % (res.B, abs(res.B)*chi0, W_WILSON/2.0),
+                          RuntimeWarning, stacklevel=2)
         return {"T_K": W_WILSON/(4.0*chi0), "chi0": chi0,
                 "spread": float((c.max() - c.min())/chi0),
                 "nshells": int(np.sum(sel))}
