@@ -27,8 +27,11 @@ def _find(inds, target):
     or None. `inds` entries are compared with Index.__eq__, i.e. identity+
     prime level, not object identity -- two different Index *objects* can
     refer to the same leg."""
+    if target is None:
+        return None
+    n, p = target._id, target._plev
     for i, ind in enumerate(inds):
-        if ind == target:
+        if ind._id == n and ind._plev == p:
             return i
     return None
 
@@ -49,16 +52,17 @@ def mul_plan(a_inds, b_inds):
     axes=(a_axes, b_axes)) needs, with the output index order being
     a_inds[a_free] + b_inds[b_free]."""
     a_axes, b_axes, a_free = [], [], []
-    used_b = set()
+    legs = [(x._id, x._plev) for x in b_inds]
     for i, ind in enumerate(a_inds):
-        j = _find(b_inds, ind)
-        if j is not None and j not in used_b:
-            a_axes.append(i)
-            b_axes.append(j)
-            used_b.add(j)
-        else:
-            a_free.append(i)
-    b_free = [j for j in range(len(b_inds)) if j not in used_b]
+        leg = (ind._id, ind._plev)
+        if leg in legs:
+            j = legs.index(leg)
+            if j not in b_axes:
+                a_axes.append(i)
+                b_axes.append(j)
+                continue
+        a_free.append(i)
+    b_free = [j for j in range(len(legs)) if j not in b_axes]
     return a_axes, b_axes, a_free, b_free
 
 
@@ -146,7 +150,7 @@ class ITensor:
 
     def __init__(self, inds, array=None):
         self.inds = tuple(inds)
-        shape = tuple(ind.dim for ind in self.inds)
+        shape = tuple([ind._dim for ind in self.inds])
         if array is None:
             self.array = bk.zeros(shape)
         else:
@@ -304,9 +308,9 @@ def commonIndex(A, B, tagmatch=None):
     """The Index shared between A and B (by id & plev), optionally filtered
     by tag; None if there isn't one. Mirrors ITensor's commonIndex(), used
     by reduced_dm() to find the bond between two neighboring MPS tensors."""
-    bset = {ind: ind for ind in B.inds}
     for ind in A.inds:
-        if ind in bset and ind.hastags(tagmatch):
+        if _find(B.inds, ind) is not None and (tagmatch is None
+                                               or ind.hastags(tagmatch)):
             return ind
     return None
 
@@ -323,14 +327,15 @@ def _pairwise_result_size(a, b):
     """Element count of a*b, without actually contracting: every Index
     shared between a and b (by identity+plev, i.e. Index equality) drops
     out; everything else survives and multiplies into the result size."""
-    shared = set(a.inds) & set(b.inds)
+    la = [(x._id, x._plev) for x in a.inds]
+    lb = [(x._id, x._plev) for x in b.inds]
     size = 1
-    for ind in a.inds:
-        if ind not in shared:
-            size *= ind.dim
-    for ind in b.inds:
-        if ind not in shared:
-            size *= ind.dim
+    for leg, ind in zip(la, a.inds):
+        if leg not in lb:
+            size *= ind._dim
+    for leg, ind in zip(lb, b.inds):
+        if leg not in la:
+            size *= ind._dim
     return size
 
 
