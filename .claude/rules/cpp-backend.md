@@ -585,3 +585,9 @@ of the target are the same set of files, so add a new header folder to both
   during the sweep. A pair then costs one fold and one matrix product
   (`test_audit_2026_12_23_cpp10.py::test_correlation_matrix_of_free_fermions`,
   `test_v3_correlation_matrix_sweep.py`).
+- **A sector where some sites carry none of its charges** (N_f alone on a
+  chain with spins, `neutral_index` in `get_sites.h`) takes a noise of at
+  least `groundstate.NEUTRAL_NOISE` = 1e-5. At the default 1e-7 the sweeps
+  stopped 3.6e-4 above the ground state in 5 of 7 runs on 12 sites at
+  `maxm=80`, silently
+  (`test_mixed_nf_sector.py::test_both_backends_agree_at_a_larger_size`).

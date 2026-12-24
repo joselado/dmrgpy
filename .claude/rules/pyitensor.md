@@ -147,7 +147,13 @@ below.
   in `blockresolvent.start`). Do NOT judge by its weight alone: a response
   linear in an amplitude of 1e-5 became exactly zero
   (`test_block_review.py::test_response_to_a_weak_kick`,
-  `::test_correction_vector_of_a_small_part`).
+  `::test_correction_vector_of_a_small_part`). A route that also returns the
+  state passes no observable (`keep_state`), and under a non-Hermitian H only
+  a weight below `LEAK_GROWING` = 1e-13 is dropped, since it can grow against
+  the rest: a ground state has 1e-15 there, so do NOT lower it to 1e-16, where
+  the block step is never taken
+  (`test_audit_2026_12_24_readers.py::test_returned_state_keeps_a_small_part`,
+  `::test_uniform_loss_brings_out_a_small_part`).
 - The correction vector skips the expansion of its start only when no term of
   H skips a site (`PlainCharges.skips`); do NOT read this off the charges
   that move, since S^- of a spin moves no N_f: 0.71 of the peak off on an

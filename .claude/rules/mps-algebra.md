@@ -56,6 +56,10 @@ below.
   by the setter; in a sector only `"python"` takes it, and only where the
   result is projected on the sector afterwards (`Chain._sketched_sum`); do
   NOT drop its last sweep (`test_sketched_sum.py`, `test_sketch_sector.py`).
+  A state without sector labels is measured first (`Chain._sector_of`): do NOT
+  take it to be in the sector of the chain, a sum over two sectors lost one
+  of them silently up to 1e-2 of the weight
+  (`test_audit_2026_12_24_readers.py::test_sum_of_states_of_two_sectors`).
 - `exponential()` of an MPS with an imaginary exponent, and `evolve_WF`, on
   `"python"` and v3 sum the Chebyshev expansion, whose vectors are truncated
   by the size of their coefficients. Do NOT take it for a real exponent: one
