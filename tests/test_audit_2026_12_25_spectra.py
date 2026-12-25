@@ -80,6 +80,22 @@ def test_sector_gap_of_a_charge_of_any_spacing(version, mode):
         assert out == pytest.approx(np.sum(e[1:k+1]), abs=1e-6)
 
 
+def test_tdz_names_the_step_when_the_step_is_unstable(version):
+    """The energy of the state only falls along the contour of complex time,
+    so a rise is the step and not the angle; with a stable step a large
+    angle is what does not converge"""
+    _skip(version)
+    sc = _heisenberg(6, version, J=4.0)
+    kw = dict(submode="TDZ", name=(sc.Sz[0], sc.Sz[0]), delta=0.2,
+              es=np.linspace(-1, 16, 35))
+    sc.tevol_method = "MPO"
+    _, w = _caught(sc.get_dynamical_correlator, dt=0.05, **kw)
+    assert "unstable" in w and "alpha0" not in w
+    sc.tevol_method = "TDVP"
+    _, w = _caught(sc.get_dynamical_correlator, alpha0=0.4, **kw)
+    assert "alpha0" in w and "unstable" not in w
+
+
 def test_energy_filter_of_a_band_narrower_than_the_line(version):
     """kpm_energy_truncate on a narrow band and on one energy level: the
     line has the width delta, as without the filter"""

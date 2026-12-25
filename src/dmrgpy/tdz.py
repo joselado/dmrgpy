@@ -61,6 +61,10 @@ DEFAULT_ALPHA0 = 0.1
 # line is about half of what the last order moves it by. The default angle
 # itself moves a line at the reach by 4e-3 at n_max=4 and 2.1e-2 at n_max=1.
 LAST_ORDER_TOL = 3e-2
+# How far the energy of the state may rise along the contour, in units of the
+# reach of the lines, before the step is called unstable. The exact evolution
+# only lowers it.
+ENERGY_RISE_TOL = 2e-2
 
 
 def _default_alpha0(reach, omega0, n_max):
@@ -298,11 +302,15 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     (dynamical_correlator_tdz passes A=O1.get_dagger(),B=O2, exactly
     mirroring evolution_dmrg_DC's own A/B convention).
 
-    Returns (ts,cs,last) with ts=dt*arange(nt) and cs as evolution_DC has
-    it before its conjugation, so the two submodes can share the same
+    Returns (ts,cs,last,rise) with ts=dt*arange(nt) and cs as evolution_DC
+    has it before its conjugation, so the two submodes can share the same
     downstream windowing/Fourier tail. last is the part of cs that order
-    n_max alone adds (zero at n_max=0), for the convergence check of
-    dynamical_correlator_tdz.
+    n_max alone adds (zero at n_max=0), and rise the energy <H> of the
+    evolved state at the last time minus the one at the first, both for the
+    checks of dynamical_correlator_tdz. The contour damps every state by its
+    energy, so rise is never positive in an exact evolution, from an excited
+    state either, and a positive one says that the step amplifies the top of
+    the band.
     """
     self.get_gs()  # ensures self.wf0 (ground state) and self.e0 are set
     Hop = self.toMPO(symbolic(self.hamiltonian) - self.e0)  # build once, reused every step
@@ -317,7 +325,12 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
         # A|GS> or B|GS> is exactly zero, and so is the correlator; a step
         # on a zero state raises, or aborts the process on v3
         zero = np.zeros(nt,dtype=complex)
-        return dt*np.arange(nt),zero,zero.copy()
+        return dt*np.arange(nt),zero,zero.copy(),0.0
+
+    def energy(w):
+        n2 = complex(w.dot(w)).real
+        return complex(w.dot(Hop*w)).real/n2 if n2 > 0.0 else np.nan
+    e_start = energy(wf_fwd)
 
     ts = dt*np.arange(nt+1)
     f_t = np.exp(-ts*omega0)  # decreasing-angle contour f_D(t), Appendix A
@@ -370,7 +383,9 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     last = np.zeros_like(cs)
     if n_max >= 1:
         last = cs - _reconstruct_real_axis(alpha0, n_max-1, Jn, phi)
-    return ts[:nt], cs[:nt], last[:nt]
+    e_end = energy(wf_fwd)
+    rise = e_end-e_start if np.isfinite(e_end) else np.inf
+    return ts[:nt], cs[:nt], last[:nt], rise
 
 
 def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
@@ -451,18 +466,19 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
             integrator=step_integrator(self, "TDZ"), periods=damping_periods)
     if nt is None:
         if tmax is None: nt = int(damping_periods/delta/dt)
-        else: nt = int(tmax/dt)
+        else: nt = max(1, int(np.ceil(tmax/dt-1e-9)))
     tmax_eff = nt*dt
     omega0 = 2.*np.pi/tmax_eff  # paper's own convention: lowest resolvable frequency
     if alpha0 is None:
         alpha0 = _default_alpha0(reach, omega0, n_max)
     moved = []  # by the last order of the expansion, in units of the peak
+    rises = []  # of the energy along the contour, in units of the reach
 
     def transform(pair):
         O1, O2 = pair[0], pair[1]
         A = O1.get_dagger()  # matches evolution_dmrg_DC's own A=O1.get_dagger()
         B = O2
-        ts, cs, last = _complex_time_correlator(self, A, B, alpha0, n_max, dt,
+        ts, cs, last, rise = _complex_time_correlator(self, A, B, alpha0, n_max, dt,
                 nt, omega0)
         cs = cs.real - 1j*cs.imag  # match evolution_DC's conjugation convention
         out = _fourier_transform_correlator(ts, cs, dt, es=es, window=window,
@@ -471,13 +487,21 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
                 lp_fit_start_fraction=lp_fit_start_fraction,
                 lp_max_pole_radius=lp_max_pole_radius)
         peak = np.max(np.abs(out[1]), initial=0.0)
-        if reach > 0.0 and peak > 0.0:  # else the correlator vanishes
+        if reach > 0.0 and peak != 0.0:  # else the correlator vanishes
             _es, y = _fourier_transform_correlator(ts, np.conj(last), dt,
                     es=es, window=window, delta=delta, damping=damping)
             moved.append(np.max(np.abs(y))/peak)
+            rises.append(rise/reach)
         return out
     out = lehmann_density_from_one_sided(self, name, transform, i=i, j=j)
-    if max(moved, default=0.0) > LAST_ORDER_TOL:
+    if max(rises, default=0.0) > ENERGY_RISE_TOL:
+        warnings.warn("submode='TDZ': the time step dt=%.3g is unstable, the "
+                "energy of the evolved state rises by %.1e of the energy of "
+                "the lines where the contour can only lower it, and the curve "
+                "is not reliable. Leave dt out, take a smaller one, or use "
+                "tevol_method='TDVP'"
+                % (dt, max(rises)), RuntimeWarning, stacklevel=4)
+    elif max(moved, default=0.0) > LAST_ORDER_TOL:
         warnings.warn("submode='TDZ': the expansion back to real time is not "
                 "converged, its last order (n_max=%d) moves the curve by %.1e "
                 "of its peak, and lines at high energy lose height. Use a "
