@@ -278,22 +278,28 @@ def check_kpm_call(self,kernel="jackson",es=None,hodc_order=6,hodc_eta=None,
     return check_kpm_arguments(self,**kwargs)
 
 
-def _session_moments(self,mi,mj,delta,n_scale,truncate):
+# The kpm_scale of a filtered call that is computed without the filter, when
+# the one of the chain holds only with it: the default of Many_Body_Chain.
+KPM_UNFILTERED_SCALE = 0.7
+
+
+def _session_moments(self,mi,mj,delta,n_scale,truncate,kpm_scale=None):
     """(moments,emin,emax,scale,n) of the recursion of the session, with the
-    energy filter when truncate."""
+    energy filter when truncate. kpm_scale is chain.kpm_scale by default."""
+    if kpm_scale is None: kpm_scale = self.kpm_scale
     if truncate and self.itensor_version==3:
         # v3's own independent method (see _sync_kpm_energy_truncation's
         # docstring) -- not the setter+branch pattern used for "python".
         return self._session.kpm_dynamical_correlator_truncated(
                 mi.to_terms(),mj.to_terms(),
-                kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
+                kpm_bond_dimension(self),kpm_scale,self.kpm_accelerate,
                 n_scale,delta,self.kpmcutoff,
                 self.kpm_truncate_dK,self.kpm_truncate_nsweeps,self.kpm_truncate_threshold)
     _sync_kpm_energy_truncation(self,enabled=truncate)
     try:
         return self._session.kpm_dynamical_correlator(
                 mi.to_terms(),mj.to_terms(),
-                kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
+                kpm_bond_dimension(self),kpm_scale,self.kpm_accelerate,
                 n_scale,delta,self.kpmcutoff)
     finally:
         # The flag holds for this call only. The "python" session reads
@@ -387,7 +393,11 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
         out = _filtered_moments(self,mi,mj,delta,n_scale)
         truncate = out is not None # None for a band narrower than 10 delta
     if not truncate:
-        out = _session_moments(self,mi,mj,delta,n_scale,False)
+        # a kpm_scale below 1/2 is meant for the filter: without it the band
+        # reaches out of [-1,1], where the moments diverge
+        ks = self.kpm_scale
+        if self.kpm_energy_truncate and ks<0.5: ks = KPM_UNFILTERED_SCALE
+        out = _session_moments(self,mi,mj,delta,n_scale,False,ks)
     moments,emin,emax,scale,n = out
     if truncate:
         # the first-moment, filter and doubling checks of the filtered route

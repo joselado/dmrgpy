@@ -123,14 +123,15 @@ def test_tdz_names_the_step_when_the_step_is_unstable(version):
 @pytest.mark.parametrize("version", BACKENDS)
 def test_energy_filter_of_a_band_narrower_than_the_line(version):
     """kpm_energy_truncate on a narrow band and on one energy level: the
-    line has the width delta, as without the filter"""
+    line has the width delta, as without the filter, also at a kpm_scale
+    below 1/2, which only the filter can take"""
     _skip(version)
     es, delta = np.linspace(-1, 1, 401), 0.05
-    for J in (0.0, 0.01):
+    for J, kpm_scale in ((0.0, 0.7), (0.01, 0.7), (0.18, 0.35)):
         sc = _heisenberg(4, version, J=J)
         kw = dict(name=(sc.Sz[0], sc.Sz[0]), es=es, delta=delta)
         exact = sc.get_dynamical_correlator(mode="ED", submode="KPM", **kw)[1]
-        sc.kpm_energy_truncate = True
+        sc.kpm_energy_truncate, sc.kpm_scale = True, kpm_scale
         (_, y), w = _caught(sc.get_dynamical_correlator, submode="KPM", **kw)
         assert np.max(np.abs(y-exact)) < 0.01*np.max(np.abs(exact))
         assert "without the filter" in w
