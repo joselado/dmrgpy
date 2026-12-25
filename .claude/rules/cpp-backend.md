@@ -16,6 +16,7 @@ paths:
   - "tests/test_audit_2026_12_23_constant16.py"
   - "tests/test_v3_local_product.py"
   - "tests/test_audit_2026_12_25_v3.py"
+  - "tests/test_audit_2026_12_25_v3solver.py"
 ---
 
 # The in-process pybind11 extension (the C++ DMRG backend, v2 and v3)
@@ -620,3 +621,16 @@ of the target are the same set of files, so add a new header folder to both
   extra solve that checks the order of the levels: without it 1 of 370 hard
   solves still missed one
   (`test_audit_2026_12_25_v3.py::test_levels_of_a_sector_with_one_more_charge`).
+
+- The local solves of v3 DMRG have a preconditioner, the diagonal of H
+  (`fastlocal::ground_state`). ITensor's `davidson()` has its own commented
+  out, so a wide local spectrum (many bosons, a charge penalty, a large U) left
+  15 sweeps up to a full gap above ED. The first sweep of a random start stays
+  on `davidson()` (`PreconditionFrom`), and so does the slow start of
+  `excited_start`: with the preconditioner there 7 of 290 starts of the
+  Anderson chain left a frozen spin in the wrong charge, against 0 of 290
+  without. A converged start takes one random vector, because it is what brings
+  v3 out of an eigenstate with the wrong value of a conserved charge. An
+  excited state takes 20 products with a stop of 1e-8 (`excited_niter_`,
+  `excited_residual_`): with 5 the upper levels of Hubbard chains were up to
+  5e-3 off (`test_audit_2026_12_25_v3solver.py`).

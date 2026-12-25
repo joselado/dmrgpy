@@ -7396,3 +7396,13 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   `Infinite_Many_Body_Chain.evolve_and_measure`, and `T=` in `vev`,
   `correlator`, `get_magnetization` and `get_density` of an infinite chain.
   `Lindblad_Chain.evolve_and_measure`. No older number changes.
+- v3 ground states and levels with a wide local spectrum: `gs_energy`,
+  `get_excited`, `get_excited_states` and `dmrg_method="CBE"` on
+  `itensor_version=3` precondition the local solves with the diagonal of H. The
+  energies go down where that spectrum is wide: bosons with 8 levels by up to
+  0.1, random spins under a penalty of 1e2 to 1e3 by up to a full gap, a
+  12-site Hubbard chain at U=100 by 0.15 without a sector and by 6e-3 to 3e-2
+  in one. The upper levels of ordinary Hubbard chains of 4 sites go down by up
+  to 5e-3. Most of the wrong ground states came with a convergence warning.
+  Ground states of ordinary chains move by 2e-7 at most. Excited states of long
+  chains cost up to twice as much (`tests/test_audit_2026_12_25_v3solver.py`).
