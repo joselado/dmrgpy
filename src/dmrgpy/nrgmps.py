@@ -1553,7 +1553,8 @@ def stm_spectrum(es, ns=1, n_head=12, site=None, Js=0.5, JK=0.2, Lambda=4.0,
     ysr.lambda_factor(Lambda) on mesh="mean" (1 on "zp"), as in
     nrgspectral.stm_spectrum. Returns (es, A, info): info["A_z"],
     info["results"] (the HeadTailSpectrum of every mesh, without its
-    chain), info["z"] and info["dos_factor"]. adaptive=True in the extra
+    chain), info["z"], info["dos_factor"] and info["reached"] (whether the
+    chain reaches T, as in nrgspectral.impurity_didv). adaptive=True in the extra
     keywords broadens every pole with its own width, as get_stm_spectrum
     does (head_tail_poles with this b and b_min, the gate of the TASK
     poles; b_min in the extra keywords, default nrgspectral.B_MIN)."""
@@ -1578,6 +1579,8 @@ def stm_spectrum(es, ns=1, n_head=12, site=None, Js=0.5, JK=0.2, Lambda=4.0,
                             task=task, **kwargs)
         r.chain = None
         info["results"].append(r)
+    info["reached"] = nrgspectral._chain_reaches(
+        info["results"], T, "stm_spectrum", name="n_tail")
     floor = nrgspectral.FLOOR*max(r.omega_N for r in info["results"])
     for r in info["results"]:
         sens = None
@@ -1771,6 +1774,8 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
         results.append(r)
     nrgspectral._warn_cut(nrgspectral._worst_cut(cuts), keep,
                           "get_stm_spectrum")
+    reached = nrgspectral._chain_reaches(results, T, "get_stm_spectrum",
+                                         name="n_tail")
     floor = nrgspectral.FLOOR*max(scales)
     A = np.zeros(len(es))
     sens = [None]*len(results)
@@ -1796,7 +1801,7 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                  for r, wN, sn in zip(results, scales, sens)]
         nrgspectral._adaptive_checks(es, poles, dict(A=A), T, b, omega0,
                                      floor, b_min, tip_fermi, 1.0, results,
-                                     "get_stm_spectrum")
+                                     "get_stm_spectrum", reached=reached)
     if return_poles:
         return es, A, results
     return es, A

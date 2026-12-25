@@ -8,8 +8,10 @@ import numpy as np
 import pytest
 
 import test_nrg_junction as junction
-from dmrgpy import nrgpairing, nrgspectral
+from dmrgpy import nrgclustermps, nrgpairing, nrgspectral
 from test_audit_2026_12_24_hunt import _level
+from test_impurity_cluster_nrg import cluster_shell
+from test_nrgclustermps import hcluster
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
@@ -96,3 +98,25 @@ def test_the_default_chain_reaches_a_low_temperature():
     assert didv(n=46) == (pytest.approx(A, rel=0.01), True)
     short, reached = didv(n=40)
     assert not reached and short > 2*A
+
+
+def test_the_default_chain_of_an_mps_head_reaches_a_low_temperature():
+    """The same with an MPS head: dI/dV(0) of a free dimer at T = 1e-13 D
+    on the default chain is that of the exact shell, to the weight that the
+    small hand-over basis misses. On 40 sites it is that of the last
+    levels, here nearly zero, and it warns"""
+    model = dict(e=[0.0, 0.3], hop={(0, 1): 0.2}, U=[0.0, 0.0])
+    es, G, T, tips = np.array([0.0]), 0.05, 1e-13, {"o0": 0}
+    kw = dict(D=1.0, Lambda=4.0, nz=1, b=0.6, keep=100)
+    head = dict(kw, nh=3, k0=1, maxm=32, check_basis=False, info=True,
+                itensor_version="python")
+    np.random.seed(0)
+    ref = nrgspectral.impurity_didv(es, cluster_shell(model, [1.0, 0.0], tips),
+                                    G, T, adaptive=False, **kw)[1]["o0_up"][0]
+    _, A, info = nrgclustermps.cluster_didv(es, hcluster(model), [1.0, 0.0],
+                                            G, tips, T, **head)
+    assert info["reached"] and A["o0_up"][0] == pytest.approx(ref, rel=0.25)
+    with pytest.warns(RuntimeWarning, match="chain ends"):
+        _, A, info = nrgclustermps.cluster_didv(
+            es, hcluster(model), [1.0, 0.0], G, tips, T, n=40, **head)
+    assert not info["reached"] and A["o0_up"][0] < 0.1*ref

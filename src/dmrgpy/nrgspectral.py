@@ -3436,6 +3436,8 @@ CHAIN_END_TOL = 1.0 # a curve at T > 0 whose chain ends above this times T
 def _chain_length(stop_omega, Lambda, D):
     """Enough Wilson sites for the chain to reach stop_omega, with some to
     spare; the stop rule of iterate cuts it there."""
+    if not Lambda > 1.0:
+        raise ValueError("Lambda must be > 1, got %r" % (Lambda,))
     return int(np.ceil(2.0*np.log(D/stop_omega)/np.log(Lambda))) + 6
 
 
@@ -3465,20 +3467,23 @@ def _curve_sites(n, T, Lambda, kwargs, poles):
                           kwargs.get("wilson"), kwargs.get("stop_omega"))
 
 
-def _chain_reaches(results, T, where, stacklevel=3):
+def _chain_reaches(results, T, where, stacklevel=3, name="n"):
     """Whether the chain of every twist ends at or below CHAIN_END_TOL T
-    (True at T = 0), and a warning otherwise: below its last hopping
-    omega_N a finite chain has a few discrete levels and no continuum."""
+    (True at T = 0), and a warning otherwise, which names the keyword of
+    the length (name): below its last hopping omega_N a finite chain has a
+    few discrete levels and no continuum. results: the NRG runs, or runs
+    whose tail is one (nrgmps, nrgclustermps)."""
     if T <= 0.0:
         return True
-    omega_N = max(float(r.omega_n[-1]) for r in results)
+    omega_N = max(float(getattr(r, "tail", r).omega_n[-1]) for r in results)
     if omega_N <= CHAIN_END_TOL*T:
         return True
     warnings.warn("%s: the Wilson chain ends at omega_N = %.3g, %.3g times T, "
                   "so at low energy the curve is that of the few levels of a "
-                  "finite chain and not of the metal; raise n (None, the "
+                  "finite chain and not of the metal; raise %s (None, the "
                   "default, takes enough sites) or Lambda, or lower "
-                  "stop_omega if it is given" % (where, omega_N, omega_N/T),
+                  "stop_omega if it is given" % (where, omega_N, omega_N/T,
+                                                 name),
                   RuntimeWarning, stacklevel=stacklevel)
     return False
 
