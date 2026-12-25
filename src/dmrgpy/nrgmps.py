@@ -83,7 +83,9 @@ def _layout(fc):
     if len(imp) != 1 and getattr(fc, "spin", None) is not None and \
             not hasattr(fc, "tip_spin"):
         raise ValueError("nrgmps needs spins 1/2 on single sites "
-                         "(ysr.spin_chain_on_metal or a spin-1/2 kondo_chain)")
+                         "(ysr.spin_chain_on_metal or a spin-1/2 kondo_chain); "
+                         "get_stm_spectrum(submode=\"NRG\") takes a higher "
+                         "spin with head=\"exact\"")
     return len(imp), wil
 
 
@@ -1635,7 +1637,8 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                      T=0.0, keep=800, m=4, k0=None, n_tail=None, nkry=90,
                      stop_tol=1e-4, stop_extra=6, tip_fermi=True,
                      return_poles=False, symmetric="auto", join="fade",
-                     q=0.0, su2="auto", adaptive="auto", b_min=None):
+                     q=0.0, su2="auto", adaptive="auto", b_min=None,
+                     imp=None):
     """ysr.get_stm_spectrum(fc, es, submode="NRG"): A(w) at the energies es,
     in the units of the TASK route (the chain's own normalization;
     multiply by fc.dos_factor for the continuum, for the composite vertex
@@ -1654,7 +1657,18 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     (nrgspectral.spin_cluster_shell with fc's Js, J_chain, B_imp and
     tip_spin) and the NRG runs on the Wilson chain continued to n_tail
     sites (tail_chain, default max_sites(Lambda)), with the same stop
-    rule. The poles are broadened by
+    rule. The other chains of ysr on a normal metal have an exact head
+    too, built by ysrtk.metalnrg: a spin S >= 1 with its anisotropy
+    (kondo_chain), an Anderson level in a chain of spins, a metal given by
+    hand (wilson=, which runs once, nz = 1, on its own sites), and two
+    Wilson chains, one per spin or level on the metal, or the two
+    channels of one metal under two spins (shared=). With two chains
+    the mesh is that of the interleaved NRG, each chain ends at 1e-12 D
+    (n_tail sites each), keep has to be larger (ysr.get_stm_spectrum
+    defaults to metalnrg.KEEP there), and the first mesh runs
+    again at keep/2 and warns when the curve moves; imp is then the site
+    of the spin or level under the tip (default fc.tip_spin).
+    The poles are broadened by
     nrgspectral.curve with b (default 0.8 for one mesh at Lambda = 4, 0.4
     for nz of 4 or more, 0.6 in between) and omega0 (default: the last
     shell's scale at T = 0), all meshes read with one floor. At T > 0
@@ -1705,6 +1719,9 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
         b_min = nrgspectral.B_MIN
     if adaptive == "auto" and head == "dmrg":
         adaptive = False # not measured at production sizes, see above
+    if adaptive == "auto" and len(set(np.ravel(getattr(
+            fc, "lead_Lambda", 0.0)))) > 1:
+        adaptive = False # x = z ln(Lambda) is not one variable there
     adaptive = nrgspectral.adaptive_route(adaptive, nz, {},
                                           "get_stm_spectrum")
     if getattr(fc, "Delta_sc", 0.0) != 0.0:
@@ -1712,10 +1729,6 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     if q != 0.0 and not getattr(fc, "anderson", None):
         raise ValueError("q= is the direct tunneling of a tip on an Anderson "
                          "level; on a Kondo spin the direct path is U=")
-    if head == "exact" and getattr(fc, "anderson", None):
-        raise NotImplementedError("head=\"exact\" builds a start shell of "
-                                  "spins only; an Anderson level takes "
-                                  "head=\"dmrg\"")
     if head == "exact": # the keywords of the DMRG head are not read there
         given = dict(m=m, k0=k0, nkry=nkry, symmetric=symmetric, join=join,
                      su2=su2)
@@ -1734,11 +1747,49 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
     check_built_hamiltonian(fc, "submode=\"NRG\" with head=%r" % head)
     if b is None:
         b = 0.8 if nz == 1 else (0.6 if nz < 4 else 0.4)
-    ns, wil = _layout(fc)
+    from .ysrtk import metalnrg
     es = np.asarray(es, dtype=float)
+    metal = None # the exact start shell of any other chain of ysr
+    if head == "exact" and metalnrg.needed(fc):
+        if U != 0.0 and getattr(fc, "anderson", None):
+            raise ValueError("U is the potential scattering of the exchange "
+                             "vertex of a Kondo spin; a tip on an Anderson "
+                             "level takes q=")
+        metal = metalnrg.Metal(fc)
+        tip = metalnrg.tip_contact(fc, metal, imp)
+        if metal.hand is not None:
+            if nz != 1 or n_tail is not None:
+                raise ValueError("a metal given by hand (wilson=) has no mesh "
+                                 "to twist or to continue, so the NRG runs "
+                                 "once on its own sites; leave nz=1 and "
+                                 "n_tail=None")
+            if adaptive:
+                raise ValueError("adaptive=True needs the mesh of the metal, "
+                                 "which a chain given by hand (wilson=) does "
+                                 "not have")
+            n_sites = None
+        else:
+            n_sites = metal.default_sites(n_tail)
+            if len({L for _, L, _ in metal.bands}) > 1 and adaptive:
+                raise ValueError("adaptive broadening takes one Lambda for "
+                                 "all leads; pass adaptive=False")
+    elif imp is not None:
+        raise ValueError("submode=\"NRG\" puts the tip on fc.tip_spin, so imp "
+                         "must be None on a chain with one Wilson chain")
+    else:
+        ns, wil = _layout(fc)
     z0 = (getattr(fc, "wilson_params", None) or {}).get("z", 0.0)
     results, scales, cuts = [], [], []
     for k, dz in enumerate(twists(nz)):
+        if metal is not None:
+            z = 0.0 if metal.hand is not None else (metal.z + dz) % 1.0
+            run = dict(n=n_sites, tip=tip, U=U, q=q, T=T, stop_tol=stop_tol,
+                       stop_extra=stop_extra, adaptive=adaptive)
+            r = metalnrg.exact_poles(metal, z, keep=keep, **run)
+            scales.append(r.omega_n[-1])
+            cuts.append(r.cut_ratio)
+            results.append(r)
+            continue
         c = fc if k == 0 else twin_chain(fc, (z0 + dz) % 1.0)
         if head == "exact":
             eps, t = tail_chain(c, n_tail)
@@ -1786,10 +1837,17 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
                                                     b_min=b_min,
                                                     edge=getattr(
                                                         r, "task_edge", None))
-    for r, wN, sn in zip(results, scales, sens):
-        A = A + nrgspectral.curve(es, r.omega, r.weight, T=T, omega_N=wN, b=b,
-                                  omega0=omega0, tip_fermi=tip_fermi,
-                                  floor=floor, sens=sn, b_min=b_min)
+    def curve_of(r, wN, sn):
+        return nrgspectral.curve(es, r.omega, r.weight, T=T, omega_N=wN, b=b,
+                                 omega0=omega0, tip_fermi=tip_fermi,
+                                 floor=floor, sens=sn, b_min=b_min)
+    for k, (r, wN, sn) in enumerate(zip(results, scales, sens)):
+        Ak = curve_of(r, wN, sn)
+        A = A + Ak
+        if k == 0 and metal is not None and metal.K > 1 and keep is not None:
+            metalnrg.keep_check(es, Ak, r, metal, keep, lambda x: curve_of(
+                x, wN, x.sens if adaptive else None),
+                "get_stm_spectrum", **run)
     A = A/len(results)
     if adaptive:
         poles = [dict(A=(r.omega, r.weight, sn, wN))

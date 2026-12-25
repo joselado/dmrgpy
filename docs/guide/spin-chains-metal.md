@@ -170,7 +170,9 @@ print(didv[100]) # 0.135 at zero bias, and 0.579 with Js=0
   [Choosing a correlator method](correlator-methods.md). Check the
   result against a larger value.
 
-The example is `examples/kondo/spin_dimer_two_metals`.
+The example is `examples/kondo/spin_dimer_two_metals`. The spectrum below
+the Kondo temperature is on
+[The Kondo resonance by NRG](nrg.md#a-higher-spin-and-two-spins-on-the-metal).
 
 ### Two spins on one metal
 

@@ -9999,8 +9999,8 @@ cosine fade in log|w| over a factor Lambda on each side of the hand-over
 scale (`join_share`, `join="fade"`; `join="cut"` is the step).
 
 `ysr.get_stm_spectrum(fc, es, submode="NRG")` dispatches to
-`nrgmps.get_stm_spectrum` before any of the TASK code, and refuses `imp`,
-`site`, `delta` and a `mode`: the tip sits on `fc.tip_spin` and the first
+`nrgmps.get_stm_spectrum` before any of the TASK code, and refuses
+`site`, `delta` and a `mode`, and `imp` on one Wilson chain: the tip sits on `fc.tip_spin` and the first
 Wilson site, and the broadening is the log-Gaussian kernel. The twists
 other than fc's are rebuilt by `twin_chain` from what the ysr chains
 store: `fc.wilson_chain = (eps, t)` and `fc.wilson_params` (Lambda, D, z,
@@ -10008,6 +10008,20 @@ mesh), both added for this route, `fc.J_chain`, `fc.Js`, `fc.B_imp` and
 `fc.tip_spin`. A chain built with `wilson=` by hand has no
 `wilson_params` and takes `nz=1` only. Backends: "python" and 3 (the
 export and the sector solve); `julia_live` raises.
+
+`head="exact"` on spins 1/2 with one Wilson chain is
+`nrgspectral.spin_cluster_shell`. Every other normal chain of ysr goes to
+`ysrtk/metalnrg.py`: `Metal(fc)` reads the record of the builder (the 2S of
+every spin, the levels, the contacts, `fc.lead_mesh`, `fc.shared_metal`),
+`start_shell` writes the dense start shell of the spins, the levels and the
+first site of each of the K = 1 or 2 Wilson chains, and `exact_poles`
+runs `nrgsu2.spectral_poles` when H keeps the total spin and
+`nrgspectral.spectral_poles` otherwise. For K = 2 the step is
+`"interleaved"`, with the twist z + k/(2K) of channel k, and there is no
+stop rule: each chain ends at 1e-12 D. Such a run costs much more than one
+chain at the same accuracy, so `keep` is 2000 by default and the first mesh
+is run again at keep/2 (`keep_check`), which warns above 5% of the peak. The
+start shell is capped at 2048 states.
 
 Why the hand-over is cut from a sector state. The labels of the tail are
 the eigenvalues of N and S^z of the block in the left basis, which are

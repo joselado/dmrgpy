@@ -1187,6 +1187,7 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     fc.tip_spin = level[0]
     fc.lead_Delta, fc.lead_D, fc.lead_Lambda = Pl, Dl, Ll
     fc.lead_chains = [(np.array(e), np.array(x)) for e, x in chains]
+    fc.lead_mesh = None if wilson is not None else dict(z=z, mesh=mesh)
     fc.band_scale = _band_scale(np.max(Dl), None if wilson is None
                                 else chains)
     fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, Pl[k])
@@ -1357,6 +1358,7 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     fc.lead_D = np.full(len(live), D)
     fc.lead_Lambda = np.full(len(live), Lambda)
     fc.lead_chains = [(np.array(e), np.array(x)) for e, x in kept]
+    fc.lead_mesh = None if wilson is not None else dict(z=z, mesh=mesh)
     fc.band_scale = _band_scale(D, None if wilson is None else kept)
     fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, 0.0)
                                for e, x in kept])
@@ -1703,17 +1705,21 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     d^dag_s + q f^dag_{0 s}, and dI/dV at q=0 is the spectral function of
     the level summed over spin.
 
-    submode="NRG" (spin_chain_on_metal with one spin on the metal,
-    anderson_spin_chain with one level and the linear order, or a
-    spin-1/2 kondo_chain at Delta = 0; an Anderson level takes
-    head="dmrg" only) is the numerical renormalization group of nrgmps
-    instead,
+    submode="NRG" (kondo_chain, spin_chain_on_metal and
+    anderson_spin_chain at Delta = 0) is the numerical renormalization
+    group of nrgmps instead,
     on the mesh of fc: a DMRG head and an NRG tail (head="dmrg", the
-    default), or the exact start shell of the spins and the first Wilson
+    default on one Wilson chain; spins 1/2, or one level, in the linear
+    order), or the exact start shell of the spins and the first Wilson
     site (head="exact", up to nrgspectral.MAX_START_SPINS spins), with
     the poles broadened on a logarithmic mesh rather than by delta; T > 0
-    is allowed there. The tip is on fc.tip_spin and the first Wilson
-    site, so imp and site must be None. See nrgmps.get_stm_spectrum,
+    is allowed there. The exact head also takes a spin S > 1/2 with its
+    anisotropy, an Anderson level, and two Wilson chains, one per
+    spin on the metal, or two spins on one metal (shared=): it is the only
+    head for two chains, and the default there, with
+    ysrtk.metalnrg.KEEP states kept. The tip is on fc.tip_spin and the
+    first Wilson site, so site must be None, and so must imp unless
+    two spins are on the metal. See nrgmps.get_stm_spectrum,
     which also describes the keywords symmetric, su2 and join of the
     DMRG head that this submode passes on, and adaptive broadening, its
     default for nz >= 2. On a chain with a gap
@@ -1770,10 +1776,13 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
         else:
             capabilities.warn_experimental(
                 "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
-        if imp is not None or site is not None:
+        nchains = len(getattr(fc, "bath_sites", None) or ())
+        several = nchains > 1 or getattr(fc, "shared_metal", None) is not None
+        if site is not None or (imp is not None and (gapped or not several)):
             raise ValueError("get_stm_spectrum: submode=\"NRG\" puts the tip "
                              "on fc.tip_spin and the first Wilson site; imp "
-                             "and site must be None")
+                             "and site must be None (imp picks the spin on a "
+                             "chain with several spins on a normal metal)")
         if mode != "DMRG":
             raise ValueError("get_stm_spectrum: submode=\"NRG\" takes no "
                              "mode=; use head=\"exact\" for the exact start "
@@ -1794,17 +1803,18 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
         if gapped: # Route A or B, from what the builder of fc recorded
             from . import nrgpairing
             return nrgpairing.chain_stm_spectrum(fc, es, U=U, q=q, **kwargs)
-        if getattr(fc, "shared_metal", None) is not None:
-            raise ValueError("get_stm_spectrum: submode=\"NRG\" runs one "
-                             "spin on one Wilson chain, and this chain has "
-                             "two spins on one metal (shared=); use "
-                             "submode=\"TASK\" with expand_bonds, or "
-                             "mode=\"ED\"")
-        if len(getattr(fc, "bath_sites", None) or ()) > 1:
-            raise ValueError("get_stm_spectrum: submode=\"NRG\" runs one "
-                             "Wilson chain, and this chain has %d (one per "
-                             "spin on the metal); use submode=\"TASK\""
-                             % len(fc.bath_sites))
+        if several: # the exact start shell is the only head there
+            from .ysrtk import metalnrg
+            kwargs.setdefault("head", "exact")
+            kwargs.setdefault("keep", metalnrg.KEEP)
+            if kwargs["head"] == "dmrg":
+                raise ValueError("get_stm_spectrum: submode=\"NRG\" has a DMRG "
+                                 "head for one Wilson chain only, and this "
+                                 "chain has %s; take head=\"exact\", the "
+                                 "default here, or submode=\"TASK\""
+                                 % ("two spins on one metal" if nchains < 2
+                                    else "%d" % nchains))
+            kwargs["imp"] = imp
         from . import nrgmps
         return nrgmps.get_stm_spectrum(fc, es, U=U, q=q, **kwargs)
     refuse_dmrg_on_paired_leads(fc, mode=mode)
