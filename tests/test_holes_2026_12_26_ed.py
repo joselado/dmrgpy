@@ -208,6 +208,33 @@ def test_average_over_the_levels_below_dex(version):
     assert np.max(np.abs(ed - mps)) < 1e-2*np.max(np.abs(ed))
 
 
+@pytest.mark.parametrize("version", BACKENDS)
+def test_operators_of_tompo_on_ed(version):
+    """An MPO is read on ED from its recipe, in H and in the operators"""
+    c, h, pair, _ = _chain(_fermions, False, version)
+    H = np.asarray(c.toMPO(h, mode="ED").SO.todense())
+    M = c.toMPO(h + 9.)
+    inv = np.linalg.inv(H + 9.*np.eye(len(H)))
+    wf = c.get_gs(mode="ED")
+    assert c.applyinverse(M, wf).v == pytest.approx(inv@wf.v, abs=1e-9)
+    assert c.inverse_trace(M) == pytest.approx(np.trace(inv)/len(H), abs=1e-9)
+    assert c.inverse_trace(M, mode="DMRG", n=len(H), delta=1e-6) \
+        == pytest.approx(np.trace(inv)/len(H), abs=1e-4)
+    # in a sector, for a pair that changes the charge
+    free, _, _, sector = _fermions(version)
+    c.set_conserved_sector(**sector)
+    mpos = [free.toMPO(x) for x in pair]
+    c2 = _fermions(version)[0]
+    c2.set_hamiltonian(free.toMPO(h))
+    c2.set_conserved_sector(**sector)
+    kw = dict(T=T, delta=DELTA, es=ES)
+    for mode, submode in (("ED", "ED"), ("ED", "KPM"), ("DMRG", "KPM")):
+        kw.update(mode=mode, submode=submode)
+        ref = c.get_dynamical_correlator(name=pair, **kw)[1]
+        got = c2.get_dynamical_correlator(name=mpos, **kw)[1]
+        assert np.max(np.abs(got - ref)) < 1e-3*np.max(np.abs(ref))
+
+
 def test_kernel_of_a_pair_with_a_neutral_part():
     """Sx + Sz at fixed Sz: three channels, each with the kernel asked for"""
     from dmrgpy import spinchain

@@ -106,26 +106,28 @@ def is_compiled_operator(op):
 
 
 def require_symbolic(op,context):
-    """Raise unless `op` is a symbolic MultiOperator.
+    """`op` as a symbolic MultiOperator, or TypeError.
 
     For the correlator submodes that do not consume an operator by
     applying it, but rebuild it inside the backend from its symbolic
-    term list (`MultiOperator.to_terms()`): KPM, TD, TDZ, SECTOR, METTS
-    and the variational (DDMRG) CVM solver. Those cannot be handed the
-    output of toMPO(), which has no symbolic form left -- so say that,
-    instead of dying several frames deep on a missing `to_terms`."""
+    term list (`MultiOperator.to_terms()`): KPM, TD, TDZ, TASK, SECTOR,
+    METTS and the variational (DDMRG) CVM solver. An MPO of v2, v3 and
+    "python" is written out from its recipe
+    (StaticOperator.multioperator); an EDOperator and the MPO of
+    julia_live have no symbolic form left, and are refused."""
     from . import multioperator
+    from .multioperatortk.staticoperator import symbolic
+    op = symbolic(op)
     if type(op)==multioperator.MultiOperator: return op
     if is_compiled_operator(op):
         raise TypeError(
             context+" rebuilds its operators inside the backend from "
-            "their symbolic term list, so it needs the MultiOperator "
-            "itself, not the already-built operator toMPO() returned "
-            "(got "+type(op).__name__+"). Pass the MultiOperator you gave "
-            "toMPO(); the submodes that apply the operator instead of "
-            "rebuilding it -- every mode=\"ED\" one, and \"EX\"/\"CVM\"/"
-            "\"ROOTN\" under mode=\"DMRG\" -- take toMPO() output "
-            "directly.")
+            "their symbolic term list, and the already-built operator "
+            "toMPO() returned here has none (got "+type(op).__name__+"). "
+            "Pass the MultiOperator you gave toMPO(); the submodes that "
+            "apply the operator instead of rebuilding it -- every "
+            "mode=\"ED\" one, and \"EX\"/\"CVM\"/\"ROOTN\" under "
+            "mode=\"DMRG\" -- take toMPO() output directly.")
     raise TypeError(
         context+" needs a MultiOperator, got "+type(op).__name__)
 
@@ -153,8 +155,9 @@ def str2MO(self,name,i=0,j=0,require_symbolic_for=None):
     Many_Body_Chain.get_dynamical_correlator (before that, those two
     paths never reached this function and consumed the compiled operator
     directly). The submodes that instead rebuild the operator from its
-    symbolic terms pass `require_symbolic_for=<what they are>` and get a
-    TypeError naming the problem; see require_symbolic().
+    symbolic terms pass `require_symbolic_for=<what they are>` and get
+    the MultiOperators, or a TypeError naming the problem; see
+    require_symbolic().
 
     This function is idempotent, which the centralized resolution relies
     on: get_dynamical_correlator resolves `name` once and every submode
@@ -180,8 +183,8 @@ def str2MO(self,name,i=0,j=0,require_symbolic_for=None):
     accepted = (multioperator.MultiOperator,)+compiled_operator_types()
     if isinstance(A,accepted) and isinstance(B,accepted):
         if require_symbolic_for is not None:
-            require_symbolic(A,require_symbolic_for)
-            require_symbolic(B,require_symbolic_for)
+            A = require_symbolic(A,require_symbolic_for)
+            B = require_symbolic(B,require_symbolic_for)
         return [A,B]
     raise ValueError(
         "name must be a documented correlator string (with i=/j=) or a "

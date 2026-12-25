@@ -1657,10 +1657,10 @@ class Many_Body_Chain():
       for the spin operators ("XX", "YY", "ZZ", "+-" for S+_i and S-_j,
       ...), and "cdc", "ccd", "cc" and "densitydensity" for the fermion
       operators C, Cdag and N of the chain. The pair may also be
-      operators already built with toMPO(A), so that a scan does not
-      build them again: the DMRG submodes "EX", "CVM" and "ROOTN" take
-      them, and mode="ED" takes toMPO(A, mode="ED"); the other submodes
-      raise and need the MultiOperator itself.
+      operators already built with toMPO(A): the DMRG submodes "EX",
+      "CVM" and "ROOTN" apply them as they are, so that a scan does not
+      build them again, and the others build them from their terms.
+      mode="ED" takes toMPO(A, mode="ED") too.
 
       Three chain settings extrapolate the KPM moments (submode="KPM" on
       DMRG and ED, and get_distribution() on DMRG; real moments only):
@@ -1708,6 +1708,11 @@ class Many_Body_Chain():
                                       j=0 if j is None else j)
           kwargs["name"] = name
       T = kwargs.get("T",0.)
+      if name is not None and (T>0. or getattr(self,"conserved_sector",None)):
+          # the charge of an operator is read off its terms, and an MPO of
+          # toMPO() has them in its recipe
+          from .multioperatortk.staticoperator import symbolic
+          name = kwargs["name"] = [symbolic(x) for x in name]
       if not T>=0.:
           raise ValueError("get_dynamical_correlator: T must be >= 0, got "
                            "T=%r" % (T,))
@@ -1821,7 +1826,9 @@ class Many_Body_Chain():
       if name is None: raise ValueError("get_dynamical_correlator_moments: "
               "name (the two-operator tuple) must be given")
       name = operatornames.str2MO(self,name,i=kwargs.pop("i",0),
-                                  j=kwargs.pop("j",0))
+              j=kwargs.pop("j",0))
+      from .multioperatortk.staticoperator import symbolic
+      name = [symbolic(x) for x in name] # the terms of an MPO
       if T>0. and mode=="DMRG":
           return thermalmps.thermal_moments(self,name,T,**kwargs)
       if T>0.:
