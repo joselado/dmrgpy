@@ -11119,7 +11119,8 @@ The pieces:
   It raises when its highest state is below the band of a free spin; that
   guard is only as good as the order in which the excited-state solver
   finds states. When the solved states are all those of the space
-  (`spectrum.SolvedStates.complete`, against `excited.space_dimension`)
+  (`spectrum.SolvedStates.complete`, against `excited.space_dimension`, and
+  linearly independent)
   there is nothing to miss, and it neither raises nor warns. The ED Krylov
   route follows the drive too (`follow=` of `ed_krylov_spectrum`), up to
   `algebra.maxsize` states, with the accuracy of the eigenstate route on
@@ -11273,7 +11274,10 @@ The pieces:
   definite charges in their span, and `_states_spectrum` and
   `_sum_spectrum` set to zero every element of V, D and K that the charge
   of its operator forbids. A drive that moves charge keeps its elements, and
-  still raises.
+  still raises. With a pairing term in H the charge is the parity of the
+  electron number (`PARITY`, the product of the `F` of every fermion site).
+  A block of another origin (a site with `site_weights` 0 that is
+  decoupled from the others) is not separated.
 - `esrtk/rates.py`: the Korringa rates, their scale from `T1` (a free spin
   1/2 at `f_ref`), the pure dephasing from `T2`, and the
   resolvent G of the relaxation. G is block diagonal over the blocks the

@@ -179,6 +179,13 @@ GUARD_CHUNK = 16
 # has in other sectors, is mixed with a state outside the span, and warns
 CHARGE_MIX = 1e-6
 CHARGE_TOL = 1e-6
+# The name of the parity of the electron number, the charge that is left when
+# a pairing term breaks Nf
+PARITY = "the parity of Nf"
+# The solved states are every state of the space only when they are
+# independent: the lowest eigenvalue of their overlaps is above RANK_TOL (0
+# when the solver returned a state twice, and then a level is missing)
+RANK_TOL = 0.1
 
 
 class ESRSpectrum():
@@ -345,33 +352,61 @@ class _Charges():
 
 
 def _conserves(chain, op, name):
-    """Whether op is proven to conserve the charge `name` of the sites"""
+    """Whether op is proven to conserve the charge `name` of the sites, or
+    PARITY"""
     from ..multioperatortk import charge
     from ..multioperatortk.staticoperator import symbolic
     try:
+        if name == PARITY:
+            return _conserves_parity(chain, symbolic(op))
         return charge.multioperator_charge(chain, symbolic(op), (name,)) == (0,)
     except (TypeError, ValueError, AttributeError, NotImplementedError):
         return False # an operator with no terms to read
 
 
+def _conserves_parity(chain, op):
+    """Whether every term of op moves an even number of electrons"""
+    from ..multioperator import obj2MO
+    from ..multioperatortk import charge
+    from ..pyitensor.sector import op_charge
+    sites = charge.chain_sites(chain)
+    for _, factors in charge.normal_terms(sites, obj2MO(op).to_terms()):
+        q = [op_charge(sites, name, site, ("Nf",))
+             for name, site in factors if name != "Id"]
+        if any(x is None for x in q) or sum(x[0] for x in q) % 2 != 0:
+            return False
+    return True
+
+
 def _block_charges(chain, w):
-    """[(name, N)] of the charges of the site types that H and the spin
+    """[(name, N, N^2)] of the charges of the site types that H and the spin
     operators of every site with a weight conserve, N the total charge: Nf
-    on a fermion chain, nothing on a spin chain, where S^+ changes Sz. A
-    charge the sector of the chain fixes already is left out."""
+    on a fermion chain, its parity (PARITY, N = +-1) when H has a pairing
+    term, nothing on a spin chain, where S^+ changes Sz. A charge the sector
+    of the chain fixes already is left out."""
     from ..multioperatortk import charge
     out = []
     Sz, Sp = site_operators(chain)
     ops = [op for k in range(len(w)) if w[k] != 0. for op in (Sz[k], Sp[k])]
     fixed = dict(getattr(chain, "conserved_sector", None) or {})
-    for name in charge.offered_qn_names(chain):
+    ops = [chain.hamiltonian] + ops
+    names = charge.offered_qn_names(chain)
+    for name in names:
         if name in fixed: continue
-        if not all(_conserves(chain, op, name)
-                   for op in [chain.hamiltonian] + ops):
+        if not all(_conserves(chain, op, name) for op in ops):
             continue
         N = charge.charge_operator(chain, name)
         if N is not None:
-            out.append((name, N))
+            out.append((name, N, N*N))
+    if "Nf" in names and "Nf" not in fixed and \
+            not any(name == "Nf" for name, _, _ in out) and \
+            all(_conserves(chain, op, PARITY) for op in ops):
+        sites = charge.chain_sites(chain)
+        P = 1.
+        for i in range(sites.length()):
+            if "Nf" in sites.site_type(i + 1).qn_names():
+                P = P*chain.get_operator("F", i)
+        out.append((PARITY, P, chain.get_operator("Id", 0)))
     return out
 
 
@@ -431,12 +466,22 @@ def _separate_charges(chain, ws, e, w):
     if not found:
         return ws, e, None
     basis = mpssum.MPSBasis(chain, ws)
-    Ns = [basis.matrix(N, hermitian=True) for _, N in found]
-    N2s = [basis.matrix(N*N, hermitian=True) for _, N in found]
+    nrm = basis.norms()
+    nn = np.outer(nrm, nrm) # the leak is a difference of terms of size N^2
+    Ns = [basis.matrix(N, hermitian=True)/nn for _, N, _ in found]
+    N2s = [basis.matrix(N2, hermitian=True)/nn for _, _, N2 in found]
     R, e, q, leak, mixed = _charge_rotation(e, Ns, N2s)
-    out = [basis.contract(R[:, j]) if mixed[j]
+    out = [basis.contract(R[:, j]/nrm) if mixed[j]
            else ws[int(np.argmax(np.abs(R[:, j])))] for j in range(len(e))]
-    return out, e, _Charges([name for name, _ in found], q, leak)
+    return out, e, _Charges([name for name, _, _ in found], q, leak)
+
+
+def _independent(chain, ws):
+    """Whether the states ws are linearly independent (RANK_TOL)"""
+    from .. import mpssum
+    G = mpssum.MPSBasis(chain, ws).gram()
+    d = np.sqrt(np.abs(np.real(np.diag(G))))
+    return bool(np.linalg.eigvalsh(G/np.outer(d, d))[0] > RANK_TOL)
 
 
 class SolvedStates():
@@ -461,7 +506,8 @@ class SolvedStates():
         self.ws, self.e, self.charges = _separate_charges(
             chain, [ws[i] for i in o], es[o], w)
         self.e = self.e - self.e[0]
-        self.complete = dim is not None and n == dim
+        self.complete = (dim is not None and n == dim
+                         and _independent(chain, self.ws))
 
     def __len__(self):
         return len(self.ws)
@@ -1002,11 +1048,11 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     charges = None
     found = _block_charges(chain, w)
     if found:
-        Ns, N2s = [[_H(Cf) @ basis.matrix(O, hermitian=True) @ Cf for O in Os]
-                   for Os in ([N for _, N in found], [N*N for _, N in found])]
+        Ns, N2s = [[_H(Cf) @ basis.matrix(x[k], hermitian=True) @ Cf
+                    for x in found] for k in (1, 2)]
         R, E, q, leak, _ = _charge_rotation(E, Ns, N2s)
         Cf = Cf @ R
-        charges = _Charges([name for name, _ in found], q, leak)
+        charges = _Charges([name for name, _, _ in found], q, leak)
     sel = np.flatnonzero(E - E[0] <= emax)
     if charges is not None: charges = charges[sel]
     # The eigenstates are read from their coefficients on the basis

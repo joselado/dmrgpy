@@ -3,7 +3,8 @@ docs/audit_2026_12_24b_hole_hunt.md and the open ESR lines of the rules).
 
 What is pinned, each against ED: on DMRG a fermion chain whose kept states
 lie in two charge sectors keeps them as separate blocks of the relaxation,
-also when the two levels are closer than the solve can tell apart; a chain
+also when the two levels are closer than the solve can tell apart, and a
+pairing term leaves the two parities as blocks; a chain
 whose whole spectrum lies below the energy asked for is answered from all
 its states; the kept states follow the drive on submode="KRYLOV" of ED, and
 on DMRG as far as the solved states reach; and the closure guard of the
@@ -26,14 +27,17 @@ def error(a, b):
     return np.max(np.abs(np.asarray(a) - b))/np.max(np.abs(a))
 
 
-def hubbard(mu, iv=3):
+def hubbard(mu, iv=3, pair=0.):
     """3 Hubbard orbitals (U = 800 GHz, t = 100 GHz) in a field of about 10
-    GHz, with a transverse tip field on the first one"""
+    GHz, with a transverse tip field on the first one and an onsite pairing
+    pair"""
     c = fermionchain.Spinful_Fermionic_Chain_Native(3, itensor_version=iv)
     h = 3.*c.Sx[0]
     for i in range(3):
         h = h + 800.*c.Nup[i]*c.Ndn[i] - mu*(c.Nup[i] + c.Ndn[i])
         h = h + 10.*(1. + .1*i)*c.Sz[i]
+        if pair:
+            h = h + pair*(c.Cdagup[i]*c.Cdagdn[i] + c.Cdn[i]*c.Cup[i])
     for i in range(2):
         for a, b in ((c.Cdagup, c.Cup), (c.Cdagdn, c.Cdn)):
             h = h + 100.*(a[i]*b[i+1] + a[i+1]*b[i])
@@ -70,6 +74,26 @@ def test_two_electron_numbers(iv, submode, dmu):
         warnings.simplefilter("ignore") # the convergence notes of v3
         b = hubbard(mu, iv).get_esr_spectrum(f, mode="DMRG", submode=submode,
                                              nstates=8, **kw)[1]
+    assert error(a, b) < 1e-3
+
+
+@pytest.mark.parametrize("iv,submode", [
+    (iv, sub) for iv, sub in (("python", None), (3, "KRYLOV"))
+    if iv in BACKENDS])
+def test_two_parities_with_a_pairing_term(iv, submode):
+    """The same with a pairing of 40 GHz: H conserves the parity of the
+    electron number only, and at this chemical potential the lowest even and
+    odd levels are 3.96 GHz apart. The rounding joined the two parities, and
+    the call refused"""
+    mu = 104.514694
+    f = np.linspace(9., 14., 21)
+    kw = dict(tip=[1., 0., 1.], T=.05, T1=100., T2=20., f_ref=10., **UNITS)
+    a = hubbard(mu, pair=40.).get_esr_spectrum(f, **kw)[1]
+    np.random.seed(1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore") # the convergence notes of v3
+        b = hubbard(mu, iv, pair=40.).get_esr_spectrum(
+            f, mode="DMRG", submode=submode, nstates=10, **kw)[1]
     assert error(a, b) < 1e-3
 
 
