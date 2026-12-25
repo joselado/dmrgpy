@@ -4,10 +4,9 @@
 #include <random> // std::mt19937_64/std::discrete_distribution (Chain::metts_vev)
 #include <cmath> // std::isnan (Chain::gs_energy_generalized's lam0 sentinel)
 #include <limits> // std::numeric_limits<double>::quiet_NaN() (ditto)
-#include <stdexcept> // std::invalid_argument/runtime_error: ITensor's own Error()
-                     // calls abort() (util/error.h), so the conserved-sector
-                     // validation below throws instead, to reach Python as a
-                     // catchable exception rather than killing the interpreter
+#include <stdexcept> // std::invalid_argument/runtime_error, which name the wrong
+                     // input; ITensor's own Error() is an exception too
+                     // (itensor_error.h), with a message of the library
 #include <functional> // std::function (Chain::vx_build_linear_map's own action callback)
 
 // TDVP/tdvp.h and TDVP/basisextension.h are quoted includes, so they
@@ -669,18 +668,6 @@ gse_bond_step(std::vector<MPS> const& psis, MPS& res, std::vector<ITensor>& Bs,
 // bond_maxdim (<=0: no cap). Returns the largest isometry error.
 // The sketched companions draw from `stream` when the caller has one
 // (Chain::begin_sketch_stream), else from one generator of seed 0 per call.
-// A zero state of a conserved sector may hold no block at all, so its flux
-// reads as zero, and ITensor's sum() of it with another state stops the
-// process ("div(T1) must equal div(T2)"). These leave a zero state out.
-// Dense states go to sum() as they are.
-static inline bool
-state_vanishes(MPS const& x)
-    {
-    for (int j=1;j<=length(x);++j)
-        if (!x(j).store() || norm(x(j))==0.0) return true;
-    return false;
-    }
-
 // Whether a link of the two states has its arrow the other way round. It
 // follows from the route that made the state (MPS::position(), or the
 // density matrices of applyMPO), and ITensor's sum() of two states centered
@@ -708,6 +695,9 @@ common_arrows(MPS& x)
     x.position(1); x.position(length(x)); x.position(1);
     }
 
+// ITensor's sum() of a zero state of a sector (state_vanishes() in cbe.h)
+// with another state fails ("div(T1) must equal div(T2)"). These leave a zero
+// state out. Dense states go to sum() as they are.
 static inline MPS
 sum_states(MPS const& a, MPS const& b, Args const& args)
     {
@@ -1461,6 +1451,8 @@ class Chain
                       "of other site types or quantum numbers)",j));
             v.push_back(t);
             }
+        if (state_vanishes(wf))
+            throw std::invalid_argument("Chain::rebase_sector_mps: the state is zero");
         auto out = replaceSiteInds(wf,IndexSet(std::move(v)));
         check_sector(out,"rebase_sector_mps");
         out.position(N,{"Cutoff",0.0});
@@ -1587,7 +1579,9 @@ class Chain
             wf0_ = fresh_start(sweeps.maxdim(1));
             have_wf0_ = true;
             }
-        double energy;
+        double energy = 0;
+        have_wf0_energy_ = false; // wf0_ is swept in place from here on
+        try {
         if (dmrg_method_=="CBE")
             {
             reject_sector("dmrg_method='CBE'"); // cbe.h is dense-only
@@ -1612,6 +1606,12 @@ class Chain
             for (auto& r : obs.record)
                 for (int k=0;k<3;k++) r[k] /= hscale_up_; // energies, see solver_hamiltonian()
             gs_record = obs.record;
+            }
+        }
+        catch (...)
+            {
+            have_wf0_ = false; // half swept, not a start for the next solve
+            throw;
             }
         check_sector(wf0_,"gs_energy"); // no-op unless sector mode is on
         wf0_energy_ = energy;
@@ -1777,6 +1777,7 @@ class Chain
             double h0 = innerC(wf0_,H_,wf0_).real();
             lam = (std::abs(a0)>1e-14) ? h0/a0 : 0.0;
             }
+        have_wf0_energy_ = false; // stale: the sweeps below change wf0_
         for (int sw=1;sw<=nsweeps_;++sw)
             {
             auto Heff = sum(H_,(-lam)*A,{"MaxDim",mpomaxm_,"Cutoff",cutoff_});
@@ -1812,6 +1813,58 @@ class Chain
         return lam;
         }
 
+    // The last excited_states() may have missed a level.
+    bool
+    excited_open() const { return excited_open_; }
+
+    // A fresh start without its part along the states found. In a sector the
+    // penalty of that part, many times the bandwidth, falls on the values of
+    // an extra conserved charge that hold a state found: their weight was
+    // lost in the first local solves, and with it the next level when it has
+    // the same value of that charge.
+    MPS
+    orthogonal_start(std::vector<MPS> const& wfs) const
+        {
+        auto psi = fresh_start(maxm_);
+        double left = 1.0;
+        std::vector<MPS> terms{psi};
+        for (auto const& w : wfs)
+            {
+            Cplx c = innerC(w,psi);
+            left -= std::norm(c);
+            if (c!=Cplx(0)) terms.push_back((-c)*w);
+            }
+        // the start lies in the span of the states found: nothing to keep
+        if (terms.size()==1 || !(left>1e-6)) return psi;
+        auto out = sum_states(terms,{"MaxDim",maxm_,"Cutoff",cutoff_});
+        double nrm = std::sqrt(std::abs(innerC(out,out)));
+        if (!(nrm>1e-3)) return psi;
+        out /= nrm;
+        return out;
+        }
+
+    // The start of an excited state. In a sector it takes a few sweeps with
+    // one Davidson step per bond first. With dmrg_niter_ steps the first
+    // bonds settled for one value of an extra conserved charge while the
+    // rest of the chain was still random, often the wrong one, and no later
+    // sweep leaves it. One step keeps all the values in the state until
+    // their environments are good, and the lowest one then grows.
+    MPS
+    excited_start(MPO const& Hs, std::vector<MPS> const& wfs,
+                  Sweeps const& sweeps, Args const& args) const
+        {
+        if (!has_sector_) return fresh_start(maxm_);
+        auto psi = orthogonal_start(wfs);
+        if (sweeps.nsweep()<2) return psi;
+        auto slow = Sweeps(excited_slow_sweeps_);
+        slow.maxdim() = sweeps.maxdim(1);
+        slow.cutoff() = sweeps.cutoff(1);
+        slow.niter() = 1;
+        slow.noise() = sweeps.noise(1);
+        fastlocal::dmrg(psi,Hs,wfs,slow,args);
+        return psi;
+        }
+
     ExcitedResult
     excited_states(int n, double scale_lagrange=1.0, bool do_gram_schmidt=false)
         {
@@ -1835,25 +1888,59 @@ class Chain
         // The overlap penalty is an energy, so it scales with the operator
         // the solver sees (see solver_hamiltonian()).
         auto Hs = solver_hamiltonian(H_);
-        for (int i=1;i<n;i++)
+        // Each solve looks for the lowest state orthogonal to those found, so
+        // the energies come out in ascending order. One below an earlier one
+        // means that a solve ended too high, in another value of a charge
+        // that H conserves and the sector does not fix. So in a sector more
+        // states are solved, at least one, until the last does not come out
+        // among the n lowest; excited_open_ says that this did not happen.
+        excited_open_ = false;
+        std::vector<double> es{innerC(psi0,H_,psi0).real()};
+        double tie = 1e-6*std::max(width,floor);
+        bool more = n>1;
+        while (more)
             {
+            bool extra = (int)wfs.size()>=n;
             // A solve can end in a state already found, pushed up by the
             // penalty: where H conserves a charge that the sector does not
             // fix, no local solve leaves it. It is then done again from new
             // starts (chain.py's TRAPPED_WEIGHT).
             MPS psi1;
-            for (int attempt=0;attempt<excited_tries_;attempt++)
+            double found = 0.0;
+            for (int attempt=0;attempt<(extra ? 2 : excited_tries_);attempt++)
                 {
-                psi1 = fresh_start(maxm_);
                 auto args = dmrg_args();
                 args.add("Weight",weight*hscale_up_);
+                psi1 = excited_start(Hs,wfs,sweeps,args);
                 fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
                 psi1.normalize();
-                double found = 0.0;
+                found = 0.0;
                 for (auto& w : wfs) found += std::norm(innerC(w,psi1));
                 if (found<=1e-2) break;
                 }
+            if (extra && found>1e-2) { excited_open_ = false; break; } // no state is left
+            double e = innerC(psi1,H_,psi1).real();
+            // the highest of the n-1 lowest excited states before this one
+            // (the state held may be one set by hand)
+            std::vector<double> low(es.begin()+1,es.end());
+            std::sort(low.begin(),low.end());
+            bool below = !low.empty() &&
+                         e<low.at(std::min((int)low.size(),n-1)-1)-tie;
             wfs.push_back(psi1);
+            es.push_back(e);
+            excited_open_ = extra && below;
+            more = (int)wfs.size()<n
+                   || (has_sector_ && (int)wfs.size()<2*n+2 && (!extra || below));
+            }
+        if ((int)wfs.size()>n)
+            {
+            // the ground state of the session first, then the lowest others
+            std::vector<int> k(wfs.size()-1);
+            for (size_t i=0;i<k.size();i++) k[i] = int(i)+1;
+            std::stable_sort(k.begin(),k.end(),[&](int a, int b) { return es[a]<es[b]; });
+            std::vector<MPS> kept{wfs[0]};
+            for (int i=0;i<n-1;i++) kept.push_back(wfs[k[i]]);
+            wfs = kept;
             }
         if (do_gram_schmidt) wfs = gram_schmidt(wfs);
         ExcitedResult out;
@@ -2597,6 +2684,9 @@ class Chain
     std::vector<std::complex<double>>
     reduced_dm(MPS const& wf, int site) const
         {
+        if (site<1 || site>length(wf))
+            throw std::invalid_argument(tinyformat::format("Chain::reduced_dm: "
+                  "the site has to be in 1..%d, got %d",length(wf),site));
         auto psi = wf;
         // normalized by the norm, not the squared norm the original
         // divided by (see the note in mpscpp2/chain_session.h: it made
@@ -2729,6 +2819,9 @@ class Chain
     double
     bond_entropy(MPS const& wf, int b) const
         {
+        if (b<1 || b>=length(wf))
+            throw std::invalid_argument(tinyformat::format("Chain::bond_entropy: "
+                  "the bond has to be in 1..%d, got %d",length(wf)-1,b));
         auto psi = wf;
         psi.position(b);
         ITensor twosite = psi.A(b)*psi.A(b+1);
@@ -2758,7 +2851,7 @@ class Chain
         auto A2 = mpo_from_terms(terms_j);
         auto psi1 = apply_mpo(A1,wf0_,args);
         auto psi2 = apply_mpo(A2,wf0_,args);
-        Cplx norm0 = std::sqrt(innerC(psi1,psi1));
+        double norm0 = state_norm(psi1);
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -2770,8 +2863,7 @@ class Chain
             out.correlator.push_back(innerC(psi2,psi1));
             if (fit_td) psi1 = apply_mpo(expH,psi1,psi1,args);
             else psi1 = apply_mpo(expH,psi1,args);
-            psi1.normalize();
-            psi1 *= norm0;
+            restore_norm(psi1,norm0);
             }
         out.final_wf = psi1;
         return out;
@@ -2792,7 +2884,7 @@ class Chain
         // in evolve_and_measure_tdvp()
         bool keep = !cbe::mpo_is_hermitian(mpo_from_terms(terms_h));
         auto psi = wf;
-        auto norm0 = std::sqrt(std::abs(innerC(psi,psi)));
+        double norm0 = state_norm(psi);
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -2806,8 +2898,7 @@ class Chain
             else psi = apply_mpo(expH,psi,args);
             if (keep)
                 {
-                auto nrm = std::sqrt(std::abs(innerC(psi,psi)));
-                if (nrm > 0) psi *= norm0/nrm;
+                restore_norm(psi,norm0);
                 }
             }
         out.final_wf = psi;
@@ -2987,7 +3078,7 @@ class Chain
         auto A2 = mpo_from_terms(terms_j);
         auto psi1 = apply_mpo(A1,wf0_,args);
         auto psi2 = apply_mpo(A2,wf0_,args);
-        Cplx norm0 = std::sqrt(innerC(psi1,psi1));
+        double norm0 = state_norm(psi1);
         int nexpand = start_takes_expansion(terms_h,psi1,maxm_)
                     ? START_GSE_STEPS : 0;
         TimeEvolutionResult out;
@@ -3001,8 +3092,7 @@ class Chain
             out.correlator.push_back(innerC(psi2,psi1));
             if (it<nexpand) psi1 = expand_start(Hshift,psi1);
             psi1 = tdvp_step(Hshift,psi1,dt);
-            psi1.normalize();
-            psi1 *= norm0;
+            restore_norm(psi1,norm0);
             }
         out.final_wf = psi1;
         return out;
@@ -3038,7 +3128,7 @@ class Chain
         // two were the ones that did not. The same defect was found and
         // fixed on the Julia backend (mpsjulialive/tdvp.jl), see
         // docs/development.md.
-        auto norm0 = std::sqrt(std::real(innerC(psi,psi)));
+        double norm0 = state_norm(psi);
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -3051,15 +3141,13 @@ class Chain
             if (arnoldi)
                 {
                 // the step keeps the change of norm; scaled directly, since
-                // MPS::normalize() aborts below an absolute 1e-20
+                // MPS::normalize() fails below an absolute 1e-20
                 psi = tdvp_arnoldi_step(H,psi,dt);
-                auto nrm = std::sqrt(std::abs(innerC(psi,psi)));
-                if (nrm > 0) psi *= norm0/nrm;
+                restore_norm(psi,norm0);
                 continue;
                 }
             psi = tdvp_step(H,psi,dt);
-            psi.normalize();
-            psi *= norm0;
+            restore_norm(psi,norm0);
             }
         out.final_wf = psi;
         return out;
@@ -3093,7 +3181,7 @@ class Chain
         auto A2 = mpo_from_terms(terms_j);
         auto psi1 = apply_mpo(A1,wf0_,args);
         auto psi2 = apply_mpo(A2,wf0_,args);
-        Cplx norm0 = std::sqrt(innerC(psi1,psi1));
+        double norm0 = state_norm(psi1);
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -3103,8 +3191,7 @@ class Chain
             if (it<gse_sweeps)
                 psi1 = global_subspace_expand(Hshift,psi1,krylov_order,gse_cutoff,0);
             psi1 = tdvp_step(Hshift,psi1,dt,1);
-            psi1.normalize();
-            psi1 *= norm0;
+            restore_norm(psi1,norm0);
             }
         out.final_wf = psi1;
         return out;
@@ -3128,7 +3215,7 @@ class Chain
                        && (hermitian==0 || !cbe::mpo_is_hermitian(H));
         // see evolve_and_measure_tdvp() above for why the input norm has
         // to be restored after every normalizing tdvp_step()
-        auto norm0 = std::sqrt(std::real(innerC(psi,psi)));
+        double norm0 = state_norm(psi);
         // expanded with H-<H>: a constant in H hides the new directions
         auto K = H;
         if (gse_sweeps>0 && norm0>0)
@@ -3148,13 +3235,11 @@ class Chain
             if (arnoldi)
                 {
                 cbe::tdvp_arnoldi_step_one_site(psi,H,dt,50);
-                auto nrm = std::sqrt(std::abs(innerC(psi,psi)));
-                if (nrm > 0) psi *= norm0/nrm;
+                restore_norm(psi,norm0);
                 continue;
                 }
             psi = tdvp_step(H,psi,dt,1);
-            psi.normalize();
-            psi *= norm0;
+            restore_norm(psi,norm0);
             }
         out.final_wf = psi;
         return out;
@@ -3206,7 +3291,7 @@ class Chain
         auto A2 = mpo_from_terms(terms_j);
         auto psi1 = apply_mpo(A1,wf0_,args);
         auto psi2 = apply_mpo(A2,wf0_,args);
-        Cplx norm0 = std::sqrt(innerC(psi1,psi1));
+        double norm0 = state_norm(psi1);
         // once, not per step: Lanczos local steps for a Hermitian H,
         // Arnoldi otherwise, as pyitensor's quench_tdvp_cbe()
         bool herm = cbe::mpo_is_hermitian(Hshift);
@@ -3221,8 +3306,7 @@ class Chain
             if (it<nexpand) psi1 = expand_start(Hshift,psi1);
             cbe::tdvp_cbe_step(psi1,Hshift,dt,cutoff_,maxm_,cbe_delta_,50,true,
                                herm);
-            psi1.normalize();
-            psi1 *= norm0;
+            restore_norm(psi1,norm0);
             }
         out.final_wf = psi1;
         return out;
@@ -3240,7 +3324,7 @@ class Chain
         auto psi = wf;
         // the SVD that trims each bond discards weight, so the input norm
         // is put back after every step (see evolve_and_measure_tdvp())
-        auto norm0 = std::sqrt(std::real(innerC(psi,psi)));
+        double norm0 = state_norm(psi);
         bool herm = cbe::mpo_is_hermitian(H); // once, not per step
         // the start rule of quench_tdvp(), here as in pyitensor's copy,
         // which has to take it after the strip of its padding
@@ -3261,8 +3345,7 @@ class Chain
             if (it<nexpand) psi = expand_start(K,psi);
             cbe::tdvp_cbe_step(psi,H,dt,cutoff_,maxm_,cbe_delta_,50,true,
                                herm);
-            psi.normalize();
-            psi *= norm0;
+            restore_norm(psi,norm0);
             }
         out.final_wf = psi;
         return out;
@@ -3306,7 +3389,7 @@ class Chain
         auto A2 = mpo_from_terms(terms_j);
         auto psi1 = apply_mpo(A1,wf0_,args);
         auto psi2 = apply_mpo(A2,wf0_,args);
-        Cplx norm0 = std::sqrt(innerC(psi1,psi1));
+        double norm0 = state_norm(psi1);
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -3314,8 +3397,7 @@ class Chain
             // quench() above.
             out.correlator.push_back(innerC(psi2,psi1));
             tebd_step(psi1,gates,cutoff_,maxm_);
-            psi1.normalize();
-            psi1 *= norm0;
+            restore_norm(psi1,norm0);
             }
         out.final_wf = psi1;
         return out;
@@ -3339,9 +3421,8 @@ class Chain
         // every later <psi|A|psi> was scaled by the weight discarded so
         // far (<psi|psi> 0.970 by t=5 on a 12-site Neel quench at
         // maxm=8, 2026-09-26). Scaled directly rather than through
-        // MPS::normalize(), which calls Error("Zero norm"), i.e. abort(),
-        // below an absolute 1e-20.
-        auto norm0 = std::sqrt(std::abs(innerC(psi,psi)));
+        // MPS::normalize(), which fails below an absolute 1e-20.
+        double norm0 = state_norm(psi);
         TimeEvolutionResult out;
         for (int it=0;it<nt;it++)
             {
@@ -3349,8 +3430,7 @@ class Chain
             // quench() above.
             out.correlator.push_back(innerC(psi,A,psi));
             tebd_step(psi,gates,cutoff_,maxm_);
-            auto nrm = std::sqrt(std::abs(innerC(psi,psi)));
-            if (nrm > 0) psi *= norm0/nrm;
+            restore_norm(psi,norm0);
             }
         out.final_wf = psi;
         return out;
@@ -3441,10 +3521,15 @@ class Chain
         // the rule above, 1 always normalizes.
         bool norm_preserving = (normalize < 0) ? (dt.imag() == 0.0)
                                                : (normalize != 0);
+        double nrm = state_norm(psi);
+        if (nrm==0) return psi; // a zero state stays zero
+        double up = unit_state_scale(nrm);
+        if (up!=1.0) { psi.position(1); psi *= up; }
         fastlocal::tdvp(psi,H,0.0,t,sweeps,{"Quiet",!verbose_,"Silent",!verbose_,
                               "NumCenter",num_center,
                               "Truncate",num_center==2,
                               "DoNormalize",norm_preserving});
+        if (up!=1.0 && !norm_preserving) psi *= 1.0/up;
         return psi;
         }
 
@@ -4120,6 +4205,7 @@ class Chain
         // argument just below underflows to a huge unsigned value and
         // throws std::length_error instead of doing nothing.
         if (krylov_order<=1) return phi;
+        if (state_vanishes(phi)) return phi; // no direction to add
         MPS const input = phi;
         // The enlarged bonds are capped at maxm_ inside the sweep, as
         // pyitensor/gse.py's bond_maxdim: each bond keeps the state's own
@@ -8971,8 +9057,8 @@ class Chain
     // gates summed before their fluxes agree (TEBD). An ITensor's indices
     // are either all QN-carrying or all dense, and tensors of different
     // flux cannot be added, so such a path does not merely give a wrong
-    // answer under sector mode: it aborts the process inside ITensor
-    // (Error() -> abort(), nothing to catch). Better to say so.
+    // answer under sector mode: it fails inside ITensor with a message
+    // about indices or fluxes. Better to say so.
     //
     // Not a general statement about time evolution or correlators -- both
     // TDVP variants and every AutoMPO-based path work under a sector, as
@@ -16634,10 +16720,15 @@ class Chain
                 // away (2026-09-24c audit, finding 9).
                 auto keep = wf0_;
                 have_wf0_ = false;
-                bandwidth_emin_ = gs_energy(false);
-                wf0_ = keep;
-                have_wf0_ = true;
-                have_wf0_energy_ = false; // the energy is not keep's
+                auto put_back = [&]()
+                    {
+                    wf0_ = keep;
+                    have_wf0_ = true;
+                    have_wf0_energy_ = false; // the energy is not keep's
+                    };
+                try { bandwidth_emin_ = gs_energy(false); }
+                catch (...) { put_back(); throw; }
+                put_back();
                 }
             have_bandwidth_min_ = true;
             }
@@ -17241,23 +17332,10 @@ class Chain
     // Hermitian operator, which is what every caller expands
     // (general_kpm's X included).
     //
-    // Deliberately `throw ITError(...)` here, NOT the `Error(...)` macro:
-    // ITensor's own itensor::error() (itensor/util/error.h,
-    // vendored -- not this file) prints the message and calls abort()
-    // unconditionally, it never actually throws, despite ITError being a
-    // real (std::runtime_error-derived) exception type. Confirmed
-    // directly: an uncaught abort()'d process can't be told apart from a
-    // real crash, and pybind11 has no chance to translate it into a
-    // Python exception, so a user hitting this from Python (e.g. too
-    // narrow a kpm_scale) gets a hard interpreter-killing SIGABRT instead
-    // of a catchable RuntimeError -- confirmed to already affect the
-    // pre-existing, untouched kpm_dynamical_correlator() path too, not
-    // just kpm_dynamical_correlator_truncated() above. This is a genuine
-    // recoverable-by-the-caller condition (the pyitensor backend's own
-    // equivalent check, chain.py's _check_kpm_moment, already just
-    // `raise`s a plain RuntimeError). ITError
-    // derives from std::runtime_error, which pybind11 auto-translates to
-    // Python's RuntimeError, matching pyitensor's own exception type and
+    // `throw ITError(...)` and not the `Error(...)` macro, which adds the file
+    // and the line to the message. ITError derives from std::runtime_error,
+    // which pybind11 turns into Python's RuntimeError, and the caller can act
+    // on it: chain.py's _check_kpm_moment raises the same type and
     // message exactly (see test_kpm_energy_truncation_accuracy.py's
     // pytest.raises(RuntimeError, match="KPM moments diverging")).
     static void
@@ -17705,6 +17783,8 @@ class Chain
     // multiplies H_ by.
     double hscale_up_ = 1.0;
     double hunit_ = 1.0; // the largest coefficient of H, constants left out
+    bool excited_open_ = false; // see excited_states()
+    int excited_slow_sweeps_ = 4; // see excited_start()
     int excited_tries_ = 10; // solves of an excited state trapped in a found one
     // whether a term of H_ acts on sites further apart than two neighbours
     // (terms_skip_a_site), true when H_ came in as an MPO

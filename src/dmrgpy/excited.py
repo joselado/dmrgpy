@@ -155,6 +155,11 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
             n,scale,self.excited_gram_schmidt)
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
     _warn_repeated_states(self,energies,handles)
+    if self.itensor_version==3 and self._session.excited_open():
+        warnings.warn("excited_states: solves for further states of the "
+                "sector kept ending below the highest level returned, so a "
+                "level may be missing: ask for more states, or fix every "
+                "charge that H conserves with set_conserved_sector")
     fluctuations = _session_variances(self,fluctuations,wfs)
     _warn_unconverged_excited_states(energies,fluctuations,
             scale=_scale(self,energies),

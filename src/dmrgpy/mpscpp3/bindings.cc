@@ -7,6 +7,7 @@
 #include <pybind11/complex.h>
 #include <pybind11/numpy.h>
 #include <limits> // std::numeric_limits<double>::quiet_NaN() (gs_energy_generalized's lam0 default)
+#include "itensor_error.h" // ITensor's errors throw instead of abort(); first
 #include "itensor/all.h"
 #include "extra/all.h" // dmrgpy's own extra site types (spin-3/2, Z4, Boson-4, ...)
 
@@ -473,6 +474,8 @@ PYBIND11_MODULE(_dmrgcpp, m)
                "between DMRG sweeps -- see Chain::gs_energy_generalized's "
                "own comment for the algorithm. Returns lambda; A=identity "
                "reduces this exactly to plain gs_energy().")
+        .def("excited_open",&Chain::excited_open,
+             "whether the last excited_states() may have missed a level of the sector")
         .def("excited_states",[](Chain& self, int n, double scale_lagrange,
                                   bool gram_schmidt) {
                 auto out = self.excited_states(n,scale_lagrange,gram_schmidt);
