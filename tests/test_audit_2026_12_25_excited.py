@@ -1,10 +1,12 @@
-"""Levels of a sector where H conserves one more charge than the sector fixes."""
+"""Levels of a sector where H conserves one more charge than the sector fixes,
+and the charge gap of a ground level that holds N and N+2 electrons."""
 import itertools
 
 import numpy as np
 import pytest
 
 from dmrgpy import cppext
+from dmrgpy.fermionchain import Spinful_Fermionic_Chain
 from dmrgpy.mixedchain import Mixed_Spin_Fermion_Chain
 
 V3 = pytest.param(3, marks=pytest.mark.skipif(
@@ -45,3 +47,30 @@ def test_levels_of_a_small_sector(n, purify):
         exact = c.get_excited(n=n, mode="ED")
         assert np.sort(c.get_excited(n=n, purify=purify)) == pytest.approx(
             exact, abs=1e-6)
+
+
+def _attractive(version, **sector):
+    """Three sites at half filling: E0(2) = E0(4) by the particle-hole
+    symmetry, and E0(3) is above."""
+    c = Spinful_Fermionic_Chain(3, itensor_version=version)
+    h = 0
+    for i in range(2):
+        for d, a in ((c.Cdagup, c.Cup), (c.Cdagdn, c.Cdn)):
+            h = h - (d[i]*a[i + 1] + d[i + 1]*a[i])
+    c.set_hamiltonian(h - 3.*sum(
+        (c.Nup[i] - 0.5)*(c.Ndn[i] - 0.5) for i in range(3)))
+    if sector:
+        c.set_conserved_sector(**sector)
+    return c
+
+
+@pytest.mark.parametrize("sector", [{}, {"Sz": 0}], ids=["penalty", "Sz"])
+@pytest.mark.parametrize("version", ["python", V3])
+def test_charge_gap_of_a_level_with_two_pair_numbers(version, sector):
+    """One electron more is E0(3)-E0(2), and one less E0(3)-E0(4)."""
+    e = [_attractive(version, Nf=n).gs_energy(mode="ED") for n in (2, 3, 4)]
+    assert e[0] == pytest.approx(e[2], abs=1e-8)
+    for seed, d in itertools.product(range(3), (1, -1)):
+        np.random.seed(seed)
+        c = _attractive(version, **sector)
+        assert c.get_charge_gap(d=d) == pytest.approx(e[1] - e[0], abs=1e-6)
