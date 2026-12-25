@@ -39,6 +39,9 @@ longer exists.
 | `static` | 0 | 0 | 0 | 0 |
 | `thermal` | 0 | 0 | 0 | 0 |
 
+A lens on the NRG with an MPS head (`nrgmps`) stopped before it reported, and the
+lens on `julia_live` became a check and not a hunt.
+
 ## Scope
 
 Out of scope: the vendored ITensor and TDVP folders, the legacy quirks of
@@ -2200,9 +2203,13 @@ The examples: 95 edits. The physics was wrong in scripts such as
 `orbital_cotunneling` (the two processes swapped, a weight of 0.08 for 0.52),
 `total_particle_number` (the sign of the chemical potential),
 `correlation_matrix_python_VS_CPP` (twice the interaction) and `hubbard_site`
-(ED against ED under the label DMRG). The two Julia scripts that were edited did
-not run. The guide: small corrections on 18 pages. The snippets of the pages on
-NRG, on wide superconductors and on post-processing did not run again.
+(ED against ED under the label DMRG). The edited scripts ran, but for these:
+the two Julia ones (`nhdmrg_julia_asymmetric_VS_ED`, `julia_VS_cpp`) and
+`tdvp_VS_ED_time_evolution/benchmark_scaling.py` did not run, and
+`readme_examples/edge_correlator` and `sector_spectral_function_hubbard` (a
+comment was edited) did not end within 90 and 40 s. The guide: small
+corrections on 18 pages. The snippets of the pages on NRG, on wide
+superconductors and on post-processing did not run again.
 
 ## New leads
 
