@@ -1476,7 +1476,7 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     # see lehmann_density_from_one_sided for the identity and what this
     # used to return instead
     out = lehmann_density_from_one_sided(self,name,transform,i=i,j=j)
-    warn_short_series("TD",max(errors,default=0.0),nt,dt,delta,stacklevel=4)
+    warn_short_series("submode='TD'",max(errors,default=0.0),nt,dt,delta,stacklevel=4)
     return out
 
 
@@ -1571,15 +1571,17 @@ def short_series_error(ts,cs,y,delta,damping,predict,transform):
     return float(tail*np.sqrt(np.mean(last**2))/(np.pi*abs(delta)*peak))
 
 
-def warn_short_series(submode,error,nt,dt,delta,stacklevel):
-    """Warn when error, of short_series_error, is above SHORT_SERIES_TOL."""
+def warn_short_series(submode,error,nt,dt,delta,stacklevel,cure=
+        ", or leave nt, tmax and damping_periods at their defaults"):
+    """Warn when error, of short_series_error, is above SHORT_SERIES_TOL.
+    cure is what to do besides a larger nt."""
     if not error>SHORT_SERIES_TOL: return
     import warnings
-    warnings.warn("submode=%r: the %d steps of dt=%.3g end at the time %.3g, "
+    warnings.warn("%s: the %d steps of dt=%.3g end at the time %.3g, "
             "which is too short for delta=%.3g: the times left out change the "
-            "curve by about %.1g of its peak. Take nt=%d or more, or leave nt, "
-            "tmax and damping_periods at their defaults"
-            %(submode,nt,dt,nt*dt,delta,error,int(np.ceil(6./abs(delta*dt)))),
+            "curve by about %.1g of its peak. Take nt=%d or more%s"
+            %(submode,nt,dt,nt*dt,delta,error,int(np.ceil(6./abs(delta*dt))),
+              cure),
             RuntimeWarning,stacklevel=stacklevel+1)
 
 
@@ -1791,7 +1793,12 @@ def sxt_to_skomega(ts,xs,S,dt,ks=None,es=None,window=[-1,10],
     interpolation stage, whatever `nt` the caller gave, which at a
     converged window (delta*T = 6) is 2.1e-01 of the peak off exact on a
     single-magnon series, see `_fourier_transform_correlator`'s docstring
-    (2026-09-24b audit, finding 7)."""
+    (2026-09-24b audit, finding 7).
+
+    A total time too short for delta is warned as in submode="TD"
+    (short_series_error), against the highest peak of the map: at the
+    default dt=0.1, nt=200 of td_dynamical_correlator and delta=0.05,
+    delta*T = 1, a line has 0.63 of its height."""
     if ks is None:
         ks = np.linspace(-np.pi,np.pi,200)
     ks = np.asarray(ks)
@@ -1799,6 +1806,7 @@ def sxt_to_skomega(ts,xs,S,dt,ks=None,es=None,window=[-1,10],
 
     Skw = None
     es_out = es
+    peak,short = 0.0,0.0
     for ik,k in enumerate(ks):
         phase = np.exp(-1j*k*xs)
         # conjugate after the spatial sum, see the docstring
@@ -1814,6 +1822,20 @@ def sxt_to_skomega(ts,xs,S,dt,ks=None,es=None,window=[-1,10],
             es_out = es_k
             Skw = np.zeros((len(ks),len(es_k)),dtype=complex)
         Skw[ik] = gk
+        top = np.max(np.abs(gk),initial=0.0)
+        peak = max(peak,top)
+        short = max(short,top*short_series_error(ts,Skt,gk,delta,damping,
+                predict,lambda t,c: _fourier_transform_correlator(t,c,dt,
+                    es=es_out,window=window,delta=delta,factor=factor,
+                    damping=damping,predict=predict,lp_order=lp_order,
+                    lp_extend_factor=lp_extend_factor,
+                    lp_fit_start_fraction=lp_fit_start_fraction,
+                    lp_max_pole_radius=lp_max_pole_radius)[1]))
+    if peak>0.0:
+        from .taskdmrg import _caller_stacklevel
+        warn_short_series("S(k,omega)",short/peak,len(ts),dt,delta,
+                stacklevel=_caller_stacklevel(),cure=", with an n_window "
+                "that holds the longer time, or a larger delta")
     return ks,es_out,Skw
 
 
