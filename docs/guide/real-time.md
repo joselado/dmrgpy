@@ -32,7 +32,9 @@ sc.set_hamiltonian(h1)                     # quench to H1
 
 The keywords are:
 
-- `operator`: the observable measured at each time.
+- `operator`: the observable measured at each time. A list of observables,
+  as `list(sc.Sz)`, gives an array with the time first and the observable
+  second, from one evolution.
 - `nt`, `dt`: the number of time steps (default 1000) and the time step
   (default 0.01). A smaller `dt` is more accurate.
 - `wf`: the initial state. Without it, the ground state of the chain is
@@ -89,8 +91,12 @@ Sp0 = sc.Sx[0] + 1j*sc.Sy[0]               # S^+ on site 0
 (ts, sz3) = timedependent.evolution_ABA(sc, A=Sp0, B=sc.Sz[3], nt=200, dt=0.02)
 ```
 
-It takes the same keywords as `evolve_and_measure`, except `T`, and
-starts from the ground state of the chain unless `wf` is given. Note
+It takes the same keywords as `evolve_and_measure`, and
+starts from the ground state of the chain unless `wf` is given. With `T` it
+starts from the thermal state and gives
+$\mathrm{Tr}[\rho\,A^\dagger e^{iHt}Be^{-iHt}A]$. In a
+[conserved sector](ground-state.md) $A$ may change the charge, for example
+$c^\dagger$ at a fixed number of electrons. Note
 that $A$ is applied as it is, so the state $A|\psi\rangle$ is not
 normalized. To get the expectation value in the normalized state, divide
 by $\langle\psi|A^\dagger A|\psi\rangle$. Here it is $\frac12$, since

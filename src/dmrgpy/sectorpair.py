@@ -42,6 +42,16 @@ def changes_charge(self, name):
     return not all(keeps(op) for op in name)
 
 
+def require_conserved(self, ops, what):
+    """Raise unless every operator of ops keeps the charges the sector of the
+    chain fixes"""
+    names = tuple(sorted(getattr(self, "conserved_sector", None) or {}))
+    for x in ops if names else ():
+        if chargetk.multioperator_charge(self, x, names) != (0,)*len(names):
+            raise ValueError("%s has to conserve the sector %s"
+                             % (what, self.conserved_sector))
+
+
 def without_sector(self, mode, submode=None, wf0=None):
     """A copy of the chain with no conserved sector whose ground state is
     the one of the sector, or on ED the state wf0 of the sector."""

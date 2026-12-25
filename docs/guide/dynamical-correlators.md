@@ -126,7 +126,8 @@ Two methods give the spin structure factor directly:
   $\omega=0$.
 - `sc.get_full_SS_correlator(mode="ED", i=0, j=None, es=..., delta=...)`:
   $\frac13\sum_\alpha S^{\alpha\alpha}_{ij}(\omega)$, averaged over a
-  degenerate ground level, what an unpolarized measurement sees.
+  degenerate ground level, or at a temperature `T=`, what an unpolarized
+  measurement sees. `mode="DMRG"` is for a long chain.
 
 See `examples/dynamical_correlator/sector_spin_structure_factor`.
 

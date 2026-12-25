@@ -287,6 +287,10 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     raise "got multiple values for argument 'h'" on an h= that DMRG
     honours (2026-09-24c audit, finding 16).
 
+    operator may be a list of operators, for a profile along the chain: they
+    are all measured along one evolution, and the values have the shape
+    (nt, number of operators), as in evolve_imaginary_time_and_measure().
+
     On DMRG the chain setting tevol_method picks the integrator ("TDVP",
     the default, "TDVP_GSE", "TDVP_CBE", "TEBD", "AUTO" or "MPO", see
     evolve_and_measure_dmrg), and these settings tune two of them:
@@ -568,6 +572,62 @@ def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route):
     return correlator,wf
 
 
+def _reader(self,ops):
+    """read(handle) -> the array of <psi|O|psi> for every O of ops, on a
+    session state as it is (not normalized): one sweep for the operators that
+    correlator.sweep_vevs serves, and one MPO for each of the others"""
+    from . import correlator
+    from . import mps as mpsmod
+    split = [] # the operators of the sweep, and the MPOs of the others
+    def read(handle):
+        wf = mpsmod.MPS(self,cpp_handle=handle)
+        norm2 = wf.dot(wf).real
+        out = np.zeros(len(ops),dtype=np.complex128)
+        if not norm2>0.0: return out
+        if not split:
+            swept = [k for k,O in enumerate(ops)
+                     if correlator.sweep_vevs(self,[O],wf=wf) is not None]
+            split.append(swept)
+            split.append({k:self.toMPO(O) for k,O in enumerate(ops)
+                          if k not in swept})
+        swept,mpos = split
+        if swept: out[swept] = norm2*np.array(correlator.sweep_vevs(self,
+                [ops[k] for k in swept],wf=wf))
+        for k,O in mpos.items(): out[k] = O.aMb(wf,wf)
+        return out
+    return read
+
+
+def _stepwise(run,read):
+    """run(wf,n) -> (values,final wf), a loop of a session that measures one
+    operator before each of its n steps, taken one step at a time, with
+    read(wf) measured before each step instead"""
+    def loop(wf,n):
+        values = []
+        for k in range(int(n)):
+            values.append(read(wf))
+            wf = run(wf,1,k)[1]
+        return values,wf
+    return loop
+
+
+def _python_tdvp_stepwise(self,h,dt,read):
+    """_stepwise() of the two-site TDVP of "python", whose steps hand their
+    environments to the next one"""
+    from .pyitensor.mpsalgebra import mpo_is_hermitian
+    s = self._session
+    H = s.build_operator(h.to_terms())
+    herm = mpo_is_hermitian(H)
+    def loop(wf,n):
+        values,envs,norm0 = [],{},_mps_norm(s,wf)
+        for _ in range(int(n)):
+            values.append(read(wf))
+            wf = s.tdvp_step(H,wf,dt,hermitian=herm,env_cache=envs)
+            wf = s.scale_mps(wf,norm0/_mps_norm(s,wf))
+        return values,wf
+    return loop
+
+
 def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         dt=1e-2,wf=None,return_wf=False):
     """
@@ -612,6 +672,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     one-sided transform puts the lines of dynamics.py's house convention
     at omega = +D_n.
 
+    A list of operators is measured along one evolution. A session loop
+    measures one operator, so the list takes the same loops one step at a
+    time and reads the state between the steps (_stepwise()); julia_live
+    takes one evolution per operator.
+
     There is no **kwargs: it used to take one that nothing read, so a
     misspelled keyword (DT=0.2) ran silently at the defaults, dt=1e-2
     (2026-09-24c audit, finding 15), where mode="ED" raises.
@@ -620,12 +685,25 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if wf is not None: # a state of another backend, session or storage
         from . import mpsinterop
         wf = mpsinterop.native(self,wf) # on this chain, its norm kept
+    many = isinstance(operator,(list,tuple))
+    if many and len(operator)==0:
+        raise ValueError("evolve_and_measure: give at least one operator")
     if self.itensor_version=="julia_live":
         from .mpsjulialive import timedependent as tdjl
+        if many:
+            runs = [tdjl.evolve_and_measure_dmrg(self,operator=O,nt=nt,h=h,
+                    dt=dt,wf=wf,return_wf=return_wf) for O in operator]
+            return (runs[0][0],np.array([r[1] for r in runs]).T)+runs[0][2:]
         return tdjl.evolve_and_measure_dmrg(self,operator=operator,nt=nt,
                 h=h,dt=dt,wf=wf,return_wf=return_wf)
     if h is None: h = self.hamiltonian # Hamiltonian
-    h,operator = symbolic(h),symbolic(operator)
+    h = symbolic(h)
+    if many: # the session loops measure the identity, and read() the list
+        names = list(operator)
+        read = _reader(self,[multioperator.obj2MO(symbolic(O))
+                             for O in names])
+        operator = multioperator.identity()
+    operator = symbolic(operator)
     # the chain's ground state, solved if needed, as evolution_ABA does;
     # self.wf0 was None on a chain never solved (or just after
     # set_hamiltonian), and the session then failed with AttributeError
@@ -641,7 +719,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if (self.itensor_version in (3,"python")
             and _mps_norm(self._session,wf.cpp_handle) == 0.0):
         # a zero state stays zero, see _starts_from_zero
-        out = dt*np.arange(int(nt)),np.zeros(int(nt),dtype=np.complex128)
+        out = dt*np.arange(int(nt)),np.zeros(
+                (int(nt),)+((len(names),) if many else ()),
+                dtype=np.complex128)
         return out + (wf.copy(),) if return_wf else out
     # two-site TDVP takes an expansion of the start when a term of h skips
     # a site, see _evolve_with_start_expansion; the CBE loops of both
@@ -654,26 +734,50 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if self.itensor_version==3 and hasattr(h,"is_hermitian") \
             and h.is_hermitian():
         kw_h = {"hermitian":1}
-    def tdvp_run(start,n):
+    def tdvp_run(start,n,k=0):
         kw = dict(kw_h)
         if self.itensor_version=="python": kw["keep_state"] = return_wf
         return self._session.evolve_and_measure_tdvp(
                 h.to_terms(),operator.to_terms(),start,int(n),dt,**kw)
-    def cbe_run(start,n):
+    def cbe_run(start,n,k=0):
         return self._session.evolve_and_measure_tdvp_cbe(
                 h.to_terms(),operator.to_terms(),start,int(n),dt)
+    def tebd_run(start,n,k=0):
+        return self._session.evolve_and_measure_tebd(
+                h.to_terms(),operator.to_terms(),start,int(n),dt)
+    def gse_run(start,n,k=0): # the step k of the whole run comes first
+        return self._session.evolve_and_measure_tdvp_gse(
+                h.to_terms(),operator.to_terms(),start,int(n),dt,
+                max(self.tdvp_gse_sweeps-k,0),self.tdvp_gse_krylov_order,
+                self.tdvp_gse_cutoff,**kw_h)
+    def taylor_run(start,n,k=0):
+        return self._session.evolve_and_measure(
+                h.to_terms(),operator.to_terms(),start,int(n),dt,False)
+    if many:
+        if self.itensor_version=="python":
+            tdvp_run = _python_tdvp_stepwise(self,h,dt,read)
+        else: tdvp_run = _stepwise(tdvp_run,read)
+        # the loop of CBE expands its own start, over START_GSE_STEPS steps
+        cbe_start = cbe_run
+        Hop = []
+        def cbe_step(start,n,k):
+            if k < START_GSE_STEPS: return cbe_start(start,n)
+            s = self._session
+            if not Hop: Hop.append(s.build_operator(h.to_terms()))
+            psi = s.tdvp_cbe_step(Hop[0],start,dt)
+            return None,s.scale_mps(psi,_mps_norm(s,start)/_mps_norm(s,psi))
+        cbe_run = _stepwise(cbe_step,read)
+        tebd_run = _stepwise(tebd_run,read)
+        gse_run = _stepwise(gse_run,read)
+        taylor_run = _stepwise(taylor_run,read)
     if self.itensor_version in (3,"python") and self.tevol_method=="TDVP":
         correlator,_wf = _evolve_with_start_expansion(self,h,wf.cpp_handle,
                 nt,dt,tdvp_run,"TDVP")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TEBD":
-        correlator,_wf = self._session.evolve_and_measure_tebd(
-                h.to_terms(),operator.to_terms(),wf.cpp_handle,
-                int(nt),dt)
+        correlator,_wf = tebd_run(wf.cpp_handle,nt)
     elif self.itensor_version in (3,"python") and self.tevol_method=="AUTO":
         correlator,_wf = _tebd_or_tdvp(self,
-                lambda: self._session.evolve_and_measure_tebd(
-                    h.to_terms(),operator.to_terms(),wf.cpp_handle,
-                    int(nt),dt),
+                lambda: tebd_run(wf.cpp_handle,nt),
                 lambda: _evolve_with_start_expansion(self,h,wf.cpp_handle,
                     nt,dt,tdvp_run,"TDVP"))
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
@@ -681,16 +785,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(self._session,"TDVP_CBE")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
-        correlator,_wf = self._session.evolve_and_measure_tdvp_gse(
-                h.to_terms(),operator.to_terms(),wf.cpp_handle,
-                int(nt),dt,self.tdvp_gse_sweeps,self.tdvp_gse_krylov_order,
-                self.tdvp_gse_cutoff,**kw_h)
+        correlator,_wf = gse_run(wf.cpp_handle,nt)
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(self._session,"TDVP_GSE")
     else:
-        correlator,_wf = self._session.evolve_and_measure(
-                h.to_terms(),operator.to_terms(),wf.cpp_handle,
-                int(nt),dt,False)
+        correlator,_wf = taylor_run(wf.cpp_handle,nt)
         # nothing restores the norm in this loop, so it can be read off
         n0 = _mps_norm(self._session,wf.cpp_handle)
         if n0 > 0.0 and self.is_hermitian(h):
@@ -708,12 +807,38 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
 
 
 def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
-        h=None,**kwargs):
+        h=None,T=0.,**kwargs):
     """Apply A, evolve and measure: <wf|A^dagger e^{iht} B e^{-iht} A|wf>.
-    nt, dt and h are forwarded to both modes, as in evolve_and_measure."""
+    nt, dt and h are forwarded to both modes, and B may be a list, as in
+    evolve_and_measure.
+
+    T>0 takes the thermal state of the chain's Hamiltonian instead of wf (its
+    ground state by default) and returns Tr[rho A^dagger e^{iht} B e^{-iht} A]
+    (thermalmps.evolve_and_measure).
+
+    In a conserved sector A and B may change the charge, as a pair of
+    get_dynamical_correlator does: wf, or the thermal state, is that of the
+    sector, and h has to conserve it."""
     if A is None: A = multioperator.identity()
     if B is None: B = multioperator.identity()
+    if T!=0.:
+        if wf is not None:
+            raise ValueError("evolution_ABA: wf= and T>0 exclude each other")
+        from . import thermalmps
+        if h is None: h = self.hamiltonian
+        if T>0. and hasattr(self,"_thermal_chain"): # a Spinon_Chain
+            self = self._thermal_chain(T)
+        return thermalmps.evolve_and_measure(self,operator=B,T=T,nt=nt,dt=dt,
+                h=h,start=A,mode=self.get_mode(mode=mode),**kwargs)
     mode = _solver(self,mode,wf)
+    from . import sectorpair
+    Bs = tuple(B) if isinstance(B,(list,tuple)) else (B,)
+    if sectorpair.changes_charge(self,(A,)+Bs):
+        # the same state on a copy without the sector
+        if h is None: h = self.hamiltonian
+        sectorpair.require_conserved(self,(h,),"evolution_ABA: h=")
+        self = sectorpair.without_sector(self,mode,wf0=wf)
+        wf = None
     if mode=="DMRG":
         if wf is None: wf = self.get_gs() # get ground state
         wfA = A*wf # apply the operator

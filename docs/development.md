@@ -13083,6 +13083,16 @@ every method that takes a state on the state of a copy and of another
 sector, so that an abort fails the test), and the conformance probe
 `state.interop`.
 
+### 4.18b Several observables along one evolution
+
+A session loop of `evolve_and_measure` measures one operator. For a list,
+`timedependent._stepwise` runs the same loop one step at a time and reads the
+state between the steps with `correlator.sweep_vevs`, one sweep for all the
+operators it serves, and one MPO for each of the others. The expansions of the
+start (GSE, CBE) run in the first steps only, as for a single operator. A
+single operator keeps the loop of the session. julia_live takes one evolution
+per operator.
+
 ### 4.19 Thermal averages of any chain on DMRG (`thermalmps.py`)
 
 `vev(O, T=T)` on v3 and `"python"` measures the purified state
@@ -13112,9 +13122,26 @@ of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on
 $|m\rangle|n^*\rangle$. So the thermal correlator is an ordinary one of the
 doubled chain, with $|\Psi\rangle$ as its ground state of energy zero, and the
 submodes run as they are. `_mirrored` writes $H^T$ term by term, with the
-conjugate of each matrix. Submodes on a complex contour (TDZ, TASK) are
-refused, since the negative frequencies grow there. In a sector only the state
+conjugate of each matrix. TDZ is refused, since the negative frequencies grow
+on its complex contour, and so are EX and SECTOR, which sum over the lowest
+states of the chain. TASK works in the tangent space of $|\Psi\rangle$. The
+largest error against ED was 1.5e-3 of the peak at T=0.2J and 7.5e-2 at T=J
+(8 spins, `maxm=60`, delta=0.1J), and `TaskPoleWarning` came in the second
+case. ROOTN solves for each frequency and is the slowest. In a sector only the state
 carries it, and the doubled chain has none, so A and B can change the charge.
+
+**A local quench at T>0** (`evolution_ABA(T=)`). The doubled A acts on
+$|\Psi\rangle$, which is then not a zero mode, and the evolution is the one of
+`evolve_and_measure(T=)`. An A or B that changes the charge leaves the sector:
+at T>0 the doubled chain has none, and at T=0 `sectorpair.without_sector`
+moves the state to a copy of the chain without it. ED places the thermal
+states of the sector in the full space.
+
+**The limit T to 0 on a degenerate level** is
+`get_dynamical_correlator(manifold=True)` (`dynamicstk/groundlevel.py`). It
+sets each member of `get_gs_manifold` on a copy of the chain and averages the
+curves with equal weights. The members are kept per chain with the key of the
+solver settings, and an overlap between them warns.
 
 **`get_krylov_spectrum` in a sector** uses the same projection
 (`thermalmps.sector_projector`) after each step, on a copy of the chain without

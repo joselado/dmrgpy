@@ -25,10 +25,13 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     <Sy_0>(t=1) = -0.4207 against the closed form +sin(1)/2 = +0.4207,
     and one fermion on a 3-site ring with flux pi/6 went round the wrong
     way, <N_1>(t=1.5) = 0.1024 against 0.8413 (2026-09-24b audit,
-    finding 9)."""
+    finding 9).
+
+    B may be a list, and the series then has one column per operator."""
     nt = int(nt)
     Aop = self.MO2matrix(A) # get operator
-    Bop = self.MO2matrix(B) # get operator
+    many = isinstance(B,(list,tuple))
+    Bops = [self.MO2matrix(x) for x in (B if many else [B])] # get operators
     Cop = self.MO2matrix(C) # get operator
     ts = np.array([dt*ii for ii in range(nt)]) # times
     Hop = self.MO2matrix(h) # get Hamiltonian
@@ -41,8 +44,8 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     # and then the two states are one: it is evolved once, not twice
     same = C is A
     wfC = wfA if same else Cop@wf # apply operator
-    out = _braket_series(Hop,Bop,wfA,wfA if same else wfC,dt,nt)
-    if out is not None: return ts,out
+    out = _braket_series(Hop,Bops,wfA,wfA if same else wfC,dt,nt)
+    if out is not None: return ts,(out if many else out[:,0])
     cs = [] # empty list
     # -Hop: evolve() applies e^{+iht}, so this is e^{-iHt}, forward in
     # time (see the docstring); built once, see tdtk.stepper
@@ -61,8 +64,8 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
         # tests/test_time_evolution.py compares directly against the DMRG
         # backends step by step -- so it has to use the identical
         # convention or every such comparison is off by one step.
-        c = np.conjugate(wfC)@Bop@wfA # compute braket
-        cs.append(c) # store value
+        c = [np.conjugate(wfC)@Bop@wfA for Bop in Bops] # compute braket
+        cs.append(c if many else c[0]) # store value
         wfA = step(wfA) # evolve wavefunction
         if keep: wfA = wfA*(norm0/np.linalg.norm(wfA))
         if same: wfC = wfA
@@ -75,9 +78,9 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
 BLOCK_STEPS,BLOCK_PHASE,BLOCK_BYTES = 64,40.,1<<29
 
 
-def _braket_series(H,Bop,wa,wc,dt,nt):
-    """<wc(t)|B|wa(t)> at t = 0, dt, ..., (nt-1)*dt with w(t) = e^{-iHt} w, for
-    a Hermitian H, or None where the steps of evolution_ABC are taken: a
+def _braket_series(H,Bops,wa,wc,dt,nt):
+    """<wc(t)|B|wa(t)> at t = 0, dt, ..., (nt-1)*dt with w(t) = e^{-iHt} w, one
+    column per operator of Bops, for a Hermitian H, or None where the steps of evolution_ABC are taken: a
     non-Hermitian H, the device route, one or two times, an H that is a
     constant, or vectors above BLOCK_BYTES.
 
@@ -119,15 +122,16 @@ def _braket_series(H,Bop,wa,wc,dt,nt):
         T[1] = apply(T[0])
         for k in range(2,K): T[k] = 2.*apply(T[k-1])-T[k-2]
         return F@T
-    cs = np.empty(nt,dtype=np.complex128)
-    cs[0] = np.vdot(wc,Bop@wa)
+    cs = np.empty((nt,len(Bops)),dtype=np.complex128)
+    cs[0] = [np.vdot(wc,Bop@wa) for Bop in Bops]
     done = 1
     while done<nt:
         Sa = block(wa)
         Sc = Sa if same else block(wc)
         m = min(nb,nt-done)
-        BS = np.asarray(Bop@Sa[:m].T).T
-        cs[done:done+m] = np.einsum("ij,ij->i",np.conj(Sc[:m]),BS)
+        for j,Bop in enumerate(Bops):
+            BS = np.asarray(Bop@Sa[:m].T).T
+            cs[done:done+m,j] = np.einsum("ij,ij->i",np.conj(Sc[:m]),BS)
         wa,wc = Sa[-1].copy(),Sc[-1].copy()
         done += m
     return cs
@@ -138,24 +142,38 @@ def evolve_and_measure(self,h,operator=None,**kwargs):
     one = multioperator.identity()
     return evolution_ABC(self,h,A=one,B=operator,C=one,**kwargs)
 
-def thermal_evolve_and_measure(self,h,operator,T,nt,dt):
+def thermal_evolve_and_measure(self,h,operator,T,nt,dt,A=None,full=None):
     """Tr[rho(0) e^{iht} O e^{-iht}] on the times of evolve_and_measure, with
     rho(0) = e^{-H/T}/Z for H the Hamiltonian of this object and h Hermitian.
     Everything is written in the eigenbasis of h, where the evolution is one
-    phase per matrix element, so there is no error in dt."""
+    phase per matrix element, so there is no error in dt.
+
+    With an operator A, rho(0) is A e^{-H/T}/Z A^dagger. When A or O leaves
+    the sector of this object, full is the ED object of the whole space,
+    where the states of the sector are placed. A list of operators O gives
+    one column for each."""
     from ..algebra import algebra
     (es,vs) = self.get_diagonalized_hamiltonian()
     p = np.exp(-(es-np.min(es))/T) # Boltzmann weights
     p = p/np.sum(p)
+    vs = np.asarray(vs)
+    if full is not None:
+        v = np.zeros((full.sector_dimension(),vs.shape[1]),dtype=vs.dtype)
+        v[self._sector_cols] = vs
+        self,vs = full,v
+    if A is not None: vs = np.asarray(self.MO2matrix(A)@vs)
     (e,w) = algebra.eigh(self.MO2matrix(h))
     w = np.asarray(w)
-    r = np.conjugate(w.T)@np.asarray(vs)
+    r = np.conjugate(w.T)@vs
     rho = (r*p)@np.conjugate(r.T)
-    O = np.conjugate(w.T)@(self.MO2matrix(operator)@w)
-    M = rho*np.asarray(O).T
     ts = dt*np.arange(int(nt))
     F = np.exp(-1j*np.outer(ts,e))
-    return ts,np.sum((F@M)*np.conjugate(F),axis=1)
+    def series(x):
+        O = np.conjugate(w.T)@(self.MO2matrix(x)@w)
+        return np.sum((F@(rho*np.asarray(O).T))*np.conjugate(F),axis=1)
+    if isinstance(operator,(list,tuple)):
+        return ts,np.array([series(x) for x in operator]).T
+    return ts,series(operator)
 
 
 def evolution_ABA(self,h=None,A=None,B=None,**kwargs):
