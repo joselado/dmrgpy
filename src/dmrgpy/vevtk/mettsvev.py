@@ -1122,7 +1122,7 @@ def _check_fermion_parity(H, types, frozen_by, caller):
                 "mode=\"ED\"." % (caller,))
 
 
-def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
+def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
               basis_ops=("Sz", "Sx"), seed=None, niter=30, njobs=1,
               itime=None, itime_options=None):
     """Thermal <Op> at temperature T via METTS sampling.
@@ -1163,7 +1163,8 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
         sample count -- confirmed directly, ~4x-24x slower with
         kernels.USE_NUMBA=True depending on chain length, not faster.
     itime: how each sample is evolved to beta/2. "tdvp" takes steps of
-        dbeta_half_step by two-site TDVP; "implicit" takes the implicit
+        dbeta_half_step (default 0.05 over the largest coefficient of H)
+        by two-site TDVP; "implicit" takes the implicit
         steps of a logarithmic grid (imaginarytime.py, arXiv:2606.02930),
         whose number grows as log(beta), with itime_options the keywords
         of evolve_imaginary_time (nsteps, default 8 here, tau0, order,
@@ -1248,7 +1249,9 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=0.05,
     # non-reproducible-by-default behavior every other seed= kwarg in
     # this codebase has, rather than silently becoming deterministic.
     seed_arg = seed if seed is not None else random.getrandbits(63)
-    from ..imaginarytime import metts_plan, session_plan_kwargs
+    from ..imaginarytime import (metts_plan, metts_step,
+                                 session_plan_kwargs)
+    dbeta_half_step = metts_step(MB, dbeta_half_step)
     plan = metts_plan(MB, T, itime, itime_options, dbeta_half_step)
     if MB.itensor_version == "julia_live":
         # This backend has no MB._session at all (its state lives in the

@@ -90,7 +90,7 @@ are:
 - `nsamples`, `nwarmup`: the number of samples, and the number of first
   steps discarded for equilibration.
 - `dbeta_half_step`: the imaginary-time step of the TDVP route (default
-  0.05). Below about $T=0.12$ in units of the largest coupling, the
+  0.05 over the largest coupling of $H$). Below about $T=0.12$ in units of the largest coupling, the
   logarithmic grid of [Imaginary-time evolution](#imaginary-time-evolution)
   is used instead.
 - `basis_ops`: the two bases used in turn for the collapse (default

@@ -1365,7 +1365,8 @@ class Many_Body_Chain():
       basis_ops: the collapse bases, alternated between samples (default
           ("Sz", "Sx")).
       itime: how each sample is evolved to beta/2, "tdvp" (steps of
-          dbeta_half_step, default 0.05), "implicit" (implicit steps on a
+          dbeta_half_step, default 0.05 over the largest coefficient of
+          H), "implicit" (implicit steps on a
           logarithmic grid) or None (default), whichever needs fewer
           steps.
       itime_options: a dict of the keywords of evolve_imaginary_time()
