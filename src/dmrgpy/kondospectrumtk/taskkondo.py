@@ -116,8 +116,10 @@ class TaskKondoSpectrum():
     state, which a truncated solve leaves off zero, and member_split is the
     spread of the energies of the n_gs members, see _partners_to_zero.
 
-    emax, max|eV| of the call, asks for the check of the tangent space for
-    the transitions below it (taskdmrg.session_spectrum): on a state of
+    emax, max|eV| of the call, asks for the check of the tangent space
+    (taskdmrg.session_spectrum), at order=2 for the transitions below it,
+    and at order=3 for all of them, which are the intermediate states of the
+    Kondo log at any bias, also at zero: on a state of
     small bond dimension the space can miss the spin flip, or the exchange
     that moves it, and it is then enlarged. space says which one the
     spectrum was built in and space_check what the check left; None, the
@@ -152,6 +154,12 @@ class TaskKondoSpectrum():
         # exported, None when the complex gauge is kept; see
         # taskdmrg.real_gauge_state)
         info = {}
+        if emax is not None:
+            # the transitions that the sums read: at order=3 all of them,
+            # as intermediate states, at any bias
+            from .conductance import THETA_CUT
+            emax = (np.inf if self.order == 3
+                    else float(emax) + THETA_CUT*kB*self.T)
         e, mats, dim, res, self.imaginary_dropped = taskdmrg.session_spectrum(
                 chain, ops, int(nkry), residual=True, column=self.column_only,
                 gauge=True, emax=emax, check_info=info)
@@ -269,7 +277,8 @@ class TaskKondoSpectrum():
 
     def warn_space(self, stacklevel=5):
         """Warn when the space of the spectrum does not hold the
-        transitions of the spin below emax, also after it was enlarged."""
+        transitions of the spin that the call reads, also after it was
+        enlarged."""
         from .. import taskdmrg
         c = self.space_check
         if c is None or not taskdmrg.in_doubt(c): return
@@ -277,9 +286,9 @@ class TaskKondoSpectrum():
         warnings.warn(
             "get_kondo_spectrum(submode=\"TASK\"): the tangent space of the "
             "ground state, enlarged as far as its work limit allows, misses "
-            "%.2g of the spectral weight of the spin, and the steps below "
-            "max|eV| may sit at a wrong energy (variance of the poles times "
-            "their weight, over max|eV|^2: %.2g). The ground state has a "
+            "%.2g of the spectral weight of the spin, and the steps of "
+            "dI/dV may sit at a wrong energy (variance of the poles times "
+            "their weight, over their energy squared: %.2g). The ground state has a "
             "small bond dimension: set cutoff=0 on the chain, with maxm large "
             "enough, and solve again, or use mode=\"ED\" on a short chain."
             % (c["missing"], c["loose"]), RuntimeWarning,

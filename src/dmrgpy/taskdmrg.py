@@ -365,29 +365,35 @@ def _spectrum_key(Ms,Ws,ops,settings):
 # whose state is a product state, S^-|GS> of the interleaved chain lies
 # outside of it, and on one site per orbital the exchange of the flipped
 # spin does. Two numbers see it. "missing" is the part of sum_a ||S_a|GS>||^2
-# that is outside. "loose" is the largest share * variance / emax^2 of the
-# lines that can reach below emax, share the weight of the line over the
-# whole weight and variance its two-site variance: the line moves by about
-# variance over the energy of the discarded states, so this is about the
-# part of the bias window where the step is on the wrong side. The poles are
-# those of one Lanczos of PROBE_STEPS steps from one combination of the
-# starts, PROBE_MIX (S_y with a factor i, which keeps it real), a small
-# part of the block Krylov space of the spectrum.
+# that is outside. "loose" is the largest share * variance / E^2 of the lines
+# that can reach below emax, share the weight of the line over the whole
+# weight, variance its two-site variance and E its energy: the line moves by
+# about variance over the energy of the discarded states, so this is about
+# the part of its own energy by which the step is on the wrong side. The
+# scale is E and not emax, since one far bias of a call must not loosen the
+# check of the lines at low bias: a spin with an exchange of 0.2 meV to a
+# Hubbard dimer had dI/dV 0.28 of the peak off below 1 meV when the grid had a
+# point at 100 meV (2026-12-25). E is at least LINE_FLOOR of the mean energy of
+# the weight. The poles are those of one Lanczos of PROBE_STEPS steps from one
+# combination of the starts, PROBE_MIX (S_y with a factor i, which keeps it
+# real), a small part of the block Krylov space of the spectrum.
 PROBE_STEPS = 30
 PROBE_MIX = (1.0,0.3j,0.6)
 MISSING_TOL = 1e-6
 # The limits of "loose". A state that the solve did not cut at maxm is exact
 # to the cutoff, so the space is the only error left, and the limit is
-# LOOSE_TOL: a spin exchange-coupled to a Hubbard dimer had its step 0.1 meV
-# off, 0.21 of the peak of dI/dV on a grid up to 6 meV, at 3e-4. In a state
-# cut at maxm the poles have a variance from the truncation itself, 4e-7 to
-# 1.5e-3 on 10 to 24 spins at maxm 8 to 40, and the limit there is
-# LOOSE_TOL_TRUNCATED. Above it are the polarized Hubbard chains, at 0.5 and
-# more, and 10 spins at maxm 4 to 6, at 2e-2 to 6e-2, where the full space
-# took the error against ED from 1.4e-2 and 3.6e-2 of the peak to 1.2e-3 and
-# 2.5e-3.
-LOOSE_TOL = 1e-4
-LOOSE_TOL_TRUNCATED = 2e-2
+# LOOSE_TOL (LOOSE_STOP of it where the full space is cheap). Against ED on 4
+# to 10 sites the plain space had dI/dV about 1 to 5 times "loose" of the peak
+# off below 1e-2: 1e-4 to 2e-4 at 2e-4, 3e-3 at 6e-4, 2.6e-2 at 5e-3, and above
+# it 0.2 to 0.8, on the polarized Hubbard chains. In a state cut at maxm the
+# poles have a variance from the truncation itself, 1e-4 to 2e-3 on 12 to 30
+# spins at maxm 30 to 60, and the limit there is LOOSE_TOL_TRUNCATED. Above it
+# are 9 and 10 spins at maxm 4 to 6, at 2e-3 to 7e-2, with 2e-2 to 0.14 of the
+# peak off in the plain space, and 1e-3 to 3e-3 in the full one at maxm 4 to 6
+# on 10 spins.
+LOOSE_TOL = 1e-3
+LOOSE_TOL_TRUNCATED = 2e-3
+LINE_FLOOR = 0.1
 # The rounds stop at this fraction of the limit, or below the limit in two
 # rounds in a row. One round is not enough: where a site is two MPS sites a
 # hop takes two rounds, and "loose" goes 2e-4, 0.4, 6e-4, 0.1. The error of
@@ -419,13 +425,20 @@ def _probe(ts,ops,norms,emax):
     if not emax>0. or ts.norm(b)**2<=WEIGHT_FLOOR*total: return out
     ws,wt,U,(store,m) = task.poles(ts,b,PROBE_STEPS)
     share = np.abs(wt)/np.sum(np.abs(wt))
+    # the mean energy of the weight does not depend on the steps
+    floor = LINE_FLOOR*float(np.sum(share*np.abs(ws)))
     sel = np.flatnonzero(share>POLE_SHARE**2)
     var = np.abs(task.ritz_variances((ts,store,m),U[:,sel]))
     # a Ritz energy is an upper bound, and the line may belong lower
     near = ws[sel]-3.*np.sqrt(var)<emax
+    # a line within the energy spread of the ground state is a state
+    # degenerate with it, as for a spin that is free
+    sigma2 = sum(ts.norm([y])**2 for y in
+                 ts._state_reduced((ts.Ws,ts.LH,ts.RH)))
+    near &= np.abs(ws[sel])>np.sqrt(sigma2)+1e-12*abs(ts.e0)
     sel,var = sel[near],var[near]
     if len(sel)==0: return out
-    err = share[sel]*var/emax**2
+    err = share[sel]*var/np.maximum(np.abs(ws[sel]),floor)**2
     out["loose"] = float(np.max(err))
     out["feeds"] = [task.ritz_vector((ts,store,m),U[:,k])
                     for k in sel[np.argsort(-err)][:task.RITZ_FEEDS]]
