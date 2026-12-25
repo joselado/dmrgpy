@@ -7489,3 +7489,14 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   `"python"`. It raised NotImplementedError. The curve is within 4e-3 of the
   peak of the exact one on its windows at `kpm_scale` 0.7 and 0.8 on 8 sites
   (`tests/test_kpm_sector_charged.py`). ED still raises.
+
+## Open chains, quenches and METTS, 2026-12-26
+
+These calls raised an error, or did not exist, and give a result now. The
+checks are in `tests/test_holes_2026_12_26_open.py`.
+
+- `Lindblad_Chain.two_time_correlator` and
+  `Lindblad_Chain.get_dynamical_correlator` are new, and
+  `Lindblad_Chain.evolve_and_measure` takes `T=`.
+- A `Lindblad_Chain` of fermions with `H=` runs on ED also when the chain has no
+  Hamiltonian. It raised AttributeError.

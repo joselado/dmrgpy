@@ -5349,7 +5349,25 @@ neighbors on the doubled chain, which two-site TDVP does not reach from a
 product state, so a global subspace expansion comes before every TDVP step.
 The trace does not see that error, so the number of steps is chosen by
 comparing the states of n and 2n steps at times that double, and by the change
-of the trace in every `dt`.
+of the trace in every `dt`. The thermal start (`T=`) is
+`thermalmps.purified_state` at T/2, whose vector on the doubled chain is
+e^{-H/T} on the identity.
+
+`Lindblad_Chain.two_time_correlator` evolves B rho by the same loop
+(`_propagate`). Three things differ from a density matrix. The steady state is
+one MPS, the sum of the snapshots with the coefficients of the mode at
+lambda = 0. B is taken without its average there, so that the state decays and
+the constant `<A><B>` is exact. And an operator with an odd number of fermions
+evolves under another generator, with -J X J^dag for an odd jump J: the mode of
+the environment that J exchanges an electron with anticommutes with X. With
+the other sign the loss of an electron on one site damps the operators of all
+the others. The trace of B rho is zero when B changes a charge, so it
+certifies nothing. Where a bond is full the evolution runs again at 2/3 of
+`maxm`, with the same steps, and the difference is the certificate.
+`get_dynamical_correlator` transforms `<A(t)B>` and the conjugate of
+`<B^dag(t)A^dag>`, and stops where the state has decayed to 1e-6. On ED it
+solves with L + iw - delta at every frequency, on the blocks of L that B rho
+enters.
 
 Measured on one P-core, BLAS at one thread, nk=20, wall time of the whole
 call (v3 / `"python"`): Heisenberg spin 1/2, maxm=32, dt=0.5, n=12 5.5 s /

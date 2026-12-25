@@ -97,6 +97,9 @@ longer time, $1/\Delta$. The keywords are:
   ground state of the chain).
 - `rho0`: an operator as the initial density matrix instead, up to its
   trace. For example `rho0=sc.Id` is infinite temperature.
+- `T`: the thermal state $e^{-H/T}/Z$ of the Hamiltonian of the chain
+  instead. With `Lindblad_Chain(sc, jumps, H=h1)` the evolution has another
+  Hamiltonian, so this is a quench of a thermal state.
 - `nt`, `dt`: the number of times and the time between them.
 - `mode="ED"`: the evolution of the full density matrix, the reference on a
   small chain.
@@ -106,6 +109,41 @@ result is not converged. Then raise `sc.maxm` before the `Lindblad_Chain` is
 built. With `info=True` a dictionary comes back too. Its `info["trace"]` is
 $\mathrm{Tr}\,\rho(t)$, which the exact evolution conserves. It does not see
 every error, so check also that the result does not move with `sc.maxm`.
+
+## Correlators and spectrum of the steady state
+
+What does a probe such as neutron scattering or tunneling see in the steady
+state? It sees the correlator of two operators at different times. For
+$t\ge 0$ it follows from the evolution of $B\rho$ in place of $\rho$,
+
+$$\langle A(t)B\rangle=\mathrm{Tr}\big[A\,e^{\mathcal L t}(B\rho)\big],$$
+
+which is called the quantum regression theorem. The spectrum is its Fourier
+transform,
+
+$$S(\omega)=\frac{1}{2\pi}\int dt\,e^{i\omega t-\delta|t|}\langle A(t)B\rangle.$$
+
+```python
+import numpy as np
+ts, c = lc.two_time_correlator((sc.Sz[2], sc.Sz[2]), nt=41, dt=0.25)
+es, s = lc.get_dynamical_correlator((sc.Sz[2], sc.Sz[2]),
+                                    es=np.linspace(-3, 3, 121), delta=0.1)
+```
+
+This is the spectrum of [Dynamical correlators](dynamical-correlators.md)
+with the steady state in place of the ground state. An excitation with energy
+$\omega$ gives a line at $+\omega$. The steady state also gives energy to the
+probe, so there is weight at negative $\omega$. The environment gives each
+line its own width, and $\delta$ comes on top of it. For fermions $A$ and $B$
+can be `fc.C[i]` and `fc.Cdag[j]`, and the spectrum is the one of tunneling.
+The keywords are:
+
+- `wf`, `rho0`, `T` of `two_time_correlator`: another state at the time of
+  $B$, as in the evolution above. The default is the steady state.
+- `delta`: the broadening of the spectrum. A small one needs a long evolution.
+- `mode="ED"`: the reference on a small chain.
+
+A warning says when the result is not converged in `sc.maxm`.
 
 ## Spectrum from time evolution
 

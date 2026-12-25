@@ -363,6 +363,15 @@ _ROWS_SINCE_GATE = (
                      "test_master_equation_from_a_product_state",
                      "tests/test_holes_2026_12_25_infnh.py::"
                      "test_free_fermions_with_loss_from_a_density_wave")),
+    # 3. Two-time correlators of an open chain by quantum regression, and
+    # their spectrum (Lindblad_Chain.two_time_correlator and
+    # get_dynamical_correlator, 2026-12-26).
+    Capability("evolution.lindblad_correlator", 3, (_Y, _Y, _U),
+               gate=("tests/test_holes_2026_12_26_open.py::"
+                     "test_two_time_correlators_of_free_fermions_with_gain_"
+                     "and_loss",
+                     "tests/test_holes_2026_12_26_open.py::"
+                     "test_spectrum_of_a_steady_state")),
     # 4. A fermionic many-body cluster as the impurity of the NRG
     # (nrgspectral.py). Pure NumPy, no MPS backend; checked against dense
     # ED of the cluster with a short Wilson chain on three models. Two
