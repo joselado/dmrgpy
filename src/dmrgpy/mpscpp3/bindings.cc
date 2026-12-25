@@ -7,6 +7,7 @@
 #include <pybind11/complex.h>
 #include <pybind11/numpy.h>
 #include <limits> // std::numeric_limits<double>::quiet_NaN() (gs_energy_generalized's lam0 default)
+#include "itensor_error.h" // ITensor's errors throw instead of abort(); first
 #include "itensor/all.h"
 #include "extra/all.h" // dmrgpy's own extra site types (spin-3/2, Z4, Boson-4, ...)
 

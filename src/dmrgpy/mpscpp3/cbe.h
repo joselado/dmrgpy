@@ -28,6 +28,48 @@
 #include <stdexcept>
 #include <vector>
 
+// A zero state of a conserved sector may hold no block at all, and its flux
+// then reads as zero.
+static inline bool
+state_vanishes(MPS const& x)
+    {
+    for (int j=1;j<=length(x);++j)
+        if (!x(j).store() || norm(x(j))==0.0) return true;
+    return false;
+    }
+
+// The norm of a state, off its orthogonality centre where it has one, and 0
+// for a zero state of a sector, whose overlap has no block to read.
+static inline double
+state_norm(MPS const& x)
+    {
+    if (state_vanishes(x)) return 0.0;
+    return isOrtho(x) ? norm(x) : std::sqrt(std::abs(innerC(x,x)));
+    }
+
+// psi with the norm norm0, which a step of a time evolution changed. A zero
+// state is left as it is, where MPS::normalize() stops below an absolute
+// 1e-20.
+static inline void
+restore_norm(MPS& psi, double norm0)
+    {
+    double nrm = state_norm(psi);
+    if (nrm > 0) psi *= norm0/nrm;
+    }
+
+// The power of two that brings a norm to [0.7,1.4], 1 for a unit state. The
+// Lanczos applyExp() stops at an absolute error of 1e-10 in the norm of its
+// result, so a state A|GS> of a small operator A is evolved at the unit
+// scale: at a norm of 1e-8 the first local step of every sweep stopped after
+// two Lanczos vectors.
+static inline double
+unit_state_scale(double nrm)
+    {
+    if (!(nrm > 0) || !std::isfinite(nrm)) return 1.0;
+    int k = (int)std::lround(std::log2(nrm));
+    return std::ldexp(1.0,-std::max(-1000,std::min(1000,k)));
+    }
+
 namespace cbe {
 
 // Singular values below this fraction of the scale of the object they
@@ -696,11 +738,16 @@ tdvp_cbe_step(MPS& psi, MPO const& H, Cplx dt, double cutoff, int maxdim,
               double delta, int niter, bool shrewd, bool hermitian=true)
     {
     Cplx tau = dt/2.0;
+    double nrm = state_norm(psi);
+    if (nrm==0) return; // a zero state stays zero
+    double up = unit_state_scale(nrm);
     psi.position(1);
+    if (up!=1.0) psi *= up;
     half_sweep_lr(psi,H,tau,cutoff,maxdim,delta,niter,shrewd,hermitian);
     half_sweep_rl(psi,H,tau,cutoff,maxdim,delta,niter,shrewd,hermitian);
     psi.leftLim(0);
     psi.rightLim(2);
+    if (up!=1.0) psi *= 1.0/up;
     }
 
 // ------------------------------------------------------------------------
@@ -839,6 +886,7 @@ inline void
 tdvp_arnoldi_step(MPS& psi, MPO const& H, Cplx dt, double cutoff,
                   int maxdim, int niter)
     {
+    if (state_vanishes(psi)) return; // a zero state stays zero
     int n = length(psi);
     Cplx tau = dt/2.0;
     Cplx fwd = Cplx(0,-1)*tau, bwd = Cplx(0,1)*tau;
@@ -888,6 +936,7 @@ tdvp_arnoldi_step(MPS& psi, MPO const& H, Cplx dt, double cutoff,
 inline void
 tdvp_arnoldi_step_one_site(MPS& psi, MPO const& H, Cplx dt, int niter)
     {
+    if (state_vanishes(psi)) return;
     int n = length(psi);
     Cplx tau = dt/2.0;
     auto args = Args("Truncate",false);
