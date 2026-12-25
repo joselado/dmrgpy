@@ -1,14 +1,15 @@
 """The default TASK spectrum converges its own Lanczos
 (pyitensor/task.py, KrylovCheck): the steps needed go as the band width
 over delta, and a fixed number of them leaves a curve that is off and that
-moves with the random start of the ground state."""
+moves with the random start of the ground state. The certificate of the
+many-body density of states covers the error of its moments."""
 import warnings
 
 import numpy as np
 import pytest
 import scipy.sparse.linalg as sla
 
-from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy import cppext, fermionchain, manybodydos, spinchain
 from dmrgpy.taskdmrg import TaskRoundsWarning
 
 BACKENDS = [pytest.param(3, marks=pytest.mark.skipif(
@@ -115,3 +116,32 @@ def test_default_task_on_a_magnon_with_a_small_bound(version):
             y = c.get_dynamical_correlator(name=(O, O), es=es, delta=0.6,
                                            submode="TASK")[1]
             assert np.max(abs(y - ref)) < 1e-2*ref.max()
+
+
+@pytest.mark.filterwarnings(
+    "ignore::dmrgpy.capabilities.ExperimentalWarning")
+@pytest.mark.parametrize("seed,m", [(17, 64), (511, 64)])
+def test_dos_certificate_covers_the_error_of_the_moments(seed, m):
+    """Random fermion chains whose moments are 18 times the doubling gap
+    off ED, since the gap sees the first half of them only."""
+    if not cppext.available(3):
+        pytest.skip("v3 extension not built")
+    r = np.random.default_rng(seed)
+    n = int(r.integers(6, 9))
+    r.integers(0, 3)
+    c = fermionchain.Fermionic_Chain(n, itensor_version=3)
+    h = 0
+    for i in range(n-1):
+        t = 1 + .3*r.normal()
+        h = h - t*(c.Cdag[i]*c.C[i+1] + c.Cdag[i+1]*c.C[i])
+        h = h + r.normal()*c.N[i]*c.N[i+1]
+    for i in range(n):
+        h = h + r.normal()*c.N[i]
+    c.set_hamiltonian(h)
+    c.maxm, c.kpmmaxm = 60, m
+    with pytest.warns(manybodydos.DOSWarning):
+        _, _, info = c.get_dos(delta=0.4, method="purification", info=True)
+    e = np.linalg.eigvalsh(c.get_ED_obj().get_operator(h).toarray())
+    centre, scale = manybodydos._axis(*info["band"], 0.4)
+    exact = manybodydos._cheb_mean((e - centre)/scale, info["nmoments"])
+    assert np.max(np.abs(info["moments"] - exact)) < info["certificate"]

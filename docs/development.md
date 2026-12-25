@@ -12478,8 +12478,8 @@ rho by 5e-4 of its peak only. The gap compares the first half of the moments
 only. On 117 random chains (3 to 9 sites, `kpmmaxm` 16 to 64, single runs)
 the largest moment error was 2.9 times the gap in the median, 7.2 at the 90
 percent quantile and 20 at most. So `info["certificate"]` is
-`MOMENT_FACTOR` = 10 times the gap, and the call warns above `MOMENT_TOL` =
-5e-3. With `kpmmaxm` left at its default the vectors get the full bond of
+`MOMENT_FACTOR` = 20 times the gap, and the call warns above `MOMENT_TOL` =
+8e-3. With `kpmmaxm` left at its default the vectors get the full bond of
 the chain when that is at most `EXACT_BOND` = 128, and nothing is truncated.
 
 At delta=0.5 the purified trace needs more: rho off by 0.11% of its peak

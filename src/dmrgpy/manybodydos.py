@@ -84,13 +84,17 @@ ED_FULL_DIM = 4096
 # truncated, at up to 8 times the cost of a step at the default bond of 64.
 EXACT_BOND = 128
 # The doubling gap compares two estimates of the first half of the moments
-# only, and the truncation grows along the recursion. On 117 random chains
-# with a truncation the largest error of a moment was 2.9 times the gap in
-# the median, 7.2 at the 90 percent quantile and 20 at most, so the
-# certificate is MOMENT_FACTOR times the gap. The curve is then up to about
-# 1e-2 of its peak off at MOMENT_TOL, above which the call warns.
-MOMENT_FACTOR = 10.0
-MOMENT_TOL = 5e-3
+# only, and the truncation grows along the recursion. On about 200 random
+# chains with a truncation the largest error of a moment was 3 to 4 times the
+# gap in the median, 12 at the 90 percent quantile and 20 at most, so the
+# certificate is MOMENT_FACTOR times the gap, which covers all of them. The
+# gap of a run of half the moments, extrapolated as gap^2/gap(N/2), is no
+# better: 0.5 to 75 times the error. MOMENT_TOL is a compromise, set on these
+# chains: one curve with a gap of 4.2e-4 was 1.2e-2 of its peak off, and two
+# others at the same gap were within 1e-3, as were the Heisenberg chains of
+# 10 and 14 sites at a gap of 3e-4.
+MOMENT_FACTOR = 20.0
+MOMENT_TOL = 8e-3
 # A warning of this module points at the caller of chain.get_dos: _assemble
 # and _moments_dmrg, get_dos here, the chain method, its experimental
 # decorator, the caller.
