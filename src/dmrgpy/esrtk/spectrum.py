@@ -19,7 +19,9 @@ the lowest eigenstates from DMRG (get_excited_states, which orthogonalizes
 them and diagonalizes H in their span) and reads every matrix element as
 <a|O|b> between them. Both keep the states up to emax above the lowest one,
 and the MPS route raises when its states do not reach emax, since a state
-missing below emax would be a missing line or a missing population.
+missing below emax would be a missing line or a missing population. When
+the solved states are all those of the space there is none to miss, and
+the route answers whatever emax is (SolvedStates.complete).
 
 ed_krylov_spectrum (submode="KRYLOV") takes as eigenstates the populated
 ones and every state below the window, up to max(epop, window[0]) above
@@ -50,9 +52,18 @@ the call raises, naming submode=None, when a part of it below emax carries
 more than GUARD_TOL of the relaxation rate out of n, or of |V|n>|^2. The
 DMRG route has no closing stage: its states below the window come from
 DMRG, and above the window the guard is what stands for the partners
-whenever H conserves a charge that the spin operators change, the case in
-which whole sectors are out of reach of its tangent spaces.
+whenever H conserves a charge that the spin operators change (the total
+spin along any axis included), the case in which whole sectors are out of
+reach of its tangent spaces.
+
+On a chain whose H conserves a charge that no spin operator moves (the
+electron number of a fermion chain) the DMRG states are rotated to definite
+charges first, and every matrix element between two charges is zero
+(SolvedStates, _Charges), so that the relaxation has the blocks it has on
+ED.
 """
+import warnings
+
 import numpy as np
 import scipy.sparse as sp
 
@@ -158,6 +169,16 @@ AXIS_TOL = 1e-12
 # the ED guard runs its Lanczos recurrences GUARD_CHUNK columns at a time
 LANCZOS_BREAK = 1e-10
 GUARD_CHUNK = 16
+# mode="DMRG" on a chain whose H conserves a charge that no spin operator
+# moves (the electron number of a fermion chain): the relaxation is block
+# diagonal in it, so the kept states need a definite charge. Two solved
+# states with |<a|N|b>| above CHARGE_MIX are mixed: they are rotated to
+# definite charges inside their span (_separate_charges). A mixing below it
+# leaves an error of its square in the matrix elements and the energies. A
+# kept state whose <(N - q)^2> stays above CHARGE_TOL, about the weight it
+# has in other sectors, is mixed with a state outside the span, and warns
+CHARGE_MIX = 1e-6
+CHARGE_TOL = 1e-6
 
 
 class ESRSpectrum():
@@ -290,42 +311,194 @@ from ..mpssum import local_operator, site_traces
 from ..mpssum import PairTraces as _PairTraces
 
 
-def mps_spectrum(chain, V, D, emax, nstates, site_weights=None):
-    """ESRSpectrum from the nstates lowest DMRG eigenstates. Raises when the
-    highest of them is not above emax, so that no state below emax can be
-    missing from the window, as long as the excited-state solver finds the
-    states in order (the penalty method can skip a state of a sector its
-    start does not reach; see get_excited_states)."""
-    from .. import vev
-    w = _weights(chain, site_weights)
-    es, ws = chain.get_excited_states(n=int(nstates))
-    es = np.real(np.asarray(es))
-    if len(ws) < nstates:
-        raise ValueError("get_esr_spectrum(mode=\"DMRG\"): asked for %d "
-                         "states, the excited-state solver returned %d"
-                         % (nstates, len(ws)))
-    o = np.argsort(es)
-    es = es[o]
-    ws = [ws[i] for i in o]
-    e = es - es[0]
-    if not e[-1] > emax:
+class _Charges():
+    """The charges of a list of states: names, the integers q[a, i] of
+    names[i] on state a, and leak[a], the largest <(N - q)^2> of the state"""
+    def __init__(self, names, q, leak):
+        self.names, self.q, self.leak = names, np.asarray(q), np.asarray(leak)
+
+    def __getitem__(self, idx):
+        return _Charges(self.names, self.q[idx], self.leak[idx])
+
+    def mask(self, chain, op):
+        """True where <a|op|b> can be nonzero: a and b have the same charge,
+        for every charge op conserves"""
+        same = np.ones((len(self.q), len(self.q)), dtype=bool)
+        for i, name in enumerate(self.names):
+            if _conserves(chain, op, name):
+                same &= self.q[:, None, i] == self.q[None, :, i]
+        return same
+
+    def warn(self, stacklevel=4):
+        """Warn when a state is not of definite charge"""
+        bad = np.flatnonzero(self.leak > CHARGE_TOL)
+        if len(bad) == 0: return
+        warnings.warn(
+            "get_esr_spectrum(mode=\"DMRG\"): %d of the states mix two values of "
+            "%s, which H conserves (state %d with a weight of about %.2g in "
+            "the other sectors), so its transitions and its relaxation are "
+            "off by about that weight; converge the states further (maxm, "
+            "nsweeps) or raise nstates"
+            % (len(bad), " or ".join(self.names),
+               bad[np.argmax(self.leak[bad])], np.max(self.leak)),
+            RuntimeWarning, stacklevel=stacklevel)
+
+
+def _conserves(chain, op, name):
+    """Whether op is proven to conserve the charge `name` of the sites"""
+    from ..multioperatortk import charge
+    from ..multioperatortk.staticoperator import symbolic
+    try:
+        return charge.multioperator_charge(chain, symbolic(op), (name,)) == (0,)
+    except (TypeError, ValueError, AttributeError, NotImplementedError):
+        return False # an operator with no terms to read
+
+
+def _block_charges(chain, w):
+    """[(name, N)] of the charges of the site types that H and the spin
+    operators of every site with a weight conserve, N the total charge: Nf
+    on a fermion chain, nothing on a spin chain, where S^+ changes Sz. A
+    charge the sector of the chain fixes already is left out."""
+    from ..multioperatortk import charge
+    out = []
+    Sz, Sp = site_operators(chain)
+    ops = [op for k in range(len(w)) if w[k] != 0. for op in (Sz[k], Sp[k])]
+    fixed = dict(getattr(chain, "conserved_sector", None) or {})
+    for name in charge.offered_qn_names(chain):
+        if name in fixed: continue
+        if not all(_conserves(chain, op, name)
+                   for op in [chain.hamiltonian] + ops):
+            continue
+        N = charge.charge_operator(chain, name)
+        if N is not None:
+            out.append((name, N))
+    return out
+
+
+def _charge_rotation(e, Ns, N2s):
+    """(R, e, q, leak, mixed) for orthonormal states with energies e, in
+    whose span H is diagonal, and the matrices Ns of the charges that
+    commute with H and N2s of their squares: the columns of R are the
+    states of definite charge q (an integer per charge) with H diagonal
+    inside each sector, sorted by their energies. Only the states that some
+    N couples (CHARGE_MIX) are touched; mixed marks their columns."""
+    from scipy.sparse.csgraph import connected_components
+    n = len(e)
+    adj = np.zeros((n, n), dtype=bool)
+    for N in Ns:
+        adj |= np.abs(N) > CHARGE_MIX
+    lab = connected_components(adj, directed=False)[1]
+    R = np.eye(n, dtype=complex)
+    en = np.array(e, dtype=float)
+    mixed = np.zeros(n, dtype=bool)
+    for g in np.unique(lab):
+        idx = np.flatnonzero(lab == g)
+        if len(idx) == 1: continue
+        mixed[idx] = True
+        blocks = [np.eye(len(idx), dtype=complex)]
+        for N in Ns: # split every block by the eigenvalues of N in it
+            new = []
+            for B in blocks:
+                x, Y = np.linalg.eigh(_H(B) @ N[np.ix_(idx, idx)] @ B)
+                x = np.round(x)
+                new += [B @ Y[:, x == v] for v in np.unique(x)]
+            blocks = new
+        # H, diagonal in the states given, inside every block
+        hb = [np.linalg.eigh(_H(B) @ (en[idx][:, None]*B)) for B in blocks]
+        en[idx] = np.concatenate([x for x, _ in hb])
+        R[np.ix_(idx, idx)] = np.hstack([B @ Y for B, (_, Y)
+                                         in zip(blocks, hb)])
+    o = np.argsort(en, kind="stable")
+    R, en, mixed = R[:, o], en[o], mixed[o]
+    q = np.zeros((n, len(Ns)), dtype=int)
+    leak = np.zeros(n)
+    for i, (N, N2) in enumerate(zip(Ns, N2s)):
+        m1 = np.real(np.einsum("aj,ab,bj->j", R.conj(), N, R))
+        m2 = np.real(np.einsum("aj,ab,bj->j", R.conj(), N2, R))
+        q[:, i] = np.round(m1)
+        leak = np.maximum(leak, m2 - 2.*m1*q[:, i] + q[:, i]**2)
+    return R, en, q, leak, mixed
+
+
+def _separate_charges(chain, ws, e, w):
+    """(ws, e, charges) of the solved states with definite charges
+    (_block_charges): two levels of different charge closer than the
+    accuracy of the solve come out of it mixed, and the relaxation would
+    then connect their sectors. charges is None when there is no such
+    charge, and the states are then untouched."""
+    from .. import mpssum
+    found = _block_charges(chain, w)
+    if not found:
+        return ws, e, None
+    basis = mpssum.MPSBasis(chain, ws)
+    Ns = [basis.matrix(N, hermitian=True) for _, N in found]
+    N2s = [basis.matrix(N*N, hermitian=True) for _, N in found]
+    R, e, q, leak, mixed = _charge_rotation(e, Ns, N2s)
+    out = [basis.contract(R[:, j]) if mixed[j]
+           else ws[int(np.argmax(np.abs(R[:, j])))] for j in range(len(e))]
+    return out, e, _Charges([name for name, _ in found], q, leak)
+
+
+class SolvedStates():
+    """The nstates lowest DMRG eigenstates, sorted, of definite charge
+    (_separate_charges), with their energies e relative to the lowest. A
+    request above the dimension of the space (the conserved sector, when one
+    is set) takes all its states, and complete says that they are all here,
+    so that no state can be missing whatever energy a spectrum needs."""
+    def __init__(self, chain, nstates, w):
+        from .. import excited
+        dim = excited.space_dimension(chain)
+        n = int(nstates)
+        if dim is not None and dim > 0:
+            n = min(n, int(dim))
+        es, ws = chain.get_excited_states(n=n)
+        es = np.real(np.asarray(es))
+        if len(ws) < n:
+            raise ValueError("get_esr_spectrum(mode=\"DMRG\"): asked for %d "
+                             "states, the excited-state solver returned %d; "
+                             "raise nstates, maxm or nsweeps" % (n, len(ws)))
+        o = np.argsort(es)
+        self.ws, self.e, self.charges = _separate_charges(
+            chain, [ws[i] for i in o], es[o], w)
+        self.e = self.e - self.e[0]
+        self.complete = dim is not None and n == dim
+
+    def __len__(self):
+        return len(self.ws)
+
+
+def mps_spectrum(chain, V, D, emax, solved, site_weights=None):
+    """ESRSpectrum from the lowest DMRG eigenstates, solved a
+    SolvedStates. Raises when the highest of them is not above
+    emax, unless they are every state of the space, so that no state below
+    emax can be missing from the window, as long as the excited-state
+    solver finds the states in order (the penalty method can skip a state
+    of a sector its start does not reach; see get_excited_states)."""
+    e = solved.e
+    if not (solved.complete or e[-1] > emax):
         raise ValueError(
             "get_esr_spectrum(mode=\"DMRG\"): the %d lowest states reach "
             "%.4g above the ground state, but the window and the "
             "temperature need every state up to %.4g; raise nstates (or "
             "raise p_cut, lower T, narrow the window)"
-            % (nstates, e[-1], emax))
+            % (len(solved), e[-1], emax))
     keep = np.flatnonzero(e <= emax)
-    ws = [ws[i] for i in keep]
-    return _states_spectrum(chain, ws, e[keep], V, D, site_weights,
-                            route="DMRG", reached=e[-1])
+    spec = _states_spectrum(chain, [solved.ws[i] for i in keep], e[keep], V,
+                            D, site_weights, route="DMRG", reached=e[-1],
+                            charges=None if solved.charges is None
+                            else solved.charges[keep])
+    spec.complete = solved.complete and len(keep) == len(solved)
+    spec.solved = len(solved)
+    spec.charges = None if solved.charges is None else solved.charges[keep]
+    return spec
 
 
 def _states_spectrum(chain, ws, e, V, D, site_weights=None, route="DMRG",
-                     reached=None):
+                     reached=None, charges=None):
     """ESRSpectrum of a list of MPS states with energies e (relative to the
     lowest): normalized here, sigma from vev.energy_variance, and V, D and K
-    from their matrix elements."""
+    from their matrix elements. The elements between two charges (_Charges)
+    that the operator conserves are zero, and set to zero."""
     from .. import vev
     w = _weights(chain, site_weights)
     norms = np.array([np.sqrt(abs(chain.overlap(x, x))) for x in ws])
@@ -375,8 +548,10 @@ def _states_spectrum(chain, ws, e, V, D, site_weights=None, route="DMRG",
     def matrix(op, herm=True):
         loc = local_operator(chain, op) if pt is not None else None
         if loc is not None:
-            return pt.matrix(*loc)
-        return hermitian(op) if herm else full(op)
+            M = pt.matrix(*loc)
+        else:
+            M = hermitian(op) if herm else full(op)
+        return M if charges is None else M*charges.mask(chain, op)
 
     Vm = matrix(V)
     Dm = matrix(D)
@@ -533,7 +708,7 @@ def _sigma_fallback(e, sig, dsig, ranges=()):
 
 
 def _sum_spectrum(chain, basis, Cf, e, e0, V, D, Hop, site_weights=None,
-                  route="KRYLOV", reached=None, ranges=()):
+                  route="KRYLOV", reached=None, ranges=(), charges=None):
     """ESRSpectrum of the eigenstates sum_a Cf[a, j] |b_a> of a basis
     (mpssum.MPSBasis), read from the coefficients: normalized by the Gram
     matrix, V, D and K as C^H O_b C with O_b the matrices of the basis
@@ -556,7 +731,8 @@ def _sum_spectrum(chain, basis, Cf, e, e0, V, D, Hop, site_weights=None,
     n = C.shape[1]
 
     def matrix(op, herm=True):
-        return _H(C) @ basis.matrix(op, hermitian=herm) @ C
+        M = _H(C) @ basis.matrix(op, hermitian=herm) @ C
+        return M if charges is None else M*charges.mask(chain, op)
 
     Vm = matrix(V)
     Dm = matrix(D)
@@ -674,12 +850,33 @@ def _drop_copies(chain, low, elow, finals, isline, efin, tol):
     return out
 
 
+def check_mps_krylov(chain, V):
+    """Refuse what mps_krylov_spectrum has no route for, before any solve"""
+    if chain.itensor_version not in (3, "python"):
+        raise NotImplementedError(
+            "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\") runs on "
+            "itensor_version=3 and \"python\" only (got %r)"
+            % (chain.itensor_version,))
+    # P V|m> is exact for a sum of terms each on one MPS site (task.py's
+    # project_operator); a term on two (the spin of a spinful fermion spans
+    # its two spin-orbital sites) would start the space from a projection
+    # and could miss final states without a word
+    if any(len({f[1] for f in fs}) > 1 for _, fs in V.to_terms()):
+        raise NotImplementedError(
+            "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\"): the drive "
+            "has terms on more than one MPS site (the spin of a spinful "
+            "fermion spans its two spin-orbital sites), so its start in the "
+            "tangent space would only be a projection of V|m>; use "
+            "submode=None (the lowest eigenstates) or mode=\"ED\"")
+
+
 def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
-                        nstates, site_weights=None, read=None):
+                        solved, site_weights=None, read=None):
     """ESRSpectrum on DMRG from the eigenstates below the window and the
     final states of the window lines found in the tangent space (TASK).
 
-    The nstates lowest DMRG eigenstates must reach max(epop, window[0]):
+    The lowest DMRG eigenstates, solved a SolvedStates that is not
+    complete, must reach max(epop, window[0]):
     the populated states, and the states below the window, into which the
     upper states of the lines relax (without the one empty state below
     the window of a 14-spin chain, the widths were 5% off and the curve
@@ -715,38 +912,18 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     from ..mps import MPS
     from ..multioperatortk.staticoperator import StaticOperator
     from .. import mpssum
-    if chain.itensor_version not in (3, "python"):
-        raise NotImplementedError(
-            "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\") runs on "
-            "itensor_version=3 and \"python\" only (got %r)"
-            % (chain.itensor_version,))
-    # P V|m> is exact for a sum of terms each on one MPS site (task.py's
-    # project_operator); a term on two (the spin of a spinful fermion spans
-    # its two spin-orbital sites) would start the space from a projection
-    # and could miss final states without a word
-    if any(len({f[1] for f in fs}) > 1 for _, fs in V.to_terms()):
-        raise NotImplementedError(
-            "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\"): the drive "
-            "has terms on more than one MPS site (the spin of a spinful "
-            "fermion spans its two spin-orbital sites), so its start in the "
-            "tangent space would only be a projection of V|m>; use "
-            "submode=None (the lowest eigenstates) or mode=\"ED\"")
     s = chain._session
     ecut = max(epop, window[0])
-    es, ws = chain.get_excited_states(n=int(nstates))
-    es = np.real(np.asarray(es))
-    o = np.argsort(es)
-    es = es[o]
-    ws = [ws[i] for i in o]
-    e = es - es[0]
-    if len(ws) < nstates or not e[-1] > ecut:
+    w = _weights(chain, site_weights)
+    ws, e = solved.ws, solved.e
+    if not e[-1] > ecut:
         raise ValueError(
             "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\"): the %d "
             "lowest states reach %.4g above the ground state, but every "
             "state below the window and every populated state, up to %.4g, "
             "is needed; raise nstates" % (len(ws), e[-1], ecut))
-    low = [w*(1./np.sqrt(abs(chain.overlap(w, w))))
-           for w, x in zip(ws, e) if x <= ecut]
+    low = [y*(1./np.sqrt(abs(chain.overlap(y, y))))
+           for y, x in zip(ws, e) if x <= ecut]
     elow = e[e <= ecut]
     Ws = _mpo_site_arrays(chain, s.H if chain.itensor_version == "python"
                           else s.hamiltonian_mpo())
@@ -820,7 +997,18 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     X = Us[:, ind]/np.sqrt(sv[ind])
     E, C = np.linalg.eigh(X.conj().T @ Hb @ X)
     Cf = X @ C
+    # the eigenstates of definite charge, where two levels of different
+    # charge are close (_separate_charges, on the coefficients here)
+    charges = None
+    found = _block_charges(chain, w)
+    if found:
+        Ns, N2s = [[_H(Cf) @ basis.matrix(O, hermitian=True) @ Cf for O in Os]
+                   for Os in ([N for _, N in found], [N*N for _, N in found])]
+        R, E, q, leak, _ = _charge_rotation(E, Ns, N2s)
+        Cf = Cf @ R
+        charges = _Charges([name for name, _ in found], q, leak)
     sel = np.flatnonzero(E - E[0] <= emax)
+    if charges is not None: charges = charges[sel]
     # The eigenstates are read from their coefficients on the basis
     # (_sum_spectrum): V, D, K and the norms from the pair traces, sigma
     # from the pairs of (H - E0)|b_a>, and no eigenstate is contracted into
@@ -834,19 +1022,19 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     # (_sector_blocked) it needs every final state as an MPS and its
     # matrix elements between the contracted states, so the states are
     # contracted and read as before.
-    w = _weights(chain, site_weights)
     Sp = site_operators(chain)[1]
     if _sector_blocked(chain, [Sp[k] for k in range(len(w)) if w[k] != 0.]):
         states = [basis.contract(Cf[:, j]) for j in sel]
         spec = _states_spectrum(chain, states, E[sel] - E[sel][0], V, D,
                                 site_weights, route="KRYLOV",
-                                reached=e[-1])
+                                reached=e[-1], charges=charges)
     else:
         spec = _sum_spectrum(chain, basis, Cf[:, sel], E[sel] - E[sel][0],
                              E[sel][0], V, D, Hop, site_weights,
                              route="KRYLOV",
                              reached=e[-1],
-                             ranges=(window, window if read is None else read))
+                             ranges=(window, window if read is None else read),
+                             charges=charges)
     # The energy error sigma counts for the states below the window and the
     # final states of the lines that are read (read: the window and
     # lineshape.READ_MARGIN half widths around it, reached give or take the
@@ -866,6 +1054,8 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     finals = _line_finals(ee, spec.V, spec.sigma, popm, window)
     spec.sigma_measured = spec.sigma
     spec.sigma = np.where(line | (ee <= ecut), spec.sigma, 0.)
+    if charges is not None: # of the states whose lines are read
+        spec.charges = charges[line | (ee <= ecut)]
     _mps_guard(chain, spec, Hop, E[sel][0], finals, V,
                _weights(chain, site_weights), emax, kT)
     return spec

@@ -11110,12 +11110,22 @@ The pieces:
   the highest of them and rebuilds until it stops rising, one pass per
   photon. Without it a spin 1 at 50 mK lost the rung |0> to |+1>, 4.3e-2
   at the default drive and 50% at rabi = 0.05. The DMRG eigenstate route
-  keeps the free-spin band, since more states cost solves. It warns when
-  it keeps less than `BAND_WARN` = 0.5 of band_margin above that state,
-  which is a tail up to 1.1e-3 of a line, or a missing line when negative.
-  It raises when its highest state is below its own `emax`; that guard is
-  only as good as the order in which the excited-state solver finds
-  states. The Krylov routes keep the free-spin band and do not warn. T1
+  follows the drive in the same way among the `nstates` states it solved
+  (`esrstm._mps_band`), and its band ends just below the highest of them,
+  whose level may be incomplete. It does not solve more states, since these
+  cost solves. It warns when it keeps less than `BAND_WARN` = 0.5 of
+  band_margin above the highest state that carries population, which is a
+  tail up to 1.1e-3 of a line, or a missing line when negative.
+  It raises when its highest state is below the band of a free spin; that
+  guard is only as good as the order in which the excited-state solver
+  finds states. When the solved states are all those of the space
+  (`spectrum.SolvedStates.complete`, against `excited.space_dimension`)
+  there is nothing to miss, and it neither raises nor warns. The ED Krylov
+  route follows the drive too (`follow=` of `ed_krylov_spectrum`), with
+  the accuracy of the eigenstate route on spins 1 to 5/2 and on chains of 4
+  to 8 spins. The DMRG Krylov route keeps the free-spin band, since each
+  photon more would need its own tangent spaces, and it warns by the same
+  rule. T1
   and T2 are those of the tip spin: the Korringa scale is divided by
   `site_weights[site]` when it is positive (`rates.korringa_scale(weight=)`),
   so only the ratios of the weights matter, and a tip weight of 0 keeps the
@@ -11149,7 +11159,10 @@ The pieces:
   from the vectors themselves up to `CLOSE_WIDTH` = 128 of them, and from
   128 random combinations above. It stops when its Ritz states up to emax,
   and the lowest one above, are converged to `RITZ_TOL` of a free-spin
-  half width, and H is then diagonalized in the span of everything.
+  half width, and H is then diagonalized in the span of everything. The
+  closing stage is a loop: a kept state that the drive populates and that
+  is not yet in the span of the starts (`SEED_WEIGHT`) starts it again, with
+  the residuals of the Ritz states below the new `emax`, one pass per photon.
   Without the closing stage a tip moment along the field (H and V
   conserving Sz_tot) kept only the Sz_tot sector of the populated states:
   2 of the 4 states of the dimer, and a line -5.0 times the eigenstate one
@@ -11241,8 +11254,23 @@ The pieces:
   Krylov space with S^a_k|n> needs a start block of 3 vectors per site and
   final state, each with a store of nkry steps. `_mps_guard` runs the same
   check with MPS when H conserves a charge of the site types that S^+_k
-  changes (`_sector_blocked`, Sz on a spin chain), where whole sectors of
-  partners are out of reach of the tangent spaces.
+  changes, or the total spin along any axis (`_sector_blocked`), where whole
+  sectors of partners are out of reach of the tangent spaces. The axis is
+  found by `_conserves_a_spin_axis`: the vectors [H, S^a_tot]|r> on a random
+  MPS |r>, applied exactly, have a real null combination n when
+  [H, n.S_tot] = 0. Before, a field and a tip along x skipped the guard,
+  and the curve of 4 spins was 5.3 times its peak off. On 6 to 10 spins
+  with a transverse tip field, where nothing is conserved, the same check
+  finds no missing partner.
+- On a fermion chain the kept DMRG states can lie in two charge sectors.
+  The charge is conserved by H and by every spin operator, but the matrix
+  elements between two sectors come out at 1e-8 to 1e-6 and not at zero, and
+  that joined the two blocks of the relaxation. `spectrum._Charges` holds the
+  charges of the kept states: `_separate_charges` rotates the states to
+  definite charges in their span, and `_states_spectrum` and
+  `_sum_spectrum` set to zero every element of V, D and K that the charge
+  of its operator forbids. A drive that moves charge keeps its elements, and
+  still raises.
 - `esrtk/rates.py`: the Korringa rates, their scale from `T1` (a free spin
   1/2 at `f_ref`), the pure dephasing from `T2`, and the
   resolvent G of the relaxation. G is block diagonal over the blocks the

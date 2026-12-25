@@ -49,6 +49,12 @@ from . import rates
 
 # A pair is driven only when |V_nm|^2 is above V_TOL of the largest one.
 V_TOL = 1e-20
+# On the MPS routes a pair of states that the relaxation does not connect is
+# driven only above CROSS_TOL of the largest |V_nm|^2: below it the element
+# is the rounding of the solve (1e-18 to 3e-16 on two levels of different
+# electron number), and above it the steady state is not defined and the call
+# raises.
+CROSS_TOL = 1e-12
 # A pair outside the window [f_min, f_max] is kept when it is closer to it
 # than MARGIN of its full widths; the tail of a Lorentzian at MARGIN widths
 # is 1/(4 MARGIN^2) of its peak.
@@ -198,6 +204,10 @@ class Lines():
         marg = MARGIN*gam/np.pi # MARGIN full widths, in GHz
         inwin = (fp >= np.min(f) - marg) & (fp <= np.max(f) + marg)
         cand = (e[u] - e[l] > degp) & (v2 > V_TOL*vmax) & inwin & (vmax > 0.)
+        self.labels = rates.blocks(self.Gamma)
+        if spec.route != "ED":
+            cand &= ((self.labels[u] == self.labels[l])
+                     | (v2 > CROSS_TOL*vmax))
         # the states that can carry population: the populated ones and every
         # state a driven pair reaches from them
         pop = self.p0 > p_cut*np.max(self.p0)
@@ -220,7 +230,6 @@ class Lines():
         self.Dlu = spec.D[self.l, self.u]
         self.Ddiag = np.real(np.diag(spec.D))
         self.npairs = len(self.u)
-        self.labels = rates.blocks(self.Gamma)
         if self.npairs:
             cross = self.labels[self.u] != self.labels[self.l]
             if np.any(cross):

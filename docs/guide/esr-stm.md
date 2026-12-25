@@ -183,8 +183,10 @@ The two agree to a few $10^{-7}$ of the peak. The states needed are the
 populated ones, up to $kT\ln(1/p_{\rm cut})$ above the ground state, and
 those reached from them by a line in the window; a saturating drive
 populates more. Here 11 states are needed. With `mode="DMRG"` the call
-warns when the drive needs more states than it keeps, and stops and asks
-for more when the `nstates` lowest states do not reach that energy. So
+stops and asks for more when the `nstates` lowest states do not reach the
+energy that the window and the temperature need, and warns when the drive
+needs more states than those, so raise `nstates` then. On a short chain an
+`nstates` above the size of the Hilbert space takes every state. So
 DMRG is the method for long chains whose window holds few states, a
 gapped chain or a cluster in a field, and not for a gapless chain with an
 exchange of the order of $hf$, where the number of states grows with the
@@ -202,7 +204,9 @@ small enough; the call warns otherwise. The keywords are:
 - `submode="KRYLOV"`, `nkry`: the final states come from a Krylov space
   started from $V|m\rangle$ of every populated state $m$, as in
   [Larger clusters at finite temperature](kondo.md#larger-clusters-at-finite-temperature).
-  Use it when few states are populated and many lie in the window.
+  Use it when few states are populated and many lie in the window. With
+  `mode="DMRG"` it takes a weak drive only: the states that a second photon
+  reaches are left out, and the call warns.
 - `method="floquet"`: the driven master equation of the density matrix,
   without the secular and rotating-wave approximations, on `mode="ED"`
   with up to 64 states. It is the reference for close lines.
