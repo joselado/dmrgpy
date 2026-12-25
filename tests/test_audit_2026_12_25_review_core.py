@@ -88,7 +88,7 @@ def test_the_solve_stays_when_the_one_of_the_product_bound_fails():
                        + 0.3*sc.Sz[0])
     sc.noise = 0.
     sc.set_conserved_sector(Sz=0)
-    up = [1, 1, -1, -1, 1, -1] # the lowest one alternates
+    up = [1, -1, 1, -1, 1, -1] # the lowest one has all of them turned
     e = 0.25*sum(a*b for a, b in zip(up, up[1:])) + 0.15*up[0]
     arrays = [np.reshape([1.*(a == 1), 1.*(a == -1)], (1, 2, 1)) for a in up]
     sc.set_initial_wf_guess(mpsinterop.from_arrays(sc, arrays))

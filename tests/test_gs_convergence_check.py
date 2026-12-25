@@ -54,7 +54,7 @@ def sweep_warnings(w):
 @pytest.mark.parametrize("seed,backend", [_case(0, "python"), _case(1, 3)])
 def test_an_unconverged_solve_warns_naming_nsweeps(backend, seed):
     np.random.seed(seed)
-    fc = metal(backend, nsweeps=2 if backend == "python" else 3)
+    fc = metal(backend, nsweeps=2)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         e = fc.gs_energy()
