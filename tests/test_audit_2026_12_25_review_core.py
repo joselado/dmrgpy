@@ -62,3 +62,17 @@ def test_a_stopped_solve_leaves_the_state_of_the_chain(version):
     _fail(sc, reconverge=True)
     z = sc.get_dynamical_correlator(**k)[1]
     assert np.abs(z-y).max() < 1e-6*np.abs(y).max()
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_stopped_refinement_puts_the_settings_back(version):
+    """gs_energy(maxde=) works at twice the bond dimension and in two sweeps;
+    stopped there it left both on the chain"""
+    sc = _spins(version, n=8)
+    sc.maxm, sc.nsweeps = 2, 4
+    keys = ("maxm", "nsweeps", "noise", "bond_ramp")
+    old = [getattr(sc, k) for k in keys]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _fail(sc, n=1, maxde=1e-9)
+    assert [getattr(sc, k) for k in keys] == old

@@ -1768,11 +1768,11 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
                       maxdepth=maxdepth-1) # execute again
           finally:
               self._gs_refining = refining
-          mpo_cap = max(self.maxm,self.mpomaxm) # what the refined solve built H with
-          self.maxm = maxm
-          self.nsweeps = nsweeps # restore
-          self.noise = noise
-          self.bond_ramp = ramp
+              mpo_cap = max(self.maxm,self.mpomaxm) # what the refined solve built H with
+              self.maxm = maxm
+              self.nsweeps = nsweeps # restore
+              self.noise = noise
+              self.bond_ramp = ramp
           self.computed_gs = True # ground state has been computed
           self._gs_solver_key = solver_key(self) # ...under these parameters
           # The session holds the refined state and its energy, and H built
