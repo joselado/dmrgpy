@@ -278,6 +278,61 @@ def check_kpm_call(self,kernel="jackson",es=None,hodc_order=6,hodc_eta=None,
     return check_kpm_arguments(self,**kwargs)
 
 
+# The kpm_scale of a filtered call that is computed without the filter, when
+# the one of the chain holds only with it: the default of Many_Body_Chain.
+KPM_UNFILTERED_SCALE = 0.7
+
+
+def _session_moments(self,mi,mj,delta,n_scale,truncate,kpm_scale=None):
+    """(moments,emin,emax,scale,n) of the recursion of the session, with the
+    energy filter when truncate. kpm_scale is chain.kpm_scale by default."""
+    if kpm_scale is None: kpm_scale = self.kpm_scale
+    if truncate and self.itensor_version==3:
+        # v3's own independent method (see _sync_kpm_energy_truncation's
+        # docstring) -- not the setter+branch pattern used for "python".
+        return self._session.kpm_dynamical_correlator_truncated(
+                mi.to_terms(),mj.to_terms(),
+                kpm_bond_dimension(self),kpm_scale,self.kpm_accelerate,
+                n_scale,delta,self.kpmcutoff,
+                self.kpm_truncate_dK,self.kpm_truncate_nsweeps,self.kpm_truncate_threshold)
+    _sync_kpm_energy_truncation(self,enabled=truncate)
+    try:
+        return self._session.kpm_dynamical_correlator(
+                mi.to_terms(),mj.to_terms(),
+                kpm_bond_dimension(self),kpm_scale,self.kpm_accelerate,
+                n_scale,delta,self.kpmcutoff)
+    finally:
+        # The flag holds for this call only. The "python" session reads
+        # it in _takes_sketch for every later operation, and kpmsector's
+        # general_kpm does not push it, so a flag left on ran later
+        # applies on the deterministic route and a later KPM in a sector
+        # truncated and without its checks (2026-12-18b audit).
+        if truncate: _sync_kpm_energy_truncation(self,enabled=False)
+
+
+def _filtered_moments(self,mi,mj,delta,n_scale):
+    """_session_moments with the energy filter, or None, with a warning, for
+    a band narrower than 10*delta. The filter exists to make the window
+    smaller than the band, and there is nothing to gain when the band is no
+    wider than the line: the window it anchors at the ground state gives a
+    line narrower than delta (0.02 to 0.5 of it), and it is a division by
+    zero for a space of one energy level."""
+    def narrow(width): return width<10.0*delta*(1.0-1e-9)
+    try: out = _session_moments(self,mi,mj,delta,n_scale,True)
+    except (RuntimeError,ZeroDivisionError):
+        from .multioperatortk.staticoperator import symbolic
+        if not narrow(self.bandwidth(symbolic(self.hamiltonian))): raise
+        out = None
+    if out is not None and not narrow((out[2]-out[1])/self.kpm_scale):
+        return out
+    import warnings
+    warnings.warn("kpm_energy_truncate=True: the band of H is narrower than "
+        "10*delta, and the energy filter has no window to take out of it; the "
+        "correlator is computed without the filter",RuntimeWarning,
+        stacklevel=5)
+    return None
+
+
 def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     """Compute the raw (undamped) KPM-DMRG Chebyshev moments
     <name[0]|T_k(H_scaled)|name[1]> of a dynamical correlator, plus
@@ -333,40 +388,27 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     push_compress_method(self)
     bound = None # ||vi|| ||vj||, when the checks below compute it
-    if self.kpm_energy_truncate and self.itensor_version==3:
-        # v3's own independent method (see _sync_kpm_energy_truncation's
-        # docstring) -- not the setter+branch pattern used for "python".
-        moments,emin,emax,scale,n = self._session.kpm_dynamical_correlator_truncated(
-                mi.to_terms(),mj.to_terms(),
-                kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
-                n_scale,delta,self.kpmcutoff,
-                self.kpm_truncate_dK,self.kpm_truncate_nsweeps,self.kpm_truncate_threshold)
-    else:
-        _sync_kpm_energy_truncation(self)
-        try:
-            moments,emin,emax,scale,n = self._session.kpm_dynamical_correlator(
-                    mi.to_terms(),mj.to_terms(),
-                    kpm_bond_dimension(self),self.kpm_scale,self.kpm_accelerate,
-                    n_scale,delta,self.kpmcutoff)
-        finally:
-            # The flag holds for this call only. The "python" session reads
-            # it in _takes_sketch for every later operation, and kpmsector's
-            # general_kpm does not push it, so a flag left on ran later
-            # applies on the deterministic route and a later KPM in a sector
-            # truncated and without its checks (2026-12-18b audit).
-            if self.kpm_energy_truncate:
-                _sync_kpm_energy_truncation(self, enabled=False)
-        if not self.kpm_energy_truncate:
-            gap = getattr(self._session,"kpm_doubling_gap",None)
-            check_kpm_truncation(self,gap() if callable(gap) else gap)
-            if self.itensor_version in (3,"python"):
-                exact,bound = correlator_first_moments(self,mi,mj,emin,
-                                                       emax,scale)
-                check_kpm_first_moments(self,moments,exact,bound)
-    if self.kpm_energy_truncate:
+    truncate = self.kpm_energy_truncate
+    if truncate:
+        out = _filtered_moments(self,mi,mj,delta,n_scale)
+        truncate = out is not None # None for a band narrower than 10 delta
+    if not truncate:
+        # a kpm_scale below 1/2 is meant for the filter: without it the band
+        # reaches out of [-1,1], where the moments diverge
+        ks = self.kpm_scale
+        if self.kpm_energy_truncate and ks<0.5: ks = KPM_UNFILTERED_SCALE
+        out = _session_moments(self,mi,mj,delta,n_scale,False,ks)
+    moments,emin,emax,scale,n = out
+    if truncate:
         # the first-moment, filter and doubling checks of the filtered route
         from . import kpmwindow
         kpmwindow.check_energy_window(self,mi,mj,moments,emin,emax,scale)
+    else:
+        gap = getattr(self._session,"kpm_doubling_gap",None)
+        check_kpm_truncation(self,gap() if callable(gap) else gap)
+        if self.itensor_version in (3,"python"):
+            exact,bound = correlator_first_moments(self,mi,mj,emin,emax,scale)
+            check_kpm_first_moments(self,moments,exact,bound)
     # Exactly n moments, the calibrated count. Every backend's loop (v2,
     # v3 and its truncated variant, "python") returns 2+n, or 2+2*(n//2)
     # on the accelerated path, a leftover of the file-based kpmcorrelator.h
@@ -449,11 +491,7 @@ def general_kpm_moments(self,X=None,A=None,B=None,
     refuse_unknown_keywords("get_distribution",kwargs)
     # extrapolate
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
-    if scale is not None:
-        X = X/scale # renormalize the operator for KPM
-        shift = 0.0 # no additional shift
-    else: # no scale provided
-        X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta)
+    X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta,scale=scale)
     num_p = int(3*scale/delta) # number of polynomials
     if wf is None: wf = self.get_gs() # no wavefunction provided
     # compute the wavefunctions; on julia_live as A*wf, the MPO product
@@ -550,16 +588,25 @@ def general_kpm(self,kernel="jackson",xs=None,hodc_order=6,hodc_eta=None,**kwarg
       return xs,fr(xs)+1j*fi(xs)
 
 
-def scale_operator(self,X,a=-0.9,b=0.9,delta=0.):
+def scale_operator(self,X,a=-0.9,b=0.9,delta=0.,scale=None):
     """Scale an operator so its spectra falls in the interval [a,b], and
     inside of it when the band is narrow against the broadening delta: an X
-    that is a constant in the space has no width to divide by"""
+    that is a constant in the space has no width to divide by. A scale given
+    by the caller is the half width of the window around zero instead, the
+    X/scale of mode="ED", with the check of distribution.window_scale."""
     from .multioperatortk.staticoperator import symbolic
+    from .distribution import (WINDOW_FLOOR, refuse_non_hermitian,
+                               window_scale)
+    from .mpsalgebra import is_hermitian
     X = symbolic(X) # the terms of an MPO
+    refuse_non_hermitian(is_hermitian(self,X))
     A = self.lowest_eigenvalue(X) # compute the lowest eigenvalue
     B = -self.lowest_eigenvalue(-X) # compute the highest eigenvalue
+    if scale is not None:
+        scale = window_scale(scale,max(abs(A),abs(B)),delta)
+        return X/scale,scale,0.0 # no additional shift
     ab = b - a  # width of the output
-    AB = max(B - A,5.*delta*ab) # width of the input
+    AB = max(B - A,WINDOW_FLOOR*delta*ab) # width of the input
     A = 0.5*(A + B - AB) # the band stays in the centre
     B = A + AB
     X = X - A # shift to zero
@@ -617,11 +664,7 @@ def kpm_moments_wfa_wfb(self,X=None,wfa=None,wfb=None,
             "operator anywhere on this path.")
     # extrapolate
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
-    if scale is not None:
-        X = X/scale # renormalize the operator for KPM
-        shift = 0.0 # no additional shift
-    else: # no scale provided
-        X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta)
+    X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta,scale=scale)
     num_p = int(3*scale/delta) # number of polynomials
     if wfa is None or wfb is None:
         raise TypeError("Wavefunctions must be provided (wfa= and wfb=)")

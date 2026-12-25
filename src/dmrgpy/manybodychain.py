@@ -1805,13 +1805,16 @@ class Many_Body_Chain():
       """Return the distribution of an operator's spectrum, (x, p(x)) by
       the kernel polynomial method on DMRG.
 
-      X: the operator (required).
+      X: the operator (required), Hermitian.
       wf: the state (default the ground state).
       delta: the resolution, through the number of Chebyshev moments
           (default 0.1); it is not calibrated as a broadening, so compare
           distributions computed with the same delta.
       kernel: the KPM kernel (default "jackson").
       xs: the points at which p is returned (default the KPM grid).
+      scale: the half width of the window of values around zero that the
+          method expands on, by default taken from X. One too small for X
+          raises ValueError, and it is never below 5 delta.
       T: the temperature (default 0). At T>0 it is the distribution in the
           thermal state, in a conserved sector over its states."""
       # get_mode(), like every neighbouring entry point: without it the

@@ -16,6 +16,34 @@ def refuse_unknown_keywords(where,kwargs,hint=None):
 
 
 
+def refuse_non_hermitian(X_is_hermitian):
+    """P(x) is a density of the real values of X, so a non-Hermitian X has
+    none; ED gave a curve for it and DMRG a TypeError."""
+    if not X_is_hermitian: raise ValueError(
+        "get_distribution: X is not Hermitian, so it has no distribution "
+        "of real values")
+
+
+# The half width of the Chebyshev window in units of the broadening, at
+# least: below it the moments are too few and the line loses the width delta.
+WINDOW_FLOOR = 5.0
+
+
+def window_scale(scale,edge,delta):
+    """The half width of the Chebyshev window |x|<scale for a scale= that
+    the caller gives, on every backend: at least WINDOW_FLOOR*delta, and
+    ValueError when a value of X, the largest being edge, lies above 0.95 of
+    it. The curve is not returned there, and a value of X outside the window
+    has moments that are not those of a density: DMRG returned an integral
+    of 0.005 to 0.3, or below zero, for an exact 1."""
+    scale = max(scale,WINDOW_FLOOR*delta)
+    if edge>0.95*scale:
+        raise ValueError("get_distribution: scale=%g holds the values of X up "
+                "to %.4g, and X reaches %.4g; give scale=%.4g or more, or "
+                "leave it out" % (scale,0.95*scale,edge,edge/0.9))
+    return scale
+
+
 def get_distribution(self,**kwargs):
     """
     Compute a dynamical correlator using the KPM-DMRG method

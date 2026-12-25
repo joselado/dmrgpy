@@ -3,6 +3,8 @@ from ..algebra import kpm
 from ..algebra import algebra
 import numpy as np
 from .edchain import State
+from ..distribution import (WINDOW_FLOOR, refuse_non_hermitian,
+                            refuse_unknown_keywords, window_scale)
 
 _METHOD_KEYWORDS = {"KPM":("scale","delta","xs"),
                     "INV":("scale","delta","mode")}
@@ -16,7 +18,6 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
     after set_conserved_sector(Sz=-2) gave a first moment of -0.046 for
     the true 0.356, silently). Keywords no route reads raise TypeError
     before any solve, in the words of the DMRG route."""
-    from ..distribution import refuse_unknown_keywords
     if method not in _METHOD_KEYWORDS:
         raise ValueError("get_distribution: unknown method %r on ED, "
                 "expected one of %s" % (method,", ".join(_METHOD_KEYWORDS)))
@@ -31,7 +32,8 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
         p = p/np.sum(p)
         if method=="KPM": # one axis for all of the states
             kwargs["scale"] = _kpm_scale(self.get_operator(X),
-                                         kwargs.get("scale","auto"))
+                                         kwargs.get("scale","auto"),
+                                         kwargs.get("delta",1e-1))
         out = 0.
         for w,v in zip(p,np.asarray(vs).T):
             if w<1e-14: continue
@@ -42,27 +44,24 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
     if wf is None: wf = self.get_gs_array() # ground state
     else: wf = self.state_vector(wf,what="get_distribution")
     X = self.get_operator(X)
+    if X is not None: refuse_non_hermitian(algebra.is_hermitian(X))
     if method=="KPM":
       return distribution_kpm(wf,X=X,**kwargs)
     if method=="INV":
       return distribution_inversion(wf,X=X,**kwargs)
 
 
-def _kpm_scale(M,scale):
+def _kpm_scale(M,scale,delta):
     """Half the width of the Chebyshev window of the values of M: 10, or
     wider when the largest value |x| of M needs it ("auto", the default),
-    2 max|x| (None), or the one given. dm_vivj_energy returns the density up
-    to 0.95 of the scale only, so a scale given that leaves a value of M
-    above that raises."""
+    2 max|x| (None), or the one given (distribution.window_scale). It is
+    WINDOW_FLOOR*delta or more in every case, which an M that is zero or
+    small against delta needs."""
     edge = np.max(np.abs([algebra.hermitian_edge(M)[0],
                           algebra.hermitian_edge(M,which="LA")[0]]))
-    if scale is None: return 2.*edge
-    if isinstance(scale,str): return max(10.0,edge/0.9)
-    if edge>0.95*scale:
-        raise ValueError("get_distribution: scale=%g holds the values of X up "
-                "to %.4g, and X reaches %.4g; give scale=%.4g or more, or "
-                "leave it out" % (scale,0.95*scale,edge,edge/0.9))
-    return scale
+    if scale is None: return max(2.*edge,WINDOW_FLOOR*delta)
+    if isinstance(scale,str): return max(10.0,edge/0.9,WINDOW_FLOOR*delta)
+    return window_scale(scale,edge,delta)
 
 
 def distribution_kpm(wf0,X=None,scale="auto",
@@ -74,7 +73,7 @@ def distribution_kpm(wf0,X=None,scale="auto",
     M = X # assign
     vi = wf0 # first wavefunction
     vj = wf0 # second wavefunction
-    scale = _kpm_scale(M,scale)
+    scale = _kpm_scale(M,scale,delta)
     n = int(scale/delta) # number of polynomials
     # dm_vivj_energy returns pi/scale times the density (see its
     # docstring), so the normalization back is scale/pi, not 1/pi alone:
@@ -92,7 +91,9 @@ def distribution_kpm(wf0,X=None,scale="auto",
 
 def distribution_inversion(wf0,X=None,scale=10.0,
         delta=2e-1,mode="full"):
-  """Calculate a correlation function SiSj in a frequency window"""
+  """Calculate a correlation function SiSj in a frequency window |x|<scale,
+  None and "auto" as in _kpm_scale"""
+  if scale is None or isinstance(scale,str): scale = _kpm_scale(X,scale,delta)
   es=np.linspace(-scale,scale,5*int(scale/delta))
   ## default method
   iden = np.identity(X.shape[0],dtype=np.complex128) # identity
