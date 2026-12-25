@@ -59,3 +59,18 @@ def test_distribution_of_a_non_hermitian_operator_is_refused(mode):
     sc = _heisenberg(3, "python")
     with pytest.raises(ValueError):
         sc.get_distribution(X=sc.Sz[0]+0.05j*sc.Sz[1], mode=mode)
+
+
+def test_energy_filter_of_a_band_narrower_than_the_line(version):
+    """kpm_energy_truncate on a narrow band and on one energy level: the
+    line has the width delta, as without the filter"""
+    _skip(version)
+    es, delta = np.linspace(-1, 1, 401), 0.05
+    for J in (0.0, 0.01):
+        sc = _heisenberg(4, version, J=J)
+        kw = dict(name=(sc.Sz[0], sc.Sz[0]), es=es, delta=delta)
+        exact = sc.get_dynamical_correlator(mode="ED", submode="KPM", **kw)[1]
+        sc.kpm_energy_truncate = True
+        (_, y), w = _caught(sc.get_dynamical_correlator, submode="KPM", **kw)
+        assert np.max(np.abs(y-exact)) < 0.01*np.max(np.abs(exact))
+        assert "without the filter" in w
