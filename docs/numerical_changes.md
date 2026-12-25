@@ -7406,3 +7406,18 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   to 5e-3. Most of the wrong ground states came with a convergence warning.
   Ground states of ordinary chains move by 2e-7 at most. Excited states of long
   chains cost up to twice as much (`tests/test_audit_2026_12_25_v3solver.py`).
+- `get_spinflip` and `get_orbital_cotunneling` with `manifold=True` and a
+  submode other than "ED": the elastic line taken out is that of the ground
+  level. On a doublet the curves were up to 33% (spin flip) and 11%
+  (cotunneling) of the peak off. Without `manifold=True` nothing changes.
+- `get_dynamical_correlator(manifold=True)` on a `Spinon_Chain` whose H has a
+  hopping averages over the ground level of the projected H, as `submode="ED"`
+  does. The curve was 90 to 120% of the peak off.
+- `mode="ED"` after `set_gs()`: `sector_gap` and `charge_gap` start from the
+  ground state and not from the charge of the set state (a RuntimeError in the
+  case found), and `get_dynamical_correlator(manifold=True)` of a non-Hermitian
+  H is that of the ground state. `manifold=True` with `wf0=` raises
+  `ValueError`.
+- `evolution_ABA(wf=)` in a conserved sector with A or B that changes the
+  charge: the values have the factor <wf|wf>, as for a pair that keeps the
+  charge. Nothing changes for a normalized `wf`.

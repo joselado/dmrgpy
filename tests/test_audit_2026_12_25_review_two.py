@@ -116,6 +116,21 @@ def _spinons(version, hop=1., bz=0.):
     return c
 
 
+@pytest.mark.parametrize("mode,submode,version",
+                         [("ED", "INV", "python"), ("DMRG", "CVM", "python"),
+                          ("DMRG", "CVM", 3)])
+def test_the_ground_level_of_spinons_is_the_projected_one(mode, submode,
+                                                          version):
+    """The doublet of P H P. manifold=True averaged over the ground level of
+    H, which has empty and double sites, and submode="ED" over this one"""
+    c = _spinons(version)
+    k = dict(name=(c.Sz[0], c.Sz[0]), es=np.linspace(-3., 5., 21), delta=0.2)
+    ref = c.get_dynamical_correlator(mode="ED", submode="ED", **k)[1]
+    y = c.get_dynamical_correlator(mode=mode, submode=submode, manifold=True,
+                                   **k)[1]
+    assert np.abs(y - ref).max() < 1e-5*np.abs(ref).max()
+
+
 class _Failing:
     """A session whose ground-state solve sweeps its state and then fails"""
     def __init__(self, session): self.session = session

@@ -32,7 +32,10 @@ def members(self, mode="DMRG"):
     kept = _kept.get(self)
     if kept is not None and kept[0] == key and kept[1] is self.hamiltonian:
         return kept[2]
-    out = self.clone().get_gs_manifold(mode=mode)
+    # a chain of spinons has the ground level of P H P and not of H
+    chain = self._level_chain() if hasattr(self, "_level_chain") \
+        else self.clone()
+    out = chain.get_gs_manifold(mode=mode)
     S = np.array([[a.dot(b) for b in out] for a in out])
     off = np.max(np.abs(S - np.diag(np.diag(S))))
     if off > OVERLAP_TOL:

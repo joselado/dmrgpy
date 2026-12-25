@@ -73,6 +73,7 @@ paths:
   - "tests/test_audit_2026_12_25_review_core.py"
   - "tests/test_audit_2026_12_25_cppdelta.py"
   - "tests/test_audit_2026_12_25_excited.py"
+  - "tests/test_audit_2026_12_25_review_two.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -461,6 +462,10 @@ below.
   above them, and in a sector that fixes Sz alone N is found by solves at each
   (N,Sz), not by rounding <N> (`gap._ground_particle_number`,
   `test_audit_2026_12_25_excited.py::test_charge_gap_of_a_level_with_two_pair_numbers`).
+- A routine that reads the ground state of a copy takes
+  `groundstate.ground_state_clone` and not `clone()`, which keeps a state of
+  `set_gs()` on ED
+  (`test_audit_2026_12_25_review_two.py::test_sector_gap_on_ed_after_a_set_state`).
 
 ## The rules in full
 

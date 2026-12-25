@@ -1164,6 +1164,12 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
                     mode=mode,name=name,**kwargs)
         return super().get_dynamical_correlator(mode=mode,name=name,i=i,j=j,
                                                 **kwargs)
+    def _level_chain(self):
+        """A chain whose ground level is that of P H P, the one get_gs() is
+        a member of; get_gs_manifold() is that of H"""
+        out = self._whole_space()
+        out.set_hamiltonian(self._projected_hamiltonian())
+        return out
     def bandwidth(self,h,**kwargs):
         """The bandwidth of h in the whole space, not the projected one"""
         return self._whole_space().bandwidth(h,**kwargs)

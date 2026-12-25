@@ -25,6 +25,7 @@ paths:
   - "tests/test_audit_2026_12_25_nh.py"
   - "tests/test_audit_2026_12_25_review_imp.py"
   - "tests/test_holes_2026_12_25_dyn.py"
+  - "tests/test_audit_2026_12_25_review_two.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -194,6 +195,11 @@ below.
   (`imaginarytime._GroundShift`). Do NOT go back to the growth alone, since the
   overlap of any product state falls exponentially with the length
   (`test_audit_2026_12_25_review_imp.py::test_many_free_spins_reach_their_ground_state`).
+- The sector watch of imaginary time judges a weight below the cutoff against
+  the sector next to it (`imaginarytime._held_sectors`), since the charge
+  distribution of a long chain ends far below the cutoff and a field moves it
+  as a whole
+  (`test_audit_2026_12_25_review_two.py::test_a_long_chain_that_a_field_polarizes_does_not_warn`).
 
 ## The rules in full
 

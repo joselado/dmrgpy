@@ -67,6 +67,7 @@ paths:
   - "tests/test_task_two_rounds.py"
   - "tests/test_holes_2026_12_25_dyn.py"
   - "src/dmrgpy/dynamicstk/groundlevel.py"
+  - "tests/test_audit_2026_12_25_review_two.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -497,6 +498,13 @@ below.
   orthonormal basis: overlaps warn, and a degenerate level of a non-Hermitian H
   raises
   (`test_holes_2026_12_25_dyn.py::test_average_over_a_degenerate_ground_level`).
+- A call that averages over the ground level (`manifold=True`) takes every
+  other average it needs over the same members, `groundlevel.members`: the
+  elastic line of one member left `get_spinflip` 33% of the peak off on a
+  doublet. On a `Spinon_Chain` these members are those of P H P
+  (`Spinon_Chain._level_chain`), while `get_gs_manifold()` stays that of H,
+  since `fidelity.py` takes its other levels from H
+  (`test_audit_2026_12_25_review_two.py`).
 
 ## The rules in full
 
