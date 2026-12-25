@@ -7701,8 +7701,11 @@ What to know before touching it:
   the peak. The bound was about 100 times the error. The recursion ends at
   `KRYLOV_CAP` = 1000 steps or at `KRYLOV_BYTES`. A given `nkry` is kept, and
   every call warns, naming `nkry`, when the change is above 1e-2. What stays
-  between solves is the tangent space at `maxm`, 8e-3 of the peak in that
-  example before the rounds (`tests/test_audit_2026_12_25_task.py`).
+  between solves is the tangent space at `maxm`. In that example it moves
+  the curve by 8e-3 of the peak before the rounds. A default call has room
+  for one round there (`AUTO_FACTOR`), which moves the curve by 0.10, and it
+  warns. Its curves are 1.2e-2 apart between three solves, against 2.3e-2 at
+  100 steps (`tests/test_audit_2026_12_25_task.py`).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs

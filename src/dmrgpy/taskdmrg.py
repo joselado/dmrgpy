@@ -1348,8 +1348,9 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     line is in doubt when one of them has sqrt(variance) above
     POLE_SPREAD*delta, or share*variance/delta^2 above POLE_ERROR. With
     neither pad_bonds nor expand_bonds the call enlarges its tangent
-    space by itself, from ROUNDS_ERROR in place of POLE_ERROR (the rounds of expand_rounds="auto" with
-    expand_bonds=task.AUTO_BONDS, inside a limit of cost), also when the
+    space by itself, from ROUNDS_ERROR in place of POLE_ERROR (the rounds of
+    expand_rounds="auto" with expand_bonds=task.AUTO_BONDS, inside a limit
+    of cost), also when the
     lines together or missing_weight say that the curve can be off. A
     TaskPoleWarning, a RuntimeWarning, is raised when the rounds end with
     the curve still moving, or when a line is in doubt at keywords the
