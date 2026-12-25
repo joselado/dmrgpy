@@ -1181,6 +1181,8 @@ class Many_Body_Chain():
               # Hamiltonian too: it is a start now and not the answer
               groundstate.mark_injected(self,self.wf0,reconverge=True,
                                         supplied=False)
+              if copied: # still no start that the caller gave
+                  self._gs_injected += (dict(mark[3],key=None,left=None),)
               self.skip_dmrg_gs = False
           groundstate.mark_warm_start(self) # the julia_live warm start
           self.computed_gs = False

@@ -1652,6 +1652,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
     reached (check_fluctuation()).
     """
     supplied = True
+    guess = True # a start the caller gave, whose block is his choice
     if wf0 is not None:
         mode = "skip" if reconverge is False else "reconverge"
         start = unit_copy(_own_mps(self,wf0)) # the ray, as a set state is (finding 1)
@@ -1662,7 +1663,11 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             supplied = self._gs_injected[2]
         # a sweep asked for by name starts from the state also when no read
         # has taken it yet
-        if mode=="skip" and reconverge is True: mode = "reconverge"
+        if mode=="skip" and reconverge is True: mode,guess = "reconverge",False
+        # a start that the library left (set_hamiltonian(H, restart=False), a
+        # switch of backend, a copy) is not a choice of the block either
+        if mode is None or not supplied or len(self._gs_injected)>3:
+            guess = False
     if mode=="skip":
         out = _take_injected_state(self,start,supplied=supplied)
     else:
@@ -1719,7 +1724,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             # check below then reads the solve whose state is kept
             out = check_frozen_charge(self,out)
             out = check_product_bound(self,out)
-            if mode is None: out = check_sector_blocks(self,out)
+            if not guess: out = check_sector_blocks(self,out)
             check_sector_solve(self,out)
             if maxde is None: check_gs_convergence(self)
             else:

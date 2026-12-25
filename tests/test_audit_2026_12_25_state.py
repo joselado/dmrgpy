@@ -129,3 +129,34 @@ def test_a_shallow_copy_does_not_change_its_chain(version):
     assert np.abs(z - y).max() < 1e-6*np.abs(y).max()
     assert np.array(sc.get_excited(n=2)) == pytest.approx(
         np.array(sc.get_excited(n=2, mode="ED")), abs=1e-5)
+
+
+@pytest.mark.parametrize("route", ["copy", "reconverge", "restart=False"])
+def test_a_set_state_in_a_wrong_block_is_left_by_the_next_solve(route):
+    """Two decoupled legs in the sector of two fermions, where the sector
+    does not fix the number on each leg. The solve that follows a set state
+    with both fermions on the wrong leg looks at the other blocks, on a copy
+    (another maxm), and before a read for reconverge=True and for
+    set_hamiltonian(H, restart=False) too"""
+    n = 6
+
+    def legs(e0=-1.):
+        fc = fermionchain.Fermionic_Chain(n, itensor_version="python")
+        h = sum(fc.Cdag[i]*fc.C[i+2] for i in range(n-2))
+        fc.set_hamiltonian(h + h.get_dagger() + 0.13*fc.N[1]
+                           + e0*sum(fc.N[i] for i in range(0, n, 2)))
+        fc.set_conserved_sector(Nf=2)
+        return fc
+    fc = legs()
+    e = fc.gs_energy(mode="ED")
+    fc.set_gs(legs(e0=9.).get_gs())
+    if route == "copy":
+        fc.gs_energy()
+        fc = fc.copy()
+        fc.maxm = 40
+        assert fc.gs_energy() == pytest.approx(e, abs=1e-6)
+    elif route == "restart=False":
+        fc.set_hamiltonian(1.*fc.hamiltonian, restart=False)
+        assert fc.gs_energy() == pytest.approx(e, abs=1e-6)
+    else:
+        assert fc.gs_energy(reconverge=True) == pytest.approx(e, abs=1e-6)
