@@ -1584,7 +1584,8 @@ class Many_Body_Chain():
           return {0:2,1:4}.get(code,code) # fermions, or a spin (2S+1)
       return np.sum(np.log([dimension(s) for s in self.sites]))
   def inverse_trace(self,A,**kwargs):
-      """Compute the trace of the inverse of an operator"""
+      """The trace of the inverse of an operator over the dimension of the
+      space (mpsalgebratk/trace.py)"""
       return mpsalgebra.inverse_trace(self,A,**kwargs)
   def run(self,**kwargs):
       """Run the calculation, dispatching through mode.py"""

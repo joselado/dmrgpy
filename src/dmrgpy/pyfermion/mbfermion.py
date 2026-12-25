@@ -222,8 +222,8 @@ class MBFermion(edchain.EDchain):
         if type(name)==multioperator.MultiOperator:
             # in the conserved sector when one is set, see EDchain.operator_matrix
             return self.operator_matrix(name)
-        elif type(name)==edchain.EDOperator:
-            # an already-built ED operator (toMPO(mode="ED")) -- see the
+        elif edchain.is_built(name):
+            # an already-built operator (toMPO()) -- see the
             # same branch in the base class and in pychain/build.py
             return edchain.edoperator_matrix(self,name)
 
