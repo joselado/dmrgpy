@@ -1182,6 +1182,15 @@ def hold_state(self,held):
     if held["generalized"]: self._gs_generalized = self.wf0
 
 
+def ground_state_clone(self):
+    """clone(), for a call that reads the ground state of the copy. clone()
+    has no state on v2, v3 and "python", but keeps one set by hand on ED."""
+    out = self.clone()
+    if getattr(getattr(out,"ED_obj",None),"_injected_state",False):
+        out._drop_ED_obj()
+    return out
+
+
 def generalized_state(self):
     """True while the chain's state is the eigenvector wg of
     gs_energy_generalized(), which solves H - lambda*A and not H. The mark

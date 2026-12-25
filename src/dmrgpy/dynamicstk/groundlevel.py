@@ -47,6 +47,7 @@ def members(self, mode="DMRG"):
 def dynamical_correlator(self, mode="DMRG", **kwargs):
     """(es, S(w)) averaged over the ground level, with the keywords of
     get_dynamical_correlator"""
+    from .. import groundstate
     from ..capabilities import REFUSAL
     if kwargs.get("submode") == "SECTOR":
         raise REFUSAL("get_dynamical_correlator: submode=\"SECTOR\" measures "
@@ -55,13 +56,17 @@ def dynamical_correlator(self, mode="DMRG", **kwargs):
     if kwargs.get("return_poles"):
         raise ValueError("get_dynamical_correlator: manifold=True returns the "
                          "average of the curves, not their poles")
+    if kwargs.get("wf0") is not None:
+        raise ValueError("get_dynamical_correlator: manifold=True averages "
+                         "over the ground level, so it takes no state wf0=")
     wfs = members(self, mode)
     if not self.is_hermitian(self.hamiltonian):
         if len(wfs) > 1:
             raise REFUSAL("get_dynamical_correlator: manifold=True over a "
                           "degenerate level needs a Hermitian Hamiltonian, "
                           "whose level has an orthonormal basis")
-        return self.clone().get_dynamical_correlator(mode=mode, **kwargs)
+        chain = groundstate.ground_state_clone(self)
+        return chain.get_dynamical_correlator(mode=mode, **kwargs)
     chain = self.clone()
     total = 0.
     for wf in wfs:

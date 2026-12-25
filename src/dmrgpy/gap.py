@@ -2,6 +2,7 @@ import warnings
 
 import numpy as np
 from .excited import gram_smith
+from .groundstate import ground_state_clone
 
 # The largest penalty sector_gap tries, in units of the energy scale of H
 # (_penalty_scale, the sum of the magnitudes of its coefficients, which
@@ -111,7 +112,7 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
         if lagrange is not None: lagrange = lagrange*unit**2
         d = d/unit
         if abs(d-np.round(d))<1e-6: d = np.round(d)
-    mbo = self.clone() # copy the object
+    mbo = ground_state_clone(self) # copy the object
     e0 = _solve(mbo,mode) # ground state energy
     n0 = mbo.vev(A,mode=mode).real # expectation value in the ground state
     var = mbo.vev(A*A,mode=mode).real-n0**2 # zero for an eigenstate of A
@@ -320,9 +321,9 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
     if charge in sector:
         n0 = sector[charge]
         _check_target(n0,d,nmax)
-        e0 = _solve(self.clone(),mode)
+        e0 = _solve(ground_state_clone(self),mode)
         return _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge)
-    mbo = self.clone()
+    mbo = ground_state_clone(self)
     e0 = _solve(mbo,mode)
     n0 = mbo.vev(Q,mode=mode).real
     _check_target(int(round(n0)),d,nmax)
@@ -370,7 +371,7 @@ def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge="Nf"):
                 % (n1,d,sector["Sz"]))
     energies = []
     for t in targets:
-        c = self.clone()
+        c = ground_state_clone(self)
         c.set_conserved_sector(**t)
         energies.append(_solve(c,mode))
     return float(np.real(min(energies)-e0))
