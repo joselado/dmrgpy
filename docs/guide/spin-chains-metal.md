@@ -124,8 +124,8 @@ does not.
   the continuum $J_K$.
 - `B`: a field on the spins only.
 - `Lambda`, `D`, `mesh`, `z`: the Wilson chain, as in `kondo_chain`.
-- `nkry` (in `get_stm_spectrum`): the Krylov space of TASK. Raise it for
-  sharp lines on a long chain.
+- `nkry` (in `get_stm_spectrum`): the Krylov space of TASK. By default it
+  grows until the spectrum is converged at `delta`.
 
 The example is `examples/kondo/spin_chain_on_metal_site_resolved`.
 

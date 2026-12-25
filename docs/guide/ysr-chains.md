@@ -113,8 +113,8 @@ one atom. Then pass `parity=True` to `surrogate.get_stm_spectrum`
 - `B`: a field on the spins. With a field, `sector_energies` solves every
   $2S^z$ from $-(N+1)$ to $N+1$.
 - `spin`: in `get_stm_spectrum`, the atom under the tip.
-- `nkry`: in `get_stm_spectrum`, the size of the Krylov space. More atoms
-  need more: 100 is enough for four atoms, eight atoms need 300. A peak
+- `nkry`: in `get_stm_spectrum`, the size of the Krylov space. By default
+  it grows until the spectrum is converged at `delta`. A peak
   at a different $|eV|$ on the two bias sides means it is too small.
 
 A few levels have no room for the Kondo logarithm between $\Delta$ and
@@ -199,8 +199,8 @@ with `mode="ED"` on a short chain, and raise `nsweeps`.
   continuum $t_c$, with $\Gamma = \pi\rho t_c^2$.
 - `B`: a field on the spins only.
 - `Lambda`, `D`, `mesh`, `z`: the Wilson chain, as in `kondo_chain`.
-- `nkry` (in `get_stm_spectrum`): raise it for sharp lines on a long
-  chain.
+- `nkry` (in `get_stm_spectrum`): the Krylov space of TASK. By default it
+  grows until the spectrum is converged at `delta`.
 
 The example is `examples/kondo/spin_chain_on_superconducting_island`.
 

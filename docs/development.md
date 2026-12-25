@@ -7662,7 +7662,7 @@ What to know before touching it:
   which is all of it for a nearest-neighbour H. On one line this is its share times variance /
   delta^2, meaning that a spread of delta allows an error of the whole
   peak. The rounds of `expand_rounds="auto"` run with `AUTO_BONDS` = 16
-  when that number passes `POLE_ERROR` = 0.1 on a line, when the lines
+  when that number passes `ROUNDS_ERROR` = 0.03 on a line, when the lines
   together pass it (`residual_ceiling`, then `task.residual_bounds` at up
   to `CEILING_POINTS` frequencies), or when the sum rule misses more than
   `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and
@@ -7677,10 +7677,35 @@ What to know before touching it:
   | 4 to 9 sites | 260 | 58 | 1 | 0 |
   | 10 to 16 sites, 1 to 3 magnons | 39 | 6 | 0 | 3, on curves 6e-4 to 8e-3 off |
 
-  The rounds ran on 63 of the first 260, 6 times without need. The curve that
-  is still wrong is 1.7e-2 of its peak off without a warning: its bound is
-  0.076, just below `POLE_ERROR`. On the 39 longer chains all calls together take
+  The rounds ran on 63 of the first 260, 6 times without need. They started
+  at a bound of 0.1 then, and the curve that is still wrong, 1.7e-2 of its
+  peak off without a warning, had a bound of 0.076. They start at 0.03 now,
+  and `POLE_ERROR` = 0.1 is only the bound that warns: on 289 chains of 5 to
+  7 sites with one or two magnons the largest silent error went from 2.9e-2 to
+  4.2e-3 of the peak, with rounds in 67 calls against 59. On the 39 longer chains all calls together take
   5 times longer, and one call up to 50 times (at most 18 s).
+- The number of Lanczos steps follows the curve (2026-12-25,
+  `task.KrylovCheck`). The steps needed go as the band width over delta, so
+  the fixed 100 steps of before were not converged on a long chain. Such a
+  curve also moves from one solve to the next, since the smallest Schmidt
+  states differ. On the Hubbard chain of 14 sites (U = 4, maxm 64, delta =
+  0.1, v3) four solves have energies equal to 1e-8 and curves 1.6e-2 of the
+  peak apart at 100 steps. The error of the Krylov space is 1.2e-2 there,
+  and 7e-2 at delta = 0.05. With `nkry=None` the Lanczos goes on until the
+  last tenth of its steps moves the curve by less than `KRYLOV_TOL` = 1e-3 of
+  the peak (200 steps, an error of 3e-4). With T the tridiagonal matrix, beta
+  the norm of the next vector and G = (z-T)^-1, the exact resolvent of the
+  tangent space differs from that of T by r^2 times one element of the
+  resolvent, with r = beta G_{m-1,0} |b|. So r^2/(pi delta) bounds the error,
+  and the recursion does not stop while this is above `KRYLOV_BOUND` = 0.1 of
+  the peak. The bound was about 100 times the error. The recursion ends at
+  `KRYLOV_CAP` = 1000 steps or at `KRYLOV_BYTES`. A given `nkry` is kept, and
+  every call warns, naming `nkry`, when the change is above 1e-2. What stays
+  between solves is the tangent space at `maxm`. In that example it moves
+  the curve by 8e-3 of the peak before the rounds. A default call has room
+  for one round there (`AUTO_FACTOR`), which moves the curve by 0.10, and it
+  warns. Its curves are 1.2e-2 apart between three solves, against 2.3e-2 at
+  100 steps (`tests/test_audit_2026_12_25_task.py`).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs
@@ -12456,8 +12481,8 @@ rho by 5e-4 of its peak only. The gap compares the first half of the moments
 only. On 117 random chains (3 to 9 sites, `kpmmaxm` 16 to 64, single runs)
 the largest moment error was 2.9 times the gap in the median, 7.2 at the 90
 percent quantile and 20 at most. So `info["certificate"]` is
-`MOMENT_FACTOR` = 10 times the gap, and the call warns above `MOMENT_TOL` =
-5e-3. With `kpmmaxm` left at its default the vectors get the full bond of
+`MOMENT_FACTOR` = 20 times the gap, and the call warns above `MOMENT_TOL` =
+8e-3. With `kpmmaxm` left at its default the vectors get the full bond of
 the chain when that is at most `EXACT_BOND` = 128, and nothing is truncated.
 
 At delta=0.5 the purified trace needs more: rho off by 0.11% of its peak

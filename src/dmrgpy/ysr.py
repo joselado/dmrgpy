@@ -495,9 +495,9 @@ def island_chain(ns, ni, n, Js=0.5, JK=0.5, Delta=0.1, t_island=0.5,
     energies; this is agreement between the backends, not accuracy: at
     JK=0 both are about 2e-6 above the exact energy at maxm=64
     (truncation). The STM spectrum at delta=0.03 to 1.5e-3 of its peak
-    at nkry=300; the default nkry=100 of TASK was 1.5e-2 of the peak away
-    from nkry=300 there, on both backends, so pass a larger nkry for
-    sharp lines on a long chain.
+    at nkry=300; 100 Lanczos steps were 1.5e-2 of the peak away from it,
+    on both backends, and the default of TASK takes as many steps as the
+    curve needs.
 
     Stored on the chain: fc.impurity = fc.penalized = [0..ns-1] (the
     penalized sites, which hold one electron),

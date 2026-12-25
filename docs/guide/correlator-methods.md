@@ -195,12 +195,15 @@ The accuracy of every method also depends on the ground state itself, so
   $\lvert\langle\mathrm{GS}|B|\mathrm{GS}\rangle\rvert^2$. It warns below
   0.9; increase `nex` then. When the weight is far above the lowest states,
   as in the charge response of a Mott insulator, take KPM.
-- `nkry` (TASK, default 100): the Lanczos steps in the tangent space of
+- `nkry` (TASK): the Lanczos steps in the tangent space of
   the ground state, the states made by changing one tensor of its MPS.
-  The call checks how well this space holds the poles that make the curve
+  By default the call takes as many as the curve on `es` needs at this
+  `delta`, at least 100. A long chain and a small `delta` need more. A
+  warning names `nkry` when the curve is not converged.
+  The call also checks how well this space holds the poles that make the curve
   on `es`. When it does not, the call enlarges the space by itself, up to
   a limit of cost, and warns when the limit is reached. A larger `nkry`
-  does not cure it. `variance=False` switches both off. With
+  does not cure this. `variance=False` switches this check off. With
   `return_poles=True` the call returns a third value, `info`, and the
   square root of `info["variance"]` is a lower bound of that spread.
   `info["missing_weight"]`, with its own warning, is the part of the sum

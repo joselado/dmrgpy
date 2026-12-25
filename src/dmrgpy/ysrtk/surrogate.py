@@ -855,14 +855,14 @@ def get_stm_spectrum(fc, es, spin=0, parity="auto", **kwargs):
     of the vertex of this spin is above 1e-6 of its sum rule. parity takes
     False, True or "auto".
 
-    With the default submode="TASK" the Krylov size nkry (default 100) has
-    to grow with the number of spins. At N = 4 (L = 3, maxm 128) nkry=100
-    put the four YSR peaks on the sector energies; at N = 8 it gave six
-    peaks for eight states, some at |eV| differing by up to 0.0125 Delta
-    between the two bias signs, while nkry=300 gave all eight, at the same
-    |eV| on both signs and at both spins measured (nothing above 300 was
-    tried). A
-    peak that sits at different |eV| on the two sides is the sign of a
+    With the default submode="TASK" the Krylov size nkry grows by itself
+    until the curve is converged at delta. A given nkry has to grow with
+    the number of spins: at N = 4 (L = 3, maxm 128) nkry=100 put the four
+    YSR peaks on the sector energies; at N = 8 it gave six peaks for eight
+    states, some at |eV| differing by up to 0.0125 Delta between the two
+    bias signs, while nkry=300 gave all eight, at the same |eV| on both
+    signs and at both spins measured. A peak that sits at different |eV| on
+    the two sides is the sign of a
     Krylov space that is too small."""
     from .. import ysr
     from . import paritystate
