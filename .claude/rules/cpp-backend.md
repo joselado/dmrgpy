@@ -340,7 +340,7 @@ of the target are the same set of files, so add a new header folder to both
     is above (`groundstate.check_product_bound`,
     `.claude/rules/session.md`, `test_audit_2026_12_23_sector12.py`).
   - Building a non-QN-definite operator (`Sx` on Sz-conserving sites)
-    aborts the process inside `ITensor::set`, and AutoMPO aborts on a
+    fails inside `ITensor::set`, and AutoMPO fails on a
     flux-violating term even when its coefficient cancels exactly ("Index
     does not contain given QN block"), which is why the
     `Sx*Sx+Sy*Sy+Sz*Sz` Heisenberg Hamiltonian needs `mo_terms.h`'s

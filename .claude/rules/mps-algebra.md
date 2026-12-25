@@ -185,7 +185,7 @@ below.
   (`"python"`), since it leaks up to 1e-3 of the weight per step; the block
   sketch of v3 keeps the charge exactly. Its result has the centre and the
   flux on the last site, so a sum with a state centred elsewhere goes through
-  `sum_states`, never through ITensor's `sum()`, which aborts the process (`test_sketched_sum.py`,
+  `sum_states`, never through ITensor's `sum()`, which fails there (`test_sketched_sum.py`,
   `test_sketch_sector.py`). The residual of a solve
   (`residual_norm`, the sweeps of `inverse_solver="sweep"`) is the norm of a
   sketch at `implicit.RESIDUAL_WEIGHT` = 1e-3 shared by the bonds; do NOT

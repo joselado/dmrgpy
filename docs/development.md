@@ -3678,8 +3678,8 @@ Notable, deliberate implementation details (not bugs to "fix"):
   - *Terms are normalized and flux-checked before AutoMPO sees them*
     (`sector_terms`, `mo_terms.h`'s `expand_xy_terms`/`combine_terms`).
     A non-conserving operator does not fail cleanly in ITensor: building
-    `Sx` on Sz-conserving sites aborts the process inside `ITensor::set`,
-    and so does handing AutoMPO a flux-violating term *even when its
+    `Sx` on Sz-conserving sites fails inside `ITensor::set` (it ended the
+    process before 2026-12-25), and so does handing AutoMPO a flux-violating term *even when its
     coefficient cancels exactly* ("Index does not contain given QN
     block"). That last one is why the textbook Sx.Sx+Sy.Sy+Sz.Sz
     Heisenberg Hamiltonian needs the Sx/Sy → S± expansion plus explicit
@@ -5001,8 +5001,8 @@ The consequences of the dense choice:
   `combine_terms` + charge check, so the textbook $S^xS^x+S^yS^y+S^zS^z$
   Heisenberg Hamiltonian is accepted (its $S^+S^+$/$S^-S^-$ strings cancel
   exactly once expanded) and a genuinely non-conserving operator is
-  rejected by name. In `mpscpp3` this exists because ITensor *aborts the
-  process* over a flux-violating term; here nothing would abort — the
+  rejected by name. In `mpscpp3` this exists because ITensor fails inside
+  the library over a flux-violating term; here nothing would fail — the
   check exists so that the operator being diagonalized provably commutes
   with the conserved charges, which is what makes the answer the sector's
   answer. Every `terms → MPO` path in `chain.py` routes through
@@ -9878,8 +9878,8 @@ square root, because Gamma = pi rho t_c^2, checked on the width of a
 resonant level to 1%. At L=16 (ns=4, ni=2, n=10, maxm 64, nsweeps 16)
 `"python"` and v3 agree to 2e-7 in the sector energies; that is agreement
 between backends, and both are about 2e-6 above the exact energy at JK=0. TASK
-on 16 sites needs nkry of about 300 for lines of width 0.03: the default 100
-was 1.5e-2 of the peak away on both backends.
+on 16 sites needs nkry of about 300 for lines of width 0.03: 100 steps, the
+default until 2026-12-25, were 1.5e-2 of the peak away on both backends.
 
 The cross-check builds the same Hamiltonian on `Mixed_Spin_Fermion_Chain`
 (spins as spin sites, no penalty): on two 8-site geometries the ED ground

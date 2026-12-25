@@ -57,7 +57,7 @@ yet.
 
 | Capability | v3 | pyitensor | Julia | Notes |
 |---|---|---|---|---|
-| <!-- cap:gs.energy --> Ground-state energy/wavefunction (`gs_energy`/`get_gs`) | ✅ | ✅ | ✅ | All three run real two-site DMRG. v3 aborts (`SIGABRT`) for chains with <3 sites — worked around by falling back to ED automatically (`mode.py`), not a v3-native fix. |
+| <!-- cap:gs.energy --> Ground-state energy/wavefunction (`gs_energy`/`get_gs`) | ✅ | ✅ | ✅ | All three run real two-site DMRG. v3's two-site `dmrg()` fails for chains with <3 sites — worked around by falling back to ED automatically (`mode.py`), not a v3-native fix. |
 | <!-- cap:gs.cbe --> Controlled bond expansion ground state (`dmrg_method="CBE"`) | ✅ | ✅ | ✅ | One-site DMRG with the shrewd-selection expansion: `pyitensor/cbe.py`, `mpscpp3/cbe.h`, `mpsjulialive/cbe.jl`. Not in a conserved sector on v3 and Julia. On Julia it is about 7x slower than two-site `dmrg()` at 24 sites. |
 | <!-- cap:excited.penalty --> Excited states, overlap-penalty method | ✅ | ✅ | ✅ | Julia has its own implementation (`mpsjulialive/excited.py`), not a shared code path. |
 | <!-- cap:excited.non_hermitian --> Excited states, non-Hermitian (Arnoldi/IRAM, `arpacktk`) | ✅ | ✅ | ✅ | Backend-agnostic — built only on generic `MultiOperator * MPS` application, so it rides on whichever backend supplies that. |
