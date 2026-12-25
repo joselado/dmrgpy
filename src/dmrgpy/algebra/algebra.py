@@ -75,7 +75,13 @@ def hermitian_edge(h,k=1,which="SA"):
   """(w,v): the k lowest ("SA") or highest ("LA") eigenpairs of a sparse
   Hermitian h by ARPACK, sorted by energy, with the spectrum moved off zero
   (_off_zero), so that a level at exactly zero is not lost. Degenerate
-  levels can come with too few members, as with any eigsh call."""
+  levels can come with too few members, as with any eigsh call. A small
+  matrix is diagonalized, since ARPACK takes no k near its dimension."""
+  if h.shape[0]<=max(16,k+2):
+      m = np.asarray(h.todense()) if issparse(h) else np.asarray(h)
+      w,v = np.linalg.eigh(m)
+      o = slice(0,k) if which=="SA" else slice(max(len(w)-k,0),None)
+      return w[o],v[:,o]
   hs,c = _off_zero(h if which=="SA" else -h,_infinity_norm(h))
   w,v = slg.eigsh(hs,k=k,which="SA",tol=0.)
   w = w + c

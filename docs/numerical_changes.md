@@ -7314,3 +7314,5 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   line has 0.63 of its height.
 - `get_distribution(scale="auto")` on `mode="DMRG"` gives the automatic window.
   It ended in a `TypeError`.
+- `get_distribution(mode="ED")` works in a space of one or two states, for
+  example the sector of the largest total Sz, where it raised a `TypeError`.

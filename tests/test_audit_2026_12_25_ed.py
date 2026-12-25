@@ -87,3 +87,13 @@ def test_the_limit_of_states_is_on_the_symmetry_blocks(monkeypatch):
         x = c.get_dynamical_correlator(mode="ED", submode="ED", name=pair,
                                        es=ES, delta=DELTA, wf0=state)[1]
         assert np.max(np.abs(x - y)) < 1e-9*np.max(np.abs(y))
+
+
+def test_distribution_in_a_sector_with_one_state():
+    """The largest total Sz holds one state, where Sz_0 is 1/2"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*3)
+    sc.set_hamiltonian(sc.Sz[0]*sc.Sz[1] + sc.Sz[1]*sc.Sz[2])
+    sc.set_conserved_sector(Sz=3)
+    x, y = sc.get_distribution(X=sc.Sz[0], mode="ED", delta=0.05)
+    assert np.trapezoid(y.real, x) == pytest.approx(1.0, abs=1e-3)
+    assert x[np.argmax(y.real)] == pytest.approx(0.5, abs=0.02)
