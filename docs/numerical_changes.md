@@ -7511,3 +7511,5 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   Hamiltonian. It raised AttributeError.
 - `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
   ED by itself on one site or without a compiled extension.
+- `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that
+  is too short for the sweeps goes to ED by itself.

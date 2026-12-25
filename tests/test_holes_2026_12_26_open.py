@@ -152,6 +152,36 @@ def test_generalized_eigenvalue_of_a_non_hermitian_hamiltonian_on_ed(sector):
     assert e == pytest.approx(w[np.argmin(w.real)], abs=1e-9)
 
 
+@pytest.mark.parametrize("n", [1, 5])
+def test_non_hermitian_levels_on_ed(n):
+    """Every level of a short chain, one site included, where the sweeps have
+    no update to make"""
+    c = spinchain.Spin_Chain([2]*n, itensor_version="python")
+    h = sum(c.Sx[i]*c.Sx[i+1] + 0.7*c.Sy[i]*c.Sz[i+1] for i in range(n - 1))
+    c.set_hamiltonian(h + 0.8*c.Sx[0] + 0.6j*c.Sz[0] + 0.1*c.Sy[n - 1])
+    w = np.linalg.eigvals(_dense(c, c.hamiltonian))
+    es, rs = c.get_nh_levels(**({} if n == 1 else {"mode": "ED"}))
+    assert np.sort_complex(np.round(es, 8)) == pytest.approx(
+        np.sort_complex(np.round(w, 8)), abs=1e-7)
+    assert np.all(np.diff(es.real) > -1e-9) and np.max(rs) < 1e-12
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_block_davidson_in_a_conserved_sector(version):
+    from dmrgpy.algebra import blockdavidson
+    c = fermionchain.Fermionic_Chain(6, itensor_version=version)
+    h = sum(1.3*np.exp(0.2j)*c.Cdag[i]*c.C[i+1] + 0.8*c.Cdag[i+1]*c.C[i]
+            + 0.6*c.N[i]*c.N[i+1] for i in range(5)) - 0.3j*c.N[1]
+    c.set_hamiltonian(h)
+    H, charge = _dense(c, h), np.diag(_dense(c, sum(c.N))).real
+    keep = np.flatnonzero(np.abs(charge - 2) < 1e-9)
+    w = np.linalg.eigvals(H[np.ix_(keep, keep)])
+    c.set_conserved_sector(Nf=2)
+    es, xs, rs, info = blockdavidson.block_davidson_mps(c, h, 3)
+    assert info["converged"]
+    assert es[:3] == pytest.approx(w[np.argsort(w.real)][:3], abs=1e-5)
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 def test_quench_correlator_that_leaves_the_sector(version):
     """<GS|C e^{i(H-E0)t} C^dag|GS> with the state of a sector that does not
