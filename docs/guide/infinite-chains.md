@@ -270,7 +270,7 @@ ici.gs_method = "idmrg"                                  # solved by iDMRG
 ici.set_hamiltonian(-4.0*ici.SxC[0]*ici.SxR[0] - 2.0*g*ici.SzC[0])
 ks, omegas, Skw = ici.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
              dt=0.05, nt=200, maxdim=60, x_values=range(-6, 7),
-             ks=np.linspace(-np.pi, np.pi, 41), delta=0.1)
+             ks=np.linspace(-np.pi, np.pi, 41), delta=0.5)
 ```
 
 - `kpm_finite`: the KPM [dynamical correlator](dynamical-correlators.md)
@@ -279,7 +279,11 @@ ks, omegas, Skw = ici.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
 - `td_dynamical_correlator`: real-time evolution of a window attached at
   both ends to the infinite environment (Binder and Barthel,
   [arXiv:1804.09163](https://arxiv.org/abs/1804.09163)), with no edges,
-  every distance `x` and every momentum `k` from one run. Converge
+  every distance `x` and every momentum `k` from one run. The total time
+  `nt*dt` sets the resolution: the lines have the width `delta` when
+  `delta*nt*dt` is about 5 or more, and a shorter time gives a warning. A
+  smaller `delta` then needs a larger `nt`, and a window that holds the
+  excitation for that time. Converge
   `n_window` and `x_values` separately. It needs `gs_method="idmrg"`, and
   `connected=True` (default) subtracts $\langle O_i\rangle\langle O_j\rangle$.
   It returns the one-sided Fourier transform, unlike a finite chain, so

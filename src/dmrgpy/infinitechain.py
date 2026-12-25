@@ -2800,7 +2800,9 @@ class Infinite_Many_Body_Chain:
         the two ends are physically correct (IBC-capped) rather than
         open-boundary artifacts, so a much smaller margin should suffice
         in practice. `dt`/`nt`: TDVP time step and step count (total
-        simulated time `nt*dt`); `maxdim`/`cutoff`/`niter`: TDVP
+        simulated time `nt*dt`, which has to be about 5/`delta` or more; a
+        shorter one, the default `nt` at the default `delta` included, is
+        warned); `maxdim`/`cutoff`/`niter`: TDVP
         truncation/Krylov-dimension controls (see
         `pyitensor.idmrg_window.window_tdvp_step`). `x_values`: distances
         (physical sites, relative to `opname_j`'s own site) to reconstruct

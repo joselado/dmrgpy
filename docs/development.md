@@ -7718,10 +7718,24 @@ What to know before touching it:
   `KRYLOV_CAP` = 1000 steps or at `KRYLOV_BYTES`. A given `nkry` is kept, and
   every call warns, naming `nkry`, when the change is above 1e-2. What stays
   between solves is the tangent space at `maxm`. In that example it moves
-  the curve by 8e-3 of the peak before the rounds. A default call has room
+  the curve by 8e-3 of the peak before the rounds. A default call had room
   for one round there (`AUTO_FACTOR`), which moves the curve by 0.10, and it
-  warns. Its curves are 1.2e-2 apart between three solves, against 2.3e-2 at
+  warns. Its curves were 1.2e-2 apart between three solves, against 2.3e-2 at
   100 steps (`tests/test_audit_2026_12_25_task.py`).
+- The first round can be cut short (2026-12-25, `task.QUICK_STEPS` = 0.4).
+  The Ritz vectors that feed the next round do not need a converged curve.
+  So when a converged Lanczos would leave no room for the next round and a
+  short one does, the round takes 0.4 of the steps. The last space always
+  runs a converged Lanczos, and the change that is reported is the one
+  from the last converged curve. When the short curve is within the
+  tolerance of the same number of steps in the space before, the full
+  Lanczos runs in the same space. On Hubbard chains at U = 4, maxm 64 and
+  delta = 0.1 on v3, against ED, the error goes from 1.8e-2 to 3.3e-3 of
+  the peak on 10 sites and from 7.2e-2 to 3.1e-2 on 12 sites. The Lanczos
+  work goes from 2.7 to 4.6 and from 3.0 to 5.2 times that of the plain
+  space, that one counted, and both calls still warn. A call whose rounds
+  fit, or where no second round fits, is unchanged
+  (`tests/test_task_two_rounds.py`).
 - The tangent space grows by rounds with Ritz feeds (2026-12-19, plan and
   measurements in `docs/task_sketched_expansion_plan.md`).
   `expand_bonds=k` with `expand_rounds="auto"` runs

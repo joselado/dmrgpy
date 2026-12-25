@@ -18,8 +18,8 @@ print("Energy density =", ic.gs_energy())
 ks = np.linspace(-np.pi, np.pi, 31) # momenta
 es = np.linspace(-1, 6, 100) # energies
 (_, _, Skw) = ic.td_dynamical_correlator("Sx", 0, "Sx", n_window=14, dt=0.1,
-        nt=60, maxdim=60, cutoff=1e-10, niter=50, x_values=range(-4, 5),
-        ks=ks, es=es, delta=0.15)
+        nt=120, maxdim=60, cutoff=1e-10, niter=50, x_values=range(-4, 5),
+        ks=ks, es=es, delta=0.4)
 
 import matplotlib.pyplot as plt
 plt.pcolormesh(ks, es, np.abs(Skw).T, shading="auto", cmap="magma")

@@ -502,7 +502,7 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
             rises.append(rise/reach)
         return out
     out = lehmann_density_from_one_sided(self, name, transform, i=i, j=j)
-    warn_short_series("TDZ", max(short, default=0.0), nt, dt, delta,
+    warn_short_series("submode='TDZ'", max(short, default=0.0), nt, dt, delta,
             stacklevel=4)
     if max(rises, default=0.0) > ENERGY_RISE_TOL:
         warnings.warn("submode='TDZ': the time step dt=%.3g is unstable, the "
