@@ -96,3 +96,21 @@ def test_the_solve_stays_when_the_one_of_the_product_bound_fails():
     with pytest.warns(RuntimeWarning, match="product state"):
         assert sc.gs_energy() == pytest.approx(e, abs=1e-8)
     assert sc.vev(sc.hamiltonian).real == pytest.approx(e, abs=1e-8)
+
+
+@pytest.mark.parametrize("d", [1, 3])
+def test_sector_gap_of_bosons_of_many_levels(d):
+    """Three sites of five levels, where particle numbers 0.035 apart lie at
+    the bottom of a spectrum of width 18: 15 sweeps of v3 left a mixture of
+    them, and the gap was off by 1e-4 or not found"""
+    _skip(3)
+    bc = bosonchain.Bosonic_Chain(3, maxnb=[5]*3, itensor_version=3)
+    hop = sum(bc.Adag[i]*bc.A[i+1] for i in range(2))
+    bc.set_hamiltonian(0.3*(hop + hop.get_dagger())
+                       + 0.5*sum(x*x-x for x in bc.N))
+    N = sum(bc.N)
+    ref = gap.sector_gap(bc, N, d=d, mode="ED")
+    for _ in range(4):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert gap.sector_gap(bc, N, d=d) == pytest.approx(ref, abs=1e-6)
