@@ -6,7 +6,8 @@ import pickle
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, groundstate, spinchain
+from dmrgpy import (cppext, fermionchain, groundstate, spinchain,
+                    timedependent)
 
 BACKENDS = ["python", 3]
 
@@ -202,3 +203,28 @@ def test_sector_refuses_a_set_state_on_an_ed_chain():
     sc.set_gs(w)
     with pytest.raises(NotImplementedError):
         sc.get_spin_spectral_function(i=1)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_set_state_survives_a_convergence_check(version):
+    """The evolution of a set state at maxm 32 and 64, and maxm back: the next
+    correlator is that of the set state, not of the ground state"""
+    n, es, delta = 5, np.linspace(-6., 6., 61), 0.3
+    sc = _spins(version, n=n)
+    sc.maxm = 32
+    x = _spins(version, n=n, bx=2.).get_gs()
+    sc.set_gs(x)
+    e, m = sc.gs_energy(), sc.vev(sc.Sx[2]).real
+    ed = _spins(version, n=n, mode="ED", bx=2.).get_gs()
+    ref = _spins(version, n=n, mode="ED")
+    ref.set_gs(ed)
+    for m0 in (32, 64):
+        sc.maxm = m0
+        timedependent.evolve_and_measure(sc, operator=sc.Sz[0], wf=x, nt=2)
+    sc.maxm = 32
+    y, z = [c.get_dynamical_correlator(name=(c.Sz[2], c.Sz[2]), es=es,
+                                       delta=delta, submode="CVM")[1]
+            for c in (sc, ref)]
+    assert np.abs(y - z).max() < 1e-4*np.abs(z).max()
+    assert sc.gs_energy() == pytest.approx(e, abs=1e-10)
+    assert sc.vev(sc.Sx[2]).real == pytest.approx(m, abs=1e-10)

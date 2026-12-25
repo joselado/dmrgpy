@@ -1443,7 +1443,19 @@ def send_hamiltonian(self):
         self._session.set_hamiltonian_mpo(key[-1])
     else:
         self._session.set_hamiltonian(terms)
+    sent = getattr(self,"_session_ham_cache",None)
+    if (sent is not None and sent[0] is self._session
+            and sent[1][-1]!=key[-1] and _terms_of_state(self) is None):
+        self._gs_terms = (self.wf0,sent[1][-1]) # the H of the state stored
     self._session_ham_cache = (self._session,key)
+
+
+def _terms_of_state(self):
+    """The terms (or MPO) of the H that the stored state was computed for,
+    when another H was sent to the session since then (send_hamiltonian),
+    None otherwise. The mark holds the state itself, so a solve retires it."""
+    mark = getattr(self,"_gs_terms",None)
+    return mark[1] if mark is not None and mark[0] is self.wf0 else None
 
 
 def own_operator(self,h):
@@ -1590,9 +1602,13 @@ def ground_state_on_session(self):
     chain's current one, on both sides, and that the session has the
     Hamiltonian; call it before driving the session directly.
 
-    Three cases. A state that is current and whose Hamiltonian is the
+    Four cases. A state that is current and whose Hamiltonian is the
     session's costs nothing, no session call at all, so a repeated
-    correlator on a solved chain does not re-sweep. A state the caller
+    correlator on a solved chain does not re-sweep. A state that is current,
+    of the same H, which the session holds as another setting built it (an
+    evolution at another maxm, and maxm put back), goes to the session again
+    with that H, unswept: a sweep would replace a state set by hand, or one
+    promoted out of a sector, by the ground state. A state the caller
     injected (set_gs(), set_initial_wf()) is handed to the session by
     get_gs() through gs_energy_single(), unswept. And a state that is
     stored but was computed for a Hamiltonian the session no longer
@@ -1610,11 +1626,21 @@ def ground_state_on_session(self):
     set_gs() had set (2026-09-24b hole hunt, finding 11), or, after a
     set_wavefunction() had dropped the session's energy, ran a real
     sweep from it (finding 13)."""
-    current = gs_is_current(self)
-    if current and hamiltonian_on_session(self): # the cache hit
-        warn_unconverged(self)
-        return
-    if current: self.computed_gs = False # the stored state is not for this H
+    if gs_is_current(self):
+        key = _send_key(self)[0]
+        sent = getattr(self,"_session_ham_cache",None)
+        terms = _terms_of_state(self)
+        if terms is None and sent is not None and sent[0] is self._session:
+            terms = sent[1][-1]
+        if terms is not None and terms==key[-1]: # the state is for this H
+            if not _sent(self,key):
+                _session_parameters(self)
+                send_hamiltonian(self)
+                self._session.set_wavefunction(
+                        detached_copy(self.wf0).cpp_handle)
+            warn_unconverged(self)
+            return
+        self.computed_gs = False # the stored state is not for this H
     self.get_gs()
     send_hamiltonian(self)
 

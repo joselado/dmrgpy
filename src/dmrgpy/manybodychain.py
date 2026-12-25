@@ -493,7 +493,7 @@ class Many_Body_Chain():
       for k,v in self.__dict__.items():
           if k=="_session": out.__dict__[k] = None
           elif k=="pychain_object": out.__dict__[k] = None # a cache, rebuilt
-          elif k=="_session_ham_cache": out.__dict__[k] = None
+          elif k in ("_session_ham_cache","_gs_terms"): out.__dict__[k] = None
               # groundstate.py's Hamiltonian-send cache holds a reference
               # to the session itself: deepcopying it would try to copy
               # the pybind11 Chain (unsupported), and the clone gets a
@@ -556,6 +556,7 @@ class Many_Body_Chain():
       self._gs_solver_key = None
       self._gs_injected = None
       self._gs_promoted = None # see groundstate.promoted_sector()
+      self._gs_terms = None # see groundstate._terms_of_state()
       self._gs_supplied = False
       self._dcex_excited_cache = None
       self._sector_states_cache = None
