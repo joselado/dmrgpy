@@ -57,6 +57,9 @@ _BUILD_CUTOFF = 1e-14  # mo_terms.h's build_mpo() never exposes a cutoff knob at
 # 4-state sector (4 Heisenberg sites at Sz=2) stopped outside it in all 3
 # tries for 3 of 8 seeds; 10 tries passed 8 of 8.
 _EXCITED_SECTOR_TRIES = 10
+# Sweeps of few local steps before the schedule of an excited state, where H
+# conserves a charge the sector does not fix (dmrg.dmrg_excited, slow).
+EXCITED_SLOW_SWEEPS = 4
 # The weight of an excited state on the states found before it above which
 # its solve was trapped in one of them.
 TRAPPED_WEIGHT = 1e-2
@@ -1741,7 +1744,20 @@ class Chain:
         self._wf0_energy = None  # stale: no longer <wf0|H|wf0>, see docstring
         return lam
 
-    def excited_states(self, n, scale_lagrange=1.0, do_gram_schmidt=False):
+    def excited_states(self, n, scale_lagrange=1.0, do_gram_schmidt=False,
+                       nextra=0):
+        """The n lowest eigenstates, one solve per state with a penalty on
+        the overlap with the states found. The last nextra of them are the
+        caller's own additions: fewer come back when no state is found for
+        them.
+
+        Each solve looks for the lowest state orthogonal to those found, so
+        the energies come out in ascending order. Where H conserves a charge
+        that the sector does not fix, one below an earlier one means that a
+        solve ended too high, in another value of that charge, and that the
+        states found may still have a gap. There more states are solved, at
+        least one beyond those asked for, until the last does not come out
+        among them; excited_open() says that this did not happen."""
         if not self.have_H:
             raise RuntimeError("Chain.excited_states called before set_hamiltonian")
         if self.wf0 is None:
@@ -1774,8 +1790,15 @@ class Chain:
         # the sweeps each state took (dmrg_excited stops once they no
         # longer move it, relative to the bandwidth of H)
         self.excited_sweeps = []
+        self._excited_open = False
+        search = self._has_extra_charge()
+        tie = 1e-6 * max(bandwidth, 1e-3 * unit)
+        energies = [inner(wfs[0], self.H, wfs[0]).real]
+        need = max(n - nextra, 1)
+        more = n > 1
         with _bk.real_arithmetic(real):
-            for _ in range(1, n):
+            while more:
+                extra = len(wfs) >= need
                 # In a sector a solve can stop in a neighbouring sector (a
                 # 2S^z off by one unit, <(Q-q)^2> = 4) when its start lies
                 # almost inside the span of the states already found, as
@@ -1785,7 +1808,8 @@ class Chain:
                 # The same goes for a solve that ends in a state already
                 # found, pushed up by the penalty: where H conserves a
                 # charge the sector does not fix, no local solve leaves it.
-                for attempt in range(_EXCITED_SECTOR_TRIES):
+                tries = 2 if extra and self.sector else _EXCITED_SECTOR_TRIES
+                for attempt in range(tries):
                     changes = []
                     if block is not None:
                         try:
@@ -1795,22 +1819,40 @@ class Chain:
                             block, changes = None, []
                     if block is None:
                         psi1 = self._default_mps(real=real)
+                        if self.sector:
+                            psi1 = self._orthogonal_start(psi1, wfs, real)
                         dmrg_excited(psi1, Hs, wfs, weight, sweeps,
                                      quiet=not self.verbose, penalty=penalty,
                                      stop_scale=bandwidth, record=changes,
-                                     shift=self._h_constant())
+                                     shift=self._h_constant(),
+                                     slow=EXCITED_SLOW_SWEEPS if search else 0)
                     self.excited_sweeps.append(len(changes))
                     psi1.normalize()
-                    if attempt == _EXCITED_SECTOR_TRIES - 1:
+                    trapped = (sum(abs(inner(w, psi1))**2 for w in wfs)
+                               > TRAPPED_WEIGHT)
+                    outside = (bool(self.sector) and not trapped
+                               and self._sector_deviation(psi1) > 1e-6)
+                    if not (trapped or outside):
                         break
-                    if sum(abs(inner(w, psi1))**2 for w in wfs) > TRAPPED_WEIGHT:
-                        continue
-                    if not self.sector or self._sector_deviation(psi1) <= 1e-6:
-                        break
+                if self.sector and extra and (trapped or outside):
+                    # no state is left for the ones beyond those asked for
+                    self._excited_open = False
+                    break
                 self._check_in_sector(psi1, "excited_states")
+                e = inner(psi1, self.H, psi1).real
+                low = sorted(energies[1:])[:need - 1]
+                below = bool(low) and e < low[-1] - tie
                 wfs.append(psi1)
+                energies.append(e)
                 if block is not None:
                     block.accept()
+                self._excited_open = search and extra and below
+                more = len(wfs) < n or (search and len(wfs) < 2*n + 2
+                                        and (not extra or below))
+        if len(wfs) > n:
+            # the ground state of the session first, then the lowest others
+            keep = sorted(range(1, len(wfs)), key=lambda k: energies[k])
+            wfs = [wfs[k] for k in [0] + keep[:n - 1]]
         if real:
             wfs = [complex_copy_inplace(w) for w in wfs]
         if do_gram_schmidt:
@@ -1825,6 +1867,28 @@ class Chain:
             energies.append(inner(wf, self.H, wf).real)
             wavefunctions.append(wf)
         return energies, fluctuations, wavefunctions
+
+    def excited_open(self):
+        """Whether the last excited_states() may have missed a level."""
+        return getattr(self, "_excited_open", False)
+
+    def _orthogonal_start(self, psi, wfs, real=False):
+        """psi without its part along the states wfs. The overlap penalty of
+        that part, many times the bandwidth, falls on the values of an extra
+        conserved charge that hold a state found: their weight was lost in
+        the first local solves, and with it the next level when it has the
+        same value of that charge. With little left beside that part, the
+        solve went to the charges outside the sector."""
+        cs = [inner(w, psi) for w in wfs]
+        if real:
+            cs = [c.real for c in cs]
+        terms = [psi] + [w * (-c) for w, c in zip(wfs, cs) if c != 0]
+        # psi lies in the span of the states found: nothing to keep
+        if len(terms) == 1 or not 1 - sum(abs(c)**2 for c in cs) > 1e-6:
+            return psi
+        out = sum_many(terms, cutoff=self.cutoff, maxdim=self.maxm)
+        out.normalize()
+        return out
 
     def excited_states_sa(self, n, nguard=0):
         """The n lowest eigenstates by state-averaged two-site DMRG

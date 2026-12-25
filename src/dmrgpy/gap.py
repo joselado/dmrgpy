@@ -241,14 +241,50 @@ DEGENERACY_TOL = 1e-6
 MIXED_N_TOL = 1e-3
 
 
+def _ground_particle_number(n0,mixed,d,nmax,in_level):
+    """(N,members) of a ground level with <N> = n0 in the state solved: N the
+    particle number of the level farthest from N+d, and members the ones
+    found. in_level(m) says whether E0(m) is the ground energy. The scan goes
+    from round(n0) to the side opposite to d, and one empty place does not
+    end it: with an attraction the level can hold N-1 and N+1 and not N. When
+    the state mixes sectors, round(n0) is itself checked."""
+    nint = int(round(n0))
+    step = -1 if d>0 else 1
+    members = [] if mixed else [nint]
+    m,last = (nint if mixed else nint+step),nint
+    while 0<=m<=nmax and abs(m-last)<=2:
+        if in_level(m):
+            members.append(m)
+            last = m
+        m += step
+    if not members: # the level is on the side of d only
+        for m in (nint-step,nint-2*step):
+            if 0<=m<=nmax and in_level(m): return m,[m]
+        return nint,[nint]
+    return members[-1],members
+
+
+def _mixes_particle_numbers(mbo,Q,e0,n0,mode):
+    """Whether the ground state of mbo mixes particle numbers of one level"""
+    from . import groundstate
+    return bool(_is_mixture(mbo,mbo.hamiltonian,Q,e0,n0,
+                            1e-3*groundstate.energy_scale(mbo,e0),mode))
+
+
+def _warn_ambiguous(n0,members,ref,d,tol):
+    held = sorted(set(members))
+    warnings.warn("get_charge_gap: the particle number of the ground "
+            "level is ambiguous (<N> = %.6g, and N = %s within %.2g of its "
+            "energy); the gap is E0(%d) - E0(%d), from N = %d, the "
+            "particle number of the level farthest from the target"
+            % (n0,", ".join(map(str,held)),tol,ref+d,ref,ref),stacklevel=4)
+
+
 def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     """The penalty route of charge_gap: E0(N+d) - e0 with N an integer of
-    the ground level. N starts at round(<N>); the particle numbers on the
-    side of N opposite to d are added to the level while their lowest
-    energy is within DEGENERACY_TOL of e0, and the one farthest from the
-    target is the reference, the lowest for d > 0 and the highest for
-    d < 0. A level that holds N and N+1 then gives 0 for d = +1 and for
-    d = -1, whatever superposition the solver returned."""
+    the ground level (_ground_particle_number), whose lowest energy is within
+    DEGENERACY_TOL of e0. A level that holds N and N+1 then gives 0 for
+    d = +1 and for d = -1, whatever superposition the solver returned."""
     from . import groundstate
     from .multioperatortk.staticoperator import symbolic
     h0 = symbolic(mbo.hamiltonian)
@@ -257,36 +293,46 @@ def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     # the penalty and would make the window of a degenerate level too wide
     lam_max = PENALTY_SCALE_LIMIT*_penalty_scale(mbo,e0)
     tol = DEGENERACY_TOL*groundstate.energy_scale(mbo,e0)
-    nint = int(round(n0))
-    ref = nint
+    def energy(m):
+        return _penalty_energy(mbo,h0,Q,m,lagrange,lam_max,info,mode)
+    def in_level(m): return float(np.real(energy(m)-e0))<=tol
+    ref,members = int(round(n0)),[int(round(n0))]
     if d!=0:
-        step = -1 if d>0 else 1
-        m = nint+step
-        while 0<=m<=nmax:
-            em = _penalty_energy(mbo,h0,Q,m,lagrange,lam_max,info,mode)
-            if float(np.real(em-e0))>tol: break
-            ref = m
-            m += step
-    e1 = _penalty_energy(mbo,h0,Q,ref+d,lagrange,lam_max,info,mode)
+        mixed = _mixes_particle_numbers(mbo,Q,e0,n0,mode)
+        ref,members = _ground_particle_number(n0,mixed,d,nmax,in_level)
+    _check_target(ref,d,nmax)
+    e1 = energy(ref+d)
     # the level may also hold the particle number next to N on the side of
     # d, which leaves the reference as it is but makes N ambiguous; for
     # |d| = 1 that is the target itself
-    other = None
-    if d!=0 and ref==nint:
-        nd = nint+(1 if d>0 else -1)
-        en = e1 if abs(d)==1 else _penalty_energy(mbo,h0,Q,nd,lagrange,
-                                                  lam_max,info,mode)
-        if float(np.real(en-e0))<=tol: other = nd
-    if ref!=nint or other is not None or abs(n0-nint)>MIXED_N_TOL:
-        held = sorted(set([ref,nint]+([other] if other is not None else [])))
-        held = ("N = %d" % held[0] if len(held)==1 else
-                "N = %d to %d" % (held[0],held[-1]))
-        warnings.warn("get_charge_gap: the particle number of the ground "
-                "level is ambiguous (<N> = %.6g, and %s within %.2g of its "
-                "energy); the gap is E0(%d) - E0(%d), from N = %d, the "
-                "particle number of the level farthest from the target"
-                % (n0,held,tol,ref+d,ref,ref),stacklevel=3)
+    if d!=0 and members==[ref]:
+        nd = ref+(1 if d>0 else -1)
+        if float(np.real((e1 if abs(d)==1 else energy(nd))-e0))<=tol:
+            members = members+[nd]
+    if len(members)>1 or abs(n0-ref)>MIXED_N_TOL:
+        _warn_ambiguous(n0,members,ref,d,tol)
     return float(np.real(e1-e0))
+
+
+def _sector_particle_number(self,sector,n0,mixed,d,nmax,e0,mode):
+    """The N of charge_gap in a sector that fixes Sz alone, solved at each
+    (N,Sz). An electron changes 2*Sz by one, so N goes in steps of two."""
+    from . import groundstate
+    from .multioperatortk.charge import sector_dimension
+    tol = DEGENERACY_TOL*groundstate.energy_scale(self,e0)
+    def in_level(m):
+        t = dict(sector,Nf=m)
+        if not 0<=m<=nmax or sector_dimension(self,t)==0: return False
+        c = self.clone()
+        c.set_conserved_sector(**t)
+        return float(np.real(_solve(c,mode)-e0))<=tol
+    ref,members = _ground_particle_number(n0,mixed,d,nmax,in_level)
+    if members==[ref]:
+        nd = ref+(2 if d>0 else -2)
+        if in_level(nd): members = members+[nd]
+    if len(members)>1 or abs(n0-ref)>MIXED_N_TOL:
+        _warn_ambiguous(n0,members,ref,d,tol)
+    return ref
 
 
 def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
@@ -295,22 +341,22 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
     a chain that holds up to nmax particles, N the particle number of its
     ground state and charge its name as a conserved sector ("Nb" on
     bosons). When the ground level holds several particle numbers
-    (a zero mode, N and N+1 at one energy), N is the one of them farthest
-    from N+d, so that E0(N+d) - E0(N) is the energy to add d particles to
-    the ground level: 0 for d = +1 or -1 when the level holds N and N+1.
-    The call then warns that N is ambiguous. Without a conserved sector
-    this takes one more solve per particle number checked.
+    (a zero mode, N and N+1 at one energy, or an attraction, N and N+2), N
+    is the one of them farthest from N+d, so that E0(N+d) - E0(N) is the
+    energy to add d particles to the ground level: 0 for d = +1 or -1 when
+    the level holds N and N+1. The call then warns that N is ambiguous.
+    Unless the sector fixes N, this takes one more solve per particle number
+    checked, two of them where the level holds one.
 
     d must be an integer, since N has integer eigenvalues, and N+d must lie
-    in 0..nmax; anything else raises ValueError before any solve of the
-    gap. Without a conserved sector this is sector_gap's penalty route,
-    with its lagrange and info. With one, the penalty cannot
-    move the charge, so the chain is solved directly in the shifted
-    sector: Nf+d, and when the sector also fixes Sz (in 2*Sz units, each
-    electron adds +1 or -1) every Sz' = Sz+d-2k, k = 0..|d|, that d
-    electrons can reach, keeping the lowest energy. A sector that fixes Sz
-    alone takes N from its ground state and adds Nf = N+d, so H must
-    conserve N there."""
+    in 0..nmax; anything else raises ValueError before any solve of N+d.
+    Without a conserved sector this is sector_gap's penalty route, with its
+    lagrange and info. With one, the penalty cannot move the charge, so the
+    chain is solved directly in the shifted sector: Nf+d, and when the
+    sector also fixes Sz (in 2*Sz units, each electron adds +1 or -1) every
+    Sz' = Sz+d-2k, k = 0..|d|, that d electrons can reach, keeping the
+    lowest energy. A sector that fixes Sz alone takes N from its ground
+    level and adds Nf = N+d, so H must conserve N there."""
     if not _is_integer(d):
         raise ValueError("get_charge_gap: d=%r is not an integer; the "
                 "particle number has integer eigenvalues, so N+d is never "
@@ -325,10 +371,14 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
     mbo = self.clone()
     e0 = _solve(mbo,mode)
     n0 = mbo.vev(Q,mode=mode).real
-    _check_target(int(round(n0)),d,nmax)
     if not sector: # the penalty route
         return _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode)
-    return _shifted_sector_gap(self,sector,int(round(n0)),d,nmax,e0,mode)
+    ref = int(round(n0))
+    if d!=0:
+        mixed = _mixes_particle_numbers(mbo,Q,e0,n0,mode)
+        ref = _sector_particle_number(self,sector,n0,mixed,d,nmax,e0,mode)
+    _check_target(ref,d,nmax)
+    return _shifted_sector_gap(self,sector,ref,d,nmax,e0,mode)
 
 
 def _is_integer(d):
