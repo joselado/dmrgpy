@@ -579,7 +579,7 @@ of the target are the same set of files, so add a new header folder to both
   squared weights lose the difference of two close operators
   (`.claude/rules/mps-algebra.md`). The shift of the scaled H of KPM goes
   through it too, since it cancels a constant of H
-  (`test_audit_2026_12_25_v3.py::test_kpm_does_not_depend_on_a_constant_in_the_hamiltonian`). In a conserved sector the direct sum is
+  (`test_audit_2026_12_25_cppdelta.py::test_kpm_moments_next_to_a_constant`). In a conserved sector the direct sum is
   `sector_direct_sum`, and `sum()` stays only when the links of the two
   operands run in different directions.
   Both are cut at the larger of `maxm_` and `mpomaxm_`, never at `maxm_`

@@ -1722,9 +1722,9 @@ class Chain
     // H-lambda*A is rebuilt from the *original* H_, A each outer
     // iteration (never accumulated), so its own bond dimension never
     // grows across outer iterations -- always at most
-    // bondDim(H_)+bondDim(A), summed with this file's usual
-    // "MaxDim",mpomaxm_,"Cutoff",cutoff_ convention for MPO+MPO sums
-    // (scaled_hamiltonian()'s shift_mpo sum, sum_mpo(), ...). Measured
+    // bondDim(H_)+bondDim(A), summed by sum_mpo(), which truncates once at
+    // cutoff_ and keeps a small difference of two large operators (H with a
+    // constant, which lambda*A cancels). Measured
     // directly: forcing an exact (Cutoff=0) sum here instead -- closer
     // to pyitensor/dmrg.py's own mps_sum(H,A*(-lam)), which does default
     // to a lossless sum -- costs a *lot* more than it buys: on an 8-site
@@ -1780,7 +1780,7 @@ class Chain
         have_wf0_energy_ = false; // stale: the sweeps below change wf0_
         for (int sw=1;sw<=nsweeps_;++sw)
             {
-            auto Heff = sum(H_,(-lam)*A,{"MaxDim",mpomaxm_,"Cutoff",cutoff_});
+            auto Heff = sum_mpo(H_,(-lam)*A);
             auto sweeps1 = Sweeps(1);
             sweeps1.maxdim() = maxm_;
             sweeps1.cutoff() = cutoff_;
@@ -2337,9 +2337,8 @@ class Chain
         for (int sw=1;sw<=nsweeps_;++sw)
             {
             double noise = (sw<=nsweeps_/2) ? noise_ : 0.0;
-            auto Heff = sum(H,(-lam)*A,{"MaxDim",mpomaxm_,"Cutoff",cutoff_});
-            auto HAeff = sum(HA,(-std::conj(lam))*A,
-                              {"MaxDim",mpomaxm_,"Cutoff",cutoff_});
+            auto Heff = sum_mpo(H,(-lam)*A);
+            auto HAeff = sum_mpo(HA,(-std::conj(lam))*A);
             nhdmrg_one_sweep(psil,psir,Heff,HAeff,krylovdim,restarts,noise,
                               Cplx(0,0),false);
             Cplx a_psi = innerC(psil,A,psir);

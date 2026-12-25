@@ -73,22 +73,3 @@ assert abs(np.real(wf.dot(c.hamiltonian*wf)) - e) < 1e-8
                        env=dict(os.environ, PYTHONPATH=os.path.dirname(
                            os.path.dirname(cppext.__file__))))
     assert r.returncode == 0, r.stderr.decode()[-500:]
-
-
-def test_kpm_does_not_depend_on_a_constant_in_the_hamiltonian():
-    """The shift of the scaled H cancels a constant of H. It was 3e-3 of the
-    weight off at 1e4 times the couplings."""
-    def curve(c):
-        sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=3)
-        rng = np.random.default_rng(1)
-        h = c
-        for i in range(5):
-            for S in (sc.Sx, sc.Sy, sc.Sz):
-                h = h + rng.normal()*S[i]*S[i+1]
-        for i in range(6): h = h + rng.normal()/2*sc.Sz[i] + 0.2*sc.Sx[i]
-        sc.set_hamiltonian(h)
-        return sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]),
-                                           es=np.linspace(-0.5, 5., 80),
-                                           delta=0.1, submode="KPM")[1]
-    ref = curve(0.)
-    assert np.max(np.abs(curve(1e5) - ref)) < 1e-4*np.max(np.abs(ref))
