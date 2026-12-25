@@ -4090,7 +4090,7 @@ Notable, deliberate implementation details (not bugs to "fix"):
   eigenproblem $H|\psi\rangle=\lambda A|\psi\rangle$ for a Hermitian
   positive-definite metric MPO $A$ via a self-consistent
   Lagrange-multiplier iteration: each outer iteration builds the MPO
-  $H-\lambda A$ (`sum()`) from the current $\lambda$ estimate, sweeps it
+  $H-\lambda A$ (`sum_mpo()`) from the current $\lambda$ estimate, sweeps it
   with ITensor v3's own `dmrg()` for a single length-1 `Sweeps` step
   (looping outer iterations by hand rather than handing the whole
   schedule to one `dmrg()` call, since $\lambda$ must be updated between

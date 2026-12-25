@@ -45,8 +45,7 @@ ground-state energy $E_0$. With `mode="ED"` and a start from
 - `nsteps`: the number of equal steps in each panel of the grid, the
   panels doubling in length (default 4). The error falls as
   $1/n_{\rm steps}^2$. For a start in another sector than the ground state,
-  the steps at long times are fixed instead, eight in each panel, since
-  finer ones let the rounding error on the ground state grow.
+  `nsteps` does not refine the steps at long times.
 - `shift`: the energy subtracted from $H$. By default it is the
   ground-state energy, or the lowest level of the sector of the start when
   the start has another charge or $S^z$ than the ground state. A number

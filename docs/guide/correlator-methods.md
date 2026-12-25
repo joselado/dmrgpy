@@ -198,14 +198,14 @@ The accuracy of every method also depends on the ground state itself, so
 - `nkry` (TASK): the Lanczos steps in the tangent space of
   the ground state, the states made by changing one tensor of its MPS.
   By default the call takes as many as the curve on `es` needs at this
-  `delta`, at least 100. A long chain and a small `delta` need more. A
-  warning names `nkry` when the curve is not converged.
+  `delta`, and a warning names `nkry` when the curve is not converged.
   The call also checks how well this space holds the poles that make the curve
   on `es`. When it does not, the call enlarges the space by itself, up to
   a limit of cost, and warns when the limit is reached. A larger `nkry`
   does not cure this. `variance=False` switches this check off. With
-  `return_poles=True` the call returns a third value, `info`, and the
-  square root of `info["variance"]` is a lower bound of that spread.
+  `return_poles=True` the call returns a third value, `info`. The square root
+  of `info["variance"]` is the error bar of each pole, a lower bound of the
+  energy over which its weight is spread.
   `info["missing_weight"]`, with its own warning, is the part of the sum
   rule $\langle\mathrm{GS}|AB|\mathrm{GS}\rangle$ outside the tangent
   space, not zero for a bond operator or for $c_i$ on a state of mixed
@@ -245,6 +245,7 @@ a scan where a level splitting crosses `dex` (a Zeeman field, for example)
 the result jumps. A warning appears when a level is close to `dex`. For a
 scan, use a small temperature instead, `T=0.01`, which weights the states
 with Boltzmann factors and changes smoothly ([Thermal averages](thermal-averages.md)).
+See `examples/kondo/atom_iets_orbital_resolved`.
 
 With DMRG, the correlator is that of the one state the solver finds, an
 arbitrary member of a degenerate level. The keyword `manifold=True` averages
@@ -252,15 +253,14 @@ over all the members, with equal weights, which is the limit $T\to0$ of the
 thermal spectrum:
 
 ```python
-n = 5                                             # an odd chain, spin 1/2
-sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
-sc.set_hamiltonian(sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
-                       + sc.Sz[i]*sc.Sz[i+1] for i in range(n-1)))
-Sp, Sm = sc.Sx[0] + 1j*sc.Sy[0], sc.Sx[0] - 1j*sc.Sy[0]
-(x, y) = sc.get_dynamical_correlator(name=(Sp, Sm), manifold=True, es=es, delta=0.1)
+sc5 = spinchain.Spin_Chain(["S=1/2" for i in range(5)])   # an odd chain
+sc5.set_hamiltonian(sum(sc5.Sx[i]*sc5.Sx[i+1] + sc5.Sy[i]*sc5.Sy[i+1]
+                        + sc5.Sz[i]*sc5.Sz[i+1] for i in range(4)))
+pair5 = (sc5.Sx[0] + 1j*sc5.Sy[0], sc5.Sx[0] - 1j*sc5.Sy[0])   # S^+ and S^-
+(x, y) = sc5.get_dynamical_correlator(name=pair5, manifold=True, es=es, delta=0.1)
 ```
 
 It works for every `submode` except `"SECTOR"`, also with `mode="ED"`, and
 the cost is one spectrum per member. The members are the states of
-`sc.get_gs_manifold()`, inside a [conserved sector](ground-state.md) when one
-is set. See `examples/kondo/atom_iets_orbital_resolved`.
+`sc5.get_gs_manifold()`, inside a [conserved sector](ground-state.md) when one
+is set.
