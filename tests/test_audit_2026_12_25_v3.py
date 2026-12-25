@@ -14,8 +14,8 @@ pytestmark = pytest.mark.skipif(not cppext.available(3),
                                 reason="needs the v3 extension")
 
 
-@pytest.mark.parametrize("seed", range(4))
-def test_levels_of_a_sector_with_one_more_charge(seed):
+@pytest.mark.parametrize("seed,n", [(0, 3), (1, 3), (2, 3), (3, 3), (5, 2), (13, 2)])
+def test_levels_of_a_sector_with_one_more_charge(seed, n):
     """H conserves the electron number too, which the S^z sector does not fix,
     and a solve could end in the wrong one: a level was missing"""
     r = np.random.RandomState(seed)
@@ -30,10 +30,10 @@ def test_levels_of_a_sector_with_one_more_charge(seed):
     h = h + r.normal()*c.Ntot[0] + r.normal()*c.Nup[0]*c.Ndn[0]
     c.set_hamiltonian(h)
     c.set_conserved_sector(Sz=1)
-    exact = np.sort(np.real(c.get_excited(n=3, mode="ED")))
-    for _ in range(4):
+    exact = np.sort(np.real(c.get_excited(n=n, mode="ED")))
+    for _ in range(6):
         c.restart()
-        e = np.sort(np.real(c.get_excited(n=3, purify=False)))
+        e = np.sort(np.real(c.get_excited(n=n, purify=False)))
         assert e == pytest.approx(exact, abs=1e-6)
 
 

@@ -474,6 +474,8 @@ PYBIND11_MODULE(_dmrgcpp, m)
                "between DMRG sweeps -- see Chain::gs_energy_generalized's "
                "own comment for the algorithm. Returns lambda; A=identity "
                "reduces this exactly to plain gs_energy().")
+        .def("excited_open",&Chain::excited_open,
+             "whether the last excited_states() may have missed a level of the sector")
         .def("excited_states",[](Chain& self, int n, double scale_lagrange,
                                   bool gram_schmidt) {
                 auto out = self.excited_states(n,scale_lagrange,gram_schmidt);
