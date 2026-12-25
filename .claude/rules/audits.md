@@ -87,7 +87,10 @@ with its test in `tests/test_audit_2026_12_23_*.py`. The record
 `docs/audit_2026_12_24_review.md` is the review of the night of 2026-12-24
 (16 findings, fixed or refused, one of them in part). The same evening
 `docs/audit_2026_12_24b_hole_hunt.md` ran twelve lenses over the whole code
-(23 findings, none refuted; its Status lines say what is open). One more record is not
+(23 findings, none refuted; its Status lines say what is open). The night after, `docs/audit_2026_12_25_hole_hunt.md` ran
+in rounds until the afternoon: 18 findings of its lenses (all repaired), three
+reviews of the merged fixes and a fourth of the merged branch, holes that were
+filled, and the local solver of v3. The full suite was not run on it. One more record is not
 a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below).
@@ -133,7 +136,8 @@ run-to-run `emax` noise, which is the whole of the ED-against-v3 KPM residual;
 `kpm_finite`'s `window_chain_kwargs` check; the reason for `julia_live`'s
 slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the default
 `nt` = 200 of `td_dynamical_correlator`, which ends at delta*T = 1 for delta =
-0.05 (it warns since 2026-12-25; a converged default needs a larger window too). The variational correction vector
+0.05 (it warns since 2026-12-25; a converged default needs a larger window
+too). The variational correction vector
 (`cvm_solver="variational"`) keeps its operator (H-E0-omega)^2+eta^2 as an
 uncompressed operator set on v3 and `"python"` since 2026-12-01, so it no
 longer raises from 16 sites, but its weight is a lower bound that converges
@@ -170,6 +174,56 @@ near-tie selection that the filter route fixed for itself on 2026-12-19
 seed repeats a v3 run, since its random starts come from
 `std::random_device`: that test fails in about 1 of 16 draws there, also on
 the code before 2026-12-22.
+
+Left open on 2026-12-25, by part of the code (the leads are in the record):
+
+- **v3 local solves.** A charge that H almost conserves still traps the solve,
+  and since the preconditioner without a warning: 9 of 20 runs of 8 random
+  spins under a penalty of 1e3 end 0.41 too high, on `"python"` 11 of 20, and a
+  Hubbard chain of 6 sites at U = 100 (gap 1.8e-4) ends in its first excited
+  state in 2 of 4. The upper band edge keeps the old solver, since a better one
+  moves the KPM windows. Excited states of long chains cost up to twice as
+  much.
+- **Raw sums in C++.** `metts_expand` and `cvm_dynamical_correlator` of v3
+  still shift H with ITensor's `sum()`, which loses the couplings next to a
+  large constant of H. By reading only.
+- **Kondo.** TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
+  warning, since the work limit stops the rounds before the flip reaches the
+  ends of the chain. `submode="KRYLOV"` with `tol=` stops on the states below
+  max|eV| also at order=3 (by reading). The tip of `fermion_impurity_shell`
+  given by hand is spin up only, and `nrgspectral.stm_spectrum(Lambda=1)`
+  raises ZeroDivisionError.
+- **The exact head on two metals** keeps 2000 states: the first moments are 3
+  to 4 percent too large and the shoulder of the Hubbard peak is 18 percent
+  low. Three metals need a better truncation. A spin larger than 1/2 or a level
+  on a superconductor has no NRG route.
+- **The evolution of a density matrix** can miss a truncation error of about
+  1e-3 with no warning (8 fermions with loss at maxm 24), and its cost on 12
+  sites was not measured. Two-time correlators of an open system, a thermal
+  start, three-site terms of an infinite chain and its dynamical correlators at
+  T > 0 are holes whose pieces exist.
+- **Infinite chains.** `vx_dominant_pair` and `ic_dominant_fixed_point` of v3
+  see one vector of a degenerate eigenvalue, so their degeneracy test is not
+  certain; `summps` does not rely on it any more. `get_correlation_length` of
+  an ordered Ising chain from iDMRG is 1e9 where the branch has 1.38.
+- **Excited states in a sector.** `method="state_averaged"` on `"python"`
+  missed the ground state of a sector in 1 of 121 random solves.
+- **Penalties in H.** Excited levels under a penalty of 1e6 to 1e7 are up to
+  0.11 off on `"python"`, with no warning, since the stop of the penalized
+  local solve follows the scale of the diagonal of H
+  (`_DAVIDSON_RTOL_PENALIZED`); on v3 up to 9e-4 with `purify=False`.
+- **Two spins on one metal in the NRG** (`shared=F`): the even and odd channels
+  have different twists, so at F = 0 a false exchange of up to about 6e-6 of
+  the half bandwidth is left at J = 0.15, and one mesh is 25 percent off at F =
+  0.1. `impurity_didv` on two baths was far from free fermions at `keep=150`,
+  not settled.
+- **Starts of a time evolution.** METTS, `TDVP_CBE` in `evolve_and_measure` and
+  `julia_live` expand the start twice only, which was wrong for an electron on
+  an empty chain in TD.
+- **Two very anharmonic boson sites** on `"python"` end in a wrong particle
+  number, silently, and `nh_gs_method="filter"` returned the second level in 3
+  of 24 runs.
+- **`julia_live`** was not run on the changes of 2026-12-25.
 
 Left open on 2026-12-23, by part of the code:
 
