@@ -107,19 +107,13 @@ def thermal_moments(ens, a, b, settings, delta=1e-1):
     in the form of kpmdmrg.dynamical_correlator_moments, on the window of
     the DMRG route: the band [-W, W] of L, W the bandwidth of H."""
     from ..kpmdmrg import BandEdge
+    from .dynamics import check_kpm_settings, extrapolate_moments
+    check_kpm_settings(settings)
     kpm_scale = getattr(settings, "kpm_scale", 0.7)
-    n_scale = kpm.validate_kpm_n_scale(getattr(settings, "kpm_n_scale", 1))
-    if getattr(settings, "kpm_energy_truncate", False):
-        raise NotImplementedError(
-            "kpm_energy_truncate is not implemented on the ED KPM route; set "
-            "kpm_energy_truncate=False, or use submode=\"ED\"")
-    fac = 1.
-    if getattr(settings, "kpm_extrapolate", False):
-        from ..algebra import kpmextrapolate
-        kpmextrapolate.check_extrapolation_mode(settings.kpm_extrapolate_mode)
-        kpmextrapolate.require_statsmodels()
-        fac = settings.kpm_extrapolate_factor
-    delta = delta*fac
+    n_scale = getattr(settings, "kpm_n_scale", 1)
+    extrapolate = getattr(settings, "kpm_extrapolate", False)
+    if extrapolate:
+        delta = delta*settings.kpm_extrapolate_factor
     W = ens.bandwidth()
     half = max(2.*W, 10.*delta)*kpm_scale
     n = kpm.polynomials_for_broadening(half, delta, n_scale=n_scale)
@@ -127,11 +121,9 @@ def thermal_moments(ens, a, b, settings, delta=1e-1):
     if np.any(np.abs(x) > half*(1. + 1e-12)):
         raise RuntimeError(kpm.KPM_DIVERGENCE_MESSAGE)
     mus = chebyshev_moments(x/half, bra*ket, n)
-    if fac != 1.:
-        bound = ens.norm(algebra.dagger(a))*ens.norm(b)
-        mus = kpmextrapolate.extrapolate_bounded(
-            mus, bound, lambda m: kpm.extrapolate_moments(
-                m, fac=fac, extrapolation_mode=settings.kpm_extrapolate_mode))
+    if extrapolate:
+        mus = extrapolate_moments(settings, mus,
+                                  ens.norm(algebra.dagger(a))*ens.norm(b))
     return mus, BandEdge(-W, 0.), W, 1./half, n, delta
 
 

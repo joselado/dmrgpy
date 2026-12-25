@@ -151,6 +151,20 @@ def thermal_ed(self, name, T, submode="ED", **kwargs):
     return _lehmann_ed(self, name, T=T, **kwargs)
 
 
+def thermal_moments_ed(self, name, T, delta=1e-1):
+    """dynamical_correlator_moments of ED at T>0 of a pair that leaves the
+    sector"""
+    from .algebra import algebra
+    from .cvm import check_delta
+    from .edtk import thermaldynamics
+    check_delta(delta)
+    if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
+        raise NotImplementedError("get_dynamical_correlator_moments needs a "
+                                  "Hermitian Hamiltonian")
+    ens, A, B = thermal_ensemble(self, name, T)
+    return thermaldynamics.thermal_moments(ens, A, B, self, delta)
+
+
 def thermal_ensemble(self, name, T):
     """(Ensemble, A, B) of a pair on ED at T>0: the matrices of the pair on
     the space of the chain, or on the full space when the pair leaves the

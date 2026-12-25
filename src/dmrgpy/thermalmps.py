@@ -330,15 +330,21 @@ def difference_chain(self, T, caller="get_dynamical_correlator"):
     return chain
 
 
-def thermal_distribution(self, X, T, **kwargs):
+def thermal_distribution(self, X, T, A=None, B=None,
+                         caller="get_distribution", **kwargs):
     """(x, p(x)) of the operator X in the thermal state, p(x) =
-    1/Z sum_n e^{-E_n/T} <n|delta(x-X)|n>, from the purified state on DMRG"""
+    1/Z sum_n e^{-E_n/T} <n|delta(x-X)|n>, from the purified state on DMRG,
+    or its moments with caller="get_distribution_moments". A and B are the
+    operators of <n|B^dagger delta(x-X) A|n>."""
     from .multioperatortk.staticoperator import symbolic
     if symbolic(X) is None:
         raise capabilities.REFUSAL("get_distribution: T>0 on DMRG takes a "
                                    "sum of operators, not an MPO")
     chain, wf = _own_settings(self, *purified_state(self, T))
-    out = chain.get_distribution(X=doubled_operator(symbolic(X)), wf=wf,
+    for key, O in (("A", A), ("B", B)):
+        if O is not None:
+            kwargs[key] = doubled_operator(symbolic(O))
+    out = getattr(chain, caller)(X=doubled_operator(symbolic(X)), wf=wf,
                                  **kwargs)
     self.kpm_window_certificate = chain.kpm_window_certificate
     return out
@@ -485,6 +491,17 @@ def spin_spectral_function(self, i=0, j=None, nex=None, delta=2e-2,
                                      (Sp[i], Sm[j], 1)], T, es, delta, mode,
                               **kwargs)
     return np.array(es), zz + 0.5*(pm + mp)
+
+
+def thermal_moments(self, name, T, **kwargs):
+    """get_dynamical_correlator_moments at T>0 on DMRG, the moments of
+    thermal_correlator(submode="KPM")"""
+    from .multioperatortk.staticoperator import symbolic
+    chain = difference_chain(self, T, "get_dynamical_correlator_moments")
+    out = chain.get_dynamical_correlator_moments(
+        name=tuple(doubled_operator(symbolic(x)) for x in name), **kwargs)
+    self.kpm_window_certificate = chain.kpm_window_certificate
+    return out
 
 
 def thermal_correlator(self, name, T, submode="KPM", **kwargs):

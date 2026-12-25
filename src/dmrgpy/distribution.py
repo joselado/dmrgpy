@@ -57,7 +57,7 @@ def get_distribution_moments(self,**kwargs):
     """
     The raw Chebyshev moments of the rescaled operator X, as the tuple
     (mus, shift, scale): a point x' of the rescaled axis is the value
-    (x'+shift)*scale of X. DMRG only, there is no ED version.
+    (x'+shift)*scale of X, on DMRG.
     """
     from .kpmdmrg import general_kpm_moments
     return general_kpm_moments(self,**kwargs)

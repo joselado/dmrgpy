@@ -121,3 +121,80 @@ def test_lowest_mps_states_at_low_temperature(version):
     ed = c.get_dynamical_correlator(mode="ED", **kw)[1]
     mps = c.get_dynamical_correlator(**kw)[1]
     assert np.max(np.abs(ed - mps)) < 1e-3*np.max(np.abs(ed))
+
+
+@pytest.mark.parametrize("model,in_sector", CASES)
+def test_kpm_moments_of_ed(model, in_sector):
+    """The moments at T>0 against the recursion of dense matrices, and the
+    curve they give, with its origin, at T=0 and T>0"""
+    from dmrgpy import kpmdmrg
+    c, h, pair, sector = _chain(model, in_sector)
+    mus, half = _dense_moments(*_dense(model, h, pair, sector))
+    kw = dict(name=pair, delta=DELTA, mode="ED")
+    got = c.get_dynamical_correlator_moments(T=T, **kw)
+    assert got[0] == pytest.approx(mus, abs=1e-10)
+    assert 1./got[3] == pytest.approx(half, abs=1e-9)
+    for t in (0., T):
+        out = c.get_dynamical_correlator_moments(T=t, **kw)
+        curve = c.get_dynamical_correlator(submode="KPM", T=t, es=ES, **kw)[1]
+        y = kpmdmrg.dynamical_correlator_from_moments(*out[:5], ES,
+                                                      delta=out[5])[1]
+        assert np.max(np.abs(y - curve)) < 5e-3*np.max(np.abs(curve))
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("model", [_spins, _fermions])
+def test_kpm_moments_of_both_solvers(model, version):
+    """A pair that keeps the charge, and one that leaves the sector"""
+    c, h, pair, _ = _chain(model, model is _fermions, version)
+    for t in (0., T):
+        if t > 0. and (model is _spins or version == 3):
+            continue # the dense test above and the python backend cover it
+        kw = dict(name=pair, delta=DELTA, T=t)
+        ed = c.get_dynamical_correlator_moments(mode="ED", **kw)
+        mps = c.get_dynamical_correlator_moments(**kw)
+        n = min(len(ed[0]), len(mps[0]), 20)
+        # the window on DMRG is that of an estimate of the band
+        assert mps[1].origin == pytest.approx(ed[1].origin, abs=1e-5)
+        assert mps[0][0] == pytest.approx(ed[0][0], abs=1e-5)
+        if abs(ed[3] - mps[3]) < 1e-6*ed[3]:
+            assert np.max(np.abs(ed[0][:n] - mps[0][:n])) < 1e-4
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_distribution_of_both_solvers(version):
+    """<n|B^dagger delta(x-X) A|n> on one window, with a kernel, at T=0 and
+    in the thermal state"""
+    c, h, (A, B), _ = _chain(_spins, False, version)
+    X = c.Sz[0] + 0.7*c.Sz[1] + 0.4*c.Sx[2]
+    ed = c.toMPO(X, mode="ED").SO.todense()
+    x, U = np.linalg.eigh(ed)
+    a, b = (np.asarray(c.toMPO(o, mode="ED").SO.todense()) for o in (A, B))
+    H, _, _, rho = _dense(_spins, h, (A, B), None)
+    v = np.linalg.eigh(H)[1][:, :1]
+    kw = dict(X=X, scale=4., delta=0.1, kernel="plain", A=A, B=B)
+    for t, r in ((0., v@v.conj().T), (T, rho)):
+        w = np.diag(U.conj().T@a@r@b.conj().T@U)
+        for mode in ("ED", "DMRG"):
+            mus, shift, scale = c.get_distribution_moments(T=t, mode=mode,
+                X=X, scale=4., delta=0.1, A=A, B=B)
+            k = np.arange(40)
+            th = np.arccos(x/scale - shift)
+            assert mus[:40] == pytest.approx(np.cos(np.outer(k, th))@w, abs=1e-4)
+        c.get_distribution(T=t, mode="ED", **kw)
+    y = [c.get_distribution(X=X, scale=4., delta=0.1, kernel="hodc", T=T,
+                hodc_eta=0.3, xs=ES/2, mode=m)[1] for m in ("ED", "DMRG")]
+    assert np.max(np.abs(y[0] - y[1])) < 1e-2*np.max(np.abs(y[0]))
+
+
+def test_kernel_of_a_pair_with_a_neutral_part():
+    """Sx + Sz at fixed Sz: three channels, each with the kernel asked for"""
+    from dmrgpy import spinchain
+    c = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version="python")
+    c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(5)))
+    c.set_conserved_sector(Sz=0)
+    A = c.Sx[1] + c.Sz[1]
+    kw = dict(name=(A, A), delta=0.2, es=ES, kernel="lorentz")
+    ed = c.get_dynamical_correlator(mode="ED", submode="KPM", **kw)[1]
+    mps = c.get_dynamical_correlator(submode="KPM", **kw)[1]
+    assert np.max(np.abs(ed - mps)) < 1e-2*np.max(np.abs(ed))

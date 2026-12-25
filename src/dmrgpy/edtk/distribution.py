@@ -2,11 +2,11 @@ import scipy.sparse.linalg as slg
 from ..algebra import kpm
 from ..algebra import algebra
 import numpy as np
-from .edchain import State
 from ..distribution import (WINDOW_FLOOR, refuse_non_hermitian,
                             refuse_unknown_keywords, window_scale)
 
-_METHOD_KEYWORDS = {"KPM":("scale","delta","xs"),
+_METHOD_KEYWORDS = {"KPM":("scale","delta","xs","kernel","hodc_order",
+                           "hodc_eta","A","B"),
                     "INV":("scale","delta","mode")}
 
 def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
@@ -23,35 +23,78 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
                 "expected one of %s" % (method,", ".join(_METHOD_KEYWORDS)))
     refuse_unknown_keywords("get_distribution",
             {k:v for k,v in kwargs.items() if k not in _METHOD_KEYWORDS[method]})
+    if method=="KPM": return distribution_kpm(self,X,wf=wf,T=T,**kwargs)
+    X = _operator(self,X)
     if T>0.: # the average over the eigenstates, of the sector if one is set
-        h = self.get_hamiltonian()
-        if not algebra.is_hermitian(h): raise NotImplementedError(
-            "get_distribution: T>0 is implemented for a Hermitian H only")
-        from .eigenblocks import all_pairs
-        be = all_pairs(self)
-        p = np.exp(-(be.e-np.min(be.e))/T)
-        p = p/np.sum(p)
-        if method=="KPM": # one axis for all of the states
-            kwargs["scale"] = _kpm_scale(self.get_operator(X),
-                                         kwargs.get("scale","auto"),
-                                         kwargs.get("delta",1e-1))
         out = 0.
-        for idx,us,_,ws in be.states(be.e,np.where(p<1e-14,0.,p)):
-            for u,w in zip(us.T,ws):
-                v = np.zeros(be.dim,dtype=np.complex128)
-                v[idx] = u
-                x,y = get_distribution(self,X=X,wf=State(v,self),
-                                       method=method,**kwargs)
-                out = out + w*y
+        for us in _thermal_vectors(self,T):
+            for u in us.T:
+                x,y = distribution_inversion(u,X=X,**kwargs)
+                out = out + y
         return x,out
-    if wf is None: wf = self.get_gs_array() # ground state
-    else: wf = self.state_vector(wf,what="get_distribution")
+    return distribution_inversion(_vector(self,wf),X=X,**kwargs)
+
+
+def _operator(self,X):
+    """The matrix of X, which has to be Hermitian"""
+    if X is None: raise TypeError("get_distribution: X= is required, the "
+            "operator whose distribution is computed")
     X = self.get_operator(X)
-    if X is not None: refuse_non_hermitian(algebra.is_hermitian(X))
-    if method=="KPM":
-      return distribution_kpm(wf,X=X,**kwargs)
-    if method=="INV":
-      return distribution_inversion(wf,X=X,**kwargs)
+    refuse_non_hermitian(algebra.is_hermitian(X))
+    return X
+
+
+def _vector(self,wf):
+    if wf is None: return self.get_gs_array() # ground state
+    return self.state_vector(wf,what="get_distribution")
+
+
+# columns that one block of vectors has at most
+_COLUMNS = 128
+
+
+def _thermal_vectors(self,T):
+    """Blocks of the vectors sqrt(p_n)|n>, whose averages add up to the
+    thermal one, of the sector if one is set"""
+    if not algebra.is_hermitian(self.get_hamiltonian()):
+        raise NotImplementedError("get_distribution: T>0 is implemented for "
+                                  "a Hermitian H only")
+    from .eigenblocks import all_pairs
+    be = all_pairs(self)
+    p = np.exp(-(be.e-np.min(be.e))/T)
+    p = p/np.sum(p)
+    for idx,us,_,ws in be.states(be.e,np.where(p<1e-14,0.,p)):
+        for k in range(0,len(ws),_COLUMNS):
+            u = us[:,k:k+_COLUMNS]*np.sqrt(ws[k:k+_COLUMNS])
+            v = np.zeros((be.dim,u.shape[1]),dtype=np.complex128)
+            v[idx] = u
+            yield v
+
+
+def distribution_moments(self,X=None,wf=None,T=0.,scale="auto",delta=1e-1,
+        A=None,B=None,**kwargs):
+    """The raw Chebyshev moments <B wf|T_k(X/scale)|A wf> of the operator X,
+    as the tuple (mus, shift, scale) of the DMRG route
+    (distribution.get_distribution_moments), with A and B the identity by
+    default. The window is centred at zero, so shift is 0."""
+    refuse_unknown_keywords("get_distribution",kwargs)
+    X = _operator(self,X)
+    extrapolate = getattr(self,"kpm_extrapolate",False)
+    if extrapolate: delta = delta*self.kpm_extrapolate_factor
+    scale = _kpm_scale(X,scale,delta)
+    n = 4*int(scale/delta) # number of polynomials
+    A,B = [None if O is None else self.get_operator(O) for O in (A,B)]
+    M = X/scale
+    mus,na,nb = 0.,0.,0.
+    for v in ([_vector(self,wf).reshape((-1,1))] if not T>0.
+              else _thermal_vectors(self,T)):
+        va,vb = [v if O is None else np.asarray(O@v) for O in (A,B)]
+        na,nb = na+np.linalg.norm(va)**2,nb+np.linalg.norm(vb)**2
+        mus = mus + kpm.get_moments_vivj(M,va,vb,n=n)
+    if extrapolate:
+        from .dynamics import extrapolate_moments
+        mus = extrapolate_moments(self,mus,np.sqrt(na*nb))
+    return mus,0.,scale
 
 
 def _kpm_scale(M,scale,delta):
@@ -67,29 +110,19 @@ def _kpm_scale(M,scale,delta):
     return window_scale(scale,edge,delta)
 
 
-def distribution_kpm(wf0,X=None,scale="auto",
-        delta=1e-1,xs=None):
+def distribution_kpm(self,X,xs=None,kernel="jackson",hodc_order=6,
+        hodc_eta=None,**kwargs):
     """Compute P(x) = <0|delta(x-X)|0> using the KPM, a density in x that
     integrates to <0|0> = 1 on a normalized state, returned on its own
-    grid or at the points xs if given. scale as in _kpm_scale."""
-    if X is None: raise ValueError("distribution_kpm: operator X must be provided")
-    M = X # assign
-    vi = wf0 # first wavefunction
-    vj = wf0 # second wavefunction
-    scale = _kpm_scale(M,scale,delta)
-    n = int(scale/delta) # number of polynomials
-    # dm_vivj_energy returns pi/scale times the density (see its
-    # docstring), so the normalization back is scale/pi, not 1/pi alone:
-    # dividing by pi only used to leave a distribution integrating to
-    # exactly 1/scale (0.1 at the default scale=10). With xs given it is
-    # evaluated there directly, through dm_vivj_energy's own x= branch,
-    # rather than interpolated off its grid; the interpolation this
-    # replaces read .real twice, so the imaginary part of the result was
-    # a copy of the real part. Finding 3 of
-    # docs/audit_2026_09_24_hole_hunt.md.
-    (xs2,ys2) = kpm.dm_vivj_energy(M,vi,vj,scale=scale,
-                                npol=n*4,ne=n*10,x=xs)
-    return xs2,ys2*scale/np.pi # return correlator
+    grid or at the points xs if given. scale as in _kpm_scale; kernel,
+    hodc_order and hodc_eta (in the units of x) as on DMRG."""
+    mus,_,scale = distribution_moments(self,X,**kwargs)
+    if kernel=="hodc" and hodc_eta is not None: hodc_eta = hodc_eta/scale
+    n = len(mus)
+    if getattr(self,"kpm_extrapolate",False): # the grid of those computed
+        n = int(n/self.kpm_extrapolate_factor)
+    return kpm.profile_of_moments(mus,scale=scale,x=xs,npol=n,kernel=kernel,
+            hodc_order=hodc_order,hodc_eta=hodc_eta)
 
 
 def distribution_inversion(wf0,X=None,scale="auto",

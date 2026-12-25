@@ -68,30 +68,7 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         # get_dynamical_correlator's mode="ED" push, ahead of this branch,
         # so ED rejected kpm_n_scale=1.5 on a non-Hermitian chain where
         # DMRG accepted it (2026-09-24b audit, finding 5).
-        if getattr(self,"kpm_energy_truncate",False):
-            # Holzner's energy truncation and its ground-state-anchored
-            # window exist on the v3 and "python" DMRG routes only. This
-            # route always used the bandwidth-centred window, so under the
-            # flag it returned the untruncated curve bit for bit while
-            # v3/"python" computed a different one (finding 4 of the same
-            # audit), and below kpm_scale=1/2 a diverging one.
-            raise NotImplementedError(
-                "kpm_energy_truncate is not implemented on the ED KPM "
-                "route (it is implemented for itensor_version=3 and "
-                "itensor_version='python' DMRG only); this route always "
-                "uses the bandwidth-centred window and used to ignore the "
-                "flag silently. Set kpm_energy_truncate=False, or use "
-                "submode='ED' for the exact spectrum. Note mode.py routes "
-                "to ED on its own when the requested C++ extension is "
-                "unavailable, or for itensor_version=3 on a chain with "
-                "fewer than 3 sites.")
-        from ..algebra.kpm import validate_kpm_n_scale
-        validate_kpm_n_scale(getattr(self,"kpm_n_scale",1))
-        if getattr(self,"kpm_extrapolate",False):
-            from ..algebra import kpmextrapolate
-            kpmextrapolate.check_extrapolation_mode(
-                getattr(self,"kpm_extrapolate_mode","plain"))
-            kpmextrapolate.require_statsmodels()
+        check_kpm_settings(self)
     # A state set with set_gs(), or passed as wf0=, is measured from its
     # own energy <v|H|v>, the convention of EX here and of every DMRG
     # submode; the solved ground state from e0. The KPM window stays on
@@ -277,6 +254,18 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
     width: hodc_eta in energy units, or else the delta the moments were
     computed for, rescaled onto the Chebyshev interval. They were not
     accepted here, so kernel="hodc" raised a TypeError on mode="ED"."""
+    mus,width,half,npol,delta = kpm_moments(h,e0,wf0,A,B,chain,delta)
+    if kernel=="hodc": # in the rescaled units of m/half, as on DMRG
+        hodc_eta = (hodc_eta if hodc_eta is not None else delta)/half
+    # es-width/2 is the centred grid, so the requested energies go back out
+    return es,kpm.profile_of_moments(mus,scale=half,x=es-width/2.,
+            kernel=kernel,hodc_order=hodc_order,hodc_eta=hodc_eta)[1]
+
+
+def kpm_moments(h,e0,wf0,A,B,chain,delta):
+    """(mus, width, half, n, delta) of dynamical_correlator_kpm: the
+    moments <A^dag wf0|T_k|B wf0> of the band, of that width, centred and
+    divided by half, their number n and the delta they are computed for"""
     A = np.conjugate(A.T)
     vi = B@wf0 # first wavefunction
     vj = A@wf0 # second wavefunction
@@ -292,32 +281,82 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
     # kpm_extrapolate, as on DMRG (kpmdmrg.dynamical_correlator_moments):
     # the moments of a broadening kpm_extrapolate_factor times wider,
     # continued to that factor times more by kpm.extrapolate_moments
-    transform = None
-    if getattr(chain,"kpm_extrapolate",False):
-        fac = chain.kpm_extrapolate_factor
-        mode = chain.kpm_extrapolate_mode
-        delta = delta*fac
-        from ..algebra.kpmextrapolate import extrapolate_bounded
-        bound = float(np.linalg.norm(vi)*np.linalg.norm(vj))
-        transform = lambda mus: extrapolate_bounded(mus,bound,
-                lambda m: kpm.extrapolate_moments(m,fac=fac,
-                    extrapolation_mode=mode))
+    extrapolate = getattr(chain,"kpm_extrapolate",False)
+    if extrapolate: delta = delta*chain.kpm_extrapolate_factor
     # physical half-width of the rescaled interval. A band narrower than
     # 10*delta is scaled as one of that width about its own centre: the line
     # keeps the width delta, and one energy level is no division by zero
     half = max(width,10.*delta)*kpm_scale
     npol = kpm.polynomials_for_broadening(half,delta,n_scale=n_scale)
-    if kernel=="hodc": # in the rescaled units of m/half, as on DMRG
-        hodc_eta = (hodc_eta if hodc_eta is not None else delta)/half
     mc = m - idm*(width/2.) # centre the band, as the DMRG route does
-    (xs,ys) = kpm.dm_vivj_energy(mc,vi,vj,scale=half,
-                                npol=npol,ne=npol*10,x=es-width/2.,
-                                transform=transform,kernel=kernel,
-                                hodc_order=hodc_order,hodc_eta=hodc_eta)
-    # xs is the centred grid, so the requested energies go back out
-    return es,np.conjugate(ys)*half/np.pi # return correlator
+    mus = kpm.get_moments_vivj(mc/half,vi,vj,n=npol)
+    if extrapolate: mus = extrapolate_moments(chain,mus,
+            float(np.linalg.norm(vi)*np.linalg.norm(vj)))
+    return mus,width,half,npol,delta
 
 
+def extrapolate_moments(chain,mus,bound):
+    """The moments continued with the kpm_extrapolate settings of the
+    chain, bound the product of the norms of their two vectors"""
+    from ..algebra.kpmextrapolate import extrapolate_bounded
+    return np.asarray(extrapolate_bounded(mus,bound,
+            lambda m: kpm.extrapolate_moments(m,
+                fac=chain.kpm_extrapolate_factor,
+                extrapolation_mode=chain.kpm_extrapolate_mode)))
+
+
+def check_kpm_settings(self):
+    """The settings that the Hermitian KPM route of ED reads, checked
+    before any ground-state work"""
+    if getattr(self,"kpm_energy_truncate",False):
+        # Holzner's energy truncation and its ground-state-anchored
+        # window exist on the v3 and "python" DMRG routes only. This
+        # route always used the bandwidth-centred window, so under the
+        # flag it returned the untruncated curve bit for bit while
+        # v3/"python" computed a different one (2026-09-24b audit,
+        # finding 4), and below kpm_scale=1/2 a diverging one.
+        raise NotImplementedError(
+            "kpm_energy_truncate is not implemented on the ED KPM "
+            "route (it is implemented for itensor_version=3 and "
+            "itensor_version='python' DMRG only); this route always "
+            "uses the bandwidth-centred window. Set "
+            "kpm_energy_truncate=False, or use "
+            "submode='ED' for the exact spectrum. Note mode.py routes "
+            "to ED on its own when the requested C++ extension is "
+            "unavailable, or for itensor_version=3 on a chain with "
+            "fewer than 3 sites.")
+    kpm.validate_kpm_n_scale(getattr(self,"kpm_n_scale",1))
+    if getattr(self,"kpm_extrapolate",False):
+        from ..algebra import kpmextrapolate
+        kpmextrapolate.check_extrapolation_mode(
+            getattr(self,"kpm_extrapolate_mode","plain"))
+        kpmextrapolate.require_statsmodels()
+
+
+def dynamical_correlator_moments(self,name,T=0.,delta=1e-1):
+    """(mus,emin,emax,scale,n,delta) of the ED KPM route, those of
+    kpmdmrg.dynamical_correlator_moments: the moments <A^dag|T_k|B> that
+    submode="KPM" reconstructs, of the ground state (or the one of
+    set_gs()) or of the thermal state. emin carries the energy that
+    frequencies are measured from (kpmdmrg.BandEdge)."""
+    from ..cvm import check_delta
+    from ..kpmdmrg import BandEdge
+    check_delta(delta)
+    h = self.get_hamiltonian()
+    if not is_hermitian(h): raise NotImplementedError(
+        "get_dynamical_correlator_moments needs a Hermitian Hamiltonian")
+    check_kpm_settings(self)
+    A,B = [EDOperator(x,self).SO for x in name]
+    if T>0.:
+        from . import thermaldynamics as td
+        return td.thermal_moments(td.Ensemble(self,T),A,B,self,delta)
+    wf0 = self.get_gs_array()
+    e0 = self.lowest_energy()
+    mus,width,half,n,delta = kpm_moments(h,e0,wf0,A,B,self,delta)
+    origin = e0
+    if getattr(self,"_injected_state",False):
+        origin = np.real(np.vdot(wf0,h@wf0)/np.vdot(wf0,wf0))
+    return mus,BandEdge(e0,origin),e0+width,1./half,n,delta
 
 
 def dynamical_correlator_rootn(h,e0,wf0,A,B,delta=1e-1,
