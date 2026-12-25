@@ -21,22 +21,52 @@ OVERLAP_TOL = 1e-3
 _kept = weakref.WeakKeyDictionary()
 
 
-def members(self, mode="DMRG"):
+def levels_below(chain, dex, mode):
+    """(excitation energies, states) of the lowest eigenstates up to the first
+    one with an excitation energy of dex or more, in ascending order"""
+    from ..degeneracy import DEGENERACY_NMAX
+    from ..excited import space_dimension
+    dim = space_dimension(chain, mode=mode)
+    cap = DEGENERACY_NMAX if dim is None else min(DEGENERACY_NMAX, dim)
+    n = min(4, cap)
+    while True:
+        es, wfs = chain.get_excited_states(n=n, mode=mode)
+        es = np.real(np.array(es))
+        order = np.argsort(es)
+        ex = es[order] - es[order[0]]
+        if ex[-1] >= dex or n == cap:
+            break
+        n = min(2*n, cap)
+    if ex[-1] < dex and n != dim:
+        warnings.warn("get_dynamical_correlator: the lowest %d states all lie "
+                      "below dex=%g, and the average stops at them; use a "
+                      "temperature T instead" % (n, dex),
+                      RuntimeWarning, stacklevel=6)
+    return ex, [wfs[k] for k in order]
+
+
+def members(self, mode="DMRG", dex=None):
     """An orthonormal basis of the ground level, get_gs_manifold() on a copy
     of the chain, so that a state set by hand does not enter. Kept, so that
-    several pairs of operators cost one search."""
+    several pairs of operators cost one search. With dex the states with an
+    excitation energy below it, as (excitation energies, states) of
+    levels_below."""
     from .. import groundstate
     groundstate.require_hamiltonian(self)
     key = (mode, self.itensor_version, groundstate.solver_key(self),
-           repr(sorted((self.conserved_sector or {}).items())))
+           repr(sorted((self.conserved_sector or {}).items())), dex)
     kept = _kept.get(self)
     if kept is not None and kept[0] == key and kept[1] is self.hamiltonian:
         return kept[2]
     # a chain of spinons has the ground level of P H P and not of H
     chain = self._level_chain() if hasattr(self, "_level_chain") \
         else self.clone()
-    out = chain.get_gs_manifold(mode=mode)
-    S = np.array([[a.dot(b) for b in out] for a in out])
+    if dex is None:
+        out = wfs = chain.get_gs_manifold(mode=mode)
+    else:
+        ex, wfs = out = levels_below(chain, dex, mode)
+        wfs = [w for x, w in zip(ex, wfs) if x < dex or x == 0.]
+    S = np.array([[a.dot(b) for b in wfs] for a in wfs])
     off = np.max(np.abs(S - np.diag(np.diag(S))))
     if off > OVERLAP_TOL:
         warnings.warn("the members of the ground level have an overlap of "
@@ -47,25 +77,34 @@ def members(self, mode="DMRG"):
     return out
 
 
-def dynamical_correlator(self, mode="DMRG", **kwargs):
+def dynamical_correlator(self, mode="DMRG", dex=None, **kwargs):
     """(es, S(w)) averaged over the ground level, with the keywords of
-    get_dynamical_correlator"""
+    get_dynamical_correlator. With dex over the states with an excitation
+    energy below it, the average of mode="ED", submode="ED": equal weights,
+    each state measured from its own energy."""
     from .. import groundstate
     from ..capabilities import REFUSAL
     if kwargs.get("submode") == "SECTOR":
         raise REFUSAL("get_dynamical_correlator: submode=\"SECTOR\" measures "
                       "the ground state of one sector and not a state it is "
-                      "given; use manifold=True with another submode")
+                      "given; use manifold=True or dex= with another submode")
     if kwargs.get("return_poles"):
-        raise ValueError("get_dynamical_correlator: manifold=True returns the "
-                         "average of the curves, not their poles")
+        raise ValueError("get_dynamical_correlator: manifold=True and dex= "
+                         "return the average of the curves, not their poles")
     if kwargs.get("wf0") is not None:
-        raise ValueError("get_dynamical_correlator: manifold=True averages "
-                         "over the ground level, so it takes no state wf0=")
-    wfs = members(self, mode)
+        raise ValueError("get_dynamical_correlator: manifold=True and dex= "
+                         "average over the ground level, so they take no "
+                         "state wf0=")
+    if dex is None:
+        wfs = members(self, mode)
+    else:
+        from ..edtk.dynamics import check_dex_sensitivity
+        ex, wfs = members(self, mode, dex)
+        check_dex_sensitivity(ex, dex, delta=kwargs.get("delta"))
+        wfs = [w for x, w in zip(ex, wfs) if x < dex or x == 0.]
     if not self.is_hermitian(self.hamiltonian):
         if len(wfs) > 1:
-            raise REFUSAL("get_dynamical_correlator: manifold=True over a "
+            raise REFUSAL("get_dynamical_correlator: the average over a "
                           "degenerate level needs a Hermitian Hamiltonian, "
                           "whose level has an orthonormal basis")
         chain = groundstate.ground_state_clone(self)

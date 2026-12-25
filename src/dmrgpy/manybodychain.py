@@ -1684,7 +1684,12 @@ class Many_Body_Chain():
       manifold: True averages over a degenerate ground level, with the same
       weight for each member of get_gs_manifold(), on every submode but
       "SECTOR" (dynamicstk/groundlevel.py). The default (False) measures the
-      state of the chain."""
+      state of the chain.
+
+      dex: the average runs over all the states with an excitation energy
+      below dex, with equal weights, each measured from its own energy, on
+      the same submodes. The default is the state of the chain, and 1e-5 on
+      mode="ED", submode="ED". It has no effect on a state given by hand."""
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
@@ -1710,7 +1715,22 @@ class Many_Body_Chain():
           if T>0.: raise ValueError("get_dynamical_correlator: manifold=True "
                   "is the average at T=0; leave it out with T>0")
           from .dynamicstk import groundlevel
+          if kwargs.get("dex") is not None: raise ValueError(
+              "get_dynamical_correlator: manifold=True averages over the "
+              "ground level and dex= over the states below it; give one")
           return groundlevel.dynamical_correlator(self,mode=mode,**kwargs)
+      # submode="ED" of ED reads dex= itself, off the full spectrum
+      if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED"):
+          dex = kwargs.pop("dex",None)
+          # a state given by hand is the one measured, as submode="ED" does
+          given = kwargs.get("wf0") is not None or (
+                  getattr(self._ed_reader(),"_injected_state",False)
+                  if mode=="ED"
+                  else groundstate.state_supplied(self))
+          if dex is not None and not given:
+              from .dynamicstk import groundlevel
+              return groundlevel.dynamical_correlator(self,mode=mode,dex=dex,
+                                                      **kwargs)
       if T==0.: pass
       elif mode=="DMRG":
           from . import thermalmps

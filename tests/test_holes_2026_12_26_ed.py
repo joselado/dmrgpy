@@ -187,6 +187,27 @@ def test_distribution_of_both_solvers(version):
     assert np.max(np.abs(y[0] - y[1])) < 1e-2*np.max(np.abs(y[0]))
 
 
+@pytest.mark.parametrize("version", BACKENDS)
+def test_average_over_the_levels_below_dex(version):
+    """Two levels split by a weak field, against the sum of submode="ED" """
+    from dmrgpy import spinchain
+    c = spinchain.Spin_Chain(["S=1/2"]*5, itensor_version=version)
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + c.Sz[i]*c.Sz[i+1]
+            + 0.3*(c.Sx[i]*c.Sy[i+1] - c.Sy[i]*c.Sx[i+1]) for i in range(4))
+    c.set_hamiltonian(h + 0.02*sum(c.Sz))
+    c.maxm = c.kpmmaxm = 40
+    kw = dict(name=(c.Sx[0] + 1j*c.Sy[0], c.Sx[1] - 1j*c.Sy[1]), delta=DELTA,
+              es=ES, dex=0.1)
+    exact = c.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+    peak = np.max(np.abs(exact))
+    for submode, tol in (("INV", 1e-8), ("TD", 1e-2)):
+        y = c.get_dynamical_correlator(mode="ED", submode=submode, **kw)[1]
+        assert np.max(np.abs(y - exact)) < tol*peak
+    ed = c.get_dynamical_correlator(mode="ED", submode="KPM", **kw)[1]
+    mps = c.get_dynamical_correlator(submode="KPM", **kw)[1]
+    assert np.max(np.abs(ed - mps)) < 1e-2*np.max(np.abs(ed))
+
+
 def test_kernel_of_a_pair_with_a_neutral_part():
     """Sx + Sz at fixed Sz: three channels, each with the kernel asked for"""
     from dmrgpy import spinchain
