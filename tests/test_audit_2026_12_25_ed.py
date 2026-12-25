@@ -52,6 +52,12 @@ def test_ground_level_of_a_sector_is_averaged(flux):
         x = c.get_dynamical_correlator(mode="ED", submode="ED", name=pair,
                                        es=ES, delta=DELTA)[1]
         assert np.max(np.abs(x - y)) < 1e-9*np.max(np.abs(y))
+        # the same average over the states given one by one
+        ws = c.get_excited_states(n=members, mode="ED")[1]
+        x = np.mean([c.get_dynamical_correlator(
+            mode="ED", submode="ED", name=pair, es=ES, delta=DELTA, wf0=w)[1]
+            for w in ws], axis=0)
+        assert np.max(np.abs(x - y)) < 1e-9*np.max(np.abs(y))
 
 
 def test_ground_level_of_a_spinon_chain_is_averaged():

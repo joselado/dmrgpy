@@ -42,28 +42,28 @@ def changes_charge(self, name):
     return not all(keeps(op) for op in name)
 
 
-def without_sector(self, mode, submode=None):
+def without_sector(self, mode, submode=None, wf0=None):
     """A copy of the chain with no conserved sector whose ground state is
-    the one of the sector."""
+    the one of the sector, or on ED the state wf0 of the sector."""
     if submode == "EX":
         # its lowest states would be those of every sector
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
             "a pair that changes the charge needs the lowest states of "
             "another sector; submode=\"SECTOR\" sums over those")
-    wf = self.get_gs(mode=mode) # a free read on a solved chain
+    if wf0 is None: wf0 = self.get_gs(mode=mode) # free on a solved chain
     out = self.clone()
     out.set_conserved_sector()
     if mode == "DMRG":
         # a clone starts with no state: without this it would solve for the
         # global ground state
-        out.set_gs(out.import_mps(wf))
+        out.set_gs(out.import_mps(wf0))
         return out
     from .edtk.edchain import State
-    cols = self._ed_reader()._sector_cols
-    obj = out._ed_reader()
-    v = np.zeros(obj.sector_dimension(), dtype=np.asarray(wf.v).dtype)
-    v[cols] = np.asarray(wf.v).reshape(-1)
+    ed, obj = self._ed_reader(), out._ed_reader()
+    u = np.asarray(ed.state_vector(wf0, "wf0=")).reshape(-1)
+    v = np.zeros(obj.sector_dimension(), dtype=u.dtype)
+    v[ed._sector_cols] = u
     out.set_gs(State(v, obj))
     return out
 
@@ -79,7 +79,9 @@ def correlator(self, mode, **kwargs):
             kw = {k: v for k, v in kwargs.items()
                   if k not in ("submode", "wf0")}
             return _lehmann_ed(self, **kw)
-    return without_sector(self, mode, kwargs.get("submode")
+    # a state wf0= of the sector goes to the full space with the copy
+    wf0 = kwargs.pop("wf0", None) if mode == "ED" else None
+    return without_sector(self, mode, kwargs.get("submode"), wf0=wf0
                           ).get_dynamical_correlator(mode=mode, **kwargs)
 
 
