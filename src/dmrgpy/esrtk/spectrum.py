@@ -1393,6 +1393,12 @@ def _move_weights(U, Uo, p):
     return q
 
 
+def _residuals(Hs, U, th, res, tol):
+    """(H - th)|u> of the Ritz states U whose residual is above tol"""
+    loose = res > tol
+    return Hs @ U[:, loose] - U[:, loose]*th[loose][None, :]
+
+
 def _check_finals(need, res, ritz_tol, nkry):
     bad = need & (res > ritz_tol)
     if np.any(bad):
@@ -1626,13 +1632,19 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     negligible), and the emax it needs. The states that carry some and have
     not started the closing space yet start it again, together with the
     residuals of the Ritz states below the new emax, until no new state
-    carries population, one pass per photon."""
+    carries population, one pass per photon. This is done up to
+    algebra.maxsize states, where the space is at worst the whole one:
+    above, following the weak populations of a 12-spin chain filled most of
+    its 4096 states, for a change of 3e-6 of the curve, so the band stays
+    emax there and followed is False on the result (esrstm warns)."""
     w = _weights(chain, site_weights)
     edobj = chain.get_ED_obj()
     Hs = sp.csr_matrix(edobj.get_hamiltonian())
     if edkondo._imag_is_zero(Hs):
         Hs = _part(Hs, np.real)
     dim = Hs.shape[0]
+    if dim > algebra.maxsize:
+        follow = None
     # every eigenstate below the window, into which the upper state of a
     # line relaxes, and every populated one (a 4-spin chain with an empty
     # Sz = -2 level below a line was 2.1e-2 of its peak off without it)
@@ -1694,6 +1706,14 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
             if carry is not None: # the weights on the new Ritz states
                 carry = _move_weights(U, Uo, carry)
             popm, need = _ed_lines(e, Vm, res, epop, kT, window, carry)
+            if carry is not None and np.any(res[need] > ritz_tol):
+                # the closing space converges its own part of H only, so the
+                # residuals of the new final states start it once more
+                seeds, rest = U[:, :0], _residuals(Hs, U, theta[cand], res,
+                                                   ritz_tol)
+                continue
+            _check_finals(need, res, ritz_tol, nkry)
+        elif carry is not None:
             _check_finals(need, res, ritz_tol, nkry)
         del Q2
         Dm = _transform(Dop, U)
@@ -1710,6 +1730,7 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
         out.sigma_measured = res
         out.emax = emax
         out.complete = len(e) == dim
+        out.followed = follow is not None
         if follow is None or out.complete:
             break
         carry, top = follow(out)
@@ -1728,7 +1749,6 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
             e = theta[cand] - theta[cand[0]]
             Vm = _transform(Vs, U)
             popm, need = _ed_lines(e, Vm, res, epop, kT, window, carry)
-        loose = res > ritz_tol
-        rest = Hs @ U[:, loose] - U[:, loose]*theta[cand[loose]][None, :]
+        rest = _residuals(Hs, U, theta[cand], res, ritz_tol)
     _ed_guard(Hs, Vs, ops, U, e, theta[cand[0]], K, need, emax, kT)
     return out

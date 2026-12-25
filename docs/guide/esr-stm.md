@@ -205,8 +205,8 @@ small enough; the call warns otherwise. The keywords are:
   started from $V|m\rangle$ of every populated state $m$, as in
   [Larger clusters at finite temperature](kondo.md#larger-clusters-at-finite-temperature).
   Use it when few states are populated and many lie in the window. With
-  `mode="DMRG"` it takes a weak drive only: the states that a second photon
-  reaches are left out, and the call warns.
+  `mode="DMRG"`, and on a cluster above 2000 states, it is for a weak drive:
+  the states that a second photon reaches are left out, and the call warns.
 - `method="floquet"`: the driven master equation of the density matrix,
   without the secular and rotating-wave approximations, on `mode="ED"`
   with up to 64 states. It is the reference for close lines.

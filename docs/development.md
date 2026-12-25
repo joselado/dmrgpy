@@ -11121,11 +11121,14 @@ The pieces:
   finds states. When the solved states are all those of the space
   (`spectrum.SolvedStates.complete`, against `excited.space_dimension`)
   there is nothing to miss, and it neither raises nor warns. The ED Krylov
-  route follows the drive too (`follow=` of `ed_krylov_spectrum`), with
-  the accuracy of the eigenstate route on spins 1 to 5/2 and on chains of 4
-  to 8 spins. The DMRG Krylov route keeps the free-spin band, since each
-  photon more would need its own tangent spaces, and it warns by the same
-  rule. T1
+  route follows the drive too (`follow=` of `ed_krylov_spectrum`), up to
+  `algebra.maxsize` states, with the accuracy of the eigenstate route on
+  spins 1 to 5/2 and on chains of 4 to 10 spins. Above that size it keeps
+  the free-spin band: on 12 spins, following the states above p_cut filled
+  3861 of the 4096 states with final states still loose, for a curve that
+  is 2.6e-6 of its peak off without it. The DMRG Krylov route keeps the
+  free-spin band too, since each photon more would need its own tangent
+  spaces. Both warn by the same rule. T1
   and T2 are those of the tip spin: the Korringa scale is divided by
   `site_weights[site]` when it is positive (`rates.korringa_scale(weight=)`),
   so only the ratios of the weights matter, and a tip weight of 0 keeps the

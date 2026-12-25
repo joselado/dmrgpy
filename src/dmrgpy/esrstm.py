@@ -134,17 +134,16 @@ def _mps_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
     return spec, lines, emax
 
 
-def _warn_band(chain, V, spec, lines, emax, f, h, T1, T2, rabi, submode):
+def _warn_band(spec, lines, emax, f, h, band, submode):
     """Warn when the kept band, up to emax, holds less than
-    lineshape.BAND_WARN of the band the drive needs above the highest state
-    that can carry population, the band _ed_band keeps: on mode="DMRG" it
-    ends at the highest state solved, and submode="KRYLOV" keeps the band of
-    a free spin, since each photon more would need its own Krylov space.
-    Every state of the space is enough for any drive."""
+    lineshape.BAND_WARN of band, the lineshape.band_margin the drive needs
+    above the highest state that can carry population, which _ed_band keeps:
+    on mode="DMRG" it ends at the highest state solved, and
+    submode="KRYLOV" keeps the band of a free spin there and on a large ED
+    space, since each photon more would need its own Krylov space. Every
+    state of the space is enough for any drive."""
     if spec.complete:
         return
-    band = lineshape.band_margin(T1, T2, rabi,
-                                 _mps_operator_norm(chain, V, spec))
     fmax = float(np.max(f))
     top = lines.carry_top/h # GHz above the lowest state
     kept = emax/h - top - fmax # GHz kept above the window, from top
@@ -302,6 +301,8 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
                                            follow=follow)
         lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
                                 tip_weight=tip_weight)
+        if not spec.followed: # a space above algebra.maxsize
+            _warn_band(spec, lines, emax, f, h, band, submode)
     elif mode == "ED":
         spec, lines = _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut,
                                f_ref, tip_weight,
@@ -329,7 +330,8 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
             lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut,
                                     f_ref, tip_weight=tip_weight)
     if mode == "DMRG":
-        _warn_band(chain, V, spec, lines, emax, f, h, T1, T2, rabi, submode)
+        _warn_band(spec, lines, emax, f, h, lineshape.band_margin(
+            T1, T2, rabi, _mps_operator_norm(chain, V, spec)), submode)
         if spec.charges is not None:
             spec.charges.warn()
     if method == "rates":
@@ -416,8 +418,9 @@ class ESRSpectrumMixin():
               On mode="ED" every eigenstate below the window, one block
               Krylov space of nkry blocks (default 100) from V|m>, and a
               closing one from S^a_k|n> and V|n> of the states below the
-              window, of the final states of the window lines and of the
-              states the drive populates. On mode="DMRG"
+              window, of the final states of the window lines and, up to
+              2000 states, of the states the drive populates (a larger
+              space warns when the drive needs them). On mode="DMRG"
               (itensor_version 3 and "python") the nstates lowest DMRG
               states must reach the populated states and every state below
               the window, and the Krylov space of nkry steps (default 600)
