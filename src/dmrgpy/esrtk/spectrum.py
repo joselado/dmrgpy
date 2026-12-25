@@ -137,12 +137,16 @@ CLOSE_GROWTH = 1.25
 # sees a missing state below emax for sure only when its weight brings a
 # Ritz value below emax in GUARD_STEPS steps. The chains that pin it
 # (tests/test_audit_2026_11_21_esr_krylov.py) exhaust their Hilbert space.
-# On DMRG the guard runs only when H conserves a charge that S^+_k changes
-# (_sector_blocked).
+# On DMRG the guard runs only when H conserves a charge that S^+_k changes,
+# or the total spin along any axis (_sector_blocked).
 GUARD_TOL = 1e-6
 GUARD_STEPS = 6
 GUARD_WITNESSES = 6
 GUARD_SEED = 20261121
+# The search for a direction n with [H, n.S_tot] = 0 (_conserves_a_spin_axis):
+# a term of H that breaks it by about 1e-6 of H times the total spin is seen
+AXIS_SEED = 20261225
+AXIS_TOL = 1e-12
 # A Lanczos recurrence of the guard stops when its next coupling is below
 # LANCZOS_BREAK of the largest entry of its tridiagonal matrix so far, and
 # the ED guard runs its Lanczos recurrences GUARD_CHUNK columns at a time
@@ -991,18 +995,65 @@ def _mps_lanczos(chain, Hop, r, steps):
 
 def _sector_blocked(chain, ops):
     """Whether H conserves a charge of the site types (Sz, Nf) that one of
-    the operators ops changes: the tangent spaces of the populated states
+    the operators ops changes, or the total spin along any axis
+    (_conserves_a_spin_axis): the tangent spaces of the populated states
     then stay in the sectors V reaches from them, and the relaxation
     partners in the sectors next to those are never in them"""
     from ..multioperatortk import charge
     names = charge.conserved_qn_names(chain, chain.hamiltonian)
-    if not names:
-        return False
     for op in ops:
+        if not names: break
         q = charge.multioperator_charge(chain, op, names)
         if q is None or any(x != 0 for x in q):
             return True
-    return False
+    return len(ops) > 0 and _conserves_a_spin_axis(chain)
+
+
+def _conserves_a_spin_axis(chain):
+    """Whether [H, n.S_tot] = 0 for some direction n, for instance a field
+    along x or along a tilted tip moment: the Gram matrix of the three
+    vectors [H, S^a_tot]|r>, |r> a random MPS (seed AXIS_SEED) and nothing
+    truncated, then has a null vector n (below AXIS_TOL of the products it
+    is a difference of)."""
+    s = chain._session
+    Ws = [np.asarray(x) for x in _mpo_site_arrays(
+        chain, s.H if chain.itensor_version == "python"
+        else s.hamiltonian_mpo())]
+    rng = np.random.default_rng(AXIS_SEED)
+    r = []
+    for l, W in enumerate(Ws):
+        shape = (1 if l == 0 else 2, W.shape[1], 1 if l == len(Ws) - 1 else 2)
+        A = rng.standard_normal(shape) + 1j*rng.standard_normal(shape)
+        r.append(A/np.linalg.norm(A))
+
+    def apply(W, As):
+        out = []
+        for w, A in zip(W, As):
+            T = np.einsum("aijb,xjy->axiby", w, A)
+            a, x, i, b, y = T.shape
+            out.append(T.reshape(a*x, i, b*y))
+        return out
+
+    def overlap(As, Bs):
+        E = np.ones((1, 1))
+        for A, B in zip(As, Bs):
+            E = np.einsum("xy,xib->yib", E, A.conj())
+            E = np.einsum("yib,yic->bc", E, B)
+        return E[0, 0]
+
+    Hr = apply(Ws, r)
+    left, right = [], []
+    for ops in (chain.Sx, chain.Sy, chain.Sz):
+        M = [np.asarray(x) for x in _mpo_site_arrays(
+            chain, s.build_operator(sum(list(ops)).to_terms()))]
+        left.append(apply(Ws, apply(M, r)))
+        right.append(apply(M, Hr))
+    v = left + right
+    G = np.array([[overlap(a, b) for b in v] for a in v])
+    C = G[:3, :3] - G[:3, 3:] - G[3:, :3] + G[3:, 3:]
+    # n is real, so n^T C n sees the real part of C only
+    low = np.linalg.eigvalsh(np.real(0.5*(C + C.conj().T)))[0]
+    return bool(low <= AXIS_TOL*np.real(np.trace(G)))
 
 
 def _mps_guard(chain, spec, Hop, e0, finals, V, w, emax, kT):
@@ -1014,14 +1065,14 @@ def _mps_guard(chain, spec, Hop, e0, finals, V, w, emax, kT):
     lowest kept state.
 
     It runs only when H conserves a charge of the site types that S^+_k
-    changes (_sector_blocked), the case where whole sectors of partners
-    are out of reach. Without such a charge (a transverse field anywhere in
-    H) the tangent spaces reach the partners, and those above the margin
+    changes, or the total spin along some axis (_sector_blocked), the case
+    where whole sectors of partners are out of reach. Without them (a field
+    that turns from site to site) the tangent spaces reach the partners, and those above the margin
     are kept when converged and dropped otherwise, by design (1.1e-6 of the
     peak on 10 spins); the guard would count the dropped ones as missing,
     and how often that would refuse a chain of the plan is not measured.
-    A conserved quantity that is not a charge of the site types (Sx_tot
-    for a field and a tip along x, a mirror of the chain) is not seen."""
+    A conserved quantity of another kind (a mirror of the chain) is not
+    seen."""
     from ..mps import MPS
     from ..multioperatortk.staticoperator import StaticOperator
     idx = np.flatnonzero(finals)
