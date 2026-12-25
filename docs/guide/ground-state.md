@@ -245,6 +245,10 @@ fc.promote_to_dense()                    # same state, no sector
 wf = fc.applyoperator(fc.C[3], fc.get_gs())   # c_3 |GS_N>, now with 5 fermions
 ```
 
+Change `maxm` and the other settings before this step. A change after it makes
+the next `gs_energy()` solve again, now in the full space, and the state can
+leave the sector.
+
 Two ground states with $N$ and $N-1$ fermions, both converted this way, can
 be compared directly. This gives for example the photoemission weight
 $Z_i=|\langle\mathrm{GS}_{N-1}|c_i|\mathrm{GS}_N\rangle|^2$

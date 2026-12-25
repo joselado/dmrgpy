@@ -6,7 +6,8 @@ import pickle
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy import (cppext, fermionchain, groundstate, spinchain,
+                    timedependent)
 
 BACKENDS = ["python", 3]
 
@@ -160,3 +161,107 @@ def test_a_set_state_in_a_wrong_block_is_left_by_the_next_solve(route):
         assert fc.gs_energy() == pytest.approx(e, abs=1e-6)
     else:
         assert fc.gs_energy(reconverge=True) == pytest.approx(e, abs=1e-6)
+
+
+@pytest.mark.parametrize("version,step", [("python", "reconverge"),
+                                          (3, "switch"), (3, "maxm")])
+def test_sector_measures_the_state_that_the_chain_kept(version, step,
+                                                       monkeypatch):
+    """A chain solved at Nf=2 and promoted, where the ground state has three
+    fermions, and swept once more: the spectrum of SECTOR was that of three
+    fermions, also where the chain still held two"""
+    _skip(version)
+    monkeypatch.setattr(groundstate, "BLOCK_PROBES", 0) # keep it at Nf=2
+    n = 5
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = sum(fc.Cdag[i]*fc.C[i+1] for i in range(n-1))
+    fc.set_hamiltonian(h + h.get_dagger()
+                       + 0.7*sum(fc.N[i]*fc.N[i+1] for i in range(n-1))
+                       - 1.2*sum((1 + 0.2*i)*fc.N[i] for i in range(n)))
+    fc.set_conserved_sector(Nf=2)
+    fc.gs_energy()
+    fc.promote_to_dense()
+    fc.gs_energy()
+    if step == "reconverge":
+        fc.gs_energy(reconverge=True)
+    elif step == "maxm":
+        fc.maxm = 40
+    else:
+        fc.setup_python()
+    y = [fc.get_dynamical_correlator(name=(fc.C[1], fc.Cdag[1]), delta=0.2,
+                                     es=np.linspace(-6., 6., 61),
+                                     submode=s)[1] for s in ("SECTOR", "CVM")]
+    assert np.abs(y[0] - y[1]).max() < 1e-3*np.abs(y[1]).max()
+
+
+def test_sector_refuses_a_set_state_on_an_ed_chain():
+    """The highest level of the Sz=0 sector set on an ED chain: the spin
+    spectral function was that of the lowest one"""
+    sc = _spins("python", n=4, mode="ED")
+    w = [x for x in sc.get_excited_states(n=16)[1]
+         if abs(sc.vev(sum(sc.Sz), wf=x)) < 1e-6][-1]
+    sc.set_gs(w)
+    with pytest.raises(NotImplementedError):
+        sc.get_spin_spectral_function(i=1)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_set_state_survives_a_convergence_check(version):
+    """The evolution of a set state at maxm 32 and 64, and maxm back: the next
+    correlator is that of the set state, not of the ground state"""
+    n, es, delta = 5, np.linspace(-6., 6., 61), 0.3
+    sc = _spins(version, n=n)
+    sc.maxm = 32
+    x = _spins(version, n=n, bx=2.).get_gs()
+    sc.set_gs(x)
+    e, m = sc.gs_energy(), sc.vev(sc.Sx[2]).real
+    ed = _spins(version, n=n, mode="ED", bx=2.).get_gs()
+    ref = _spins(version, n=n, mode="ED")
+    ref.set_gs(ed)
+    for m0 in (32, 64):
+        sc.maxm = m0
+        timedependent.evolve_and_measure(sc, operator=sc.Sz[0], wf=x, nt=2)
+    sc.maxm = 32
+    y, z = [c.get_dynamical_correlator(name=(c.Sz[2], c.Sz[2]), es=es,
+                                       delta=delta, submode="CVM")[1]
+            for c in (sc, ref)]
+    assert np.abs(y - z).max() < 1e-4*np.abs(z).max()
+    assert sc.gs_energy() == pytest.approx(e, abs=1e-10)
+    assert sc.vev(sc.Sx[2]).real == pytest.approx(m, abs=1e-10)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_solve_leaves_the_block_of_the_state_kept(version):
+    """A field sweep with restart=False down from the polarized state, and a
+    state promoted out of Sz=3/2 with maxm raised after it. The sweeps stayed
+    in the old Sz, with no warning"""
+    sc = _spins(version, bz=0.4)
+    h = sc.hamiltonian
+    for b in (4., 1.2, 0.):
+        sc.set_hamiltonian(h + b*sum(sc.Sz), restart=False)
+        assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"),
+                                               abs=1e-6)
+    sc.set_conserved_sector(Sz=3)
+    sc.gs_energy()
+    sc.promote_to_dense()
+    assert sc.gs_energy() > sc.gs_energy(mode="ED") + 0.5 # still kept
+    sc.maxm = 40
+    assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"), abs=1e-6)
+
+
+def test_kpm_window_after_a_solve_that_kept_the_block_of_its_start():
+    """gs_energy(wf0=w) from the polarized state stays there on "python", and
+    its energy was the lower band edge of KPM: the moments of S^x, which goes
+    below it, diverged"""
+    sc = _spins("python", n=6, bz=0.2)
+    sc.set_conserved_sector(Sz=6)
+    w = sc.promote_mps(sc.get_gs())
+    sc.set_conserved_sector()
+    k = dict(name=(sc.Sx[2], sc.Sx[2]), es=np.linspace(-5., 5., 101),
+             delta=0.2, submode="KPM")
+    e = sc.gs_energy(wf0=w)
+    assert e == pytest.approx(1.25 + 0.1, abs=1e-6)
+    y = sc.get_dynamical_correlator(**k)[1]
+    sc.set_gs(w) # the same state, with the edge of a solve of its own
+    z = sc.get_dynamical_correlator(**k)[1]
+    assert np.abs(y - z).max() < 1e-4*np.abs(z).max()
