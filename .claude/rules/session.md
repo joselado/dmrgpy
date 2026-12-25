@@ -74,6 +74,7 @@ paths:
   - "tests/test_audit_2026_12_25_cppdelta.py"
   - "tests/test_audit_2026_12_25_excited.py"
   - "tests/test_audit_2026_12_25_review_two.py"
+  - "tests/test_audit_2026_12_25_nstatic.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -466,6 +467,19 @@ below.
   `groundstate.ground_state_clone` and not `clone()`, which keeps a state of
   `set_gs()` on ED
   (`test_audit_2026_12_25_review_two.py::test_sector_gap_on_ed_after_a_set_state`).
+- `get_rdm` at T=0 is the contraction of the exported site arrays
+  (`densitymatrix._dms_of_arrays`), the same one as at T>0. Do NOT go back to
+  the session's `reduced_dm`, which leaves the Jordan-Wigner string out of the
+  parity-odd elements; only v2, which exports no arrays, still uses it
+  (`test_audit_2026_12_25_nstatic.py::test_rdm_of_a_state_that_mixes_the_parity`).
+- The one-sweep correlation matrix is that of the spinless sites in their
+  order; `correlationentropy._C_of_sites` checks that the chain's C is that
+  list. Do NOT decide it from the class
+  (`test_audit_2026_12_25_nstatic.py::test_correlation_matrix_of_every_chain_with_electrons`).
+- A profile may drop an operator by its charge only for a state of the sector.
+  With `wf=` the state is read by `vev()` before a list of zeros is returned
+  (`correlator._measured_parts`,
+  `test_audit_2026_12_25_nstatic.py::test_a_profile_refuses_a_state_from_outside_the_sector`).
 
 ## The rules in full
 

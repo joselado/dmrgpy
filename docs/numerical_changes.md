@@ -7421,3 +7421,19 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `evolution_ABA(wf=)` in a conserved sector with A or B that changes the
   charge: the values have the factor <wf|wf>, as for a pair that keeps the
   charge. Nothing changes for a normalized `wf`.
+- `get_rdm(i)` at T=0 of a fermionic state that mixes the parity (a term linear
+  in C, or two degenerate parities as in a Kitaev chain), on ED, v3, `"python"`
+  and `julia_live`: the elements between local states of different parity carry
+  the string of the sites left of i. `rho[1,0]` is <C_i> (site 2 of a 4-site
+  chain: 0.14439, it was -0.29848), and the eigenvalues give `get_site_entropy`
+  (0.65021, it was 0.50178). On an 8-site Kitaev chain the entropy of site 3
+  was 0.0006 for 0.6931. A state of definite parity, spins and site 0 do not
+  change (`tests/test_audit_2026_12_25_nstatic.py`).
+- `get_onsite_pairing`, `get_pairing` and every profile whose operators all
+  change a charge of the sector: a state `wf=` with weight outside the sector
+  raises ValueError, as in `vev`; it returned exact zeros. With `npow=` other
+  than 1 an operator that leaves the sector (Sx at fixed Sz) raises too; it
+  counted as zero.
+- `get_correlation_matrix()` answers without `operators=` on `Majorana_Chain`,
+  on `Spinon_Chain` at T=0 and on subclasses of `Fermionic_Chain`; it raised
+  ValueError.
