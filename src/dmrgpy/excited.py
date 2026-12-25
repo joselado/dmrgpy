@@ -118,7 +118,7 @@ def _scale(self,energies):
     return energy_scale(self,np.real(energies[0]) if len(energies) else None)
 
 
-def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
+def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):
     """
     Excited states via the in-process pybind11 extension
     (mpscpp2/chain_session.h's Chain::excited_states). The "noise" kwarg is
@@ -127,6 +127,9 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     read the (differently spelled) key "moise" for the Sweeps object, so
     that kwarg never actually affected anything even before this backend
     was removed -- not reproducing a pre-existing no-op.
+
+    The last _nextra of the n states are additions of the caller, and
+    "python" returns fewer when it finds no state for them.
     """
     from .groundstate import require_two_site
     require_two_site(self,"The DMRG excited-state search")
@@ -152,11 +155,12 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
                                    sweep_noise(self))
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    kw = dict(nextra=_nextra) if self.itensor_version=="python" else {}
     energies,fluctuations,handles = self._session.excited_states(
-            n,scale,self.excited_gram_schmidt)
+            n,scale,self.excited_gram_schmidt,**kw)
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
     _warn_repeated_states(self,energies,handles)
-    if self.itensor_version==3 and self._session.excited_open():
+    if self.itensor_version in (3,"python") and self._session.excited_open():
         warnings.warn("excited_states: solves for further states of the "
                 "sector kept ending below the highest level returned, so a "
                 "level may be missing: ask for more states, or fix every "
@@ -449,7 +453,7 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
         # left it through the charge penalty and raised for a legal n
         # (n=6 of the 6 states of Nf=2 on 4 spinless sites)
         nsolve = n+2 if (dim is None or dim<=0) else min(n+2,dim)
-        es,ws = get_excited_states_dmrg(self,n=nsolve,**kwargs) # compute
+        es,ws = get_excited_states_dmrg(self,n=nsolve,_nextra=nsolve-n,**kwargs)
         ws = gram_smith(ws) # orthogonalize the MPS
         ws = remove_none(ws) # remove None wavefunctions
         ne = len(ws) # number of states

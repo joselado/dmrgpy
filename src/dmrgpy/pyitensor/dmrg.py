@@ -459,6 +459,9 @@ DAVIDSON_NITER = 4
 # (100 sites at maxm 128, 40-site Hubbard at maxm 64) the cost is within the
 # noise of the timing (test_frozen_spin_charge.py).
 FRESH_SWEEP_LANCZOS = 10
+# and those of the slow sweeps of dmrg_excited: two vectors, the state and H
+# on it, as one Davidson step
+SLOW_SWEEP_LANCZOS = 2
 # The excited-state (overlap-penalized) solve needs more on its last sweeps:
 # with 4 or 8 steps the excited-state tests missed ED by up to 3e-4 and lost
 # orthogonality at 2.6e-5, while 20 steps with a 1e-8 residual stop reach ED.
@@ -1343,11 +1346,12 @@ class _PenalizedSchedule:
     """The sweeps of an excited-state solve and the rule that ends them,
     shared by dmrg_excited and the block route (qndmrg.py). Iterating gives
     (sweep index, maxdim, cutoff, noise, niter, Davidson budget) per sweep,
+    the slow ones first with budget None,
     and after each one done() takes the local eigenvalues of its bonds. The
     rule is described in dmrg_excited's docstring (stop_scale)."""
 
-    def __init__(self, sweeps, stop_scale=None, record=None):
-        self.sweeps, self.record = sweeps, record
+    def __init__(self, sweeps, stop_scale=None, record=None, slow=0):
+        self.sweeps, self.record, self.slow = sweeps, record, slow
         self.scale = None if stop_scale is None else abs(float(stop_scale))
         self.stop_tol = (EXCITED_STOP_TOL * self.scale
                          if self.scale is not None and EXCITED_STOP_TOL
@@ -1359,6 +1363,10 @@ class _PenalizedSchedule:
         nsweep = self.sweeps.nsweep
         extra = (int(EXCITED_EXTRA_FACTOR * nsweep)
                  if self.stop_tol is not None and EXCITED_EXTEND_TOL else 0)
+        for k in range(self.slow):
+            maxdim, cutoff, noise, niter = self.sweeps.at(0)
+            self.budget = None
+            yield k, maxdim, cutoff, noise if k == 0 else 0.0, niter, None
         for k in range(nsweep + extra):
             # past the schedule (see EXCITED_EXTEND_TOL): only a state
             # whose last scheduled sweep still moved goes on
@@ -1369,11 +1377,14 @@ class _PenalizedSchedule:
             maxdim, cutoff, noise, niter = self.sweeps.at(min(k, nsweep - 1))
             self.budget = (_penalized_budget(k, nsweep) if k < nsweep
                            else DAVIDSON_NITER_PENALIZED)
-            yield k, maxdim, cutoff, noise if k == 0 else 0.0, niter, self.budget
+            yield (k + self.slow, maxdim, cutoff,
+                   noise if k + self.slow == 0 else 0.0, niter, self.budget)
             if self.quiet_pairs >= EXCITED_STOP_PAIRS:
                 return
 
     def done(self, bonds):
+        if self.budget is None:  # a slow sweep
+            return
         self.change = None
         if self.prev is not None:
             self.change = max(abs(a - b) for a, b in zip(bonds, self.prev))
@@ -1389,7 +1400,8 @@ class _PenalizedSchedule:
 
 
 def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
-                 penalty=None, stop_scale=None, record=None, shift=0.0):
+                 penalty=None, stop_scale=None, record=None, shift=0.0,
+                 slow=0):
     """Two-site DMRG penalized against overlap with `penalty_states` (each
     weighted by `weight`) -- mirrors chain_session.h's
     dmrg(psi1,H_,wfs,sweeps,args-with-Weight) overload, used by
@@ -1466,7 +1478,15 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     unchanged on a device backend. record, when a list, gets one entry per
     sweep run: the largest change of a local eigenvalue against the
     previous sweep (None for the first one). shift is the constant of H,
-    as in dmrg()."""
+    as in dmrg().
+
+    slow puts that many sweeps of SLOW_SWEEP_LANCZOS steps per bond before
+    the schedule, the noise in their first one, and the first sweep of the
+    schedule is then a plain one. They are for an H that conserves a charge
+    its sector does not fix: with more steps the first bonds settle for one
+    value of that charge while the rest of the chain is still random, and no
+    later sweep leaves it. The slow sweeps keep all the values in the state
+    until their environments are good, and are not in record."""
     global _NOISE_RNG
     _NOISE_RNG = np.random.default_rng(0) # as in dmrg()
     _start_at_site_one(psi, penalty)
@@ -1474,9 +1494,12 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     k_states = len(penalty_states)
     charge_penalty = penalty
     energy = None
-    schedule = _PenalizedSchedule(sweeps, stop_scale, record)
+    schedule = _PenalizedSchedule(sweeps, stop_scale, record, slow)
     for sweep_i, maxdim, cutoff, noise, niter, budget in schedule:
         bonds = []
+        # the steps of a Lanczos solve, None for a Davidson one
+        lanczos = (SLOW_SWEEP_LANCZOS if sweep_i < slow
+                   else FRESH_SWEEP_LANCZOS if sweep_i == 0 else None)
 
         if sweep_i == 0:
             # Only the first sweep builds the right environments from
@@ -1506,7 +1529,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
                 budget=budget, shift=shift, noise=noise,
-                lanczos=FRESH_SWEEP_LANCZOS if sweep_i == 0 else None)
+                lanczos=lanczos)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
                                    gram=_DMRG_SPLIT_GRAM)
@@ -1531,7 +1554,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             energy, theta = _local_ground_state_penalized(
                 L, Lbra, R, Rbra, H, psi, i, niter, projs, weight, pen,
                 budget=budget, shift=shift, noise=noise,
-                lanczos=FRESH_SWEEP_LANCZOS if sweep_i == 0 else None)
+                lanczos=lanczos)
             bonds.append(energy)
             _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
                                    gram=_DMRG_SPLIT_GRAM)
