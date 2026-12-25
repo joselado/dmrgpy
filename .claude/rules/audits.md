@@ -199,9 +199,8 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   on a superconductor has no NRG route.
 - **The evolution of a density matrix** can miss a truncation error of about
   1e-3 with no warning (8 fermions with loss at maxm 24), and its cost on 12
-  sites was not measured. Two-time correlators of an open system, a thermal
-  start, three-site terms of an infinite chain and its dynamical correlators at
-  T > 0 are holes whose pieces exist.
+  sites was not measured. Two-time correlators of an open system and a thermal
+  start are holes whose pieces exist.
 - **Infinite chains.** `vx_dominant_pair` and `ic_dominant_fixed_point` of v3
   see one vector of a degenerate eigenvalue, so their degeneracy test is not
   certain; `summps` does not rely on it any more. `get_correlation_length` of

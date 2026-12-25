@@ -318,7 +318,11 @@ ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
   `n_window` and `x_values` separately.
   `connected=True` (default) subtracts $\langle O_i\rangle\langle O_j\rangle$.
   It returns the one-sided Fourier transform, unlike a finite chain, so
-  take the real part of `Skw` for the spectral function.
+  take the real part of `Skw` for the spectral function. With `T=0.5` the
+  average is that of the thermal state at this temperature
+  ([Thermal averages](#thermal-averages)), and `ict.maxm` is the bond
+  dimension of that state. The spectrum then has weight at negative
+  $\omega$ too, smaller by $e^{-|\omega|/T}$.
 
 See `examples/idmrg/td_dynamical_correlator` for both.
 

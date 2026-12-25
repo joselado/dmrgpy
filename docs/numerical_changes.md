@@ -7502,6 +7502,7 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   VUMPS on an internal copy and warn. They raised NotImplementedError.
 - `td_dynamical_correlator` and `local_excitation_gap` run on a VUMPS state,
   the default, for any cell. They raised NotImplementedError.
+- `td_dynamical_correlator(..., T=)` gives the correlator of the thermal state.
 - `td_dynamical_correlator` on v3 with `gs_method="idmrg"` raises `n_window`,
   with a warning, when `x_values` reach outside the window. It raised
   RuntimeError.

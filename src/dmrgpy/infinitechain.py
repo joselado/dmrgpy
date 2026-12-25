@@ -2955,7 +2955,7 @@ class Infinite_Many_Body_Chain:
     def td_dynamical_correlator(self, opname_i, p_i, opname_j, n_window,
                                  dt=0.1, nt=200, x_values=None,
                                  maxdim=60, cutoff=1e-10, niter=50,
-                                 connected=True, **kwargs):
+                                 connected=True, T=0., **kwargs):
         """Real-time dynamical correlator `S(k,omega)` of the infinite
         chain, via infinite-boundary-condition (IBC) window time evolution
         (Binder and Barthel, "Infinite boundary conditions for
@@ -3003,6 +3003,15 @@ class Infinite_Many_Body_Chain:
         lie inside the window, so `n_window` is raised, with a warning, when
         `x_values` reach further; the other routes pad the window with
         unevolved unit-cell copies.
+
+        **Temperature.** `T > 0` gives the thermal correlator
+        `Tr[rho A_x(t) B_0]`, from the purified thermal state of
+        `_itebd_thermal` (bond dimension `maxm`) in the same window. The copy
+        of the chain evolves with -H^T, so that the state outside the window
+        is stationary (`pyitensor.idmrg_window.from_thermal`). No ground
+        state is solved, and the kernels of "python" run on both backends.
+        The spectrum has weight at negative frequency too, down by
+        exp(-|omega|/T).
 
         **Fermionic operators.** A parity-odd pair (`C`/`Cdag`, either
         order) computes the physical fermionic correlator: the Jordan-Wigner
@@ -3063,8 +3072,16 @@ class Infinite_Many_Body_Chain:
             raise ValueError("td_dynamical_correlator: p_i must be in 0..{} "
                               "(n_uc-1), got {!r}".format(self.n_uc - 1, p_i))
         self._require_ground_state("td_dynamical_correlator")
+        if T < 0:
+            raise ValueError("td_dynamical_correlator: T must be >= 0")
         result = None  # stays None for the compiled route, v3 with iDMRG
-        if self.gs_method == "vumps":
+        if T > 0:
+            from .pyitensor import idmrg_window
+            result = idmrg_window.from_thermal(
+                self._itebd_thermal(T, self.maxm, self.cutoff),
+                self._h_intra.op, self._h_inter.op, self._pyitensor_sites(),
+                self.n_uc)
+        elif self.gs_method == "vumps":
             result = self._mixed_gauge_state("td_dynamical_correlator")
         else:
             self._ensure_ground_state()

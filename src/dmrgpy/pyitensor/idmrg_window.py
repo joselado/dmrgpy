@@ -1401,6 +1401,73 @@ def local_gap(state, window=0, niter=300):
                                     + [bra_r], niter)
 
 
+class _PurifiedSites:
+    """The sites of a purified chain: each site with its copy, and the named
+    operators on the physical one."""
+
+    def __init__(self, sites_uc, n_uc):
+        self._sites = sites_uc
+        self._si = [Index(sites_uc.dim(p + 1)**2, tags="Site")
+                    for p in range(n_uc)]
+
+    def si(self, p):
+        return self._si[p - 1]
+
+    def dim(self, p):
+        return self._si[p - 1].dim
+
+    def site_type(self, p):
+        return _PurifiedSite(self._sites.site_type(p), self._sites.dim(p))
+
+
+class _PurifiedSite:
+    def __init__(self, st, d):
+        self._st, self._d = st, d
+
+    def matrix(self, name):
+        return np.kron(self._st.matrix(name), np.eye(self._d))
+
+
+def from_thermal(state, h_intra_op, h_inter_op, sites_uc, n_uc):
+    """The MixedGaugeState of a purified thermal state (`itebd.State`).
+
+    A purification |rho^(1/2)> is an eigenstate, with the eigenvalue zero, of
+    H on the chain minus H^T on its copy, so what stands outside a window
+    does not evolve and the window works as at T=0. The copy does not act on
+    a correlator: <rho^(1/2)| A exp(-i(H-H^T)t) B |rho^(1/2)> is
+    Tr[rho A(t) B]."""
+    onsite, bonds = _idmrg_mod._classify_terms(h_intra_op, h_inter_op,
+                                               sites_uc, n_uc)
+    eyes = [np.eye(sites_uc.dim(p + 1)) for p in range(n_uc)]
+
+    def on_chain(M, p):
+        return np.kron(M, eyes[p % n_uc])
+
+    def on_copy(M, p):
+        return np.kron(eyes[p % n_uc], M.T)
+    onsite2, bonds2 = [], []
+    for lift, sign in ((on_chain, 1.0), (on_copy, -1.0)):
+        onsite2 += [(p, sign * c, lift(M, p)) for p, c, M in onsite]
+        for b in bonds:
+            a = b["rel_a"]
+            bonds2.append(dict(
+                b, coef=sign * b["coef"], mat_a=lift(b["mat_a"], a),
+                mat_b=lift(b["mat_b"], b["rel_b"]),
+                mats_mid=[lift(M, a + 1 + k)
+                          for k, M in enumerate(b["mats_mid"])]))
+    # physical (i_0 i_1 ..., q_0 q_1 ...) of a block to (i_0 q_0) (i_1 q_1) ...
+    dims = [sites_uc.dim(p + 1) for p in range(n_uc)] * state.b
+    m = len(dims)
+    order = [0] + [x for k in range(m) for x in (1 + k, 1 + m + k)] + [1 + 2*m]
+    blocks = []
+    for B, s in zip(state.B, state.s):
+        T = B.reshape([B.shape[0]] + dims + dims + [B.shape[3]])
+        T = np.transpose(T, order).reshape(B.shape[0], -1, B.shape[3])
+        blocks.append(s[:, None, None] * T)
+    return MixedGaugeState(blocks, state.s[0], _PurifiedSites(sites_uc, n_uc),
+                           n_uc, onsite2, bonds2)
+
+
 # -- Sec. V.1 steps 3-5: shifted overlaps, S(x,t) --------------------------
 
 def _padded_arrays(window, result, extra_left, extra_right):

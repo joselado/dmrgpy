@@ -180,3 +180,72 @@ def test_excitations_and_local_gap_under_both_solvers(version):
     # the two blocks differ by the bond states that each solver keeps
     assert fixed == pytest.approx(grown, abs=3e-3)
     assert 2 * (g - 1) < fixed[1] < fixed[0]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_thermal_green_function(version):
+    """<A_x(t) B_0> at T > 0 of a chain with pairing, both orders."""
+    h = [(-1.0, [("Cdag", 0), ("C", 1)]), (-1.0, [("Cdag", 1), ("C", 0)]),
+         (0.7, [("Cdag", 0), ("Cdag", 1)]), (0.7, [("C", 1), ("C", 0)]),
+         (-1.0, [("N", 0)])]
+    ic = _chain([0], h, version, 30)
+    for A, B in (("C", "Cdag"), ("Cdag", "C")):
+        assert np.abs(_raw_window(ic, A, B, 8, 0, T=1.0)
+                      - _bdg_window(h, 1, A, 0, T=1.0)).max() < 1e-4
+
+
+def test_window_of_a_chain_that_orders_at_zero_temperature():
+    """Just above T = 0 an Ising chain has two leading eigenvalues of its
+    transfer matrix that are equal to rounding. There is no order, <Sx> = 0,
+    and at t = 0 the window gives the static correlator."""
+    T = 0.1
+    ic = _chain([2], [(-4.0, [("Sx", 0), ("Sx", 1)]), (-0.6, [("Sz", 0)])],
+                "python", 16)
+    state = idmrg_window.from_thermal(
+        ic._itebd_thermal(T, ic.maxm, ic.cutoff), ic._h_intra.op,
+        ic._h_inter.op, ic._pyitensor_sites(), 1)
+    assert abs(idmrg.onsite_expectation(state, "Sx", 0)) < 1e-6
+    S = idmrg_window.dynamical_correlator_td(
+        state, 4, "Sx", "Sx", 0.1, 1, 1e-10, 16, x_values=[1, 3])[2]
+    assert S[0] == pytest.approx(
+        [ic.correlator("Sx", 0, "Sx", r, T=T) for r in (1, 3)], abs=1e-6)
+
+
+def test_thermal_spin_correlator():
+    """The same for spins with a Dzyaloshinskii-Moriya term in a field, against
+    ED of a ring."""
+    T, L = 2.0, 8
+    h = [(1.0, [(a, 0), (a, 1)]) for a in ("Sx", "Sy", "Sz")]
+    h += [(0.5, [("Sx", 0), ("Sy", 1)]), (-0.5, [("Sy", 0), ("Sx", 1)]),
+          (0.4, [("Sz", 0)])]
+    sc = spinchain.Spin_Chain(["1/2"] * L)
+    ops = dict(Sx=sc.Sx, Sy=sc.Sy, Sz=sc.Sz)
+    H = 0
+    for i in range(L):
+        for c, factors in h:
+            for name, s in factors:
+                c = c * ops[name][(s + i) % L]
+            H = H + c
+    sc.set_hamiltonian(H)
+    ed = sc.get_ED_obj()
+    w, V = np.linalg.eigh(ed.get_operator(H).todense())
+    V = np.asarray(V)
+    rho = np.exp(-(w - w[0]) / T)
+    rho /= rho.sum()
+
+    def dense(name, site):
+        return V.conj().T @ (ed.get_operator(ops[name][site % L]) @ V)
+    B, exact = dense("Sx", 0), []
+    for t in TS:
+        U = np.exp(1j * np.subtract.outer(w, w) * t)
+        exact.append([np.einsum("a,ab,ba->", rho, U * dense("Sy", x), B)
+                      for x in XS])
+    ic = _chain([2], h, "python", 30)
+    assert np.abs(_raw_window(ic, "Sy", "Sx", 8, 0, T=T)
+                  - np.array(exact)).max() < 3e-4
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _, _, S = ic.td_dynamical_correlator(
+            "Sz", 0, "Sz", 4, dt=0.1, nt=6, T=T, x_values=XS, delta=10.0,
+            ks=[0.5], es=[0.0], maxdim=20)
+    assert S[0, 0].real > 0
