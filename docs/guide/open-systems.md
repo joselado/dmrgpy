@@ -73,6 +73,39 @@ we start from product states of that sector:
   when $\phi$ has the same charge, for example `start=([1,1,0],[0,1,1])`
   for two bosons on three sites.
 
+## Relaxation in time
+
+To see how the system reaches the steady state, we evolve the density matrix
+itself and measure $\langle O\rangle(t)=\mathrm{Tr}[O\rho(t)]$. Here we
+start from the ground state of a staggered field, the Néel state:
+
+```python
+sc.set_hamiltonian(sum((-1)**i*sc.Sz[i] for i in range(n)))
+neel = sc.get_gs()
+sc.set_hamiltonian(h)
+lc = Lindblad_Chain(sc, jumps)
+ts, sz = lc.evolve_and_measure(sc.Sz[2], nt=41, dt=0.25, wf=neel)
+```
+
+The dephasing damps the oscillations of the staggered magnetization, and
+the pumps at the two ends build up the ramp of the steady state on a much
+longer time, $1/\Delta$. The keywords are:
+
+- `operator`: the operator to measure, or a list of them.
+- `wf`: the initial state, $\rho(0)=|\psi\rangle\langle\psi|$ (default: the
+  ground state of the chain).
+- `rho0`: an operator as the initial density matrix instead, up to its
+  trace. For example `rho0=sc.Id` is infinite temperature.
+- `nt`, `dt`: the number of times and the time between them.
+- `mode="ED"`: the evolution of the full density matrix, the reference on a
+  small chain.
+
+The step of the integration is chosen inside, and a warning says when the
+result is not converged. Then raise `sc.maxm` before the `Lindblad_Chain` is
+built. With `info=True` a dictionary comes back too. Its `info["trace"]` is
+$\mathrm{Tr}\,\rho(t)$, which the exact evolution conserves. It does not see
+every error, so check also that the result does not move with `sc.maxm`.
+
 ## Spectrum from time evolution
 
 We will now see how several slow eigenvalues of a generator $G$ come out

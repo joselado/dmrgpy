@@ -643,11 +643,22 @@ def r_infinite_quench():
                    - np.sin(a - b) * np.sin(b) * phase, axis=1)
 
 
+def p_lindblad_evolution(backend):
+    """A spin chain pumped at one end, from its ground state."""
+    from dmrgpy.lindblad import Lindblad_Chain
+    sc = _spin(backend, n=4)
+    lc = Lindblad_Chain(sc, [0.7 * (sc.Sx[0] + 1j * sc.Sy[0]),
+                             0.4 * sc.Sz[2]])
+    return lc.evolve_and_measure([sc.Sz[0], sc.Sz[3]], nt=4, dt=0.5,
+                                 mode="ED" if backend == ED else "DMRG")[1]
+
+
 PROBES = {
     "infinite.thermal": Probe(p_infinite_thermal, r_infinite_thermal,
                               tol=1e-5),
     "evolution.infinite": Probe(p_infinite_quench, r_infinite_quench,
                                 tol=1e-5),
+    "evolution.lindblad": Probe(p_lindblad_evolution, tol=1e-4),
     "infinite.entanglement": Probe(p_infinite_entanglement,
                                    r_infinite_entanglement, tol=1e-5),
     "gs.energy": Probe(p_gs_energy),

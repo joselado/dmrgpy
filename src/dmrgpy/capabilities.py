@@ -348,6 +348,14 @@ _ROWS_SINCE_GATE = (
                      "test_quench_of_a_random_model_is_that_of_a_long_chain",
                      "tests/test_holes_2026_12_25_infnh.py::"
                      "test_neel_quench_is_that_of_a_long_chain_on_v3")),
+    # 3. The density matrix of an open chain in time
+    # (Lindblad_Chain.evolve_and_measure, 2026-12-25). The doubled chain of
+    # a julia_live chain is on "python", and that was not run.
+    Capability("evolution.lindblad", 3, (_Y, _Y, _U),
+               gate=("tests/test_holes_2026_12_25_infnh.py::"
+                     "test_master_equation_from_a_product_state",
+                     "tests/test_holes_2026_12_25_infnh.py::"
+                     "test_free_fermions_with_loss_from_a_density_wave")),
     # 4. A fermionic many-body cluster as the impurity of the NRG
     # (nrgspectral.py). Pure NumPy, no MPS backend; checked against dense
     # ED of the cluster with a short Wilson chain on three models. Two

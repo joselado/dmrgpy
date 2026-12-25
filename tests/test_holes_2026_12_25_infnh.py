@@ -1,10 +1,13 @@
-"""Global quenches and thermal averages of an infinite chain, against
-exact solutions, ED and a finite chain on a second backend."""
+"""Global quenches and thermal averages of an infinite chain, and the time
+evolution of a density matrix, against exact solutions, ED and a finite chain
+on a second backend."""
 import numpy as np
 import pytest
+import scipy.linalg as sla
 
 from dmrgpy import cppext, fermionchain, infinitechain, spinchain
 from dmrgpy import timedependent
+from dmrgpy.lindblad import Lindblad_Chain
 from dmrgpy.infinitechain import _wrap_terms
 
 VERSIONS = ["python", pytest.param(3, marks=pytest.mark.skipif(
@@ -217,3 +220,83 @@ def test_thermal_heisenberg_chain_is_that_of_a_long_chain_on_v3():
               [(1.0, [("Sz", 0), ("Sz", 1)])]):
         assert ic.vev(_cell(ic, o), T=0.8) == pytest.approx(
             fc.vev(_at(o, 1, 10), T=0.8), abs=1e-4)
+
+
+def _spin_bath(version):
+    """A chiral XXZ chain, pumped and dephased, from a product state."""
+    c = spinchain.Spin_Chain([2] * 5, itensor_version=version)
+    h = sum(c.Sx[i] * c.Sx[i+1] + c.Sy[i] * c.Sy[i+1]
+            + 0.5 * c.Sz[i] * c.Sz[i+1]
+            + 0.3 * (c.Sx[i] * c.Sy[i+1] - c.Sy[i] * c.Sx[i+1])
+            for i in range(4))
+    jumps = [0.6 * (c.Sx[0] + 1j * c.Sy[0]), 0.4 * c.Sz[2]]
+    ops = [c.Sz[0], c.Sz[3], c.Sx[1] * c.Sy[2]]
+    c.maxm = 32                                 # exact on ten sites
+    return c, sum((-1)**i * c.Sz[i] for i in range(5)), h, jumps, ops
+
+
+def _fermion_loss(version):
+    """Interacting fermions with complex hopping, gain and loss."""
+    c = fermionchain.Fermionic_Chain(5, itensor_version=version)
+    h = sum((0.8 + 0.3j) * c.Cdag[i] * c.C[i+1]
+            + (0.8 - 0.3j) * c.Cdag[i+1] * c.C[i] + 1.1 * c.N[i] * c.N[i+1]
+            for i in range(4))
+    jumps = [0.6 * c.C[0], 0.3 * c.C[2], 0.4 * c.Cdag[4]]
+    ops = [c.N[0], c.N[3], c.Cdag[1] * c.C[3]]
+    c.maxm = 32
+    return c, sum(2 * (-1)**i * c.N[i] for i in range(5)), h, jumps, ops
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("model", [_spin_bath, _fermion_loss])
+def test_master_equation_from_a_product_state(model, version):
+    """rho(t) against the dense evolution. A bond of the chain is a coupling
+    of second neighbors on the doubled chain, which two-site TDVP alone does
+    not see on a product state."""
+    c, h0, h, jumps, ops = model(version)
+    c.set_hamiltonian(h0)
+    lc = Lindblad_Chain(c, jumps, H=h)
+    exact = lc.evolve_and_measure(ops, nt=4, dt=0.5, mode="ED")[1]
+    _, values, info = lc.evolve_and_measure(ops, nt=4, dt=0.5, info=True)
+    assert values == pytest.approx(exact, abs=1e-4)
+    assert info["converged"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_free_fermions_with_loss_from_a_density_wave(version):
+    """The correlation matrix of six sites, which obeys a closed equation."""
+    n = 6
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c.maxm = 24
+    c.set_hamiltonian(sum((-1)**i * c.N[i] for i in range(n)))
+    lc = Lindblad_Chain(c, [c.Cdag[0]] + [0.7 * c.C[i] for i in range(1, n)],
+                        H=sum(-1 * (c.Cdag[i] * c.C[i+1] + c.Cdag[i+1] * c.C[i])
+                              for i in range(n-1)))
+    gain, loss = np.zeros(n), np.full(n, 0.49)
+    gain[0], loss[0] = 1.0, 0.0
+    W = 1j * (np.eye(n, k=1) + np.eye(n, k=-1)) - np.diag(gain + loss) / 2
+    one = np.eye(n)
+    M = np.zeros((n * n + 1, n * n + 1), dtype=complex)
+    M[:-1, :-1] = np.kron(W.conj(), one) + np.kron(one, W)
+    M[:-1, -1] = np.diag(gain).ravel()
+    G0 = np.append(np.diag(np.arange(n) % 2).ravel(), 1.0)
+    ops = [c.N[0], c.N[3], c.Cdag[2] * c.C[3]]
+    ts, values = lc.evolve_and_measure(ops, nt=3, dt=0.5)
+    exact = [(sla.expm(t * M) @ G0)[:-1].reshape(n, n) for t in ts]
+    assert values == pytest.approx(
+        np.array([[G[0, 0], G[3, 3], G[2, 3]] for G in exact]).T, abs=2e-3)
+
+
+def test_long_evolution_ends_in_the_steady_state():
+    """From infinite temperature, against the null vector of L."""
+    c = spinchain.Spin_Chain([2] * 3, itensor_version="python")
+    c.set_hamiltonian(sum(c.Sx[i] * c.Sx[i+1] + c.Sy[i] * c.Sy[i+1]
+                          + 0.5 * c.Sz[i] * c.Sz[i+1] for i in range(2)))
+    c.maxm = 8                                  # exact on six sites
+    lc = Lindblad_Chain(c, [c.Sx[0] + 1j * c.Sy[0], c.Sx[2] - 1j * c.Sy[2],
+                            0.8 * (c.Sx[1] - 1j * c.Sy[1])])
+    _, sz = lc.evolve_and_measure(c.Sz[1], nt=13, dt=1.0, rho0=c.Id)
+    assert abs(sz[0]) < 1e-10
+    assert sz[-1] == pytest.approx(lc.steady_state_vev(c.Sz[1], mode="ED"),
+                                   abs=1e-3)
+    assert abs(sz[-1]) > 1e-2

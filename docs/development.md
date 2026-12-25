@@ -5331,6 +5331,16 @@ sends the sweep parameters, because the witness probe leaves the session
 at a bond dimension of 8: in the other order the whole v3 evolution ran
 at 8 and the levels were 1e-3 off.
 
+`Lindblad_Chain.evolve_and_measure` evolves one density matrix with the same
+steps. The pure initial state goes to the doubled chain as arrays
+(`lindblad.pure_density_arrays`), whose Schmidt values are the products of
+those of the ket and the bra. A bond of the chain is a coupling of second
+neighbors on the doubled chain, which two-site TDVP does not reach from a
+product state, so a global subspace expansion comes before every TDVP step.
+The trace does not see that error, so the number of steps is chosen by
+comparing the states of n and 2n steps at times that double, and by the change
+of the trace in every `dt`.
+
 Measured on one P-core, BLAS at one thread, nk=20, wall time of the whole
 call (v3 / `"python"`): Heisenberg spin 1/2, maxm=32, dt=0.5, n=12 5.5 s /
 7.2 s, the two lowest levels equal to 3e-9, and n=24 23.0 s / 32.1 s,
