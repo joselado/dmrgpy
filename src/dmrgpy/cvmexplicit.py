@@ -148,9 +148,11 @@ def resolvent_records(self, terms_h, terms_b, terms_a, wf, zs, maxdim,
     off (2026-12-25 audit). The sweeps expand the bonds from the fourth on,
     and each expansion reaches two applications of H at least, so they run
     here until every site is reached (tol=-1 turns off their stop), and
-    _settled reads the values."""
+    _settled reads the values. An inverse_nsweeps that ends before the
+    first of these expansions stays the cap, as the caller set it."""
     zs = [complex(z) for z in zs]
-    low = _low_rank_start(self, terms_h, terms_b, wf, maxdim)
+    low = nsweeps > WIDEN_AFTER and \
+        _low_rank_start(self, terms_h, terms_b, wf, maxdim)
     n = max(nsweeps, WIDEN_AFTER + self.ns//2 + 2) if low else nsweeps
     recs = [dict(r) for r in self._session.resolvent_correlator(
         terms_h, terms_b, terms_a, wf, zs, maxdim, n, -1.0 if low else tol,
