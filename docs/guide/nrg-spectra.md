@@ -63,7 +63,9 @@ spin obeys it only as $\rho J\to0$: the ratio is 0.90 at $\rho J=0.1$.
   the metal and a field $B\sum_iS^z_i$, as in
   [A chain of spins](nrg.md#a-chain-of-spins).
 - `n`, `Lambda`, `nz`, `keep`: the Wilson chain, the meshes and the states
-  kept per site, 400 by default, enough for one spin.
+  kept per site, 400 by default, enough for one spin. Without `n` the
+  chain is long enough for the temperature; a chain whose last hopping is
+  above $T$ warns, since the metal is then a few discrete levels.
 - `T`: the temperature. The curve is $\chi''/\pi$ itself, with no tip;
   below about $2T$ its shape is that of the kernel, and `info["static"]`
   is the isothermal susceptibility. At $T=0$ the curve is linear below 30

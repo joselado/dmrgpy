@@ -187,10 +187,12 @@ class StartShell(object):
     Josephson current of nrgpairing.junction_poles).
 
     down (None by default) is set by fermion_impurity_shell when the spin
-    flip is not a symmetry of the shell, as in a magnetic field: {name of
+    flip is not a symmetry of the shell with its operators, as in a magnetic
+    field (staggered also): {name of
     a spin-up operator: (blocks, shift, anti) of its spin-down partner},
-    without the operators whose partner is not known. impurity_didv sums
-    both spins then, instead of twice the spin up."""
+    without the operators whose partner is not known. impurity_didv and
+    nrgpairing.junction_poles sum both spins then, instead of twice the
+    spin up."""
 
     def __init__(self, E, F, ops, shift, anti=None, omega=1.0, info=None,
                  F2=None, Sp=None, F3=None, D=None, obs=None):
@@ -3423,6 +3425,69 @@ def _warn_cut(ratio, keep, where, stacklevel=3):
                       RuntimeWarning, stacklevel=stacklevel)
 
 
+N_SITES = 40 # the sites of a Wilson chain by default, more at a T that needs it
+CHAIN_END_TOL = 1.0 # a curve at T > 0 whose chain ends above this times T
+# warns. Measured against long chains at T = 1e-3 D on a free level, an
+# Anderson level and a Kondo spin (Lambda 1.5 to 8, nz = 4), as shares of
+# the peak: dI/dV is about 1% off at 1.2 and 0.1% at 0.6, and chi'' 7% at
+# 1.2 and 1.3% at 0.6; above 5 both are off by 10% to several times
+
+
+def _chain_length(stop_omega, Lambda, D):
+    """Enough Wilson sites for the chain to reach stop_omega, with some to
+    spare; the stop rule of iterate cuts it there."""
+    if not Lambda > 1.0:
+        raise ValueError("Lambda must be > 1, got %r" % (Lambda,))
+    return int(np.ceil(2.0*np.log(D/stop_omega)/np.log(Lambda))) + 6
+
+
+def _default_sites(n, T, Lambda, D, wilson=None, stop_omega=None):
+    """The number of sites of a Wilson chain: n as given; for n None the
+    length of a chain given by hand as wilson (the longest of several),
+    else N_SITES, or more when the stop of the chain, stop_omega (T/100 at
+    T > 0 by default), lies below their last hopping. A stop above it cuts
+    the chain there, so the longer default changes nothing at higher T."""
+    if n is not None:
+        return n
+    if wilson is not None:
+        chains = [wilson] if np.ndim(wilson[0][0]) == 0 else wilson
+        return max(len(eps) for eps, _ in chains)
+    if stop_omega is None and T > 0.0:
+        stop_omega = T/100.0
+    if stop_omega is None or not 0.0 < stop_omega < D:
+        return N_SITES
+    return max(N_SITES, _chain_length(stop_omega, Lambda, D))
+
+
+def _curve_sites(n, T, Lambda, kwargs, poles):
+    """_default_sites of a curve that hands its other keywords to poles
+    (chain_poles), whose default D it takes."""
+    return _default_sites(n, T, Lambda,
+                          kwargs.get("D", _keep_default(poles, "D")),
+                          kwargs.get("wilson"), kwargs.get("stop_omega"))
+
+
+def _chain_reaches(results, T, where, stacklevel=3, name="n"):
+    """Whether the chain of every twist ends at or below CHAIN_END_TOL T
+    (True at T = 0), and a warning otherwise, which names the keyword of
+    the length (name): below its last hopping omega_N a finite chain has a
+    few discrete levels and no continuum. results: the NRG runs, or runs
+    whose tail is one (nrgmps, nrgclustermps)."""
+    if T <= 0.0:
+        return True
+    omega_N = max(float(getattr(r, "tail", r).omega_n[-1]) for r in results)
+    if omega_N <= CHAIN_END_TOL*T:
+        return True
+    warnings.warn("%s: the Wilson chain ends at omega_N = %.3g, %.3g times T, "
+                  "so at low energy the curve is that of the few levels of a "
+                  "finite chain and not of the metal; raise %s (None, the "
+                  "default, takes enough sites) or Lambda, or lower "
+                  "stop_omega if it is given" % (where, omega_N, omega_N/T,
+                                                 name),
+                  RuntimeWarning, stacklevel=stacklevel)
+    return False
+
+
 def _over_twists(poles, zs):
     """[poles(z) for z in zs] without the warning of the cut of each run,
     which the caller gives once for the worst of them (_warn_cut)."""
@@ -4461,7 +4526,7 @@ def _es_spacing(es, w):
 
 
 def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
-                     factor, results, where):
+                     factor, results, where, reached=True):
     """The certificates of an adaptive twist average, in a dict, warned:
 
     - comb: {name: half the largest difference of the averages over the
@@ -4499,13 +4564,17 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
       DZ_TOL warns; None for chains given by hand).
 
     poles: one {name: (omega, weight, sens, omega_N)} per twist; out:
-    {name: the average curve}."""
+    {name: the average curve}; factor: what multiplies the curves, one
+    number or {name: number}. reached False (_chain_reaches):
+    the comb is that of a chain that is too short, which has warned, and it
+    is not warned again."""
     cert = dict(comb={}, negative={}, narrowest=None)
     sel = np.abs(es) > floor if T == 0.0 else np.ones(len(es), bool)
     for name, avg in out.items():
         # the halves without the tip: -f' only averages, so the comb of
         # the curves it convolves bounds the comb of dI/dV
-        cur = np.array([factor*curve(
+        fac = factor[name] if isinstance(factor, dict) else factor
+        cur = np.array([fac*curve(
             es, om, wt, T=T, omega_N=wN, b=2.0*b,
             omega0=_curve_omega0(om, T, wN, omega0, tip_fermi),
             tip_fermi=False, floor=floor, sens=sn, b_min=2.0*b_min)
@@ -4571,7 +4640,7 @@ def _adaptive_checks(es, poles, out, T, b, omega0, floor, b_min, tip_fermi,
                          if chk else None)
     bad = {k: c for k, c in cert["comb"].items()
            if c is not None and not c <= COMB_TOL}
-    if bad:
+    if bad and reached:
         warnings.warn("%s: the comb of the twist average (halves at 2b) is up "
                       "to %.3g of the maximum (%s); raise nz at the same b, "
                       "or raise b" % (where, max(bad.values()),
@@ -4668,7 +4737,7 @@ def _refuse_derivatives(kwargs, where):
                         % (where, ", ".join("%s=" % k for k in given)))
 
 
-def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
+def stm_spectrum(es, ns=1, n=None, nz=8, b=0.6, omega0=None,
                  continuum_norm=True, Lambda=4.0, mesh="mean", T=0.0,
                  tip_fermi=True, adaptive="auto", b_min=B_MIN,
                  keep_check=False, **kwargs):
@@ -4682,7 +4751,9 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     omega0 default T/4); with tip_fermi=False it is A(w) itself, broadened
     with omega0 default T, whose shape within |w| < omega0 is that of the
     kernel and not of the spectrum. At T > 0 the chain stops at the first
-    shell below T/100 unless stop_omega is given. With continuum_norm
+    shell below T/100 unless stop_omega is given; n=None (the default) is
+    40 sites, or more when it needs them to get there, and a chain that
+    ends above CHAIN_END_TOL T warns (info["reached"]). With continuum_norm
     the result is multiplied by ysr.lambda_factor(Lambda) on mesh="mean"
     (1 on "zp"), so that it stands for the continuum, as in
     zaverage_stm_spectrum. Extra keywords go to chain_poles, su2 among
@@ -4723,11 +4794,13 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
     info = dict(z=twists(nz), A_z=[], dos_factor=norm,
                 alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
     extra = dict(adaptive=True) if adaptive else {}
+    n = _curve_sites(n, T, Lambda, kwargs, chain_poles)
     info["results"] = _over_twists(
         lambda z: chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
                               **extra, **kwargs), info["z"])
     info["cut_ratio"] = _worst_cut(r.cut_ratio for r in info["results"])
     _warn_cut(info["cut_ratio"], info["results"][0].keep, "stm_spectrum")
+    info["reached"] = _chain_reaches(info["results"], T, "stm_spectrum")
     floor = FLOOR*max(r.omega_n[-1] for r in info["results"])
     for r in info["results"]:
         Az = curve(es, r.omega, r.weight, T=T, omega_N=r.omega_n[-1], b=b,
@@ -4742,7 +4815,8 @@ def stm_spectrum(es, ns=1, n=40, nz=8, b=0.6, omega0=None,
                  for r in info["results"]]
         info.update(_adaptive_checks(es, poles, dict(A=A), T, b, omega0,
                                      floor, b_min, tip_fermi, norm,
-                                     info["results"], "stm_spectrum"))
+                                     info["results"], "stm_spectrum",
+                                     reached=info["reached"]))
         info["comb"], info["negative"] = info["comb"]["A"], info["negative"]["A"]
     if keep_check:
         keep = _keep_arg(chain_poles, kwargs)
@@ -5301,7 +5375,7 @@ def _pair_spectra(es, res, prefixes, labels, kind, T, b, omega0, floor,
 
 
 @capabilities.experimental("stm.nrg_spin")
-def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
+def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
                       mesh="mean", T=0.0, kind="chi", su2="auto", **kwargs):
     """The spectra of every spin of a cluster on a metal, and the cross
     spectra of every two of them, the model of spin_spectrum (ns spins
@@ -5328,8 +5402,8 @@ def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
     of the halves of the spins and of the pairs, _spin_half_check and
     _cross_half_check, the larger) and su2. Extra keywords go to
     chain_poles (site, Js, JK, B, U, keep, ...); adaptive is not offered.
-    At T > 0 the chain stops at the first shell below T/100 unless
-    stop_omega is given. The cost grows with ns as 2^ns per shell and as
+    n and the stop of the chain at T > 0 are those of spin_spectrum, and
+    info["reached"] too. The cost grows with ns as 2^ns per shell and as
     ns^2 in the operators carried; the exact head holds up to about 6
     spins."""
     _check_kind(kind)
@@ -5343,12 +5417,14 @@ def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
         kwargs.setdefault("stop_omega", T/100.0)
     prefixes = ["s%d_" % i for i in range(int(ns))]
     zs = twists(nz)
+    n = _curve_sites(n, T, Lambda, kwargs, chain_poles)
     res = _over_twists(
         lambda z: chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
                               operators="spins", su2=su2,
                               pairs=spin_pairs(prefixes), **kwargs), zs)
     cut_ratio = _worst_cut(r.cut_ratio for r in res)
     _warn_cut(cut_ratio, res[0].keep, "spin_correlations", stacklevel=4)
+    reached = _chain_reaches(res, T, "spin_correlations", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = _spin_average(es, res, prefixes, kind, T, b, omega0, floor,
                             False, B_MIN)
@@ -5368,10 +5444,10 @@ def spin_correlations(es, ns=2, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
     elastic.update(e2)
     comb = _fixed_comb(es, {k: v["total"] for k, v in A_z.items()},
                        {k: v["total"] for k, v in curves.items()}, T, floor,
-                       nz, b, "spin_correlations")
+                       nz, b, "spin_correlations", reached=reached)
     return es, curves, dict(results=res, z=zs, A_z=A_z, comb=comb,
                             static=static, curie=curie, elastic=elastic,
-                            cut_ratio=cut_ratio,
+                            cut_ratio=cut_ratio, reached=reached,
                             half_rules=max(_spin_half_check(res),
                                            _cross_half_check(res)),
                             su2=all(r.su2 for r in res), kind=kind,
@@ -5417,7 +5493,7 @@ def structure_factor(curves, qs, positions=None):
 
 
 @capabilities.experimental("stm.nrg_spin")
-def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
+def spin_spectrum(es, ns=1, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
                   mesh="mean", T=0.0, kind="chi", su2="auto",
                   adaptive=False, b_min=B_MIN, **kwargs):
     """The spectral function of the spin under the tip (site, the one on
@@ -5443,7 +5519,9 @@ def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
     the pairs of Many_Body_Chain.get_spin_spectral_function. At T = 0 the
     curves are read below FLOOR*omega_N as spin_curve does; at T > 0
     the chain stops at the first shell below T/100 unless stop_omega is
-    given. Extra keywords go to chain_poles (site, Js, JK, B, U, keep,
+    given. n=None (the default) is 40 sites, or more when the chain needs
+    them to get there; a chain that ends above CHAIN_END_TOL T warns
+    (info["reached"]). Extra keywords go to chain_poles (site, Js, JK, B, U, keep,
     ...). su2 is the route of chain_poles, "auto" on spin multiplets at
     B = 0. b is 0.3 by default, half that of stm_spectrum: the
     log-Gaussian kernel puts a curve that goes as w^p too high by
@@ -5477,6 +5555,7 @@ def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
     if T > 0.0:
         kwargs.setdefault("stop_omega", T/100.0)
     zs = twists(nz)
+    n = _curve_sites(n, T, Lambda, kwargs, chain_poles)
     extra = dict(adaptive=True) if adaptive else {}
     res = _over_twists(
         lambda z: chain_poles(ns=ns, n=n, z=z, Lambda=Lambda, mesh=mesh, T=T,
@@ -5484,14 +5563,17 @@ def spin_spectrum(es, ns=1, n=40, nz=8, b=0.3, omega0=None, Lambda=4.0,
         zs)
     cut_ratio = _worst_cut(r.cut_ratio for r in res)
     _warn_cut(cut_ratio, res[0].keep, "spin_spectrum", stacklevel=4)
+    reached = _chain_reaches(res, T, "spin_spectrum", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = _spin_average(es, res, [""], kind, T, b, omega0, floor,
                             adaptive, b_min)
-    comb = _fixed_comb(es, Az[""], out[""], T, floor, nz, b, "spin_spectrum")
+    comb = _fixed_comb(es, Az[""], out[""], T, floor, nz, b, "spin_spectrum",
+                       reached=reached)
     static, curie = _static(res, "", T)
     return es, out[""], dict(results=res, z=zs, A_z=Az[""], comb=comb,
                              static=static, curie=curie,
                              elastic=_elastic(res, ""), cut_ratio=cut_ratio,
+                             reached=reached,
                              half_rules=_spin_half_check(res),
                              su2=all(r.su2 for r in res), kind=kind,
                              alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
@@ -5516,7 +5598,8 @@ def impurity_spin_spectrum(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     {component: curve per twist}}), comb ({spin: the comb of its total},
     warned above COMB_TOL), static, curie and elastic ({spin: {component:
     ...}}, as in spin_spectrum), share and start_cut (as in
-    impurity_didv), half_rules (_spin_half_check), su2 and kind.
+    impurity_didv), reached (whether the chain reaches T, as there),
+    half_rules (_spin_half_check), su2 and kind.
 
     cross=True (False by default) also gives the cross spectra of every
     two spins a and b of the shell, as spin_correlations does for a spin
@@ -5652,6 +5735,7 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
     cut = res[0].start_cut
     _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
     _warn_cut(cut_ratio, res[0].keep, where, stacklevel=5)
+    reached = _chain_reaches(res, T, where, stacklevel=5)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = _spin_average(es, res, spins, kind, T, b, omega0, floor,
                             adaptive, b_min, sfx)
@@ -5659,7 +5743,7 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
     if certify:
         comb = _fixed_comb(es, {p.rstrip("_"): Az[p]["total"] for p in spins},
                            {p.rstrip("_"): out[p]["total"] for p in spins},
-                           T, floor, nz, b, where)
+                           T, floor, nz, b, where, reached=reached)
     shares = [r.share for r in res if r.share is not None]
     share = float(min(shares)) if shares else None
     if share is not None and share < SHARE_TOL:
@@ -5676,7 +5760,8 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
         curie={k: v[1] for k, v in stat.items()},
         elastic={p.rstrip("_"): _elastic(res, p, sfx) for p in spins},
         share=share, start_cut=cut, half_rules=_spin_half_check(res),
-        su2=conv is not None, kind=kind, adaptive=adaptive)
+        su2=conv is not None, kind=kind, adaptive=adaptive,
+        reached=reached)
     if cross:
         labels = [p.rstrip("_") for p in spins]
         c2, A2, s2, cu2, e2 = _pair_spectra(es, res, spins, labels, kind, T,
@@ -5693,7 +5778,7 @@ def _impurity_pseudospin_spectrum(es, start, Gamma, T, nz, b, omega0, kind,
             info["cross"]["comb"] = _fixed_comb(
                 es, {k: v["total"] for k, v in A2.items()},
                 {k: v["total"] for k, v in c2.items()}, T, floor, nz, b,
-                where)
+                where, reached=reached)
     return es, {p.rstrip("_"): out[p] for p in spins}, info
 
 
@@ -5714,8 +5799,9 @@ FLIP_BATH_TOL = 1e-8 # and only when the moments of the bath orbitals agree
 # field the spectra of 2Sz and -2Sz are equal, by a spin flip that also
 # exchanges two orbitals, while the bath orbital is not symmetric
 FLIP_MOMENTS = 12 # polynomials of the energy in those moments
-FLIP_MIX = (1.0, 0.7548776662466927, 0.5698402909980532) # the weights of
-# the bath orbitals in their combination, with no simple ratio
+FLIP_MIX = (1.0, 0.7548776662466927, 0.5698402909980532,
+            0.4301597090019468) # the weights of the bath orbitals (and of a
+# tip) in their combination, with no simple ratio
 
 
 def _flip_defect(E, baths):
@@ -6449,11 +6535,11 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
             cut = above[0]
             above = above[1:]
         if cut + snap >= top:
-            asked = cut - K0
+            reach = cut - K0
             cut = top - 2*snap
             warnings.warn("fermion_impurity_shell: the window %.6g reaches "
                           "past the states E holds (%s); it is cut at %.6g"
-                          % (asked, why, cut - K0), RuntimeWarning,
+                          % (reach, why, cut - K0), RuntimeWarning,
                           stacklevel=2)
     nk = {lab: int(np.sum(k <= cut + snap)) for lab, k in K.items()}
     nk = {lab: n for lab, n in nk.items() if n > 0}
@@ -6520,7 +6606,21 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     if any(a is None for a in anti.values()):
         anti = None
     partner = None
-    if broken and not parity and frame is None and not even_ops:
+    if not broken and frame is None and not even_ops:
+        # a flip that also exchanges two orbitals keeps the shell and its
+        # baths and not a tip on one of them (a staggered field): the tip
+        # joins the baths in the same check
+        baths = [Fx for Fx in (Fs, Fs2, Fs3) if Fx is not None]
+        for name in ops:
+            if name not in down or shift[name] != (1, 1):
+                continue
+            tip = {1: {(lo, up): M.T for (up, lo), M in opsb[name].items()},
+                   -1: {(lab_of(lo), lab_of(up)): M for (lo, up), M
+                        in cutb(_as_blocks(down[name]), -1).items()}}
+            if _flip_defect(Es, [tip] + baths) > FLIP_BATH_TOL:
+                broken = True
+                break
+    if broken and frame is None and not even_ops:
         partner = {name: ({(lab_of(up), lab_of(lo)): M.T for (lo, up), M
                            in cutb(_as_blocks(down[name]), -1).items()},
                           (1, -1), None if anti is None else anti[name])
@@ -6560,6 +6660,10 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         if anti is not None:
             anti = {name: {lab: float(norms[name])*np.eye(len(e))
                            for lab, e in Em.items()} for name in anti}
+        if partner is not None:
+            partner = {name: (_merge_blocks(b, where, Em), dq,
+                              None if anti is None else anti[name])
+                       for name, (b, dq, _) in partner.items()}
         if Sps is not None: # {(lo, up): <up|S^+|lo>}, merged as (up, lo)
             Sps = {(lo, up): M for (up, lo), M in _merge_blocks(
                 {(up, lo): M for (lo, up), M in Sps.items()}, where,
@@ -6871,7 +6975,7 @@ def _su2_impurity_poles(conv, Gamma, n, Lambda, D, z, mesh, keep, T, wilson,
 
 
 @capabilities.experimental("stm.nrg_cluster")
-def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
+def impurity_poles(start, Gamma, n=None, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
                    keep=2000, T=0.0, wilson=None, step=None, su2="auto",
                    **kwargs):
     """Poles of the spectra of the operators of start, a cluster shell of
@@ -6884,7 +6988,11 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     of a free level. The chain is wilsonchain.wilson_chain(n, Lambda,
     (-D, D), z, mesh), or wilson=(eps, t) with n and n-1 values. keep
     and T as in spectral_poles; at T > 0 the chain stops at the first
-    shell below T/100 unless stop_omega is given. Extra keywords go to
+    shell below T/100 unless stop_omega is given. n=None (the default) is
+    40 sites, or more when the chain needs them to reach that stop, and the
+    length of wilson when it is given. The poles of a chain that ends above
+    T are those of a finite chain, which the curves warn about
+    (impurity_didv). Extra keywords go to
     spectral_poles, keep0 among them: the states kept on the start shell,
     the cluster itself, by default None, the whole cluster (the author's
     pick of 2026-12-11; keep0="keep" is the old cut by keep). A cluster
@@ -6999,6 +7107,7 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
     K = len(_baths(start))
     if step is None:
         step = _default_step(K)
+    n = _default_sites(n, T, Lambda, D, wilson, kwargs.get("stop_omega"))
     wilson_dz = kwargs.pop("wilson_dz", None) # adaptive with wilson
     dos = kwargs.pop("dos", None) # several baths: a density of states each
     if dos is not None and (F2 is None or wilson is not None
@@ -7127,24 +7236,45 @@ COMB_TOL = 0.05 # impurity_didv warns above this estimate of the comb
 SHARE_TOL = 0.99 # and below this share of the sum rule in the window
 
 
-def _with_down(start, spin_factor):
+def _spin_factors(start, spin_factor):
+    """{name: factor} of the operators of impurity_didv: spin_factor for
+    all of them, and with None 2, the sum over spin, for an operator whose
+    other spin the shell does not hold, 1 for the two of a pair
+    name + "up" and name + "dn", which the caller adds."""
+    if spin_factor is not None:
+        return {name: float(spin_factor) for name in start.ops}
+    out = {}
+    for name in start.ops:
+        text, s = str(name), start.shift[name][1]
+        other = text[:-2] + ("dn" if s == 1 else "up")
+        pair = (text.endswith("up" if s == 1 else "dn")
+                and start.shift.get(other) == (1, -s))
+        out[name] = 1.0 if pair else 2.0
+    return out
+
+
+def _with_down(start, factors):
     """The shell of impurity_didv, with the spin-down operators of
     start.down next to those of the spin up when the sum over spin
-    (spin_factor = 2) is asked of a cluster without the spin flip, and
-    {name: name of its partner}."""
-    if start.down is None or spin_factor != 2.0:
+    (factor 2, _spin_factors) is asked of a cluster without the spin flip,
+    and {name: name of its partner}."""
+    summed = [name for name in start.ops if factors[name] == 2.0]
+    if start.down is None or not summed:
         return start, {}
-    alone = sorted(set(start.ops) - set(start.down))
+    alone = sorted(set(summed) - set(start.down))
     if alone:
         warnings.warn("impurity_didv: the cluster breaks the spin flip (a "
                       "magnetic field?), and the other spin of %s is not "
                       "known, so twice its spectrum is not the sum over spin; "
-                      "give both spins in ops= with spin_factor=1, or take "
+                      "give both spins in ops=, as x_up and x_dn, or take "
                       "the blocks from dense_cluster_blocks"
                       % ", ".join(alone), RuntimeWarning, stacklevel=3)
     partner, ops, shift = {}, dict(start.ops), dict(start.shift)
     anti = None if start.anti is None else dict(start.anti)
-    for name, (blocks, dq, a) in start.down.items():
+    for name in summed:
+        if name not in start.down:
+            continue
+        blocks, dq, a = start.down[name]
         partner[name] = dn = name + " (spin down)"
         ops[dn], shift[dn] = blocks, dq
         if anti is not None:
@@ -7158,7 +7288,7 @@ def _with_down(start, spin_factor):
 def _both_spin_poles(r, name, partner, adaptive):
     """(omega, weight, sens) of one operator of a result; with a partner
     the poles of the two spins together, at half weight each, so that
-    spin_factor = 2 makes their sum. sens is None when not adaptive."""
+    the factor 2 makes their sum. sens is None when not adaptive."""
     cols = [r.by_operator[k] + ((r.sens_by_operator[k],) if adaptive else ())
             for k in ((name,) if partner is None else (name, partner))]
     if partner is None:
@@ -7173,7 +7303,7 @@ def _both_spin_poles(r, name, partner, adaptive):
 
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
-                  spin_factor=2.0, su2="auto", adaptive="auto", b_min=B_MIN,
+                  spin_factor=None, su2="auto", adaptive="auto", b_min=B_MIN,
                   keep_check=False, **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
@@ -7182,12 +7312,16 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     averaged over nz twists z = k/nz, each broadened by the log-Gaussian kernel of width
     b and, at T > 0, convolved with the Fermi function of the tip
     (curve, thermal_didv, omega0 default T/4; at T = 0 the floor of
-    curve, one for all twists). spin_factor multiplies the spin-up
-    spectrum: 2, the default, is the sum over spin. When the cluster
-    breaks the spin flip, as in a magnetic field, the sum is taken over
-    the two spectra, and the name of the spin-up operator holds it; an
-    operator whose spin-down partner is not known (ops given by hand)
-    warns. Another spin_factor multiplies the spin up alone. Extra keywords
+    curve, one for all twists). spin_factor multiplies the spectrum of an
+    operator. The default None gives the sum over spin once: 2 for an
+    operator whose other spin the shell does not hold, and 1 for the two of
+    a pair "x_up" and "x_dn" of ops, whose curves add up to dI/dV
+    (info["spin_factor"], {name: factor}). When the cluster
+    breaks the spin flip, as in a magnetic field, the sum of a factor 2 is
+    taken over the two spectra, and the name of the spin-up operator holds
+    it; an operator whose spin-down partner is not known (ops given by
+    hand) warns. A number is the factor of every operator: 2 the sum over
+    spin on each name, another one that spectrum alone. Extra keywords
     go to impurity_poles (n, Lambda, D, mesh, keep, ...). su2 is the
     route of impurity_poles, decided once for all twists (one conversion
     to multiplets, one warning of a fall-back); info["su2"] is the route
@@ -7203,6 +7337,12 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     of the comb left in the average of all nz (measured about 3 times
     above it). Above COMB_TOL it warns, naming nz and b; nz*b of about 1
     or more keeps it below 2%.
+
+    The end of the chain is checked at T > 0: below its last hopping
+    omega_N the finite chain has a few discrete levels, and dI/dV(0) then
+    grows as 1/T. The default n of impurity_poles reaches T/100. A chain
+    given shorter, by n, wilson or stop_omega, that ends above
+    CHAIN_END_TOL T warns, and info["reached"] is False.
 
     The window of start is checked too: info["share"] is the smallest
     share of the sum rule of the operators that the states of the shell
@@ -7254,7 +7394,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     adaptive = adaptive_route(adaptive, nz, kwargs, "impurity_didv")
     zs = twists(nz)
     names, given = list(start.ops), start
-    start, partner = _with_down(start, spin_factor)
+    factors = _spin_factors(start, spin_factor)
+    start, partner = _with_down(start, factors)
     pkw = dict(kwargs, adaptive=True) if adaptive else kwargs
     conv, why = _su2_route(start, su2, pkw)
     if why is not None:
@@ -7268,13 +7409,14 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     cut = res[0].start_cut
     _warn_start_cut(cut, res[0].keep, res[0].keep0, START_CUT_TOL)
     _warn_cut(cut_ratio, res[0].keep, "impurity_didv", stacklevel=4)
+    reached = _chain_reaches(res, T, "impurity_didv", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
     out, Az = {}, {}
     for name in names:
         Az[name] = []
         for r in res:
             om, wt, sn = _both_spin_poles(r, name, partner.get(name), adaptive)
-            Az[name].append(spin_factor*curve(
+            Az[name].append(factors[name]*curve(
                 es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
                 floor=floor, sens=sn, b_min=b_min))
         out[name] = np.mean(Az[name], axis=0)
@@ -7302,11 +7444,11 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
         poles = [{name: _both_spin_poles(r, name, partner.get(name), True)
                   + (r.omega_n[-1],) for name in names} for r in res]
         extra.update(_adaptive_checks(es, poles, out, T, b, omega0, floor,
-                                      b_min, True, spin_factor, res,
-                                      "impurity_didv"))
+                                      b_min, True, factors, res,
+                                      "impurity_didv", reached=reached))
         comb = extra.pop("comb")
     else:
-        comb = _fixed_comb(es, Az, out, T, floor, nz, b)
+        comb = _fixed_comb(es, Az, out, T, floor, nz, b, reached=reached)
     shares = [r.share for r in res if r.share is not None]
     share = float(min(shares)) if shares else None
     if share is not None and share < SHARE_TOL:
@@ -7317,7 +7459,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                       "dn)" % share, RuntimeWarning, stacklevel=2)
     return es, out, dict(results=res, z=zs, A_z=Az, comb=comb, share=share,
                          start_cut=cut, su2=conv is not None,
-                         cut_ratio=cut_ratio, **extra)
+                         cut_ratio=cut_ratio, spin_factor=factors,
+                         reached=reached, **extra)
 
 
 def _keep_default(f, name):
@@ -7326,9 +7469,12 @@ def _keep_default(f, name):
     return inspect.signature(f).parameters[name].default
 
 
-def _fixed_comb(es, Az, out, T, floor, nz, b, where="impurity_didv"):
+def _fixed_comb(es, Az, out, T, floor, nz, b, where="impurity_didv",
+                reached=True):
     """The comb check of impurity_didv with the fixed kernel (its
-    docstring), warned above COMB_TOL; where names the caller."""
+    docstring), warned above COMB_TOL; where names the caller. On a chain
+    that is too short (reached False, _chain_reaches) the comb is that of
+    its end, which has warned, and it is not warned again."""
     comb = {}
     # at T = 0 a bias below the floor is read at the floor, where the
     # twists differ by their last shells and the average does not
@@ -7342,7 +7488,7 @@ def _fixed_comb(es, Az, out, T, floor, nz, b, where="impurity_didv"):
         half = np.abs(cur[0::2].mean(axis=0) - cur[1::2].mean(axis=0))
         comb[name] = float(0.5*np.max(half)/top)
     bad = {k: c for k, c in comb.items() if c is not None and c > COMB_TOL}
-    if bad:
+    if bad and reached:
         warnings.warn("%s: the comb of the twist average is up to "
                       "%.3g of the maximum (%s); raise nz or b (nz=%d, "
                       "b=%g)" % (where, max(bad.values()),

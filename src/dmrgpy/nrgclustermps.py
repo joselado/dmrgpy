@@ -4228,7 +4228,7 @@ def _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
 
 
 @capabilities.experimental("stm.nrg_cluster_mps")
-def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
+def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=None, Lambda=2.0,
                   D=0.5, z=0.0, mesh="zp", mu=0.0, ne=None, maxm=128,
                   keep=1200, T=0.0, itensor_version=None, device=None,
                   info=False, order=None, nsweeps=20, scan_maxm=SCAN_MAXM,
@@ -4242,7 +4242,9 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
 
     The Wilson chain is wilsonchain.wilson_chain(n, Lambda, (-D, D), z,
     mesh), tD = nrgspectral.bath_hopping(Gamma, D, Lambda, mesh), and
-    Gamma is the half width of a free level on d. The head is the cluster
+    Gamma is the half width of a free level on d. n=None (the default) is
+    the length of nrgspectral.impurity_poles, 40 sites or more when the
+    chain needs them to reach its stop at T/100. The head is the cluster
     and the first nh sites of that chain (cluster_head_chain, with
     hcluster, v, mu, order, maxm, nsweeps and itensor_version), solved in
     the lowest of the sectors of charge_scan (ne the electrons of the
@@ -4316,6 +4318,8 @@ def cluster_poles(hcluster, v, Gamma, tips, nh=14, k0=2, n=40, Lambda=2.0,
     with cost["scan"] the wall seconds of charge_scan, which cost["total"]
     includes here."""
     from . import wilsonchain
+    n = nrgspectral._default_sites(n, T, Lambda, D,
+                                   stop_omega=kwargs.get("stop_omega"))
     _check_public(v, Gamma, tips, nh, k0, n, T, itensor_version, D, Lambda,
                   kwargs.get("basis", DEFAULT_BASIS), su2, sector, ne,
                   span=span, keep=keep, extra=kwargs)
@@ -4451,7 +4455,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     zero-bias value of a twist is its curve read at the common floor of curve, where single
     twists differ by their last shells, so the scatter holds that too and
     the bound, which is not calibrated, can fire without a truncation
-    problem.
+    problem. At T > 0 a chain that ends above T warns, as in
+    nrgspectral.impurity_didv, naming n (info["reached"]).
 
     Refused before any twist is solved: z (nz sets the twists),
     task="defer" (cluster_poles and finish_task per twist, then
@@ -4463,8 +4468,9 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     info=True it returns (es, curves, info) with info["twists"] (the
     info of cluster_poles of each twist), "twist_scatter", "sectors" (the
     sector (Nf, 2Sz) of the head of each twist, the lowest one or that of
-    sector=), "converged" (every
-    twist converged and no scatter above its bound; one twist has no
+    sector=), "reached" (whether the chain reaches T), "converged" (every
+    twist converged, no scatter above its bound and the chain reaches T;
+    one twist has no
     scatter and does not fail it), "results" (the result of each twist),
     "z" and "A_z" ({name + "_up": curve per twist}).
 
@@ -4488,6 +4494,8 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
     _check_didv_args(b, omega0, spin_factor, "cluster_didv")
     a = dict(_POLES_DEFAULTS)
     a.update(kwargs)
+    a["n"] = nrgspectral._default_sites(a["n"], T, a["Lambda"], a["D"],
+                                        stop_omega=a.get("stop_omega"))
     own = set(_POLES_DEFAULTS) # the keywords of cluster_poles itself
     _check_public(v, Gamma, tips, a["nh"], a["k0"], a["n"], T,
                   a["itensor_version"], a["D"], a["Lambda"],
@@ -4515,6 +4523,7 @@ def cluster_didv(es, hcluster, v, Gamma, tips, T, nz=4, b=0.6, omega0=None,
                                               for i in infos)
     return es, curves, dict(twists=infos, twist_scatter=extra["twist_scatter"],
                             sectors=extra["sectors"], converged=converged,
+                            reached=extra["reached"],
                             results=res, z=zs, A_z=extra["A_z"])
 
 
@@ -4647,8 +4656,9 @@ def _didv_from_twists(es, results, T=None, b=0.6, omega0=None,
 
     Returns (curves, extra): curves {name + "_up": dI/dV}, extra a dict
     with A_z ({key: curve per twist}), twist_scatter, sectors (the lowest
-    sector (Nf, 2Sz) of the head of each twist) and warned (whether the
-    scatter warned)."""
+    sector (Nf, 2Sz) of the head of each twist), reached (whether the
+    chain of every twist ends at or below T, nrgspectral._chain_reaches,
+    which warns) and warned (whether the scatter or the chain warned)."""
     es = np.asarray(es, dtype=float)
     results = list(results)
     if not results:
@@ -4692,8 +4702,10 @@ def _didv_from_twists(es, results, T=None, b=0.6, omega0=None,
     scatter = twist_scatter(zero, {k: float(np.max(np.abs(c)))
                                    for k, c in curves.items()})
     warned = _warn_twist_scatter(scatter, sectors)
+    reached = nrgspectral._chain_reaches(results, T, "cluster_didv",
+                                         stacklevel=4)
     return curves, dict(A_z=Az, twist_scatter=scatter, sectors=sectors,
-                        warned=warned)
+                        warned=warned or not reached, reached=reached)
 
 
 # The entry points of the capability stm.nrg_cluster_mps that are defined
