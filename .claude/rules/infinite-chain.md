@@ -666,7 +666,7 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
 - A truncated thermal state warns each time it is read, not only when it is
   built, and `converged` of a quench at T>0 counts its truncation
   (`_itebd_thermal`).
-- - The fixed points of the thermal state (`pyitensor/itebd.py::_fixed_point`)
+- The fixed points of the thermal state (`pyitensor/itebd.py::_fixed_point`)
   come from products of the transfer matrix with the guess, at every D, and
   from an eigensolver only when 100 products do not settle. Do NOT call the
   eigensolver first: a chain that orders at T = 0 has two leading eigenvalues
