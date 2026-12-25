@@ -220,6 +220,11 @@ below.
   the Chebyshev polynomials; do NOT bound them by the norms of the two states
   alone (`nonhermitian/kpm.py::check_moments`,
   `test_audit_2026_12_25_burst.py::test_nhkpm_refuses_a_diverging_expansion`).
+- The start |wf><wf| of `Lindblad_Chain.evolve_and_measure` needs the square of
+  the bond dimension of wf. What `maxm` cuts of it is `start_error`, read from
+  the norm before the normalization, and it warns: neither the trace nor the
+  test of the step sees that cut
+  (`test_audit_2026_12_25_burst.py::test_a_cut_density_matrix_warns`).
 
 ## The rules in full
 

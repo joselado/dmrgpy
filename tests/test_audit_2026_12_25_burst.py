@@ -1,9 +1,11 @@
 """Regressions of the last round of the 2026-12-25 hole hunt
 (docs/audit_2026_12_25_hole_hunt.md)."""
+import warnings
+
 import numpy as np
 import pytest
 
-from dmrgpy import bosonchain, spinchain
+from dmrgpy import bosonchain, lindblad, spinchain, timedependent
 
 
 @pytest.mark.parametrize("version", [3, "python"])
@@ -46,3 +48,36 @@ def test_nhkpm_refuses_a_diverging_expansion(mode):
     assert np.isfinite(sc.get_dynamical_correlator(E_max=8., **kw)[1]).all()
     with pytest.raises(ValueError):
         sc.get_dynamical_correlator(E_max=2.7, **kw)
+
+
+def test_a_cut_density_matrix_warns():
+    """|wf><wf| needs the square of the bond dimension of wf"""
+    n = 8
+    for maxm, cut in ((12, True), (256, False)):
+        sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+        sc.maxm = 20
+        sc.set_hamiltonian(sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                               + sc.Sz[i]*sc.Sz[i+1] for i in range(n-1)))
+        wf = sc.get_gs()
+        O = sc.Sz[2]*sc.Sz[5]
+        exact = sc.vev(O).real
+        sc.maxm = maxm
+        lc = lindblad.Lindblad_Chain(sc, [sc.Sz[0]])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, y, info = lc.evolve_and_measure(O, nt=1, dt=0.1, wf=wf,
+                                               info=True)
+        assert info["converged"] is not cut
+        if not cut:
+            assert y[0].real == pytest.approx(exact, abs=1e-5)
+
+
+def test_undamped_transform_in_space_and_time():
+    """delta=0 leaves the line at its energy"""
+    ts = 0.1*np.arange(400)
+    es = np.linspace(0., 2., 201)
+    out = timedependent.sxt_to_skomega(ts, np.array([0]),
+            np.exp(-1.3j*ts)[:, None], 0.1, ks=np.array([0.]), es=es,
+            delta=0.)
+    curve = np.abs(np.asarray(out[2])).reshape(-1)
+    assert es[np.argmax(curve)] == pytest.approx(1.3, abs=0.02)

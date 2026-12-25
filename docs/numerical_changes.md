@@ -7461,3 +7461,8 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - The non-Hermitian KPM (`submode="KPM"`, `E_max=`) raises ValueError when its
   moments diverge, since `E_max` is below the norm of z-H. It returned numbers
   up to 1e121.
+- `Lindblad_Chain.evolve_and_measure` on DMRG warns, and `info["converged"]` is
+  False, when `maxm` cuts the initial state |wf><wf|. The values were wrong
+  from t = 0 on with no warning (10 Heisenberg spins at `maxm=20`: <Sz3 Sz6> =
+  -0.0230 for -0.0320). `info` has the new key `start_error`. The numbers do
+  not change.

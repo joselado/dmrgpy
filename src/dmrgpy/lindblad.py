@@ -558,7 +558,8 @@ class Lindblad_Chain():
         EvolutionWarning says when it has moved by more than EVOLVE_TRACE_TOL.
         info=True returns a dict as third output with "trace", Tr rho(t)/Tr
         rho(0) before the normalization, "step_error", the largest distance
-        of the first test at the n that was kept, "substeps", the last n,
+        of the first test at the n that was kept, "start_error", what the
+        bond dimension cuts of |wf><wf| in norm, "substeps", the last n,
         "maxdim" and "converged"."""
         if operator is None:
             raise ValueError("Lindblad_Chain.evolve_and_measure: give the "
@@ -630,6 +631,10 @@ class Lindblad_Chain():
         one = self._identity()
         Os = [mpo(_ket(self.chain, O)) for O in operators]
         expand, step = self._stepper()
+        # |psi><psi| has norm one before it is cut to maxm, and neither the
+        # trace nor the test of the step sees that cut
+        start_error = 0.0 if rho0 is not None else np.sqrt(
+            max(0.0, 1.0 - inner(psi, psi).real))
         psi = MPS(self.doubled, cpp_handle=psi).normalize().cpp_handle
         start = inner(one, psi)
         if not abs(start) > 1e-10*np.sqrt(abs(inner(one, one))):
@@ -711,9 +716,20 @@ class Lindblad_Chain():
                 "Lindblad_Chain is built, or reduce dt"
                 % (least, 2*least, step_error, self.doubled.maxm),
                 EvolutionWarning, stacklevel=3)
+        if start_error > 10*EVOLVE_STEP_TOL:
+            warnings.warn(
+                "Lindblad_Chain.evolve_and_measure: the initial density "
+                "matrix |wf><wf| is cut by %.1g in norm at the bond dimension "
+                "of the doubled chain, so the values are not converged from "
+                "t = 0 on: raise maxm (now %d) of the chain before the "
+                "Lindblad_Chain is built"
+                % (start_error, self.doubled.maxm),
+                EvolutionWarning, stacklevel=3)
         return values, dict(trace=trace, step_error=step_error, substeps=n,
+                            start_error=start_error,
                             maxdim=self.doubled.maxm,
                             converged=not moved.size
+                            and start_error <= 10*EVOLVE_STEP_TOL
                             and step_error <= 10*EVOLVE_STEP_TOL)
 
     def _evolve_ed(self, operators, nt, dt, wf, rho0):
@@ -758,8 +774,8 @@ class Lindblad_Chain():
         for k, O in enumerate(operators):
             row = np.asarray(matrix(O).T.todense()).ravel()  # Tr(O rho)
             values[k] = series @ row/trace
-        return values, dict(trace=trace, step_error=0.0, substeps=0, maxdim=D,
-                            converged=True)
+        return values, dict(trace=trace, step_error=0.0, start_error=0.0,
+                            substeps=0, maxdim=D, converged=True)
 
     def _ed_vector(self, wf):
         """The state wf (default: the ground state) as a vector of ED"""

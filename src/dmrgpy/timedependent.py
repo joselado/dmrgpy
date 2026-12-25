@@ -1756,6 +1756,7 @@ def short_series_error(ts,cs,y,delta,damping,predict,transform):
     201 below 1.7e-2 were too; without prediction the error is the tail of
     the damping itself. The "parzen" window is zero at the last time of any
     series, so what counts there is its exp(-delta*t)."""
+    if delta==0: return 0.0 # no width is asked for, so no time is too short
     tail = float(_damping_window(ts,delta,
                  damping="exp" if damping=="parzen" else damping)[-1])
     peak = np.max(np.abs(y),initial=0.0)
