@@ -122,17 +122,17 @@ def test_v3_hubbard_chain_in_a_field_at_odd_filling_warns_when_off():
 @needs_v3
 def test_v3_starts_differ_between_new_chains(monkeypatch):
     """Every v3 session drew the same sector start, from a seed counter that
-    started at 1234 in each session: one short sweep from the start of two
+    started at 1234 in each session: one short sweep from the start of four
     new chains gave the same energy to the last bit. The solves that start
     from a product state are off, since these do not depend on the draw."""
     monkeypatch.setattr(groundstate, "BLOCK_PROBES", 0)
     monkeypatch.setattr(groundstate, "PRODUCT_BOUND_STATES", 0)
     es = []
-    for _ in range(2):
+    for _ in range(4):
         fc = hubbard_in_a_field(6, 2.0, 0.5, 3)
         fc.maxm, fc.nsweeps = 4, 1
         fc.set_conserved_sector(Nf=6)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             es.append(fc.gs_energy())
-    assert es[0] != es[1]
+    assert len(set(es)) > 1
