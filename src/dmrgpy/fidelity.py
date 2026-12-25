@@ -13,7 +13,7 @@ def get_fidelity(MBO,H0,H1,l=1.0,delta=1e-4,
      the sum of chi over the degenerate states. "PT" sums the
      perturbative formula over the n lowest states, with delta as the
      broadening of the denominator."""
-    MBO = MBO.copy() # copy the object
+    MBO = MBO.clone() # copy the object
     if fmode=="PT": # perturbation theory mode
         H = H0 + l*H1 # full Hamiltonian
         MBO.set_hamiltonian(H) # set the Hamiltonian

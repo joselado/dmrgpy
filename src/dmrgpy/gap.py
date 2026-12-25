@@ -35,7 +35,7 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
         A = (1.0/abs(d))*A
         if lagrange is not None: lagrange = lagrange*d**2
         d = np.sign(d)
-    mbo = self.copy() # copy the object
+    mbo = self.clone() # copy the object
     e0 = mbo.gs_energy(mode=mode) # ground state energy
     n0 = mbo.vev(A,mode=mode).real # expectation value in the ground state
     var = mbo.vev(A*A,mode=mode).real-n0**2 # zero for an eigenstate of A
@@ -232,9 +232,9 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
     if charge in sector:
         n0 = sector[charge]
         _check_target(n0,d,nmax)
-        e0 = self.copy().gs_energy(mode=mode)
+        e0 = self.clone().gs_energy(mode=mode)
         return _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge)
-    mbo = self.copy()
+    mbo = self.clone()
     e0 = mbo.gs_energy(mode=mode)
     n0 = mbo.vev(Q,mode=mode).real
     _check_target(int(round(n0)),d,nmax)
@@ -282,7 +282,7 @@ def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge="Nf"):
                 % (n1,d,sector["Sz"]))
     energies = []
     for t in targets:
-        c = self.copy()
+        c = self.clone()
         c.set_conserved_sector(**t)
         energies.append(c.gs_energy(mode=mode))
     return float(np.real(min(energies)-e0))

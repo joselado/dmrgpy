@@ -1059,7 +1059,81 @@ def pending_injection(self):
     otherwise (see mark_injected())."""
     mark = getattr(self,"_gs_injected",None)
     if mark is None or mark[1] is not self.wf0: return None
+    copied = mark[3] if len(mark)>3 else None # see hold_state()
+    if copied is not None and copied["key"] not in (None,solver_key(self)):
+        # a setting changed since the solve of the chain it was copied from,
+        # which would sweep from it too, or start fresh from a generalized one
+        return None if generalized_state(self) else "reconverge"
     return mark[0]
+
+
+# What a solve that did not converge leaves next to its state, keyed to the
+# state object, for warn_unconverged()
+_STATE_WARNINGS = ("_gs_sweeps_unconverged","_gs_sector_wrong",
+        "_gs_unconverged")
+
+
+def held_state(self):
+    """The state of this chain and what goes with it, for hold_state() on a
+    copy of the chain or on the chain restored from a pickle; None when it
+    holds no state. Without it the copy solved again, and a state that a
+    solve does not find was lost without a word: one of the caller, one
+    promoted out of a sector, a member of a degenerate level (2026-12-24b
+    hole hunt, finding 20). A state left as the start of the next solve by
+    set_hamiltonian(H, restart=False) is not held.
+
+    The states in it belong to this chain (MBO), whichever chain made them,
+    so that a pickle restores them together with it."""
+    from copy import deepcopy
+    from . import mpsinterop
+    wf = self.wf0
+    if wf is None or mpsinterop.kind(wf) is None: return None
+    def own(x):
+        x = x.copy()
+        x.MBO = self
+        return x
+    mark = getattr(self,"_gs_injected",None)
+    if mark is not None and mark[1] is not wf: mark = None
+    if mark is not None: # not read yet
+        mode,supplied = mark[0],mark[2]
+        copied = mark[3] if len(mark)>3 else None
+    elif not self.computed_gs: return None
+    else:
+        mode,supplied = "skip",state_supplied(self)
+        left = (self.nh_left_wf if getattr(self,"_nh_left_for",None) is wf
+                else None)
+        notes = {k:getattr(self,k,None) for k in _STATE_WARNINGS}
+        copied = dict(key=getattr(self,"_gs_solver_key",None),e0=self.e0,
+                supplied=bool(getattr(self,"_gs_supplied",False)),
+                left=None if left is None else own(left),
+                certificates={k:deepcopy(getattr(self,k,None)) for k in
+                    ("gs_certificate","generalized_certificate")},
+                notes={k:deepcopy(v[1:]) for k,v in notes.items()
+                    if v is not None and v[0] is wf})
+    promoted = getattr(self,"_gs_promoted",None)
+    if promoted is not None and promoted[1] is not wf: promoted = None
+    return dict(wf=own(wf),mode=mode,supplied=supplied,copied=copied,
+            promoted=None if promoted is None else dict(promoted[0]),
+            generalized=generalized_state(self))
+
+
+def hold_state(self,held):
+    """Give this chain the state of held_state(), as one that no read has
+    taken yet: the next read puts it on the session unswept, with the energy
+    and the certificate it had (_take_injected_state). When a setting of the
+    solver changed before that read, the chain solves again
+    (pending_injection), as the chain it comes from does."""
+    from . import mpsinterop
+    mark_injected(self,held["wf"],reconverge=(held["mode"]=="reconverge"),
+                  supplied=held["supplied"])
+    copied = held["copied"]
+    if copied is not None:
+        if copied["left"] is not None:
+            copied = dict(copied,left=mpsinterop.native(self,copied["left"]))
+        self._gs_injected = self._gs_injected[:3]+(copied,)
+    if held["promoted"] is not None:
+        self._gs_promoted = (held["promoted"],self.wf0)
+    if held["generalized"]: self._gs_generalized = self.wf0
 
 
 def generalized_state(self):
@@ -1291,14 +1365,24 @@ def _take_injected_state(self,wf,supplied=True):
     The state is taken as the unit vector x/||x|| (unit_copy()), whichever
     route brought it here, the non-Hermitian gs_energy(wf0=x,
     reconverge=False) included; for a state normalized when it was marked
-    this is a no-op, and the division of e0 by <x|x> below with it."""
+    this is a no-op, and the division of e0 by <x|x> below with it.
+
+    A state that hold_state() gave to a copy of a chain comes back with what
+    the solve of that chain left next to it: its energy, its certificate, the
+    warning of a solve that did not converge, and the left state of a
+    non-Hermitian pair."""
+    mark = getattr(self,"_gs_injected",None)
+    copied = (mark[3] if mark is not None and len(mark)>3 and mark[1] is wf
+              else None)
+    if copied is not None: supplied = copied["supplied"]
+    generalized = copied is not None and generalized_state(self)
     wf = unit_copy(_own_mps(self,wf))
     session = _on_session(self)
     if session:
         _session_parameters(self)
         send_hamiltonian(self) # precondition: H on the session
         self._session.set_wavefunction(detached_copy(wf).cpp_handle)
-    e = _state_energy(self,wf)
+    e = _state_energy(self,wf) if copied is None else copied["e0"]
     left = None if supplied else promoted_sector(self)
     self.e0 = e
     self.wf0 = wf
@@ -1311,6 +1395,13 @@ def _take_injected_state(self,wf,supplied=True):
     self.gs_from_file = True
     self.skip_dmrg_gs = True
     self._gs_solver_key = solver_key(self) if session else None
+    if copied is not None:
+        for k,v in copied["certificates"].items(): setattr(self,k,v)
+        for k,v in copied["notes"].items(): setattr(self,k,(wf,)+tuple(v))
+        if copied["left"] is not None:
+            self.nh_left_wf,self._nh_left_for = copied["left"],wf
+        if generalized: self._gs_generalized = wf
+        warn_unconverged(self)
     return e
 
 

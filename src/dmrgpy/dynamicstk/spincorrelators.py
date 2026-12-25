@@ -13,7 +13,7 @@ def get_full_SS_correlator(sc,mode="ED",i=0,j=None,**kwargs):
     # every state of the manifold is set on a copy, so the chain itself
     # keeps its own state; set_gs() on the chain used to leave the last
     # state of the manifold set there, and later calls measured it
-    sc = sc.copy()
+    sc = sc.clone()
     # one grid for the three components: in a sector Sx and Sy take another
     # route than Sz, with another default
     kwargs.setdefault("es",np.linspace(-1.,10,400))

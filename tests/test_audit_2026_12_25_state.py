@@ -42,3 +42,62 @@ def test_a_state_of_the_other_solver_is_refused(version, n):
                      lambda wf: sc.gs_energy(wf0=wf)):
             with pytest.raises(TypeError):
                 give(x)
+
+
+def _pickled(chain):
+    return pickle.loads(pickle.dumps(chain))
+
+
+def _copied(chain):
+    return chain.copy()
+
+
+# a "python" chain pickles with its session, state included
+COPIES = [("python", _copied), (3, _copied), (3, _pickled)]
+
+
+@pytest.mark.parametrize("route", ["set_gs", "doublet"])
+@pytest.mark.parametrize("version,take", COPIES)
+def test_a_copy_measures_the_state_of_its_chain(version, route, take):
+    """A state that a new solve does not find: one set by hand, or a member
+    of a degenerate level. The copy solved again and lost it"""
+    if route == "set_gs":
+        sc = _spins(version)
+        x = _spins(version, bx=2.).get_gs()
+        sc.set_gs(x)
+    else:
+        sc = _spins(version, bz=0.)
+    e = sc.gs_energy()
+    c = take(sc)
+    for A in (sc.Sz[0], sc.Sx[1], sc.Sy[2]):
+        assert c.vev(A).real == pytest.approx(sc.vev(A).real, abs=1e-7)
+    assert c.gs_energy() == pytest.approx(e, abs=1e-8)
+    if route == "set_gs": # another setting asks for a solve, as on sc
+        c = take(sc)
+        c.maxm = 40
+        assert c.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"),
+                                              abs=1e-6)
+
+
+@pytest.mark.parametrize("version,take", COPIES)
+def test_a_copy_keeps_the_state_promoted_out_of_a_sector(version, take):
+    """Two fermions, where the ground state of the whole space has four; the
+    copy had four, and its spectrum was that of four"""
+    _skip(version)
+    n = 5
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = sum(fc.Cdag[i]*fc.C[i+1] for i in range(n-1))
+    fc.set_hamiltonian(h + h.get_dagger()
+                       - 1.2*sum((1 + 0.2*i)*fc.N[i] for i in range(n)))
+    fc.set_conserved_sector(Nf=2)
+    e = fc.gs_energy()
+    fc.promote_to_dense()
+    fc.gs_energy()
+    c = take(fc)
+    assert c.gs_energy() == pytest.approx(e, abs=1e-8)
+    assert c.vev(sum(c.N)).real == pytest.approx(2., abs=1e-8)
+    y = [x.get_dynamical_correlator(name=(x.C[1], x.Cdag[1]), delta=0.2,
+                                    es=np.linspace(-6., 3., 31),
+                                    submode="SECTOR")[1] for x in (fc, c)]
+    assert np.abs(y[0]).max() > 0.1
+    assert np.abs(y[0] - y[1]).max() < 1e-6*np.abs(y[0]).max()

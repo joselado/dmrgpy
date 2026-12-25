@@ -160,8 +160,10 @@ the digits only once, as the exact sum does, and keep the pair value.
 
 `sc.copy()` returns an independent chain with the same Hamiltonian and
 settings, to compare two values of `maxm` on the same model, or to keep a
-converged chain while another one is modified. Two chains never share a
-state.
+converged chain while another one is modified. The copy starts in the same
+state as `sc`, the ground state or the state given with `set_gs`, so it
+gives the same averages. What is done on one chain afterwards does not
+change the other.
 
 Two methods solve an auxiliary problem on a copy of the chain and leave
 `sc` untouched:

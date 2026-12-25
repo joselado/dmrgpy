@@ -12969,9 +12969,17 @@ Five more things.
   an MPO of the same sites; `overlap_aMb_dmrg` converts both states on
   every backend before it picks a branch, since a Julia state on a v3
   chain took the Julia branch and raised AttributeError.
-- A backend switch and a copy of the chain clear `gs_certificate` with the
-  ground state (`_reset_dmrg_state`): after a switch it named the old
-  backend's sweeps.
+- A backend switch clears `gs_certificate` with the ground state
+  (`_reset_dmrg_state`): it named the old backend's sweeps.
+- `copy()` and the pickle of a v3 chain carry the state of the chain
+  (`groundstate.held_state`/`hold_state`): solved, set by hand, promoted out
+  of a sector or a generalized eigenvector, with its energy, certificate,
+  warnings and the left state of a non-Hermitian pair. It is a pending mark of
+  `mark_injected` with one more entry, the record of the solve. The next read
+  takes it unswept, and when the solver key changed before that read the chain
+  sweeps from it, as its original does. `clone()` and `copy.deepcopy()` leave
+  the state out, on purpose: the library calls them for a solve of another
+  Hamiltonian or sector.
 
 Tests: `tests/test_mps_interop.py` (ED and the dense vectors of the states,
 on a spin, a spinless and a native spinful chain; a fresh interpreter runs

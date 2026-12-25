@@ -191,7 +191,7 @@ def spinchain_meanfield(sc,p=0.0,mix=0.9,m0=None,maxerror=1e-06,
         root finding, at most 20 steps, which falls back to linear mixing
         when it fails).
     """
-    sc0 = sc.copy() # copy the spin chain object
+    sc0 = sc.clone() # copy the spin chain object
     b,J,const = decompose_spin_hamiltonian(sc0) # read the Hamiltonian once
     # The exchange never changes across iterations, so flatten it to the
     # nonzero entries once instead of walking a mostly-empty ns^2 x 9
