@@ -96,11 +96,13 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
     # the solved E_0, EX from its own energy and submode="ED" not at all
     # (2026-09-24c audit, findings 1 and 2).
     injected = wf0 is not None or getattr(self,"_injected_state",False)
-    if submode=="ED" and herm and not injected:
+    if submode=="ED" and herm and wf0 is None:
         # the full spectrum has the ground manifold in it, so no ground
         # state is solved for
         from .eigenblocks import all_pairs
-        return dynamical_correlator_ED(h,A,B,blocks=all_pairs(self),**kwargs)
+        level = self.level_blocks() # None for a state given with set_gs()
+        if level is not None: return dynamical_correlator_ED(h,A,B,
+                blocks=all_pairs(self),level=level,**kwargs)
     if wf0 is None:  wf0 = self.get_gs_array() # compute ground state
     else:
         # the ray x/||x||, as set_gs() takes it: an explicit wf0=2x used to
@@ -458,9 +460,11 @@ def check_dex_sensitivity(ex,dex,factor=3.,delta=None):
 def dynamical_correlator_ED(h,a0,b0,delta=2e-2,
         emu=None,vs = None,
         dex = 1e-5, # this is a tolerancy to consider something a GS
-        es=np.linspace(-1.0,10.0,600),blocks=None):
+        es=np.linspace(-1.0,10.0,600),blocks=None,level=None):
     """Compute a zero-temperature dynamical correlator, from the
     eigenpairs of h: an eigenblocks.BlockEigen in blocks, or emu and vs.
+    level is the BlockEigen the ground level is read from, blocks itself
+    when it is None (EDchain.level_blocks).
 
     `dex` is a *hard, equal-weight* cutoff: every eigenstate with an
     excitation energy below it is taken as part of the initial manifold
@@ -491,7 +495,7 @@ def dynamical_correlator_ED(h,a0,b0,delta=2e-2,
             emu,vs = algebra.eigh(h) # compute them
         from .eigenblocks import BlockEigen
         blocks = BlockEigen.whole(emu,vs)
-    initial,e0 = ground_level(blocks,dex,delta)
+    initial,e0 = ground_level(blocks if level is None else level,dex,delta)
     # The final-state sum runs over the FULL spectrum. It used to be cropped
     # to `emu<np.max(es)`, an absolute eigenvalue against a frequency
     # measured from the ground state, so a constant in H changed the answer

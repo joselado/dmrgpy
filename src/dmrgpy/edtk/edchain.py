@@ -442,6 +442,13 @@ class EDchain():
           self.computed_gs = True
           self._injected_state = False # a solve replaces a set_gs() state
           return self.wf0
+    def level_blocks(self):
+        """The BlockEigen that holds the ground level submode="ED" averages
+        over at T=0, for a Hermitian H; None when a state was given with
+        set_gs(), which is then the one that is measured"""
+        if getattr(self,"_injected_state",False): return None
+        from .eigenblocks import all_pairs
+        return all_pairs(self)
     def lowest_energy(self):
         """The lowest eigenvalue of the Hamiltonian, without touching the
         stored state: the bottom of the KPM window whatever state is

@@ -8323,7 +8323,9 @@ on ED). `mode="ED", submode="ED"` is the exception, since it averages over the
 ground level: its initial states are the levels of the sector below `dex`, or
 the thermal ensemble of the sector at T>0, and its final states those of the
 full space (`sectorpair._lehmann_ed`). A state given with `set_gs()` is
-measured alone. On `"python"` the block routes of 4.17 find the charge again by
+measured alone. `EDchain.level_blocks()` says which levels the average runs
+over, or None for a given state; on a `Spinon_Chain` they are those of P H P.
+On `"python"` the block routes of 4.17 find the charge again by
 themselves.
 
 ### 4.8a KPM in a sector for a pair that changes the charge (`kpmsector.py`)

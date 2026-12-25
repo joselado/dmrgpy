@@ -58,20 +58,14 @@ def elastic_average(fc,A,mode,submode,kwargs):
         edobj = fc._ed_reader()
         # T>0 is the thermal sum whatever the state (it reads neither wf0=
         # nor a set_gs() state); at T=0 those start from their own state
-        injected = (kwargs.get("wf0") is not None
-                    or getattr(edobj,"_injected_state",False))
-        if T>0. or not injected:
+        if T>0.: return fc.vev(A,mode=mode,T=T)
+        level = edobj.level_blocks() if kwargs.get("wf0") is None else None
+        if level is not None:
             from scipy.sparse import csr_matrix
             from ..edtk.edchain import EDOperator
             from ..edtk.dynamics import ground_level
-            from ..edtk.eigenblocks import all_pairs
-            be = all_pairs(edobj)
-            if T>0.: # the weights of dynamical_correlator_finite_T
-                ex = be.e-np.min(be.e)
-                p = np.exp(-ex/T)
-                states = be.states(ex,p/np.sum(p))
-            else: # the manifold of dynamical_correlator_ED, same default
-                states,_ = ground_level(be,kwargs.get("dex",1e-5))
+            # the manifold of dynamical_correlator_ED, same default
+            states,_ = ground_level(level,kwargs.get("dex",1e-5))
             a = csr_matrix(EDOperator(A,edobj).SO) # A as a matrix
             return complex(sum(np.sum(np.conjugate(u)
                                       *np.asarray(a[idx][:,idx]@u),axis=0)@p

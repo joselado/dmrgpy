@@ -213,6 +213,16 @@ def block_eigen(h,real=False,maxblock=None):
 _CACHE_ATTR = "_eigen_blocks_cache"
 
 
+def matrix_pairs(h):
+    """All the eigenpairs of a Hermitian matrix h as a BlockEigen, of one
+    block when h does not split"""
+    from ..algebra import algebra
+    r = algebra._real_matrix(h)
+    m = h if r is None else r
+    be = block_eigen(m,real=r is not None,maxblock=algebra.maxsize)
+    return BlockEigen.whole(*algebra.eigh(m)) if be is None else be
+
+
 def of_ed(edobj):
     """The BlockEigen of an ED object's Hamiltonian, or None when it is one
     block. Kept on the object and keyed by the H matrix itself, so a new

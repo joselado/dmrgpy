@@ -998,10 +998,17 @@ class _SpinonED(mbfermion.MBFermion):
         return v
     def get_gs_array(self):
         if not self.computed_gs:
-            self.wf0 = self._solve_projected()
+            self.wf0 = self._solved_wf = self._solve_projected()
             self.computed_gs = True
             self._injected_state = True
         return self.wf0
+    def level_blocks(self):
+        """The levels of P H P, whose ground level the average runs over"""
+        if self.get_gs_array() is not getattr(self,"_solved_wf",None):
+            return None # a state given with set_gs()
+        from .edtk.eigenblocks import matrix_pairs
+        return matrix_pairs(self.get_operator(
+                _spinon_hamiltonian(self.hamiltonian,self.n//2)))
     def gs_energy(self):
         """The lowest eigenvalue of P H P, also after set_gs()"""
         if not self.computed_gs: self.get_gs_array()

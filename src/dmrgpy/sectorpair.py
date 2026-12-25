@@ -75,7 +75,7 @@ def correlator(self, mode, **kwargs):
         from .algebra import algebra
         ed = self._ed_reader()
         if algebra.is_hermitian(ed.get_hamiltonian()) \
-                and not getattr(ed, "_injected_state", False):
+                and ed.level_blocks() is not None:
             kw = {k: v for k, v in kwargs.items()
                   if k not in ("submode", "wf0")}
             return _lehmann_ed(self, **kw)
@@ -94,13 +94,15 @@ def _lehmann_ed(self, name, T=0., dex=1e-5, delta=2e-2,
     from .edtk.eigenblocks import all_pairs
     check_delta(delta)
     ed = self._ed_reader()
-    be, cols = all_pairs(ed), ed._sector_cols
+    cols = ed._sector_cols
     if T > 0.:
+        be = all_pairs(ed)
         e0 = np.min(be.e)
         p = np.exp(-(be.e - e0)/T)
         initial = be.states(be.e - e0, p/np.sum(p), cols=cols)
     else:
-        initial, e0 = ground_level(be, dex, delta, cols=cols)
+        initial, e0 = ground_level(ed.level_blocks(), dex, delta,
+                                   cols=cols)
     out = self.clone()
     out.set_conserved_sector()
     full = out._ed_reader()

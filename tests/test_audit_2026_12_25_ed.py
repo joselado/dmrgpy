@@ -54,6 +54,19 @@ def test_ground_level_of_a_sector_is_averaged(flux):
         assert np.max(np.abs(x - y)) < 1e-9*np.max(np.abs(y))
 
 
+def test_ground_level_of_a_spinon_chain_is_averaged():
+    """Three spins 1/2 written with fermions, whose ground level is a
+    doublet, against the same model on spins"""
+    y = []
+    for c in (fermionchain.Spinon_Chain(3), spinchain.Spin_Chain(["1/2"]*3)):
+        c.set_hamiltonian(sum(S[i]*S[i+1] for S in (c.Sx, c.Sy, c.Sz)
+                              for i in range(2)))
+        pair = (c.Sx[0] - 1j*c.Sy[0], c.Sx[0] + 1j*c.Sy[0])
+        y.append(c.get_dynamical_correlator(mode="ED", submode="ED", name=pair,
+                                            es=ES, delta=DELTA)[1])
+    assert np.max(np.abs(y[0] - y[1])) < 1e-9*np.max(np.abs(y[1]))
+
+
 def test_the_limit_of_states_is_on_the_symmetry_blocks(monkeypatch):
     """A chain of 8 spins has 256 states and Sz blocks of at most 70"""
     c = spinchain.Spin_Chain(["1/2"]*8, itensor_version="python")
