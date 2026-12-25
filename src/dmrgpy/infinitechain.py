@@ -1348,9 +1348,9 @@ class Infinite_Many_Body_Chain:
         entanglement entropy of a bond; "loschmidt", the rate
         -log|<psi(0)|psi(t)>|^2/L, whose kinks are the dynamical quantum
         phase transitions (T=0 only, else None; from a VUMPS ground state
-        that breaks a symmetry it is the rate of that one broken state); "log_norm", log <psi|psi>
-        per site under a non-Hermitian h; "maxdim", "substeps" and
-        "converged".
+        that breaks a symmetry it is the rate of that one broken state);
+        "log_norm", log <psi|psi> per site under a non-Hermitian h;
+        "maxdim", "substeps" and "converged".
 
         The method is iTEBD (pyitensor/itebd.py) on the state of either
         solver and of either backend, itensor_version="python" or 3."""
@@ -1506,8 +1506,8 @@ class Infinite_Many_Body_Chain:
     def get_magnetization(self, T=0.):
         """(<Sx>, <Sy>, <Sz>) on the sites of the unit cell at temperature
         T, an array of shape (3, n_uc), as `Spin_Chain.get_magnetization`
-        gives it per site of a finite chain. For spin sites and spinful fermions (site
-        code 1). `vev` one by one, with its warnings."""
+        gives it per site of a finite chain. For spin sites and spinful
+        fermions (site code 1). `vev` one by one, with its warnings."""
         rows = []
         for p in range(self.n_uc):
             if self.site_types[p] == 1: # S+ = c^dag_up c_dn on this site
