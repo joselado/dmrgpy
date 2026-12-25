@@ -20,8 +20,6 @@ for tc in [0.1, 0.4]:
     fc.maxm = 60 # bond dimension
     fc.nsweeps = 12 # number of DMRG sweeps
     gs, info = paritystate.parity_ground_state(fc) # definite parity
-    # nkry=100, the default: lines converged to about 2 percent here,
-    # raise nkry for sharp lines
     (e, didv) = ysr.get_stm_spectrum(gs, es, delta=0.03)
     print("t_c =", tc, " island gap =", round(fc.island_gap, 4),
           " E_odd - E_even =", round(info["E_parity"], 3),

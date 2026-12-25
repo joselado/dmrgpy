@@ -680,12 +680,14 @@ CLUSTER = 0.1 # poles closer than CLUSTER * width are one line
 POLE_ERROR = 0.1
 # The bound at which a call at the default keywords starts its rounds. It is
 # below POLE_ERROR, the bound that warns, since the error can be half of the
-# bound on a state of small bond dimension. On 289 random chains with one or
-# two magnons the largest silent error was 2.9e-2 of the peak when the rounds
-# started at 0.1 (59 calls) and 4.2e-3 at 0.03 (67 calls).
-ROUNDS_ERROR = 0.03
+# bound on a state of small bond dimension, and equal to task.EXPAND_TOL, the
+# change that ends the rounds. On 278 random chains of 5 to 7 sites with one
+# or two magnons the largest silent error is 1.8e-3 of the peak, with rounds
+# in 85 calls, against 1.4e-2 and 75 calls at 0.03; of 18 calls on chains of
+# 6 to 20 sites in their ground state one more runs a round.
+ROUNDS_ERROR = 0.01
 # the frequencies, at most, where the residual is computed when the sum of
-# the lines could pass POLE_ERROR and no single line does
+# the lines could pass ROUNDS_ERROR and no single line does
 CEILING_POINTS = 4
 # A line whose weight is at most WEIGHT_FLOOR times the operator scale
 # (operator_scale) is rounding: on a 7-site Kondo chain at maxm=4, in
@@ -1273,8 +1275,13 @@ def get_poles(self,name=None,i=0,j=0,nkry=None,variance=False,pad_bonds=None,
             if loose_poles(w,x,v,share,delta,floor=WEIGHT_FLOOR*scale,
                            error=ROUNDS_ERROR):
                 return True,[],0.
-            # the lines together: their residuals can add up between them
+            # the lines together: their residuals can add up between them.
+            # A line has one checked pole and can hold others, so the
+            # residual is also computed where the poles whose variance was
+            # not read reach POLE_SHARE of the curve
             y = residual_ceiling(w,x,v,es,delta)
+            y = y + ROUNDS_ERROR/POLE_SHARE*((delta/(np.pi*(
+                (es[:,None]-w[None,:])**2+delta**2)))@(np.abs(x)*np.isnan(v)))
             top = [k for k in np.argsort(-y) if y[k]>ROUNDS_ERROR*ref
                    and y[k]>=max(y[max(k-1,0):k+2])][:CEILING_POINTS]
             return False,es[top],ROUNDS_ERROR*ref
@@ -1412,13 +1419,18 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     found = None
     if check and p["variance"] is not None:
         share,ref = line_shares(p["omega"],p["weight"],es,delta,height=True)
-        found = loose_poles(p["omega"],p["weight"],p["variance"],share,
+        var = p["variance"]
+        if auto: # the poles that get_poles read to start the rounds, so that
+            # return_poles=True, with every variance, warns as a plain call
+            var = np.where(checked_poles(p["omega"],p["weight"],share,delta),
+                           var,np.nan)
+        found = loose_poles(p["omega"],p["weight"],var,share,
                             delta,floor=WEIGHT_FLOOR*p["scale"],ref=ref)
-        top = residual_ceiling(p["omega"],p["weight"],p["variance"],es,delta)
+        top = residual_ceiling(p["omega"],p["weight"],var,es,delta)
         p["curve_error"] = float(np.max(top))/ref if ref>0. else 0.
         if own and rounds["converged"]: found = [] # the curve has settled
         elif own and not found and p["curve_error"]>POLE_ERROR:
-            v = np.nan_to_num(np.abs(p["variance"]))
+            v = np.nan_to_num(np.abs(var))
             k = int(np.argmax(share*v)) # no single line, but all together
             found = [dict(omega=float(p["omega"][k]),share=float(share[k]),
                 spread=float(np.sqrt(v[k])),width=float(delta),

@@ -118,6 +118,40 @@ def test_default_task_on_a_magnon_with_a_small_bound(version):
             assert np.max(abs(y - ref)) < 1e-2*ref.max()
 
 
+@pytest.mark.parametrize("seed", [5070, 5002])
+def test_default_task_reads_every_pole_of_a_broad_line(seed):
+    """S_x on one magnon, delta 0.6: a pole that the one-site tangent space
+    misplaces lies inside the line of an exact one (2.7e-2 of the peak off
+    at a bound of 1e-22), or its bound is just above 0.03 (1.4e-2 off)."""
+    r = np.random.default_rng(seed)
+    n = int(r.integers(5, 8))
+    r.integers(1, 3), r.choice(3)
+    s = float(r.choice([.1, .5]))
+    J, b = .6 + r.random(n), r.normal(size=n)*s
+    dz = float(r.choice([.7, 0., 1.]))
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    c.maxm, c.nsweeps = 40, 12
+    c.set_hamiltonian(sum(J[i]*(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                                + dz*c.Sz[i]*c.Sz[i+1]) for i in range(n-1))
+                      + sum(b[i]*c.Sz[i] for i in range(n)))
+    O = c.Sx[int(r.integers(0, n))]
+    ed = c.get_ED_obj()
+    D = lambda O: ed.get_operator(O).toarray()
+    H, m = D(c.hamiltonian), np.real(np.diag(D(sum(c.Sz))))
+    k = np.nonzero(abs(m + n/2 - 1) < 1e-9)[0]
+    e, u = np.linalg.eigh(H[np.ix_(k, k)])
+    x = np.zeros(2**n, complex)
+    x[k] = u[:, 0]
+    f, U = np.linalg.eigh(H)
+    c.set_conserved_sector(Sz=2 - n)
+    es = np.linspace(-6, 6, 121)
+    ref = (0.6/np.pi/((es[:, None] - f + e[0])**2 + 0.36)) @ (
+        abs(U.conj().T @ D(O) @ x)**2)
+    y = c.get_dynamical_correlator(name=(O, O), es=es, delta=0.6,
+                                   submode="TASK")[1]
+    assert np.max(abs(y - ref)) < 5e-3*ref.max()
+
+
 @pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
 @pytest.mark.parametrize("seed,m", [(17, 64), (511, 64)])
