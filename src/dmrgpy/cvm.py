@@ -1139,14 +1139,13 @@ def _continuation_inputs(self,X,Y,wf,zs,rep):
         hermitian = bool(self.is_hermitian(self.hamiltonian))
         terms_x = None if canonical.is_dagger_pair(X,Y) else \
                 X.get_dagger().to_terms()
-        recs = self._session.resolvent_correlator(
+        recs = cvmexplicit.resolvent_records(self,
                 symbolic(self.hamiltonian).to_terms(),Y.to_terms(),terms_x,
-                wf.cpp_handle,[complex(z) for z in zs],
+                wf.cpp_handle,zs,
                 correction_vector_maxm(self),inverse_nsweeps(self),
                 CONTINUATION_TOL,hermitian,"complex")
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(self._session,"CVMimag") # see cvmexplicit
-        recs = [dict(r) for r in recs]
         rep["route"] = "sweeps"
         for z,r in zip(zs,recs):
             rep["z"].append(complex(z))

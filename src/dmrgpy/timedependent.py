@@ -222,6 +222,9 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    correlator = _quench_expanding(self,A,B,int(nt),dt)
+    if correlator is not None:
+        return dt*np.arange(int(nt)),np.conjugate(correlator)
     # quench_tdvp and quench_tdvp_cbe expand their start A|GS> before
     # each of the first two steps when a term of H skips a site and a
     # bond of the start is below full (the rule of _skips_a_site); v3
@@ -454,6 +457,7 @@ class StartExpansion(object):
     def __init__(self,chain,h,dt,route,hint=""):
         self.chain,self.route,self.hint = chain,route,hint
         self.failed = False
+        self.next = 0 # the step of the next look at the bonds, see due()
         self.low = False # whether the start has a closed bond
         self.bonds,unit = set(),0.0 # bond b is between sites b and b+1
         try: terms = h.to_terms()
@@ -498,6 +502,14 @@ class StartExpansion(object):
         if self.early(t) and _below_full_bonds(self.chain,wf):
             return self.every
         return self.every if self.closed(wf) else None
+
+    def due(self,k,wf):
+        """stride() for a loop that takes one step at a time: whether step k
+        takes an expansion"""
+        if self.next is None or k < self.next: return False
+        n = self.stride(k,wf)
+        self.next = None if n is None else k + n
+        return n is not None
 
     def expand(self,H,wf,stacklevel=4):
         """wf after one expansion with the MPO H (both are session
@@ -1003,11 +1015,12 @@ CONJUGATION_DEFECT = 1e-12
 class _SplitState(object):
     """One state of the split evolution: its MPS handle, the norm the
     steps restore, the sign of its steps (+1 for e^{-i(H-E0)dt}, -1 for
-    e^{+i(H-E0)dt}), the steps done, how many of the first steps take the
-    start expansion, and the environments one "python" step hands the
-    next, with the states it is overlapped with (pyitensor/qntdvp.py)."""
-    def __init__(self,psi,norm0,sign,nexpand,bras):
-        self.psi,self.norm0,self.sign,self.nexpand = psi,norm0,sign,nexpand
+    e^{+i(H-E0)dt}), the steps done, the StartExpansion that says which
+    steps take an expansion (None for none), and the environments one
+    "python" step hands the next, with the states it is overlapped with
+    (pyitensor/qntdvp.py)."""
+    def __init__(self,psi,norm0,sign,start,bras):
+        self.psi,self.norm0,self.sign,self.start = psi,norm0,sign,start
         self.k = 0
         self.bras = bras
         self.envs = {"bras":bras}
@@ -1080,8 +1093,8 @@ def split_applies(self,split=None,mode="DMRG"):
 
 def _split_stepper(self,Hop,dt):
     """advance(state): one step of state.sign*dt of the integrator of
-    self.tevol_method, preceded by the start expansion on the first
-    state.nexpand steps, with the norm put back to state.norm0 after it.
+    self.tevol_method, preceded by an expansion where state.start asks for
+    one, with the norm put back to state.norm0 after it.
     The steps are the per-step forms of the sessions' quench loops:
     two-site tdvp_step for TDVP and AUTO, tdvp_cbe_step for TDVP_CBE, and
     a global subspace expansion on the first tdvp_gse_sweeps steps and
@@ -1089,30 +1102,19 @@ def _split_stepper(self,Hop,dt):
     s = self._session
     method = self.tevol_method
     python = self.itensor_version=="python"
-    route = "TDVP_CBE" if method=="TDVP_CBE" else "TDVP"
     if python:
         # decided once, and the right environments handed between steps,
         # as quench_tdvp does (v3's tdvp_step builds its own each time)
         from .pyitensor.mpsalgebra import mpo_is_hermitian
         herm = mpo_is_hermitian(Hop)
-    from .vevtk.mettsvev import GSE_ORDER
     def expand(psi,order,cutoff,maxdim,name):
         kw = {"route":name} if python else {}
         return s.global_subspace_expand(Hop,psi,order,cutoff,maxdim,**kw)
     def advance(st):
         psi = st.psi
         d = st.sign*dt
-        if st.k < st.nexpand: # the start rule, _evolve_with_start_expansion
-            try:
-                psi = expand(psi,GSE_ORDER,START_GSE_CUTOFF,self.maxm,route)
-            except (RuntimeError,ValueError,NotImplementedError) as exc:
-                import warnings
-                warnings.warn("tevol_method="+repr(method)+": a term of H "
-                        "skips a site and the start could not be expanded ("
-                        +str(exc)+"), so the evolution may stay close to "
-                        "the start; use tevol_method='TDVP_GSE'",
-                        RuntimeWarning,stacklevel=8) # the chain method's caller
-                st.nexpand = 0
+        if st.start is not None and st.start.due(st.k,psi):
+            psi = st.start.expand(Hop,psi,stacklevel=9) # the method's caller
             st.envs = {"bras":st.bras}
         if python: kw_step = {"hermitian":herm,"env_cache":st.envs}
         else: kw_step = {}
@@ -1132,6 +1134,43 @@ def _split_stepper(self,Hop,dt):
         st.psi = psi
         st.k += 1
     return advance
+
+
+def _quench_expansion(self,h,dt):
+    """The StartExpansion of one state of a quench under h"""
+    return StartExpansion(self,h,dt,"TDVP_CBE" if
+            self.tevol_method=="TDVP_CBE" else "TDVP",
+            hint="; use tevol_method='TDVP_GSE'")
+
+
+def _quench_expanding(self,A,B,nt,dt):
+    """<B GS|e^{-i(H-E0)t} A|GS> at t = 0, dt, ... by the per-step forms,
+    when a term of H skips a site and A|GS> has a closed bond, else None.
+    The one-run loops of the sessions expand their start twice, and an
+    electron added to an empty interleaved chain stopped after about four
+    hoppings: the spectral function of 8 orbitals was 1.3 of its peak off
+    (2026-12-25 audit)."""
+    h = symbolic(self.hamiltonian)
+    if (self.itensor_version not in (3,"python") or nt < 1
+            or self.tevol_method not in ("TDVP","AUTO","TDVP_CBE")
+            or not _skips_a_site(h)): return None
+    s = self._session
+    gs = self.get_gs().cpp_handle
+    psi = s.apply_operator(A.to_terms(),gs)
+    start = _quench_expansion(self,h,dt)
+    if not start.closed(psi): return None
+    bra = s.apply_operator(B.to_terms(),gs)
+    if self.itensor_version=="python" and self.tevol_method=="TDVP_CBE":
+        from .pyitensor.chain import _strip_bond_padding
+        psi = _strip_bond_padding(psi.copy())
+    e0 = (s.overlap_aMb(gs,h.to_terms(),gs)/s.overlap(gs,gs)).real
+    advance = _split_stepper(self,s.build_operator((h - e0).to_terms()),dt)
+    st = _SplitState(psi,_mps_norm(s,psi),+1,start,[bra])
+    out = np.zeros(nt,dtype=np.complex128)
+    for k in range(nt):
+        out[k] = s.overlap(bra,st.psi)
+        if k + 1 < nt: advance(st)
+    return out
 
 
 def split_series(self,pair,nt,dt,need_adjoint):
@@ -1229,9 +1268,9 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
     takes = (self.tevol_method in ("TDVP","AUTO","TDVP_CBE")
              and _skips_a_site(h))
     def state(psi,norm0,sign):
-        nexpand = START_GSE_STEPS if (takes and
-                _below_full_bonds(self,psi)) else 0
-        return _SplitState(psi,norm0,sign,nexpand,[y0,x0])
+        start = _quench_expansion(self,h,dt) if (takes and
+                _below_full_bonds(self,psi)) else None
+        return _SplitState(psi,norm0,sign,start,[y0,x0])
     py = px = None
     if canonical.conjugation_sign(h)==1:
         py = _conjugation_phase(s,y0)

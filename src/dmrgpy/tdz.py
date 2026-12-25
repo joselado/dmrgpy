@@ -46,6 +46,7 @@ import numpy as np
 from .multioperatortk.staticoperator import symbolic
 
 from . import operatornames
+from . import mps
 from . import multioperator
 from .timedependent import _fourier_transform_correlator
 from .timedependent import lehmann_density_from_one_sided
@@ -266,33 +267,6 @@ def _start_expansion_steps(self, wf):
     return START_GSE_STEPS if below else 0
 
 
-def _expand_start(self, Hop, wf):
-    """wf after one global subspace expansion of Krylov order GSE_ORDER
-    at START_GSE_CUTOFF, the same state with the directions Hop opens next
-    (timedependent._evolve_with_start_expansion takes the same one). An
-    expansion that raises is warned and skipped."""
-    if self.itensor_version == "julia_live":
-        from .mpsjulialive.timedependent import expand_start
-        return expand_start(self, Hop, wf, "TDZ")
-    from .timedependent import START_GSE_CUTOFF
-    from .vevtk.mettsvev import GSE_ORDER
-    from .pyitensor.gse import warn_session_rejections
-    from . import mps as mpsmod
-    kw = {"route": "TDZ"} if self.itensor_version == "python" else {}
-    try:
-        handle = self._session.global_subspace_expand(Hop.cpp_handle,
-                wf.cpp_handle, GSE_ORDER, START_GSE_CUTOFF, self.maxm, **kw)
-    except (RuntimeError, ValueError, NotImplementedError) as exc:
-        import warnings
-        warnings.warn("TDZ: a term of H skips a site and the start could "
-                "not be expanded (" + str(exc) + "), so the evolution may "
-                "stay close to the start; use tevol_method='TDVP_GSE'",
-                RuntimeWarning, stacklevel=4)
-        return wf
-    warn_session_rejections(self._session, "TDZ", stacklevel=4)
-    return mpsmod.MPS(self, cpp_handle=handle).copy()
-
-
 def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     """
     Single-direction complex-time-evolution correlator
@@ -361,6 +335,11 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
 
     phi = {n: np.zeros(nt+1, dtype=complex) for n in range(n_max+1)}
     nexpand = _start_expansion_steps(self, wf_fwd)  # once, on the start
+    start = None # the later expansions, on the two session backends
+    if nexpand and self.itensor_version != "julia_live":
+        from .timedependent import StartExpansion
+        start = StartExpansion(self, symbolic(self.hamiltonian), dt, "TDZ",
+                               hint="; use tevol_method='TDVP_GSE'")
     reuse = None
     if self.itensor_version == "python":
         from .pyitensor.mpsalgebra import mpo_is_hermitian
@@ -375,8 +354,13 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
             for n in range(n_max+1):
                 phi[n][k] = bras[n].dot(wf_fwd)
         if k < nt:
-            if k < nexpand:
-                wf_fwd = _expand_start(self, Hop, wf_fwd)
+            if start is not None:
+                if start.due(k, wf_fwd.cpp_handle):
+                    wf_fwd = mps.MPS(self, cpp_handle=start.expand(
+                        Hop.cpp_handle, wf_fwd.cpp_handle)).copy()
+            elif k < nexpand:
+                from .mpsjulialive.timedependent import expand_start
+                wf_fwd = expand_start(self, Hop, wf_fwd, "TDZ")
             wf_fwd = _advance_complex_time_step(self, Hop, wf_fwd, dz[k],
                     do_gse=(k < self.tdvp_gse_sweeps), reuse=reuse)
 

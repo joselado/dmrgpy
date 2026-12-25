@@ -463,12 +463,12 @@ def _gr_dmrg(self,es,delta,A,B,e0=None,pair=None):
             terms_a = _on_last_spin(terms_a,n,[(1.0,"S+")])
             terms_b = _on_last_spin(terms_b,n,[(0.5,"Id"),(1.0,"Sz")])
         elif canonical.is_dagger_pair(A,B): terms_a = None
-        recs = chain._session.resolvent_correlator(terms_h,terms_b,
-                terms_a,wf.cpp_handle,[complex(z) for z in zs],maxm,
+        recs = cvmexplicit.resolvent_records(chain,terms_h,terms_b,
+                terms_a,wf.cpp_handle,zs,maxm,
                 nsweeps,tol,pair is None,"complex")
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(chain._session,"get_gr") # see cvmexplicit
-        return [dict(r) for r in recs]
+        return recs
     rp = resolvent(A,B,[e0+w+1j*delta for w in es])
     rh = resolvent(B,A,[e0-w-1j*delta for w in es])
     G = np.array([complex(p["G"])-complex(q["G"]) for p,q in zip(rp,rh)],

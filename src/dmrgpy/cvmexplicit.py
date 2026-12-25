@@ -45,7 +45,8 @@ import warnings
 import numpy as np
 from .multioperatortk.staticoperator import symbolic
 
-from .pyitensor.resolvent import DISCARDED_FACTOR, SWEEP_FRACTION
+from .pyitensor.resolvent import (DISCARDED_FACTOR, SWEEP_FRACTION,
+                                  WIDEN_AFTER)
 
 INFO_KEYS = ("weight", "discarded", "estimated_error", "change", "sweeps",
              "solves", "solves_at_cap", "matvecs", "seconds", "converged")
@@ -92,6 +93,73 @@ def applies(self, A, B):
     return True, None
 
 
+def _low_rank_start(self, terms_h, terms_b, wf):
+    """Whether B|wf> is a state of few Schmidt states with a bond below
+    full, and a term of H skips a site: an electron added to an empty
+    interleaved chain, a magnon of a polarized ladder"""
+    from .timedependent import (terms_skip_a_site, bonds_below_full,
+                                START_OPEN_STATES)
+    if not terms_skip_a_site(terms_h):
+        return False
+    s = self._session
+    if self.itensor_version == "python":
+        from .pyitensor import backend
+        if backend.pad_bonds(): # the width does not show the rank
+            return True
+    arrays = s.mps_site_arrays(s.apply_operator(terms_b, wf))
+    links = [int(np.shape(a)[2]) for a in arrays[:-1]]
+    return (max(links, default=1) < START_OPEN_STATES and
+            bonds_below_full([int(np.shape(a)[1]) for a in arrays], links,
+                             START_OPEN_STATES))
+
+
+def _settled(rec, tol, monitor, scale):
+    """The record of a solve that ran all its sweeps, cut at the first sweep
+    from the second expansion on whose value stands still by the stop of
+    the sweeps (SWEEP_FRACTION*tol). A value below 1e-10 of scale is a wave
+    that has not arrived yet, unless it stays there to the end. The later
+    sweeps are not read, since a solution of small rank can leave again."""
+    g = [complex(x) for x in rec["G_sweeps"]]
+    q = [x.imag if monitor == "imag" else x for x in g]
+    if not g:
+        return rec
+    last, change = len(g) - 1, rec["change"]
+    for k in range(WIDEN_AFTER + 1, len(g)):
+        if abs(q[k]) <= 1e-10*scale:
+            continue
+        c = abs(q[k] - q[k-1])/abs(q[k])
+        if c <= SWEEP_FRACTION*tol:
+            last, change = k, c
+            break
+    rec = dict(rec, G=g[last], change=change, sweeps=last + 1)
+    for key in ("G_sweeps", "discarded"): # the cost stays that of all sweeps
+        rec[key] = list(rec[key])[:last + 1]
+    return rec
+
+
+def resolvent_records(self, terms_h, terms_b, terms_a, wf, zs, maxdim,
+                      nsweeps, tol, hermitian, monitor):
+    """The session's resolvent_correlator, as a list of dicts, with enough
+    sweeps for a start of few Schmidt states. Such a solve converges first
+    on the sites that its expansions have reached, with a clean
+    certificate: an electron added to an empty interleaved chain of 7
+    orbitals saw about four of them, and its spectrum was 0.8 of the peak
+    off (2026-12-25 audit). The sweeps expand the bonds from the fourth on,
+    and each expansion reaches two applications of H at least, so they run
+    here until every site is reached (tol=-1 turns off their stop), and
+    _settled reads the values."""
+    zs = [complex(z) for z in zs]
+    low = _low_rank_start(self, terms_h, terms_b, wf)
+    n = max(nsweeps, WIDEN_AFTER + self.ns//2 + 2) if low else nsweeps
+    recs = [dict(r) for r in self._session.resolvent_correlator(
+        terms_h, terms_b, terms_a, wf, zs, maxdim, n, -1.0 if low else tol,
+        hermitian, monitor)]
+    if not low:
+        return recs
+    return [_settled(r, tol, monitor, r["bnorm"]*r["anorm"]/abs(z.imag))
+            for r, z in zip(recs, zs)]
+
+
 def dynamical_correlator(self, A, B, es, delta, info=False,
                          submode="CVM_explicit"):
     """The direct solve, see the module docstring; submode is the name the
@@ -124,16 +192,15 @@ def dynamical_correlator(self, A, B, es, delta, info=False,
         zs = zs + [e0 + e - 1j * delta for e in es]
     # the stop of a mirrored solve stays on the complex G: Im G alone has
     # zeros for such a pair, and stopping on it moved the weight
-    recs = self._session.resolvent_correlator(
-        symbolic(self.hamiltonian).to_terms(), B.to_terms(), terms_a, wf.cpp_handle,
-        [complex(z) for z in zs], maxm, nsweeps, tol, hermitian,
+    recs = resolvent_records(self,
+        symbolic(self.hamiltonian).to_terms(), B.to_terms(), terms_a,
+        wf.cpp_handle, zs, maxm, nsweeps, tol, hermitian,
         "imag" if one else "complex")
     # a cold start takes a global subspace expansion when a term of H
     # skips a site (2026-12-18b audit); v3 counts one its certificate
     # refused, "python" warns itself
     from .pyitensor.gse import warn_session_rejections
     warn_session_rejections(self._session, submode)
-    recs = [dict(r) for r in recs]
     nw = len(es)
     out = []
     rep = {k: [] for k in INFO_KEYS}
