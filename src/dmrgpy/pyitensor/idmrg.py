@@ -93,7 +93,7 @@ direct numerical checks (not just suspected):
 The fix implemented below is to build each sublattice's periodic MPO tensor
 *directly*, as a genuine finite-state automaton (see `_build_automaton`):
 one "F" (accumulator) channel with an Id self-loop, plus one "pending"
-channel per still-open 2-site term -- the same structure any standard
+channel per still-open multi-site term -- the same structure any standard
 finite-range-Hamiltonian MPO textbook derivation uses (e.g. the familiar
 bond-dimension-5 NN Heisenberg MPO), generalized here to the "at most two
 adjacent unit cells" term range `infinitechain.py` validates. Because this
@@ -222,10 +222,9 @@ def _fresh_physical_copy(W):
 
 def _term_site_matrices(op_term, sites_uc, n_uc):
     """op_term: (coef, [(name,rel_site), ...]) in MultiOperator.op format,
-    rel_site 0-based, spanning at most 2 distinct sites (validated by
-    infinitechain.py's `set_hamiltonian`). Returns (rel_sites_sorted, coef,
-    mats, ferm): rel_sites_sorted is the sorted list of distinct touched
-    sites (length 1 or 2); mats[k] is the composed (dim,dim) matrix at
+    rel_site 0-based, on any number of distinct sites. Returns
+    (rel_sites_sorted, coef, mats, ferm): rel_sites_sorted is the sorted
+    list of distinct touched sites; mats[k] is the composed (dim,dim) matrix at
     rel_sites_sorted[k] (multiple operator factors at the same site are
     combined via matrix product, reversed and un-transposed relative to
     the term's own given order -- the same net composition
@@ -233,7 +232,7 @@ def _term_site_matrices(op_term, sites_uc, n_uc):
     per-site matrix, worked out by tracing through its own std-convention
     `.T`/composition steps); ferm[k] is whether an odd number of fermionic
     factors occur at that site -- used by `_classify_terms` to decide
-    whether the "still open" channel between two touched sites of a 2-site
+    whether the "still open" channel between two touched sites of a
     term must propagate a Jordan-Wigner "F" string or a plain identity
     (mirrors HTerm.resolve()'s own `is_site_fermionic`-triggered carry
     flag).
@@ -243,7 +242,7 @@ def _term_site_matrices(op_term, sites_uc, n_uc):
     HTerm.resolve()'s `need_F` (autompo.py) -- `combined_stored = F @ M_k @
     ... @ M_1`, the transpose of resolve()'s own std-convention
     `M_1^T ... M_k^T F^T`. This is NOT the same thing as the string carried
-    on the *intervening* sites (that one is `_classify_terms`' `carry_ferm`);
+    on the *intervening* sites (that one is in `_classify_terms`' `mats_mid`);
     it lives on the endpoints themselves. An earlier version of this
     function omitted it, which was invisible for a Cdag-leading term
     (`Cdag @ F == Cdag` identically, since F only flips the sign of the
@@ -313,37 +312,46 @@ def _term_site_matrices(op_term, sites_uc, n_uc):
 def _classify_terms(h_intra_op, h_inter_op, sites_uc, n_uc):
     """h_intra_op/h_inter_op -> (onsite, bonds): onsite is a list of
     (rel_site, coef, mat) 1-site terms; bonds is a list of dicts
-    {rel_a, mat_a, rel_b, mat_b, carry_ferm, coef} for each 2-site term
-    (rel_a<rel_b, rel_a always < n_uc -- guaranteed by
-    infinitechain.py's canonicalization, which shifts any "pure R" term,
-    touching only site indices >= n_uc, back down into h_intra)."""
+    {rel_a, mat_a, rel_b, mat_b, mats_mid, coef} for each term on two or
+    more sites, rel_a and rel_b being its first and last one (rel_a always
+    < n_uc -- guaranteed by infinitechain.py's canonicalization, which
+    shifts any "pure R" term, touching only site indices >= n_uc, back down
+    into h_intra). mats_mid[k] is the matrix on site rel_a+1+k: the term's
+    own operator there, else the Jordan-Wigner "F" while the string of the
+    fermionic factors on the left is open, else the identity."""
     onsite, bonds = [], []
     for op_term in list(h_intra_op) + list(h_inter_op):
         rel_sites, coef, mats, ferm = _term_site_matrices(op_term, sites_uc, n_uc)
         if len(rel_sites) == 1:
             onsite.append((rel_sites[0], coef, mats[0]))
-        elif len(rel_sites) == 2:
-            a, b = rel_sites
-            if a >= n_uc:
-                raise ValueError(
-                    "idmrg: internal error -- inter-cell term does not "
-                    "touch the central cell ({})".format(op_term))
-            # A purely imaginary factor gives its phase to the coefficient
-            # (Sy Sy = -(-i Sy)(-i Sy)), so a real H has real W entries.
-            for k, m in enumerate(mats):
-                if np.any(m) and not np.any(np.real(m)):
-                    mats[k], coef = -1j * m, 1j * coef
-            bonds.append(dict(rel_a=a, mat_a=mats[0], rel_b=b, mat_b=mats[1],
-                               carry_ferm=ferm[0], coef=coef))
-        else:
+            continue
+        a, b = rel_sites[0], rel_sites[-1]
+        if a >= n_uc:
             raise ValueError(
-                "idmrg: terms touching more than 2 distinct sites are not "
-                "supported ({})".format(op_term))
+                "idmrg: internal error -- inter-cell term does not "
+                "touch the central cell ({})".format(op_term))
+        # A purely imaginary factor gives its phase to the coefficient
+        # (Sy Sy = -(-i Sy)(-i Sy)), so a real H has real W entries.
+        for k, m in enumerate(mats):
+            if np.any(m) and not np.any(np.real(m)):
+                mats[k], coef = -1j * m, 1j * coef
+        touched, open_string, mats_mid = dict(zip(rel_sites, mats)), ferm[0], []
+        for site in range(a + 1, b):
+            if site in touched:
+                mats_mid.append(touched[site])
+                open_string = open_string != ferm[rel_sites.index(site)]
+            else:
+                st = sites_uc.site_type((site % n_uc) + 1)
+                mats_mid.append(st.matrix("F") if open_string else
+                                np.eye(sites_uc.dim((site % n_uc) + 1),
+                                       dtype=complex))
+        bonds.append(dict(rel_a=a, mat_a=mats[0], rel_b=b, mat_b=mats[-1],
+                          mats_mid=mats_mid, coef=coef))
     return onsite, bonds
 
 
 def _active_channels_at(bonds, n_uc, p):
-    """[(bond_index, r), ...] -- every 2-site term with a "pending"
+    """[(bond_index, r), ...] -- every multi-site term with a "pending"
     instance active just before absorbing sublattice p (i.e. this is the
     channel list valid *entering* sublattice p's own tensor, having
     already absorbed everything up to but not including it), where r
@@ -364,9 +372,7 @@ def _active_channels_at(bonds, n_uc, p):
     Hamiltonian instead of raising). A bond can appear more than once
     here (distinct r values) if its reach exceeds n_uc, meaning two
     different unit cells' copies of the same term have genuinely
-    overlapping pending windows -- within this module's documented scope
-    (couplings spanning at most two adjacent unit cells) this happens for
-    at most 2 simultaneous instances of any one term."""
+    overlapping pending windows."""
     out = []
     for bi, b in enumerate(bonds):
         reach = b["rel_b"] - b["rel_a"]
@@ -417,10 +423,10 @@ def _build_periodic_mpo(h_intra_op, h_inter_op, sites_uc, n_uc):
 
     Two *distinct* trivial channels, both persistent (part of every
     W_bulk[p]'s own reused channel space, not a one-off boundary
-    construct), plus one "pending" channel per still-open 2-site term:
+    construct), plus one "pending" channel per still-open multi-site term:
 
     - "S" (index 0): self-loops via Id, and is the *only* channel a new
-      2-site term may start from. Nothing ever transitions into S from
+      multi-site term may start from. Nothing ever transitions into S from
       anywhere else, so it always carries pure, unweighted Id content --
       never contaminated by whatever has already been accumulated. Also
       the *only* channel a site's own onsite term may start from, via a
@@ -530,6 +536,12 @@ def _build_periodic_mpo(h_intra_op, h_inter_op, sites_uc, n_uc):
     gauge choice anywhere in this construction to make them inconsistent,
     unlike extracting from an SVD-compressed reference)."""
     onsite, bonds = _classify_terms(h_intra_op, h_inter_op, sites_uc, n_uc)
+    return _automaton_tensors(onsite, bonds, sites_uc, n_uc)
+
+
+def _automaton_tensors(onsite, bonds, sites_uc, n_uc):
+    """The tensors of `_build_periodic_mpo` from the matrices of the terms,
+    `onsite` and `bonds` as `_classify_terms` gives them."""
     onsite_by_p = {}
     for rel, coef, mat in onsite:
         onsite_by_p.setdefault(rel, []).append((coef, mat))
@@ -548,7 +560,6 @@ def _build_periodic_mpo(h_intra_op, h_inter_op, sites_uc, n_uc):
         left, right = chans[p], chans[(p + 1) % n_uc]
         left_idx, right_idx = boundary_idx[p], boundary_idx[(p + 1) % n_uc]
         d = dims[p]
-        st = sites_uc.site_type(p + 1)
         s = sites_uc.si(p + 1)
         onsite_mat = _onsite_matrix(onsite_by_p, p, d)
 
@@ -581,13 +592,14 @@ def _build_periodic_mpo(h_intra_op, h_inter_op, sites_uc, n_uc):
                     if r == 1:
                         mat = bonds[bi]["mat_b"]
                 elif lch not in (S, F) and rch not in (S, F):
-                    # a pending channel propagates one more site (Id, or
-                    # "F" if this term's own Jordan-Wigner string is open).
+                    # a pending channel absorbs one more site, rel_b-r_l+1:
+                    # the term's own factor there, or Id or "F" in between
+                    # (`_classify_terms`' mats_mid).
                     bi_l, r_l = lch
                     bi_r, r_r = rch
                     if bi_l == bi_r and r_r == r_l - 1:
                         b = bonds[bi_l]
-                        mat = st.matrix("F") if b["carry_ferm"] else np.eye(d, dtype=complex)
+                        mat = b["mats_mid"][b["rel_b"] - r_l - b["rel_a"]]
                 if mat is not None:
                     arr[li, ri] = mat
         T = ITensor((left_idx, s, s.prime(1), right_idx),

@@ -41,9 +41,10 @@ integer cell offset instead: `get_operator(name, i, group=c)` puts `name` on
 site `i` of the cell `c` cells to the right (`c=-1,0,1` are exactly L, C and
 R), so a next-nearest-*cell* bond is `SzC[0]*ic.get_operator("Sz",0,group=2)`.
 
-Terms of any finite range are accepted. Each is canonicalized by translating
-it, as a whole, onto the cell its leftmost site lives in, so the stored
-Hamiltonian is uniformly "intra-cell C terms" + "C-to-further-right
+Terms on any number of sites and of any finite range are accepted (a
+chirality S.(SxS), a density-assisted hopping, a ring exchange). Each is
+canonicalized by translating it, as a whole, onto the cell its leftmost site
+lives in, so the stored Hamiltonian is uniformly "intra-cell C terms" + "C-to-further-right
 inter-cell terms", each physical bond attributed to exactly one cell --
 avoiding any double-counting between a cell's own rightward terms and its
 neighbors' leftward ones, the same way a user is already expected not to
@@ -147,7 +148,7 @@ def _canonicalize_hamiltonian(h, n_uc):
     `SxR[i]*SxR[j]` coupling) is a pure intra-cell term of the *next* cell,
     written via R purely for the user's own convenience; it is shifted
     down by n_uc and filed under h_intra too, so idmrg.py's automaton
-    builder (which requires every 2-site term's smaller site index to be
+    builder (which requires every multi-site term's smallest site index to be
     < n_uc) never has to special-case it."""
     intra_terms, inter_terms = [], []
     for term in h.op:
@@ -168,12 +169,11 @@ def _canonicalize_hamiltonian(h, n_uc):
                 "Infinite_Many_Body_Chain.set_hamiltonian: a term has odd "
                 "total fermion parity ({}) -- its Jordan-Wigner string "
                 "cannot be closed within the unit cell".format(term))
-        distinct_sites = {site for _name, site in term[1:]}
-        if len(distinct_sites) > 2:
-            raise ValueError(
-                "Infinite_Many_Body_Chain.set_hamiltonian: a term touches "
-                "more than 2 distinct sites ({}) -- only 1- and 2-site "
-                "terms are supported".format(term))
+        # An "Id" next to other operators is the same on every site, so it
+        # must not lengthen the term.
+        factors = [f for f in term[1:] if f[0] != "Id"]
+        if factors:
+            term = [term[0]] + factors
         # Canonicalize the term's *position* by translating it, as a whole,
         # onto the cell its leftmost site lives in -- which is well defined
         # for a term of any reach, and reduces to this module's original

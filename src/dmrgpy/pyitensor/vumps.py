@@ -475,7 +475,8 @@ def _hamiltonian_unit(h_intra_op, h_inter_op, sites_uc, n_uc):
         if not is_identity_multiple(mat):
             unit = max(unit, abs(coef))
     for b in bonds:
-        if not (is_identity_multiple(b["mat_a"]) and is_identity_multiple(b["mat_b"])):
+        if not all(is_identity_multiple(m)
+                   for m in [b["mat_a"], b["mat_b"]] + b["mats_mid"]):
             unit = max(unit, abs(b["coef"]))
     return unit if unit > 0 else 1.0
 

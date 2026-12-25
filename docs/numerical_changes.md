@@ -7489,3 +7489,12 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   `"python"`. It raised NotImplementedError. The curve is within 4e-3 of the
   peak of the exact one on its windows at `kpm_scale` 0.7 and 0.8 on 8 sites
   (`tests/test_kpm_sector_charged.py`). ED still raises.
+
+## Infinite chains, 2026-12-26
+
+- `set_hamiltonian` of an infinite chain takes terms on any number of sites, on
+  v3 and `"python"` and with both solvers. A term on three or more sites raised
+  ValueError.
+
+No number that was returned before changes
+(`tests/test_holes_2026_12_26_infinite.py`).

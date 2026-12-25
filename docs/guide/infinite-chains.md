@@ -45,6 +45,10 @@ At $J_2=0.4$ this chain is dimerized, so its ground state has a period of
 two sites. A one-site cell cannot hold it and the solver does not
 converge. Use the same couplings on a two-site cell for this phase.
 
+A term can act on any number of sites, such as the chirality
+$\mathbf S_0\cdot(\mathbf S_1\times\mathbf S_2)$ or a hopping that depends on
+the density of the site it passes.
+
 Fermionic chains use `Infinite_Many_Body_Chain` with a list of site
 codes: `0` for a spinless fermion (`C`, `Cdag`, `N`) and `1` for a
 spinful site (`Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`). The
