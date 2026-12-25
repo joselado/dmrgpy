@@ -245,3 +245,21 @@ def test_equivalent_sites_of_a_degenerate_sector_have_one_curve():
     for X in sc.Sx:
         y = sc.get_dynamical_correlator(name=(X, X), **kw)[1]
         assert np.max(np.abs(y-ref)) < 1e-10
+
+
+def test_kpm_of_a_tilted_spin_wave_in_a_sector_on_ed():
+    """B and e^{ia} B have one spectrum <B^dag B>, and a turn of the spin
+    axis about z changes nothing in a state of fixed Sz"""
+    n = 4
+    sc = _heisenberg(n, "python")
+    sc.set_conserved_sector(Sz=0)
+
+    def curve(c, s):
+        q = np.exp(2j*np.pi*np.arange(n)/3)
+        A, B = [sum(p[j]*(c*sc.Sx[j] + s*sc.Sy[j]) for j in range(n))
+                for p in (q.conj(), q)]
+        return sc.get_dynamical_correlator(
+            mode="ED", submode="KPM", name=(A, B), delta=0.3,
+            es=np.linspace(-1, 4, 21))[1]
+    ref = curve(1.0, 0.0)
+    assert np.max(np.abs(curve(0.6, 0.8)-ref)) < 1e-8*np.max(np.abs(ref))
