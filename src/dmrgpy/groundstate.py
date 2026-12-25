@@ -675,10 +675,14 @@ def check_product_bound(self,out):
         arrays.append(a)
     old = self.wf0
     start = mpsinterop.from_arrays(self,arrays)
-    self._session.set_wavefunction(_expanded_product(self,start,e))
-    new = self._session.gs_energy(skip_dmrg=False)
     msg = ("gs_energy: the solve in the sector ended at %.10g, above the "
         "product state of the sector at %.10g: " % (out0,e))
+    try:
+        self._session.set_wavefunction(_expanded_product(self,start,e))
+        new = self._session.gs_energy(skip_dmrg=False)
+    except (RuntimeError,ValueError,NotImplementedError) as exc:
+        new = np.inf # the first solve is kept
+        msg += "The solve from that state failed ("+str(exc)+"). "
     msg += ("H conserves a charge that the sector does not fix, and the "
         "sweeps stayed in a wrong block of it. " if extra else
         "the sweeps stayed in a local minimum. ")

@@ -76,3 +76,23 @@ def test_a_stopped_refinement_puts_the_settings_back(version):
         warnings.simplefilter("ignore")
         _fail(sc, n=1, maxde=1e-9)
     assert [getattr(sc, k) for k in keys] == old
+
+
+def test_the_solve_stays_when_the_one_of_the_product_bound_fails():
+    """A solve that stays in a higher product state of the sector is solved
+    again from the lowest one. When that second solve fails the call failed
+    too, and the energy of the first one was lost"""
+    _skip(3)
+    sc = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=3)
+    sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] for i in range(5))
+                       + 0.3*sc.Sz[0])
+    sc.noise = 0.
+    sc.set_conserved_sector(Sz=0)
+    up = [1, 1, -1, -1, 1, -1] # the lowest one alternates
+    e = 0.25*sum(a*b for a, b in zip(up, up[1:])) + 0.15*up[0]
+    arrays = [np.reshape([1.*(a == 1), 1.*(a == -1)], (1, 2, 1)) for a in up]
+    sc.set_initial_wf_guess(mpsinterop.from_arrays(sc, arrays))
+    sc._session = _Failing(sc._session, 1, RuntimeError("on purpose"))
+    with pytest.warns(RuntimeWarning, match="product state"):
+        assert sc.gs_energy() == pytest.approx(e, abs=1e-8)
+    assert sc.vev(sc.hamiltonian).real == pytest.approx(e, abs=1e-8)
