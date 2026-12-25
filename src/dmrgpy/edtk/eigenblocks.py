@@ -137,6 +137,29 @@ class BlockEigen():
         for u in self.U:
             self.levels.append(pos[i0:i0+u.shape[1]])
             i0 += u.shape[1]
+    @classmethod
+    def whole(cls,e,v):
+        """The eigenvalues e, ascending, and the eigenvectors v of a dense
+        solve as one block"""
+        v = np.asarray(v)
+        if not np.any(np.imag(v)): v = np.ascontiguousarray(np.real(v))
+        out = cls.__new__(cls)
+        out.dim = len(v)
+        out.blocks = [np.arange(out.dim)]
+        out.label = np.zeros(out.dim,dtype=np.int_)
+        out.e,out.levels = np.asarray(e),[np.arange(len(e))]
+        out.U = [v]
+        return out
+    def states(self,e,p,cols=None):
+        """The states of weight p[k]>0 at the energies e[k], one list entry
+        (basis indices, vectors, energies, weights) per block. cols are the
+        places of the basis states of this matrix in a larger space."""
+        out = []
+        for idx,lev,u in zip(self.blocks,self.levels,self.U):
+            k = p[lev]>0.
+            if np.any(k): out.append((idx if cols is None else cols[idx],
+                                      u[:,k],e[lev[k]],p[lev[k]]))
+        return out
     def largest_block(self):
         return max(len(b) for b in self.blocks)
     def dense(self):
@@ -205,6 +228,15 @@ def of_ed(edobj):
     be = block_eigen(hr if hr is not None else h,real=hr is not None,
                      maxblock=algebra.maxsize)
     setattr(edobj,_CACHE_ATTR,(h,be,use_blocks))
+    return be
+
+
+def all_pairs(edobj):
+    """All the eigenpairs of an ED object with a Hermitian H as a
+    BlockEigen, of one block when H does not split. The cap algebra.maxsize
+    is on the largest block."""
+    be = of_ed(edobj)
+    if be is None: be = BlockEigen.whole(*edobj.get_diagonalized_hamiltonian())
     return be
 
 

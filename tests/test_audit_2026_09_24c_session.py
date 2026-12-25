@@ -157,8 +157,8 @@ def test_ed_submode_ed_takes_an_explicit_state():
 
 
 def test_ed_submode_ed_default_is_the_manifold_average():
-    """With no state set or passed, the dex manifold average stands,
-    bit for bit, on a degenerate ground doublet (B=0)."""
+    """With no state set or passed, the dex manifold average stands
+    on a degenerate ground doublet (B=0)."""
     ed = spinchain.Spin_Chain(["S=1/2"]*N3)
     ed.set_hamiltonian(_heis(ed, 0.0))
     x, y = ed.get_dynamical_correlator(mode="ED", submode="ED", name=_pair(ed),
@@ -168,7 +168,7 @@ def test_ed_submode_ed_default_is_the_manifold_average():
     A = edo.MO2matrix(_pair(ed)[0]); B = edo.MO2matrix(_pair(ed)[1])
     _, ref = eddynamics.dynamical_correlator_ED(edo.get_hamiltonian(), A, B,
                                                  emu=emu, vs=vs, delta=DELTA, es=ES)
-    assert np.array_equal(y, ref)
+    assert np.allclose(y, ref, atol=1e-12)
 
 
 # ------------------------------------------------------ findings 3 and 4

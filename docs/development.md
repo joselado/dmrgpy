@@ -3252,8 +3252,12 @@ connects, every other pair an exact zero. The cap is on the largest block
 (`algebra.maxsize`), not on the dimension. `get_diagonalized_hamiltonian()`
 builds its dense `(emu, vs)` from the blocks and keeps the cap of the
 dense view on the dimension, so its callers keep their memory bound; the
-T>0 correlator and the Kondo spectrum read the blocks and never form the
-dense vectors. Inside a level that is degenerate across two blocks the
+Lehmann sums and the Kondo spectrum read the blocks and never form the
+dense vectors. `eigenblocks.all_pairs(edobj)` is the same object for an H
+that is one block. `dynamics.lehmann_terms` gives the matrix elements of a
+few weighted initial states, one entry per block of final states, and
+`submode="ED"` at T=0, `get_gr` and the correlators that leave a sector
+(4.8a1) sum over them, so the cap is on the largest block there too. Inside a level that is degenerate across two blocks the
 vectors are pure block states, where the dense eigh gave a mixture;
 every consumer sums over whole levels, so nothing depends on it.
 `eigenblocks.use_blocks = False` gives the dense route back, for a
