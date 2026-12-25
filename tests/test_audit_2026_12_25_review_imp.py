@@ -23,7 +23,7 @@ def _product_mps(c, states):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("mix", [True, False])
+@pytest.mark.parametrize("mix", ["product", "entangled", None])
 def test_a_start_of_two_sectors_is_right_or_warns(backend, mix):
     """Six free fermions with the ground state at N=2, from N=4 with a part
     of 1e-3 at N=3. The exact evolution ends in the lowest level of N=3, and
@@ -36,13 +36,18 @@ def test_a_start_of_two_sectors_is_right_or_warns(backend, mix):
                         for i in range(n-1))
     fc.set_hamiltonian(h)
     wf = _product_mps(fc, [1, 1, 1, 0, 1, 0])
-    if mix: wf = wf + 1e-3*_product_mps(fc, [0, 1, 1, 0, 1, 0])
+    if mix == "entangled":
+        # N=4 and N=3 states with the bonds open, cut at the default cutoff
+        wf = fc.evolve_imaginary_time(wf, 1.)
+        part = _product_mps(fc, [0, 1, 1, 0, 1, 0])
+        wf = wf + 1e-3*fc.evolve_imaginary_time(part, 1.)
+    elif mix: wf = wf + 1e-3*_product_mps(fc, [0, 1, 1, 0, 1, 0])
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         _, e = fc.evolve_imaginary_time_and_measure(h, wf, 100., nsteps=16)
     levels = np.sort(1. - 2.*np.cos(np.pi*np.arange(1, n+1)/(n+1)))
     exact = np.sum(levels[:3 if mix else 4])
-    warned = any("several sectors" in str(x.message) for x in w)
+    warned = any("in sectors of" in str(x.message) for x in w)
     right = abs(e[-1].real - exact) < 1e-4
     assert right or warned
     if not mix: assert right and not warned

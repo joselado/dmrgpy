@@ -148,10 +148,8 @@ ROUNDING_GAIN = 30.
 # the part of the growth that has to fall in such times
 STILL = 0.1
 STOOD_GAIN = 5.
-# the weight in a charge sector below which the start does not hold it, and
-# the weight at the end, in sectors that the start does not hold, above
-# which a run warns
-SECTOR_ZERO = 1e-28
+# the weight at the end above which a run warns, in the charge sectors where
+# the start has less than the cutoff
 SECTOR_LEAK = 1e-6
 # the rise of <H> above its minimum, in units of the range of H, above which
 # a run warns: the exact evolution only lowers <H>
@@ -326,8 +324,8 @@ def _stepper(self, shift, value, order, nsteps):
 def _sector_weights(self, wf, name):
     """{charge: weight} of the state wf in every sector of the charge name.
     The weights come from a contraction that carries the charge of the sites
-    so far. Every term is positive, so a small weight is as exact as the
-    tensors are."""
+    so far, without a cancellation between sectors, so rounding is far below
+    the cutoff."""
     from .mpsinterop import export_arrays
     from .multioperatortk.charge import chain_sites
     sites = chain_sites(self)
@@ -348,14 +346,17 @@ def _sector_weights(self, wf, name):
 
 
 class _SectorWatch():
-    """Warns when a run ends in charge sectors that its start did not hold.
+    """Warns when a run ends in charge sectors where its start had no weight
+    above the cutoff.
 
     H keeps the weight of a state in every sector of a conserved charge out
     of the others, and so does the truncation of a state with one charge,
     whose Schmidt vectors have a charge each. Those of a state that mixes
     sectors do not, and each truncation then puts a weight of up to the
     cutoff into other sectors, not of 1e-32 as rounding does. It grows as
-    e^{2 tau (E - E')} when their lowest level E' is lower."""
+    e^{2 tau (E - E')} when their lowest level E' is lower. A weight below
+    the cutoff in the start can come from the same truncation, in the sum
+    that made it, so it does not count as held."""
     def __init__(self, chain, wf):
         self.chain, self.held = chain, {}
         if getattr(chain, "conserved_sector", None): return
@@ -363,9 +364,9 @@ class _SectorWatch():
         from .multioperatortk.charge import conserved_qn_names
         if in_sector_storage(wf): return
         for name in conserved_qn_names(chain, chain.hamiltonian):
-            held = {q for q, w in _sector_weights(chain, wf, name).items()
-                    if w > SECTOR_ZERO}
-            if len(held) > 1: self.held[name] = held
+            self.held[name] = {q for q, w in
+                               _sector_weights(chain, wf, name).items()
+                               if w > chain.cutoff}
 
     def finish(self, wf, stacklevel=3):
         for name, held in self.held.items():
@@ -374,15 +375,15 @@ class _SectorWatch():
             if sum(new.values()) <= SECTOR_LEAK: continue
             import warnings
             q = max(new, key=new.get)
-            warnings.warn("evolve_imaginary_time: the start mixes several "
-                    "sectors of %s, which H conserves, and the final state "
-                    "has a weight of %.1e in sectors that the start does not "
-                    "hold (mostly %s=%d). The truncation of a mixed state "
-                    "puts weight there, and it grows when their energies are "
-                    "lower: evolve the part of the start in each sector "
-                    "alone"
-                    % (name, sum(new.values()), name, q),
-                    RuntimeWarning, stacklevel=stacklevel)
+            warnings.warn("evolve_imaginary_time: the final state has a "
+                    "weight of %.1e in sectors of %s where the start has "
+                    "less than cutoff=%.0e (mostly %s=%d). H conserves %s, "
+                    "and a weight that small cannot be told from the error "
+                    "of the truncation, which grows when the energy there "
+                    "is lower: evolve the part of the start in each sector "
+                    "alone, best with set_conserved_sector"
+                    % (sum(new.values()), name, self.chain.cutoff, name, q,
+                       name), RuntimeWarning, stacklevel=stacklevel)
 
 
 def log_grid(tau, tau0, nsteps):
