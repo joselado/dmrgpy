@@ -268,6 +268,58 @@ def test_open_fermions_without_a_hamiltonian_of_the_chain():
     assert y == pytest.approx(np.exp(-1j*e*ts - g*ts/2), abs=1e-10)
 
 
+def _hatano_nelson_spins(n, version):
+    c = spinchain.Spin_Chain([2]*n, itensor_version=version)
+    sp = [c.Sx[i] + 1j*c.Sy[i] for i in range(n)]
+    sm = [c.Sx[i] - 1j*c.Sy[i] for i in range(n)]
+    c.set_hamiltonian(sum(0.8*sp[i]*sm[i+1] + 0.3*sm[i]*sp[i+1]
+                          + 0.4*c.Sz[i]*c.Sz[i+1] for i in range(n-1))
+                      + 0.3j*c.Sz[1] + 0.5*c.Sz[3])
+    return c
+
+
+def _projected(c, H, v, tau):
+    """The normalized e^{-tau H} v, in the block of Sz that v lives in"""
+    q = np.diag(_dense(c, sum(c.Sz))).real
+    b = np.flatnonzero(np.isclose(q, q[np.argmax(np.abs(v))]))
+    h = H[np.ix_(b, b)]
+    x = np.zeros(len(v), dtype=complex)
+    x[b] = sla.expm(-tau*(h - np.min(np.linalg.eigvals(h).real)*np.eye(len(b)))
+                ) @ v[b]
+    return x/np.linalg.norm(x)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_imaginary_time_of_a_non_hermitian_hamiltonian(version):
+    c = _hatano_nelson_spins(5, version)
+    H, ops = _dense(c, c.hamiltonian), [c.Sz[0], c.Sx[1]*c.Sx[2]]
+    h = c.hamiltonian
+    c.set_hamiltonian(sum((-1)**i*c.Sz[i] for i in range(5)))
+    e, V = np.linalg.eigh(_dense(c, c.hamiltonian))
+    neel, wf = np.where(np.abs(V[:, 0]) > 0.5, V[:, 0], 0), c.get_gs()
+    c.set_hamiltonian(h)
+    taus, y = c.evolve_imaginary_time_and_measure(ops, wf, 2., nsteps=2)
+    for k in (len(taus)//2, -1):
+        x = _projected(c, H, neel, taus[k])
+        assert y[k] == pytest.approx([np.vdot(x, _dense(c, o) @ x)
+                                      for o in ops], abs=1e-6)
+
+
+def test_long_imaginary_time_from_another_sector_on_ed():
+    """One flipped spin never reaches the lowest level, of another Sz"""
+    from dmrgpy.edtk.edchain import State
+    c = _hatano_nelson_spins(5, "python")
+    H = _dense(c, c.hamiltonian)
+    q = np.diag(_dense(c, sum(c.Sz))).real
+    v = np.where(np.isclose(q, 1.5), np.arange(1., 33.), 0.)
+    ops = [c.Sz[0], c.Sx[1]*c.Sx[2]]
+    y = c.evolve_imaginary_time_and_measure(
+        ops, State(v, c.get_ED_obj()), 40., mode="ED")[1][-1]
+    x = _projected(c, H, v, 40.)
+    assert y == pytest.approx([np.vdot(x, _dense(c, o) @ x) for o in ops],
+                              abs=1e-8)
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 def test_steady_state_of_electrons_in_a_sector(version):
     """Jumps that move the electrons without changing Nf and Sz: every sector

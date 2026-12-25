@@ -7514,6 +7514,11 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 - `metts_vev(T=np.inf)` answers on `"python"`. It raised.
 - A `Lindblad_Chain` of fermions with `H=` runs on ED also when the chain has no
   Hamiltonian. It raised AttributeError.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` take a
+  non-Hermitian H on v3 and `"python"`, by the steps of `exponential()`. They
+  raised ValueError. With `mode="ED"` a start without weight on the lowest
+  level was continued with the eigenvectors of a Hermitian matrix, also for a
+  non-Hermitian H, so its values at long times were wrong.
 - `metts_vev` and `metts_dynamical_correlator` of a chain of 2 sites on v3 run
   on `"python"`, with a warning. They raised NotImplementedError.
 - `Lindblad_Chain.get_spectrum` and `steady_state_vev` on DMRG follow the

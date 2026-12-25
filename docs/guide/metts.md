@@ -52,7 +52,8 @@ ground-state energy $E_0$. With `mode="ED"` and a start from
   given here must be that energy: with a lower shift the long steps stop
   projecting.
 
-It works for a Hermitian $H$. In a
+For a non-Hermitian $H$ the state goes to the level with the lowest real part
+of the energy. The number of steps then grows as $\tau$. In a
 [conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
 the state keeps its charge, and long times give the lowest level of the
 sector. For a start that mixes several sectors, evolve the part in each

@@ -179,9 +179,6 @@ def test_refusals(backend):
         sc.evolve_imaginary_time(wf, 1., shift="lowest")
     with pytest.raises(ValueError):
         sc.evolve_imaginary_time(wf, -1.)
-    sc.set_hamiltonian(h+0.3j*sc.Sz[0])
-    with pytest.raises(ValueError):
-        sc.evolve_imaginary_time(wf, 1.)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
