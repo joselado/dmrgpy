@@ -779,24 +779,36 @@ def _sparse_modes(L, n):
             found = _slowest(Lb, n, one if np.any(one) else None)
         if found is None:
             lam, V = np.linalg.eig(Lb.toarray())
-            pick = np.argsort(-lam.real, kind="stable")[:n]
+            pick = _slow_first(lam, _traces(V, b, D), D)[:n]
             found = lam[pick], V[:, pick]
         lam, V = found
         lams.append(lam)
         vecs.append((b, V))
     where = [(i, k) for i, lam in enumerate(lams) for k in range(len(lam))]
     lam = np.concatenate(lams)
-    # the zero modes with a trace come first: a symmetry gives many without
-    trace = np.concatenate([abs(np.sum(V[b % (D + 1) == 0], axis=0))
-                            / np.linalg.norm(V, axis=0) for b, V in vecs])
-    steady = ((abs(lam) <= STEADY_ZERO_TOL*np.max(np.abs(lam)))
-              & (trace >= STEADY_TRACE_TOL*np.sqrt(D)))
-    pick = np.lexsort((-lam.real, ~steady))[:n]
+    trace = np.concatenate([_traces(V, b, D) for b, V in vecs])
+    pick = _slow_first(lam, trace, D)[:n]
     out = np.zeros((size, len(pick)), dtype=complex)
     for j, m in enumerate(pick):
         i, k = where[m]
         out[vecs[i][0], j] = vecs[i][1][:, k]
     return lam[pick], out
+
+
+def _traces(V, b, D):
+    """|Tr r| of the columns of V, normalized, on the entries b of vec(rho)"""
+    return (abs(np.sum(V[b % (D + 1) == 0], axis=0))
+            / np.linalg.norm(V, axis=0))
+
+
+def _slow_first(lam, trace, D):
+    """The order of the modes by decreasing real part, with the zero modes
+    that carry a trace before all the others: a part of the system that no
+    jump reaches gives many modes without decay, and a symmetry many zero
+    modes without a trace."""
+    steady = ((abs(lam) <= STEADY_ZERO_TOL*np.max(np.abs(lam)))
+              & (trace >= STEADY_TRACE_TOL*np.sqrt(D)))
+    return np.lexsort((-lam.real, ~steady))
 
 
 def _slowest(L, n, one=None):
