@@ -1,0 +1,64 @@
+"""Regressions of the review of the fixes merged on 2026-12-25: the ground
+state, its session and the gaps."""
+import warnings
+
+import numpy as np
+import pytest
+
+from dmrgpy import bosonchain, cppext, gap, mpsinterop, spinchain
+
+BACKENDS = ["python", 3]
+
+
+def _skip(version):
+    if version == 3 and not cppext.available(3):
+        pytest.skip("needs the v3 extension")
+
+
+def _spins(version, n=6, bx=0.):
+    _skip(version)
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    sc.set_hamiltonian(sum(sc.SS(i, i+1) for i in range(n-1))
+                       + 0.3*sc.Sz[0] + bx*sum(sc.Sx))
+    return sc
+
+
+class _Failing:
+    """A session whose ground-state solve sweeps its state and then fails,
+    after `n` solves that do not"""
+    def __init__(self, session, n=0, error=KeyboardInterrupt):
+        self.session, self.n, self.error = session, n, error
+
+    def __getattr__(self, name):
+        if name != "gs_energy": return getattr(self.session, name)
+
+        def solve(*args, **kwargs):
+            out = self.session.gs_energy(*args, **kwargs)
+            self.n -= 1
+            if self.n < 0: raise self.error
+            return out
+        return solve
+
+
+def _fail(sc, n=0, **kwargs):
+    """gs_energy(**kwargs) that stops in its solve number n+1"""
+    session, sent = sc._session, sc._session_ham_cache
+    sc._session = _Failing(session, n)
+    if sent is not None: sc._session_ham_cache = (sc._session, sent[1])
+    with pytest.raises(KeyboardInterrupt): sc.gs_energy(**kwargs)
+    sent = sc._session_ham_cache
+    sc._session, sc._session_ham_cache = session, (session, sent[1])
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_stopped_solve_leaves_the_state_of_the_chain(version):
+    """A state set by hand, then a sweep from it that fails: the correlators
+    were those of the state that the sweep left on the session, and vev()
+    that of the state set"""
+    sc = _spins(version)
+    sc.set_gs(_spins(version, bx=2.).get_gs())
+    k = dict(name=(sc.Sx[0], sc.Sx[0]), es=np.linspace(-6., 6., 61), delta=.3)
+    y = sc.get_dynamical_correlator(**k)[1]
+    _fail(sc, reconverge=True)
+    z = sc.get_dynamical_correlator(**k)[1]
+    assert np.abs(z-y).max() < 1e-6*np.abs(y).max()

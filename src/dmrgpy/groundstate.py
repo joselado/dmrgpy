@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from . import mps
 import warnings
 import numpy as np
@@ -1952,13 +1953,36 @@ def _nh_solver_keywords(kwargs):
     return {k:v for k,v in kwargs.items() if k in read}
 
 
+@contextmanager
+def _kept_on_error(self):
+    """A solve that does not end (an error of the session, a KeyboardInterrupt)
+    leaves the chain with the state it held, on the session too. A sweep runs
+    in place there, so the session was left with a half swept state or with
+    none, and the next correlator measured that one, or a new ground state,
+    where vev() measured the state of the chain."""
+    old = {k:self.__dict__[k] for k in ("wf0","e0","computed_gs",
+            "gs_certificate","skip_dmrg_gs","gs_from_file","_gs_injected",
+            "_gs_supplied","_gs_solver_key","_gs_sweeps_unconverged",
+            "_gs_sector_wrong") if k in self.__dict__}
+    current = gs_is_current(self)
+    try: yield
+    except BaseException:
+        self.__dict__.update(old)
+        if _on_session(self):
+            if current and self.wf0 is not None:
+                self._session.set_wavefunction(
+                        detached_copy(self.wf0).cpp_handle)
+            else: self._session.clear_wavefunction()
+        raise
+
+
 def gs_energy(self,**kwargs):
     check_dmrg_method(self) # "CBE" exists on "python" only
     # a chain with no Hamiltonian is refused, naming set_hamiltonian(),
     # inside is_hermitian() (require_hamiltonian())
     if self.is_hermitian(self.hamiltonian): # put a check for Hermitian
         if self.itensor_version in (2,3,"python"): # C++ or pure-Python version
-            return gs_energy_single(self,**kwargs)
+            with _kept_on_error(self): return gs_energy_single(self,**kwargs)
         elif self.itensor_version=="julia_live":
             return _gs_energy_julia(self,**kwargs)
         else: raise NotImplementedError("gs_energy is not implemented for "
