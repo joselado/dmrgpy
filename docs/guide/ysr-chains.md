@@ -114,8 +114,9 @@ one atom. Then pass `parity=True` to `surrogate.get_stm_spectrum`
   $2S^z$ from $-(N+1)$ to $N+1$.
 - `spin`: in `get_stm_spectrum`, the atom under the tip.
 - `nkry`: in `get_stm_spectrum`, the size of the Krylov space. By default
-  it grows until the spectrum is converged at `delta`. A peak
-  at a different $|eV|$ on the two bias sides means it is too small.
+  it grows until the spectrum is converged at `delta`. With a value that you
+  give, a peak at a different $|eV|$ on the two bias sides means that it is
+  too small.
 
 A few levels have no room for the Kondo logarithm between $\Delta$ and
 $D$. With $D \gg \Delta$ the surrogate misses the screening: at

@@ -91,7 +91,8 @@ below.
   relative difference of 1e-6, and 7.5e-4 on v3, 3.1e-2 at 1e-7. A v3
   conserved sector does the same on QN indices (`sector_direct_sum`,
   `test_audit_2026_12_23_sectors14.py::test_difference_of_two_close_mpos_in_a_sector`).
-  `sum()` stays in the sums inside the v3 solvers that shift H, as in the KPM rescaling and the conjugate gradient
+  The shifted H of KPM and of the generalized solvers takes it too since
+  2026-12-25; `sum()` stays in the conjugate gradient of v3
   (`test_audit_2026_12_23_cpp10.py::test_difference_of_two_close_mpos`,
   and `test_audit_2026_12_23_julia.py::test_difference_of_two_close_mpos`,
   full suite only). On v3 and `"python"` it is cut at the larger of `maxm`
@@ -185,7 +186,7 @@ below.
   (`"python"`), since it leaks up to 1e-3 of the weight per step; the block
   sketch of v3 keeps the charge exactly. Its result has the centre and the
   flux on the last site, so a sum with a state centred elsewhere goes through
-  `sum_states`, never through ITensor's `sum()`, which aborts the process (`test_sketched_sum.py`,
+  `sum_states`, never through ITensor's `sum()`, which fails there (`test_sketched_sum.py`,
   `test_sketch_sector.py`). The residual of a solve
   (`residual_norm`, the sweeps of `inverse_solver="sweep"`) is the norm of a
   sketch at `implicit.RESIDUAL_WEIGHT` = 1e-3 shared by the bonds; do NOT

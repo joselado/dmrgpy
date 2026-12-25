@@ -459,8 +459,9 @@ below.
   the part that the Lanczos leaves is read by `task.KrylovCheck`. Do NOT add it
   back, since it starts rounds that cure nothing.
 - The spread between runs of a default TASK call is not its error. On 12
-  Hubbard sites at maxm 64 the curve is 7e-2 of the peak from ED at any `nkry`,
-  and the tangent space makes it.
+  Hubbard sites at maxm 64 the curve of one round is 7e-2 of the peak from ED at
+  any `nkry` (3e-2 with the two rounds of `QUICK_STEPS`), and the tangent space
+  makes it.
 - A Lehmann sum on ED reads the eigenpairs by symmetry block
   (`eigenblocks.all_pairs`, `edtk.dynamics.lehmann_terms`), so
   `algebra.maxsize` is a limit on the largest block; do NOT call

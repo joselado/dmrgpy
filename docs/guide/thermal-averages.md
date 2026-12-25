@@ -65,6 +65,7 @@ $$S_{AB}(\omega)=\frac1Z\sum_{nm}e^{-E_n/T}\langle n|A|m\rangle
 We give the temperature to `get_dynamical_correlator`:
 
 ```python
+import numpy as np
 es, s = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), T=0.5,
                  delta=0.1, es=np.linspace(-3, 3, 301))
 ```
@@ -82,7 +83,8 @@ temperature below the exchange or the hopping. At a higher temperature it
 loses accuracy, and a warning says so.
 
 The functions built from this correlator take `T=` too:
-`get_spin_spectral_function` for the spin structure factor,
+`get_spin_spectral_function` and `get_full_SS_correlator` for the spin
+structure factor,
 `get_spectral_function` for the electron spectral function
 $A_{ij}(\omega)$, the sum of the addition and the removal part, and `get_gr`
 for the retarded Green's function:

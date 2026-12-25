@@ -97,8 +97,8 @@ Sp0 = sc.Sx[0] + 1j*sc.Sy[0]               # S^+ on site 0
 (ts, sz3) = timedependent.evolution_ABA(sc, A=Sp0, B=sc.Sz[3], nt=200, dt=0.02)
 ```
 
-It takes the same keywords as `evolve_and_measure`, and
-starts from the ground state of the chain unless `wf` is given. With `T` it
+It takes the same keywords as `evolve_and_measure` and starts from the
+ground state of the chain unless `wf` is given. With `T` it
 starts from the thermal state and gives
 $\mathrm{Tr}[\rho\,A^\dagger e^{iHt}Be^{-iHt}A]$. In a
 [conserved sector](ground-state.md) $A$ may change the charge, for example

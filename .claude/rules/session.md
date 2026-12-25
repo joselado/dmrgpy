@@ -685,8 +685,8 @@ ln G; do NOT drop the factor, which gave exactly 2 S_electron. With wf=,
 `get_correlation_matrix` raises on a keyword it does not read (mode= of
 the solve excepted), since a typo of operators= returned the matrix of the
 whole chain. `Bosonic_Chain` refuses a maxnb entry outside 1..99 before
-any session is built, since the site code is 100 + dim and v3 aborts the
-process on another code (`tests/test_audit_2026_12_13_entangle.py`).
+any session is built, since the site code is 100 + dim and v3 has no
+site for another code (`tests/test_audit_2026_12_13_entangle.py`).
 
 ## The charge gap at a degenerate level (2026-12-13)
 

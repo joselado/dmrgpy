@@ -7133,13 +7133,20 @@ on the small ones, and from
 
 The record is `docs/audit_2026_12_25_hole_hunt.md`.
 
-
 - `sc.copy()` on v3 and `"python"`, and the pickle of a v3 chain, keep the
   state of the chain. Their first read solved again, so a state that a solve
   does not find was lost: one promoted out of a sector (N = 2 became 4), one
   set with `set_gs()` (<Sx1> = -0.4843 became 0.0000), or a member of a
-  degenerate level. `clone()` and `copy.deepcopy()` do not change
+  degenerate level. `clone()` and `copy.deepcopy()` do not change. On v2 a copy
+  of a chain with a set state warns that it solves again
   (`tests/test_audit_2026_12_25_state.py`).
+- A solve in a sector that leaves one charge of H free checks the other blocks
+  of that charge also when it follows a state from before: after
+  `set_hamiltonian(H, restart=False)` on a set state that was not read, and at
+  the first solve after a switch of backend. It stayed in the block of that
+  state, -1.3187 for a ground state energy of -3.7977 for two fermions on two
+  decoupled legs. A start given with `wf0=` or `set_initial_wf_guess()` still
+  keeps its block.
 - `copy.copy(chain)` has a session of its own. A solve on the shallow copy
   changed the KPM spectrum (0.19 on a peak of 0.47) and the excited levels
   (-1.955 for -2.055) of the original.
@@ -7168,7 +7175,8 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   = 1 and by 5e-2 at w dt = 2. The default `factor=1` does not change.
 - `submode="TDZ"` with `tmax=`: the number of steps is tmax/dt rounded up. One
   step was lost to rounding, for example at `tmax=0.3`, `dt=0.1`. `"TD"` and
-  `"TDZ"` warn when the total time is too short for `delta`.
+  `"TDZ"` warn when the total time is too short for `delta`, and `"TDZ"` names
+  `dt` when the time step is unstable.
 - `submode="TASK"` with `nkry` not given, also inside `get_stm_spectrum`: the
   Lanczos takes as many steps as the curve needs, at least the 100 that it
   always took. Curves move by up to 8e-3 of the peak on Hubbard chains of 6 and
@@ -7180,8 +7188,9 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   residual of the curve where several poles share one line. Curves move by up
   to 0.2 of the peak on chains of 5 to 7 sites with one or two magnons at delta
   = 0.3 and 0.6, and by about 2e-3 on a Heisenberg chain of 14 sites at maxm
-  30. These calls take longer. On Hubbard chains of 10 to 14 sites the error
-  against ED stays as it was, with its warning.
+  30. These calls take longer. On Hubbard chains of 10 to 14 sites this bound
+  alone leaves the error against ED as it was; the entry on two rounds below
+  lowers it.
 - `get_dos(info=True)`: `"certificate"` is 20 times the largest doubling gap
   and not 10, so it doubles, and it warns from a gap of 4e-4 on, not 5e-4. The
   density of states does not change.
@@ -7257,7 +7266,8 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   where it was the curve of one arbitrary state. The change is up to 0.98 of
   the peak on a Hubbard trimer at Nf = 3. A `Spinon_Chain` with an odd number
   of spins had the same error. A level that is not degenerate gives the same
-  curve (`tests/test_audit_2026_12_25_ed.py`).
+  curve. A state of the sector given as `wf0=` for such a pair works, where it
+  was refused (`tests/test_audit_2026_12_25_ed.py`).
 - The same submode at T = 0, `get_gr(mode="ED")` and
   `get_distribution(mode="ED", T=)` work above 2000 states when each symmetry
   block has at most 2000, where they raised.
@@ -7312,8 +7322,9 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `td_dynamical_correlator` of an infinite chain warns when `nt*dt` is too
   short for `delta`. No number changes. At the default `nt` and delta = 0.05 a
   line has 0.63 of its height.
-- `get_distribution(scale="auto")` on `mode="DMRG"` gives the automatic window.
-  It ended in a `TypeError`.
+- `get_distribution(scale="auto")` on `mode="DMRG"`, and `scale=None` and
+  `"auto"` of `method="INV"` on ED, give the automatic window. They ended in a
+  `TypeError`.
 - `get_distribution(mode="ED")` works in a space of one or two states, for
   example the sector of the largest total Sz, where it raised a `TypeError`.
 - `timedependent.evolution_ABA` takes `T`, and in a conserved sector A and B
