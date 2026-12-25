@@ -136,8 +136,8 @@ def _penalty_scale(mbo,e0):
     scale = groundstate.energy_scale(mbo,e0)
     h = symbolic(mbo.hamiltonian)
     if getattr(mbo,"maxnb",None) is None or not hasattr(h,"op"): return scale
-    from .pyboson.boson import BosonChain
-    ed = BosonChain(mbo.maxnb)
+    from .pyboson.boson import SpinBosonChain # its sites are spins or bosons
+    ed = SpinBosonChain(mbo.sites)
     def norm(f):
         M = ed._local(f[0],int(f[1]))
         return 1.0 if M is None else np.linalg.norm(M,2)

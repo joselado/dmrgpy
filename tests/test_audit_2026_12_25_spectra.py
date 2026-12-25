@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, gap, spinchain
+from dmrgpy import bosonchain, cppext, fermionchain, gap, spinchain
 from dmrgpy import timedependent
 
 BACKENDS = ["python", 3]
@@ -83,6 +83,24 @@ def test_sector_gap_of_a_charge_of_any_spacing(version, mode):
     for u, k in cases if mode == "ED" else cases[:1]:
         out = gap.sector_gap(fc, u*sum(fc.N)+0.3, d=k*u, mode=mode)
         assert out == pytest.approx(np.sum(e[1:k+1]), abs=1e-6)
+
+
+def test_sector_gap_of_a_spin_boson_chain():
+    """One spin 1/2 next to two modes that exchange a boson: the gap to one
+    boson more, against the lowest level of each number"""
+    sb = bosonchain.SpinBoson_Chain(["1/2", "B", "B"], itensor_version="python")
+    N = sb.N[1] + sb.N[2]
+    sb.set_hamiltonian(0.3*(sb.Adag[1]*sb.A[2] + sb.Adag[2]*sb.A[1])
+                       + 0.7*sb.N[1]*sb.N[1] + 0.6*sb.N[2]*sb.N[2] - 0.8*N
+                       + 0.4*sb.Sz[0]*sb.N[1] + 0.2*sb.Sx[0])
+    ed = sb.get_ED_obj()
+    H, n = [np.asarray(ed.get_operator(O).todense())
+            for O in (sb.hamiltonian, N)]
+    n = np.round(np.diag(n).real)
+    low = [np.linalg.eigvalsh(H[np.ix_(n == k, n == k)])[0] for k in range(7)]
+    k = int(np.argmin(low))
+    out = gap.sector_gap(sb, 0.5*N, d=0.5, mode="ED")
+    assert out == pytest.approx(low[k+1]-low[k], abs=1e-8)
 
 
 @pytest.mark.parametrize("version", BACKENDS)
