@@ -1225,14 +1225,11 @@ def electron_modes(self):
 
 
 def isfermion(self):
-    """Function to determine if an object is a valid fermionic object"""
+    """Whether the object is a fermionic chain with the lists C and Cdag, a
+    subclass of one included, or the ED object of one"""
     from .pyfermion.mbfermion import MBFermion
-    if type(self)==Fermionic_Chain: return True
-    if type(self)==Spinful_Fermionic_Chain: return True
-    if type(self)==Spinful_Fermionic_Chain_Native: return True
-    if type(self)==Spinful_F_Fermionic_Chain: return True
-    if isinstance(self,MBFermion): return True
-    else: return False
+    return isinstance(self,(Fermionic_Chain,Spinful_Fermionic_Chain_Native,
+                            MBFermion))
     
 
 

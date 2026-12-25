@@ -57,3 +57,35 @@ def test_rdm_of_a_spinful_site_that_mixes_the_parity(version):
         rho = fc.get_rdm(i=2, mode=mode) # (empty, up, down, both)
         assert abs(ref) > 0.02
         assert rho[1, 0] + rho[3, 2] == pytest.approx(ref, abs=1e-5)
+
+
+class _Reversed(fermionchain.Fermionic_Chain):
+    """A chain whose C counts the sites from the right"""
+    def __init__(self, n, **kwargs):
+        super().__init__(n, **kwargs)
+        self.C, self.Cdag = self.C[::-1], self.Cdag[::-1]
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_correlation_matrix_of_every_chain_with_electrons(version):
+    """The default list is the chain's own C, on DMRG and ED"""
+    fch = fermionchain
+    for cls, n in ((_Reversed, 4), (fch.Majorana_Chain, 8),
+                   (fch.Spinon_Chain, 3)):
+        fc = cls(n, itensor_version=version)
+        fc.maxm, fc.nsweeps = 30, 20
+        if cls is fch.Spinon_Chain:
+            h = sum(S[i]*S[i+1] for S in (fc.Sx, fc.Sy, fc.Sz)
+                    for i in range(2)) + 0.3*sum(fc.Sz) + 0.1*fc.Sz[0]
+        else:
+            h = sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+                    for i in range(3))
+            h = h + sum((0.4*i-0.7)*fc.Cdag[i]*fc.C[i] for i in range(4))
+        fc.set_hamiltonian(h)
+        m = len(fc.C)
+        ref = np.array([[fc.vev(fc.Cdag[i]*fc.C[j], mode="ED")
+                         for j in range(m)] for i in range(m)])
+        assert np.ptp(np.diag(ref).real) > 0.1
+        for mode in ("DMRG", "ED"):
+            cm = fc.get_correlation_matrix(mode=mode)
+            assert cm == pytest.approx(ref, abs=1e-5)
