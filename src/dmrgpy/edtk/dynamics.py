@@ -34,6 +34,9 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
     h = self.get_hamiltonian() # Hamiltonian as matrix
     herm = is_hermitian(h) # decided once, read by every branch below
 
+    # the resolvent of the DMRG solver of that name is the one of CVM here
+    if submode=="CVM_explicit": submode = "CVM"
+
     if T>0.: # finite-temperature Lehmann sum -- the exact reference used
         # to validate the finite-T MPS/METTS dynamical correlator (see
         # vevtk/mettsdynamicalcorrelator.py), the dynamical analog of

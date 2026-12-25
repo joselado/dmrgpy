@@ -94,7 +94,7 @@ def _maxent_from_moments(mu,bnds,x):
 
 
 def dynamical_correlator_positive_defined(self,name=None,
-        es=np.linspace(-1.0,5.0,400),n=6,bnds=None,**kwargs):
+        es=np.linspace(-1.0,5.0,400),n=6,bnds=None,mode="DMRG",**kwargs):
     """Return a dynamical correlator that is positive defined, the
     maximum-entropy density with the first n moments of (H-E0) in B|GS>.
     It has no broadening and no kernel: delta= and kernel= are refused,
@@ -124,10 +124,10 @@ def dynamical_correlator_positive_defined(self,name=None,
                 "name=(A,B) with A = B^dagger, which could not be "
                 "established for this pair: the distribution it "
                 "reconstructs is only positive definite then")
-    e0 = self.gs_energy() # ground state energy
+    e0 = self.gs_energy(mode=mode) # ground state energy
     from .multioperatortk.staticoperator import symbolic
     h0 = symbolic(self.hamiltonian)-e0*(1.+0j) # shift Hamiltonian
-    wf = self.get_gs() # get ground state
+    wf = self.get_gs(mode=mode) # get ground state
     from .vev import power_vev
     mu = power_vev(self,n=n,X=h0,wf=B*wf).real
     if bnds is None:

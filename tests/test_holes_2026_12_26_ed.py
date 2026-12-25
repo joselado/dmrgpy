@@ -105,6 +105,22 @@ def test_lowest_states_at_low_temperature():
         c.get_dynamical_correlator(submode="EX", nex=4, T=T, **kw)
 
 
+def test_explicit_resolvent_on_ed():
+    c, h, pair, _ = _chain(_electrons, True)
+    kw = dict(mode="ED", name=pair, delta=DELTA, es=ES)
+    y = [c.get_dynamical_correlator(submode=s, **kw)[1]
+         for s in ("INV", "CVM_explicit")]
+    assert y[1] == pytest.approx(y[0], abs=1e-7)
+
+
+def test_maximum_entropy_spectrum_of_both_solvers():
+    c, h, _, _ = _chain(_spins, False)
+    kw = dict(submode="maxent", name=(c.Sz[1], c.Sz[1]), es=np.linspace(0, 3, 30))
+    ed = c.get_dynamical_correlator(mode="ED", **kw)[1]
+    mps = c.get_dynamical_correlator(**kw)[1]
+    assert np.max(np.abs(ed - mps)) < 1e-2*np.max(np.abs(ed))
+
+
 def test_thermal_td_of_both_solvers():
     """The same kernel on the two solvers"""
     c, h, pair, _ = _chain(_fermions, True)

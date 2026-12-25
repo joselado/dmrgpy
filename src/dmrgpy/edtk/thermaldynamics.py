@@ -22,7 +22,7 @@ from .dynamics import lehmann_terms
 from .edchain import EDOperator, State
 
 # the submodes whose result is the exact Lorentzian sum
-EXACT = ("ED", "INV", "CVM", "CVM_explicit", "CVMimag")
+EXACT = ("ED", "INV", "CVM", "CVM_explicit")
 SUBMODES = EXACT + ("KPM", "TD", "ROOTN", "EX")
 
 

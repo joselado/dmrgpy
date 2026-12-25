@@ -1717,6 +1717,8 @@ class Many_Body_Chain():
           raise ValueError("get_dynamical_correlator: T must be >= 0, got "
                            "T=%r" % (T,))
       if T==0.: kwargs.pop("T",None)
+      elif kwargs.pop("wf0",None) is not None: raise ValueError(
+          "get_dynamical_correlator: give a state wf0 or a temperature T")
       if kwargs.pop("manifold",False):
           if T>0.: raise ValueError("get_dynamical_correlator: manifold=True "
                   "is the average at T=0; leave it out with T>0")
@@ -1765,6 +1767,12 @@ class Many_Body_Chain():
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)
       elif mode=="ED":
+          if kwargs.get("submode")=="maxent" and T==0. \
+                  and self.is_hermitian(self.hamiltonian):
+              from . import distribution # the moments of the ED state
+              kwargs.pop("submode")
+              return distribution.dynamical_correlator_positive_defined(self,
+                      mode="ED",**kwargs)
           # kpm_n_scale and kpm_energy_truncate are checked on the ED side,
           # in edtk/dynamics.py::get_dynamical_correlator, on the Hermitian
           # KPM branch that reads them (the non-Hermitian KPM reads
