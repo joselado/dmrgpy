@@ -1678,8 +1678,22 @@ def _lowest_two_eigenvalues(matvec, psi0_stored, dim, niter):
     `H` on the complement, and its smallest eigenvalue now IS the first
     excited state.
 
+    An operator in small units is solved in units of its own spectral
+    spread, the length of the part of `H r` orthogonal to a random unit
+    vector r: `sigma` and the stops of the Lanczos hold absolute numbers of
+    order one, and at couplings of 1e-7 the gap was up to 31 percent off
+    (a factor of two for the windowed one).
+
     Returns `(e0, e1)`, both real."""
     rng = np.random.default_rng()
+    r = rng.standard_normal(dim) + 1j * rng.standard_normal(dim)
+    r = r / np.linalg.norm(r)
+    hr = matvec(r)
+    unit = float(np.linalg.norm(hr - r * np.vdot(r, hr)))
+    if 0.0 < unit < 0.1:
+        e0, e1 = _lowest_two_eigenvalues(lambda v: matvec(v) / unit,
+                                         psi0_stored, dim, niter)
+        return e0 * unit, e1 * unit
     psi0 = psi0_stored / np.linalg.norm(psi0_stored)
     e0_c, v_warm = _lanczos_ground_state(matvec, psi0, niter=niter)
     e0 = float(np.real(e0_c))

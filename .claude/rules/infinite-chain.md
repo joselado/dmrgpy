@@ -21,6 +21,7 @@ paths:
   - "examples/idmrg/**"
   - "tests/test_audit_2026_12_23_infinite14.py"
   - "tests/test_audit_2026_12_23_parity18.py"
+  - "tests/test_audit_2026_12_25_infinite.py"
 ---
 
 # Infinite chains: iDMRG and VUMPS
@@ -646,3 +647,13 @@ Schmidt value, so `resolved_state` would cut nothing there and
 reference is still absolute (2026-09-25b, left open). `"python"`'s Lanczos
 at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
 `itensor_version=3` still noise-pads where `"python"` subspace-expands.
+
+- `summps` compares the norms per cell of the two states before the sum and
+  refuses a tie (`_refuse_cat_state`); do NOT wait for the RuntimeError of the
+  degenerate transfer matrix, since one Krylov space holds one vector of a
+  degenerate eigenvalue, and on v3 some pairs came back as an arbitrary mixture
+  (`test_audit_2026_12_25_infinite.py::test_the_sum_of_two_normalized_states_is_refused_at_every_bond_dimension`).
+- `idmrg._lowest_two_eigenvalues` solves an operator in small units in units of
+  its own spectral spread, since its shift and the stops of the Lanczos hold
+  absolute numbers of order one
+  (`test_audit_2026_12_25_infinite.py::test_local_gap_scales_with_the_hamiltonian`).

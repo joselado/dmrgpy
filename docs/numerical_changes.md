@@ -7357,3 +7357,11 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   ValueError, by the random start, and in the Sz sector with no warning. It is
   0.868 now, with the warning that N is ambiguous. Unless the sector fixes N,
   the call takes at least one more solve.
+- `local_excitation_gap()` of an infinite chain with a Hamiltonian in small
+  units: the gap scales with it. At couplings of 1e-7 it was up to 31% off with
+  `window=0` on `"python"`, and about a factor of two off with `window=2` on v3
+  and `"python"`. From couplings of 1e-5 on nothing changes
+  (`tests/test_audit_2026_12_25_infinite.py`).
+- `summps` of two normalized infinite chains raises `NotImplementedError` for
+  every pair. On v3 with VUMPS it returned an arbitrary mixture of the two
+  states for 7 of 30 pairs of Ising chains.

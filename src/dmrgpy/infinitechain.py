@@ -2012,8 +2012,7 @@ class Infinite_Many_Body_Chain:
         raise capabilities.REFUSAL (NotImplementedError, the capability
         row infinite.cat_state is "no" on every backend), since the
         resulting cat state of two macroscopic branches has no
-        single-fixed-point representation; the RuntimeError of the
-        degenerate transfer matrix is attached as its cause. Every state
+        single-fixed-point representation. Every state
         this class produces is normalized (a solved ground state, and the
         state apply_operator returns, by construction), so through the
         public API this method raises for any pair of chains; the
@@ -2036,13 +2035,10 @@ class Infinite_Many_Body_Chain:
                     "Infinite_Many_Body_Chain.summps: grouped physical "
                     "dimension mismatch ({} and {})".format(
                         state_a.AL.shape[1], state_b.AL.shape[1]))
-            try:
-                out = self._v3_session_with(state_a).vumps_imps_sum(
-                    int(state_b.D), state_b.AL.flatten().tolist(),
-                    float(cutoff), int(maxdim or 0))
-            except RuntimeError as exc:
-                self._refuse_cat_state(state_a, state_b, exc)
-                raise
+            self._refuse_cat_state(state_a, state_b)
+            out = self._v3_session_with(state_a).vumps_imps_sum(
+                int(state_b.D), state_b.AL.flatten().tolist(),
+                float(cutoff), int(maxdim or 0))
             new = self._v3_derived_state(out)
             return self._derived_chain(new, "summps")
         if self.gs_method == "idmrg":
@@ -2051,29 +2047,35 @@ class Infinite_Many_Body_Chain:
         else:
             from .pyitensor import vumps
             fn = vumps.imps_sum
-        try:
-            new = self._canonicalized("summps", fn, (state_a, state_b),
-                                      cutoff, maxdim)
-        except RuntimeError as exc:
-            self._refuse_cat_state(state_a, state_b, exc)
-            raise
+        if self._cell_dimension(state_a) == self._cell_dimension(state_b):
+            self._refuse_cat_state(state_a, state_b)
+        new = self._canonicalized("summps", fn, (state_a, state_b),
+                                  cutoff, maxdim)
         return self._derived_chain(new, "summps")
 
     # Two per-cell norms closer than this, relative to the larger, are one
     # norm: the smaller branch would be suppressed only as
-    # (1 - 1e-6)^N, past a million cells. The degeneracy check of the
-    # fixed-point solvers that raises here is tighter (1e-9), so a pair it
-    # refuses always passes this test.
+    # (1 - 1e-6)^N, past a million cells.
     _CAT_TIE_RTOL = 1e-6
 
-    def _refuse_cat_state(self, state_a, state_b, exc):
-        """Raise capabilities.REFUSAL from `exc`, the RuntimeError of the
-        sum of `state_a` and `state_b`, when the two branches have the
-        same norm per cell: their sum is a cat state of two macroscopic
-        branches (or the same state twice), which no single-fixed-point
-        infinite MPS holds, and the capability row infinite.cat_state is
-        "no" on every backend. Returns otherwise, so that the caller
-        re-raises `exc` unchanged."""
+    def _cell_dimension(self, state):
+        """The physical dimensions of the cell of a stored state"""
+        from .pyitensor import idmrg
+        if self.gs_method != "idmrg":
+            return [state.AL.shape[1]]
+        return [idmrg._as_lpr(B).shape[1]
+                for B in idmrg._correlator_cell(state)[0]]
+
+    def _refuse_cat_state(self, state_a, state_b):
+        """Raise capabilities.REFUSAL when the two branches of the sum of
+        `state_a` and `state_b` have the same norm per cell: their sum is a
+        cat state of two macroscopic branches (or the same state twice),
+        which no single-fixed-point infinite MPS holds, and the capability
+        row infinite.cat_state is "no" on every backend. The norms are
+        compared before the sum. The degeneracy check of the fixed-point
+        solvers is not enough: one Krylov space holds one vector of a
+        degenerate eigenvalue, so on v3 above a summed bond dimension of 8
+        some pairs came back as an arbitrary mixture of the two branches."""
         from . import capabilities
         from .pyitensor import idmrg
         norms = []
@@ -2095,7 +2097,7 @@ class Infinite_Many_Body_Chain:
             "not implemented on any backend (capability infinite.cat_state). "
             "Every state this class stores is normalized, so only a state "
             "rescaled by hand gives a sum that keeps the larger "
-            "branch".format(norms[0], norms[1])) from exc
+            "branch".format(norms[0], norms[1]))
 
     def _get_excitation_environment(self):
         """Lazily build (or reuse) the pyitensor.idmrg_excitations.
