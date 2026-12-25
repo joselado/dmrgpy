@@ -28,6 +28,7 @@ sites only (_ket and _bra).
 import re
 
 import numpy as np
+from scipy import sparse
 
 from . import multioperator
 
@@ -378,7 +379,9 @@ class Lindblad_Chain():
         gives no residuals unless exact_residuals=True.
         DMRG is get_krylov_spectrum on the doubled chain
         (itensor_version="python", or 3 for a chain on 3); mode="ED"
-        diagonalizes L densely.
+        diagonalizes L: every level from a dense matrix while the density
+        matrix has at most algebra.maxsize = 2000 entries (5 spins 1/2),
+        and the nk slowest ones from a sparse matrix above.
 
         dt is the time step between snapshots. dt=None starts from 2 over
         the largest hopping or exchange of H or rate of a jump that moves
@@ -428,10 +431,10 @@ class Lindblad_Chain():
             if start is not None: # the other keywords are numerics of the
                 # Krylov route; start= picks which steady state is meant
                 raise ValueError("Lindblad_Chain.get_spectrum: mode=\"ED\" "
-                                 "diagonalizes L in full, so start= (the "
+                                 "diagonalizes L itself, so start= (the "
                                  "sector of the steady state on DMRG) is "
                                  "not read")
-            out = self._spectrum_ed()
+            out = self._spectrum_ed(nk)
         elif mode == "DMRG":
             out = self._spectrum_dmrg(nk, dt, alpha, gram_tol, seed, start,
                                       exact_residuals, substeps)
@@ -694,34 +697,145 @@ class Lindblad_Chain():
              for i in range(n) for o in (1, 2)]
         return p, u
 
-    def _spectrum_ed(self):
-        """Dense L on the physical Hilbert space, vec(rho)_{ab} = rho_ab
-        row-major, so that A rho B is kron(A, B^T) vec(rho)."""
+    def _spectrum_ed(self, nk=20):
+        """The levels of L on the physical Hilbert space, vec(rho)_{ab} =
+        rho_ab row-major, so that A rho B is kron(A, B^T) vec(rho): all of
+        them from a dense L up to algebra.maxsize entries of rho, and the nk
+        slowest ones from a sparse L above (_sparse_modes)."""
+        from .algebra import algebra
         ed = self.chain.get_ED_obj()
 
-        def dense(op):
-            m = ed.get_operator(op)
-            return m.toarray() if hasattr(m, "toarray") else np.asarray(m)
-        Js = [dense(J) for J in self.jumps]
+        def matrix(op):
+            return sparse.csr_matrix(ed.get_operator(op), dtype=complex)
+        Js = [matrix(J) for J in self.jumps]
         D = Js[0].shape[0]
-        I = np.eye(D)
-        Ld = np.zeros((D * D, D * D), dtype=complex)
+        I = sparse.identity(D, format="csr", dtype=complex)
+        L = sparse.csr_matrix((D * D, D * D), dtype=complex)
         if self.H is not None and not (np.isscalar(self.H) and self.H == 0):
-            Hd = dense(self.H)
-            Ld += -1j * (np.kron(Hd, I) - np.kron(I, Hd.T))
-        for Jd in Js:
-            JdJ = Jd.conj().T @ Jd
-            Ld += (np.kron(Jd, Jd.conj()) - 0.5 * np.kron(JdJ, I)
-                   - 0.5 * np.kron(I, JdJ.T))
-        lam, V = np.linalg.eig(Ld)
+            H = matrix(self.H)
+            L = L - 1j * (sparse.kron(H, I) - sparse.kron(I, H.T))
+        for J in Js:
+            JdJ = J.conj().T @ J
+            L = L + (sparse.kron(J, J.conj()) - 0.5 * sparse.kron(JdJ, I)
+                     - 0.5 * sparse.kron(I, JdJ.T))
+        L = sparse.csr_matrix(L)
+        if D * D <= algebra.maxsize:
+            L = L.toarray()
+            lam, V = np.linalg.eig(L)
+        else:
+            lam, V = _sparse_modes(L, max(int(nk), 2))
         V = V / np.linalg.norm(V, axis=0)
         rel = np.abs(np.trace(V.reshape(D, D, -1)))/np.sqrt(D)
         order = _steady_first(lam, rel)
         lam, V = lam[order], V[:, order]
-        res = np.linalg.norm(Ld @ V - V * lam, axis=0)
+        res = np.linalg.norm(L @ V - V * lam, axis=0)
 
         def obs(O, k):
             R = V[:, k].reshape(D, D)
-            value = np.trace(dense(O) @ R)
+            value = np.sum((matrix(O) @ R).diagonal())
             return value / np.trace(R) if k == 0 else value
         return lam, res, obs
+
+
+ED_BLOCK = 500     # a block of L up to this size is diagonalized as a dense
+# matrix by _sparse_modes
+ED_STEP = 30.0     # the time T of its filter exp(T L), over the 1-norm of L
+ED_TOL = 1e-11     # the accuracy of the eigenvectors of the filter
+
+
+def _sparse_modes(L, n):
+    """(lam, V): the n eigenvalues of largest real part of the sparse
+    Lindbladian L on the row-major vec(rho), and their eigenvectors.
+
+    L falls into the blocks of its graph (eigenblocks.find_blocks), one per
+    difference of charge of the ket and the bra when H and the jumps have a
+    charge. In a block the slowest modes are the largest eigenvalues of
+    exp(T L), which the Arnoldi iteration finds first. A shift-invert
+    search orders by |lambda - sigma|, so it misses a slow mode that turns
+    fast.
+
+    <<1|L = 0 holds in every block with diagonal entries of rho, so the
+    steady state found first is taken out of the space exactly, and a second
+    zero mode of the same block is then found as a traceless one. It is
+    returned with a trace, for the check of _steady_first."""
+    from .edtk.eigenblocks import find_blocks
+    size = L.shape[0]
+    D = int(round(np.sqrt(size)))
+    blocks = find_blocks(L) or [np.arange(size)]
+    lams, vecs = [], []
+    for b in blocks:
+        one = (b % (D + 1) == 0).astype(float)
+        Lb = L[b][:, b] if len(blocks) > 1 else L
+        if len(b) <= ED_BLOCK:
+            lam, V = np.linalg.eig(Lb.toarray())
+            pick = np.argsort(-lam.real, kind="stable")[:n]
+            lam, V = lam[pick], V[:, pick]
+        else:
+            lam, V = _slowest(Lb, n, one if np.any(one) else None)
+        lams.append(lam)
+        vecs.append((b, V))
+    where = [(i, k) for i, lam in enumerate(lams) for k in range(len(lam))]
+    lam = np.concatenate(lams)
+    # the zero modes with a trace come first: a symmetry gives many without
+    trace = np.concatenate([abs(np.sum(V[b % (D + 1) == 0], axis=0))
+                            / np.linalg.norm(V, axis=0) for b, V in vecs])
+    steady = ((abs(lam) <= STEADY_ZERO_TOL*np.max(np.abs(lam)))
+              & (trace >= STEADY_TRACE_TOL*np.sqrt(D)))
+    pick = np.lexsort((-lam.real, ~steady))[:n]
+    out = np.zeros((size, len(pick)), dtype=complex)
+    for j, m in enumerate(pick):
+        i, k = where[m]
+        out[vecs[i][0], j] = vecs[i][1][:, k]
+    return lam[pick], out
+
+
+def _slowest(L, n, one=None):
+    """(lam, V) of the n slowest modes of one block of _sparse_modes; one
+    is the identity in it, None in a block without diagonal entries."""
+    from scipy.sparse.linalg import (ArpackNoConvergence, LinearOperator,
+                                     eigs, expm_multiply)
+    size = L.shape[0]
+    T = ED_STEP/float(np.max(abs(L).sum(axis=0)))
+    rng = np.random.default_rng(0)
+
+    def search(k, clean, mean=False):
+        x0 = clean(rng.normal(size=size) + 1j*rng.normal(size=size))
+        for longer in (1., 8., 64.):   # for a gap far below the norm of L
+            A = (longer*T*L).tocsc()
+            trace = complex(A.diagonal().sum())
+
+            def apply(x):
+                x = clean(np.asarray(x, dtype=complex).reshape(size))
+                y = clean(expm_multiply(A, x, traceA=trace))
+                # the mean with x leaves the zero mode as the only one of size
+                # 1, also next to modes that turn and do not decay
+                return 0.5*(x + y) if mean else y
+            E = LinearOperator((size, size), matvec=apply, dtype=complex)
+            try:
+                return eigs(E, k=k, which="LM", v0=x0, tol=ED_TOL,
+                            ncv=min(size - 1, max(2*k + 1, 40)),
+                            maxiter=30)[1]
+            except ArpackNoConvergence:
+                pass
+        raise RuntimeError("Lindblad_Chain, mode=\"ED\": the sparse search "
+                           "did not converge for a block of %d entries of "
+                           "the density matrix" % size)
+    V, clean = None, lambda x: x
+    if one is not None:
+        steady = search(1, clean, mean=True)[:, 0]
+        trace0 = one @ steady
+
+        def clean(x): return x - steady*((one @ x)/trace0)
+        V = steady[:, None]
+        n = n - 1
+    X = search(min(n, size//4), clean)
+    # the levels of L itself in the space found: those of exp(T L) carry
+    # their imaginary part modulo 2 pi/T
+    Q = np.linalg.qr(X)[0]
+    lam, Y = np.linalg.eig(Q.conj().T @ (L @ Q))
+    X = Q @ Y
+    if one is not None:
+        zero = abs(lam) <= STEADY_ZERO_TOL*np.max(np.abs(lam))
+        X[:, zero] += V
+        lam, X = np.append(0.0, lam), np.hstack([V, X])
+    return lam, X

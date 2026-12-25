@@ -125,5 +125,7 @@ keywords are:
   eigenvector. It is a real error measure, but it costs much more on a
   large chain. For a Lindbladian the default computes it for the first six
   levels, and a number asks for that many.
-- `mode="ED"`: every eigenvalue of the dense $G$ or $\mathcal L$, in the
-  same order, as a reference on a small chain.
+- `mode="ED"`: the eigenvalues from exact diagonalization, in the same
+  order, as a reference on a small chain. For $G$, and for $\mathcal L$ up to
+  5 spins 1/2, all of them come back. For a larger $\mathcal L$ the `nk` slowest
+  ones do.
