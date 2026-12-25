@@ -4,7 +4,7 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Spin correlator <Sz_0 Sz_j>(w) between the first site and site j of a
 # Heisenberg chain, as a function of the energy w. The map shows how a
 # spin excitation created at the edge spreads along the chain.
-# It is measured with inelastic neutron scattering or spin-flip STM.
+# Neutron scattering measures the Fourier transform of such correlators.
 import numpy as np
 from dmrgpy import spinchain
 

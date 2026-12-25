@@ -70,8 +70,9 @@ The dynamical spin structure factor is
 
 $$S^{zz}_{ij}(\omega)=\sum_n\langle\mathrm{GS}|S^z_i|n\rangle\langle n|S^z_j|\mathrm{GS}\rangle\,\delta(\omega-\Delta_n).$$
 
-The local one, $i=j$, is what inelastic spin-flip spectroscopy with an STM
-measures on a single magnetic atom. Its Fourier transform
+The local one, $i=j$, added up over the three spin components, is what
+inelastic spin-flip spectroscopy with an STM measures on a single magnetic
+atom, as $d^2I/dV^2$. Its Fourier transform
 
 $$S(q,\omega)=\frac1n\sum_{i,j}e^{iq(i-j)}S^{zz}_{ij}(\omega)$$
 

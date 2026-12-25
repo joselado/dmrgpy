@@ -5,7 +5,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # A(w) = sum_n |<n|c^dagger|GS>|^2 delta(w - E_n + E_0) + hole part.
 # It is measured by photoemission and inverse photoemission. For large U
 # it splits into two Hubbard bands separated by the Mott gap. We solve
-# the N+1 and N-1 electron sectors separately with DMRG.
+# the N+1 and N-1 electron sectors separately with DMRG. The energy w is
+# measured from the chemical potential, in the middle of the gap.
 import numpy as np
 from dmrgpy import fermionchain
 

@@ -5,6 +5,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # from the real-time evolution of a window of the chain (iDMRG ground state).
 # It is the quantity that inelastic neutron scattering measures.
 # We compare the python and the v3 backends, which must give the same S(k,w).
+# The evolution stops at the time 0.2 to be fast, too short to see the spinons.
+# A real spectrum needs a total time nt*dt of about 5/delta.
 import numpy as np
 from dmrgpy import infinitechain
 

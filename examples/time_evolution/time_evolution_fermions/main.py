@@ -13,8 +13,8 @@ V = 4.0 # nearest neighbor repulsion
 fc = fermionchain.Fermionic_Chain(n)
 h = 0
 for i in range(n-1):
-    h = h + fc.Cdag[i]*fc.C[i+1] + V*fc.N[i]*fc.N[i+1]
-h = h + h.get_dagger() # hopping and interaction
+    h = h + fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i] # hopping
+    h = h + V*fc.N[i]*fc.N[i+1] # interaction
 fc.set_hamiltonian(h)
 fc.maxm = 40 # bond dimension
 fc.nsweeps = 10 # number of DMRG sweeps

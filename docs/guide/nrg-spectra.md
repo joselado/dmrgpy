@@ -143,8 +143,9 @@ charge fluctuations are suppressed.
   $\eta^+=\sum_i d^\dagger_{i\uparrow}d^\dagger_{i\downarrow}$.
 - `Gamma`, `D`: the half width $\Gamma=\pi t_D^2/(2D)$ of the level,
   $t_D$ its hopping to the metal, and the half bandwidth.
-- `n`, `Lambda`, `nz`, `b`, `keep`: 40, 2, 16, 0.15 and 2000 by default,
-  with `D` = 0.5; a single level needs far less `keep`.
+- `n`, `Lambda`, `nz`, `b`, `keep`: 40 (more when a low $T$ needs it), 2,
+  16, 0.15 and 2000 by default, with `D` = 0.5; a single level needs far
+  less `keep`.
 - `T`, `kind`: as for the spin.
 - `eta["d"]` holds `"zz"` ($\eta^z$), `"pm"` (a pair added by $\eta^+$
   at $\omega>0$ and removed by $\eta^-$ at $\omega<0$), `"mp"` and

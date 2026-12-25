@@ -41,8 +41,10 @@ Eight sites is the shortest chain at $\Lambda=4$ that reaches below the
 gap. It gives $\epsilon = 0.46\,\Delta$ and $u^2/v^2 = 1.55$. The weights
 $u^2$ and $v^2$ are those of the operator the tip couples to, here the
 composite vertex of
-[The STM spectrum](superconductors.md#the-stm-spectrum). Near the
-singlet-doublet transition take the poles with `parity=True`
+[The STM spectrum](superconductors.md#the-stm-spectrum), divided by its
+total weight per spin. When the plain solve gives a mixture of the two
+parities, near the singlet-doublet transition, `stm_poles` takes the ground
+state of definite parity, and with `parity=True` it always does
 ([A ground state of definite parity](superconductors.md#a-ground-state-of-definite-parity)).
 
 - `U`: the ratio of direct to spin-flip tunneling, as in

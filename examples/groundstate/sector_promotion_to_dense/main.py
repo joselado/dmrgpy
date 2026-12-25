@@ -5,7 +5,7 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # t-V chain at half filling with the particle number fixed (fast and exact in
 # the sector), and then call promote_to_dense(). Now an operator that changes
 # the particle number, like c_i, can be applied. The weight |c_i|GS>|^2 is
-# the occupation <n_i>, the charge density wave that photoemission can see.
+# the occupation <n_i>, the total photoemission weight of site i.
 import numpy as np
 from dmrgpy import fermionchain
 

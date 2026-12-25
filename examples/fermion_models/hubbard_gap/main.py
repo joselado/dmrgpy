@@ -2,7 +2,7 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Charge gap of the Hubbard chain at half filling, as a function of U,
-# H = sum_{i,s} c^+_{i,s} c_{i+1,s} + h.c. + U sum_i (n_i - 1)^2.
+# H = sum_{i,s} c^+_{i,s} c_{i+1,s} + h.c. + U/2 sum_i (n_i - 1)^2.
 # For U>0 a Mott gap opens, which transport or tunneling spectroscopy measures.
 # The gap is E(N+1) + E(N-1) - 2 E(N), computed with DMRG. At U=0 it is
 # the level spacing of the short chain. Note that get_gap() is another
@@ -21,7 +21,7 @@ def gap(U):
     h = h + h.get_dagger()
     for i in range(ns):
         d = fc.N[2*i] + fc.N[2*i+1]
-        h = h + U*(d*d - 2*d) # Hubbard term
+        h = h + U/2*(d*d - 2*d) # Hubbard term, U n_up n_dn - U/2 n
     fc.set_hamiltonian(h)
     fc.maxm = 64 # bond dimension
     fc.nsweeps = 20 # number of DMRG sweeps

@@ -18,6 +18,7 @@ def get_energy(n):
         h = h + (fc.Nup[i]-.5)*(fc.Ndn[i]-.5) # Hubbard interaction
         h = h + fc.Fdag[i]*(fc.Nup[i]+fc.Ndn[i]) # hybridization
     fc.set_hamiltonian(h + h.get_dagger())
+    fc.maxm = 80 # bond dimension
     return fc.gs_energy()
 
 ns = [2, 3, 4, 5] # number of sites

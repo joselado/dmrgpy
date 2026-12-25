@@ -25,8 +25,9 @@ es = np.linspace(-0.5, 6, 2000) # energies
 delta = 0.05 # broadening of the peaks
 (x1, y1) = sc.get_dynamical_correlator(mode="DMRG", name=(sc.Sz[0], sc.Sz[1]), es=es, delta=delta)
 
-# general KPM, from the two states Sz_0|GS> and Sz_1|GS>
-(x2, y2) = kpm_wfa_wfb(sc, wfa=sc.Sz[0]*wf, wfb=sc.Sz[1]*wf, delta=delta, X=h)
+# general KPM, from the two states Sz_0|GS> and Sz_1|GS>. For the same delta
+# its peaks are wider by 1/0.81, so we ask for a smaller one
+(x2, y2) = kpm_wfa_wfb(sc, wfa=sc.Sz[0]*wf, wfb=sc.Sz[1]*wf, delta=0.81*delta, X=h)
 x2 = x2 - sc.gs_energy() # shift by the ground state energy
 
 import matplotlib.pyplot as plt

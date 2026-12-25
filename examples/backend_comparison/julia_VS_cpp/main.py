@@ -2,14 +2,14 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Ground-state energy of the S=1/2 Heisenberg chain with DMRG, computed
-# with the C++ backend (ITensor v2) and with the Julia backend. Both must
+# with the C++ backend (ITensor v3) and with the Julia backend. Both must
 # give the same energy, and we compare them as a function of chain length.
 # Needs Julia and juliacall installed.
 import numpy as np
 from dmrgpy import spinchain
 
 def get_energy(n, julia):
-    sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
+    sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)], itensor_version=3)
     if julia: sc.setup_julia() # Julia backend
     h = 0
     for i in range(n-1):

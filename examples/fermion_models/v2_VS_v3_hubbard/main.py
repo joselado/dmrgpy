@@ -3,9 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Ground state energy of a Hubbard chain with two interleaved spinless
 # fermion sites (up and down) per physical site, as a function of the
-# interaction U. H = -t sum c^dag_i c_j + h.c. + U sum (n_up-1/2)(n_dn-1/2).
-# The energy sets the charge gap and the double occupancy. We compare the
-# ITensor v2 and v3 backends.
+# interaction U. H = sum c^dag_i c_{i+1} + h.c. + U sum (n_up-1/2)(n_dn-1/2).
+# The slope of the energy with U gives the double occupancy. We compare
+# the ITensor v2 and v3 backends.
 import numpy as np
 from dmrgpy import fermionchain
 

@@ -16,7 +16,7 @@ muB = 5.7883818066e-5 # Bohr magneton in eV/T
 sc = spinchain.Spin_Chain(["1/2", "1/2", "1/2"], itensor_version=3)
 sc.maxm = 30 # bond dimension
 sc.nsweeps = 15 # number of DMRG sweeps
-h = 2.0*muB*10.0*sc.Sz[0] # Zeeman field of 10 T
+h = 2.0*muB*10.0*sum(sc.Sz) # Zeeman field of 10 T
 for i in range(2):
     h = h + 0.01*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
 sc.set_hamiltonian(h)

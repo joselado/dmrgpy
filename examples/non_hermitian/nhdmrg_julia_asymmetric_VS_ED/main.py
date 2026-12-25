@@ -17,7 +17,7 @@ def chain(t_left, julia):
     else: fc.setup_python()
     h = 0
     for i in range(n-1): # asymmetric hopping
-        h = h + fc.Cdag[i]*fc.C[i+1] + t_left*fc.Cdag[i+1]*fc.C[i]
+        h = h + t_left*fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
     for i in range(n): # staggered imaginary potential
         h = h + 1j*gamma*(-1)**i*fc.Cdag[i]*fc.C[i]
     for i in range(n-1): # interaction

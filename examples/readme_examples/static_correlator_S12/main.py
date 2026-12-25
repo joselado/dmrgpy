@@ -3,7 +3,7 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 from dmrgpy import spinchain
 n = 30
-spins = ["S=1/2" for i in range(n)] # S=1 in each site
+spins = ["S=1/2" for i in range(n)] # S=1/2 in each site
 sc = spinchain.Spin_Chain(spins) # create spin chain object
 h = 0 # initialize Hamiltonian
 for i in range(len(spins)-1):

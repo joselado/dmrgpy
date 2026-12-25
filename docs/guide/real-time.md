@@ -54,9 +54,7 @@ simulation has reached its maximum time.
 
 The quench of a uniform chain can also be computed directly in the
 thermodynamic limit, with no reflections from the edges, see
-[Global quench of an infinite chain](infinite-chains.md#global-quench). The
-evolution of a density matrix is in
-[Relaxation in time](open-systems.md#relaxation-in-time).
+[Global quench of an infinite chain](infinite-chains.md#global-quench).
 
 ![Light cone of a domain wall in the XX chain](img/real-time_light_cone.png#only-light)
 ![Light cone of a domain wall in the XX chain](img/real-time_light_cone-dark.png#only-dark)

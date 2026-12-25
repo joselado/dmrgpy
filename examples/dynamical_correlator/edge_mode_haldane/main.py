@@ -3,8 +3,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Local spin spectrum S(w) = sum_n |<n|Sz_0|GS>|^2 delta(w - E_n + E_0)
 # at the end of an open S=1 Heisenberg chain. The Haldane chain has
-# spin-1/2 edge modes, so a low energy peak appears that becomes sharp
-# when the chain is long. It is computed with the excited states (EX).
+# spin-1/2 edge modes, so a low energy peak appears that moves to zero
+# energy when the chain is long. We compute it with excited states (EX).
 import numpy as np
 from dmrgpy import spinchain
 

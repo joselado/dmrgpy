@@ -1,7 +1,7 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Local spin spectrum S(w) = sum_n |<n|Sz_0|GS>|^2 delta(w - E_n + E_0)
+# Local spin spectrum S(w) = sum_n |<n|Sz_3|GS>|^2 delta(w - E_n + E_0)
 # of an S=1/2 chain, computed with DMRG and the kernel polynomial method.
 # The kernel decides how each delta function is broadened. The Jackson
 # kernel is the default, and the Lorentz kernel gives a different line shape

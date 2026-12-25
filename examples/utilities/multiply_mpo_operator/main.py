@@ -4,7 +4,7 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Operators can be written as matrix product operators (MPO) and
 # multiplied. Here we build the Heisenberg Hamiltonian H as an MPO and
 # compute the trace of Sz_0 H^k Sz_1 for several powers k.
-# Traces like this are the moments of a spectral function.
+# Traces like this give the high temperature expansion of <Sz_0 Sz_1>.
 import numpy as np
 from dmrgpy import spinchain
 

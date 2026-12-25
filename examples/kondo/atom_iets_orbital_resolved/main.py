@@ -4,7 +4,7 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Spin-flip IETS spectrum of a d^2 atom (V III) with a crystal field,
 # resolved by the d orbital that the STM tip couples to (`iorb`).
 # The t2g orbitals sit below the eg ones, so each orbital gives a different
-# peak weight. Peaks at the spin-flip energies are what STM measures in dI/dV.
+# peak weight. A peak here is a step in dI/dV, and a peak in d2I/dV2, of an STM.
 import numpy as np
 from dmrgpy import atom
 

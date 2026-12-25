@@ -153,8 +153,10 @@ bond is at the edge; see the Zak phase in [Topological invariants](topology.md).
 
 One atom whose sites are its five $d$ orbitals, a
 `Spinful_Fermionic_Chain` with a crystal field `tij`, spin-orbit coupling
-`soc`, the Hubbard interaction `U` and the Hund's coupling `J` of the atom,
-and `Ne` electrons (a field `B` acts as $2\mathbf S+\mathbf L$). Its
+`soc`, and `Ne` electrons (a field `B` acts as $2\mathbf S+\mathbf L$). The
+interaction is $-U\,\mathbf S^2-J\,\mathbf L^2$, with the total spin
+$\mathbf S$ and orbital momentum $\mathbf L$ of the atom, so `U` and `J`
+favor the largest spin and then the largest $\mathbf L$, as in Hund's rules. Its
 inelastic tunneling spectra come from ED: the spin flips on the orbital
 `iorb` under the tip, and the orbital cotunneling from it:
 

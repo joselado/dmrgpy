@@ -19,7 +19,7 @@ sc.set_hamiltonian(h)
 sc.maxm = 40 # bond dimension
 sc.nsweeps = 10 # number of DMRG sweeps
 
-nex = 3 # number of excited states
+nex = 3 # number of states, the first one is the ground state
 def fluctuation(gram_schmidt):
     sc.excited_gram_schmidt = gram_schmidt
     es, wfs = sc.get_excited_states(n=nex)
@@ -32,7 +32,7 @@ de1 = fluctuation(False)
 import matplotlib.pyplot as plt
 plt.plot(range(nex), de0, "o-", label="with Gram-Schmidt")
 plt.plot(range(nex), de1, "o--", label="without Gram-Schmidt")
-plt.xlabel("excited state index")
+plt.xlabel("state index (0 is the ground state)")
 plt.ylabel("energy fluctuation")
 plt.legend()
 plt.show()

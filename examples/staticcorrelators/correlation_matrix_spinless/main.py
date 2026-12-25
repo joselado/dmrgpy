@@ -14,8 +14,9 @@ U = -0.95 # nearest neighbor interaction
 h = 0
 for i in range(n-1):
     h = h + fc.Cdag[i]*fc.C[i+1] # hopping
-    h = h + U*(fc.N[i]-.5)*(fc.N[i+1]-.5) # interaction
 h = h + h.get_dagger()
+for i in range(n-1):
+    h = h + U*(fc.N[i]-.5)*(fc.N[i+1]-.5) # interaction
 fc.maxm = 20 # bond dimension
 fc.nsweeps = 10 # number of DMRG sweeps
 fc.set_hamiltonian(h)

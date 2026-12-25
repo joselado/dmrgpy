@@ -23,9 +23,10 @@ es = sc.get_excited(n=14, mode="DMRG")
 print("Mean difference of excited energies DMRG-ED =",
       np.mean(np.abs(es - sc.get_excited(n=14, mode="ED"))))
 name = (sc.Sz[0], sc.Sz[0]) # the two operators of the correlator
-(x1, y1) = sc.get_dynamical_correlator(mode="ED", submode="ED", name=name)
-(x2, y2) = sc.get_dynamical_correlator(mode="DMRG", submode="EX", name=name)
-(x3, y3) = sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=name)
+kw = dict(name=name, es=np.linspace(-0.5, 4.5, 500), delta=0.1) # energies, broadening
+(x1, y1) = sc.get_dynamical_correlator(mode="ED", submode="ED", **kw)
+(x2, y2) = sc.get_dynamical_correlator(mode="DMRG", submode="EX", **kw)
+(x3, y3) = sc.get_dynamical_correlator(mode="DMRG", submode="KPM", **kw)
 
 import matplotlib.pyplot as plt
 plt.plot(x1, np.abs(y1), linewidth=4, label="ED")

@@ -3,8 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Hubbard chain with two kinds of sites: native spinful sites (one site of
 # dimension 4 per orbital) and two spinless sites per orbital. The physics is
-# the same, so the ground state energy and the spectral function
-# A(w) = -Im G(w)/pi of the electron operator Cup_0 have to agree.
+# the same, so the ground state energy has to agree, and also the spectrum
+# for adding an electron, A(w) = sum_n |<n|Cdagup_0|GS>|^2 delta(w - E_n + E_0),
+# the part of the spectral function at w > 0, seen in STM and inverse ARPES.
 import numpy as np
 from dmrgpy import fermionchain
 

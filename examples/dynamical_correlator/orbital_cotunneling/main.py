@@ -26,8 +26,9 @@ A01 = A01 - wf.dot(A01*wf) # remove the expectation value
 A10 = A10 - wf.dot(A10*wf)
 
 es = np.linspace(0, 4, 500) # energies
-es1, d01 = fc.get_dynamical_correlator(name=(A01, A01.get_dagger()), mode="ED", submode="INV", es=es)
-es2, d10 = fc.get_dynamical_correlator(name=(A10, A10.get_dagger()), mode="ED", submode="INV", es=es)
+# the operator that acts on the ground state is the second one of name
+es1, d01 = fc.get_dynamical_correlator(name=(A01.get_dagger(), A01), mode="ED", submode="INV", es=es)
+es2, d10 = fc.get_dynamical_correlator(name=(A10.get_dagger(), A10), mode="ED", submode="INV", es=es)
 
 import matplotlib.pyplot as plt
 plt.plot(es1, d01.real, label="1 -> 0")

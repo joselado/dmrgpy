@@ -15,9 +15,9 @@ h = 0
 for i in range(n-1): # complex hopping
     h = h + (0.9+0.2j)*fc.Cdagup[i]*fc.Cup[i+1]
     h = h + (0.9+0.2j)*fc.Cdagdn[i]*fc.Cdn[i+1]
+h = h + h.get_dagger()
 for i in range(n): # Hubbard term
     h = h + U*(fc.Nup[i]-.5)*(fc.Ndn[i]-.5)
-h = h + h.get_dagger()
 h = h + 0.3*(fc.Nup[0]-fc.Ndn[0]) # lifts the spin degeneracy
 fc.set_hamiltonian(h)
 fc.maxm = 40 # bond dimension

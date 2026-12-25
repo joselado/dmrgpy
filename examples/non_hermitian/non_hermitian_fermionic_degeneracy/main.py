@@ -3,8 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Non-Hermitian chain of spinless fermions with gain and loss, in a ring of
 # 8 sites whose last bond has strength c. For c=0 the chain is open and
-# has edge zero modes, so the ground state is degenerate. Closing the
-# ring with c splits the levels. We use exact diagonalization (ED).
+# has two edge modes with Re(E) close to zero (+-0.09 at this length), so four
+# levels are nearly degenerate in Re(E). Closing the ring with c splits them.
+# We use exact diagonalization (ED).
 import numpy as np
 from dmrgpy import fermionchain
 

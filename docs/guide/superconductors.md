@@ -230,7 +230,8 @@ can stop at a mixture $a|\text{even}\rangle + b|\text{odd}\rangle$. Then
 $dI/dV$ has a false peak at zero bias, and the YSR pole splits and moves.
 With `parity=True` the ground state is solved inside its parity sector
 instead, the lowest of the $2S^z$ sectors of `ysr.subgap_energies`, and
-the correlator starts from it.
+the correlator starts from it. By default `zaverage.stm_poles` does this
+only when the plain solve gives a mixture.
 
 ```python
 from dmrgpy.ysrtk import zaverage, ysrcurrent, paritystate
@@ -297,14 +298,17 @@ ground states of different parity. The mean is then the current of neither
 phase, a warning says so, and `info["I_z"]` and `info["parity"]` give each
 mesh. The spectral function of the level, with its Andreev
 levels inside the gap, is
-`nrgpairing.junction_spectrum(es, st, Delta_j, Gamma_j)` on a grid `es`
-of a few gaps, summed over both spins. This route is experimental.
+`nrgpairing.junction_spectrum(es, st, Delta_j, Gamma_j, D=1.0, delta_sub=0.002)`
+on a grid `es` of a few gaps, summed over both spins, with `delta_sub` the half
+width of the Andreev lines, which are not drawn without it.
+This route is experimental.
 
 - `v`, `v2`, `v3`: the orbitals of the cluster, or combinations of them,
   that touch lead 0, 1 and 2; `tips` names the orbital of the spectrum.
 - `Delta`, `Gamma`, `D`: per lead, the gap $\Delta_j$, complex for a
   phase, and the half width $\Gamma_j = \pi t_j^2/(2D)$ of the level, with
-  $t_j$ the hopping to lead $j$; and the half bandwidth $D$ of the leads.
+  $t_j$ the hopping to lead $j$; and the half bandwidth $D$ of the leads
+  (0.5 by default).
 - `phases`, `T`: the phases of the last lead, the others keeping those of
   `Delta`, and the temperature.
 - `keep` (1600): the states kept at each step; a warning says when the

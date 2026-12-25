@@ -121,7 +121,7 @@ eV, dIdV = sc.get_kondo_spectrum(eV, Jrho_s=-0.05, U=0.0, T=0.0, order="LL")
 ```
 
 At the coupling of the paper the zero-bias peak is higher than at third
-order: $dI/dV/2\pi$ is 1.95 at $eV=10$ $\mu$eV against 1.31. The method is
+order: $dI/dV/2\pi$ is 1.94 at $eV=10$ $\mu$eV against 1.31. The method is
 still perturbative. It fails when the bias and the temperature come down
 to the Kondo temperature $T_K$, the energy below which the electrons of
 the substrate screen the spin. There the running coupling reaches order
@@ -185,11 +185,13 @@ excitation that this spin does not reach is not checked.
   The value at zero bias depends on this degeneracy, and a warning says
   when `maxm` is too small to tell a degenerate level from a split one.
 - `submode="KPM"`: a second route, through a dynamical
-  correlator and, at `order=3` and $T=0$ only, a two-time evolution. Its broadening `delta`, its
-  frequency grid `es` and the two time grids, $t_2$ and $\tau$, set by
-  `dt2`, `n_t2_half`, `dtau` and `n_tau_half`, have no default. A grid
-  that is too coarse gives a wrong result without an error, so compare
-  with `mode="ED"` on a small chain first.
+  correlator and, at `order=3` and $T=0$ only, a two-time evolution. Its
+  broadening `delta` is $2\times10^{-6}$ by default at $T=0$, in the units
+  of $H$. Its frequency grid `es`, which has to resolve `delta`, and the two
+  time grids, $t_2$ and $\tau$, set by `dt2`, `n_t2_half`, `dtau` and
+  `n_tau_half`, have no default. A grid that is too coarse gives a wrong
+  result without an error, so compare with `mode="ED"` on a small chain
+  first.
 
 When $k_BT$ is comparable to the excitation energies, the sample is not in
 its ground state. At second order, `submode="KPM"` then takes the thermal

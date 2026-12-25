@@ -1,11 +1,12 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Excitation gap of the transverse-field Ising chain, H = -sum Sx Sx - h sum Sz,
-# in the infinite chain (iDMRG). local_excitation_gap() uses the second
-# lowest state of a block of the converged iDMRG state, and window=w makes
-# the block larger by w sites. The estimate must approach the gap of a
-# long finite chain, computed with exact diagonalization (ED).
+# Excitation gap of the transverse-field Ising chain, H = -J sum sx sx
+# - h sum sz with Pauli matrices, in the infinite chain (iDMRG).
+# local_excitation_gap() uses the second lowest state of a block of the
+# converged iDMRG state, and window=w makes the block larger by w sites on
+# each side. The estimate must approach the exact gap 2(h-J). We also show
+# the gap of a finite chain, from exact diagonalization (ED).
 from dmrgpy import infinitechain, spinchain
 
 J, hz = 1.0, 2.0 # Ising coupling and transverse field, in Pauli units
@@ -35,6 +36,7 @@ print("gaps =", gaps, " ED gap =", gap_ed)
 import matplotlib.pyplot as plt
 plt.plot(windows, gaps, "o-", label="iDMRG")
 plt.axhline(gap_ed, color="gray", linestyle="--", label="ED, 12 sites")
+plt.axhline(2*(hz-J), color="black", linestyle=":", label="exact, infinite chain")
 plt.xlabel("window w")
 plt.ylabel("excitation gap")
 plt.legend()

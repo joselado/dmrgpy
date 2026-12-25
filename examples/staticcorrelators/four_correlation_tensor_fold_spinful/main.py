@@ -20,7 +20,7 @@ for n in ns:
             h = h + fc.Cdag[a]*fc.C[b] + fc.Cdag[b]*fc.C[a] # hopping
     for i in range(n):
         h = h + 2.0*(fc.Cdag[2*i]*fc.C[2*i])*(fc.Cdag[2*i+1]*fc.C[2*i+1]) # Hubbard U=2
-    h = h + 0.3*(fc.Cdag[0]*fc.C[0]) # breaks particle-hole symmetry
+    h = h + 0.3*(fc.Cdag[0]*fc.C[0]) # field on one spin, breaks the spin symmetry
     fc.set_hamiltonian(h)
     fc.maxm = 20 # bond dimension
     wf = fc.get_gs()

@@ -19,7 +19,7 @@ def get(tol):
     sc.set_hamiltonian(h) # set Hamiltonian
     return sc.get_gs_degeneracy(mode="ED",tol=tol)
 
-tols = np.linspace(1e-3,0.25,30) # window relative to the energy per site
+tols = np.linspace(1e-3,0.25,30) # window relative to the energy scale per site of H
 degs = [get(tol) for tol in tols]
 
 import matplotlib.pyplot as plt

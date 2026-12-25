@@ -36,9 +36,9 @@ sl = [wf.get_entropy(b) for b in range(n-1)]    # every cut
 In a gapped chain $S(\ell)$ saturates with the length $\ell$ of the
 block, and in a critical chain it grows as $\log\ell$ (see the figure in
 [Central charge](#central-charge)). It also tells us the bond dimension
-`maxm` we need, roughly $e^{S}$ or more. The entropy of a cut and the
-reduced density matrix of the next section are read from the MPS, so they
-need a DMRG state and have no `mode="ED"` version.
+`maxm` we need, roughly $e^{S}$ or more. On a small chain we get the exact
+value from an ED state, with
+`sc.get_bond_entropy(sc.get_gs(mode="ED"), 5, 6)`.
 
 ## Reduced density matrix
 
@@ -47,7 +47,8 @@ The reduced density matrix of one site,
 $$\rho_i=\mathrm{Tr}_{j\neq i}|\mathrm{GS}\rangle\langle\mathrm{GS}|,$$
 
 contains every local observable of that site, and its eigenvalues give the
-site entropy of the next section.
+site entropy of the next section. With `mode="ED"` it is exact, for a small
+chain.
 
 ```python
 rho = sc.get_rdm(i=0)     # d x d matrix, d the local dimension

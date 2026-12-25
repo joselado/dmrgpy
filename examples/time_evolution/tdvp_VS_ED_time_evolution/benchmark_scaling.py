@@ -4,9 +4,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Benchmark: speed and accuracy of the TDVP real-time-evolution engine
 # (mpscpp3/TDVP/, sc.tevol_method="TDVP", the itensor_version=3 default)
 # versus the legacy MPO-Taylor method it replaced as default
-# (sc.tevol_method="MPO", still the backup -- see CLAUDE.md's "real-time
-# MPS evolution defaults to TDVP" and timedependent.py's
-# evolve_and_measure_dmrg()), for chains of n=10, 20 and 30 sites.
+# (sc.tevol_method="MPO", still the backup -- see
+# timedependent.py's evolve_and_measure_dmrg()), for chains of n=10, 20 and 30 sites.
 #
 # Accuracy is assessed two different ways depending on system size:
 #  - n=10: exact diagonalization is still cheap (2**10=1024-dim Hilbert

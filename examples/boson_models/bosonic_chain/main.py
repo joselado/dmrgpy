@@ -2,8 +2,9 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Bosonic chain with hopping t and onsite interaction U (N-1)^2, which
-# favors one boson per site. We compute the average occupation <N_i> and
-# the probability P(n) of finding n bosons on site i in the ground state.
+# favors one boson per site. Each site holds at most three bosons.
+# We compute the average occupation <N_i> and the probability P(n) of
+# finding n bosons on site i in the ground state.
 # Occupations are what a quantum gas microscope measures.
 import numpy as np
 from dmrgpy import bosonchain
@@ -14,8 +15,8 @@ U = 1.0 # onsite interaction
 bc = bosonchain.Bosonic_Chain(n)
 h = 0
 for i in range(n-1): h = h + t*bc.Adag[i]*bc.A[i+1] # hopping
+h = h + h.get_dagger() # Hermitian conjugate of the hopping
 for i in range(n): h = h + U*(bc.N[i]-1.0)*(bc.N[i]-1.0) # interaction
-h = h + h.get_dagger()
 bc.set_hamiltonian(h)
 print("Ground state energy =", bc.gs_energy())
 
