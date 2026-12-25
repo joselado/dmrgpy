@@ -144,6 +144,74 @@ def test_light_cone_at_a_larger_size(version):
     assert np.ptp(got[:, n//2].real) > 0.2
 
 
+def _degenerate_spins(v):
+    """An odd Heisenberg chain with S_z conserved only: a Kramers doublet"""
+    c = spinchain.Spin_Chain(["S=1/2"]*5, itensor_version=v)
+    c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                          + 1.3*c.Sz[i]*c.Sz[i+1]
+                          + 0.2*(c.Sx[i]*c.Sy[i+1] - c.Sy[i]*c.Sx[i+1])
+                          for i in range(4)))
+    return c, (c.Sx[0] + 1j*c.Sy[0], c.Sx[2] - 1j*c.Sy[2])
+
+
+def _degenerate_fermions(v):
+    """Particle-hole symmetric fermions on five sites: N = 2 and N = 3 have
+    one energy"""
+    c = fermionchain.Fermionic_Chain(5, itensor_version=v)
+    c.set_hamiltonian(sum(-1*(c.Cdag[i]*c.C[i+1] + c.Cdag[i+1]*c.C[i])
+                          + 1.5*(c.N[i]-0.5)*(c.N[i+1]-0.5)
+                          for i in range(4)))
+    return c, (c.C[0], c.Cdag[0])
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("model", [_degenerate_spins, _degenerate_fermions])
+def test_average_over_a_degenerate_ground_level(model, version):
+    """Against the Lehmann sum over both members, and one member is not it"""
+    c, (A, B) = model(version)
+    c.maxm = 40
+    H, mA, mB = _dense(c, c.hamiltonian, A, B)
+    e, w = np.linalg.eigh(H)
+    assert e[1] - e[0] < 1e-10 < e[2] - e[1]
+    es, delta = np.linspace(-1, 4, 26), 0.2
+    line = delta/np.pi/((es[:, None] - e + e[0])**2 + delta**2)
+    M = (w.conj().T @ mA @ w)[:2]*(w.conj().T @ mB @ w)[:, :2].T
+    exact = line @ M.sum(axis=0)/2
+    kw = dict(name=(A, B), es=es, delta=delta)
+    for mode, submode in (("DMRG", "TD"), ("DMRG", "TASK"), ("ED", "INV")):
+        got = c.get_dynamical_correlator(mode=mode, submode=submode,
+                                         manifold=True, **kw)[1]
+        assert np.max(np.abs(got - exact)) < 1e-3*np.max(np.abs(exact))
+    chain = c.clone()  # one member of definite charge
+    chain.set_conserved_sector(**(dict(Sz=1) if model is _degenerate_spins
+                                  else dict(Nf=2)))
+    one = chain.get_dynamical_correlator(submode="TASK", **kw)[1]
+    assert np.max(np.abs(one - exact)) > 0.1*np.max(np.abs(exact))
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_unpolarized_spin_correlator_of_a_degenerate_ring(version):
+    """The two dimer states of the Majumdar-Ghosh ring: the average has the
+    symmetry of the ring"""
+    n = 6
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    c.maxm = 40
+    c.set_hamiltonian(sum(J*(c.Sx[i]*c.Sx[(i+r) % n] + c.Sy[i]*c.Sy[(i+r) % n]
+                             + c.Sz[i]*c.Sz[(i+r) % n])
+                          for i in range(n) for r, J in ((1, 1.), (2, 0.5))))
+    kw = dict(es=np.linspace(-1, 4, 26), delta=0.2)
+    ed = c.get_full_SS_correlator(mode="ED", submode="ED", i=0, j=1, **kw)[1]
+    for i in (0, 1):
+        y = c.get_full_SS_correlator(mode="DMRG", submode="TASK", i=i, j=i+1,
+                                     **kw)[1]
+        assert np.max(np.abs(y - ed)) < 1e-3*np.max(np.abs(ed))
+    c.maxm = 64
+    ed = c.get_full_SS_correlator(mode="ED", i=0, j=1, T=0.3, **kw)[1]
+    y = c.get_full_SS_correlator(mode="DMRG", submode="TASK", i=0, j=1, T=0.3,
+                                 **kw)[1]
+    assert np.max(np.abs(y - ed)) < 5e-3*np.max(np.abs(ed))
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 @pytest.mark.parametrize("model,submode", [
     (_spins, "TASK"), (_fermions, "TASK"), (_spins, "ROOTN")])

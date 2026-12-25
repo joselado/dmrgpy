@@ -246,6 +246,20 @@ scan, use a small temperature instead, `T=0.01`, which weights the states
 with Boltzmann factors and changes smoothly ([Thermal averages](thermal-averages.md)).
 
 With DMRG, the correlator is that of the one state the solver finds, an
-arbitrary member of a degenerate level. So on a degenerate level, compare
-with the ED average on a small chain. See
-`examples/kondo/atom_iets_orbital_resolved`.
+arbitrary member of a degenerate level. The keyword `manifold=True` averages
+over all the members, with equal weights, which is the limit $T\to0$ of the
+thermal spectrum:
+
+```python
+n = 5                                             # an odd chain, spin 1/2
+sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
+sc.set_hamiltonian(sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                       + sc.Sz[i]*sc.Sz[i+1] for i in range(n-1)))
+Sp, Sm = sc.Sx[0] + 1j*sc.Sy[0], sc.Sx[0] - 1j*sc.Sy[0]
+(x, y) = sc.get_dynamical_correlator(name=(Sp, Sm), manifold=True, es=es, delta=0.1)
+```
+
+It works for every `submode` except `"SECTOR"`, also with `mode="ED"`, and
+the cost is one spectrum per member. The members are the states of
+`sc.get_gs_manifold()`, inside a [conserved sector](ground-state.md) when one
+is set. See `examples/kondo/atom_iets_orbital_resolved`.

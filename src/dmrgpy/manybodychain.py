@@ -1666,7 +1666,12 @@ class Many_Body_Chain():
       average, in a conserved sector the one over its states: on DMRG
       with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM",
       "CVM_explicit", "ROOTN" and "TASK"), on ED with the sum over all
-      states."""
+      states.
+
+      manifold: True averages over a degenerate ground level, with the same
+      weight for each member of get_gs_manifold(), on every submode but
+      "SECTOR" (dynamicstk/groundlevel.py). The default (False) measures the
+      state of the chain."""
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
@@ -1688,6 +1693,12 @@ class Many_Body_Chain():
           raise ValueError("get_dynamical_correlator: T must be >= 0, got "
                            "T=%r" % (T,))
       if T==0.: kwargs.pop("T",None)
+      if kwargs.pop("manifold",False):
+          if T>0.: raise ValueError("get_dynamical_correlator: manifold=True "
+                  "is the average at T=0; leave it out with T>0")
+          from .dynamicstk import groundlevel
+          return groundlevel.dynamical_correlator(self,mode=mode,**kwargs)
+      if T==0.: pass
       elif mode=="DMRG":
           from . import thermalmps
           return thermalmps.thermal_correlator(self,**kwargs)

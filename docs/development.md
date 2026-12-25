@@ -13066,6 +13066,12 @@ at T>0 the doubled chain has none, and at T=0 `sectorpair.without_sector`
 moves the state to a copy of the chain without it. ED places the thermal
 states of the sector in the full space.
 
+**The limit T to 0 on a degenerate level** is
+`get_dynamical_correlator(manifold=True)` (`dynamicstk/groundlevel.py`). It
+sets each member of `get_gs_manifold` on a copy of the chain and averages the
+curves with equal weights. The members are kept per chain with the key of the
+solver settings, and an overlap between them warns.
+
 **`get_krylov_spectrum` in a sector** uses the same projection
 (`thermalmps.sector_projector`) after each step, on a copy of the chain without
 the sector, from two random states of the sector. A charge penalty in the

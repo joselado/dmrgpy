@@ -351,7 +351,8 @@ def spectral_route(self, kwargs, caller):
     from .multioperatortk.staticoperator import symbolic
     if not kwargs.get("T", 0.) >= 0.:
         raise ValueError("%s: T must be >= 0, got %r" % (caller, kwargs["T"]))
-    if kwargs.get("T", 0.) > 0. or "submode" in kwargs:
+    if (kwargs.get("T", 0.) > 0. or "submode" in kwargs
+            or kwargs.get("manifold")):
         return True
     kwargs.pop("T", None)
     h = symbolic(self.hamiltonian)
