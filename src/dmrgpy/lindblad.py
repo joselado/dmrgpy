@@ -186,7 +186,9 @@ RESIDUAL_LEVELS = 6
 # or more off. Three of them warn, with a residual of 0.3 to 3, and the six
 # others are at most 6e-4 off without a warning. The fourth is silent, 3e-2
 # off with a residual of 4e-6: the level found is an eigenvalue, and a slower
-# mode was missed. A residual does not see that.
+# mode was missed. A residual does not see that. That case came from the angle
+# of a product start (clik.probe_alpha_max, expand), repaired since: 49 seeded
+# ones are at most 6e-4 off.
 GAP_TOL = 0.05
 
 
