@@ -35,6 +35,8 @@ def _width(x, y):
     return on[-1] - on[0]
 
 
+@pytest.mark.parametrize("version,mode", [(3, "ED"), (3, "DMRG"),
+                                          ("python", "DMRG")])
 def test_distribution_in_a_window_given_by_the_caller(version, mode):
     """P(x) of a state polarized along z is one line of weight 1 at the
     value of X, also for an X that is zero or small against delta, and a
@@ -56,12 +58,14 @@ def test_distribution_in_a_window_given_by_the_caller(version, mode):
                                 mode=mode)
 
 
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
 def test_distribution_of_a_non_hermitian_operator_is_refused(mode):
     sc = _heisenberg(3, "python")
     with pytest.raises(ValueError):
         sc.get_distribution(X=sc.Sz[0]+0.05j*sc.Sz[1], mode=mode)
 
 
+@pytest.mark.parametrize("version,mode", [("python", "ED"), (3, "DMRG")])
 def test_sector_gap_of_a_charge_of_any_spacing(version, mode):
     """E0(N+k)-E0(N) of free fermions, with the particle number in units of
     u: the penalty and the tolerance follow the spacing of u N"""
@@ -81,6 +85,7 @@ def test_sector_gap_of_a_charge_of_any_spacing(version, mode):
         assert out == pytest.approx(np.sum(e[1:k+1]), abs=1e-6)
 
 
+@pytest.mark.parametrize("version", BACKENDS)
 def test_tdz_names_the_step_when_the_step_is_unstable(version):
     """The energy of the state only falls along the contour of complex time,
     so a rise is the step and not the angle; with a stable step a large
@@ -97,6 +102,7 @@ def test_tdz_names_the_step_when_the_step_is_unstable(version):
     assert "alpha0" in w and "unstable" not in w
 
 
+@pytest.mark.parametrize("version", BACKENDS)
 def test_energy_filter_of_a_band_narrower_than_the_line(version):
     """kpm_energy_truncate on a narrow band and on one energy level: the
     line has the width delta, as without the filter"""
@@ -124,3 +130,25 @@ def test_oversampling_keeps_the_height_of_the_line():
             ts, np.exp(1j*D*ts), dt, es=es, delta=delta, factor=f)[1].real
             for f in (1, 4)]
         assert np.max(np.abs(y4-y1)) < tol*np.max(y1)
+
+
+def test_a_time_too_short_for_the_broadening_is_warned():
+    """nt given alone on an H in large units, whose default step is shorter:
+    the total time shrinks with the step. A short time that linear
+    prediction continues well is silent"""
+    es = np.linspace(-1, 3, 81)
+    for J, nt, short in ((16.0, 40, True), (1.0, 600, False)):
+        sc = _heisenberg(8, "python", J=J)
+        kw = dict(mode="ED", name=(sc.Sz[0], sc.Sz[0]), es=J*es, delta=0.05)
+        exact = sc.get_dynamical_correlator(submode="ED", **kw)[1]
+        (_, y), w = _caught(sc.get_dynamical_correlator, submode="TD", nt=nt,
+                            **kw)
+        off = np.max(np.abs(y-exact))/np.max(np.abs(exact))
+        assert off > 0.3 if short else off < 0.01
+        assert ("too short" in w) == short
+    sc = _heisenberg(4, "python") # tmax = 3 dt is three steps
+    kw = dict(submode="TDZ", name=(sc.Sz[0], sc.Sz[0]), es=es, delta=1.0,
+              dt=0.1)
+    a, b = [_caught(sc.get_dynamical_correlator, **k, **kw)[0][1]
+            for k in (dict(tmax=0.3), dict(nt=3))]
+    assert np.max(np.abs(a-b)) < 1e-10

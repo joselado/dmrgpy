@@ -159,7 +159,8 @@ The accuracy of every method also depends on the ground state itself, so
   $T$. By default `dt` is 0.1, and shorter when $B\vert\mathrm{GS}\rangle$
   has excitations above an energy of about 10, in the units of $H$, or
   when `delta` is above 0.5. A
-  given `dt` that is too long for them gives a warning.
+  given `dt` that is too long for them gives a warning, and so does a
+  number of steps `nt` whose total time is too short for `delta`.
 - `damping` and `predict` (TD): the time window, `"exp"` (default, a
   Lorentzian line), `"gaussian"` (faster decaying tails, line 1.2 times
   wider) or `"parzen"`, and linear prediction of $C(t)$ to longer times
@@ -182,7 +183,8 @@ The accuracy of every method also depends on the ground state itself, so
   `alpha0` needs a smaller bond dimension, but the expansion holds only
   while $\alpha_0\,\Delta\,T/2\pi$ is about 1 or less, with $\Delta$ the
   energy of the excitations. By default `alpha0` is the smaller of 0.1 and
-  this limit. A warning names `alpha0` when the expansion is not converged.
+  this limit. A warning names `alpha0` when the expansion is not converged,
+  and `dt` when the time step is unstable.
 
 ### EX, SECTOR and TASK
 

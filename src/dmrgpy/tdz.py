@@ -50,6 +50,7 @@ from . import multioperator
 from .timedependent import _fourier_transform_correlator
 from .timedependent import lehmann_density_from_one_sided
 from .timedependent import time_step, step_integrator
+from .timedependent import short_series_error, warn_short_series
 
 _MAX_SUPPORTED_ORDER = 4  # explicit Appendix-B g^(n) formulas only go this far
 
@@ -415,7 +416,8 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
         real-time step of the underlying TDVP propagator (the complex
         contour is layered on top of it, not a replacement for it); nt
         defaults from damping_periods/delta/dt exactly as "TD" does, if
-        tmax is not given either.
+        tmax is not given either, and a time too short for delta is warned
+        as there.
     es,delta,damping_periods,window,factor,damping,predict,lp_*: passed
         straight through to the same windowing/Fourier tail "TD" uses
         (timedependent._fourier_transform_correlator) -- delta here is
@@ -472,20 +474,26 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
     if alpha0 is None:
         alpha0 = _default_alpha0(reach, omega0, n_max)
     moved = []  # by the last order of the expansion, in units of the peak
+    short = []  # by the times after the last one, in units of the peak
     rises = []  # of the energy along the contour, in units of the reach
 
     def transform(pair):
         O1, O2 = pair[0], pair[1]
         A = O1.get_dagger()  # matches evolution_dmrg_DC's own A=O1.get_dagger()
         B = O2
-        ts, cs, last, rise = _complex_time_correlator(self, A, B, alpha0, n_max, dt,
-                nt, omega0)
+        ts, cs, last, rise = _complex_time_correlator(self, A, B, alpha0,
+                n_max, dt, nt, omega0)
         cs = cs.real - 1j*cs.imag  # match evolution_DC's conjugation convention
-        out = _fourier_transform_correlator(ts, cs, dt, es=es, window=window,
-                delta=delta, factor=factor, damping=damping, predict=predict,
-                lp_order=lp_order, lp_extend_factor=lp_extend_factor,
-                lp_fit_start_fraction=lp_fit_start_fraction,
-                lp_max_pole_radius=lp_max_pole_radius)
+        def curve(t, c):
+            return _fourier_transform_correlator(t, c, dt, es=es,
+                    window=window, delta=delta, factor=factor,
+                    damping=damping, predict=predict, lp_order=lp_order,
+                    lp_extend_factor=lp_extend_factor,
+                    lp_fit_start_fraction=lp_fit_start_fraction,
+                    lp_max_pole_radius=lp_max_pole_radius)
+        out = curve(ts, cs)
+        short.append(short_series_error(ts, cs, out[1], delta, damping,
+                                        predict, lambda t, c: curve(t, c)[1]))
         peak = np.max(np.abs(out[1]), initial=0.0)
         if reach > 0.0 and peak != 0.0:  # else the correlator vanishes
             _es, y = _fourier_transform_correlator(ts, np.conj(last), dt,
@@ -494,6 +502,8 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
             rises.append(rise/reach)
         return out
     out = lehmann_density_from_one_sided(self, name, transform, i=i, j=j)
+    warn_short_series("TDZ", max(short, default=0.0), nt, dt, delta,
+            stacklevel=4)
     if max(rises, default=0.0) > ENERGY_RISE_TOL:
         warnings.warn("submode='TDZ': the time step dt=%.3g is unstable, the "
                 "energy of the evolved state rises by %.1e of the energy of "
