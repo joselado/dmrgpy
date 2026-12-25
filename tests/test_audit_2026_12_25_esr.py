@@ -16,7 +16,9 @@ import pytest
 
 from dmrgpy import cppext, fermionchain, spinchain
 
-BACKENDS = ["python"] + ([3] if cppext.available(3) else [])
+V3 = pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="v3 extension not built"))
+BACKENDS = ["python", V3]
 UNITS = dict(h=1., kB=20.836619) # H in GHz
 WARN = "can take part under this drive"
 
@@ -57,9 +59,9 @@ def crossing():
     return e[1] - e[0]
 
 
-@pytest.mark.parametrize("iv,submode,dmu", [
-    (iv, sub, dmu) for iv in BACKENDS
-    for sub, dmu in ((None, 6.), ("KRYLOV", 6.), (None, 1e-3))])
+@pytest.mark.parametrize("submode,dmu", [
+    (None, 6.), ("KRYLOV", 6.), (None, 1e-3)])
+@pytest.mark.parametrize("iv", BACKENDS)
 def test_two_electron_numbers(iv, submode, dmu):
     """Finding 7: the ground levels of 3 and 2 electrons 6 GHz apart, both
     populated at 50 mK. "python" refused the call and v3 was up to 0.44 of
@@ -78,8 +80,7 @@ def test_two_electron_numbers(iv, submode, dmu):
 
 
 @pytest.mark.parametrize("iv,submode", [
-    (iv, sub) for iv, sub in (("python", None), (3, "KRYLOV"))
-    if iv in BACKENDS])
+    ("python", None), pytest.param(3, "KRYLOV", marks=V3.marks)])
 def test_two_parities_with_a_pairing_term(iv, submode):
     """The same with a pairing of 40 GHz: H conserves the parity of the
     electron number only, and at this chemical potential the lowest even and
@@ -193,7 +194,7 @@ def test_dmrg_krylov_warns_when_the_drive_needs_more_states():
 
 
 @pytest.mark.parametrize("axis", [[1., 0., 0.], [.6, 0., .8]])
-@pytest.mark.parametrize("iv", BACKENDS[1:])
+@pytest.mark.parametrize("iv", [V3])
 def test_dmrg_krylov_guard_for_a_field_along_any_axis(iv, axis):
     """4 spins with the field, the tip field and the tip moment along one
     axis: the partners in the other sectors of the spin along it are out of
