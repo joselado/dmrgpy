@@ -114,11 +114,26 @@ def sector_vevs(self, ops, **kwargs):
     conserves the sector (sector_part), and an exact zero for an operator
     with no such part (a pairing <c c> in an Nf sector). The per-term
     counterpart of profile_vevs, for the readers that do not sweep."""
-    out = []
-    for o in ops:
-        part = sector_part(self, o)
-        out.append(0j if part is None else self.vev(part, **kwargs))
-    return np.array(out)
+    kept = _measured_parts(self, list(ops), kwargs)
+    return np.array([0j if o is None else self.vev(o, **kwargs)
+                     for o in kept])
+
+
+def _measured_parts(self, ops, kwargs):
+    """The sector_part of every operator of ops, for the state and the
+    keywords of vev() in kwargs. A power of an operator (npow=) can conserve
+    the sector where the operator does not, <Sx^2> in an Sz sector, so there
+    each one goes to vev() as it is. The zeros are those of a state of the
+    sector: with wf= and no operator left to measure, the state is read once
+    by vev(), which refuses one with weight outside the sector."""
+    if kwargs.get("npow", 1) != 1:
+        return ops
+    kept = [sector_part(self, o) for o in ops]
+    if kept and kwargs.get("wf") is not None \
+            and all(o is None for o in kept):
+        from .multioperator import identity
+        self.vev(identity(), **kwargs)
+    return kept
 
 
 def profile_vevs(self, ops, **kwargs):
@@ -130,7 +145,7 @@ def profile_vevs(self, ops, **kwargs):
     instead of raising. The profile readers of the chains go through
     here."""
     ops = list(ops)
-    kept = [sector_part(self, o) for o in ops]
+    kept = _measured_parts(self, ops, kwargs)
     idx = [k for k, o in enumerate(kept) if o is not None]
     out = np.zeros(len(ops), dtype=np.complex128)
     if idx:

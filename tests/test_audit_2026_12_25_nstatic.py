@@ -89,3 +89,25 @@ def test_correlation_matrix_of_every_chain_with_electrons(version):
         for mode in ("DMRG", "ED"):
             cm = fc.get_correlation_matrix(mode=mode)
             assert cm == pytest.approx(ref, abs=1e-5)
+
+
+@pytest.mark.parametrize("mode,version", [("DMRG", 3), ("DMRG", "python"),
+                                          ("ED", 3)])
+def test_a_profile_refuses_a_state_from_outside_the_sector(mode, version):
+    """A pairing is zero in a state of the sector, and a state with a finite
+    pairing is refused, as by vev(), not read as zero"""
+    fc = fermionchain.Spinful_Fermionic_Chain(2, itensor_version=version)
+    hop = fc.Cdagup[0]*fc.Cup[1] + fc.Cdagdn[0]*fc.Cdn[1]
+    hop = hop + hop.get_dagger() - 0.3*fc.Ntot[0]
+    pair = sum((0.6+0.3j)*fc.Cup[i]*fc.Cdn[i] for i in range(2))
+    fc.set_hamiltonian(hop + pair + pair.get_dagger())
+    wf = fc.get_gs(mode=mode)
+    assert np.min(np.abs(fc.get_onsite_pairing(wf=wf, mode=mode))) > 0.1
+    fc.set_hamiltonian(hop)
+    fc.set_conserved_sector(Nf=2)
+    inside = fc.get_gs(mode=mode)
+    assert np.all(fc.get_onsite_pairing(wf=inside, mode=mode) == 0)
+    with pytest.raises(ValueError):
+        fc.get_onsite_pairing(wf=wf, mode=mode)
+    with pytest.raises(ValueError):
+        fc.get_pairing(pairs=[(0, 1)], wf=wf, mode=mode)
