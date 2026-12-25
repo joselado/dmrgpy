@@ -432,6 +432,21 @@ below.
   both off. Do NOT loosen the threshold back to 0.1, where a mixture was
   accepted silently, 2e-3 off
   (`test_audit_2026_12_25_review_core.py::test_sector_gap_of_bosons_of_many_levels`).
+- A current state whose H is on the session only at other settings is handed to
+  the session again unswept (`ground_state_on_session`, `_terms_of_state`).
+  Only an H with other terms makes a new solve
+  (`test_audit_2026_12_25_state.py::test_a_set_state_survives_a_convergence_check`).
+- `_gs_block_open` marks a state whose block no solve of this H chose (set,
+  promoted, carried, or kept by `restart=False`). The next solve from it runs
+  `check_sector_blocks` outside a sector too; a cold solve does not. The start
+  of `wf0=` and `set_initial_wf_guess()` keeps its block, as the choice of the
+  caller
+  (`test_audit_2026_12_25_state.py::test_a_solve_leaves_the_block_of_the_state_kept`).
+- The energy of a solve from a start of the caller is not the lower band edge.
+  `free_band_edge` drops it before a method that reads the edges, and not at
+  the end of the solve, since `gs_sweep_record` goes with it and
+  `nrgclustermps` reads that record
+  (`test_audit_2026_12_25_state.py::test_kpm_window_after_a_solve_that_kept_the_block_of_its_start`).
 
 ## The rules in full
 

@@ -407,10 +407,12 @@ below.
   a sum over channels (`sectordc.EmptyTargetSector`), so a full or an empty
   band has a spectral function
   (`test_audit_2026_12_23_gslayer.py::test_spectral_function_of_an_empty_and_a_full_band`).
-- The solve that finds the reference sector of `"SECTOR"` is kept per
-  Hamiltonian and solver settings, on the cache object and not as an entry
-  of it
-  (`test_audit_2026_12_23_esrent.py::test_the_reference_sector_is_solved_once_and_follows_the_hamiltonian`).
+- The charges of the reference sector of `"SECTOR"` are read from the state of
+  the chain (`self.get_gs()`), once per state object, and never from a new
+  solve on a clone, which finds another sector when the chain kept the state of
+  a promoted one: 0.62 off a peak of 0.698
+  (`test_audit_2026_12_25_state.py::test_sector_measures_the_state_that_the_chain_kept`,
+  `test_audit_2026_12_23_esrent.py::test_the_reference_sector_is_solved_once_and_follows_the_hamiltonian`).
 - `obs()` of `get_krylov_spectrum` reads one matrix built by batched
   sweeps, not one overlap per pair of levels
   (`test_audit_2026_12_23_spectral2.py::test_the_matrix_of_an_observable_is_the_one_of_single_overlaps`).

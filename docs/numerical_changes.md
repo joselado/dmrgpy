@@ -7281,3 +7281,25 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   ten times larger than the rest (a charge penalty, a very large U) can warn
   that it did not converge, where it was silent. On v3, 33 of 162 such solves
   of 8 spins were wrong in silence, the worst by a full gap. No energy changes.
+- `submode="SECTOR"`, `get_spectral_function()` and
+  `get_spin_spectral_function()` on a chain that was promoted out of a sector
+  and then solved again (another `maxm`, `reconverge=True`, a switch of
+  backend): the reference sector is that of the state the chain holds. It was
+  the sector of the global ground state: 0.62 off a peak of 0.698 for 6
+  fermions at Nf = 2, where the ground state has Nf = 3. On an ED chain with a
+  set state that is not the ground state of its sector they raise
+  `NotImplementedError`; they returned the spectrum of the ground state
+  (`tests/test_audit_2026_12_25_state.py`).
+- A correlator after `set_gs(w)`, an evolution at another `maxm`, and `maxm`
+  put back is that of w, and `gs_energy()` stays `<w|H|w>`. It was that of the
+  ground state, 0.092 off a peak of 0.188 on 5 sites, on v3 and `"python"`.
+- `gs_energy()` outside a sector, started from a state kept from before
+  (`set_hamiltonian(H, restart=False)` on v3, a state promoted out of a sector
+  and then solved again, a set state after a switch of backend): it is the
+  ground state energy, with a RuntimeWarning when the block changes. It could
+  be the lowest energy of the old block: 0.63 too high in a field sweep of 6
+  spins on v3, and 0.4 to 1.0 on promoted chains on `"python"`.
+- `submode="KPM"` after `gs_energy(wf0=w)` or `set_initial_wf_guess(w)`, when
+  the solve stays in the block of w: the lower band edge is that of H. It was
+  the energy of the solve, and KPM raised that its moments diverge, or gave a
+  wrong curve.
