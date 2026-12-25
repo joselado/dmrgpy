@@ -2479,7 +2479,9 @@ class Chain:
             deflate = identity_mps(self.sites)
             if sector_charge is not None:
                 from .vectorize import sector_identity_mps
-                d = sector_identity_mps(self.sites, sector_charge)
+                # an integer, or the identity of the sector itself
+                d = (sector_identity_mps(self.sites, sector_charge)
+                     if np.isscalar(sector_charge) else sector_charge)
                 if _is_left_zero_mode(G, d):
                     deflate = d
                     sector = True

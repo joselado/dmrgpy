@@ -7516,6 +7516,12 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   Hamiltonian. It raised AttributeError.
 - `metts_vev` and `metts_dynamical_correlator` of a chain of 2 sites on v3 run
   on `"python"`, with a warning. They raised NotImplementedError.
+- `Lindblad_Chain.get_spectrum` and `steady_state_vev` on DMRG follow the
+  conserved sector of the chain, as `mode="ED"` does, when H and every jump
+  keep it. They ignored it, and returned one combination of the steady states
+  of all the sectors, with a warning. When a jump leaves the sector, ED takes
+  the full space too; it raised. `start=` works for electrons, and keeps every
+  conserved charge that its two states share, not the sum of the state indices.
 - `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
   ED by itself on one site or without a compiled extension.
 - `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that

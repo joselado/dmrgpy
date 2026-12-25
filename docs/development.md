@@ -5353,6 +5353,13 @@ of the trace in every `dt`. The thermal start (`T=`) is
 `thermalmps.purified_state` at T/2, whose vector on the doubled chain is
 e^{-H/T} on the identity.
 
+The sector of a spectrum is that of the chain when H and every jump keep it
+(`_sector`), or that of the charges that the two states of `start=` share. On
+ED L is then built in the sector. On DMRG the two branches start from product
+states of the sector, the second one is kept orthogonal to the identity of the
+sector (`thermalmps.sector_projector` on |1>>), and the Ritz vectors of other
+sectors are dropped.
+
 `Lindblad_Chain.two_time_correlator` evolves B rho by the same loop
 (`_propagate`). Three things differ from a density matrix. The steady state is
 one MPS, the sum of the snapshots with the coefficients of the mode at

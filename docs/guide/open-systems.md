@@ -66,13 +66,14 @@ from ED, and the profile agrees with ED to $10^{-4}$.
 When $\mathcal L$ conserves a quantity, for example the particle number
 for number-conserving jumps, every sector has its own steady state, and
 several eigenvalues come back at $\lambda\approx 0$. To stay in one sector
-we start from product states of that sector:
+we fix it on the chain, for example with `fc.set_conserved_sector(Nf=4, Sz=0)`,
+before the call. The starts of the evolution can also be given by hand:
 
 - `start=(psi, phi)`: one local basis state per site (the occupation, for
-  bosons and spinless fermions). Electrons do not take it. The evolution starts from $|\psi\rangle\langle\psi|$ and from
-  the traceless $|\psi\rangle\langle\phi|$. The sector of $\psi$ is kept
-  when $\phi$ has the same charge, for example `start=([1,1,0],[0,1,1])`
-  for two bosons on three sites.
+  bosons and spinless fermions). The evolution starts from
+  $|\psi\rangle\langle\psi|$ and from the traceless
+  $|\psi\rangle\langle\phi|$, and it stays in the sector of the two states,
+  for example `start=([1,1,0],[0,1,1])` for two bosons on three sites.
 
 ## Relaxation in time
 

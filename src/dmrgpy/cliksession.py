@@ -399,7 +399,9 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
     if traceless:
         deflate = ops.identity_mps()
         if sector_charge is not None:
-            d = ops.sector_identity_mps(int(sector_charge))
+            # an integer, or the identity of the sector itself
+            d = (ops.sector_identity_mps(int(sector_charge))
+                 if np.isscalar(sector_charge) else sector_charge)
             if is_left_zero_mode(ops, G, d):
                 deflate = d
                 sector = True

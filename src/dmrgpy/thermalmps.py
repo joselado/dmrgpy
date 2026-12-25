@@ -71,16 +71,16 @@ def _left_gauge(arrays):
     return arrays
 
 
-def _site_charges(self, doubled=True):
-    """The charges of the sector on the sites of the chain, or of the doubled
-    chain with zero on the ancillas, as one integer per state, and the
-    target"""
+def _site_charges(self, doubled=True, sector=None):
+    """The charges of the sector (default: that of the chain) on the sites of
+    the chain, or of the doubled chain with zero on the ancillas, as one
+    integer per state, and the target"""
     from .multioperatortk.charge import chain_sites
     from .pyitensor.blocks import packed
     sites = chain_sites(self)
     n = len(self.sites)
     tables, target, stride = [], 0, 1
-    for name, value in sorted(self.conserved_sector.items()):
+    for name, value in sorted((sector or self.conserved_sector).items()):
         t = []
         for i in range(1, n + 1):
             d = sites.dim(i)

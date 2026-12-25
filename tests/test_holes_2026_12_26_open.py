@@ -266,3 +266,31 @@ def test_open_fermions_without_a_hamiltonian_of_the_chain():
     assert y == pytest.approx(np.exp(-g*ts), abs=1e-10)
     ts, y = lc.two_time_correlator((c.C[0], c.Cdag[0]), nt=4, dt=0.5, mode="ED")
     assert y == pytest.approx(np.exp(-1j*e*ts - g*ts/2), abs=1e-10)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_steady_state_of_electrons_in_a_sector(version):
+    """Jumps that move the electrons without changing Nf and Sz: every sector
+    has its own steady state, the zero mode of L on the matrices of the
+    sector"""
+    c = fermionchain.Spinful_Fermionic_Chain_Native(2, itensor_version=version)
+    hop = np.exp(0.3j)*c.Cdagup[0]*c.Cup[1] + 0.8*c.Cdagdn[0]*c.Cdn[1]
+    h = hop + hop.get_dagger() + 1.5*c.Nup[1]*c.Ndn[1] + 0.4*c.Nup[0]
+    c.set_hamiltonian(h)
+    jumps = [0.9*c.Cdagup[1]*c.Cup[0], 0.7*c.Cdagdn[0]*c.Cdn[1]]
+    ops = [c.Nup[0], c.Ndn[0], c.Cdagup[0]*c.Cup[1]]
+    b = np.flatnonzero(np.isclose(np.diag(_dense(c, sum(c.Nup))).real, 1)
+                       & np.isclose(np.diag(_dense(c, sum(c.Ndn))).real, 1))
+    H, Js, Os = (
+        [_dense(c, x)[np.ix_(b, b)] for x in xs] for xs in ([h], jumps, ops))
+    lam, V = np.linalg.eig(_generator(H[0], Js))
+    rho = V[:, np.argmin(np.abs(lam))].reshape(len(b), len(b))
+    rho = rho/np.trace(rho)
+    c.maxm = 16
+    c.set_conserved_sector(Nf=2, Sz=0)
+    lc = Lindblad_Chain(c, jumps)
+    gap = -np.sort(lam.real)[-2]
+    assert -lc.get_spectrum()[0][1].real == pytest.approx(gap, abs=1e-3)
+    for O, dense in zip(ops, Os):
+        assert lc.steady_state_vev(O) == pytest.approx(
+            np.trace(dense @ rho), abs=1e-4)

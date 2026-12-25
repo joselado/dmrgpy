@@ -432,8 +432,9 @@ def _steady_first(lam, rel_trace):
         warnings.warn("Lindblad_Chain: %d modes with lambda ~ 0 carry a "
                       "trace, so the steady state is not unique (a "
                       "conserved quantity of L) and the one returned is one "
-                      "combination of them; give start= in the sector of "
-                      "the steady state you want" % len(carriers),
+                      "combination of them; set the conserved sector of the "
+                      "chain, or give start= in the sector of the steady "
+                      "state you want" % len(carriers),
                       RuntimeWarning, stacklevel=3)
     if not rel_trace[k0] >= STEADY_TRACE_TOL:
         warnings.warn("Lindblad_Chain: no mode with lambda ~ 0 carries a "
@@ -513,16 +514,20 @@ class Lindblad_Chain():
 
         A conserved quantity of L (a strong symmetry) gives one
         steady state per sector, and random starts then find a degenerate
-        set at lambda ~ 0. `start=(psi, phi)`, two lists with one local
-        basis state per physical site (the occupation, for bosons), seeds
+        set at lambda ~ 0. In a conserved sector of the chain
+        (set_conserved_sector) that H and every jump keep, the spectrum is
+        that of the density matrices of the sector, on ED and on DMRG; when
+        one of them leaves it, the sector is not used. `start=(psi, phi)`
+        chooses the sector and the start by hand on DMRG: two lists with one
+        local basis state per physical site (the occupation, for bosons, and
+        empty, up, down, double for the electrons of one site). It seeds
         the two branches with |psi><psi| and the traceless |psi><phi|
         instead of random states, as in arXiv:2509.07709. Both lie in the
         sector of psi when phi has the same charge, and the evolution
         keeps them there, so only that sector's steady state and modes
-        appear. With a seed, the second branch is kept traceless against
-        the identity of the seed's sector, the charge of a local basis
-        state being its index, whenever L conserves that charge; otherwise
-        against the full identity. In the first case the modes of other
+        appear. In a sector the second branch is kept traceless against
+        the identity of the sector, when L conserves a charge that psi and
+        phi share; otherwise against the full identity. In the first case the modes of other
         sectors are dropped from what is returned: the snapshots leak out
         of the sector at the level of 1e-6, and slowly decaying coherences
         between sectors then enter the Krylov space. On the seeded 5-site
@@ -561,7 +566,44 @@ class Lindblad_Chain():
     def _settings(self):
         """The settings of the doubled chain a DMRG spectrum depends on."""
         from .groundstate import solver_key
-        return (self.doubled.itensor_version, solver_key(self.doubled))
+        return (self.doubled.itensor_version, solver_key(self.doubled),
+                repr(self._sector()))
+
+    def _sector(self, start=None):
+        """The sector of a spectrum as a dict {charge: value}, None for the
+        full space: that of the chain when H and every jump conserve its
+        charges, or the conserved charges that the two product states of
+        start share."""
+        from .multioperatortk.charge import (chain_sites, conserved_qn_names,
+                                             offered_qn_names)
+        given = getattr(self.chain, "conserved_sector", None)
+        if start is None and not given:
+            return None
+        names = tuple(given) if start is None else offered_qn_names(self.chain)
+        for O in [self.H] + self.jumps:
+            if O is not None and not np.isscalar(O):
+                names = tuple(conserved_qn_names(self.chain, O, names))
+        if start is None:
+            return dict(given) if len(names) == len(given) else None
+        sites = chain_sites(self.chain)
+        charges = [[sum(sites.state_charge(i + 1, s + 1, (name,))[0]
+                        for i, s in enumerate(state)) for name in names]
+                   for state in start]
+        return {name: a for name, a, b in zip(names, *charges)
+                if a == b} or None
+
+    def _sector_start(self, sector, seed):
+        """Two different product states of a sector, for start="""
+        from .multioperatortk.charge import chain_sites
+        from .pyitensor.sector import _uniform_arrangements
+        plans = _uniform_arrangements(chain_sites(self.chain),
+                                      sorted(sector.items()), 20, seed=seed)
+        psi = plans.pop(1)
+        for phi in plans:
+            if phi != psi:
+                return [[s - 1 for s in x] for x in (psi, phi)]
+        raise ValueError("Lindblad_Chain: the sector %s has one state, so "
+                         "its density matrix does not evolve" % (sector,))
 
     def steady_state_vev(self, O, **kwargs):
         """Tr(O rho_ss) in the normalized steady state, the eigenvector of
@@ -596,7 +638,8 @@ class Lindblad_Chain():
         if mode == "ED":
             sector = getattr(self.chain, "conserved_sector", None)
             ed = self.chain.get_ED_obj() if sector else None
-            if getattr(ed, "_sector_cols", None) is not None:
+            cols = getattr(ed, "_sector_cols", None)
+            if cols is not None and len(cols) == len(states):
                 rows = np.array([ed.sector_embed(v) for v in states.T])
                 states = np.array([ed.sector_embed(v) for v in rows.T])
             return states, 0.0
@@ -1257,19 +1300,23 @@ class Lindblad_Chain():
         ratio and rate of steady_certificate."""
         import warnings
         from .krylovspectrum import _res, krylov_spectrum_dmrg
+        sector = self._sector(start)
+        if start is None and sector:
+            start = self._sector_start(sector, seed)
         starts = None if start is None else self._seeds(*start)
         ks = krylov_spectrum_dmrg(self.doubled, self.L, nk=nk, dt=dt,
                                   alpha=alpha, gram_tol=gram_tol, seed=seed,
                                   starts=starts,
                                   exact_residuals=exact_residuals,
                                   traceless=True,
-                                  sector_charge=(None if start is None
-                                                 else sum(start[0])),
+                                  sector_charge=(
+                                      self._sector_identity(sector)
+                                      if sector else None),
                                   substeps=substeps)
         lam, res, C = ks.eigenvalues, _res(ks), ks.coefficients
         kept = np.arange(len(lam))
-        if start is not None and ks.sector_deflation:
-            keep = self._in_sector(ks, sum(start[0])) <= 0.5
+        if sector and ks.sector_deflation:
+            keep = self._in_sector(ks, sector) <= 0.5
             lam, res, C = lam[keep], res[keep], C[:, keep]
             kept = kept[keep]
         inner = self._algebra()[0]
@@ -1284,8 +1331,8 @@ class Lindblad_Chain():
         weight = 1.0
         if len(lam):
             # in a sector the identity is that of the sector, `part` of ||1||
-            part = (np.sqrt(self._sector_fraction(sum(start[0])))
-                    if start is not None and ks.sector_deflation else 1.0)
+            part = (np.sqrt(self._sector_fraction(sector))
+                    if sector and ks.sector_deflation else 1.0)
             unit = np.sqrt(abs(inner(one, one)))*part
             weight = identity_weight(ks.M, np.conj(traces)/unit,
                                      rel[order[0]]/part, gram_tol)
@@ -1408,26 +1455,26 @@ class Lindblad_Chain():
         from .pyitensor.vectorize import identity_mps
         return identity_mps(dc._session.sites)
 
-    def _charge(self, j):
-        """The charge of site j of the doubled chain, the index of its
-        local basis state: the occupation for bosons, S - Sz for spins."""
-        dc = self.doubled
-        if hasattr(dc, "maxnb"):
-            return dc.N[j]
-        if dc.sites[j] == 0 or dc.sites[j] > 100:  # a boson is 100 + levels
-            return multioperator.obj2MO([["N", j]])
-        S = (dc.sites[j] - 1) / 2.0
-        return S * dc.Id - multioperator.obj2MO([["Sz", j]])
+    def _sector_identity(self, sector):
+        """|1_q>>, the identity of a sector on the doubled chain"""
+        from .mps import MPS
+        from .thermalmps import _site_charges, sector_projector
+        project = sector_projector(self.doubled, *_site_charges(
+            self.chain, sector=sector))
+        return project(MPS(self.doubled,
+                           cpp_handle=self._identity())).cpp_handle
 
-    def _in_sector(self, ks, q):
-        """<(Q_ket - q)^2 + (Q_bra - q)^2> in every Ritz vector of ks, from
-        matrix elements between the stored snapshots. A mode of another
-        sector has at least 1, since the charges are integers; a mode of
-        the seed's sector only the leak of the snapshots."""
-        n = len(self.chain.sites)
-        qk = sum(self._charge(2 * i) for i in range(n)) - q
-        qb = sum(self._charge(2 * i + 1) for i in range(n)) - q
-        Q = qk * qk + qb * qb
+    def _in_sector(self, ks, sector):
+        """<sum (Q_ket - q)^2 + (Q_bra - q)^2> over the charges of the sector
+        in every Ritz vector of ks, from matrix elements between the stored
+        snapshots. A mode of another sector has at least 1, since the charges
+        are integers; a mode of the sector only the leak of the snapshots."""
+        Q, charges = 0, self.chain.get_sector_charge_operators()
+        for name, q in sorted(sector.items()):
+            O = charges[name]
+            for side in (_ket, _bra):
+                d = side(self.chain, O) - q
+                Q = Q + d * d
         if self.doubled.itensor_version == 3:
             _, sandwich, mpo = self._algebra()
             Qmpo = mpo(Q)
@@ -1443,17 +1490,13 @@ class Lindblad_Chain():
         den = np.einsum("ik,ij,jk->k", C.conj(), ks.M, C)
         return (num / den).real
 
-    def _sector_fraction(self, q):
-        """The share of the basis states of the chain with charge q, the
-        charge of a local basis state being its index."""
-        dc = self.doubled
-        count = np.ones(1)
-        for i in range(len(self.chain.sites)):
-            s = dc.sites[2*i]
-            d = (dc.maxnb[2*i] if hasattr(dc, "maxnb")
-                 else s - 100 if s > 100 else s or 2)
-            count = np.convolve(count, np.ones(int(d)))
-        return float(count[int(q)]/np.sum(count))
+    def _sector_fraction(self, sector):
+        """The share of the basis states of the chain in the sector"""
+        from .multioperatortk.charge import chain_sites, sector_dimension
+        sites, total = chain_sites(self.chain), 1
+        for i in range(1, sites.length() + 1):
+            total *= sites.dim(i)
+        return sector_dimension(self.chain, sector)/total
 
     def _seeds(self, psi, phi):
         """Local vectors of |psi>|psi> and |psi>|phi> on the doubled chain."""
@@ -1461,11 +1504,6 @@ class Lindblad_Chain():
         if len(psi) != n or len(phi) != n:
             raise ValueError("Lindblad_Chain: start=(psi, phi) needs one "
                              "basis state per site, %d of them" % n)
-        if not (_plain(self.chain.sites) or set(self.chain.sites) == {0}):
-            raise NotImplementedError(
-                "Lindblad_Chain: start= reads the index of a basis state as "
-                "its charge, which holds for spins, bosons and spinless "
-                "fermions only")
         dc = self.doubled
         if dc.itensor_version == 3:
             dim = dc._session.site_dim
@@ -1487,7 +1525,7 @@ class Lindblad_Chain():
         them from a dense L up to algebra.maxsize entries of rho, and the nk
         slowest ones from a sparse L above (_sparse_modes)."""
         from .algebra import algebra
-        matrix = self._ed_matrix(full=False)
+        matrix = self._ed_matrix(full=self._sector() is None)
         L = self._superoperator(matrix)
         D = int(round(np.sqrt(L.shape[0])))
         if D * D <= algebra.maxsize:
