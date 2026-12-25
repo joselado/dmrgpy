@@ -3678,7 +3678,8 @@ Notable, deliberate implementation details (not bugs to "fix"):
     AutoMPO. An operator's charge is inferred from its *dense* matrix
     elements against the QN labels of the local basis states
     (`op_charge`), never by building it on QN indices. Since ITensor's
-    own `Error()` calls `abort()` (`util/error.h`), the sector code
+    own `Error()` called `abort()` (`util/error.h`, a `RuntimeError` since
+    2026-12-25 through `itensor_error.h`), the sector code
     throws `std::invalid_argument`/`std::runtime_error` instead, so the
     failures reach Python as catchable exceptions.
   - *Every `terms → MPO` path in the session goes through

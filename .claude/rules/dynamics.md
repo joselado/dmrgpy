@@ -60,6 +60,7 @@ paths:
   - "tests/test_audit_2026_12_24_hunt.py"
   - "tests/test_audit_2026_12_25_spectra.py"
   - "tests/test_audit_2026_12_25_task.py"
+  - "tests/test_audit_2026_12_25_v3.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -433,6 +434,11 @@ below.
   (`timedependent.short_series_error`), not from delta*T, since linear
   prediction continues some short series well
   (`test_audit_2026_12_25_spectra.py::test_a_time_too_short_for_the_broadening_is_warned`).
+- A TDVP step of v3 runs at unit norm. ITensor's `applyExp()` stops at an
+  absolute error, so `tdvp_step` and `cbe::tdvp_cbe_step` scale the state by a
+  power of two (`unit_state_scale`) and back, and the loops restore the norm
+  with `restore_norm`, never with `MPS::normalize()`
+  (`test_audit_2026_12_25_v3.py::test_evolution_of_a_state_of_small_norm`).
 
 ## The rules in full
 

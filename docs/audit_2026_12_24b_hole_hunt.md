@@ -156,7 +156,7 @@ python J=4 delta=0.4 TEBD TD  max error 5.0e-02 of the peak; highest point 0.090
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `realtime`
 
-**Status**: PARTIAL. An exact zero gives zero on every route from Python (`tests/test_audit_2026_12_24_hunt.py::test_spectrum_of_an_operator_that_annihilates_the_state`). A norm between 0 and 1e-20 still reaches `normalize()` of v3.
+**Status**: FIXED on 2026-12-25 (8575d86b). NUMBERS CHANGE. An exact zero gives zero on every route from Python (`tests/test_audit_2026_12_24_hunt.py::test_spectrum_of_an_operator_that_annihilates_the_state`), a state of any small norm is evolved with the same relative error, and an error of ITensor is a Python exception. `tests/test_audit_2026_12_25_v3.py::test_evolution_of_a_state_of_small_norm`.
 
 **Where**: src/dmrgpy/mpscpp3/chain_session.h: psi1.normalize() in quench (2736), quench_tdvp (about 2996), quench_tebd (3280) and the _gse and _cbe versions, and psi.normalize() in evolve_and_measure_tdvp (about 3053); tdvp_step (3386) and tdvp_cbe_step on a zero state; src/dmrgpy/tdz.py _complex_time_correlator; on "python", MPS.normalize in src/dmrgpy/pyitensor/mpscontainer.py:148, called by the quench loops of pyitensor/chain.py
 

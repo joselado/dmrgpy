@@ -16825,7 +16825,9 @@ class Chain
         // whole spectrum's position, once H's band centre fell below it
         // (1.2 of the ED peak off at s=1.5e-14; 2026-09-25 audit)
         auto shift_mpo = to_mpo_unit(ampo);
-        auto m = sum(H_,shift_mpo,{"MaxDim",mpomaxm_,"Cutoff",cutoff_});
+        // not ITensor's sum(): the shift cancels a constant of H, and the
+        // couplings left are lost in its squared weights (see sum_mpo)
+        auto m = sum_mpo(H_,shift_mpo);
         double scale = std::max(emax-emin,10.0*delta)*kpm_scale;
         scale = 1.0/scale;
         m = m*scale;
@@ -17413,7 +17415,7 @@ class Chain
         auto ampo = AutoMPO(sites_);
         ampo += shift,"Id",1;
         auto shift_mpo = to_mpo_unit(ampo); // as in scaled_hamiltonian()
-        auto m = sum(H_,shift_mpo,{"MaxDim",mpomaxm_,"Cutoff",cutoff_});
+        auto m = sum_mpo(H_,shift_mpo);
         m = m*scale;
         HamiltonianScale out; out.scaled_H = m; out.emin = e0; out.emax = e0+ws; out.scale = scale;
         return out;

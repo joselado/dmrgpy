@@ -15,6 +15,7 @@ paths:
   - "tests/test_audit_2026_12_23_sectors14.py"
   - "tests/test_audit_2026_12_23_constant16.py"
   - "tests/test_v3_local_product.py"
+  - "tests/test_audit_2026_12_25_v3.py"
 ---
 
 # The in-process pybind11 extension (the C++ DMRG backend, v2 and v3)
@@ -350,10 +351,9 @@ of the target are the same set of files, so add a new header folder to both
     the check covers `vev`/correlators/KPM vertices too; both are
     pass-through when no sector is set, keeping the default path
     byte-identical.
-  - ITensor's own `Error()` calls `abort()` (`util/error.h`), so nothing it
-    raises is catchable from Python; `chain_session.h` and `get_sites.h`
-    throw `std::invalid_argument`/`std::runtime_error` instead, everywhere
-    since 2026-12-23.
+  - An error of ITensor is a `RuntimeError` since 2026-12-25 (see
+    `itensor_error.h` below); `chain_session.h` and `get_sites.h` throw
+    `std::invalid_argument`/`std::runtime_error` of their own before it.
   Python side: the sector lives on the chain, is re-applied wherever a
   session is rebuilt (`sites.py::initialize`, `__deepcopy__`), is part of
   `groundstate.py`'s send-cache key, and `mode.py` raises on DMRG with
@@ -507,8 +507,9 @@ of the target are the same set of files, so add a new header folder to both
   (`test_audit_2026_12_10_gse.py`).
 - **`evolve_and_measure_*` loops restore the input norm `norm0` after each
   step**, as every `quench_*` loop always did; v3's copy scales by
-  `norm0/nrm` rather than calling `MPS::normalize()`, which aborts below an
-  absolute 1e-20 (2026-09-26 review).
+  `norm0/nrm` rather than calling `MPS::normalize()`, which fails below an
+  absolute 1e-20 (2026-09-26 review); the helper is `restore_norm` in
+  `cbe.h`, which leaves a zero state as it is.
 - **On QN indices the expansion stops at a Krylov vector that is zero.** A
   zero state has no block, and the apply throws "IQTensor has no blocks". This
   is an eigenstate under H - <H>, or a hopping that goes one way. The bound is
@@ -528,8 +529,8 @@ of the target are the same set of files, so add a new header folder to both
   at 8 sites). So `gse_add_basis` caps each enlarged bond at `maxm`
   inside the sweep, as `pyitensor/gse.py`'s `bond_maxdim`
   (`test_audit_2026_12_18b_start.py`, the two `maxm` tests).
-- **The two-site `dmrg()` aborts the process below 3 sites** (`SIGABRT`,
-  "LocalOp is default constructed", an internal check in
+- **The two-site `dmrg()` fails below 3 sites** (a `SIGABRT` before
+  2026-12-25, "LocalOp is default constructed", an internal check in
   `itensor/mps/localop.h`), for any chain with fewer than 3 physical sites
   and independent of physics type. `mode.py` routes `itensor_version==3`
   with `self.ns<3` to ED for that reason; see CLAUDE.md's "Running /
@@ -558,17 +559,27 @@ of the target are the same set of files, so add a new header folder to both
   the strides of the tensor's own IndexSet, so the arrays are the same to
   the bit; any other storage keeps the `eltC()` route. At 100 sites the
   export went from 0.157 s to 0.002 s (2026-12-06).
-- **No ITensor `Error()` in dmrgpy's own v3 C++.** It aborts the process, as
-  iDMRG on a cell of three sites did. Throw `std::invalid_argument` for a
-  wrong argument and `std::runtime_error` for a call out of order, and check
-  the public input in Python first, so that every backend raises the same
-  exception
+- **An error of ITensor is a `RuntimeError` on v3** since 2026-12-25.
+  `itensor_error.h` takes the place of the vendored `util/error.h`, whose
+  `Error()` calls `abort()` and ends Python with the session. It has to be the
+  first ITensor include of `bindings.cc`. It is a backstop: dmrgpy's own C++
+  does not call `Error()`, it throws `std::invalid_argument` for a wrong
+  argument and `std::runtime_error` for a call out of order, with a message
+  that names the input, and Python checks the public input first, so that every
+  backend raises the same exception
   (`test_audit_2026_12_23_cpp10.py::test_idmrg_refuses_what_it_cannot_solve`).
+  A method that a throw can leave half way drops its half made state, as
+  `Chain::gs_energy` does
+  (`test_audit_2026_12_25_v3.py::test_bad_bond_leaves_the_session_alive`). Four
+  functions of the library (named in the header) still call `abort()`. v2 is
+  unchanged.
 - **The sum of two MPOs is an exact direct sum and one SVD truncation**
   (`Chain::sum_mpo`, `cbe::direct_sum_right_canonical`), after the norm of
   both operands is put on site 1. Do NOT go back to ITensor's `sum()`, whose
   squared weights lose the difference of two close operators
-  (`.claude/rules/mps-algebra.md`). In a conserved sector the direct sum is
+  (`.claude/rules/mps-algebra.md`). The shift of the scaled H of KPM goes
+  through it too, since it cancels a constant of H
+  (`test_audit_2026_12_25_v3.py::test_kpm_does_not_depend_on_a_constant_in_the_hamiltonian`). In a conserved sector the direct sum is
   `sector_direct_sum`, and `sum()` stays only when the links of the two
   operands run in different directions.
   Both are cut at the larger of `maxm_` and `mpomaxm_`, never at `maxm_`
@@ -599,3 +610,12 @@ of the target are the same set of files, so add a new header folder to both
   stopped 3.6e-4 above the ground state in 5 of 7 runs on 12 sites at
   `maxm=80`, silently
   (`test_mixed_nf_sector.py::test_both_backends_agree_at_a_larger_size`).
+- **An excited solve of a sector starts slow on v3.** H may conserve a charge
+  that the sector does not fix. With `dmrg_niter_` = 4 Davidson steps the first
+  bonds settle for one value of it while the environments are still random, and
+  no later sweep leaves it. `Chain::excited_start` makes the start orthogonal
+  to the states found and takes four sweeps with one Davidson step. Do NOT
+  raise the steps there (20 and 40 steps still missed levels), and keep the one
+  extra solve that checks the order of the levels: without it 1 of 370 hard
+  solves still missed one
+  (`test_audit_2026_12_25_v3.py::test_levels_of_a_sector_with_one_more_charge`).

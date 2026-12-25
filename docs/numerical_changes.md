@@ -7231,3 +7231,18 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   times take 8 steps per panel whatever `nsteps` is. From `nsteps=12` on they
   ended in the ground state of another sector (1.5 off in energy at tau = 100
   on 8 spins), and end now in the lowest level of the sector of the start.
+- `get_excited` and `get_excited_states` on `itensor_version=3` in a conserved
+  sector, when H conserves one more charge that the sector does not fix (the
+  electron number of a mixed chain with only Sz fixed): a level could be
+  missing with the next one in its place, silently, in 55 of 450 solves of hard
+  chains of three and four sites. They agree with ED now, in 340 of 340. The
+  call costs one more excited solve (`tests/test_audit_2026_12_25_v3.py`).
+- Real-time evolution on v3 with `"TDVP"` or `"TDVP_GSE"` of a state A|GS> of
+  small norm: C(t) was off by 3e-6 to 3e-5 of its size for A scaled by 1e-5 and
+  below, and is at 1e-10 now, as for A of order one. With `"TDVP_CBE"` a norm
+  below 1e-20 ended the process.
+- An error inside ITensor raises `RuntimeError` on v3. It ended the Python
+  process.
+- `submode="KPM"` on v3 with a large constant in H: the moments were off by
+  3e-3 of the weight at a constant of 1e4 and by 0.11 at 1e5 (couplings of
+  order one). They do not depend on the constant now.
