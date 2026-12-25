@@ -80,3 +80,24 @@ def test_correlator_names_of_electrons_with_a_spin(backend):
                                           mode="ED", submode="ED")[1]
         assert np.max(np.abs(ref)) > 1e-3
         assert np.allclose(y, ref, atol=1e-3*np.max(np.abs(ref)))
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_excited_state_sum_in_a_small_sector(version):
+    """EX with its default nex above the size of the sector is the whole
+    Lehmann sum, also for a pair that adds an electron."""
+    def chain(v):
+        f = fermionchain.Fermionic_Chain(5, itensor_version=v)
+        h = sum((1 + .1*i)*np.exp(.5j)*f.Cdag[i]*f.C[i+1] for i in range(4))
+        h = h + h.get_dagger() + sum(f.N[i]*f.N[i+1] for i in range(4))
+        f.set_conserved_sector(Nf=2)
+        f.set_hamiltonian(h - .3*f.N[1])
+        f.maxm, f.nsweeps = 30, 12
+        return f
+    f, ed, es = chain(version), chain("python"), np.linspace(-3., 5., 60)
+    for name in ((f.N[0], f.N[2]), (f.C[0], f.Cdag[1])):
+        y = f.get_dynamical_correlator(name=name, es=es, delta=.2,
+                                       submode="EX")[1]
+        ref = ed.get_dynamical_correlator(name=name, es=es, delta=.2,
+                                          mode="ED", submode="ED")[1]
+        assert np.max(np.abs(y - ref)) < 1e-3*np.max(np.abs(ref))

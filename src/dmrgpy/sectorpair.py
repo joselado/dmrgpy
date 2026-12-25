@@ -13,7 +13,7 @@ that holds the same state with the same energy (import_mps on DMRG, the
 vector on the full space on ED). On ED, submode="ED" averages over the whole
 ground level of the sector, as it does without one. KPM keeps its own route
 (kpmsector.py), whose window is that of the sector of B|0>, and SECTOR solves
-its sectors itself.
+its sectors itself, for EX too.
 """
 
 import numpy as np
@@ -59,8 +59,9 @@ def without_sector(self, mode, submode=None, wf0=None):
         # its lowest states would be those of every sector
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
-            "a pair that changes the charge needs the lowest states of "
-            "another sector; submode=\"SECTOR\" sums over those")
+            "a pair that changes the charge is measured on the ground state "
+            "of the sector, by the states of the sector it goes to; wf0= is "
+            "not read there")
     if wf0 is None: wf0 = self.get_gs(mode=mode) # free on a solved chain
     out = self.clone()
     out.set_conserved_sector()
@@ -89,6 +90,12 @@ def correlator(self, mode, **kwargs):
             kw = {k: v for k, v in kwargs.items()
                   if k not in ("submode", "wf0")}
             return _lehmann_ed(self, **kw)
+    if kwargs.get("submode") == "EX" and kwargs.get("wf0") is None:
+        # the sum over the nex lowest states that the pair reaches is that
+        # of SECTOR, which takes them from the sector of B|0>
+        kw = {k: v for k, v in kwargs.items() if k not in ("submode", "wf0")}
+        return self.get_dynamical_correlator(mode=mode, submode="SECTOR",
+                                             **kw)
     # a state wf0= of the sector goes to the full space with the copy
     wf0 = kwargs.pop("wf0", None) if mode == "ED" else None
     return without_sector(self, mode, kwargs.get("submode"), wf0=wf0

@@ -33,10 +33,15 @@ def get_cached_excited_states(self,n=20,scale=10.0,**kwargs):
     # the ED chain (edtk/dynamics.py) comes through here too, and has no
     # solver parameters
     params = solver_key(self) if hasattr(self,"maxm") else None
-    # on ED, nex above the dimension of the space is the whole spectrum,
-    # the exact answer; the ED reader refuses n above it, so it is cut
-    # here (DMRG raises above the dimension of the space, excited.py)
+    # nex above the dimension of the space, or of the conserved sector, is
+    # the whole spectrum, the exact answer; get_excited_states refuses n
+    # above it, so it is cut here
     if isinstance(self,EDchain): n = min(n,self.get_hamiltonian().shape[0])
+    else:
+        from .excited import hilbert_dimension,sector_dimension
+        dim = sector_dimension(self)
+        if dim is None: dim = hilbert_dimension(self)
+        if dim: n = min(n,dim)
     # the keywords too: a crude search is not the answer of a finer one
     key = (n,scale,getattr(self,"excited_gram_schmidt",False),params,
            repr(sorted(kwargs.items())))

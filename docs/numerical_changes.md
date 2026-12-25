@@ -7505,3 +7505,8 @@ Calls that one solver refused and another one answered.
   ValueError. `delta` is the operator `Delta` of the chain.
 - `vev_MB` follows a chain pinned to `mode="ED"`, as `vev` does; it raised
   AttributeError.
+- `get_dynamical_correlator(submode="EX")` in a conserved sector, on DMRG. The
+  default `nex` is cut to the number of states of the sector, as ED does; it
+  raised ValueError. A pair that changes the charge gives the sum over the
+  states of the sector it goes to, that of `submode="SECTOR"`; it raised
+  NotImplementedError. An `nex` above the size of the whole space is cut too.
