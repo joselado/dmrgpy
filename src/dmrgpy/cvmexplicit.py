@@ -93,7 +93,7 @@ def applies(self, A, B):
     return True, None
 
 
-def _low_rank_start(self, terms_h, terms_b, wf):
+def _low_rank_start(self, terms_h, terms_b, wf, maxdim):
     """Whether B|wf> is a state of few Schmidt states with a bond below
     full, and a term of H skips a site: an electron added to an empty
     interleaved chain, a magnon of a polarized ladder"""
@@ -108,9 +108,10 @@ def _low_rank_start(self, terms_h, terms_b, wf):
             return True
     arrays = s.mps_site_arrays(s.apply_operator(terms_b, wf))
     links = [int(np.shape(a)[2]) for a in arrays[:-1]]
-    return (max(links, default=1) < START_OPEN_STATES and
+    cap = min(START_OPEN_STATES, int(maxdim))
+    return (max(links, default=1) < cap and
             bonds_below_full([int(np.shape(a)[1]) for a in arrays], links,
-                             START_OPEN_STATES))
+                             cap))
 
 
 def _settled(rec, tol, monitor, scale):
@@ -149,7 +150,7 @@ def resolvent_records(self, terms_h, terms_b, terms_a, wf, zs, maxdim,
     here until every site is reached (tol=-1 turns off their stop), and
     _settled reads the values."""
     zs = [complex(z) for z in zs]
-    low = _low_rank_start(self, terms_h, terms_b, wf)
+    low = _low_rank_start(self, terms_h, terms_b, wf, maxdim)
     n = max(nsweeps, WIDEN_AFTER + self.ns//2 + 2) if low else nsweeps
     recs = [dict(r) for r in self._session.resolvent_correlator(
         terms_h, terms_b, terms_a, wf, zs, maxdim, n, -1.0 if low else tol,
