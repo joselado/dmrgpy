@@ -7303,3 +7303,14 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   the solve stays in the block of w: the lower band edge is that of H. It was
   the energy of the solve, and KPM raised that its moments diverge, or gave a
   wrong curve.
+- Default `submode="TASK"` where only one round of the tangent space fitted in
+  the limit of work: two rounds run now. Hubbard chain, U = 4, maxm 64, delta =
+  0.1, against ED: 1.8e-2 to 3.3e-3 of the peak on 10 sites, 7.2e-2 to 3.1e-2
+  on 12 sites. The Lanczos work goes from 2.7 to 4.6 and from 3.0 to 5.2 times
+  that of the plain space. Calls with `nkry` or `expand_rounds` given do not
+  change (`tests/test_task_two_rounds.py`).
+- `td_dynamical_correlator` of an infinite chain warns when `nt*dt` is too
+  short for `delta`. No number changes. At the default `nt` and delta = 0.05 a
+  line has 0.63 of its height.
+- `get_distribution(scale="auto")` on `mode="DMRG"` gives the automatic window.
+  It ended in a `TypeError`.

@@ -63,6 +63,8 @@ paths:
   - "tests/test_audit_2026_12_25_v3.py"
   - "tests/test_audit_2026_12_25_ed.py"
   - "src/dmrgpy/edtk/dynamics.py"
+  - "tests/test_audit_2026_12_25_review_dyn.py"
+  - "tests/test_task_two_rounds.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -470,6 +472,14 @@ below.
   1e-10 of the largest entry of one term (`kpmsector._ed_block`), never with
   zero: the S- part of a sum of Sx and Sy cancels to rounding
   (`test_audit_2026_12_25_spectra.py::test_kpm_of_a_tilted_spin_wave_in_a_sector_on_ed`).
+- `sxt_to_skomega` checks the total time as TD and TDZ do
+  (`short_series_error`), against the highest peak of the whole map and once
+  per call; do NOT warn per momentum
+  (`test_audit_2026_12_25_review_dyn.py::test_a_map_from_a_short_time_is_warned`).
+- A round of a default TASK call is cut at `QUICK_STEPS` = 0.4 of the Lanczos
+  steps only when that lets the next round fit, and the last space always runs
+  a converged Lanczos; do NOT return a short round, and do NOT count its curve
+  as a change (`test_task_two_rounds.py`).
 
 ## The rules in full
 

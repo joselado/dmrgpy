@@ -131,8 +131,9 @@ Krylov exponentiator's absolute error goal (`applyExp`; METTS and CLIK
 evolve under H minus the energy of the state since 2026-12-23) and v3's
 run-to-run `emax` noise, which is the whole of the ED-against-v3 KPM residual;
 `kpm_finite`'s `window_chain_kwargs` check; the reason for `julia_live`'s
-slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the short `nt` defaults
-of `td_dynamical_correlator`. The variational correction vector
+slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the default
+`nt` = 200 of `td_dynamical_correlator`, which ends at delta*T = 1 for delta =
+0.05 (it warns since 2026-12-25; a converged default needs a larger window too). The variational correction vector
 (`cvm_solver="variational"`) keeps its operator (H-E0-omega)^2+eta^2 as an
 uncompressed operator set on v3 and `"python"` since 2026-12-01, so it no
 longer raises from 16 sites, but its weight is a lower bound that converges
@@ -179,13 +180,14 @@ Left open on 2026-12-23, by part of the code:
   truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
   exception instead of keeping the start.
 - **The rounds of a default TASK call.** On Hubbard chains at maxm 64 and delta
-  = 0.1 the default curve is 1.8e-2 (10 sites), 7e-2 (12) and 0.12 (14) of the
-  peak from ED, with a warning: `AUTO_FACTOR` = 4 lets one round run. 12 gives
-  1.2e-3 and 1.5e-2 on 10 and 12 sites at about 3 times the cost, a choice of
-  the author. When no round fits and the bound is between 0.01 and 0.1 the call
-  is silent, and `info["curve_error"]` shows the bound. `get_poles` without
-  `es`, and with it `zaverage.py`, keeps the plain tangent space, with the
-  warning only.
+  = 0.1 the default curve is 3.3e-3 (10 sites) and 3.1e-2 (12) of the peak from
+  ED since the short first round of 2026-12-25, with a warning (0.12 on 14
+  sites before it, not run again). `AUTO_FACTOR` = 4 has no room for three
+  rounds; 12 gives 1.2e-3 and 1.5e-2 at about 3 times the cost of one round, a
+  choice of the author. When no round fits and the bound is between 0.01 and
+  0.1 the call is silent, and `info["curve_error"]` shows the bound.
+  `get_poles` without `es`, and with it `zaverage.py`, keeps the plain tangent
+  space, with the warning only.
 - **The certificate of `get_dos`** is 20 times the doubling gap, a factor from
   random chains and not a bound, and `MOMENT_TOL` = 8e-3 is a compromise set on
   the same chains. A real check of the second half of the moments costs one
