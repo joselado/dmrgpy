@@ -80,10 +80,6 @@ below.
   below the limit: a hop takes two rounds on the interleaved chain, and the
   number goes 2e-4, 0.4, 6e-4, 0.1. `expand_bonds` without Ritz feeds does not
   cure it (0.36 of the peak left).
-- Twice the spin-up spectrum is the sum over spin only with the spin flip. In a
-  field the shell carries the spin-down partner of each tip (`StartShell.down`)
-  and `impurity_didv` sums both (`test_audit_2026_12_24_hunt.py`); the pairing
-  routes of `nrgpairing` were not looked at.
 - The correlator route of `get_kondo_spectrum` at T > 0 (order=2) integrates
   the thermal correlator over all of w with the thermal steps `Theta`, and es
   has to start `THERMAL_MARGIN` kT below 0, where the transitions from the
@@ -408,7 +404,8 @@ below.
   field). So `fermion_impurity_shell` puts the tips into `_flip_defect` and
   sets `StartShell.down` when they fail, and every route with a factor 2 reads
   `StartShell.down` first
-  (`test_audit_2026_12_25_nrg.py::test_a_junction_in_a_field_holds_both_spins`).
+  (`test_audit_2026_12_24_hunt.py::test_didv_of_a_cluster_in_a_field_has_both_zeeman_lines`,
+  `test_audit_2026_12_25_nrg.py::test_a_junction_in_a_field_holds_both_spins`).
 
 ## The notes in full
 
