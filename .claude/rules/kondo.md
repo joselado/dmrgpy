@@ -60,6 +60,8 @@ paths:
   - "tests/test_audit_2026_12_25_nrg.py"
   - "tests/test_audit_2026_12_25_esr.py"
   - "tests/test_audit_2026_12_25_nrgdelta.py"
+  - "tests/test_audit_2026_12_25_kondo.py"
+  - "tests/test_holes_2026_12_25_imp.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -74,14 +76,17 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
-- The TASK route of `get_kondo_spectrum` checks its tangent space for the
-  transitions below max|eV| (`taskdmrg._checked_space`): the weight of S_a|GS>
-  alone is not enough, since the exchange of the flipped spin can be missing
-  with the whole weight there (`test_kondo_task_space.py`). Do NOT replace
-  the variance by the sum rule, and do NOT stop the rounds at the first one
-  below the limit: a hop takes two rounds on the interleaved chain, and the
-  number goes 2e-4, 0.4, 6e-4, 0.1. `expand_bonds` without Ritz feeds does not
-  cure it (0.36 of the peak left).
+- The TASK route of `get_kondo_spectrum` checks its tangent space
+  (`taskdmrg._checked_space`), at order=3 for ALL lines of the spin, since they
+  are the intermediate states of the Kondo log at any bias, and at order=2 for
+  those below max|eV| + THETA_CUT kT. The weight of S_a|GS> alone is not
+  enough, since the exchange of the flipped spin can be missing with the whole
+  weight there (`test_kondo_task_space.py`,
+  `test_audit_2026_12_25_kondo.py::test_the_kondo_log_at_zero_bias_alone`). Do
+  NOT replace the variance by the sum rule, and do NOT stop the rounds at the
+  first one below the limit: a hop takes two rounds on the interleaved chain,
+  and the number goes 2e-4, 0.4, 6e-4, 0.1. `expand_bonds` without Ritz feeds
+  does not cure it (0.36 of the peak left).
 - The correlator route of `get_kondo_spectrum` at T > 0 (order=2) integrates
   the thermal correlator over all of w with the thermal steps `Theta`, and es
   has to start `THERMAL_MARGIN` kT below 0, where the transitions from the
@@ -425,6 +430,20 @@ below.
   pole there was 4% high at b = 0.15 and 29% at b = 0.05, with a step of dI/dV
   (`test_audit_2026_12_25_nrgdelta.py::test_a_pole_above_60_t_is_seen_through_the_fermi_function`,
   `::test_the_continuum_of_a_gapped_bath_far_above_the_edge`).
+- `taskdmrg._probe` measures the two-site variance of a line against the energy
+  of that line (floor `LINE_FLOOR` of the mean energy), never against max|eV|,
+  since a far bias must not loosen the check of the lines at low bias
+  (`test_audit_2026_12_25_kondo.py::test_a_far_bias_leaves_the_steps_at_low_bias`).
+- Rounds of `taskdmrg._enlarge` that run out of work are `spent`, and the call
+  warns whatever the last check says: on 16 polarized Hubbard sites it was 1e-4
+  with 6e-2 of the peak off, since the flip had not reached the ends of the
+  chain. Do NOT silence it by the size of the last check.
+- The exact NRG head of the normal chains of `ysr` beyond spins 1/2 on one
+  Wilson chain is `ysrtk/metalnrg.py`. Two chains keep 2000 states and are
+  checked at keep/2. Do NOT raise `MAX_CHANNELS` to 3 without a new
+  measurement: with states cut the zero bias value of three uncoupled spins was
+  2.53 for 1.62. A new builder of `ysr` records `lead_mesh` (z, mesh), or None
+  for a chain given by hand (`test_holes_2026_12_25_imp.py`).
 
 ## The notes in full
 

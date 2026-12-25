@@ -7365,3 +7365,23 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `summps` of two normalized infinite chains raises `NotImplementedError` for
   every pair. On v3 with VUMPS it returned an arbitrary mixture of the two
   states for 7 of 30 pairs of Ising chains.
+- `get_kondo_spectrum(mode="DMRG", order=3)` with the default TASK, on a ground
+  state of small bond dimension: dI/dV at a bias depended on the largest bias
+  of the call. With `eV=[0]` alone it was 6 to 9 percent too low on a polarized
+  4-site Hubbard chain and 0.7 percent on a spin 1/2 with two orbitals. It
+  agrees with ED now (`tests/test_audit_2026_12_25_kondo.py`).
+- `get_kondo_spectrum(mode="DMRG")` with the default TASK, on a ground state of
+  small bond dimension: one far bias in the grid moved the steps at low bias.
+  With a point at 100 or 200 meV, dI/dV below 1 meV was 22 to 28 percent of the
+  peak off for a spin 1/2 with an exchange of 0.2 or 0.4 meV to a Hubbard
+  dimer. The limit for a state cut at `maxm` is stricter too: 10 spins at
+  `maxm` 4 to 6 go from 11 to 14 percent of the peak off to 0.3 percent or
+  less, at a higher cost. The call also warns when the space stops growing at
+  its work limit.
+- New calls, which raised before: `ysr.get_stm_spectrum(submode="NRG",
+  head="exact")` for a spin larger than 1/2 with `Dz`, for an Anderson level in
+  a chain of spins, for a Wilson chain given by hand, and for two spins or
+  levels on two metals or on one (there it is the default, with `keep=2000`).
+  `Infinite_Many_Body_Chain.evolve_and_measure`, and `T=` in `vev`,
+  `correlator`, `get_magnetization` and `get_density` of an infinite chain.
+  `Lindblad_Chain.evolve_and_measure`. No older number changes.

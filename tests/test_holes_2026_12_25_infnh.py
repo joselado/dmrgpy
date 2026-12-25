@@ -124,9 +124,10 @@ def test_quench_of_a_random_model_is_that_of_a_long_chain(model, reach, T):
     exact = [timedependent.evolve_and_measure(
         fc, mode="ED", operator=_at(o, n, (cells - 1) // 2), nt=4, dt=0.1,
         h=_tiled(h1, n, cells), **start)[1] for o in ops]
-    ic = _chain(kinds, h0, maxm=40)
+    ic = _chain(kinds, h0, maxm=4)      # the ground state is a product
     _, values = ic.evolve_and_measure(
-        [_cell(ic, o) for o in ops], nt=4, dt=0.1, h=_cell(ic, h1), T=T)
+        [_cell(ic, o) for o in ops], nt=4, dt=0.1, h=_cell(ic, h1), T=T,
+        maxdim=40)
     assert values == pytest.approx(np.array(exact), abs=2e-4)
 
 
@@ -138,13 +139,14 @@ def test_non_hermitian_quench():
            (0.5, [("Sx", 0)])]
     fc = spinchain.Spin_Chain([2] * 10)
     fc.set_hamiltonian(_tiled(h0, 1, 10))
-    ic = _chain([2], h0, maxm=40)
+    ic = _chain([2], h0, maxm=4)
     for name in XYZ:
         exact = timedependent.evolve_and_measure(
             fc, mode="ED", operator=fc.get_operator(name, 5), nt=5, dt=0.1,
             h=_tiled(h1, 1, 10), wf=fc.get_gs(mode="ED"))[1]
         _, values = ic.evolve_and_measure(
-            ic.get_operator(name, 0), nt=5, dt=0.1, h=_cell(ic, h1))
+            ic.get_operator(name, 0), nt=5, dt=0.1, h=_cell(ic, h1),
+            maxdim=40)
         assert values == pytest.approx(exact, abs=1e-4)
 
 
@@ -160,9 +162,9 @@ def test_neel_quench_is_that_of_a_long_chain_on_v3():
     wf = fc.get_gs()
     long_chain = timedependent.evolve_and_measure(
         fc, operator=fc.Sz[12], nt=41, dt=0.05, h=_tiled(xxz, 2, 12), wf=wf)[1]
-    ic = _chain([2, 2], neel, maxm=60)
+    ic = _chain([2, 2], neel, maxm=4)
     _, sz = ic.evolve_and_measure(ic.get_operator("Sz", 0), nt=5, dt=0.5,
-                                  h=_cell(ic, xxz))
+                                  h=_cell(ic, xxz), maxdim=60)
     assert sz == pytest.approx(long_chain[::10], abs=1e-3)
     assert abs(sz[-1] - sz[0]) > 0.3
 

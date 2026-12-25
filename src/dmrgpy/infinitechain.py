@@ -1350,7 +1350,8 @@ class Infinite_Many_Body_Chain:
         phase transitions (T=0 only, else None; from a VUMPS ground state
         that breaks a symmetry it is the rate of that one broken state);
         "log_norm", log <psi|psi> per site under a non-Hermitian h;
-        "maxdim", "substeps" and "converged".
+        "maxdim", "substeps" and "converged", which for T > 0 counts also
+        the truncation of the thermal state.
 
         The method is iTEBD (pyitensor/itebd.py) on the state of either
         solver and of either backend, itensor_version="python" or 3."""
@@ -1374,6 +1375,7 @@ class Infinite_Many_Body_Chain:
         b = couplings.b
         if T < 0:
             raise ValueError("evolve_and_measure: T must be >= 0")
+        thermal = 0.0           # the weight dropped on the way down to T
         if T == 0:
             state = self._itebd_state(b)
         else:
@@ -1381,6 +1383,7 @@ class Infinite_Many_Body_Chain:
             if state.b != b:            # the couplings before reach further
                 b = state.b
                 couplings = itebd.Couplings(terms, sites_uc, n_uc, b=b)
+            thermal = self._thermal_state[1].discarded
         start = state.copy()
         observables = [itebd.Observable(o, sites_uc, n_uc, b)
                        for o in operators]
@@ -1430,7 +1433,8 @@ class Infinite_Many_Body_Chain:
             if couplings.hermitian:
                 log["energy"] = log["energy"].real
             log.update(maxdim=state.maxdim, substeps=n,
-                       converged=not late.size)
+                       converged=(not late.size
+                                  and thermal <= QUENCH_DISCARDED))
             out += (log,)
         return out
 
@@ -1469,23 +1473,25 @@ class Infinite_Many_Body_Chain:
         key = (self.itensor_version, getattr(self, "_h_token", 0), float(T),
                maxdim, cutoff, b)
         if self._thermal_state is not None and self._thermal_state[0] == key:
-            return self._thermal_state[1]
-        couplings = itebd.Couplings(
-            multioperator.obj2MO(self.hamiltonian).op,
-            self._pyitensor_sites(), self.n_uc, b=b)
-        if not couplings.hermitian:
-            raise ValueError("a thermal state of an infinite chain needs a "
-                             "Hermitian Hamiltonian")
-        state = itebd.State.infinite_temperature(couplings.d, couplings.b)
-        n = couplings.substeps(0.5 / T)
-        state.step(couplings.gates(-0.5 / T / n), n, cutoff, maxdim, False)
+            state = self._thermal_state[1]
+        else:
+            couplings = itebd.Couplings(
+                multioperator.obj2MO(self.hamiltonian).op,
+                self._pyitensor_sites(), self.n_uc, b=b)
+            if not couplings.hermitian:
+                raise ValueError("a thermal state of an infinite chain needs "
+                                 "a Hermitian Hamiltonian")
+            state = itebd.State.infinite_temperature(couplings.d, couplings.b)
+            n = couplings.substeps(0.5 / T)
+            state.step(couplings.gates(-0.5 / T / n), n, cutoff, maxdim,
+                       False)
+            self._thermal_state = (key, state)
         if state.discarded > QUENCH_DISCARDED:
             warnings.warn(
                 "the thermal state at T = {:.3g} is truncated: maxdim={} "
                 "dropped a weight of {:.2g} on the way from infinite "
                 "temperature: raise maxm".format(T, maxdim, state.discarded),
                 RuntimeWarning, stacklevel=3)
-        self._thermal_state = (key, state)
         return state
 
     def _average(self, op, T=0.):

@@ -24,6 +24,7 @@ paths:
   - "src/dmrgpy/pyitensor/clik.py"
   - "tests/test_audit_2026_12_25_nh.py"
   - "tests/test_audit_2026_12_25_review_imp.py"
+  - "tests/test_holes_2026_12_25_infnh.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -207,6 +208,12 @@ below.
   each block and between the blocks (`lindblad._slow_first`). Do NOT cut a
   block by the real part alone
   (`test_audit_2026_12_25_review_imp.py::test_steady_state_next_to_spins_without_decay`).
+- On the doubled chain of `lindblad.py` a bond of the chain is a coupling of
+  second neighbors, so the evolution of a density matrix needs a subspace
+  expansion before every TDVP step. With one before each dt alone the averages
+  were 2e-3 off at a trace right to 3e-7, so the trace does not certify the
+  step
+  (`test_holes_2026_12_25_infnh.py::test_free_fermions_with_loss_from_a_density_wave`).
 
 ## The rules in full
 

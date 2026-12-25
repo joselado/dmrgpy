@@ -22,6 +22,8 @@ paths:
   - "tests/test_audit_2026_12_23_infinite14.py"
   - "tests/test_audit_2026_12_23_parity18.py"
   - "tests/test_audit_2026_12_25_infinite.py"
+  - "tests/test_holes_2026_12_25_infnh.py"
+  - "src/dmrgpy/pyitensor/itebd.py"
 ---
 
 # Infinite chains: iDMRG and VUMPS
@@ -657,3 +659,10 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   its own spectral spread, since its shift and the stops of the Lanczos hold
   absolute numbers of order one
   (`test_audit_2026_12_25_infinite.py::test_local_gap_scales_with_the_hamiltonian`).
+- A gate that is not unitary (imaginary time, a non-Hermitian h) spoils the
+  canonical form, so `itebd.State.canonicalize` runs after every step of the
+  splitting; leave out neither the call nor the two fixed points
+  (`test_holes_2026_12_25_infnh.py::test_non_hermitian_quench`).
+- A truncated thermal state warns each time it is read, not only when it is
+  built, and `converged` of a quench at T>0 counts its truncation
+  (`_itebd_thermal`).
