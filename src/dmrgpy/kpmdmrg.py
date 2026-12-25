@@ -449,11 +449,7 @@ def general_kpm_moments(self,X=None,A=None,B=None,
     refuse_unknown_keywords("get_distribution",kwargs)
     # extrapolate
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
-    if scale is not None:
-        X = X/scale # renormalize the operator for KPM
-        shift = 0.0 # no additional shift
-    else: # no scale provided
-        X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta)
+    X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta,scale=scale)
     num_p = int(3*scale/delta) # number of polynomials
     if wf is None: wf = self.get_gs() # no wavefunction provided
     # compute the wavefunctions; on julia_live as A*wf, the MPO product
@@ -550,16 +546,25 @@ def general_kpm(self,kernel="jackson",xs=None,hodc_order=6,hodc_eta=None,**kwarg
       return xs,fr(xs)+1j*fi(xs)
 
 
-def scale_operator(self,X,a=-0.9,b=0.9,delta=0.):
+def scale_operator(self,X,a=-0.9,b=0.9,delta=0.,scale=None):
     """Scale an operator so its spectra falls in the interval [a,b], and
     inside of it when the band is narrow against the broadening delta: an X
-    that is a constant in the space has no width to divide by"""
+    that is a constant in the space has no width to divide by. A scale given
+    by the caller is the half width of the window around zero instead, the
+    X/scale of mode="ED", with the check of distribution.window_scale."""
     from .multioperatortk.staticoperator import symbolic
+    from .distribution import (WINDOW_FLOOR, refuse_non_hermitian,
+                               window_scale)
+    from .mpsalgebra import is_hermitian
     X = symbolic(X) # the terms of an MPO
+    refuse_non_hermitian(is_hermitian(self,X))
     A = self.lowest_eigenvalue(X) # compute the lowest eigenvalue
     B = -self.lowest_eigenvalue(-X) # compute the highest eigenvalue
+    if scale is not None:
+        scale = window_scale(scale,max(abs(A),abs(B)),delta)
+        return X/scale,scale,0.0 # no additional shift
     ab = b - a  # width of the output
-    AB = max(B - A,5.*delta*ab) # width of the input
+    AB = max(B - A,WINDOW_FLOOR*delta*ab) # width of the input
     A = 0.5*(A + B - AB) # the band stays in the centre
     B = A + AB
     X = X - A # shift to zero
@@ -617,11 +622,7 @@ def kpm_moments_wfa_wfb(self,X=None,wfa=None,wfb=None,
             "operator anywhere on this path.")
     # extrapolate
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
-    if scale is not None:
-        X = X/scale # renormalize the operator for KPM
-        shift = 0.0 # no additional shift
-    else: # no scale provided
-        X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta)
+    X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta,scale=scale)
     num_p = int(3*scale/delta) # number of polynomials
     if wfa is None or wfb is None:
         raise TypeError("Wavefunctions must be provided (wfa= and wfb=)")
