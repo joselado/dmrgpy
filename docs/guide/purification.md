@@ -34,8 +34,10 @@ czz = tc.MBChain.vev(tc.Sz[0]*tc.Sz[1]).real  # thermal <Sz_0 Sz_1>
 `tc.Sx`, `tc.Sy`, `tc.Sz` are the operators of the physical sites, and
 `tc.MBChain` is the doubled chain that holds the purified state. Static
 expectation values on `tc.MBChain` are thermal averages. A dynamical
-correlator on `tc.MBChain` is not the thermal one, so use METTS or ED for
-those. `T=0` gives the ordinary ground state. After a change of `tc.T` or
+correlator on `tc.MBChain` is not the thermal one. For a spectrum, give `T=`
+to `get_dynamical_correlator` of an ordinary chain, as in
+[Thermal averages](thermal-averages.md#spectra-at-finite-temperature).
+`T=0` gives the ordinary ground state. After a change of `tc.T` or
 of a keyword below, call `tc.get_gs()` again before reading `tc.MBChain`,
 which then holds the new state. The imaginary-time evolution
 is accurate to about $10^{-6}$ relative at the defaults. The keywords are:

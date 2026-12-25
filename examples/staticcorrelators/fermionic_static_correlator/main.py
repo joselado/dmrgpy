@@ -8,14 +8,14 @@ import numpy as np
 from dmrgpy import fermionchain
 
 n = 10 # number of sites
-mu = -1.0 # chemical potential
+mu = 1.0 # chemical potential
 fc = fermionchain.Spinful_Fermionic_Chain(n)
 h = 0
 for i in range(n-1): # hopping
     h = h + fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1]
 h = h + h.get_dagger()
 for i in range(n): # chemical potential
-    h = h + mu*(fc.Cdagup[i]*fc.Cup[i] + fc.Cdagdn[i]*fc.Cdn[i])
+    h = h - mu*(fc.Cdagup[i]*fc.Cup[i] + fc.Cdagdn[i]*fc.Cdn[i])
 fc.set_hamiltonian(h)
 fc.maxm = 40 # bond dimension
 fc.nsweeps = 10 # number of DMRG sweeps

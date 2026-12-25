@@ -21,8 +21,8 @@ import numpy as np
 
 matplotlib.rcParams.update({'font.size': 14})
 
-plt.plot(e0,d0,marker="o",c="blue",label="edge")
-plt.plot(eb,db,marker="o",c="red",label="bulk")
+plt.plot(e0,d0.real,marker="o",c="blue",label="edge")
+plt.plot(eb,db.real,marker="o",c="red",label="bulk")
 plt.legend()
 plt.ylabel(r"$\langle S^z_n \delta(\omega- H +E_0) S^z_{n} \rangle$")
 plt.xlabel(r"$\omega$")

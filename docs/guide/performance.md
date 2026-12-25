@@ -58,15 +58,14 @@ def energy(b):
     return sc.gs_energy()
 
 bs = np.linspace(0., 1., 8)        # the fields of the scan
-es = parallel.pcall(energy, bs)    # one process per point
+es = parallel.pcall(energy, bs)    # the points share the processes
 ```
 
 `f` builds its own chain, since a chain holds the state of one solve and
 is not shared between processes. It can return the chain and its states
-too. A returned chain solves its ground state again when it is read, and a
-returned state is kept as it is. Pin one BLAS thread per process as
-above, or the processes compete for the cores. `parallel.cores` is 1 by
-default, and the processes need the package `multiprocess`; without it
+too, and a returned chain keeps the ground state that it solved. Pin one
+BLAS thread per process as above, or the processes compete for the cores.
+`parallel.cores` is 1 by default, and the processes need the package `multiprocess`; without it
 `pcall` runs in serial. See `examples/utilities/parallel`.
 
 ## GPU

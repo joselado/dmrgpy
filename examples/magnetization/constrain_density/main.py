@@ -1,7 +1,7 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Fixed density with a Lagrange multiplier. We add a penalty
+# Fixed density with an energy penalty. We add the term
 # lambda*(N - N0)^2 to a random hopping Hamiltonian, so that the ground
 # state has a total number of electrons N close to the target N0. This is
 # a simple way to work at fixed density without a conserved sector.
@@ -15,9 +15,9 @@ m = m + np.conjugate(m).T # random Hermitian hopping matrix
 h0 = 0
 for i in range(n):
     for j in range(n):
-        h0 = h0 + m[i,j]*fc.Cdag[i]*fc.C[j]
+        h0 = h0 + m[i,j]*(fc.Cdagup[i]*fc.Cup[j] + fc.Cdagdn[i]*fc.Cdn[j])
 
-lamb = 100 # Lagrange multiplier for the density
+lamb = 100 # strength of the penalty
 targets = range(0, 2*n+1) # target number of electrons
 densities = []
 for N0 in targets:

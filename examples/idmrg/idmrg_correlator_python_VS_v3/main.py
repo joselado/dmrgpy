@@ -1,7 +1,7 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Correlator <Sz_0 Sz_r> in the ground state of the infinite transverse
+# Correlator <Sx_0 Sx_r> in the ground state of the infinite transverse
 # field Ising chain, H = -J sum sx_i sx_{i+1} - h sum sz_i, with h>J so
 # that the chain is gapped and the correlator decays exponentially.
 # We compute it with iDMRG on the python and the ITensor v3 backends.
@@ -19,7 +19,7 @@ for version in ["python", 3]:
     ic.maxiter = 120 # maximum number of iterations
     ic.etol = 1e-12 # energy tolerance
     ic.gs_energy()
-    cs[version] = np.array([ic.correlator("Sz",0,"Sz",r).real for r in rs])
+    cs[version] = np.array([ic.correlator("Sx",0,"Sx",r).real for r in rs])
 diff = np.max(np.abs(cs["python"]-cs[3]))
 print("Max difference python-v3 =", diff)
 assert diff < 1e-5
@@ -29,6 +29,6 @@ plt.plot(rs, np.abs(cs["python"]), linewidth=4, label="python")
 plt.plot(rs, np.abs(cs[3]), "--", linewidth=2, label="v3")
 plt.yscale("log")
 plt.xlabel("distance r")
-plt.ylabel("|<Sz_0 Sz_r>|")
+plt.ylabel("|<Sx_0 Sx_r>|")
 plt.legend()
 plt.show()

@@ -23,6 +23,7 @@ def chain(version):
 X = np.array([[0, 1], [1, 0]], dtype=complex)
 rs = list(range(1, 6)) # distances
 icp, ic3 = chain("python"), chain(3)
+c0 = [ic3.correlator("Sz", 0, "Sz", r).real for r in rs] # before X
 
 # python backend, the operator is an MPO with one tensor
 s = icp._vumps_result.sites_uc.si(1)
@@ -35,11 +36,13 @@ D, d, AL, AR, C, AC, eta = ic3._session3.vumps_apply_mpo([X.flatten().tolist()],
 ic3._session3.vumps_load_uniform_state(D, d, AL.flatten().tolist(), AR.flatten().tolist(), C.flatten().tolist())
 c3 = [ic3.correlator("Sz", 0, "Sz", r).real for r in rs]
 print("Max difference v3-python =", np.max(np.abs(np.array(c3)-cp)))
+print("Max change due to X =", np.max(np.abs(np.array(c3)-c0)))
 
 import matplotlib.pyplot as plt
+plt.plot(rs, c0, "k-", linewidth=8, alpha=0.3, label="before X")
 plt.plot(rs, c3, "o-", linewidth=4, label="ITensor v3")
 plt.plot(rs, cp, "x--", linewidth=2, label="python")
 plt.xlabel("distance r")
-plt.ylabel("<Sz_0 Sz_r> after X")
+plt.ylabel("<Sz_0 Sz_r>")
 plt.legend()
 plt.show()

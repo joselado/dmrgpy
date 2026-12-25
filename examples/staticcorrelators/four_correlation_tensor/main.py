@@ -26,11 +26,12 @@ m1 = fc.get_gs(mode="DMRG").get_four_correlation_tensor(ctmode="full")
 m2 = fc.get_gs(mode="ED").get_four_correlation_tensor()
 print("Max difference DMRG-ED =", np.max(np.abs(m1-m2)))
 
-# slice of the tensor, |<Cdag_0 C_j Cdag_0 C_1>| as a function of j
+# diagonal part of the tensor, the density correlator <N_0 N_j>
+js = np.arange(n)
 import matplotlib.pyplot as plt
-plt.plot(range(n), np.abs(m2[0,:,0,1]), "o-", linewidth=4, label="ED")
-plt.plot(range(n), np.abs(m1[0,:,0,1]), "x--", linewidth=2, label="DMRG")
+plt.plot(js, m2[0,0,js,js].real, "o-", linewidth=4, label="ED")
+plt.plot(js, m1[0,0,js,js].real, "x--", linewidth=2, label="DMRG")
 plt.xlabel("site j")
-plt.ylabel("|<Cdag_0 C_j Cdag_0 C_1>|")
+plt.ylabel("<Cdag_0 C_0 Cdag_j C_j>")
 plt.legend()
 plt.show()

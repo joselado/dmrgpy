@@ -17,7 +17,7 @@ size they reach:
   Static averages and real-time thermal correlators, with a statistical
   error bar. It is built on imaginary-time evolution, on the same page.
 - Exact diagonalization, below: a sum over the eigenstates. Statics and
-  dynamics, exact, for small chains. It is the reference for the other two.
+  dynamics, exact, for small chains. It is the reference for the others.
 - [An infinite chain](infinite-chains.md#thermal-averages): static averages
   in the thermodynamic limit.
 
@@ -84,7 +84,8 @@ loses accuracy, and a warning says so.
 
 The functions built from this correlator take `T=` too:
 `get_spin_spectral_function` and `get_full_SS_correlator` for the spin
-structure factor,
+structure factor (the second one is the average of the three spin components,
+a third of the first, and runs on ED unless `mode="DMRG"` is given),
 `get_spectral_function` for the electron spectral function
 $A_{ij}(\omega)$, the sum of the addition and the removal part, and `get_gr`
 for the retarded Green's function:

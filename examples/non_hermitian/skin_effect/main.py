@@ -3,8 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Many-body spectrum of an interacting chain with non-reciprocal hopping,
 # t_{i,i+1} = 1 + gamma and t_{i+1,i} = 1 - gamma, plus a nearest-neighbor
-# interaction V. The non-Hermitian hopping gives a complex spectrum, and the
-# energies change strongly with gamma (the non-Hermitian skin effect).
+# interaction V. This is the model of the non-Hermitian skin effect. The
+# ends are open, so the chain has the same energies as one with the hopping
+# sqrt(1-gamma^2). They are real up to gamma=1, and complex above.
 # We show the real and the imaginary part of the lowest energies (exact diagonalization).
 import numpy as np
 from dmrgpy import fermionchain
@@ -26,8 +27,8 @@ def spectrum(gamma):
 import matplotlib.pyplot as plt
 for g in np.linspace(0.0, 1.5, 20):
     es = spectrum(g)
-    plt.scatter(es*0+g, es.real, c="black", s=8)
-    plt.scatter(es*0+g, es.imag, c="red", s=8)
+    plt.scatter(es.real*0+g, es.real, c="black", s=8)
+    plt.scatter(es.real*0+g, es.imag, c="red", s=8)
 plt.xlabel("non-reciprocity gamma")
 plt.ylabel("E (black: real part, red: imaginary part)")
 plt.show()

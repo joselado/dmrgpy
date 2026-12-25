@@ -18,7 +18,6 @@ def counted_mul(self, v):
     return mul(self, v)
 EDOperator.__mul__ = counted_mul
 arnolditk.arnoldimode = "ED"
-
 ns = [4, 6, 8] # number of sites
 nops, err = {"arnoldi": [], "iram": []}, {"arnoldi": [], "iram": []}
 for n in ns:
@@ -32,6 +31,7 @@ for n in ns:
         h = h + (fc.N[i]-0.5)*(fc.N[i+1]-0.5)
     fc.set_hamiltonian(h)
     es = np.array(fc.get_excited(mode="ED", n=6)) # exact energies
+    es = es[es.real < np.min(es.real) + 1e-6] # smallest real part only
     for name in nops:
         count[0] = 0
         if name == "arnoldi": e = arnolditk.mpsarnoldi(fc, h, mode="GS", delta=1e-6)[0]

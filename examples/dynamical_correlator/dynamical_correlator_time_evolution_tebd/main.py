@@ -3,7 +3,7 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Spin spectrum S(w) of Sx_0 in the S=1/2 Heisenberg chain, computed from
 # the real-time evolution of the ground state (submode="TD"). The time
-# evolution uses TEBD (nearest-neighbor chains, pure-Python backend only)
+# evolution uses TEBD, which works for nearest-neighbor chains,
 # and we compare it with the KPM spectrum. Peaks are the spin
 # excitations seen in inelastic neutron scattering. The peaks agree, the
 # widths differ a little because the two methods broaden in different ways.
@@ -12,7 +12,7 @@ from dmrgpy import spinchain
 
 n = 5 # number of sites
 sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
-sc.setup_python() # TEBD exists only in the pure-Python backend
+sc.setup_python() # pure-Python backend
 h = 0
 for i in range(n-1):
     h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]

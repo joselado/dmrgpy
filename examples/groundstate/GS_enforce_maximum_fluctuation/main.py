@@ -18,7 +18,7 @@ for i in range(n-1):
 sc.maxm = 10 # starting bond dimension
 sc.nsweeps = 15 # number of DMRG sweeps
 
-maxdes = [1e-1, 1e-3, 1e-6] # requested fluctuation per site
+maxdes = [1e-1, 1e-3, 1e-5] # requested fluctuation per site
 fluctuations = []
 for maxde in maxdes:
     sc.set_hamiltonian(h) # start again for each maxde

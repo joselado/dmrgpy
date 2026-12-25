@@ -1,7 +1,7 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Spin and charge correlators in the ground state of the Hubbard chain at
+# Spin and single-particle correlators in the ground state of the Hubbard chain at
 # half filling, with U/t=4. We compute <Sz_0 Sz_j> and <c^dagger_0 c_j>.
 # The spin correlator is antiferromagnetic, and both decay with distance.
 from dmrgpy import fermionchain
@@ -19,7 +19,7 @@ fc.maxm = 40 # bond dimension
 fc.nsweeps = 10 # number of DMRG sweeps
 
 zz = [fc.vev(fc.Sz[0]*fc.Sz[i]).real for i in range(n)] # spin correlator
-cc = [fc.vev(fc.Cdagup[0]*fc.Cup[i]).real for i in range(n)] # hopping correlator
+cc = [fc.vev(fc.Cdagup[0]*fc.Cup[i]).real for i in range(n)] # single-particle correlator
 
 import matplotlib.pyplot as plt
 plt.plot(range(n), zz, "o-", label="<Sz_0 Sz_j>")

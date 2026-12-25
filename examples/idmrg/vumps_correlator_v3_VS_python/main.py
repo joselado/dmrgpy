@@ -4,8 +4,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Correlator <Sz_0 Sz_r> in the ground state of the infinite transverse-field
 # Ising chain, H = -sum_i sx_i sx_{i+1} - g sum_i sz_i, in the gapped phase g>1.
 # The ground state is found with VUMPS, and the correlator decays
-# exponentially with the distance. We compare the pure-Python backend
-# with itensor_version=3, for the bond dimension D.
+# exponentially with the distance to <Sz>^2, which is not zero since the field
+# is along z. We compare the pure-Python backend with itensor_version=3.
 import numpy as np
 from dmrgpy import infinitechain
 

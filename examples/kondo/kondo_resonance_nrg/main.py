@@ -5,7 +5,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # renormalization group (NRG) with the full density matrix.
 # STM measures A(w), and t(w) = pi^2 rho J^2 A(w)/2 is the T-matrix:
 # at T = 0 it reaches the unitary value 1 at w = 0, and at T above
-# the Kondo temperature T_K the resonance melts.
+# the Kondo temperature T_K the resonance melts. At T > 0 the curve is
+# dI/dV, so it holds the thermal broadening of the tip too.
 import numpy as np
 import matplotlib.pyplot as plt
 from dmrgpy import nrgspectral, nrgthermo, ysr

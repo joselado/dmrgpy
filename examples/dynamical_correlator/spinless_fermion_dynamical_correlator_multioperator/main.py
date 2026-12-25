@@ -20,9 +20,10 @@ fc.set_hamiltonian(h)
 fc.maxm = 40 # bond dimension
 fc.nsweeps = 10 # number of DMRG sweeps
 
+es = np.linspace(-0.5, 3.0, 300) # energies
 name = (fc.Cdag[1], fc.C[1]) # the two operators of the correlator
-(x0, y0) = fc.get_dynamical_correlator(mode="ED", name=name, delta=1e-2)
-(x1, y1) = fc.get_dynamical_correlator(mode="DMRG", name=name, delta=1e-2)
+(x0, y0) = fc.get_dynamical_correlator(mode="ED", name=name, es=es, delta=0.05)
+(x1, y1) = fc.get_dynamical_correlator(mode="DMRG", name=name, es=es, delta=0.05)
 
 import matplotlib.pyplot as plt
 plt.plot(x0, y0.real, linewidth=4, label="ED")

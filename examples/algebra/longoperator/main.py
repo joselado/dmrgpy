@@ -11,7 +11,7 @@ from dmrgpy.multioperatortk.longoperator import toMPO
 ns = 10 # number of spinful sites
 fc = fermionchain.Spinful_Fermionic_Chain(ns)
 
-# hopping t=1 and chemical potential mu
+# hopping t=1 and onsite energy mu
 mu = -1.0
 h = 0
 for i in range(ns-1):

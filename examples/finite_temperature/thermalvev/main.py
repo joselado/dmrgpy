@@ -4,10 +4,10 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 import numpy as np
 from dmrgpy import spinchain
 n = 2
-spins = ["S=1/2" for i in range(n)] # spin 1/2 heisenberg chain
+spins = ["S=1/2" for i in range(n)] # spins 1/2
 sc = spinchain.Spin_Chain(spins) # create the spin chain
 h = 0
-J,B = 0,-1
+J,B = 0,-1 # no exchange, so two free spins in a field: <Sz> = tanh(1/(2T))/2
 
 for i in range(n-1):
     h = h +J*sc.Sx[i]*sc.Sx[i+1]

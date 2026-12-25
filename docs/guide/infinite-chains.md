@@ -74,9 +74,11 @@ converge.
 The keywords are:
 
 - `ic.maxm`, `ic.cutoff`: the bond dimension (default 30) and the
-  truncation cutoff. Increase `maxm` until the results stop changing.
+  truncation cutoff, which the VUMPS solver does not use. Increase `maxm`
+  until the results stop changing.
 - `ic.maxiter`, `ic.etol`: the maximal number of iterations and the
-  energy tolerance.
+  tolerance (default $10^{-10}$), on the energy per site for iDMRG and on
+  the state itself for VUMPS.
 - `ic.vumps_nrestarts`: the largest number of starts of VUMPS at the final
   bond dimension (default 4). It stops earlier when two converged starts
   give the same lowest energy. A larger value also gives more starts at the
@@ -190,7 +192,7 @@ czz = ic.correlator("Sz", 0, "Sz", 1, T=0.5)  # <Sz_0 Sz_1>
 
 `get_magnetization` and `get_density` take `T` too. The average is grand
 canonical, with the chemical potential that is in $H$. The state is
-$e^{-\beta H}$ written as a pure state with one ancilla per site, as in
+$e^{-H/T}$ written as a pure state with one ancilla per site, as in
 [Purification](purification.md), here directly in the thermodynamic limit.
 So there is no edge and no level spacing, and the specific heat
 $de/dT$ is that of the bulk. The correlation length grows as $T$ goes down,
@@ -337,10 +339,10 @@ rate = info["loschmidt"]
 ```
 
 `rate` is the return rate
-$-\frac1L\log|\langle\psi(0)|\psi(t)\rangle|^2$. It has a kink at
-$t\approx1.1$, which is a dynamical quantum phase transition. For a finite
-chain the kink is rounded. In the infinite chain there is also no reflection
-from an edge. The keywords are:
+$-\frac1L\log|\langle\psi(0)|\psi(t)\rangle|^2$, with $L$ the number of
+sites. It has a kink at $t\approx1.1$, which is a dynamical quantum phase
+transition. For a finite chain the kink is rounded. In the infinite chain
+there is also no reflection from an edge. The keywords are:
 
 - `operator`: the operator to measure, or a list of them.
 - `h`: the Hamiltonian after the quench, written as in `set_hamiltonian`.
@@ -349,8 +351,9 @@ from an edge. The keywords are:
   integration is chosen inside.
 - `T`: start from the thermal state of $H_0$ at temperature `T`.
 - `maxdim`: the bond dimension of the evolution (default `maxm`).
-- `info=True`: also return the return rate, the entanglement entropy of a
-  bond, the energy per site, and the weight dropped by the truncation.
+- `info=True`: also return the return rate (at $T=0$), the entanglement
+  entropy of a bond, the energy per site, and the weight dropped by the
+  truncation.
 
 The entropy grows linearly in time after a quench, so the bond dimension
 grows exponentially, and `maxdim` sets the longest time. A warning gives the
@@ -361,8 +364,8 @@ staggered field on a cell of two sites.
 
 ## Operators on the state, overlaps and sums
 
-Three methods act on the converged state itself and return the result as
-a new chain, so that `vev` and `correlator` measure it:
+Three methods act on the converged state itself. `apply_operator` returns
+the result as a new chain, so that `vev` and `correlator` measure it:
 
 ```python
 flipped = ict.apply_operator(2*ict.SxC[0])   # Pauli X on every site
@@ -377,9 +380,10 @@ f = ict.overlap(flipped)                     # fidelity per site, 0 to 1
   infinite-chain version of [Fidelity susceptibility](fidelity.md). On a
   fermionic chain two states that differ by the total fermion parity count
   as the same state.
-- `summps(other)`: the direct sum, refused for two normalized states,
-  since a cat state has no uniform MPS.
+- `summps(other)`: the direct sum. It is refused for two normalized states,
+  which every solved chain has, since a cat state has no uniform MPS.
 
-The returned chain is not a ground state; `set_hamiltonian()` makes it an
-ordinary chain again. See `examples/idmrg/apply_mpo_to_infinite_chain`
-and `examples/idmrg/imps_overlap`.
+The chain that `apply_operator` returns is not a ground state;
+`set_hamiltonian()` makes it an ordinary chain again. See
+`examples/idmrg/apply_mpo_to_infinite_chain` and
+`examples/idmrg/imps_overlap`.

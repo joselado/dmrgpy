@@ -5,7 +5,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # magnetic field (Ternes, New J. Phys. 17 063016). We compute it with
 # exact diagonalization (ED) and with DMRG (two-time correlator with TDVP),
 # on the compiled backend (v3) and on the pure Python one, and compare
-# the time each one takes.
+# the time each one takes. The time grid is coarse, so DMRG differs from ED
+# by up to about 20%.
 import time
 import numpy as np
 from dmrgpy import spinchain
@@ -16,7 +17,7 @@ from dmrgpy.kondospectrumtk.dmrgtwotime import two_time_kondo_term_dmrg
 muB = 5.7883818066e-5 # Bohr magneton in eV/T
 def chain(version):
     sc = spinchain.Spin_Chain(["1/2", "1/2", "1/2"], itensor_version=version)
-    h = 2.0*muB*10.0*sc.Sz[0] # Zeeman field of 10 T
+    h = 2.0*muB*10.0*sum(sc.Sz) # Zeeman field of 10 T
     for i in range(2):
         h = h + 0.01*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1])
     sc.set_hamiltonian(h)
@@ -39,7 +40,6 @@ for version in [3, "python"]:
     d = two_time_kondo_term_dmrg(sc, 0, eVs, omega0=omega0, Gamma0=Gamma0, **grid)
     curves["DMRG %s" % version] = 4*np.pi*d
     print("DMRG", version, "time", time.time()-t0)
-
 import matplotlib.pyplot as plt
 plt.plot(eVs, curves["ED"], linewidth=4, label="ED")
 plt.plot(eVs, curves["DMRG 3"], "--", linewidth=2, label="DMRG v3")

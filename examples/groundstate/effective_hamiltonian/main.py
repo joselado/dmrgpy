@@ -1,8 +1,9 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Effective spin Hamiltonian of a Hubbard dimer with a Peierls phase phi
-# on the hopping. At strong coupling H = J[cos(2phi)(SxSx+SySy)
+# Effective spin Hamiltonian of a Hubbard dimer with a hopping phase +phi
+# for spin up and -phi for spin down, which is a spin-orbit coupling.
+# At strong coupling H = J[cos(2phi)(SxSx+SySy)
 # + sin(2phi)(SxSy-SySx) + SzSz], with J = 4t^2/U. We fit the couplings
 # from the low energy states and compare with this formula.
 import numpy as np

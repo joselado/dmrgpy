@@ -26,7 +26,7 @@ name = (sc.Sx[0], sc.Sx[0]) # the two operators of the correlator
 
 import matplotlib.pyplot as plt
 plt.plot(x1, y1.real, linewidth=4, label="KPM")
-plt.plot(x2, np.abs(y2), "--", linewidth=2, label="TD (TDVP)")
+plt.plot(x2, y2.real, "--", linewidth=2, label="TD (TDVP)")
 plt.xlabel("energy w")
 plt.ylabel("S(w), first site")
 plt.legend()

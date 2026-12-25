@@ -96,7 +96,8 @@ end atom than over a middle one, and the second state is 2.6 times
 stronger.
 
 Near a crossing of the two parities a plain solve can mix them, as for
-one atom. Then pass `parity=True` to `surrogate.get_stm_spectrum`
+one atom. By default `surrogate.get_stm_spectrum` then takes the ground
+state of definite parity, and with `parity=True` it always does
 ([A ground state of definite parity](superconductors.md#a-ground-state-of-definite-parity)).
 
 - `N`: the number of spins, each $1/2$.

@@ -153,8 +153,8 @@ es, rho_ising = sc.get_dos(delta=0.3)                  # purified trace
 
 In a [conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
 $\rho$ is the density of states of the sector and $D$ its dimension.
-The number of moments follows the whole band and not the band of the sector
-alone, so the line shape differs a little from the one of `mode="ED"`.
+The width of a level is still set by the whole band and not by the band of the
+sector alone, also with `mode="ED"`.
 
 For the fermion chain the two curves differ by up to about ten percent
 of the peak, the spread of 20 random states, which falls as one over the

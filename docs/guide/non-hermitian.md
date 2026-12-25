@@ -176,8 +176,11 @@ w, d = fc.get_dynamical_correlator(name=(fc.N[0], fc.N[0]), submode="KPM",
                                    E_max=10, delta=0.3, es=omegas)
 ```
 
-- `E_max`: an upper bound on the spectral radius of $H$, always needed.
-  It does not change the weight of the density, only its resolution.
+- `E_max`: an upper bound on $\lVert z-H\rVert$ at every $z$ of the curve,
+  always needed. For $\omega$ inside the spectrum this is about its full width,
+  since $z$ starts at $E_0$. The largest $|E|$ alone can be too small, and
+  the curve then diverges. A larger value does not change the weight of the
+  density, only its resolution.
 - `n`: the number of moments (default 200). The resolution in the plane is
   about $\pi E_\mathrm{max}/2n$, so a larger `E_max` needs more moments.
 

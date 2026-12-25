@@ -3,8 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Green's function C(t) = <GS|Cup_0(t) Cdagup_0(0)|GS> of the Hubbard
 # chain, from real-time evolution. Its Fourier transform is the spectral
-# function that ARPES or tunneling would measure. We compare the TEBD
-# and TDVP propagators, which should give the same C(t) for short times.
+# function for adding an electron, which tunneling into the empty states
+# would measure. We compare the TEBD and TDVP propagators, which should
+# give the same C(t) for short times.
 import numpy as np
 from dmrgpy import fermionchain
 from dmrgpy import timedependent

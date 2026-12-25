@@ -26,9 +26,9 @@ def zak(delta):
     phi = wfs[-1].dot(wfs[0]) # close the loop
     for i in range(len(wfs)-1):
         phi = phi*wfs[i].dot(wfs[i+1])
-    return np.angle(phi)/np.pi
+    return abs(np.angle(phi))/np.pi # -pi and pi are the same phase
 
-deltas = np.linspace(-0.6, 0.6, 13)
+deltas = np.linspace(-0.6, 0.6, 12) # without delta=0, where the gap closes
 phis = [zak(d) for d in deltas]
 
 import matplotlib.pyplot as plt

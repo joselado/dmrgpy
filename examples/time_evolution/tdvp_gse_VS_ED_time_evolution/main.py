@@ -2,7 +2,8 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Quench dynamics of <Sz_0>(t). We start from the ground state of a
-# staggered field, and evolve with the Heisenberg Hamiltonian. The evolution
+# staggered field with a weak XY exchange 0.3 (Sx Sx + Sy Sy), and
+# evolve with the Heisenberg Hamiltonian. The evolution
 # uses one-site TDVP with global subspace expansion (TDVP_GSE), and we
 # compare with exact diagonalization (ED).
 import numpy as np
@@ -16,7 +17,7 @@ h1 = 0 # Hamiltonian for the evolution
 for i in range(n):
     h0 = h0 + (-1)**i*sc.Sz[i] # staggered field
 for i in range(n-1):
-    h0 = h0 + 0.3*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1])
+    h0 = h0 + 0.3*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]) # XY exchange
     h1 = h1 + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
 sc.set_hamiltonian(h0)
 wf = sc.get_gs() # DMRG ground state

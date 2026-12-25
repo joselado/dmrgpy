@@ -23,7 +23,7 @@ es = np.linspace(-0.5, 6.0, 100) # energies
 import matplotlib.pyplot as plt
 for submode, size in [("CVM", 12), ("INV", 6), ("ED", 3)]:
     (x, y) = spincorrelators.get_full_SS_correlator(sc, mode="ED", submode=submode,
-            i=0, es=es, delta=1e-2)
+            i=0, es=es, delta=0.1)
     plt.plot(x, y.real, "o", markersize=size, label=submode)
 plt.xlabel("energy w")
 plt.ylabel("S(w), first site")

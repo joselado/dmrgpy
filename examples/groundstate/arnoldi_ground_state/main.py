@@ -1,8 +1,9 @@
 # Add the root path of the dmrgpy library
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
-# Ground state energy of Heisenberg chains with random exchange, from
-# an Arnoldi iteration on matrix product states, compared with DMRG.
+# Ground state energy of spin chains with random exchange, different for
+# the x, y and z components (XYZ chain), from an Arnoldi iteration on
+# matrix product states, compared with DMRG.
 # Both methods minimize the energy <GS|H|GS>, so they must agree.
 import numpy as np
 from dmrgpy import spinchain

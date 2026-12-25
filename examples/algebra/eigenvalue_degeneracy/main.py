@@ -3,8 +3,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Ground state degeneracy of the ferromagnetic Heisenberg dimer.
 # The ground state is the S=1 triplet, so the degeneracy is 3.
-# It is estimated from the weight of the pole of a correlator at E0,
-# and it should not depend on the broadening delta of the poles.
+# We count the levels inside a circle of radius delta around E0, with the
+# integral of Tr 1/(z-H) along the circle. The count does not depend on
+# delta while the circle leaves out the singlet, which is at E0+1.
 import numpy as np
 from dmrgpy import spinchain
 from dmrgpy.degeneracy import pole_eigenvalue_degeneracy
@@ -22,14 +23,14 @@ sc.nsweeps = 10 # number of DMRG sweeps
 e0 = sc.gs_energy()
 print("Ground state energy =", e0)
 
-deltas = [0.05, 0.1, 0.2, 0.3, 0.5] # broadenings of the poles
+deltas = [0.05, 0.1, 0.2, 0.3, 0.5] # radius of the circle
 degs = [float(pole_eigenvalue_degeneracy(sc, h, e0, delta=d).real) for d in deltas]
 print("Degeneracies =", degs)
 
 import matplotlib.pyplot as plt
 plt.plot(deltas, degs, "o-", label="estimated")
 plt.axhline(3, color="gray", linestyle="--", label="exact")
-plt.xlabel("broadening delta")
+plt.xlabel("radius delta of the circle")
 plt.ylabel("ground state degeneracy")
 plt.legend()
 plt.show()

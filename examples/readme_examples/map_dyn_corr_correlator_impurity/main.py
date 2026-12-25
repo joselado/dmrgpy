@@ -19,6 +19,8 @@ for i in range(n-1):
 sc.set_hamiltonian(h)
 sc.maxm = 40 # bond dimension
 sc.nsweeps = 10 # number of DMRG sweeps
+# the ground state is a triplet, we take its state with total Sz=1
+sc.set_conserved_sector(Sz=2) # in units of 1/2
 
 es = np.linspace(-0.5, 4.0, 200) # energies
 zs = []

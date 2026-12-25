@@ -15,11 +15,12 @@ sc = spinchain.Spin_Chain(["S=1" for i in range(n)])
 h = 0
 for i in range(n-1):
     h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+for i in range(n):
     h = h - 1.1*sc.Sz[i]*sc.Sz[i] # single-ion anisotropy
 sc.set_hamiltonian(h)
-sc.maxm = 20 # bond dimension
+sc.maxm = 40 # bond dimension
 sc.kpmmaxm = sc.maxm # bond dimension of the KPM vectors
-sc.nsweeps = 10 # number of DMRG sweeps
+sc.nsweeps = 40 # number of DMRG sweeps
 
 M = sum([sc.Sz[i]*(-1)**i for i in range(n)])/(2*n)
 x, y = sc.get_distribution(X=M, delta=5e-2) # KPM

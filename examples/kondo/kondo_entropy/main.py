@@ -4,12 +4,14 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Kondo coupling of a spin to a short spinful fermion chain. Site 0 is a
 # Hubbard site that holds the spin, and it is coupled with JK to site 1 of
 # the chain. The correlation entropy of the ground state measures how far it
-# is from a single Slater determinant, and it jumps when the Kondo coupling is switched on.
+# is from a single Slater determinant. It is zero without the Kondo coupling
+# and it grows with JK. The chain has an even number of sites, so without JK
+# its ground state is unique.
 import numpy as np
 from dmrgpy import fermionchain
 
 def get_entropy(JK):
-    n = 4 # number of sites
+    n = 5 # number of sites, the spin and 4 sites of the chain
     fc = fermionchain.Spinful_Fermionic_Chain(n)
     h = 0
     for i in range(1, n-1): # hopping along the chain

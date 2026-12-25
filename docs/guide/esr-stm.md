@@ -148,7 +148,7 @@ five transitions appear. The one between the singlet-like and the
 $T_0$-like state, at $\sqrt{J^2+B_{\rm tip}^2}=15.52$ GHz, has the largest
 weight (0.149) but a small form factor (0.21): the two states have almost
 the same spin on the site under the tip. At zero tip field its form factor
-is exactly zero, and the line is seen only through the homodyne part, as
+is exactly zero, and the line is seen mainly through the homodyne part, as
 an antisymmetric line, which is what Bae et al. observed
 (arXiv:1807.04322). The run is in
 `examples/kondo/esr_dimer_singlet_triplet`.

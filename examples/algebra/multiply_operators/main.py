@@ -13,8 +13,8 @@ for n in ns:
     A0 = 0.2j # constant imaginary term
     for i in range(n-1): # Heisenberg couplings
         A0 = A0 + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
-    for i in range(n): # terms that make A non-Hermitian
-        A0 = A0 + 0.3j*sc.Sy[i]*sc.Sx[i]
+    for i in range(n): # imaginary field, makes A non-Hermitian
+        A0 = A0 + 0.3j*sc.Sz[i]
     A = sc.toMPO(A0) # an operator that can be multiplied
     Ad = A.get_dagger()
     tr["A"].append(abs(A.trace()))

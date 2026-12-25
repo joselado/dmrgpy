@@ -2,8 +2,8 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Spin-spin correlation <Sz_0 Sz_j> in the ground state of the S=1/2
-# Heisenberg chain. The sign alternates (antiferromagnetic order) and the
-# amplitude decays slowly with distance. We compute it with DMRG and
+# Heisenberg chain. The sign alternates (antiferromagnetic correlations) and
+# the amplitude decays slowly with distance. We compute it with DMRG and
 # check it against exact diagonalization (ED).
 import numpy as np
 from dmrgpy import spinchain

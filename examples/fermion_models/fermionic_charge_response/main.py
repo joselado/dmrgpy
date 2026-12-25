@@ -25,7 +25,7 @@ fc.nsweeps = 10 # number of DMRG sweeps
 i = 1 # site of the density operators
 ni = fc.vev(fc.N[i])
 name = (fc.N[i]-ni*fc.Id, fc.N[i]-ni*fc.Id) # density fluctuation
-es = np.linspace(-0.5, 6.0, 500) # energies
+es = np.linspace(-0.5, 8.0, 500) # energies, up to the last excitation
 delta = 0.1 # broadening
 x, y = fc.get_dynamical_correlator(mode="DMRG", name=name, es=es, delta=delta)
 

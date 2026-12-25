@@ -2,8 +2,9 @@
 import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 
 # Ground state of an atom with a 5-orbital d shell and 5 electrons.
-# The model has hopping between orbitals, Hubbard U, Hund coupling J,
-# spin-orbit coupling and a magnetic field. We compute the energy and
+# The model has hopping between orbitals, the interaction -U S^2 - J L^2 of
+# the total spin and orbital moment (Hund rules), spin-orbit coupling, a
+# magnetic field B and an exchange field Js. We compute the energy and
 # the total spin <S^2> with ED, as a function of U.
 import numpy as np
 from dmrgpy.atom import generate_atom
@@ -15,7 +16,7 @@ tij = np.array([[ 0.20,  0.10,  0.00,  0.00,  0.00],
                 [ 0.00,  0.00,  0.00,  0.15,  0.02],
                 [ 0.00,  0.00,  0.00,  0.02, -0.05]]) # hopping matrix
 
-Us = [2., 3., 4., 5., 6.] # Hubbard interactions
+Us = [2., 3., 4., 5., 6.] # interaction of the total spin
 es, s2s = [], []
 for U in Us:
     fc = generate_atom(orbs=orbs, tij=tij, U=U, B=[0.05, 0., 0.1],
@@ -29,6 +30,6 @@ assert abs(es[2] + 35.37282567472432) < 1e-6
 
 import matplotlib.pyplot as plt
 plt.plot(Us, s2s, "o-")
-plt.xlabel("Hubbard U")
+plt.xlabel("spin interaction U")
 plt.ylabel("total spin <S^2>")
 plt.show()

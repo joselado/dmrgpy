@@ -4,8 +4,9 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # Ground state energy of the S=1 Heisenberg chain, H = sum_i S_i . S_{i+1},
 # as a function of the chain length. We compute it with the three DMRG
 # backends (ITensor v2, ITensor v3 and pure Python), which must agree.
+# Without a compiled v2 that curve is exact diagonalization (ED).
 import numpy as np
-from dmrgpy import spinchain
+from dmrgpy import spinchain, cppext
 
 def get_energy(version, n):
     sc = spinchain.Spin_Chain(["S=1" for i in range(n)], itensor_version=version)
@@ -25,7 +26,8 @@ print("Max difference v2-v3 =", np.max(np.abs(np.array(e2)-e3)))
 print("Max difference python-v3 =", np.max(np.abs(np.array(epy)-e3)))
 
 import matplotlib.pyplot as plt
-plt.plot(ns, e2, linewidth=4, label="ITensor v2")
+name2 = "ITensor v2" if cppext.available(2) else "ED, v2 is not compiled"
+plt.plot(ns, e2, linewidth=4, label=name2)
 plt.plot(ns, e3, "--", linewidth=2, label="ITensor v3")
 plt.plot(ns, epy, ":", linewidth=2, label="pure Python")
 plt.xlabel("chain length")
