@@ -7685,7 +7685,8 @@ What to know before touching it:
   a loose pole next to an exact one was not seen (2.7e-2 of the peak off at a
   bound of 1e-22). The residual (`task.residual_bounds`) is therefore also
   computed where the poles that were not read reach `POLE_SHARE` of the
-  curve. On 278 chains of 5 to 7 sites with one or two magnons the largest
+  curve. When the rounds that it starts do not fit, the call warns on it above
+  `POLE_ERROR`. On 278 chains of 5 to 7 sites with one or two magnons the largest
   silent error is 1.8e-3 of the peak, with rounds in 85 calls against 71
   with a start at 0.03 and without the residual. On the 39 longer chains all calls together take
   5 times longer, and one call up to 50 times (at most 18 s).

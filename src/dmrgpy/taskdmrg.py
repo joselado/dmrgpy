@@ -1435,6 +1435,17 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
             found = [dict(omega=float(p["omega"][k]),share=float(share[k]),
                 spread=float(np.sqrt(v[k])),width=float(delta),
                 height=float(share[k]*ref))]
+        if own and not rounds["converged"] and "residual" in rounds:
+            # the rounds started on poles whose variance is not read, and
+            # did not fit: a line with the variance of that residual
+            w0,bound = rounds["residual"]
+            if ref>0.:
+                p["curve_error"] = max(p["curve_error"],bound/ref)
+                if not found and bound>POLE_ERROR*ref:
+                    h = float(np.sum(np.abs(p["weight"])*delta/(np.pi*(
+                        (w0-p["omega"])**2+delta**2))))
+                    found = [dict(omega=w0,share=h/ref,height=h,width=
+                        float(delta),spread=float(delta*np.sqrt(bound/h)))]
         warn_loose_poles(found,where,error=p["curve_error"],
             rounds=rounds if own else None,cure=(
             LOOSE_POLE_CURE_SET_STATE if not p["eigenstate"] else
