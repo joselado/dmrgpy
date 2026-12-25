@@ -58,6 +58,7 @@ paths:
   - "tests/test_audit_2026_12_24_hunt.py"
   - "tests/test_kondo_task_space.py"
   - "tests/test_audit_2026_12_25_nrg.py"
+  - "tests/test_audit_2026_12_25_esr.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -109,9 +110,13 @@ below.
 - The ESR Krylov basis is closed under the Korringa operators on ED, and
   both Krylov routes end with a guard that raises naming `submode=None`
   (`test_audit_2026_11_21_esr_krylov.py`).
-- The ESR band follows the drive on ED (`esrstm._ed_band`); DMRG warns
-  instead, and the Krylov routes keep the free-spin band
-  (`test_audit_2026_11_21_esr_window.py`).
+- The ESR band follows the drive on ED, on both routes (`esrstm._ed_band`,
+  `follow=` of `ed_krylov_spectrum` up to 2000 states), and on the DMRG
+  eigenstates as far as the solved states reach (`_mps_band`).
+  `submode="KRYLOV"` on DMRG and on a larger ED space keeps the free-spin band
+  and warns. The states that started the closing space are kept as an
+  orthonormal basis: with repeated columns the loop does not end
+  (`test_audit_2026_11_21_esr_window.py`, `test_audit_2026_12_25_esr.py`).
 - The Krylov Kondo stop reads residual intervals: a Ritz state is in the
   window when theta - r <= top (`test_audit_2026_11_21_kondo_krylov.py`).
 - On a chain in a Gaussian basis, `get_kondo_cloud` and
@@ -406,6 +411,13 @@ below.
   `StartShell.down` first
   (`test_audit_2026_12_24_hunt.py::test_didv_of_a_cluster_in_a_field_has_both_zeeman_lines`,
   `test_audit_2026_12_25_nrg.py::test_a_junction_in_a_field_holds_both_spins`).
+- The kept DMRG states of the ESR spectrum have a definite charge. On a chain
+  where H and every spin operator conserve Nf, or its parity when H has a
+  pairing term (`spectrum.PARITY`), `_separate_charges` rotates them, and every
+  matrix element that the charge forbids is set to zero. Do NOT replace this by
+  a threshold on the matrix elements, since the noise of v3 reached 1e-7 of the
+  largest one (`test_audit_2026_12_25_esr.py::test_two_electron_numbers`,
+  `::test_two_parities_with_a_pairing_term`).
 
 ## The notes in full
 
@@ -2037,10 +2049,12 @@ to 3). Do NOT drop it: with the tip moment along the field it is the only
 source of the partners in the other Sz sectors (2 of the 4 states of the
 dimer and a line -5.0 times the eigenstate one without it). Both Krylov
 routes end with the closure guard (`GUARD_TOL` = 1e-6 of the relaxation
-rate out of a final state). On DMRG the guard runs only when H conserves
-a charge that S^+_k changes; do NOT widen it to every chain before
-measuring the 12-spin example and the 10-spin chain of the review with it
-(`tests/test_audit_2026_11_21_esr_krylov.py`).
+rate out of a final state). On DMRG the guard runs when H conserves a
+charge that S^+_k changes or the total spin along any axis
+(`_conserves_a_spin_axis`). Do NOT widen it to every chain: with nothing
+conserved the tangent spaces reach the partners, and those above the band
+are dropped by design (`tests/test_audit_2026_11_21_esr_krylov.py`,
+`tests/test_audit_2026_12_25_esr.py`).
 (3) The relaxation is block diagonal over what S connects (the charge
 sectors of a fermion chain), each block at its thermal weight; a drive
 across two blocks raises. (4) Only an exact degeneracy coupled by V, D or K
@@ -2064,9 +2078,10 @@ and T2). It is counted from the highest state the temperature or the
 drive can populate (`Lines.carry_top`), and the spectrum is rebuilt until
 that state stops rising (`esrstm._ed_band`). Do NOT go back to a
 thermal-only band: a spin 1 at 50 mK lost its second rung, 4.3e-2 at the
-default drive. The DMRG eigenstate route keeps the free-spin band and
-warns when it keeps less than `BAND_WARN` of the power-broadened one; the
-Krylov routes keep the free-spin band too and do not warn. On DMRG the
+default drive. The DMRG eigenstate route follows the drive as far as its
+solved states reach (`_mps_band`), and ED Krylov up to 2000 states. DMRG
+Krylov and a larger ED space keep the free-spin band. All of them warn when
+they keep less than `BAND_WARN` of the power-broadened one. On DMRG the
 degeneracy tolerance adds sigma_n + sigma_m. (6) At zero tip field the
 S-T0 line keeps a small DC part from
 the relaxation of S and T0 to T- and T+ (1.2e-3 of the homodyne part at
@@ -2503,13 +2518,9 @@ This is the full statement CLAUDE.md used to carry; the sections above have the 
 - **The ESR Krylov basis is closed under the Korringa operators on ED**:
   every eigenstate below the window and a closing block Krylov stage from
   S^a_k|n> and V|n>. Both Krylov routes end with a guard that raises naming
-  `submode=None`, on DMRG only when H conserves a charge that S^+_k changes
+  `submode=None`, on DMRG only when H conserves a charge that S^+_k changes or
+  the total spin along an axis
   (`test_audit_2026_11_21_esr_krylov.py`).
-- **The ESR band follows the drive on ED**: the states kept reach
-  WINDOW_MARGIN power-broadened widths above the window from the highest
-  state the drive or the temperature populates (`esrstm._ed_band`); DMRG
-  warns instead, Krylov keeps the free-spin band, and T1, T2 are the tip
-  spin's whatever `site_weights` is (`test_audit_2026_11_21_esr_window.py`).
 - **The Krylov Kondo stop reads residual intervals**: with `tol=`,
   `krylovkondo.block_krylov` counts every Ritz state with theta - r <= top
   in the window, since a Ritz value lies above the eigenvalue it approaches,

@@ -22,6 +22,7 @@ paths:
   - "tests/test_audit_2026_12_23_evol12.py"
   - "tests/test_audit_2026_12_23_constant16.py"
   - "tests/test_audit_2026_12_23_carry20.py"
+  - "tests/test_audit_2026_12_25_nh.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -170,6 +171,11 @@ below.
   (`test_audit_2026_12_23_hunt5b.py::test_a_late_turn_does_not_bring_back_the_ground_state`).
   The ED reference drops the levels that the start holds only at rounding
   (`::test_ed_imaginary_time_keeps_an_excited_eigenstate`).
+- The damped steps of `imaginarytime._GroundShift` are 16/order per panel at
+  any `nsteps`, on a line of their own (`begins`, `line`). Do NOT let them
+  follow `nsteps`: each one can multiply the rounding on the ground state by
+  two, and from `nsteps` = 12 on the run left the sector of the start
+  (`test_audit_2026_12_25_nh.py::test_fine_steps_do_not_leave_the_sector_of_the_start`).
 
 ## The rules in full
 

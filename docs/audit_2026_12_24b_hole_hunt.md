@@ -451,7 +451,7 @@ r6.py, 3 solves each:
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `kondoesr`
 
-**Status**: OPEN. The cure needs the charge of every kept state.
+**Status**: FIXED on 2026-12-25 (d2235e8b, a1f80ef9). NUMBERS CHANGE. The kept states are rotated to definite charges, the parity of the electron number included when H has a pairing term. Rounding could also join the two sectors on v3, silently, up to 0.51 of the peak. `tests/test_audit_2026_12_25_esr.py::test_two_electron_numbers` and `test_two_parities_with_a_pairing_term`.
 
 **Where**: src/dmrgpy/esrtk/lineshape.py:49 (V_TOL = 1e-20 on |V_nm|^2), src/dmrgpy/esrtk/rates.py (BLOCK_TOL = 1e-14 in blocks()), src/dmrgpy/esrtk/lineshape.py (the cross-block raise in Lines.__init__)
 
@@ -538,7 +538,7 @@ tests/test_esr_stm.py::test_spinful_fermion_atom_is_a_spin_half holds the blocks
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `kondoesr`
 
-**Status**: OPEN. A loud refusal, and `mode="ED"` answers.
+**Status**: FIXED on 2026-12-25 (d2235e8b, a1f80ef9). `tests/test_audit_2026_12_25_esr.py::test_every_state_of_the_space_is_enough`.
 
 **Where**: src/dmrgpy/esrtk/spectrum.py mps_spectrum (`if not e[-1] > emax: raise`), and the same test on ecut in mps_krylov_spectrum
 

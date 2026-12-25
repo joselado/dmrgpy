@@ -20,6 +20,9 @@ paths:
   - "src/dmrgpy/algebra/arpacktk.py"
   - "src/dmrgpy/algebra/arnolditk.py"
   - "tests/test_audit_2026_12_23_keys21.py"
+  - "src/dmrgpy/cliksession.py"
+  - "src/dmrgpy/pyitensor/clik.py"
+  - "tests/test_audit_2026_12_25_nh.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -187,6 +190,18 @@ below.
 - A new boson or spin operator name needs its transpose in
   `lindblad._TRANSPOSE` or `lindblad._SYMMETRIC`
   (`test_audit_2026_12_23_models.py::test_lindbladian_of_the_quadratures`).
+- A product start of the CLIK route needs the global subspace expansion
+  wherever it is evolved: in the probe of the angle (`clik.probe_alpha_max`,
+  `expand=True`) and before every sub-step of the first `_GSE_STEPS` snapshots,
+  not once per snapshot. A step whose error does not fall with the number of
+  sub-steps means a space that is too small, not an unstable step
+  (`test_audit_2026_12_25_nh.py::test_gap_of_a_seeded_lindbladian_in_a_staggered_field`,
+  `::test_seeded_lindbladian_with_hopping_jumps`).
+- The sparse ED search for the slow modes of a Lindbladian filters with exp(T
+  L) (`lindblad._sparse_modes`) and not with shift-invert, which misses a slow
+  mode that turns fast. It needs the dense fallback (`ED_DENSE`): with weak
+  rates every mode is slow and the filter does not separate them
+  (`test_audit_2026_12_25_nh.py::test_sparse_lindbladian_is_the_dense_one`).
 
 ## The rules in full
 

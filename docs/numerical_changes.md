@@ -7202,3 +7202,32 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   of one orbital in `ops`, named x_up and x_dn: each curve is half of what it
   was, and the two add up to dI/dV. Their sum was twice dI/dV. An operator
   given alone, and a `spin_factor` given by hand, do not change.
+- `get_esr_spectrum(mode="DMRG")` on a fermion chain whose kept states lie in
+  two sectors of the electron number, or of its parity when H has a pairing
+  term: v3 could return a curve up to 0.51 of the peak off, since rounding
+  joined the two sectors in the relaxation. It agrees with ED now. The
+  `"python"` calls that raised "the relaxation does not connect" answer
+  (`tests/test_audit_2026_12_25_esr.py`).
+- `get_esr_spectrum(mode="DMRG")` answers when `nstates` covers the whole
+  space, at any temperature and window. It raised.
+- `get_esr_spectrum(mode="DMRG", submode="KRYLOV")` with the field and the tip
+  moment along an axis other than z can raise and name `submode=None`. It could
+  return a curve 5.3 times its peak off with no message.
+- `get_esr_spectrum(submode="KRYLOV")` on ED up to 2000 states keeps the states
+  that a second photon populates: the peak moves by 4.3e-2 on a spin 1 at the
+  default drive and by up to 0.79 on a saturated spin 5/2. `mode="DMRG"` uses
+  the solved states that the drive needs. Where the band is still too short the
+  call warns.
+- `Lindblad_Chain.get_spectrum(start=(psi, phi))` and `steady_state_vev` with
+  it: decay rates that were 1 to 4 percent off on some chains of 4 fermions are
+  at 6e-4 or better, and calls that raised "still unstable with 64 TDVP
+  sub-steps" return. Runs from random starts change only where they take more
+  than one sub-step (`tests/test_audit_2026_12_25_nh.py`).
+- `Lindblad_Chain.get_spectrum(mode="ED")` returns the `nk` slowest levels, and
+  not all of them, when the density matrix has more than 2000 entries (from 6
+  spins 1/2 on). The values agree with the dense ones.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` with
+  `shift="ground"` from a start with no weight on the ground state: the long
+  times take 8 steps per panel whatever `nsteps` is. From `nsteps=12` on they
+  ended in the ground state of another sector (1.5 off in energy at tau = 100
+  on 8 spins), and end now in the lowest level of the sector of the start.

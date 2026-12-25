@@ -144,9 +144,7 @@ solve of the resolvent that is the working route since 2026-12-02
 and 4.14). `julia_live` still squares a compressed MPO there, and its
 `CVM_explicit` still goes through `applyinverse`, with the expansion of its
 start since 2026-12-23. The fixes of `docs/audit_2026_11_21_hole_hunt.md`
-left open: the ESR
-DMRG guard runs only when H conserves a charge that S^+_k changes; the ESR
-Krylov routes keep the free-spin band and neither grow nor warn; the
+left open: the
 `julia_live` side of the exact BiCGSTAB check was not measured; the cost of
 the exact check and of the ESR closing stage at real size was not measured;
 and v3's exact `bicstab` recurrence costs 2 to 4 times more where `maxm`
@@ -167,7 +165,7 @@ fails then. The rate is the same with and without the exact-sandwich
 energy of that day (4 of 30 each, D22), so the flake is older. It is the
 near-tie selection that the filter route fixed for itself on 2026-12-19
 (`docs/development.md`, the filter subsection), still open in
-`nhlevels.ground_pair`, whose lower-Ritz-value notice is still a `print`. No
+`nhlevels.ground_pair`. No
 seed repeats a v3 run, since its random starts come from
 `std::random_device`: that test fails in about 1 of 16 draws there, also on
 the code before 2026-12-22.
@@ -189,10 +187,11 @@ Left open on 2026-12-23, by part of the code:
   random chains and not a bound, and `MOMENT_TOL` = 8e-3 is a compromise set on
   the same chains. A real check of the second half of the moments costs one
   more overlap per step: T_2k = 2 T_(k+1) T_(k-1) - T_2. It was not tried.
-- **A missed decay mode of a Lindbladian** (2026-12-24). The residual of the
-  gap says that the level is an eigenvalue. In 1 of 10 random chains a slower
-  mode was missed, and the gap was 3 percent off with a residual of 4e-6 and no
-  warning. A second seed would be a test, not measured.
+- **A missed decay mode of a Lindbladian** is repaired for product starts since
+  2026-12-25 (49 random chains within 6e-4). The residual of the gap still says
+  only that the level is an eigenvalue: on a ring with hopping jumps, where
+  several modes sit at the gap, it is 0.4 percent off with no warning. A second
+  seed is not a test: in a dense emulation it gave wrong gaps silently.
 - **NRG and Kondo.** The thermal TASK near a Coulomb step fails its
   weight check and has no route of its own, `JOINED_WEIGHT_TOL` has no
   calibration, and `joined_weight` is not in `info`; the exact head of
@@ -202,9 +201,12 @@ Left open on 2026-12-23, by part of the code:
 - **Thermal and non-Hermitian.** The T = 0 average of a non-Hermitian H is
   not the limit T to 0 of the thermal one (a question for the author);
   METTS runs in reals on `"python"` only, for static averages on plain TDVP
-  steps (`.claude/rules/thermal.md`); the steady state of a Lindbladian on ED is a
-  dense `eig`; `nsteps=16` at an imaginary time of 100 leaks 1e-4 into
-  the ground state of another sector with no warning.
+  steps (`.claude/rules/thermal.md`); in imaginary time a start that mixes two
+  sectors can end in the ground state of a third one with no warning (0.25
+  off in energy at tau = 100 on 6 fermions); an evolution under a non-Hermitian
+  H whose norm falls amplifies the truncation (6e5 times on a boson chain) with
+  no warning, and only a smaller `cutoff` shows it; a weak dissipation on 6
+  spins costs a failed sparse search before the dense matrix.
 - **Sectors.** The comparison of the blocks sees 6 blocks at maxm 12, no plain
   solve, no excited state and no start of the caller; after a repair that does
   not win, the certificate describes the solve that was dropped; the cost of
