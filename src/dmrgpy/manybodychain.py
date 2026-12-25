@@ -372,7 +372,7 @@ class Many_Body_Chain():
       # the extra truncation-sweep work per Chebyshev vector.
       self.kpm_energy_truncate = False # enable energy truncation
       self.kpm_truncate_dK = 10 # per-site Krylov subspace dimension
-      self.kpm_truncate_nsweeps = 3 # number of truncation sweeps
+      self.kpm_truncate_nsweeps = 1 # number of truncation sweeps
       self.kpm_truncate_threshold = 1.0 # energy threshold (rescaled units)
       # the check of the last filtered KPM call (kpmwindow.py), None until
       # one, and set to None again at the start of every correlator and

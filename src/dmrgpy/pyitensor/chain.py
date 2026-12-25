@@ -801,7 +801,7 @@ class Chain:
         # unaffected unless a caller opts in via set_kpm_energy_truncation.
         self.kpm_energy_truncate = False
         self.kpm_truncate_dK = 10
-        self.kpm_truncate_nsweeps = 3
+        self.kpm_truncate_nsweeps = 1
         self.kpm_truncate_threshold = 1.0
 
         # How the sums with MPO-MPS products of KPM, NH-KPM and BiCGSTAB
@@ -934,13 +934,16 @@ class Chain:
         finally:
             self.end_sketch_stream()
 
-    def _takes_sketch(self, projected=True):
+    def _takes_sketch(self, projected=True, filtered=False):
         """Whether the sums take the sketch. In a sector only those whose
         result is projected on it afterwards (projected=True), since a
-        sketch mixes the charges of the directions it drops."""
+        sketch mixes the charges of the directions it drops. Under
+        kpm_energy_truncate only the steps of the recursion do
+        (filtered=True, _kpm_moments): t_0 and t_1 keep the density
+        matrices, with which kpmwindow.py compares them at 1e-4."""
         return (self.compress_method != "deterministic"
                 and (not self.sector or (projected and KPM_SECTOR_PROJECT))
-                and not self.kpm_energy_truncate)
+                and (filtered or not self.kpm_energy_truncate))
 
     def _sketch_from(self, size, start, projected=True):
         """Whether an operation of this size takes the sketch: from `start`,
@@ -4706,7 +4709,8 @@ class Chain:
         # has the error of the density matrices (12 sites against ED,
         # 2026-12-17)
         self._sketch_rng = (np.random.default_rng(0)
-                            if self._takes_sketch(grading is not None)
+                            if self._takes_sketch(grading is not None,
+                                                  filtered=True)
                             and sketchable([(1.0, m, vi), (1.0, m, vj)])
                             else None)
         if grading is not None:

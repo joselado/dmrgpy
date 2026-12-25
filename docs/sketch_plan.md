@@ -24,8 +24,8 @@ minus lambda A, formed in every sweep of `gs_energy_generalized` and
 `nhdmrg_generalized`, the shift of KPM, `sum_mpo`) are small next to the
 sweep around them. The sums in a conserved sector, among them the charged
 channels of `kpmsector.py` (`Chain::apply_charged_terms`), have no sketch
-by design. KPM with `kpm_energy_truncate` keeps the density matrices on
-both backends. `julia_live` has no sketch at all.
+by design. KPM with `kpm_energy_truncate` takes the sketch in its recursion
+since 2026-12-25. `julia_live` has no sketch at all.
 
 ## Correctness
 
@@ -154,10 +154,10 @@ unchanged for KPM (`kpm.jl`), BiCGSTAB (`bicgstab.jl`),
 is enough. The cost is one copy of the arrays per step, to be measured
 against Julia's own SVD route at 30 sites with long-range couplings.
 
-**`kpm_energy_truncate`.** It keeps the density matrices on both backends.
-It is experimental and is not ported to Julia. A check of whether the
-sketched Chebyshev step followed by the energy projection gives the same
-curve is small.
+**`kpm_energy_truncate`.** Done on 2026-12-25 on both backends: the steps
+from t_2 on take the sketch, and t_0 and t_1 stay as they were. The curve
+then has the error of the sketched plain KPM at the same `kpmmaxm`
+(`docs/development.md` 4.17). It is experimental and is not ported to Julia.
 
 ## Speed
 

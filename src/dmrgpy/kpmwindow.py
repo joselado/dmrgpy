@@ -117,8 +117,8 @@ def window_probe(self, mi, mj, moments):
     1.2e-3 of t0 on the 6-site chain at kpm_scale=0.7, where the route's
     own t0 loses 1.4e-5; so the vectors are those of the route, and the
     filtered moments are the route's own. They are applied by the methods
-    of the route too: on "python" t0 and t1 by density matrices, since the
-    session takes no sketch under the energy filter, and on v3 t0 by
+    of the route too: on "python" t0 and t1 by density matrices, since only
+    the later steps of the filtered recursion take the sketch, and on v3 t0 by
     apply_mpo with the compress method in force and t1 by density
     matrices (density_apply_mpo). The sketch of an apply under "auto"
     moved the first moment by up to 2.1e-5 on v3 at 14 sites."""

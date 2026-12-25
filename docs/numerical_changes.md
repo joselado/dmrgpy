@@ -7469,3 +7469,18 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `local_excitation_gap` of a chain with couplings below about 1e-6 next to a
   constant of order one was 6 to 9 times too large; the constant is taken out
   before the solve (iDMRG of `"python"`, and `window>0` on v3).
+
+## The energy-filtered KPM is faster, 2026-12-25
+
+- `submode="KPM"` with `kpm_energy_truncate=True`, on v3 and `"python"`. The
+  filter makes one sweep by default (`kpm_truncate_nsweeps=1`, it was 3), and
+  the recursion takes the random sketch, as plain KPM does. A call is 2 to 2.5
+  times faster (v3, 14 to 40 sites; 40 sites at `maxm=24`: 8.5 s to 3.3 s).
+  The curves move by the error of the route. On 6 to 14 sites the error against
+  ED on the window is about the same. On 20 sites at `maxm=32` it goes
+  from 4.6e-3 to 1.1e-2 of the peak (J2=0.3) and from 7e-3 to 1.9e-2 (J2=0),
+  which is that of plain KPM at the same `maxm`, and these calls warn now. This
+  part comes from the sketch: `compress_method="deterministic"` gives the old
+  error (4.8e-3) in 2.3 to 3.8 s, where the old code took 5.4 to 7 s and the
+  default takes 2.0 to 3.4 s. Plain KPM does not change
+  (`tests/test_kpm_energy_window_check.py`).

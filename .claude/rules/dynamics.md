@@ -280,6 +280,12 @@ below.
   author's pick); do NOT judge that gap at 1e-3, do NOT raise either
   value to quiet delta=0.05, and do NOT read the filter of a vector
   applied at cutoff 0 (`test_kpm_energy_window_check.py`).
+- The filtered recursion takes the sketch from t_2 on, and t_1 keeps the
+  density matrices (`_takes_sketch(filtered=True)`, `chebyshev_step` on v3);
+  do NOT sketch t_1, since the check compares it at 1e-4. The filter is one
+  sweep of 10 Krylov vectors: more sweeps change nothing, and 5 vectors are too
+  few (`::test_default_filter_at_a_truncated_bond_gives_ed`,
+  `::test_the_filter_of_v3_is_that_of_python`).
 - The energy filter takes one application of H per Krylov vector, and each
   pass takes over the environments of the pass before; it is still the
   projector of the Krylov space
@@ -670,7 +676,10 @@ below.
   `kpmmaxm=8` where they see nothing. Compare a filtered curve with ED on
   its own window, not with the untruncated curve: the kernel width
   differs between the two windows, and an exact filter is 9% to 47% of
-  the peak away from the untruncated curve at 0.7. Do NOT judge the
+  the peak away from the untruncated curve at 0.7. These numbers are of three
+  sweeps with density matrices. With the filter of 2026-12-25 (one sweep, the
+  sketch) the largest silent error is 1.9% over 528 runs on 6 and 10 sites,
+  against 2.6% for the old one on that grid. Do NOT judge the
   filtered gap at 1e-3, which warns on every healthy 6-site run, and do
   NOT read the filter of a vector applied at cutoff 0
   (`test_kpm_energy_window_check.py`).

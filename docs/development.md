@@ -7418,6 +7418,11 @@ such second estimate at no cost, so it is not judged this way. The
 and the bra included, and reads the same gap with its own tolerance,
 together with what its filter removes from mu_0 and mu_1
 (`kpmwindow.py`, `docs/known_issue_kpm_energy_truncation_window.md`).
+The filter is one sweep with 10 Krylov vectors per site by default. Two more
+sweeps did not change the error on 20 sites (4.65e-3 against 4.64e-3 of the
+peak), while fewer vectors do: at 14 sites 5 vectors give 6.5e-2 and 3 vectors
+0.33. On v3 the local products are those of `fastlocal.h`, 1.0 to 1.25 times
+faster at bonds of 32 to 64.
 The rules and their measurements are in `.claude/rules/dynamics.md`.
 
 **Moment extrapolation** (`kpm_extrapolate`, `algebra/kpmextrapolate.py`).
@@ -12958,11 +12963,14 @@ with its error (`tests/test_krylov_spectrum.py`).
 and TDVP form no MPO-MPS product. The other applies with no truncation at all (the right-hand sides of the
 resolvent, the variances) stay exact. The subspace expansion of METTS takes the
 sketch on v3 and keeps the exact apply on `"python"`, where it is at most 9%
-of a sample. KPM with `kpm_energy_truncate` keeps the density matrices on
-both in its recursion, but on v3 its two start vectors go through
-`apply_mpo` and so take the sketch and its truncation. This changes a
-number only where `kpmmaxm` already leaves the curve far from ED (2.3 to
-2.6 peaks off). At |x| near 1, the edge
+of a sample. KPM with `kpm_energy_truncate` takes the sketch in the steps from t_2 on. Its
+t_1, and t_0 on `"python"`, keep the density matrices, since the window check
+compares them at 1e-4 with vectors applied in the same way. On v3 the two
+start vectors go through `apply_mpo`. The sketch costs some accuracy there: on
+20 sites at `maxm=32` the filtered curve is 1.0e-2 (J2=0.3) and 2.0e-2 (J2=0)
+of the peak off, against 4.7e-3 and 7.3e-3 with the density matrices, which is
+the error of plain KPM at that `maxm`. At `maxm=48` the two are equal (9e-3
+and 1.2e-2). At |x| near 1, the edge
 of the Chebyshev window, the error of the sketch is larger, where a
 correlator has no weight. Tests: `tests/test_sketched_sum.py`.
 

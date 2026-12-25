@@ -17470,7 +17470,7 @@ class Chain
     //    Chebyshev vectors, but the symmetric form is used regardless
     //    since nothing here assumes which rescaling produced `PH`.
     std::pair<ITensor,double>
-    kpm_local_krylov_projection(LocalMPO& PH, ITensor const& phi0, int dK, double threshold) const
+    kpm_local_krylov_projection(fastlocal::FastLocalMPO& PH, ITensor const& phi0, int dK, double threshold) const
         {
         double nrm = norm(phi0);
         if (nrm<1E-14) return {phi0,0.0};
@@ -17559,13 +17559,13 @@ class Chain
     // this sweep's own site-to-site moves never counteract the energy
     // truncation it just did. `PH` is shared across every half-sweep of
     // the whole kpm_energy_truncate() call (constructed once there),
-    // exactly as ITensor's own two-site dmrg() reuses a single LocalMPO
+    // as ITensor's own two-site dmrg() reuses a single LocalMPO
     // across every half-sweep of a multi-sweep run: position() only
     // needs to *extend* its cached environment by the one site the bond
     // moved past, in whichever direction, not rebuild it from scratch.
     // Returns this pass's average truncated weight per site, Eq. (40).
     double
-    kpm_truncate_half_sweep(MPS& psi, LocalMPO& PH, int dK, double threshold, bool forward) const
+    kpm_truncate_half_sweep(MPS& psi, fastlocal::FastLocalMPO& PH, int dK, double threshold, bool forward) const
         {
         int N = psi.length();
         double total_truncated_sq = 0.0;
@@ -17593,17 +17593,16 @@ class Chain
     // direction each pass (matching every other sweep-based algorithm in
     // this file, e.g. ITensor's own two-site dmrg()) so the orthogonality
     // center never needs an extra, wasted end-to-end reset between
-    // passes. This is a line-for-line port of pyitensor/kpm_energy_
-    // truncation.py's energy_truncate() algorithm, using ITensor's own
-    // LocalMPO/diagHermitian instead of that module's hand-rolled
-    // NumPy-array tensor primitives; see its docstring for the returned
-    // diagnostics' meaning (Eqs. 40-41).
+    // passes. This is the algorithm of energy_truncate() in pyitensor/
+    // kpm_energy_truncation.py, with the local product of fastlocal.h
+    // (ITensor's own on QN indices) and ITensor's diagHermitian; see its
+    // docstring for the meaning of the returned diagnostics (Eqs. 40-41).
     std::pair<MPS,KPMTruncStats>
     kpm_energy_truncate(MPS psi, MPO const& H, int dK, int n_sweeps, double threshold) const
         {
         auto psi_before = psi;
         psi.position(1);
-        LocalMPO PH(H,{"NumCenter",1});
+        fastlocal::FastLocalMPO PH(H,{"NumCenter",1});
         double avg_truncated_weight = 0.0;
         bool forward = true;
         for (int s=0;s<n_sweeps;++s)
@@ -17643,12 +17642,17 @@ class Chain
     // Unfiltered, mu_0 and mu_1 kept the weight outside the window while
     // every later moment had lost it (2026-12-19,
     // docs/known_issue_kpm_energy_truncation_window.md).
+    // The steps from t_2 on take the sketch, as in the unfiltered
+    // recursions. t_1 keeps the density matrices, since the window check
+    // (kpmwindow.py) compares it with a t_1 applied that way at 1e-4.
     std::vector<std::complex<double>>
     kpm_moments_truncated_full(MPO const& m, MPS const& vi0, MPS const& vj0, int n,
                       int kpmmaxm, double kpmcutoff, int dK, int n_sweeps, double threshold) const
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
+        bool use_sketch = takes_state_sketch();
+        std::mt19937_64 rng(0);
         auto vi = kpm_filtered(vi0,m,dK,n_sweeps,threshold);
         auto vj = kpm_filtered(vj0,m,dK,n_sweeps,threshold);
         auto v = 1.0*vi;
@@ -17661,8 +17665,7 @@ class Chain
         out.push_back(innerC(vj,a));
         for (int i=0;i<n;i++)
             {
-            ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            ap = sum_states(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = chebyshev_step(m,a,am,kpmmaxm,kpmcutoff,use_sketch,rng);
             ap = kpm_filtered(ap,m,dK,n_sweeps,threshold);
             out.push_back(innerC(vj,ap));
             check_kpm_moment(out.back(),bound);
@@ -17711,6 +17714,8 @@ class Chain
         {
         std::vector<std::complex<double>> out;
         out.reserve(n+2);
+        bool use_sketch = takes_state_sketch();
+        std::mt19937_64 rng(0);
         auto vi = kpm_filtered(vi0,m,dK,n_sweeps,threshold);
         auto a = density_apply_mpo(m,vi,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
         a = kpm_filtered(a,m,dK,n_sweeps,threshold);
@@ -17727,8 +17732,7 @@ class Chain
         std::vector<Cplx> direct{mu0,mu1};
         for (int i=0;i<n/2;i++)
             {
-            ap = density_apply_mpo(m,a,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
-            ap = sum_states(2.0*ap,-1.0*am,{"MaxDim",kpmmaxm,"Cutoff",kpmcutoff});
+            ap = chebyshev_step(m,a,am,kpmmaxm,kpmcutoff,use_sketch,rng);
             ap = kpm_filtered(ap,m,dK,n_sweeps,threshold);
             Cplx bk = 2.0*innerC(a,a) - mu0;
             Cplx bk1 = 2.0*innerC(a,ap) - mu1;

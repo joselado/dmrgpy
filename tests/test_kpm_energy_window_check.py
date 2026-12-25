@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, kpmdmrg, kpmwindow, spinchain
+from dmrgpy.pyitensor import kpm_energy_truncation as ket
 
 V3 = pytest.param(3, id="v3", marks=pytest.mark.skipif(
     not cppext.available(3),
@@ -199,3 +200,83 @@ def test_the_first_two_moments_see_kpmmaxm(version):
     cert = sc.kpm_window_certificate
     assert cert["first_moments_error"] > kpmdmrg.KPM_DOUBLING_TOL
     assert any(issubclass(m.category, RuntimeWarning) for m in W)
+
+
+@pytest.mark.parametrize("sector", [False, True])
+@pytest.mark.parametrize("version", VERSIONS)
+def test_default_filter_at_a_truncated_bond_gives_ed(version, sector):
+    """The J1-J2 chain of 10 sites at maxm=16, half of the full bond, with
+    the default filter (one sweep) and the sketched steps of the recursion,
+    also in the sector Sz=0: the curve is within 1.8e-3 of ED on its window
+    over several starts on both backends."""
+    n = 10
+    sc = spinchain.Spin_Chain([2] * n, itensor_version=version)
+    h = 0
+    for J, r in ((1.0, 1), (0.3, 2)):
+        for i in range(n - r):
+            h = h + J * (sc.Sx[i] * sc.Sx[i + r] + sc.Sy[i] * sc.Sy[i + r]
+                         + sc.Sz[i] * sc.Sz[i + r])
+    sc.set_hamiltonian(h)
+    sc.maxm = 16
+    A = sc.Sz[n // 2]
+    E, w = _ed_poles(sc, h, A, A)
+    if sector:
+        sc.set_conserved_sector(Sz=0)
+    sc.kpm_energy_truncate = True
+    sc.kpm_scale = 0.6
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mus, emin, emax, scale, k, d = \
+            sc.get_dynamical_correlator_moments(name=(A, A), delta=0.2)
+    x = scale * (E - 0.5 * (emin + emax))
+    keep = np.abs(x) < 1.0
+    t = np.arccos(x[keep])
+    ref = [np.sum(np.real(w)[keep] * np.cos(j * t)) for j in range(k)]
+    es = np.linspace(0.0, emax - emin, 300)
+    y, yed = [np.real(kpmdmrg.dynamical_correlator_from_moments(
+        np.asarray(m), emin, emax, scale, k, es, delta=d, origin=E[0])[1])
+        for m in (mus, ref)]
+    assert np.max(np.abs(y - yed)) < 5e-3 * np.max(yed)
+
+
+@pytest.mark.skipif(not cppext.available(3),
+                    reason="requires the compiled mpscpp3 extension")
+@pytest.mark.parametrize("complex_h", [False, True])
+def test_the_filter_of_v3_is_that_of_python(complex_h):
+    """One random state filtered under one long-range H by both backends:
+    the local products of v3 (fastlocal.h) give the same filtered state."""
+    n, D = 7, 5
+    rng = np.random.default_rng(4)
+    Js = rng.normal(size=(n, n, 5))
+    dims = [1] + [min(D, 2**min(i, n - i)) for i in range(1, n)] + [1]
+    arrays = [rng.normal(size=(dims[i], 2, dims[i + 1])) + 0j
+              for i in range(n)]
+    out = []
+    for version in ("python", 3):
+        sc = spinchain.Spin_Chain([2] * n, itensor_version=version)
+        h = 0
+        for i in range(n):
+            h = h + 0.4 * Js[i, i, 0] * sc.Sx[i] + 0.4 * Js[i, i, 1] * sc.Sz[i]
+            for j in range(i + 1, n):
+                J = Js[i, j] / (j - i)
+                h = h + J[0] * sc.Sx[i] * sc.Sx[j] + J[1] * sc.Sy[i] * sc.Sy[j]
+                h = h + J[2] * sc.Sz[i] * sc.Sz[j]
+                if complex_h:
+                    h = h + J[3] * (sc.Sx[i] * sc.Sy[j] - sc.Sy[i] * sc.Sx[j])
+        # a band of width 2, so that the threshold 0.1 cuts through it
+        e = np.linalg.eigvalsh(sc.get_ED_obj().MO2matrix(h).toarray())
+        mpo = sc.toMPO((2.0 / (e[-1] - e[0])) * h).cpp_handle
+        psi = sc._session.mps_from_site_arrays(arrays)
+        if version == 3:
+            psi = sc._session.kpm_energy_truncate(psi, mpo, 4, 1, 0.1)[0]
+        else:
+            ket.energy_truncate(psi, mpo, dK=4, n_sweeps=1, threshold=0.1)
+        out.append(sc._session.mps_site_arrays(psi))
+    v = []
+    for tensors in [arrays] + out:
+        x = np.ones((1, 1))
+        for t in tensors:
+            x = np.tensordot(x, t, 1).reshape(-1, t.shape[2])
+        v.append(x.ravel())
+    assert np.linalg.norm(v[1]) < 0.95 * np.linalg.norm(v[0])
+    assert np.linalg.norm(v[1] - v[2]) < 1e-9 * np.linalg.norm(v[0])

@@ -16,6 +16,17 @@ are not those of one spectrum (`src/dmrgpy/kpmwindow.py`,
 for a 2-site `itensor_version=3` chain (2026-09-24 second-pass audit,
 finding 4).
 
+Since 2026-12-25 the default filter is one sweep (`kpm_truncate_nsweeps=1`, it
+was 3), and the steps of the recursion take the random sketch. The numbers
+below are those of three sweeps with density matrices, unless they say
+otherwise. The two tolerances did not change. They were measured again on the
+new filter, on the 6- and 10-site Heisenberg and J1-J2 (J2=0.3) chains, sites
+0 and n/2, `kpm_scale` 0.5 to 0.8, `delta` 0.1 and 0.2, `kpmmaxm` 8, 16 and
+64 (528 runs on both backends): the largest silent error is 1.9% of the peak,
+at `kpmmaxm=8`. The old filter gives 2.6% on the same grid on v3. The curve of
+`<Sz_0 ; Sz_0>` on 6 sites at `delta=0.1` is 0.2% off at `kpm_scale=0.7`,
+1.7% at 0.75 (silent), 3% at 0.65, 5% at 0.6 and 8.5% at 0.5.
+
 ## What happens
 
 KPM energy truncation (Holzner et al., PRB 83, 195115 (2011), Sec. III-B)
@@ -194,8 +205,8 @@ starts on v3; at the tolerance of 3e-2 it was silent.
   and after.
 - The check warns, it does not fix the curve. In the band the answer is
   to raise `kpm_scale`, or to set `kpm_energy_truncate=False`. The
-  filtered route is also slower than the plain one on both backends (see
-  the ROADMAP entry), so it is a regime feature, not an accuracy knob.
+  filtered route is no faster than the plain one at 20 sites (see the
+  ROADMAP entry), so it is a regime feature, not an accuracy knob.
 
 ## Where the code is
 
