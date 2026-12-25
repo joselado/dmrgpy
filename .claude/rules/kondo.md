@@ -59,6 +59,7 @@ paths:
   - "tests/test_kondo_task_space.py"
   - "tests/test_audit_2026_12_25_nrg.py"
   - "tests/test_audit_2026_12_25_esr.py"
+  - "tests/test_audit_2026_12_25_nrgdelta.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -418,6 +419,12 @@ below.
   a threshold on the matrix elements, since the noise of v3 reached 1e-7 of the
   largest one (`test_audit_2026_12_25_esr.py::test_two_electron_numbers`,
   `::test_two_parities_with_a_pairing_term`).
+- The bias from which dI/dV at T > 0 is read without the tip depends on the
+  width: max(60, 36/b) T (`nrgspectral._thermal_cut`), also for the continuum
+  of a gapped bath, counted from the gap. Do NOT go back to 60 T for every b: a
+  pole there was 4% high at b = 0.15 and 29% at b = 0.05, with a step of dI/dV
+  (`test_audit_2026_12_25_nrgdelta.py::test_a_pole_above_60_t_is_seen_through_the_fermi_function`,
+  `::test_the_continuum_of_a_gapped_bath_far_above_the_edge`).
 
 ## The notes in full
 
@@ -2184,15 +2191,17 @@ the pairs (omega, sens), since one energy with two r has two widths.
 Under adaptive `info["comb"]` is the comb of the halves at 2b; the comb
 at b of the fixed kernel fires on every pinned line, which adaptive
 broadening keeps narrow on purpose. The route on multiplets carries the
-slopes since phase 3 (next paragraph). `thermal_didv` convolves the
-poles with b_k < b narrower than max(THERMAL_FAR b, NARROW_FLOOR) T
-(`_narrow_poles`, NARROW_FLOOR = 36) at every bias near them, also above
-THERMAL_FAR T (with r = 1 everywhere the fixed biases); do NOT skip
+slopes since phase 3 (next paragraph). `thermal_didv` convolves
+every pole with the tip below the cut max(THERMAL_FAR, NARROW_FLOOR/b) T
+(`_thermal_cut`: 60 T at b >= 0.6, 240 T at b = 0.15), and above it the
+poles with b_k < b that are narrower than max(THERMAL_FAR b, NARROW_FLOOR) T
+(`_narrow_poles`, NARROW_FLOOR = 36) at every bias near them (with r = 1
+everywhere there are none); do NOT skip
 the convolution there with `sens`: a pinned pole has the width
 b_min |w|, about T at 60 T, and the adaptive peak of a resonant level at
 167 T came out 1.196 of the exact one, 0.995 convolved
 (`tests/test_nrg_adaptive_broadening.py`). Since phase 5 the other
-poles at those biases are read as they are, the cut of the fixed kernel:
+poles above the cut are read as they are:
 convolving every pole on the grid of the far biases cost 30 times the
 fixed curve (202 s against 6.9 s, resonant level at T = Gamma/2, keep
 500, a grid out to 0.9 D). A pole read without the tip is high at its

@@ -7331,3 +7331,13 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   changes. A start that mixes two sectors can end in the ground state of a
   third one (6 fermions, N = 4 plus 1e-3 of N = 3, tau = 100: E = -2.836 for
   -2.587).
+- dI/dV of the NRG at T > 0 (`nrgspectral.thermal_didv`, so `impurity_didv`,
+  `stm_spectrum`, `nrgmps.get_stm_spectrum` and
+  `ysr.get_stm_spectrum(submode="NRG")`) is convolved with the Fermi function
+  of the tip for |V| < max(60, 36/b) T, where it was |V| < 60 T for every width
+  b. A curve moves only between 60 T and the new cut, and only for b below 0.6:
+  up to 4.8e-3 of the peak with the fixed kernel at b = 0.15, and up to 4e-4
+  with adaptive broadening. On a sharp free level at 60 T the fixed kernel had
+  a step of 3.6% at b = 0.15 and 21.7% at b = 0.05. The continuum of a gapped
+  bath had the same cut (5.5e-3 for one pole at b = 0.4)
+  (`tests/test_audit_2026_12_25_nrgdelta.py`).
