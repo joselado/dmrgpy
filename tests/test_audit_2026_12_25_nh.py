@@ -1,13 +1,13 @@
 """Open quantum systems and imaginary time, 2026-12-25: the sparse
 Lindbladian of mode="ED" against single spins and against the dense one, and
-the imaginary-time evolution of a state in another sector than the ground
-state with fine steps."""
+the gap from product starts against ED, and the imaginary-time evolution of
+a state in another sector than the ground state with fine steps."""
 import warnings
 
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, lindblad, spinchain
+from dmrgpy import cppext, fermionchain, lindblad, spinchain
 from dmrgpy.algebra import algebra
 from dmrgpy.lindblad import Lindblad_Chain
 
@@ -121,3 +121,23 @@ def test_fine_steps_do_not_leave_the_sector_of_the_start(backend):
     assert vals[-1, 1].real == pytest.approx(2., abs=1e-5)
     assert vals[-1, 0].real == pytest.approx(np.linalg.eigvalsh(H)[0],
                                              abs=1e-5)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_gap_of_a_seeded_lindbladian_in_a_staggered_field(backend):
+    """Two fermions on four sites with dephasing, from product states, against
+    ED in the sector. The levels +-8i of the staggered field are far larger
+    than the gap 0.038, and at the angle that a product start passed without
+    the subspace expansion they filled the complex branch"""
+    def lindbladian():
+        fc = fermionchain.Fermionic_Chain(4, itensor_version=backend)
+        fc.maxm = 100
+        h = sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i] for i in range(3))
+        fc.set_hamiltonian(h + sum(4*(-1)**i*fc.N[i] for i in range(4)))
+        return fc, Lindblad_Chain(fc, [0.7*n for n in fc.N])
+    fc, lc = lindbladian()
+    fc.set_conserved_sector(Nf=2)
+    exact = lc.get_spectrum(mode="ED")[0]
+    _, lc = lindbladian()
+    lam = lc.get_spectrum(start=([0, 0, 1, 1], [1, 0, 0, 1]))[0]
+    assert -lam[1].real == pytest.approx(-exact[1].real, rel=1e-3)

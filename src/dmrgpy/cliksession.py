@@ -269,7 +269,7 @@ def evolve_branch(ops, G, psi0, z, nk, niter=50, deflate=None, substeps=1,
 
 
 def probe_alpha_max(ops, G, psi0, lam0, dt, nsteps=8, angles=None, niter=50,
-                    substeps=1):
+                    substeps=1, expand=False):
     """clik.probe_alpha_max on the session, the same bisection."""
     if angles is None:
         angles = np.pi / 2 * np.arange(1, 8) / 8.0
@@ -278,7 +278,9 @@ def probe_alpha_max(ops, G, psi0, lam0, dt, nsteps=8, angles=None, niter=50,
         z = dt * np.exp(-1j * a)
         psi = ops.normalized(psi0)
         increments = []
-        for _ in range(nsteps):
+        for m in range(nsteps):
+            if expand and m < _clik._GSE_STEPS:
+                psi = ops.expand(G, psi)
             psi, lognorm = _step(ops, psi, G, z, niter, substeps)
             increments.append(lognorm - (lam0 * z).real)
         return np.mean(increments[nsteps // 2:]) > 0.0
@@ -425,7 +427,8 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
     elif alpha is None:
         lam0 = _clik.project(km.M, km.Gm, gram_tol)[0][0]
         alpha = 0.25 * probe_alpha_max(ops, G, psi_u, lam0, dt, niter=niter,
-                                       substeps=substeps)
+                                       substeps=substeps,
+                                       expand=starts is not None)
     states, _ = evolve_branch(ops, G, psi_u, dt * np.exp(-1j * alpha), nk,
                               niter, deflate, substeps=substeps,
                               bounded=deflate is not None,
