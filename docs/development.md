@@ -367,6 +367,22 @@ reduction to the existing finite-chain KPM stack, see below)
 Conserved sectors are not available for infinite chains: the class has
 no `set_conserved_sector`.
 
+**Quenches and thermal averages (`pyitensor/itebd.py`).**
+`evolve_and_measure` and the `T=` of `vev`, `correlator`,
+`get_magnetization` and `get_density` run iTEBD on dense arrays, for both
+backends and both `gs_method`s, since `_itebd_state` reads the stored ground
+state as arrays. `Couplings` groups the cells that a term spans into a block,
+so that H is a sum of matrices on two neighboring blocks, and refuses a block
+of more than 64 states. `State` is a period of two blocks in right-canonical
+form with Schmidt values, updated as Hastings does. A step is the
+fourth-order splitting S6 of Blanes and Moan. A gate that is not unitary, in
+imaginary time or under a non-Hermitian H, spoils the canonical form, so
+`canonicalize` restores it after each step from the two fixed points of the
+transfer matrix. A thermal state is the purified identity, each block with
+its copy as an ancilla index that no gate touches, so the Jordan-Wigner
+strings stay on the physical index alone. The checks of a run are the dropped
+weight, which warns above `QUENCH_DISCARDED`, and the energy drift.
+
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`
 rather than falling back silently (there's no ED oracle for an infinite

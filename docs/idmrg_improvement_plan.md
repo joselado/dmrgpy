@@ -16,7 +16,7 @@ checkout.
 | 2 | Spectral weights → S(k,ω) from the excitation eigenvectors | ~1 week | **done** (pyitensor; v3 still needs the eigenvectors and the source vector) |
 | 3 | Two-site VUMPS (dynamic bond dimension) | ~1–2 weeks | open |
 | 4 | Long-range interactions via exponential-decay channels | ~2 weeks | open |
-| 5 | iTDVP on the uniform state (global quenches) | ~2–3 weeks | open |
+| 5 | iTDVP on the uniform state (global quenches) | ~2–3 weeks | quenches done 2026-12-25 by iTEBD (`pyitensor/itebd.py`), which grows the bond dimension from a product state; iTDVP open |
 | 6 | QN/sector conservation for infinite chains | long-term | open |
 
 ---

@@ -244,6 +244,17 @@ _ROWS_SINCE_GATE = (
                      "test_aklt_entanglement_and_correlation_length",
                      "tests/test_infinite_readers.py::"
                      "test_cuts_and_profile_of_a_cell_against_a_long_chain")),
+    # 1. Thermal averages of an infinite chain: vev(T=), correlator(T=), by
+    # a purified state cooled with the gates of pyitensor/itebd.py
+    # (2026-12-25).
+    Capability("infinite.thermal", 1, _NO_JULIA,
+               gate=("tests/test_holes_2026_12_25_infnh.py::"
+                     "test_thermal_ising_chain_is_that_of_free_fermions",
+                     "tests/test_holes_2026_12_25_infnh.py::"
+                     "test_thermal_correlators_of_free_fermions",
+                     "tests/test_holes_2026_12_25_infnh.py::"
+                     "test_thermal_heisenberg_chain_is_that_of_a_long_chain_"
+                     "on_v3")),
     # 1. The non-Hermitian ground state by a restarted Chebyshev filter on
     # an ellipse, applied by sketched sums (nhfilter.py), reached by the
     # setting nh_gs_method="filter" (2026-12-18). Experimental until its
@@ -327,6 +338,16 @@ _ROWS_SINCE_GATE = (
                      "test_python_matches_v3_at_larger_size",
                      "tests/test_biorthogonal_evolution.py::"
                      "test_paper_long_range_ising_matches_exact")),
+    # 3. Global quench of an infinite chain by iTEBD
+    # (Infinite_Many_Body_Chain.evolve_and_measure, pyitensor/itebd.py),
+    # from the ground state or a thermal state (2026-12-25).
+    Capability("evolution.infinite", 3, _NO_JULIA,
+               gate=("tests/test_holes_2026_12_25_infnh.py::"
+                     "test_ising_quench_is_that_of_free_fermions",
+                     "tests/test_holes_2026_12_25_infnh.py::"
+                     "test_quench_of_a_random_model_is_that_of_a_long_chain",
+                     "tests/test_holes_2026_12_25_infnh.py::"
+                     "test_neel_quench_is_that_of_a_long_chain_on_v3")),
     # 4. A fermionic many-body cluster as the impurity of the NRG
     # (nrgspectral.py). Pure NumPy, no MPS backend; checked against dense
     # ED of the cluster with a short Wilson chain on three models. Two

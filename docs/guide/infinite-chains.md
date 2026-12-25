@@ -139,6 +139,13 @@ value: the sum of the bond correlators of one unit cell must be equal to
 gives only one of the two bonds. In the same way `vev` reads only the
 first of the two sites of a Néel state there. Take a two-site cell then.
 
+`vev` also takes a sum of operators, where each term can act on any number
+of sites, for example the exchange energy of one bond:
+
+```python
+bond = ic.vev(ic.SxC[0]*ic.SxR[0] + ic.SyC[0]*ic.SyR[0] + ic.SzC[0]*ic.SzR[0])
+```
+
 The right panel of the figure in [Two solvers](#two-solvers) shows
 $|\langle S^z_0S^z_r\rangle|$ of the Heisenberg chain on a two-site
 cell at `maxm=96`, averaged over the two sites. There is no edge, so the
@@ -170,6 +177,26 @@ $\xi$ more slowly than the energy. In a topological superconductor the
 solver gives one of the two states that the fermion parity exchanges, and
 its entropy is smaller by $\ln 2$ than the one of a state of definite
 parity. A warning says so.
+
+## Thermal averages
+
+The averages of the previous sections take a temperature, in the units of
+$H$:
+
+```python
+e = ic.vev(ic.hamiltonian, T=0.5)             # energy per cell at T=0.5
+czz = ic.correlator("Sz", 0, "Sz", 1, T=0.5)  # <Sz_0 Sz_1>
+```
+
+`get_magnetization` and `get_density` take `T` too. The average is grand
+canonical, with the chemical potential that is in $H$. The state is
+$e^{-\beta H}$ written as a pure state with one ancilla per site, as in
+[Purification](purification.md), here directly in the thermodynamic limit.
+So there is no edge and no level spacing, and the specific heat
+$de/dT$ is that of the bulk. The correlation length grows as $T$ goes down,
+and with it the bond dimension that is needed. When `maxm` is too small a
+warning says so. The state of the last temperature is kept, so several
+operators at one `T` cost one calculation.
 
 ## Excitations
 
@@ -286,6 +313,47 @@ ks, omegas, Skw = ici.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
   take the real part of `Skw` for the spectral function.
 
 See `examples/idmrg/td_dynamical_correlator` for both.
+
+## Global quench
+
+We will now see how the whole infinite chain evolves after a sudden change
+of its Hamiltonian. The chain starts in the ground state of its own $H_0$,
+and evolves with another $H_1$,
+
+$$\langle O\rangle(t)=\langle\mathrm{GS}_0|e^{iH_1t}Oe^{-iH_1t}|\mathrm{GS}_0\rangle.$$
+
+Here we quench the field of the Ising chain from the paramagnet, $g=2.5$,
+to the ordered phase, $g=0.5$:
+
+```python
+h1 = -4.0*ict.SxC[0]*ict.SxR[0] - 2.0*0.5*ict.SzC[0]
+ts, mz, info = ict.evolve_and_measure(2*ict.SzC[0], h=h1, nt=20, dt=0.1,
+                                      maxdim=60, info=True)
+rate = info["loschmidt"]
+```
+
+`rate` is the return rate
+$-\frac1L\log|\langle\psi(0)|\psi(t)\rangle|^2$. It has a kink at
+$t\approx1.1$, which is a dynamical quantum phase transition. For a finite
+chain the kink is rounded. In the infinite chain there is also no reflection
+from an edge. The keywords are:
+
+- `operator`: the operator to measure, or a list of them.
+- `h`: the Hamiltonian after the quench, written as in `set_hamiltonian`.
+  It can be non-Hermitian, and the average is then in the normalized state.
+- `nt`, `dt`: the number of times and the time between them. The step of the
+  integration is chosen inside.
+- `T`: start from the thermal state of $H_0$ at temperature `T`.
+- `maxdim`: the bond dimension of the evolution (default `maxm`).
+- `info=True`: also return the return rate, the entanglement entropy of a
+  bond, the energy per site, and the weight dropped by the truncation.
+
+The entropy grows linearly in time after a quench, so the bond dimension
+grows exponentially, and `maxdim` sets the longest time. A warning gives the
+time from which the values are not converged. The method is iTEBD (Vidal,
+[cond-mat/0605597](https://arxiv.org/abs/cond-mat/0605597)). To start from a
+product state, such as the Néel state, we take the ground state of a
+staggered field on a cell of two sites.
 
 ## Operators on the state, overlaps and sums
 
