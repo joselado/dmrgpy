@@ -7437,3 +7437,19 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `get_correlation_matrix()` answers without `operators=` on `Majorana_Chain`,
   on `Spinon_Chain` at T=0 and on subclasses of `Fermionic_Chain`; it raised
   ValueError.
+- The spectral functions of TD, TDZ, CVM, `CVM_explicit`, `CVMimag` and
+  `get_gr`, when every hopping skips a site and A|GS> is close to a product
+  state, such as an electron added to an empty `Spinful_Fermionic_Chain` or a
+  magnon of a polarized ladder. The electron stopped after about four hoppings,
+  without a warning: on 7 orbitals the end orbital was 0.5 (TD, TDZ) to 0.8
+  (CVM) of its peak off, on 8 orbitals up to 2. Now 1e-12 (`CVM_explicit`,
+  `get_gr`) and 1e-3 to 1.5e-2 (TD, TDZ on v3; up to 6 percent with
+  `split=False` and TDZ in the small test). `CVMimag` stays 0.3 to 1.0 off
+  there, with its warning (`tests/test_audit_2026_12_25_nreaders.py`).
+- `metts_vev` and `metts_dynamical_correlator` at the default step, when the
+  largest coefficient of H is not 1. The step was 0.05 in absolute units, so at
+  J = 100 and T = 10 (6 spins) <H>/J was 1.7 (`"python"`) to 3.5 (v3) percent
+  high. `dbeta_half_step=` by hand is used as given.
+- A `Bosonic_Chain` on v3 with a site of one level (`maxnb=1`) stopped the
+  whole Python process at the first hopping onto it. It gives the energy of ED
+  now (`tests/test_audit_2026_12_25_burst.py`).

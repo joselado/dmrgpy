@@ -68,6 +68,7 @@ paths:
   - "tests/test_holes_2026_12_25_dyn.py"
   - "src/dmrgpy/dynamicstk/groundlevel.py"
   - "tests/test_audit_2026_12_25_review_two.py"
+  - "tests/test_audit_2026_12_25_nreaders.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -505,6 +506,12 @@ below.
   (`Spinon_Chain._level_chain`), while `get_gs_manifold()` stays that of H,
   since `fidelity.py` takes its other levels from H
   (`test_audit_2026_12_25_review_two.py`).
+- The resolvent sweeps of a low-rank start (all bonds below min(16, maxdim), a
+  term of H that skips a site) run until every site is reached, and
+  `cvmexplicit._settled` reads the first value that stands still. Do NOT stop
+  them on the change alone, since the confined solution is stationary too, and
+  do NOT read the last sweep, since a rank-2 solution can leave again
+  (`test_audit_2026_12_25_nreaders.py::test_an_added_electron_reaches_the_other_end`).
 
 ## The rules in full
 
@@ -1088,9 +1095,11 @@ below.
   off with them, equal on v3 and `"python"`. The bonds are looked at again
   each time that the time, in units of one over the largest coefficient of
   H, has grown by 0.2 (`START_REACH_PHASE`), and before every step in
-  imaginary time. Still with two expansions only, which is open: METTS,
-  TDZ, the split evolution, the CBE and quench loops of the sessions and
-  the real-time loops of `julia_live` (`test_audit_2026_12_23_evol12.py`).
+  imaginary time. Since 2026-12-25 the split evolution, TDZ and the one-run
+  quench of TD do the same (`StartExpansion.due`, `_quench_expanding`).
+  Still with two expansions only, which is open: METTS, the CBE loop of
+  `evolve_and_measure` and the real-time loops of `julia_live`
+  (`test_audit_2026_12_23_evol12.py`).
   Two things keep an expansion from doing nothing in silence. It uses
   H - <H> (`timedependent.expansion_operator`), since with a constant of 1e4
   in H the new directions of H|psi> fall below its cutoff (`"python"`, and

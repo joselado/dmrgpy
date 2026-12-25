@@ -69,6 +69,11 @@ class Bosonic_Chain(Many_Body_Chain):
         # the quadratures X = A + Adag and P = i(Adag - A)
         self.X = [self.get_operator("X",i) for i in range(self.ns)]
         self.P = [self.get_operator("P",i) for i in range(self.ns)]
+        for i,m in enumerate(maxnb):
+            # these are zero on a site of one level, and the ITensor of v3
+            # without any element stops the process in the hopping
+            if m==1: self.A[i] = self.Adag[i] = self.X[i] = self.P[i] = \
+                    0*self.N[i]
         # occupation-number projectors N0..N{maxnb[i]-1}, per site
         self.D = [[self.get_operator("N"+str(k),i) for k in range(self.maxnb[i])]
                    for i in range(self.ns)]

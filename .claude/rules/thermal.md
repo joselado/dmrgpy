@@ -26,6 +26,7 @@ paths:
   - "tests/test_audit_2026_12_25_review_imp.py"
   - "tests/test_holes_2026_12_25_dyn.py"
   - "tests/test_audit_2026_12_25_review_two.py"
+  - "tests/test_audit_2026_12_25_nreaders.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -200,6 +201,11 @@ below.
   distribution of a long chain ends far below the cutoff and a field moves it
   as a whole
   (`test_audit_2026_12_25_review_two.py::test_a_long_chain_that_a_field_polarizes_does_not_warn`).
+- The default step of METTS is 0.05 over the largest coefficient of the
+  simplified H (`imaginarytime.metts_step`), so that <H>/J does not depend on
+  the units. Do NOT read it off the stored H, whose terms are halved by
+  (H+H^dagger)/2
+  (`test_audit_2026_12_25_nreaders.py::test_metts_does_not_depend_on_the_units_of_h`).
 
 ## The rules in full
 
