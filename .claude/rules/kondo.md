@@ -57,6 +57,7 @@ paths:
   - "tests/test_audit_2026_12_23_nrg14.py"
   - "tests/test_audit_2026_12_24_hunt.py"
   - "tests/test_kondo_task_space.py"
+  - "tests/test_audit_2026_12_25_nrg.py"
 ---
 
 # STM/Kondo tunneling spectra (`kondospectrumtk/`)
@@ -394,6 +395,20 @@ below.
   change of the crossover h goes into `crossover`, `_half_line_kernel` and
   `_pole_windows` together
   (`test_audit_2026_12_23_nrgspeed11.py::test_one_width_within_the_cut_is_the_full_kernel`).
+- A curve at T > 0 of the exact NRG needs a Wilson chain that ends below T. The
+  default n goes through `nrgspectral._default_sites`, and every function that
+  draws such a curve calls `nrgspectral._chain_reaches` once after the twists.
+  Its bound `CHAIN_END_TOL` = 1 is measured: 1 percent off in dI/dV at omega_N
+  = 1.2 T, 7 percent in chi''. Do NOT move it to T/100, which is only the stop
+  of the chain
+  (`test_audit_2026_12_25_nrg.py::test_the_default_chain_reaches_a_low_temperature`).
+- Twice the spin up is the sum over spin only when the spin flip keeps the
+  shell, its baths and the tip. A flip that also exchanges two orbitals keeps
+  the first two and not a tip on one of them (a symmetric dimer in a staggered
+  field). So `fermion_impurity_shell` puts the tips into `_flip_defect` and
+  sets `StartShell.down` when they fail, and every route with a factor 2 reads
+  `StartShell.down` first
+  (`test_audit_2026_12_25_nrg.py::test_a_junction_in_a_field_holds_both_spins`).
 
 ## The notes in full
 

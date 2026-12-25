@@ -617,7 +617,7 @@ DMRG python nstates=16 ValueError: get_excited_states: asked for 16 states, but 
 
 `bug` &middot; severity **MEDIUM** &middot; CONFIRMED &middot; lens `nrg`
 
-**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_didv_of_a_cluster_in_a_field_has_both_zeeman_lines`. The pairing routes of `nrgpairing` in a field were not looked at.
+**Status**: FIXED on `evening/2026-12-24`. NUMBERS CHANGE. `tests/test_audit_2026_12_24_hunt.py::test_didv_of_a_cluster_in_a_field_has_both_zeeman_lines`. The pairing routes of `nrgpairing`, and a tip on one orbital of a dimer in a staggered field, had the same error and are fixed on 2026-12-25 (f1b37634, 8bfbd6df).
 
 **Where**: src/dmrgpy/nrgspectral.py:7014-7015 (spin_factor=2.0 of impurity_didv, applied at 7111 with no check of the shell); src/dmrgpy/nrgspectral.py:5994-5998 (dense_cluster_blocks builds only name+'_up' for tips=, so the down spin cannot be asked for there); default ops at 5989-5993 and 6271-6276 the same. sharedbath.shared_bath_didv passes the same spin_factor=2.0.
 
@@ -912,7 +912,7 @@ The limit is documented in docs/guide/nrg.md, bullet B: 'Take it well below T_K'
 
 `bug` &middot; severity **LOW** &middot; NARROWED &middot; lens `nrg`
 
-**Status**: OPEN. The bound of the warning wants a scan, and `n=None` by default is a choice of the author.
+**Status**: FIXED on 2026-12-25 (3af3b2da, 95bd9fc8). NUMBERS CHANGE. The default n is as long as T needs, and a chain given by hand that ends above T warns with n named. `tests/test_audit_2026_12_25_nrg.py::test_the_default_chain_reaches_a_low_temperature`.
 
 **Where**: src/dmrgpy/nrgspectral.py:6953-6954 (impurity_poles: stop_omega = T/100 with no check that the chain reaches it), 4635-4636 (stm_spectrum), and the same default in spin_correlations at 5257-5258 and spin_spectrum at 5392-5393 (read, not run at T > 0)
 

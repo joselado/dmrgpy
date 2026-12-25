@@ -7182,3 +7182,23 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `get_dos(info=True)`: `"certificate"` is 20 times the largest doubling gap
   and not 10, so it doubles, and it warns from a gap of 4e-4 on, not 5e-4. The
   density of states does not change.
+- The NRG spectra of a normal metal at T > 0 (`nrgspectral.impurity_didv`,
+  `impurity_poles`, `stm_spectrum`, `spin_spectrum`, `spin_correlations`, the
+  spectra of a cluster, `nrgsu2.impurity_poles`, `sharedbath`,
+  `nrgclustermps.cluster_poles` and `cluster_didv`): the default Wilson chain
+  is as long as T needs, and not 40 sites. It is longer for T below about 1e-4
+  D at Lambda = 2 and 0.04 D at Lambda = 1.5. The change is 1 percent or less
+  until T is near the last hopping of the 40 sites, and large below it:
+  dI/dV(0) of a resonant level at T = 1e-8 D was 754 and is 12.44 (exact
+  12.73). A chain given by hand that ends above T warns
+  (`tests/test_audit_2026_12_25_nrg.py`).
+- `nrgpairing.junction_poles` and `junction_spectrum` of a cluster in a
+  magnetic field: the curve is the sum over both spins and not twice the spin
+  up, which was 0.3 to 0.96 of the peak off dense diagonalization.
+  `nrgspectral.impurity_didv` of a tip on one orbital of a symmetric cluster in
+  a staggered field had the same error, 0.85 of the peak on a dimer. Without a
+  field nothing changes.
+- `nrgspectral.impurity_didv` and `sharedbath.shared_bath_didv` with both spins
+  of one orbital in `ops`, named x_up and x_dn: each curve is half of what it
+  was, and the two add up to dI/dV. Their sum was twice dI/dV. An operator
+  given alone, and a `spin_factor` given by hand, do not change.
