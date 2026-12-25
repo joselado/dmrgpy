@@ -737,8 +737,12 @@ class Lindblad_Chain():
         return lam, res, obs
 
 
-ED_BLOCK = 500     # a block of L up to this size is diagonalized as a dense
+ED_BLOCK = 1000    # a block of L up to this size is diagonalized as a dense
 # matrix by _sparse_modes
+ED_DENSE = 5000    # and up to this size when the first sparse search does not
+# converge. Under a weak dissipation every mode decays slowly, so the filter
+# needs a time of many 1/rates, and more work than the dense matrix: 5 spins
+# with decays of 1e-3 did not end in 100 times its time
 ED_STEP = 30.0     # the time T of its filter exp(T L), over the 1-norm of L
 ED_TOL = 1e-11     # the accuracy of the eigenvectors of the filter
 
@@ -752,7 +756,8 @@ def _sparse_modes(L, n):
     charge. In a block the slowest modes are the largest eigenvalues of
     exp(T L), which the Arnoldi iteration finds first. A shift-invert
     search orders by |lambda - sigma|, so it misses a slow mode that turns
-    fast.
+    fast. A block where this does not converge at the first time T is
+    diagonalized as a dense matrix up to ED_DENSE entries.
 
     <<1|L = 0 holds in every block with diagonal entries of rho, so the
     steady state found first is taken out of the space exactly, and a second
@@ -766,12 +771,14 @@ def _sparse_modes(L, n):
     for b in blocks:
         one = (b % (D + 1) == 0).astype(float)
         Lb = L[b][:, b] if len(blocks) > 1 else L
-        if len(b) <= ED_BLOCK:
+        found = None
+        if len(b) > ED_BLOCK:
+            found = _slowest(Lb, n, one if np.any(one) else None)
+        if found is None:
             lam, V = np.linalg.eig(Lb.toarray())
             pick = np.argsort(-lam.real, kind="stable")[:n]
-            lam, V = lam[pick], V[:, pick]
-        else:
-            lam, V = _slowest(Lb, n, one if np.any(one) else None)
+            found = lam[pick], V[:, pick]
+        lam, V = found
         lams.append(lam)
         vecs.append((b, V))
     where = [(i, k) for i, lam in enumerate(lams) for k in range(len(lam))]
@@ -791,7 +798,8 @@ def _sparse_modes(L, n):
 
 def _slowest(L, n, one=None):
     """(lam, V) of the n slowest modes of one block of _sparse_modes; one
-    is the identity in it, None in a block without diagonal entries."""
+    is the identity in it, None in a block without diagonal entries. None
+    when the search does not converge in a block of at most ED_DENSE entries."""
     from scipy.sparse.linalg import (ArpackNoConvergence, LinearOperator,
                                      eigs, expm_multiply)
     size = L.shape[0]
@@ -800,7 +808,8 @@ def _slowest(L, n, one=None):
 
     def search(k, clean, mean=False):
         x0 = clean(rng.normal(size=size) + 1j*rng.normal(size=size))
-        for longer in (1., 8., 64.):   # for a gap far below the norm of L
+        # longer times for a gap far below the norm of L
+        for longer in (1.,) if size <= ED_DENSE else (1., 8., 64.):
             A = (longer*T*L).tocsc()
             trace = complex(A.diagonal().sum())
 
@@ -817,18 +826,22 @@ def _slowest(L, n, one=None):
                             maxiter=30)[1]
             except ArpackNoConvergence:
                 pass
+        if size <= ED_DENSE: return None
         raise RuntimeError("Lindblad_Chain, mode=\"ED\": the sparse search "
                            "did not converge for a block of %d entries of "
                            "the density matrix" % size)
     V, clean = None, lambda x: x
     if one is not None:
-        steady = search(1, clean, mean=True)[:, 0]
+        steady = search(1, clean, mean=True)
+        if steady is None: return None
+        steady = steady[:, 0]
         trace0 = one @ steady
 
         def clean(x): return x - steady*((one @ x)/trace0)
         V = steady[:, None]
         n = n - 1
     X = search(min(n, size//4), clean)
+    if X is None: return None
     # the levels of L itself in the space found: those of exp(T L) carry
     # their imaginary part modulo 2 pi/T
     Q = np.linalg.qr(X)[0]
