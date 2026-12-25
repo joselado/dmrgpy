@@ -58,22 +58,18 @@ def elastic_average(fc,A,mode,submode,kwargs):
         edobj = fc._ed_reader()
         # T>0 is the thermal sum whatever the state (it reads neither wf0=
         # nor a set_gs() state); at T=0 those start from their own state
-        injected = (kwargs.get("wf0") is not None
-                    or getattr(edobj,"_injected_state",False))
-        if T>0. or not injected:
+        if T>0.: return fc.vev(A,mode=mode,T=T)
+        level = edobj.level_blocks() if kwargs.get("wf0") is None else None
+        if level is not None:
+            from scipy.sparse import csr_matrix
             from ..edtk.edchain import EDOperator
-            emu,vs = edobj.get_diagonalized_hamiltonian()
-            ex = np.asarray(emu) - np.min(emu) # ascending excitations
-            if T>0.: # the weights of dynamical_correlator_finite_T
-                w = np.exp(-ex/T) ; w = w/np.sum(w)
-            else: # the manifold of dynamical_correlator_ED, same default
-                nex = len(ex[ex<kwargs.get("dex",1e-5)])
-                w = np.zeros(len(ex)) ; w[:nex] = 1./nex
-            keep = w>0. # states with no weight need no matrix element
-            U = np.array(vs)[:,keep]
-            a = EDOperator(A,edobj).SO # A as a matrix
-            diag = np.sum(np.conjugate(U)*np.asarray(a@U),axis=0) # <n|A|n>
-            return complex(np.sum(w[keep]*diag))
+            from ..edtk.dynamics import ground_level
+            # the manifold of dynamical_correlator_ED, same default
+            states,_ = ground_level(level,kwargs.get("dex",1e-5))
+            a = csr_matrix(EDOperator(A,edobj).SO) # A as a matrix
+            return complex(sum(np.sum(np.conjugate(u)
+                                      *np.asarray(a[idx][:,idx]@u),axis=0)@p
+                               for idx,u,_,p in states)) # sum_n p_n <n|A|n>
     if kwargs.get("wf0") is not None:
         return fc.vev(A,mode=mode,wf=kwargs["wf0"])
     return fc.vev(A,mode=mode)

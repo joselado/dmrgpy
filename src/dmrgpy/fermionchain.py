@@ -303,50 +303,42 @@ def _gr_ed(self,es,delta,A,B):
     if getattr(edobj,"_injected_state",False):
         e_ref = float(np.real(np.conjugate(wf0)@(h@wf0)))
     else: e_ref = float(edobj.lowest_energy())
-    emu,vs = edobj.get_diagonalized_hamiltonian()
-    emu = np.real(np.asarray(emu))
-    U = np.asarray(vs)
-    Uh = np.conjugate(U.T)
-    def resolvent(A,B,zs):
-        a0 = edobj.get_operator(A)
-        b0 = edobj.get_operator(B)
-        ad = Uh@np.asarray(a0.conj().T@wf0).ravel() # <n|A^dag|GS>
-        bv = Uh@np.asarray(b0@wf0).ravel() # <n|B|GS>
-        m = np.conjugate(ad)*bv # <GS|A|n><n|B|GS>
-        zs = np.asarray(zs,dtype=np.complex128)
-        return np.sum(m[None,:]/(zs[:,None]+e_ref-emu[None,:]),axis=1)
-    gp = resolvent(A,B,es+1j*delta)
-    gh = resolvent(B,A,-es-1j*delta)
-    return np.asarray(gp-gh,dtype=np.complex128)
+    from .edtk.eigenblocks import all_pairs
+    initial = [(np.arange(len(wf0)),wf0[:,None],np.zeros(1),np.ones(1))]
+    return _gr_lehmann(initial,all_pairs(edobj),e_ref,edobj,es,delta,A,B)
+
+
+def _gr_lehmann(initial,final,e0,full,es,delta,A,B):
+    """sum_nm p_n [A_nm B_mn/(w+i delta-E_m+E_n) + B_nm A_mn/(w+i
+    delta+E_m-E_n)] over the states n of initial and m of final, as in
+    edtk/dynamics.lehmann_terms; full is the ED object of final"""
+    from .edtk.dynamics import lehmann_terms
+    zs = np.asarray(es)+1j*delta
+    a,b = full.get_operator(A),full.get_operator(B)
+    out = np.zeros(len(zs),dtype=np.complex128)
+    for sign,x,y in ((1.,a,b),(-1.,b,a)):
+        for ei,p,ej,X,Y in lehmann_terms(initial,final,e0,x,y):
+            m,d = X*Y.T*p[:,None],sign*(ej[None,:]-ei[:,None])
+            out += np.array([np.sum(m/(z-d)) for z in zs])
+    return out
 
 
 def _gr_ed_thermal(self,es,delta,A,B,T):
     """G^R at T>0 on ED, sum_nm p_n [A_nm B_mn/(w+i delta-E_m+E_n)
     + B_nm A_mn/(w+i delta+E_m-E_n)]: n runs over the states of the
     conserved sector, if there is one, and m over all of them"""
-    from .algebra import algebra
+    from .edtk.eigenblocks import all_pairs
     ed = self._ed_reader()
     full,cols = ed,None
     if getattr(self,"conserved_sector",None):
         out = self.clone()
         out.set_conserved_sector()
         full,cols = out._ed_reader(),ed._sector_cols
-    en,v = algebra.eigh(ed.get_hamiltonian())
-    em,w = algebra.eigh(full.get_hamiltonian())
-    v,w = np.asarray(v),np.asarray(w)
-    if cols is not None: # the states of the sector in the full space
-        u = np.zeros((w.shape[0],v.shape[1]),dtype=np.complex128)
-        u[cols] = v
-        v = u
-    p = np.exp(-(en-np.min(en))/T)
-    p = p/np.sum(p)
-    a,b = full.get_operator(A).tocsr(),full.get_operator(B).tocsr()
-    vh,wh = v.conj().T,w.conj().T
-    gp = (vh@(a@w))*(wh@(b@v)).T*p[:,None]
-    gh = (vh@(b@w))*(wh@(a@v)).T*p[:,None]
-    d = em[None,:]-en[:,None]
-    return np.array([np.sum(gp/(z-d))+np.sum(gh/(z+d))
-                     for z in np.asarray(es)+1j*delta],dtype=np.complex128)
+    be = all_pairs(ed)
+    e0 = np.min(be.e)
+    p = np.exp(-(be.e-e0)/T)
+    return _gr_lehmann(be.states(be.e-e0,p/np.sum(p),cols=cols),
+                       all_pairs(full),e0,full,es,delta,A,B)
 
 
 _NO_LEFT_STATE = ("get_gr: the Green's function of a non-Hermitian H needs "
@@ -1006,10 +998,17 @@ class _SpinonED(mbfermion.MBFermion):
         return v
     def get_gs_array(self):
         if not self.computed_gs:
-            self.wf0 = self._solve_projected()
+            self.wf0 = self._solved_wf = self._solve_projected()
             self.computed_gs = True
             self._injected_state = True
         return self.wf0
+    def level_blocks(self):
+        """The levels of P H P, whose ground level the average runs over"""
+        if self.get_gs_array() is not getattr(self,"_solved_wf",None):
+            return None # a state given with set_gs()
+        from .edtk.eigenblocks import matrix_pairs
+        return matrix_pairs(self.get_operator(
+                _spinon_hamiltonian(self.hamiltonian,self.n//2)))
     def gs_energy(self):
         """The lowest eigenvalue of P H P, also after set_gs()"""
         if not self.computed_gs: self.get_gs_array()

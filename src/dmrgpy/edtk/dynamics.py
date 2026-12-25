@@ -96,11 +96,13 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
     # the solved E_0, EX from its own energy and submode="ED" not at all
     # (2026-09-24c audit, findings 1 and 2).
     injected = wf0 is not None or getattr(self,"_injected_state",False)
-    if submode=="ED" and herm and not injected:
+    if submode=="ED" and herm and wf0 is None:
         # the full spectrum has the ground manifold in it, so no ground
         # state is solved for
-        emu,vs = self.get_diagonalized_hamiltonian()
-        return dynamical_correlator_ED(h,A,B,emu=emu,vs=vs,**kwargs)
+        from .eigenblocks import all_pairs
+        level = self.level_blocks() # None for a state given with set_gs()
+        if level is not None: return dynamical_correlator_ED(h,A,B,
+                blocks=all_pairs(self),level=level,**kwargs)
     if wf0 is None:  wf0 = self.get_gs_array() # compute ground state
     else:
         # the ray x/||x||, as set_gs() takes it: an explicit wf0=2x used to
@@ -162,9 +164,9 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
                 es=es+(e_state-e_low),**kwargs)
         return es,y
     elif submode=="ED": # of the state given, see above for the solved one
-        emu,vs = self.get_diagonalized_hamiltonian()
+        from .eigenblocks import all_pairs
         return dynamical_correlator_ED_state(A,B,wf0,e_state,
-                emu=emu,vs=vs,**kwargs)
+                blocks=all_pairs(self),**kwargs)
     elif submode=="EX":
         from .. import dcex
         with _holding(self,wf0): # EX reads the state from self
@@ -343,6 +345,56 @@ def dynamical_correlator_rootn(h,e0,wf0,A,B,delta=1e-1,
     return es,rootn_correlator(h,wf0,e0,A,B,es,delta,N=N,nkry=nkry)
 
 
+def lehmann_terms(initial,final,e0,a0,b0):
+    """The matrix elements of sum_i p_i sum_n <i|a0|n><n|b0|i> f(E_n-E_i).
+
+    initial is a list of (basis indices, vectors, energies, weights), the
+    states |i> with their energies counted from e0 (BlockEigen.states), and
+    final the BlockEigen that holds every |n>. One entry (E_i, p_i, E_n,
+    <i|a0|n>, <n|b0|i>) comes per block of final that both operators reach.
+    The products start from the vectors |i>, since at T=0 they are few."""
+    from scipy.sparse import csc_matrix,csr_matrix
+    def real(a): # real arithmetic where it is exact
+        r = algebra._real_matrix(a)
+        return a if r is None else r
+    a0,b0 = csr_matrix(real(a0)),csc_matrix(real(b0))
+    for idx,v,e,p in initial:
+        bra = np.asarray(a0[idx].T@np.conjugate(v)).T # <i|a0
+        ket = np.asarray(b0[:,idx]@v) # b0|i>
+        reached = np.intersect1d(final.label[np.any(bra!=0,axis=0)],
+                                 final.label[np.any(ket!=0,axis=1)])
+        for c in reached:
+            n,u = final.blocks[c],final.U[c]
+            yield (e,p,final.e[final.levels[c]]-e0,bra[:,n]@u,
+                   np.conjugate(u).T@ket[n])
+
+
+def lehmann_density(initial,final,e0,a0,b0,es,delta):
+    """The Lehmann density of the states of lehmann_terms,
+    sum_i p_i sum_n <i|a0|n><n|b0|i> delta/(pi((w-E_n+E_i)^2+delta^2))"""
+    from .polesum import PoleSum
+    es = np.asarray(es,dtype=float)
+    terms = list(lehmann_terms(initial,final,e0,a0,b0))
+    if len(terms)==0: return np.zeros(len(es),dtype=np.complex128)
+    s = PoleSum(es,delta,sum(A.size for _,_,_,A,_ in terms),
+                min(np.min(ej)-np.max(ei) for ei,_,ej,_,_ in terms),
+                max(np.max(ej)-np.min(ei) for ei,_,ej,_,_ in terms))
+    for ei,p,ej,A,B in terms: _add_pairs(s,ei,ej,A,B,p)
+    return delta*s.result()/np.pi
+
+
+def ground_level(blocks,dex=1e-5,delta=None,cols=None):
+    """The initial states of dynamical_correlator_ED, those of a BlockEigen
+    with an excitation energy below dex, with equal weights: (the list for
+    lehmann_terms, the lowest energy). With delta the cutoff is checked
+    (check_dex_sensitivity). cols as in BlockEigen.states."""
+    e0 = np.min(blocks.e)
+    ex = blocks.e-e0
+    if delta is not None: check_dex_sensitivity(ex,dex,delta=delta)
+    p = np.where((ex<dex)|(ex==0.),1.,0.) # the lowest state at dex=0 too
+    return blocks.states(ex,p/np.sum(p),cols=cols),e0
+
+
 def check_dex_sensitivity(ex,dex,factor=3.,delta=None):
     """Warn when the equal-weight `dex` cutoff of dynamical_correlator_ED
     is doing real work: placed inside a cluster of levels rather than in a
@@ -408,12 +460,15 @@ def check_dex_sensitivity(ex,dex,factor=3.,delta=None):
 def dynamical_correlator_ED(h,a0,b0,delta=2e-2,
         emu=None,vs = None,
         dex = 1e-5, # this is a tolerancy to consider something a GS
-        es=np.linspace(-1.0,10.0,600)):
-    """Compute a zero-temperature dynamical correlator.
+        es=np.linspace(-1.0,10.0,600),blocks=None,level=None):
+    """Compute a zero-temperature dynamical correlator, from the
+    eigenpairs of h: an eigenblocks.BlockEigen in blocks, or emu and vs.
+    level is the BlockEigen the ground level is read from, blocks itself
+    when it is None (EDchain.level_blocks).
 
     `dex` is a *hard, equal-weight* cutoff: every eigenstate with an
     excitation energy below it is taken as part of the initial manifold
-    and given the same weight 1/nex (see dynamical_sum below). That is
+    and given the same weight 1/nex (see ground_level above). That is
     only physical when the manifold is genuinely degenerate. When it is
     split by an amount comparable to `dex` -- e.g. a Zeeman-field sweep
     whose splitting grows through the cutoff -- the result jumps
@@ -435,65 +490,33 @@ def dynamical_correlator_ED(h,a0,b0,delta=2e-2,
     all (which, `dex` being absolute, is what a Hamiltonian written in
     small units runs into: below a spectral width of about dex/3 every
     eigenstate is averaged in)."""
-    if emu is None or vs is None: # if not provided
-        emu,vs = algebra.eigh(h) # compute them
-    ex = emu-np.min(emu) # excitations
-    check_dex_sensitivity(ex,dex,delta=delta) # warn if the cutoff is doing real work
-
-    nex = len(ex[ex<dex]) # size of the (near-)degenerate initial manifold
-
-    # The final-state (j) sum below runs over the FULL spectrum. It used
-    # to be cropped to `emu<np.max(es)`, which compared *absolute*
-    # eigenvalues against a frequency measured from the ground state --
-    # two different origins, since dynamical_sum re-zeroes to the ground
-    # state itself. Three consequences, all confirmed directly on a
-    # 6-site Heisenberg chain (es to 3.0, delta=0.05): adding a constant
-    # to H changed the answer (1.1e-3 at H+3*Id) although a constant can
-    # move no pole; H+10*Id cropped the entire spectrum away and raised
-    # numba's "zero-size array to reduction" from inside dynamical_sum;
-    # and how many states survived depended on the *width* of the es
-    # window, neither of which is a physics input. Cropping on the
-    # excitation energy instead would be offset-invariant but is not the
-    # fix: on the 5-orbital atom of tests/test_atom_iets.py (delta=1e-3,
-    # es to 0.1) it keeps 3 states against the 17 carrying a nonzero
-    # <GS|A|j>, for 8.2e-3 relative error -- the dropped states' Lorentzian
-    # tails are not negligible at sharp delta, which is exactly the IETS
-    # regime. So this is now the exact Lehmann sum the docstrings have
-    # always advertised, and it costs almost nothing, because:
+    if blocks is None:
+        if emu is None or vs is None: # if not provided
+            emu,vs = algebra.eigh(h) # compute them
+        from .eigenblocks import BlockEigen
+        blocks = BlockEigen.whole(emu,vs)
+    initial,e0 = ground_level(blocks if level is None else level,dex,delta)
+    # The final-state sum runs over the FULL spectrum. It used to be cropped
+    # to `emu<np.max(es)`, an absolute eigenvalue against a frequency
+    # measured from the ground state, so a constant in H changed the answer
+    # and H+10*Id cropped the whole spectrum away. A crop on the excitation
+    # energy is not the fix either: on the 5-orbital atom of
+    # tests/test_atom_iets.py (delta=1e-3, es to 0.1) the tails of the
+    # dropped states are 8.2e-3 of the peak. lehmann_terms contracts the
+    # few initial states first, so the full sum costs little.
     #
-    # dynamical_sum only ever reads A[i,j] and B[j,i] for i<nex, so only
-    # nex rows of A and nex columns of B are needed -- the old code built
-    # both full n x n products and used 1/n of one and 1/n of the other
-    # (nex=1 for a non-degenerate ground state, i.e. 1024 columns computed
-    # per element used on that atom). Associating the products so the
-    # narrow factor is contracted first keeps this O(nnz*nex + nex*dim*n)
-    # rather than O(dim*n^2): measured on the same atom, 2.4ms against
-    # 32ms for the naive `Uh@a0@U` full product, i.e. exact for ~2.7x the
-    # cost of the cropped code it replaces (0.9ms) instead of ~300x.
-    U = np.array(vs) # eigenvectors, ascending in energy (scipy eigh)
-    Uh = np.conjugate(np.transpose(U)) # dagger
-    A = np.array((Uh[:nex]@a0)@U) # (nex,n) = <i|A|j>, i over the manifold
-    B = np.array(Uh@(b0@U[:,:nex])) # (n,nex) = <j|B|i>
-    out = dynamical_sum(emu,es,delta,A,B,nex=nex) # perform the summation
-    # dynamical_sum returns G^R-G^A = sum_n M_n*(-2i*delta)/D, so
-    # i*out/(2*pi) = sum_n M_n*delta/(pi*D): the complex Lehmann density,
-    # dynamics.py's house convention. This used to be -out.imag/(2*pi) =
-    # sum_n Re(M_n)*delta/(pi*D), i.e. the same thing with Im(M_n)
-    # silently thrown away -- identical whenever M_n is real (A=B^dagger,
-    # or any real H with real eigenvectors, which is every case in tests/
-    # and examples/), and off by up to 68% of the peak on an ordinary
-    # off-diagonal Green's function <Cdag_i ... C_j> with complex
-    # hoppings. Confirmed by the sum rule: the old return integrated to
-    # Re<GS|A B|GS> alone, this one to the full complex <GS|A B|GS>,
-    # which is what submode="KPM"/"INV"/"CVM"/"EX" already gave.
-    # (2026-09 audit, finding #5.)
-    return (es,1j*out/(2*np.pi)) # return correlator
+    # The return is the complex Lehmann density, dynamics.py's house
+    # convention. It used to be the sum over Re(M_n) alone, up to 68% of
+    # the peak off on <Cdag_i ... C_j> with complex hoppings (2026-09
+    # audit, finding #5).
+    return (es,lehmann_density(initial,blocks,e0,a0,b0,es,delta))
 
-def dynamical_correlator_ED_state(a0,b0,wf,e_state,delta=2e-2,emu=None,
-        vs=None,es=np.linspace(-1.0,10.0,600),dex=None):
+def dynamical_correlator_ED_state(a0,b0,wf,e_state,blocks,delta=2e-2,
+        es=np.linspace(-1.0,10.0,600),dex=None):
     """The exact Lehmann density of one given state rather than of the dex
     manifold: sum_n M_n delta/(pi((w - (E_n - e_state))^2 + delta^2)) with
-    M_n = <wf|a0|n><n|b0|wf>, over the full spectrum, wf normalized here.
+    M_n = <wf|a0|n><n|b0|wf>, over the full spectrum in blocks, an
+    eigenblocks.BlockEigen, wf normalized here.
     dynamical_correlator_ED's equal-weight manifold average reads no state
     at all, so after set_gs() of a non-degenerate excited eigenstate, or
     with an explicit wf0=, it returned the ground state's spectrum, 2.834
@@ -503,27 +526,10 @@ def dynamical_correlator_ED_state(a0,b0,wf,e_state,delta=2e-2,emu=None,
     and has no effect: the initial state here is the one state given. It
     used to raise TypeError, so a call that works on the solved ground
     state failed after set_gs()."""
-    U = np.array(vs)
-    Uh = np.conjugate(np.transpose(U))
-    wf = np.asarray(wf).reshape(-1)
-    wf = wf/np.sqrt(np.real(np.conjugate(wf)@wf))
-    row = (np.conjugate(wf)@a0)@U # <wf|a0|n>
-    col = Uh@(b0@wf) # <n|b0|wf>
-    M = np.asarray(row).reshape(-1)*np.asarray(col).reshape(-1)
-    D = np.asarray(emu) - e_state
-    es = np.asarray(es)
-    ker = (delta/np.pi)/((es[:,None]-D[None,:])**2 + delta**2)
-    return es,ker@M
-
-
-def dynamical_sum(es,ws,delta,A,B,nex=1):
-    """Return the sum giving the dynamical correlator, i.e.
-    sum_iw(ws+i*delta) - sum_iw(ws-i*delta), averaged over the initial
-    states i<nex: dynamical_sum_thermal_closed at equal weights. A holds
-    the rows and B the columns of these states only."""
-    es = es-np.min(es) # remove minimum energy (ground state)
-    return dynamical_sum_thermal_closed(es[:nex],es,ws,delta,A[:nex],B[:,:nex],
-                                        np.full(nex,1./nex))
+    wf = np.asarray(wf).reshape(-1,1)
+    wf = wf/np.linalg.norm(wf)
+    initial = [(np.arange(len(wf)),wf,np.zeros(1),np.ones(1))]
+    return es,lehmann_density(initial,blocks,e_state,a0,b0,es,delta)
 
 
 def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
@@ -533,11 +539,11 @@ def dynamical_correlator_finite_T(h,a0,b0,T,delta=2e-2,
     (arXiv:2405.18484, Eq. before Sec. II.D):
 
         C_AB(omega) = (1/Z) sum_{n,m} exp(-beta*E_n) <n|A|m><m|B|n>
-                      * [same +-i*delta kernel dynamical_sum uses at
+                      * [same +-i*delta kernel dynamical_sum_thermal uses at
                          omega = E_m - E_n]
 
     the finite-T generalization of dynamical_correlator_ED's T=0 sum
-    (dynamical_sum's `nex`-averaged near-degenerate-ground-state sum)
+    (the equal-weight average over the levels below dex)
     to a full thermal average over every eigenstate weighted by its
     exact Boltzmann factor. Unlike thermal_vev_ex (vevtk/thermalvev.py),
     which sums over a possibly-truncated set of excited states obtained
@@ -647,12 +653,10 @@ def _add_pairs(s,ex_i,ex_j,A,B,weights):
 
 
 def dynamical_sum_thermal(ex_i,ex_j,ws,delta,A,B,weights):
-    """Thermal generalization of dynamical_sum() above: sums over *every*
-    initial state i (not just the first `nex` near-degenerate ones),
+    """The thermal Lehmann sum term by term, over *every* initial state i,
     weighting each by its own Boltzmann factor `weights[i]` (already
-    normalized to sum to 1 over the full spectrum) instead of a uniform
-    1/nex. A is (n_i,n_j) = <i|A|j>, B is (n_j,n_i) = <j|B|i>; ex_i/ex_j
-    are already expressed relative to the same shared zero (the global
+    normalized to sum to 1 over the full spectrum). A is (n_i,n_j) =
+    <i|A|j>, B is (n_j,n_i) = <j|B|i>; ex_i/ex_j are already expressed relative to the same shared zero (the global
     ground-state energy, both derived from the same `ex` in the caller)
     -- deliberately *not* independently re-zeroed against their own
     separate minima here, since ex_i and ex_j only agree on their zero

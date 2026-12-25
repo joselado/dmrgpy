@@ -10,9 +10,10 @@ charge, so nothing but the sectors that B|0> has a part in enters, and E_0
 stays the energy of |0>. The sector is needed to find |0> and for nothing
 after it. So the correlator runs on a copy of the chain without the sector
 that holds the same state with the same energy (import_mps on DMRG, the
-vector on the full space on ED). KPM keeps its own route (kpmsector.py),
-whose window is that of the sector of B|0>, and SECTOR solves its sectors
-itself.
+vector on the full space on ED). On ED, submode="ED" averages over the whole
+ground level of the sector, as it does without one. KPM keeps its own route
+(kpmsector.py), whose window is that of the sector of B|0>, and SECTOR solves
+its sectors itself.
 """
 
 import numpy as np
@@ -41,64 +42,89 @@ def changes_charge(self, name):
     return not all(keeps(op) for op in name)
 
 
-def without_sector(self, mode, submode=None):
+def without_sector(self, mode, submode=None, wf0=None):
     """A copy of the chain with no conserved sector whose ground state is
-    the one of the sector."""
+    the one of the sector, or on ED the state wf0 of the sector."""
     if submode == "EX":
         # its lowest states would be those of every sector
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
             "a pair that changes the charge needs the lowest states of "
             "another sector; submode=\"SECTOR\" sums over those")
-    wf = self.get_gs(mode=mode) # a free read on a solved chain
+    if wf0 is None: wf0 = self.get_gs(mode=mode) # free on a solved chain
     out = self.clone()
     out.set_conserved_sector()
     if mode == "DMRG":
         # a clone starts with no state: without this it would solve for the
         # global ground state
-        out.set_gs(out.import_mps(wf))
+        out.set_gs(out.import_mps(wf0))
         return out
     from .edtk.edchain import State
-    cols = self._ed_reader()._sector_cols
-    obj = out._ed_reader()
-    v = np.zeros(obj.sector_dimension(), dtype=np.asarray(wf.v).dtype)
-    v[cols] = np.asarray(wf.v).reshape(-1)
+    ed, obj = self._ed_reader(), out._ed_reader()
+    u = np.asarray(ed.state_vector(wf0, "wf0=")).reshape(-1)
+    v = np.zeros(obj.sector_dimension(), dtype=u.dtype)
+    v[ed._sector_cols] = u
     out.set_gs(State(v, obj))
     return out
 
 
-def thermal_ed(self, name, T, submode="KPM", delta=2e-2,
-               es=np.linspace(-1.0, 10.0, 600)):
+def correlator(self, mode, **kwargs):
+    """The correlator at T=0 of a pair that leaves the sector"""
+    if mode == "ED" and kwargs.get("submode") == "ED" \
+            and kwargs.get("wf0") is None:
+        from .algebra import algebra
+        ed = self._ed_reader()
+        if algebra.is_hermitian(ed.get_hamiltonian()) \
+                and ed.level_blocks() is not None:
+            kw = {k: v for k, v in kwargs.items()
+                  if k not in ("submode", "wf0")}
+            return _lehmann_ed(self, **kw)
+    # a state wf0= of the sector goes to the full space with the copy
+    wf0 = kwargs.pop("wf0", None) if mode == "ED" else None
+    return without_sector(self, mode, kwargs.get("submode"), wf0=wf0
+                          ).get_dynamical_correlator(mode=mode, **kwargs)
+
+
+def _lehmann_ed(self, name, T=0., dex=1e-5, delta=2e-2,
+                es=np.linspace(-1.0, 10.0, 600)):
+    """The exact Lehmann sum of a pair that leaves the sector: the initial
+    states are those of the sector, the ground level below dex with equal
+    weights or the thermal ensemble at T>0, and the final states those of
+    the full space"""
+    from .cvm import check_delta
+    from .edtk.dynamics import ground_level, lehmann_density
+    from .edtk.eigenblocks import all_pairs
+    check_delta(delta)
+    ed = self._ed_reader()
+    cols = ed._sector_cols
+    if T > 0.:
+        be = all_pairs(ed)
+        e0 = np.min(be.e)
+        p = np.exp(-(be.e - e0)/T)
+        initial = be.states(be.e - e0, p/np.sum(p), cols=cols)
+    else:
+        initial, e0 = ground_level(ed.level_blocks(), dex, delta,
+                                   cols=cols)
+    out = self.clone()
+    out.set_conserved_sector()
+    full = out._ed_reader()
+    A, B = (full.get_operator(x) for x in name)
+    return es, lehmann_density(initial, all_pairs(full), e0, A, B, es, delta)
+
+
+def thermal_ed(self, name, T, submode="KPM", **kwargs):
     """The correlator at T>0 on ED of a pair that leaves the sector: the
     initial states and Z are those of the sector, the final states those of
     the full space"""
     from .algebra import algebra
-    from .cvm import check_delta
-    from .edtk.dynamics import dynamical_sum_thermal_closed
-    check_delta(delta)
     if submode != "ED":
         raise NotImplementedError("get_dynamical_correlator: T>0 on ED is "
                                   "implemented for submode=\"ED\", got %r"
                                   % (submode,))
-    ed = self._ed_reader()
-    h = ed.get_hamiltonian()
-    if not algebra.is_hermitian(h):
+    if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
         raise NotImplementedError("get_dynamical_correlator: T>0 is not "
                                   "implemented for non-Hermitian Hamiltonians")
-    out = self.clone()
-    out.set_conserved_sector()
-    full = out._ed_reader()
-    cols = ed._sector_cols
-    en, v = algebra.eigh(h)
-    em, w = algebra.eigh(full.get_hamiltonian())
-    v, w = np.asarray(v), np.asarray(w)
-    A = np.asarray(v.conj().T @ (full.get_operator(name[0]).tocsr()[cols] @ w))
-    B = np.asarray(w.conj().T @ (full.get_operator(name[1]).tocsc()[:, cols]
-                                 @ v))
-    p = np.exp(-(en - en.min())/T)
-    es = np.asarray(es, dtype=float)
-    s = dynamical_sum_thermal_closed(
-        np.asarray(en), np.asarray(em), es, float(delta),
-        np.ascontiguousarray(A, dtype=complex),
-        np.ascontiguousarray(B, dtype=complex), p/p.sum())
-    return es, 1j*s/(2*np.pi)
+    if "dex" in kwargs: # the levels of T=0
+        raise TypeError("get_dynamical_correlator: dex= is the width of the "
+                        "ground level at T=0 and has no meaning at T>0")
+    return _lehmann_ed(self, name, T=T, **kwargs)

@@ -239,7 +239,8 @@ The accuracy of every method also depends on the ground state itself, so
 
 With `mode="ED", submode="ED"`, a degenerate ground state is handled by
 averaging the correlator over all the states with excitation energy below
-`dex` (default $10^{-5}$), with equal weights. This is a hard cutoff, so in
+`dex` (default $10^{-5}$), with equal weights. In a conserved sector the
+states are those of the sector. This is a hard cutoff, so in
 a scan where a level splitting crosses `dex` (a Zeeman field, for example)
 the result jumps. A warning appears when a level is close to `dex`. For a
 scan, use a small temperature instead, `T=0.01`, which weights the states
