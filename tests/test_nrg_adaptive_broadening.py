@@ -40,8 +40,8 @@ def test_one_width_per_pole_is_the_kernel_of_each_pole_alone(T):
     each pole at its own width b_k (adaptive_widths), its crossover
     included: at T = 0 with the floor below the last shell and at w = 0,
     and at T > 0 through the Fermi function of the tip, below
-    THERMAL_FAR*T, where the fixed kernel convolves too (above it see the
-    pinned pole of the next test). With r = 1 for every pole it is the
+    THERMAL_FAR*T, where the fixed kernel convolves too (above its cut see
+    the pinned pole of the next test). With r = 1 for every pole it is the
     fixed curve."""
     r = _siam(T=T)
     w, W, s = r.omega, r.weight, r.sens
@@ -69,15 +69,16 @@ def test_one_width_per_pole_is_the_kernel_of_each_pole_alone(T):
 
 
 def test_a_pinned_pole_far_above_t_is_convolved_with_the_tip():
-    """A pole pinned at 80 T (r = 1/64, so its width is b_min 80 T, about
-    one T) changes faster than the fixed kernel the cut of thermal_didv
-    assumes above 60 T: dI/dV around it is the brute-force convolution of
-    the broadened pole with -f' of the tip."""
+    """A pole pinned at 160 T (r = 1/64, so its width is b_min 160 T, a few
+    T) changes faster than the fixed kernel the cut of thermal_didv
+    assumes above 120 T at b = 0.3: dI/dV around it is the brute-force
+    convolution of the broadened pole with -f' of the tip."""
     T, b = 1e-3, 0.3
-    w, W, s = np.array([80*T]), np.array([1.0]), np.array([1/64.])
-    es = np.linspace(55*T, 105*T, 101)
+    w, W, s = np.array([160*T]), np.array([1.0]), np.array([1/64.])
+    es = np.linspace(135*T, 185*T, 101)
+    assert np.min(es) > ns._thermal_cut(b)*T
     A = ns.thermal_didv(es, w, W, T, b=b, sens=s)
-    g = np.linspace(20*T, 140*T, 48001)
+    g = np.linspace(95*T, 225*T, 52001)
     Ab = ns.broaden(g, w, W, b=b, omega0=T/4, sens=s)
     ref = np.array([np.trapezoid(Ab/(4*T*np.cosh((g - v)/(2*T))**2), g)
                     for v in es])
@@ -85,26 +86,26 @@ def test_a_pinned_pole_far_above_t_is_convolved_with_the_tip():
 
 
 def test_a_narrowed_pole_a_few_t_wide_is_convolved_with_the_tip():
-    """A pole at 70 T narrowed to just above THERMAL_FAR b T (9.2 T at
-    b = 0.15), the width the cut of the fixed kernel assumes: read without
-    the tip it was high at its peak by about (pi^2/3)(T/w)^2, 4%, and
-    dI/dV stepped at 60 T. It is narrow below NARROW_FLOOR T, so dI/dV is
-    the brute-force convolution of the broadened pole with -f' of the tip,
-    with no step at THERMAL_FAR T."""
+    """A pole at 250 T narrowed to 9.2 T at b = 0.15, above the cut of the
+    fixed kernel (240 T), which is 36 T wide there: read without the tip it
+    would be high at its peak by about (pi^2/3)(T/w)^2, 4%, with a step of
+    dI/dV at the cut. dI/dV is the brute-force convolution of the broadened
+    pole with -f' of the tip on both sides of the cut, with no step."""
     T, b = 1e-3, 0.15
-    w, W = np.array([70*T]), np.array([1.0])
-    s = np.array([1.02*ns.THERMAL_FAR*T/w[0]]) # b_k = 1.02 * 60 b T/|w|
-    assert ns._narrow_poles(w, b, T/4, s, ns.B_MIN, T)[0]
-    es = np.concatenate([np.linspace(55*T, 105*T, 101),
-                         ns.THERMAL_FAR*T*np.array([1 - 1e-12, 1.0])])
+    cut = ns._thermal_cut(b)*T
+    w, W = np.array([250*T]), np.array([1.0])
+    s = np.array([9.2*T/(b*w[0])])
+    assert ns._narrow_poles(w, b, T/4, s, ns.B_MIN, T)[0] and w[0] > cut
+    es = np.concatenate([np.linspace(225*T, 285*T, 121),
+                         cut*np.array([1 - 1e-12, 1.0])])
     A = ns.thermal_didv(es, w, W, T, b=b, sens=s)
-    g = np.linspace(10*T, 150*T, 56001)
+    g = np.linspace(180*T, 330*T, 60001)
     Ab = ns.broaden(g, w, W, b=b, omega0=T/4, sens=s)
     ref = np.array([np.trapezoid(Ab/(4*T*np.cosh((g - v)/(2*T))**2), g)
                     for v in es])
     peak = np.max(ref)
     assert np.max(np.abs(A - ref)) < 1e-4*peak
-    assert abs(A[-1] - A[-2]) < 1e-6*peak # no step at THERMAL_FAR T
+    assert abs(A[-1] - A[-2]) < 1e-6*peak # no step at the cut
 
 
 @pytest.mark.parametrize("b", [0.1, 0.6])
