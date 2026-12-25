@@ -4,12 +4,44 @@ import numpy as np
 from .excited import gram_smith
 
 # The largest penalty sector_gap tries, in units of the energy scale of H
-# (groundstate.energy_scale, the sum of the magnitudes of its coefficients,
-# which bounds its spectral range by twice itself). For a charge A with
+# (_penalty_scale, the sum of the magnitudes of its coefficients, which
+# bounds its spectral range by twice itself). For a charge A with
 # integer spectrum that commutes with H, a penalty above twice the scale
 # already makes the target sector the lowest; this leaves one doubling of
 # margin.
 PENALTY_SCALE_LIMIT = 4.0
+
+
+# Numbers of particles, whose products have integer eigenvalues too, and the
+# smallest part of its largest coefficient that the spacing of a charge is.
+_NUMBERS = frozenset(("N","density","Nup","Ndn","Ntot","Nupdn"))
+SPACING_TOL = 1e-3
+
+
+def charge_spacing(A):
+    """The spacing of the eigenvalues of a charge A = sum_i c_i Q_i + const,
+    Q_i the Sz of a site or a product of numbers of particles: the largest g
+    of which every c_i is a multiple. None for another A, and for
+    coefficients with no common divisor above SPACING_TOL of the largest."""
+    from .multioperatortk.canonical import canonical_dict
+    from .multioperatortk.staticoperator import symbolic
+    A = symbolic(A)
+    if not hasattr(A,"op"): return None
+    cs = []
+    for fs,c in canonical_dict(A).items():
+        fs = [f for f in fs if f[0]!="Id"]
+        if not fs: continue # a constant moves no spacing
+        pair = (len(fs)==2 and fs[0][1]==fs[1][1] and (fs[0][0],fs[1][0]) in
+                (("Cdag","C"),("Cdagup","Cup"),("Cdagdn","Cdn")))
+        if not (pair or (len(fs)==1 and fs[0][0]=="Sz")
+                or all(f[0] in _NUMBERS for f in fs)): return None
+        if abs(complex(c).imag)>1e-12*abs(c): return None
+        cs.append(abs(complex(c)))
+    if not cs: return None
+    g,cmax = cs[0],max(cs)
+    for c in cs[1:]: # Euclid, on real numbers
+        while c>1e-8*cmax: g,c = c,abs(g-c*round(g/c))
+    return g if g>SPACING_TOL*cmax else None
 
 
 def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
@@ -28,13 +60,19 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
     sector of a conserved charge with integer spectrum is already the
     lowest; past it a RuntimeError names the <A> reached.
 
-    The spacing of the eigenvalues of A is taken as 1, or as |d| when d is
-    below 1 (a density N/L with d=1/L): a spacing much below that is not
-    resolved, so an integer charge is the best choice."""
-    if 0<abs(d)<1: # in units of d, where every tolerance below is meant
-        A = (1.0/abs(d))*A
-        if lagrange is not None: lagrange = lagrange*d**2
-        d = np.sign(d)
+    The spacing of the eigenvalues of A is read from A when it is a sum of
+    Sz and of numbers of particles (charge_spacing), so a density N/L with
+    d = k/L gives the gap of N with d = k. For another A it is taken as 1,
+    or as |d| when d is below 1, and a spacing much below that is not
+    resolved."""
+    # in units of the spacing, where every tolerance below is meant
+    unit = charge_spacing(A)
+    if unit is None: unit = abs(d) if 0<abs(d)<1 else 1.0
+    if unit!=1.0:
+        A = (1.0/unit)*A
+        if lagrange is not None: lagrange = lagrange*unit**2
+        d = d/unit
+        if abs(d-np.round(d))<1e-6: d = np.round(d)
     mbo = self.copy() # copy the object
     e0 = mbo.gs_energy(mode=mode) # ground state energy
     n0 = mbo.vev(A,mode=mode).real # expectation value in the ground state
@@ -44,8 +82,8 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
                 "A (<A> = %.6g, variance %.3g), so its sector is ambiguous: "
                 "the ground level is degenerate between sectors, A does not "
                 "commute with H, or the solve did not converge"
-                % (n0,var),stacklevel=2)
-    return _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode)
+                % (n0*unit,var*unit**2),stacklevel=2)
+    return _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode,unit)
 
 
 def _penalty_start(mbo,e0):
@@ -74,16 +112,15 @@ def _penalty_start(mbo,e0):
     return float(np.median(c)) if c else 1.0
 
 
-def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode):
+def _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode,unit=1.0):
     """The penalty loop of sector_gap, on the copy mbo whose ground state
-    has energy e0 and <A> = n0."""
-    from . import groundstate
+    has energy e0 and <A> = n0. unit*A is the charge of the caller."""
     from .multioperatortk.staticoperator import symbolic
     h0 = symbolic(mbo.hamiltonian) # get the Hamiltonian
     if lagrange is None: lagrange = _penalty_start(mbo,e0)
     # the scale of h0, read before the penalty is added to it
-    lam_max = PENALTY_SCALE_LIMIT*groundstate.energy_scale(mbo,e0)
-    _penalty_energy(mbo,h0,A,n0+d,lagrange,lam_max,info,mode)
+    lam_max = PENALTY_SCALE_LIMIT*_penalty_scale(mbo,e0)
+    _penalty_energy(mbo,h0,A,n0+d,lagrange,lam_max,info,mode,unit)
     # <h0> and not the energy of the penalized H, which holds the penalty
     # when n0+d is not exactly an eigenvalue of A
     e1 = mbo.vev(h0,mode=mode).real
@@ -118,12 +155,13 @@ def _is_mixture(mbo,h1,A,e1,n1,tol,mode):
     return mbo.vev(h1,wf=phi,mode=mode).real<float(np.real(e1))+tol
 
 
-def _penalty_energy(mbo,h0,A,target,lagrange,lam_max,info,mode):
+def _penalty_energy(mbo,h0,A,target,lagrange,lam_max,info,mode,unit=1.0):
     """The lowest energy of h0 + lagrange*(A-target)^2 once its lowest
     state has <A> within 0.1 of target, lagrange doubled up to lam_max.
     Leaves the penalized Hamiltonian on mbo. With pairing the sectors
     target-1 and target+1 can lie below the target one, and a mixture of
-    them has <A> = target too (_is_mixture), and is refused below lam_max."""
+    them has <A> = target too (_is_mixture), and is refused below lam_max.
+    unit*A is the charge of the caller, for the message."""
     B = A - target # operator for the Lagrange multiplier
     while True:
       h1 = h0 + lagrange*B*B # define a Hamiltonian that has a minimum at +d VEV
@@ -141,7 +179,8 @@ def _penalty_energy(mbo,h0,A,target,lagrange,lam_max,info,mode):
                   "Either the target is not an eigenvalue of A, A does not "
                   "commute with H, or the solve did not converge (raise "
                   "nsweeps or maxm)."
-                  % (target,lagrange,PENALTY_SCALE_LIMIT,n1))
+                  % (target*unit,lagrange/unit**2,PENALTY_SCALE_LIMIT/unit**2,
+                     n1*unit))
       lagrange = min(2*lagrange,lam_max) # twice as big, up to the bound
 
 

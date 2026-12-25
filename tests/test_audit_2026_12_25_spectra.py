@@ -61,6 +61,25 @@ def test_distribution_of_a_non_hermitian_operator_is_refused(mode):
         sc.get_distribution(X=sc.Sz[0]+0.05j*sc.Sz[1], mode=mode)
 
 
+def test_sector_gap_of_a_charge_of_any_spacing(version, mode):
+    """E0(N+k)-E0(N) of free fermions, with the particle number in units of
+    u: the penalty and the tolerance follow the spacing of u N"""
+    _skip(version)
+    n = 8
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    t = 0.6 + 0.1*np.arange(n-1)
+    h = np.diag(3.0 + 0.1*np.arange(n)) - np.diag(t, 1) - np.diag(t, -1)
+    h[0, 0] = -1.0
+    fc.set_hamiltonian(sum(h[i, j]*fc.Cdag[i]*fc.C[j] for i in range(n)
+                           for j in range(n) if h[i, j] != 0))
+    e = np.linalg.eigvalsh(h) # one level is occupied
+    assert e[0] < 0 < e[1]
+    cases = [(1/n, 7), (0.05, 6), (0.4, 3)]
+    for u, k in cases if mode == "ED" else cases[:1]:
+        out = gap.sector_gap(fc, u*sum(fc.N)+0.3, d=k*u, mode=mode)
+        assert out == pytest.approx(np.sum(e[1:k+1]), abs=1e-6)
+
+
 def test_energy_filter_of_a_band_narrower_than_the_line(version):
     """kpm_energy_truncate on a narrow band and on one energy level: the
     line has the width delta, as without the filter"""
