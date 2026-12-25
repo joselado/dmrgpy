@@ -91,3 +91,33 @@ def test_sparse_lindbladian_is_the_dense_one(monkeypatch, symmetric):
     if not symmetric:
         assert lam.real == pytest.approx(dense[:10].real, abs=1e-8)
         assert m1 == pytest.approx(m0, abs=1e-8)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_fine_steps_do_not_leave_the_sector_of_the_start(backend):
+    """Two flipped spins of eight, Sz = 2, at nsteps=16: the rounding on the
+    levels of the other sectors, down to 1.54 below, stays small. It ended in
+    the ground state"""
+    n = 8
+    sc = _spins(n, backend)
+    sc.set_hamiltonian(sum((1. if i in (1, 6) else -1.)*sc.Sz[i]
+                           for i in range(n)))
+    wf = sc.get_gs()
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+            for i in range(n-1))
+    sc.set_hamiltonian(h)
+    _, vals = sc.evolve_imaginary_time_and_measure([h, sum(sc.Sz)], wf, 100.,
+                                                   nsteps=16)
+    # the sector of two flipped spins, from bit strings
+    pairs = [(i, j) for i in range(n) for j in range(i+1, n)]
+    H = np.zeros((len(pairs),)*2)
+    for a, p in enumerate(pairs):
+        up = [-0.5 if i in p else 0.5 for i in range(n)]
+        for i in range(n-1):
+            H[a, a] += up[i]*up[i+1]
+            if (i in p) != (i+1 in p):
+                q = tuple(sorted({i, i+1}.symmetric_difference(p)))
+                H[pairs.index(q), a] += 0.5
+    assert vals[-1, 1].real == pytest.approx(2., abs=1e-5)
+    assert vals[-1, 0].real == pytest.approx(np.linalg.eigvalsh(H)[0],
+                                             abs=1e-5)
