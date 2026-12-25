@@ -187,7 +187,8 @@ class StartShell(object):
     Josephson current of nrgpairing.junction_poles).
 
     down (None by default) is set by fermion_impurity_shell when the spin
-    flip is not a symmetry of the shell, as in a magnetic field: {name of
+    flip is not a symmetry of the shell with its operators, as in a magnetic
+    field (staggered also): {name of
     a spin-up operator: (blocks, shift, anti) of its spin-down partner},
     without the operators whose partner is not known. impurity_didv and
     nrgpairing.junction_poles sum both spins then, instead of twice the
@@ -5793,8 +5794,9 @@ FLIP_BATH_TOL = 1e-8 # and only when the moments of the bath orbitals agree
 # field the spectra of 2Sz and -2Sz are equal, by a spin flip that also
 # exchanges two orbitals, while the bath orbital is not symmetric
 FLIP_MOMENTS = 12 # polynomials of the energy in those moments
-FLIP_MIX = (1.0, 0.7548776662466927, 0.5698402909980532) # the weights of
-# the bath orbitals in their combination, with no simple ratio
+FLIP_MIX = (1.0, 0.7548776662466927, 0.5698402909980532,
+            0.4301597090019468) # the weights of the bath orbitals (and of a
+# tip) in their combination, with no simple ratio
 
 
 def _flip_defect(E, baths):
@@ -6599,6 +6601,20 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
     if any(a is None for a in anti.values()):
         anti = None
     partner = None
+    if not broken and frame is None and not even_ops:
+        # a flip that also exchanges two orbitals keeps the shell and its
+        # baths and not a tip on one of them (a staggered field): the tip
+        # joins the baths in the same check
+        baths = [Fx for Fx in (Fs, Fs2, Fs3) if Fx is not None]
+        for name in ops:
+            if name not in down or shift[name] != (1, 1):
+                continue
+            tip = {1: {(lo, up): M.T for (up, lo), M in opsb[name].items()},
+                   -1: {(lab_of(lo), lab_of(up)): M for (lo, up), M
+                        in cutb(_as_blocks(down[name]), -1).items()}}
+            if _flip_defect(Es, [tip] + baths) > FLIP_BATH_TOL:
+                broken = True
+                break
     if broken and frame is None and not even_ops:
         partner = {name: ({(lab_of(up), lab_of(lo)): M.T for (lo, up), M
                            in cutb(_as_blocks(down[name]), -1).items()},
