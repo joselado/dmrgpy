@@ -187,6 +187,11 @@ def test_a_time_too_short_for_the_broadening_is_warned():
         off = np.max(np.abs(y-exact))/np.max(np.abs(exact))
         assert off > 0.3 if short else off < 0.01
         assert ("too short" in w) == short
+    sc = _heisenberg(4, "python") # the parzen window ends at zero
+    _, w = _caught(sc.get_dynamical_correlator, mode="ED", submode="TD",
+                   name=(sc.Sz[0], sc.Sz[0]), es=es, delta=0.3, nt=80,
+                   damping="parzen", predict=False)
+    assert "too short" in w
     sc = _heisenberg(4, "python") # tmax = 3 dt is three steps
     kw = dict(submode="TDZ", name=(sc.Sz[0], sc.Sz[0]), es=es, delta=1.0,
               dt=0.1)

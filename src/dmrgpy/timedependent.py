@@ -1557,8 +1557,10 @@ def short_series_error(ts,cs,y,delta,damping,predict,transform):
     On 400 random sets of 1 to 60 lines with delta*T of 0.3 to 4.5, all but
     7 of the 119 predicted curves more than 5e-2 off were seen, and 13 of the
     201 below 1.7e-2 were too; without prediction the error is the tail of
-    the damping itself."""
-    tail = float(_damping_window(ts,delta,damping=damping)[-1])
+    the damping itself. The "parzen" window is zero at the last time of any
+    series, so what counts there is its exp(-delta*t)."""
+    tail = float(_damping_window(ts,delta,
+                 damping="exp" if damping=="parzen" else damping)[-1])
     peak = np.max(np.abs(y),initial=0.0)
     if tail<=WINDOW_TAIL[bool(predict)] or not peak>0.0: return 0.0
     if predict:
