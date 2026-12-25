@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from . import mps
 import warnings
 import numpy as np
@@ -674,10 +675,14 @@ def check_product_bound(self,out):
         arrays.append(a)
     old = self.wf0
     start = mpsinterop.from_arrays(self,arrays)
-    self._session.set_wavefunction(_expanded_product(self,start,e))
-    new = self._session.gs_energy(skip_dmrg=False)
     msg = ("gs_energy: the solve in the sector ended at %.10g, above the "
         "product state of the sector at %.10g: " % (out0,e))
+    try:
+        self._session.set_wavefunction(_expanded_product(self,start,e))
+        new = self._session.gs_energy(skip_dmrg=False)
+    except (RuntimeError,ValueError,NotImplementedError) as exc:
+        new = np.inf # the first solve is kept
+        msg += "The solve from that state failed ("+str(exc)+"). "
     msg += ("H conserves a charge that the sector does not fix, and the "
         "sweeps stayed in a wrong block of it. " if extra else
         "the sweeps stayed in a local minimum. ")
@@ -1767,11 +1772,11 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
                       maxdepth=maxdepth-1) # execute again
           finally:
               self._gs_refining = refining
-          mpo_cap = max(self.maxm,self.mpomaxm) # what the refined solve built H with
-          self.maxm = maxm
-          self.nsweeps = nsweeps # restore
-          self.noise = noise
-          self.bond_ramp = ramp
+              mpo_cap = max(self.maxm,self.mpomaxm) # what the refined solve built H with
+              self.maxm = maxm
+              self.nsweeps = nsweeps # restore
+              self.noise = noise
+              self.bond_ramp = ramp
           self.computed_gs = True # ground state has been computed
           self._gs_solver_key = solver_key(self) # ...under these parameters
           # The session holds the refined state and its energy, and H built
@@ -1952,13 +1957,36 @@ def _nh_solver_keywords(kwargs):
     return {k:v for k,v in kwargs.items() if k in read}
 
 
+@contextmanager
+def _kept_on_error(self):
+    """A solve that does not end (an error of the session, a KeyboardInterrupt)
+    leaves the chain with the state it held, on the session too. A sweep runs
+    in place there, so the session was left with a half swept state or with
+    none, and the next correlator measured that one, or a new ground state,
+    where vev() measured the state of the chain."""
+    old = {k:self.__dict__[k] for k in ("wf0","e0","computed_gs",
+            "gs_certificate","skip_dmrg_gs","gs_from_file","_gs_injected",
+            "_gs_supplied","_gs_solver_key","_gs_sweeps_unconverged",
+            "_gs_sector_wrong") if k in self.__dict__}
+    current = gs_is_current(self)
+    try: yield
+    except BaseException:
+        self.__dict__.update(old)
+        if _on_session(self):
+            if current and self.wf0 is not None:
+                self._session.set_wavefunction(
+                        detached_copy(self.wf0).cpp_handle)
+            else: self._session.clear_wavefunction()
+        raise
+
+
 def gs_energy(self,**kwargs):
     check_dmrg_method(self) # "CBE" exists on "python" only
     # a chain with no Hamiltonian is refused, naming set_hamiltonian(),
     # inside is_hermitian() (require_hamiltonian())
     if self.is_hermitian(self.hamiltonian): # put a check for Hermitian
         if self.itensor_version in (2,3,"python"): # C++ or pure-Python version
-            return gs_energy_single(self,**kwargs)
+            with _kept_on_error(self): return gs_energy_single(self,**kwargs)
         elif self.itensor_version=="julia_live":
             return _gs_energy_julia(self,**kwargs)
         else: raise NotImplementedError("gs_energy is not implemented for "

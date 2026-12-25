@@ -45,6 +45,44 @@ def charge_spacing(A):
     return (g,cmax) if g>SPACING_TOL*cmax else None
 
 
+# Solves of one Hamiltonian, each from the state of the one before, that a
+# gap makes until the energy settles (_solve).
+GAP_SOLVES = 8
+
+
+def _solve(mbo,mode,warn=True):
+    """The ground-state energy of mbo, swept on from its state while the
+    sweeps still move the energy. A gap compares particle numbers whose
+    energies differ by little next to the top of a spectrum of bosons, and
+    one schedule of v3 can leave a mixture of them."""
+    from contextlib import nullcontext
+    from . import groundstate
+    # a solve that is followed by another one does not warn; in a sector the
+    # checks of its blocks do
+    sector = getattr(mbo,"conserved_sector",None)
+    with nullcontext() if sector else groundstate.seed_solve(mbo):
+        e = mbo.gs_energy(mode=mode)
+        for _ in range(GAP_SOLVES-1):
+            if _settled(mbo): break
+            e = mbo.gs_energy(mode=mode,reconverge=True)
+    if warn and not sector: _warn_unsettled(mbo)
+    return e
+
+
+def _settled(mbo):
+    """Whether more sweeps are of no use: the energy converged, or the bond
+    dimension limits it, or the solve has no certificate"""
+    c = getattr(mbo,"gs_certificate",None)
+    return (c is None or c["converged"] is not False
+            or bool(c["truncation_limits"]))
+
+
+def _warn_unsettled(mbo):
+    from . import groundstate
+    if getattr(mbo,"gs_certificate",None) is not None:
+        groundstate.check_gs_convergence(mbo)
+
+
 def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
     """Compute a gap in a sector that commutes with the Hamiltonian:
     E0(<A>+d) - E0(<A>), the lowest energy of h0 + lagrange*(A-<A>-d)^2
@@ -74,7 +112,7 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
         d = d/unit
         if abs(d-np.round(d))<1e-6: d = np.round(d)
     mbo = self.clone() # copy the object
-    e0 = mbo.gs_energy(mode=mode) # ground state energy
+    e0 = _solve(mbo,mode) # ground state energy
     n0 = mbo.vev(A,mode=mode).real # expectation value in the ground state
     var = mbo.vev(A*A,mode=mode).real-n0**2 # zero for an eigenstate of A
     if var>MIXED_N_TOL:
@@ -155,7 +193,7 @@ def _is_mixture(mbo,h1,A,e1,n1,tol,mode):
     sectors of an A that H conserves: A has a variance in it, and (A-n1)|psi>
     has the energy e1 too. Where H does not conserve A, as in a
     superconductor, that second state is higher."""
-    if mbo.vev(A*A,mode=mode).real-n1**2<1e-1: return False
+    if mbo.vev(A*A,mode=mode).real-n1**2<MIXED_N_TOL: return False
     phi = mbo.applyoperator(A-n1,mbo.get_gs(mode=mode),mode=mode)
     return mbo.vev(h1,wf=phi,mode=mode).real<float(np.real(e1))+tol
 
@@ -171,11 +209,17 @@ def _penalty_energy(mbo,h0,A,target,lagrange,lam_max,info,mode,unit=1.0):
     while True:
       h1 = h0 + lagrange*B*B # define a Hamiltonian that has a minimum at +d VEV
       mbo.set_hamiltonian(h1) # set the new Hamiltonian
-      e1 = mbo.gs_energy(mode=mode) # lowest energy with the penalty
+      e1 = _solve(mbo,mode,warn=False) # lowest energy with the penalty
       n1 = mbo.vev(A,mode=mode).real # expectation value in that state
       if abs(n1-target)<1e-1:
-          if lagrange>=lam_max or not _is_mixture(mbo,h1,A,e1,n1,
-                  1e-3*lam_max/PENALTY_SCALE_LIMIT,mode): return e1
+          # a mixture of sectors that the sweeps do not separate has an
+          # energy of neither, and a larger penalty separates them
+          stuck = (not _settled(mbo) and
+                   mbo.vev(A*A,mode=mode).real-n1**2>MIXED_N_TOL)
+          if lagrange>=lam_max or not (stuck or _is_mixture(mbo,h1,A,e1,n1,
+                  1e-3*lam_max/PENALTY_SCALE_LIMIT,mode)):
+              if not getattr(mbo,"conserved_sector",None): _warn_unsettled(mbo)
+              return e1
       if info: print("Not found yet, recomputing",target,n1)
       if lagrange>=lam_max:
           raise RuntimeError("sector_gap: the target <A> = %.6g was not "
@@ -276,10 +320,10 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
     if charge in sector:
         n0 = sector[charge]
         _check_target(n0,d,nmax)
-        e0 = self.clone().gs_energy(mode=mode)
+        e0 = _solve(self.clone(),mode)
         return _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge)
     mbo = self.clone()
-    e0 = mbo.gs_energy(mode=mode)
+    e0 = _solve(mbo,mode)
     n0 = mbo.vev(Q,mode=mode).real
     _check_target(int(round(n0)),d,nmax)
     if not sector: # the penalty route
@@ -328,5 +372,5 @@ def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge="Nf"):
     for t in targets:
         c = self.clone()
         c.set_conserved_sector(**t)
-        energies.append(c.gs_energy(mode=mode))
+        energies.append(_solve(c,mode))
     return float(np.real(min(energies)-e0))
