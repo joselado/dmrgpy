@@ -138,18 +138,28 @@ def evolve_and_measure(self,h,operator=None,**kwargs):
     one = multioperator.identity()
     return evolution_ABC(self,h,A=one,B=operator,C=one,**kwargs)
 
-def thermal_evolve_and_measure(self,h,operator,T,nt,dt):
+def thermal_evolve_and_measure(self,h,operator,T,nt,dt,A=None,full=None):
     """Tr[rho(0) e^{iht} O e^{-iht}] on the times of evolve_and_measure, with
     rho(0) = e^{-H/T}/Z for H the Hamiltonian of this object and h Hermitian.
     Everything is written in the eigenbasis of h, where the evolution is one
-    phase per matrix element, so there is no error in dt."""
+    phase per matrix element, so there is no error in dt.
+
+    With an operator A, rho(0) is A e^{-H/T}/Z A^dagger. When A or O leaves
+    the sector of this object, full is the ED object of the whole space,
+    where the states of the sector are placed."""
     from ..algebra import algebra
     (es,vs) = self.get_diagonalized_hamiltonian()
     p = np.exp(-(es-np.min(es))/T) # Boltzmann weights
     p = p/np.sum(p)
+    vs = np.asarray(vs)
+    if full is not None:
+        v = np.zeros((full.sector_dimension(),vs.shape[1]),dtype=vs.dtype)
+        v[self._sector_cols] = vs
+        self,vs = full,v
+    if A is not None: vs = np.asarray(self.MO2matrix(A)@vs)
     (e,w) = algebra.eigh(self.MO2matrix(h))
     w = np.asarray(w)
-    r = np.conjugate(w.T)@np.asarray(vs)
+    r = np.conjugate(w.T)@vs
     rho = (r*p)@np.conjugate(r.T)
     O = np.conjugate(w.T)@(self.MO2matrix(operator)@w)
     M = rho*np.asarray(O).T

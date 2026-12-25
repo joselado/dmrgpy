@@ -41,16 +41,27 @@ def changes_charge(self, name):
     return not all(keeps(op) for op in name)
 
 
-def without_sector(self, mode, submode=None):
+def require_conserved(self, ops, what):
+    """Raise unless every operator of ops keeps the charges the sector of the
+    chain fixes"""
+    names = tuple(sorted(getattr(self, "conserved_sector", None) or {}))
+    for x in ops if names else ():
+        if chargetk.multioperator_charge(self, x, names) != (0,)*len(names):
+            raise ValueError("%s has to conserve the sector %s"
+                             % (what, self.conserved_sector))
+
+
+def without_sector(self, mode, submode=None, wf=None):
     """A copy of the chain with no conserved sector whose ground state is
-    the one of the sector."""
+    the one of the sector, or the state wf of the sector."""
     if submode == "EX":
         # its lowest states would be those of every sector
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
             "a pair that changes the charge needs the lowest states of "
             "another sector; submode=\"SECTOR\" sums over those")
-    wf = self.get_gs(mode=mode) # a free read on a solved chain
+    if wf is None:
+        wf = self.get_gs(mode=mode) # a free read on a solved chain
     out = self.clone()
     out.set_conserved_sector()
     if mode == "DMRG":
@@ -59,10 +70,12 @@ def without_sector(self, mode, submode=None):
         out.set_gs(out.import_mps(wf))
         return out
     from .edtk.edchain import State
-    cols = self._ed_reader()._sector_cols
+    ed = self._ed_reader()
+    cols = ed._sector_cols
     obj = out._ed_reader()
-    v = np.zeros(obj.sector_dimension(), dtype=np.asarray(wf.v).dtype)
-    v[cols] = np.asarray(wf.v).reshape(-1)
+    x = np.asarray(ed.state_vector(wf, "wf=")).reshape(-1)
+    v = np.zeros(obj.sector_dimension(), dtype=x.dtype)
+    v[cols] = x
     out.set_gs(State(v, obj))
     return out
 

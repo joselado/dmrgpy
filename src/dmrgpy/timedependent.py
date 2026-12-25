@@ -708,12 +708,36 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
 
 
 def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
-        h=None,**kwargs):
+        h=None,T=0.,**kwargs):
     """Apply A, evolve and measure: <wf|A^dagger e^{iht} B e^{-iht} A|wf>.
-    nt, dt and h are forwarded to both modes, as in evolve_and_measure."""
+    nt, dt and h are forwarded to both modes, as in evolve_and_measure.
+
+    T>0 takes the thermal state of the chain's Hamiltonian instead of wf (its
+    ground state by default) and returns Tr[rho A^dagger e^{iht} B e^{-iht} A]
+    (thermalmps.evolve_and_measure).
+
+    In a conserved sector A and B may change the charge, as a pair of
+    get_dynamical_correlator does: wf, or the thermal state, is that of the
+    sector, and h has to conserve it."""
     if A is None: A = multioperator.identity()
     if B is None: B = multioperator.identity()
+    if T!=0.:
+        if wf is not None:
+            raise ValueError("evolution_ABA: wf= and T>0 exclude each other")
+        from . import thermalmps
+        if h is None: h = self.hamiltonian
+        if T>0. and hasattr(self,"_thermal_chain"): # a Spinon_Chain
+            self = self._thermal_chain(T)
+        return thermalmps.evolve_and_measure(self,operator=B,T=T,nt=nt,dt=dt,
+                h=h,start=A,mode=self.get_mode(mode=mode),**kwargs)
     mode = _solver(self,mode,wf)
+    from . import sectorpair
+    if sectorpair.changes_charge(self,(A,B)):
+        # the same state on a copy without the sector
+        if h is None: h = self.hamiltonian
+        sectorpair.require_conserved(self,(h,),"evolution_ABA: h=")
+        self = sectorpair.without_sector(self,mode,wf=wf)
+        wf = None
     if mode=="DMRG":
         if wf is None: wf = self.get_gs() # get ground state
         wfA = A*wf # apply the operator
