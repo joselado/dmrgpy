@@ -3542,6 +3542,11 @@ held is not a solve's own (a state set with `set_wavefunction()`). The
 check reads the energy change over the last sweep, dE, and warns with a
 `RuntimeWarning` when dE is above `GS_SWEEP_TOL` = 1e-9 of the energy
 scale of H, the sum of the magnitudes of its non-constant coefficients.
+Where the diagonal terms are more than ten times those that move something
+(a charge penalty, a very large U), the tolerance is 1e-9 of ten times the
+moving terms, and not less than 1e-12 of the full scale
+(`groundstate.sweep_tolerance`, 2026-12-25), since such a term says nothing
+about the levels that the sweeps have to resolve.
 The energy and the state are returned anyway. The warning names
 `nsweeps`. It names `maxm` instead when the local energies of the last
 sweep spread over more than ten times dE: then the truncation moves the

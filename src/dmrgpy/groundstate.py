@@ -280,6 +280,13 @@ def warn_unconverged(self):
 # (check_gs_convergence): the energy change over the last sweep, relative to
 # the energy scale of H, above which the solve warns naming nsweeps.
 GS_SWEEP_TOL = 1e-9
+# A large diagonal term (a charge penalty, a large U) enters the energy scale
+# of H and not the levels that the sweeps have to resolve, so the tolerance is
+# relative to at most MOVING_SHARE times the coefficients of the terms that
+# move something (sweep_tolerance). Not below SWEEP_TOL_FLOOR of the full
+# scale, where the change of the energy is the rounding of the sweeps.
+MOVING_SHARE = 10.0
+SWEEP_TOL_FLOOR = 1e-12
 # The estimate of what the truncation leaves on the energy, relative to the
 # same scale, above which the solve warns naming maxm. The estimate is the
 # spread of the local energies over the last sweep, what one cut costs, times
@@ -326,6 +333,23 @@ def energy_scale(self,e0=None):
     return max(abs(float(np.real(e0))) if e0 is not None else 0.0,1e-300)
 
 
+def sweep_tolerance(self,scale):
+    """The tolerance of the sweep check, relative to scale = energy_scale():
+    GS_SWEEP_TOL, or less where the diagonal terms of H are more than
+    MOVING_SHARE times those that move something. With couplings of order 1
+    and a penalty P*(Sz_tot-m)^2 on 8 sites, 1e-9 of the scale is 6e-5 at
+    P=1e3: v3 ended a gap (0.25) above the ground state while its energy
+    still moved by 5e-5 per sweep, and said nothing. An H that is diagonal,
+    or given as an MPO, keeps GS_SWEEP_TOL."""
+    from .multioperatortk.canonical import is_diagonal
+    terms = getattr(self.hamiltonian,"op",None) or []
+    moving = sum(abs(complex(t[0])) for t in terms
+                 if not all(is_diagonal(f[0]) for f in t[1:]))
+    if not moving>0.0: return GS_SWEEP_TOL
+    return min(GS_SWEEP_TOL,max(GS_SWEEP_TOL*MOVING_SHARE*moving/scale,
+                                SWEEP_TOL_FLOOR))
+
+
 def sweep_certificate(self,record,e0=None):
     """The certificate of a Hermitian ground-state solve, from the session's
     sweep record (gs_sweep_record()): one dict per sweep with the energy
@@ -333,7 +357,8 @@ def sweep_certificate(self,record,e0=None):
     largest truncation error and its maxdim.
 
     The check is the energy change over the last sweep, dE, relative to
-    energy_scale(): converged when dE <= GS_SWEEP_TOL*scale. A solve of one
+    energy_scale(): converged when dE <= tol*scale, with tol of
+    sweep_tolerance(), GS_SWEEP_TOL for most H. A solve of one
     sweep has no dE and is not judged. truncation_limits says that the
     local energies of the last sweep spread over more than ten times dE,
     so that the truncation, not the number of sweeps, is what moves the
@@ -351,13 +376,14 @@ def sweep_certificate(self,record,e0=None):
     scale = energy_scale(self,e0 if e0 is not None else last["energy"])
     cert = dict(nsweeps=len(rec),energy=float(last["energy"]),
                 spread=spread,truncerr=float(last["truncerr"]),
-                maxdim=int(last["maxdim"]),scale=scale,tol=GS_SWEEP_TOL,
+                maxdim=int(last["maxdim"]),scale=scale,
+                tol=sweep_tolerance(self,scale),
                 dE=None,converged=None,truncation_limits=None,
                 error=None,truncated=None)
     if len(rec)>=2:
         dE = abs(float(last["energy"])-float(rec[-2]["energy"]))
         cert["dE"] = dE
-        cert["converged"] = bool(dE<=GS_SWEEP_TOL*scale)
+        cert["converged"] = bool(dE<=cert["tol"]*scale)
         cert["truncation_limits"] = bool(spread>10.0*dE)
         cert["error"] = spread*max(1.0,self.ns/TRUNCATION_SITES)
         cert["truncated"] = bool(cert["error"]>GS_TRUNCATION_TOL*scale)
