@@ -1223,9 +1223,16 @@ def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
     with the length of the chain. The terms that touch B are not enough:
     they miss a site that couples weakly to a wide band.
 
-    0 when B|GS> has no inelastic part, and on DMRG when H or the pair
-    have no terms, which the evolution itself refuses. An H set as an MPO
-    is read by its terms, as the evolution does."""
+    A state that is not an eigenstate (set_gs(), wf0=) has no elastic
+    line: the part of B|GS> along |GS> has lines too, those of <GS|e^{-iHt}|GS>.
+    R is then the larger of the value above, taken on the rest of B|GS>,
+    and the one of the whole B|GS>. On an eigenstate the second is never
+    the larger. On DMRG it is taken for a state that is not a solve
+    (groundstate.state_supplied).
+
+    0 when B|GS> has no lines but the elastic one, and on DMRG when H or
+    the pair have no terms, which the evolution itself refuses. An H set as
+    an MPO is read by its terms, as the evolution does."""
     if mode!="ED" and not all(isinstance(o,multioperator.MultiOperator)
                   for o in [pair[0],pair[1],symbolic(self.hamiltonian)]):
         return 0.0
@@ -1235,28 +1242,46 @@ def excitation_reach(self,pair,mode="DMRG",wf0=None,e0=None):
         ed = self.get_ED_obj()
         if wf0 is None: wf0 = ed.get_gs_array()
         wf0 = np.asarray(getattr(wf0,"v",wf0)).reshape(-1)
-        if e0 is None: e0 = ed.lowest_energy()
         H = ed.get_hamiltonian()
+        if e0 is None: e0 = np.vdot(wf0,H@wf0)/np.vdot(wf0,wf0)
+        eigenstate = False # not known, and the general form costs little
         def start(o): return np.asarray(ed.get_operator(o)@wf0).reshape(-1)
         def step(v): return np.asarray(H@v).reshape(-1) - e0*v
         def dot(v,w): return complex(np.vdot(v,w))
     else:
+        from .groundstate import state_supplied
         wf0 = self.get_gs()
+        eigenstate = not state_supplied(self)
         Hop = self.toMPO(symbolic(self.hamiltonian) - self.e0)
         def start(o): return self.toMPO(o)*wf0
         def step(v): return Hop*v
         def dot(v,w): return complex(v.dot(w))
+    def power(v): # (H-E0)^k v
+        for _ in range(REACH_ORDER): v = step(v)
+        return v
+    def reach(num,norm): return (max(num,0.0)/norm)**(0.5/REACH_ORDER)
     gg = dot(wf0,wf0).real
+    if not eigenstate:
+        h = power(wf0)
+        hh = dot(h,h).real
     out = 0.0
     for o in ops:
         # the size of o tells a B|GS> that vanishes from a small one
         size = sum(abs(t[0]) for t in getattr(o,"op",[]))
         v = start(o)
         full = dot(v,v).real
-        n0 = full - abs(dot(wf0,v))**2/gg # without the elastic line
-        if not n0 > max(1e-20*size**2,1e-8*full): continue
-        for _ in range(REACH_ORDER): v = step(v)
-        out = max(out,(max(dot(v,v).real,0.0)/n0)**(0.5/REACH_ORDER))
+        c = dot(wf0,v)/gg
+        n0 = full - abs(c)**2*gg # without the elastic line
+        if not full > 1e-20*size**2: continue
+        inelastic = n0 > max(1e-20*size**2,1e-8*full)
+        if eigenstate and not inelastic: continue
+        v = power(v)
+        num = dot(v,v).real
+        if not eigenstate:
+            out = max(out,reach(num,full))
+            # (H-E0)^k on the part of B|GS> orthogonal to |GS>
+            num = num + abs(c)**2*hh - 2*(np.conj(c)*dot(h,v)).real
+        if inelastic: out = max(out,reach(num,n0))
     return out
 
 

@@ -198,3 +198,68 @@ def test_a_time_too_short_for_the_broadening_is_warned():
     a, b = [_caught(sc.get_dynamical_correlator, **k, **kw)[0][1]
             for k in (dict(tmax=0.3), dict(nt=3))]
     assert np.max(np.abs(a-b)) < 1e-10
+
+
+@pytest.mark.parametrize("version,submode,method,J,delta", [
+    (3, "TDZ", "TDVP", 1.0, 0.05), ("python", "TDZ", "TDVP", 1.0, 0.1),
+    (3, "TD", "TEBD", 5.0, 0.05), ("python", "TD", "TEBD", 5.0, 0.1),
+    ("python", "ED", "TDVP", 30.0, 0.03)])
+def test_charge_response_of_a_set_charge_density_wave(version, submode,
+                                                      method, J, delta):
+    """N_0 only multiplies the density wave by a number, and the wave is no
+    eigenstate of H, so <N_0(t) N_0> has no elastic line: its whole weight
+    lies at the energies the wave melts into"""
+    _skip(version)
+    n = 6
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    wave = sum((-1.0)**(i+1)*fc.N[i] for i in range(n))
+    fc.set_hamiltonian(wave)
+    wf, wf_ed = fc.get_gs().copy(), fc.get_gs(mode="ED")
+    fc.set_hamiltonian(J*sum(fc.N[i]*fc.N[i+1] - fc.Cdag[i]*fc.C[i+1]
+                             - fc.Cdag[i+1]*fc.C[i] for i in range(n-1)))
+    kw = dict(name=(fc.N[0], fc.N[0]), es=J*np.linspace(-5, 5, 201),
+              delta=delta*J)
+    exact = fc.get_dynamical_correlator(mode="ED", submode="ED", wf0=wf_ed,
+                                        **kw)[1]
+    if submode == "ED":
+        kw.update(mode="ED", submode="TD", wf0=wf_ed)
+    else:
+        fc.set_gs(wf)
+        fc.tevol_method = method
+        kw.update(submode=submode)
+    (_, y), w = _caught(fc.get_dynamical_correlator, **kw)
+    assert np.max(np.abs(y-exact)) < 1e-2*np.max(np.abs(exact))
+    assert "dt" not in w and "alpha0" not in w
+
+
+def test_equivalent_sites_of_a_degenerate_sector_have_one_curve():
+    """The Heisenberg triangle at Sz=1/2 has two ground states. The exact
+    sum averages over them for every pair, so Sx on each site, which leaves
+    the sector, gives what Sz gives, by the rotation symmetry"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*3)
+    sc.set_hamiltonian(sum(sc.SS(i, (i+1) % 3) for i in range(3)))
+    sc.set_conserved_sector(Sz=1)
+    kw = dict(mode="ED", submode="ED", es=np.linspace(-1, 4, 21), delta=0.3)
+    ref = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), **kw)[1]
+    assert np.max(np.abs(ref)) > 0.1
+    for X in sc.Sx:
+        y = sc.get_dynamical_correlator(name=(X, X), **kw)[1]
+        assert np.max(np.abs(y-ref)) < 1e-10
+
+
+def test_kpm_of_a_tilted_spin_wave_in_a_sector_on_ed():
+    """B and e^{ia} B have one spectrum <B^dag B>, and a turn of the spin
+    axis about z changes nothing in a state of fixed Sz"""
+    n = 4
+    sc = _heisenberg(n, "python")
+    sc.set_conserved_sector(Sz=0)
+
+    def curve(c, s):
+        q = np.exp(2j*np.pi*np.arange(n)/3)
+        A, B = [sum(p[j]*(c*sc.Sx[j] + s*sc.Sy[j]) for j in range(n))
+                for p in (q.conj(), q)]
+        return sc.get_dynamical_correlator(
+            mode="ED", submode="KPM", name=(A, B), delta=0.3,
+            es=np.linspace(-1, 4, 21))[1]
+    ref = curve(1.0, 0.0)
+    assert np.max(np.abs(curve(0.6, 0.8)-ref)) < 1e-8*np.max(np.abs(ref))
