@@ -1538,6 +1538,10 @@ def _damping_window(ts,delta,damping="exp"):
 _DIRECT_FT_MAX_ELEMENTS = 2**21
 
 
+# The degree of the spline of factor > 1.
+SPLINE_DEGREE = 7
+
+
 def _damped_sum_at(cs,dtnew,es):
     """(dtnew/pi) sum_k cs[k] exp(-i w k dtnew), evaluated at every w in
     `es`, chunked over `es`. The time origin is the first sample, k=0,
@@ -1570,8 +1574,8 @@ def _fourier_transform_correlator(ts,cs,dt,es=None,window=[-1,10],
     prediction extrapolation (`predict`), a damping/window taper (see
     `_damping_window`'s docstring for the available choices and the
     tradeoff between them), an optional resampling of the damped series on
-    a grid `factor` times finer (a cubic spline, of spacing exactly
-    dt/factor), and the trapezoid sum of the damped series evaluated at
+    a grid `factor` times finer (a spline of degree SPLINE_DEGREE, of
+    spacing exactly dt/factor), and the trapezoid sum of the damped series evaluated at
     each requested frequency in `es`. Factored out of
     dynamical_correlator (submode "TD") so other time-domain submodes
     (e.g. "TDZ", see tdz.py) and `sxt_to_skomega` (per k-point) can reuse
@@ -1633,10 +1637,14 @@ def _fourier_transform_correlator(ts,cs,dt,es=None,window=[-1,10],
     cs = cs*_damping_window(ts,delta,damping=damping) # damping/window taper
     if factor!=1 and len(ts)>1:
         # (len(ts)-1)*factor intervals, so that their length is dt/factor;
-        # a linear interpolation would damp a line at w by sinc^2(w*dt/2)
-        from scipy.interpolate import CubicSpline # here: slow to import
+        # a spline of degree k damps a line at w by about (w*dt/2 pi)^(k+1).
+        # At w*dt = 1, 1.5 and 2 the peak loses 2e-5, 4e-4 and 2e-3 at k = 7,
+        # and 2e-3, 1e-2 and 5e-2 at k = 3; above 7 it rings near w*dt = pi
+        from scipy.interpolate import make_interp_spline # here: slow to import
         tnew = np.linspace(np.min(ts),np.max(ts),(len(ts)-1)*factor+1)
-        cs = CubicSpline(ts,cs.real)(tnew) + 1j*CubicSpline(ts,cs.imag)(tnew)
+        k = min(SPLINE_DEGREE,len(ts)-1)
+        k = k if k%2==1 else k-1 # the end conditions of an odd degree
+        cs = make_interp_spline(ts,np.asarray(cs,dtype=complex),k=k)(tnew)
     dtnew = dt/factor
     # Trapezoidal, not rectangular: giving the t=0 sample its full weight
     # dtnew (as a plain Riemann sum does) leaves a real, frequency-

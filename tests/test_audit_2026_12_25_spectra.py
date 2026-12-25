@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, fermionchain, gap, spinchain
+from dmrgpy import timedependent
 
 BACKENDS = ["python", 3]
 
@@ -109,3 +110,17 @@ def test_energy_filter_of_a_band_narrower_than_the_line(version):
         (_, y), w = _caught(sc.get_dynamical_correlator, submode="KPM", **kw)
         assert np.max(np.abs(y-exact)) < 0.01*np.max(np.abs(exact))
         assert "without the filter" in w
+
+
+def test_oversampling_keeps_the_height_of_the_line():
+    """factor > 1 samples the same damped line on a finer time grid; the
+    cubic spline took 1.7e-3 (w dt = 1) and 5e-2 (w dt = 2) of its peak"""
+    dt, delta = 0.1, 0.05
+    ts = dt*np.arange(1200)
+    for phase, tol in ((1.0, 1e-4), (2.0, 5e-3)):
+        D = phase/dt
+        es = np.linspace(D-0.2, D+0.2, 41)
+        y1, y4 = [timedependent._fourier_transform_correlator(
+            ts, np.exp(1j*D*ts), dt, es=es, delta=delta, factor=f)[1].real
+            for f in (1, 4)]
+        assert np.max(np.abs(y4-y1)) < tol*np.max(y1)
