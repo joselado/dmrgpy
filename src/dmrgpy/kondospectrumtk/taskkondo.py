@@ -285,10 +285,11 @@ class TaskKondoSpectrum():
         import warnings
         warnings.warn(
             "get_kondo_spectrum(submode=\"TASK\"): the tangent space of the "
-            "ground state, enlarged as far as its work limit allows, misses "
-            "%.2g of the spectral weight of the spin, and the steps of "
-            "dI/dV may sit at a wrong energy (variance of the poles times "
-            "their weight, over their energy squared: %.2g). The ground state has a "
+            "ground state, enlarged as far as its work limit allows, is not "
+            "converged. It misses %.2g of the spectral weight of the spin, "
+            "and the steps of dI/dV may sit at a wrong energy (variance of "
+            "the poles times their weight, over their energy squared: %.2g). "
+            "The ground state has a "
             "small bond dimension: set cutoff=0 on the chain, with maxm large "
             "enough, and solve again, or use mode=\"ED\" on a short chain."
             % (c["missing"], c["loose"]), RuntimeWarning,

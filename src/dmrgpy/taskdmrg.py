@@ -398,7 +398,14 @@ LINE_FLOOR = 0.1
 # rounds in a row. One round is not enough: where a site is two MPS sites a
 # hop takes two rounds, and "loose" goes 2e-4, 0.4, 6e-4, 0.1. The error of
 # dI/dV against ED was then of the order of what is left: 2e-7 and 7e-7 of
-# the peak on 4 and 6 sites of the Hubbard chain, at 3e-7.
+# the peak on 4 and 6 sites of the Hubbard chain, at 3e-7. Rounds that run
+# out of work before that are "spent", and the call warns whatever "loose" is:
+# the excitation has not reached the ends of the chain, and the poles are
+# those of a shorter chain. On 16 sites of the polarized Hubbard chain the last
+# round had 1e-4 to 5e-4, with 6e-2 of the peak off, and where the rounds ended
+# by the limit, on 10 to 14 sites, 2e-4 at most. On 10 sites the space is
+# enough and "loose" still goes up and down between 1e-4 and 6e-2, so there
+# the warning can come with a curve that is right.
 LOOSE_STOP = 1e-2
 # A round adds the directions of one more bond to an excitation that spreads
 # from the site of the operator, so the rounds go with the length: at most
@@ -446,8 +453,10 @@ def _probe(ts,ops,norms,emax):
 
 
 def in_doubt(check):
-    """Whether a check of _probe says that the space is not enough."""
-    return check["missing"]>MISSING_TOL or check["loose"]>check["tol"]
+    """Whether a check of _probe says that the space is not enough, or the
+    rounds of _enlarge ended before it could say that it is."""
+    return (check["missing"]>MISSING_TOL or check["loose"]>check["tol"]
+            or check.get("spent",False))
 
 
 def _full_space_fits(ts,nkry,nops):
@@ -469,26 +478,34 @@ def _enlarge(ts,ops,norms,emax,nkry,check,tol):
     ts is expanded in place by task.AUTO_BONDS directions per bond, fed by
     the operators and by the Ritz vectors of the lines in doubt, until the
     check is below LOOSE_STOP*tol, or below tol twice in a row, nothing is
-    added, or the work is spent. Returns the last check."""
+    added, or the work is spent. Returns the last check, with "spent" True in
+    the last case."""
     from .pyitensor import task
     limit = max(task.AUTO_WORK,
                 task.AUTO_FACTOR*task.lanczos_work(ts.As,ts.Ws,nkry))
-    passed = False
+    passed,spent = False,True
     for _ in range(ENLARGE_ROUNDS*len(ts.As)):
         shapes = [tuple(a.shape) for a in ts.As]
         room = task.expansion_bounds(shapes,task.AUTO_BONDS)
-        if (not any(room) or task.lanczos_work(ts.As,ts.Ws,nkry,room)>limit
+        if not any(room):
+            spent = False
+            break
+        if (task.lanczos_work(ts.As,ts.Ws,nkry,room)>limit
                 or task.expanded_dimension(shapes,room)
                 >task.MAX_PADDED_DIMENSION): break
         add = ts.expand(task.AUTO_BONDS,ops,extra=check["feeds"])
         ts.repad()
-        if sum(add)==0: break
+        if sum(add)==0:
+            spent = False
+            break
         ts.added = [p+q for p,q in zip(ts.added,add)]
         check = _probe(ts,ops,norms,emax)
         if check["missing"]<=MISSING_TOL and check["loose"]<=(
-                tol if passed else LOOSE_STOP*tol): break
+                tol if passed else LOOSE_STOP*tol):
+            spent = False
+            break
         passed = check["missing"]<=MISSING_TOL and check["loose"]<=tol
-    return check
+    return dict(check,spent=spent)
 
 
 def _checked_space(Ms,Ws,ops,nkry,emax,maxm):
