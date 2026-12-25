@@ -557,6 +557,8 @@ class Many_Body_Chain():
       self._gs_injected = None
       self._gs_promoted = None # see groundstate.promoted_sector()
       self._gs_terms = None # see groundstate._terms_of_state()
+      self._gs_block_open = False # see groundstate.check_sector_blocks()
+      self._gs_no_edge = None # see groundstate.free_band_edge()
       self._gs_supplied = False
       self._dcex_excited_cache = None
       self._sector_states_cache = None
@@ -848,7 +850,9 @@ class Many_Body_Chain():
       them; the ground-state energy and wavefunction are kept, so a bare
       `gs_energy()` afterwards returns the sector's energy rather than
       re-solving unconstrained. Call `restart()` if an unconstrained
-      re-solve is what you want.
+      re-solve is what you want. A solve that a later change asks for (maxm,
+      reconverge=True, another backend) is unconstrained too, and warns when
+      it leaves the sector: set the sector again to keep the state in it.
 
       The state kept is the DMRG one: mode="ED" answers in the full space
       from here on, since its object was restricted to the sector.
@@ -899,6 +903,7 @@ class Many_Body_Chain():
       supplied = groundstate.state_supplied(self)
       left = dict(self.conserved_sector)
       self._session.promote_to_dense()
+      self._gs_block_open = True # its next solve starts in that sector
       self._site_epoch = self._site_epoch + 1 # the session has other sites
       self.conserved_sector = None
       self._drop_ED_obj()
@@ -1160,9 +1165,11 @@ class Many_Body_Chain():
       get_excited() and the direct KPM moments answered for the old
       Hamiltonian while the public correlator re-solved (-1.616025 against
       an exact -1.780099 on a 4-site chain, 2026-09-24c audit, finding 5).
-      On v2/v3 the warm start is the session's own state, which stays
-      trapped in an eigenstate of the old Hamiltonian that is also one of
-      the new. julia_live, which has no session, sweeps from the stored
+      On v2/v3 the warm start is the session's own state, whose sweeps can
+      stay in a block of a charge that H conserves (the old total Sz in a
+      field sweep). On v3 and "python" the solve is compared with the other
+      blocks and goes on from a lower one with a RuntimeWarning
+      (groundstate.check_sector_blocks). julia_live, which has no session, sweeps from the stored
       state instead (groundstate.mark_warm_start())."""
       if multioperator.isnumber(MO): MO = multioperator.obj2MO(MO)
       # an MPO of another chain becomes one of this chain, or is refused
@@ -1186,6 +1193,7 @@ class Many_Body_Chain():
                   self._gs_injected += (dict(mark[3],key=None,left=None),)
               self.skip_dmrg_gs = False
           groundstate.mark_warm_start(self) # the julia_live warm start
+          self._gs_block_open = True # its block is that of the old H
           self.computed_gs = False
           self.has_ED_obj = False
           if getattr(self,"pychain_object",None) is not None:
@@ -1237,6 +1245,7 @@ class Many_Body_Chain():
       self.gs_certificate = None # ...and the sweep check of its solve
       self.generalized_certificate = None # that of gs_energy_generalized
       self._gs_supplied = False # the chain's state is no longer the caller's
+      self._gs_block_open = False
       self._dcex_excited_cache = None # invalidate cached excited states
           # (dcex.py), tied to the ground state being replaced above
       self._kpm_window_cache = None # kpmsector.py's target windows

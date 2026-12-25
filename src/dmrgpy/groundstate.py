@@ -600,7 +600,8 @@ def _sector_product_bound(self):
     on the terms."""
     from .multioperator import MultiOperator
     if not isinstance(self.hamiltonian,MultiOperator): return None
-    sector = sorted((str(k),int(v)) for k,v in self.conserved_sector.items())
+    sector = sorted((str(k),int(v)) for k,v in
+                    (getattr(self,"conserved_sector",None) or {}).items())
     terms = self.hamiltonian.to_terms()
     c = getattr(self,"_product_bound_cache",None)
     if c is not None and c[0]==sector and c[1]==terms: return c[2]
@@ -782,6 +783,11 @@ def check_sector_blocks(self,out):
     settings of the chain, the lower state is kept, and a RuntimeWarning
     says so. Returns the energy. Nothing runs when H has no such charge.
 
+    Outside a sector it runs when the solve started from a state whose block
+    no solve of this H chose (_gs_block_open): one that was promoted out of a
+    sector, came from another backend, was set by hand, or was the state of
+    another H (restart=False). A fresh start there has weight in every block.
+
     What it does not cover: a block that is not among the BLOCK_PROBES
     lowest in product energy, or that none of the product states searched
     is in; a block whose advantage over the solve is smaller than the error
@@ -793,7 +799,8 @@ def check_sector_blocks(self,out):
     edges of the session, which make their own solves; julia_live and v2.
     A silent check is not a certificate."""
     if (self.itensor_version not in (3,"python") or not BLOCK_PROBES
-            or not getattr(self,"conserved_sector",None)
+            or not (getattr(self,"conserved_sector",None)
+                    or getattr(self,"_gs_block_open",False))
             or getattr(self,"_no_block_probe",False)): return out
     starts = _sector_block_starts(self)
     if starts is None: return out
@@ -808,19 +815,22 @@ def check_sector_blocks(self,out):
     except (RuntimeError,ValueError,NotImplementedError,TypeError,
             AttributeError) as exc:
         if not getattr(self,"_gs_seed",False):
-            warnings.warn("gs_energy: H conserves a charge that the sector "
-                "does not fix, and the check of its other blocks could not "
+            warnings.warn("gs_energy: H conserves a charge that no sector "
+                "fixes, and the check of its other blocks could not "
                 "run ("+str(exc)+"), so the solve may be in a wrong block",
                 RuntimeWarning,stacklevel=5)
         return out
     if best is None or not best[0]<out0-tol: return out
     from . import mpsinterop
     old = self.wf0
-    msg = ("gs_energy: the solve in the sector ended at %.10g, and a short "
+    inside = bool(getattr(self,"conserved_sector",None))
+    msg = ("gs_energy: the solve%s ended at %.10g, and a short "
         "solve at maxm %d from the lowest product state of one of the "
-        "blocks of a charge that H conserves and the sector does not fix "
-        "ended lower, at %.10g. " % (out0,max(2,min(int(self.maxm),BLOCK_PROBE_MAXM)),
-        best[0]))
+        "blocks of a charge that H conserves and %s "
+        "ended lower, at %.10g. " % (" in the sector" if inside else
+        ", which started from a state kept from before,",out0,
+        max(2,min(int(self.maxm),BLOCK_PROBE_MAXM)),
+        "the sector does not fix" if inside else "that state fixed",best[0]))
     try:
         start = unit_copy(mpsinterop.native(self,best[1]))
         self._session.set_wavefunction(detached_copy(start).cpp_handle)
@@ -834,13 +844,15 @@ def check_sector_blocks(self,out):
         self.wf0 = mps.MPS(MBO=self,
                 cpp_handle=self._session.gs_wavefunction()).copy()
         msg += ("Solved on from that state, which gives %.10g, and that "
-            "state is returned; set_conserved_sector on the other charge "
-            "too when H has one" % float(np.real(new)))
+            "state is returned; " % float(np.real(new)))
+        msg += ("set_conserved_sector on the other charge too when H has one"
+            if inside else "to stay in the block of the state before, set it "
+            "with set_conserved_sector")
     else: # the state of the first solve goes back
         self._session.set_wavefunction(detached_copy(old).cpp_handle)
         msg += ("The solve from that state with the settings of the chain "
             "did not end lower, and the first one is returned: it is not "
-            "the ground state of the sector; raise nsweeps or maxm")
+            "the ground state; raise nsweeps or maxm")
     # a seed does not warn; stacklevel 5: the caller of gs_energy()
     if not getattr(self,"_gs_seed",False):
         warnings.warn(msg,RuntimeWarning,stacklevel=5)
@@ -1048,6 +1060,7 @@ def mark_injected(self,wf,reconverge=False,supplied=True):
         return False
     self._gs_injected = ("reconverge" if reconverge else "skip",self.wf0,
                          bool(supplied))
+    self._gs_block_open = True # see check_sector_blocks()
     self.computed_gs = False
     self._gs_solver_key = None
     return True
@@ -1114,6 +1127,7 @@ def held_state(self):
     if promoted is not None and promoted[1] is not wf: promoted = None
     return dict(wf=own(wf),mode=mode,supplied=supplied,copied=copied,
             promoted=None if promoted is None else dict(promoted[0]),
+            block_open=getattr(self,"_gs_block_open",False),
             generalized=generalized_state(self))
 
 
@@ -1126,6 +1140,7 @@ def hold_state(self,held):
     from . import mpsinterop
     mark_injected(self,held["wf"],reconverge=(held["mode"]=="reconverge"),
                   supplied=held["supplied"])
+    self._gs_block_open = held.get("block_open",True)
     copied = held["copied"]
     if copied is not None:
         if copied["left"] is not None:
@@ -1638,11 +1653,13 @@ def ground_state_on_session(self):
                 send_hamiltonian(self)
                 self._session.set_wavefunction(
                         detached_copy(self.wf0).cpp_handle)
+            free_band_edge(self)
             warn_unconverged(self)
             return
         self.computed_gs = False # the stored state is not for this H
     self.get_gs()
     send_hamiltonian(self)
+    free_band_edge(self)
 
 
 def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
@@ -1721,6 +1738,10 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
         # would defeat the point of having assembled it as an MPO. Identity
         # of the handle plus the solver parameters is the cache key instead.
         send_hamiltonian(self) # precondition: H on the session (see above)
+        if wf0 is not None: self._gs_block_open = True
+        elif (mode is None and self.itensor_version=="python"
+                and self._session.wf0 is None): # a fresh start
+            self._gs_block_open = False
         if mode=="reconverge":
             # after send_hamiltonian, which on "python" drops the session's
             # state when the terms changed (2026-09 audit, finding 2)
@@ -1750,7 +1771,9 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             # check below then reads the solve whose state is kept
             out = check_frozen_charge(self,out)
             out = check_product_bound(self,out)
-            if not guess: out = check_sector_blocks(self,out)
+            if not guess:
+                out = check_sector_blocks(self,out)
+                self._gs_block_open = False
             check_sector_solve(self,out)
             if maxde is None: check_gs_convergence(self)
             else:
@@ -1814,7 +1837,23 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
       if not refining:
           de,reached = self._gs_fluctuation
           check_fluctuation(self,de,maxde,reached)
+    if guess and mode!="skip" and not getattr(self,"_gs_refining",False):
+        self._gs_no_edge = self.wf0 # see free_band_edge()
     return out # return energy
+
+
+def free_band_edge(self):
+    """Make the session solve for the lower band edge of H when the state it
+    holds was swept from a start of the caller. That solve can have stayed in
+    the block of its start, so its energy, which the session takes for the
+    edge, can be far above it: the KPM moments diverge then. Call it before a
+    session method that reads the band edges. The energy is dropped here and
+    not at the end of the solve, whose sweep record goes with it."""
+    if getattr(self,"_gs_no_edge",None) is None: return
+    if self._gs_no_edge is self.wf0 and _on_session(self):
+        # without an energy, minimum_energy() solves from a fresh start
+        self._session.set_wavefunction(detached_copy(self.wf0).cpp_handle)
+    self._gs_no_edge = None
 
 
 def mark_warm_start(self):

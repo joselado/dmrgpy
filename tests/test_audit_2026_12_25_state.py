@@ -228,3 +228,40 @@ def test_a_set_state_survives_a_convergence_check(version):
     assert np.abs(y - z).max() < 1e-4*np.abs(z).max()
     assert sc.gs_energy() == pytest.approx(e, abs=1e-10)
     assert sc.vev(sc.Sx[2]).real == pytest.approx(m, abs=1e-10)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_solve_leaves_the_block_of_the_state_kept(version):
+    """A field sweep with restart=False down from the polarized state, and a
+    state promoted out of Sz=3/2 with maxm raised after it. The sweeps stayed
+    in the old Sz, with no warning"""
+    sc = _spins(version, bz=0.4)
+    h = sc.hamiltonian
+    for b in (4., 1.2, 0.):
+        sc.set_hamiltonian(h + b*sum(sc.Sz), restart=False)
+        assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"),
+                                               abs=1e-6)
+    sc.set_conserved_sector(Sz=3)
+    sc.gs_energy()
+    sc.promote_to_dense()
+    assert sc.gs_energy() > sc.gs_energy(mode="ED") + 0.5 # still kept
+    sc.maxm = 40
+    assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"), abs=1e-6)
+
+
+def test_kpm_window_after_a_solve_that_kept_the_block_of_its_start():
+    """gs_energy(wf0=w) from the polarized state stays there on "python", and
+    its energy was the lower band edge of KPM: the moments of S^x, which goes
+    below it, diverged"""
+    sc = _spins("python", n=6, bz=0.2)
+    sc.set_conserved_sector(Sz=6)
+    w = sc.promote_mps(sc.get_gs())
+    sc.set_conserved_sector()
+    k = dict(name=(sc.Sx[2], sc.Sx[2]), es=np.linspace(-5., 5., 101),
+             delta=0.2, submode="KPM")
+    e = sc.gs_energy(wf0=w)
+    assert e == pytest.approx(1.25 + 0.1, abs=1e-6)
+    y = sc.get_dynamical_correlator(**k)[1]
+    sc.set_gs(w) # the same state, with the edge of a solve of its own
+    z = sc.get_dynamical_correlator(**k)[1]
+    assert np.abs(y - z).max() < 1e-4*np.abs(z).max()
