@@ -68,9 +68,13 @@ def test_dmrg_vev_reads_temperature_and_refuses_unknown_keywords(v):
     O = sc.Sz[0]*sc.Sz[1]
     with pytest.raises(TypeError):
         sc.vev(O, bogus=1)
-    # DMRG dropped T; since 2026-12-24 it purifies, and T=0 is the ground
-    # state
-    assert sc.vev(O, T=2.0).real == pytest.approx(-0.0344746681073044, abs=1e-6)
+    # DMRG dropped T; since 2026-12-24 it purifies (v2 refuses), and T=0 is
+    # the ground state
+    if v == 2:
+        with pytest.raises(NotImplementedError):
+            sc.vev(O, T=2.0)
+    else:
+        assert sc.vev(O, T=2.0).real == pytest.approx(-0.0344746681073044, abs=1e-6)
     assert sc.vev(O, mode="ED", T=2.0).real == pytest.approx(-0.0344746681073044, abs=1e-8)
     assert sc.vev(O, T=0.).real == pytest.approx(sc.vev(O, mode="ED").real, abs=1e-6)
 
