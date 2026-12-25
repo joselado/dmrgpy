@@ -1307,9 +1307,9 @@ class Many_Body_Chain():
       return out
   def vev_MB(self,MO,**kwargs):
       """
-      Compute a vacuum expectation value
+      Compute a vacuum expectation value, as vev()
       """
-      return vev.vev(self,MO,**kwargs)
+      return self.vev(MO,**kwargs)
   def get_gs_degeneracy(self,**kwargs):
       """Return the degeneracy of the ground state, the number of levels
       within a window of E0, read from the lowest levels of get_excited()

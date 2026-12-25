@@ -1,0 +1,82 @@
+"""Calls that one solver refused or answered in another way than the others
+(2026-12-26): negative site indices, the correlator names of electrons with a
+spin, vev_MB on a chain pinned to ED. The reference is ED or the same
+operator written out."""
+import numpy as np
+import pytest
+
+from dmrgpy import correlator, fermionchain, spinchain
+
+BACKENDS = ["ED", 3, "python"]
+
+
+def _on(c, backend):
+    if backend == "ED":
+        c.mode = "ED"
+    c.maxm, c.nsweeps = 40, 10
+    return c
+
+
+def _version(backend):
+    return "python" if backend == "ED" else backend
+
+
+def _spins(backend):
+    c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=_version(backend))
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + .8*c.Sz[i]*c.Sz[i+1]
+            for i in range(3))
+    c.set_hamiltonian(h + .2*c.Sz[0])
+    return _on(c, backend)
+
+
+def _hubbard(backend):
+    """Three orbitals with a complex hopping, no symmetry between the ends."""
+    f = fermionchain.Spinful_Fermionic_Chain(3,
+                                             itensor_version=_version(backend))
+    h = sum(np.exp(.4j)*(f.Cdagup[i]*f.Cup[i+1] + .9*f.Cdagdn[i]*f.Cdn[i+1])
+            for i in range(2))
+    h = h + h.get_dagger() + .1*f.Ntot[1] - .3*f.Sz[0]
+    h = h + sum(3*(f.Nup[i] - .5)*(f.Ndn[i] - .5) for i in range(3))
+    f.set_hamiltonian(h)
+    return _on(f, backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_negative_sites_and_vev_mb(backend):
+    c = _spins(backend)
+    a, b = correlator.get_correlator(c, name="SS", pairs=[(0, -1), (0, 3)])
+    ss = sum(c.vev(s[0]*s[3]) for s in (c.Sx, c.Sy, c.Sz))
+    assert a == pytest.approx(ss, abs=1e-6)
+    assert b == pytest.approx(ss, abs=1e-6)
+    assert c.vev_MB(c.Sz[0]) == pytest.approx(c.vev(c.Sz[0]), abs=1e-8)
+    assert c.vev_MB(c.Sz[0]) == pytest.approx(
+        _spins("ED").vev(c.Sz[0], mode="ED"), abs=1e-6)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_the_last_orbital_as_the_impurity(backend):
+    f = _hubbard(backend)
+    a, b = f.get_kondo_screening(imp=-1), f.get_kondo_screening(imp=2)
+    ref = _hubbard("ED").get_kondo_screening(imp=2, bath=[0, 1], mode="ED")
+    for k in ("M_imp", "M_env", "M_n"):
+        assert np.allclose(a[k], ref[k], atol=1e-5)
+        assert np.allclose(b[k], ref[k], atol=1e-5)
+    lead = f.get_kondo_cloud(imp=2, lead=[0, 1])["Sigma"]
+    assert np.allclose(f.get_kondo_cloud(imp=-1)["Sigma"], lead, atol=1e-6)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_correlator_names_of_electrons_with_a_spin(backend):
+    f, es = _hubbard(backend), np.linspace(-1., 5., 4)
+    sub = "ED" if backend == "ED" else "CVM_explicit"
+    ed = _hubbard("ED")
+    pair = lambda c, i: c.Delta[i]
+    for name, A, B in (("cdcdn", ed.Cdagdn[0], ed.Cdn[1]),
+                       ("deltadeltad", pair(ed, 0),
+                        pair(ed, 1).get_dagger())):
+        y = f.get_dynamical_correlator(name=name, i=0, j=1, es=es, delta=.4,
+                                       submode=sub)[1]
+        ref = ed.get_dynamical_correlator(name=(A, B), es=es, delta=.4,
+                                          mode="ED", submode="ED")[1]
+        assert np.max(np.abs(ref)) > 1e-3
+        assert np.allclose(y, ref, atol=1e-3*np.max(np.abs(ref)))

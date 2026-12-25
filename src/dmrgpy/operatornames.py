@@ -81,6 +81,10 @@ def name2MO(name,self):
     # sites per orbital, not one per physical site
     elif name=="Sp": return [x+1j*y for x,y in zip(self.Sx,self.Sy)]
     elif name=="Sm": return [x-1j*y for x,y in zip(self.Sx,self.Sy)]
+    # the electrons with a spin and the onsite pair, one per orbital
+    elif name in ("Cup","Cdagup","Cdn","Cdagdn"): return getattr(self,name)
+    elif name=="delta": return self.Delta
+    elif name=="deltad": return [d.get_dagger() for d in self.Delta]
     else:
         raise ValueError("Unrecognized operator name "+str(name))
 

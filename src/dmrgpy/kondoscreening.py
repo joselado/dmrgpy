@@ -96,7 +96,8 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
         imp = getattr(self, "impurity", [0])
         imp = imp[0] if len(imp) == 1 else imp
     single = np.ndim(imp) == 0
-    imps = list(np.atleast_1d(imp))
+    # -1 is the last orbital, which the default bath has to leave out
+    imps = [range(len(self.Nup))[i] for i in np.atleast_1d(imp)]
     if bath is None:
         bath = getattr(self, "channels",
                        [[i for i in range(len(self.Nup)) if i not in imps]])

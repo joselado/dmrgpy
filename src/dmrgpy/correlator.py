@@ -265,7 +265,7 @@ def _ladder_ss(self, pairs):
             sites.site_type(k+1).matrix("S-")
         except ValueError:
             return None
-    op = self.get_operator
+    op = lambda name, i: self.get_operator(name, range(self.ns)[i])
     return [op("Sz", i)*op("Sz", j)
             + 0.5*(op("S+", i)*op("S-", j) + op("S-", i)*op("S+", j))
             for (i, j) in pairs]

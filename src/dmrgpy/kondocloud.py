@@ -209,7 +209,8 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
         if ch is not None and len(ch) > 1:
             imps = imps[:1] # one level per channel: the level of channel 0
     else:
-        imps = [int(i) for i in np.atleast_1d(imp)]
+        # -1 is the last orbital, which the default lead has to leave out
+        imps = [range(len(self.Sz))[i] for i in np.atleast_1d(imp)]
     if lead is None:
         lead = ch[0] if ch is not None else range(len(self.Sz))
         lead = [i for i in lead if i not in imps]

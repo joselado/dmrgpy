@@ -7489,3 +7489,19 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   `"python"`. It raised NotImplementedError. The curve is within 4e-3 of the
   peak of the exact one on its windows at `kpm_scale` 0.7 and 0.8 on 8 sites
   (`tests/test_kpm_sector_charged.py`). ED still raises.
+
+## Compatibility holes, the night of 2026-12-26
+
+Calls that one solver refused and another one answered.
+
+- `correlator.get_correlator(name="SS")` takes a negative site on v3 and
+  `"python"`, as the other names and ED do. It raised IndexError.
+- `get_kondo_screening(imp=-1)` and `get_kondo_cloud(imp=-1)` leave the last
+  orbital out of the default bath and lead. It was counted in both, so `M_env`
+  and `Sigma(x)` held the impurity itself (`M_env` 0.548 for -0.290 on three
+  Hubbard sites).
+- The correlator names `"cdcup"`, `"cdcdn"`, `"delta"`, `"deltadelta"` and
+  `"deltadeltad"` work on a chain of electrons with a spin; they raised
+  ValueError. `delta` is the operator `Delta` of the chain.
+- `vev_MB` follows a chain pinned to `mode="ED"`, as `vev` does; it raised
+  AttributeError.
