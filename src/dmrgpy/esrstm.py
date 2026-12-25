@@ -42,6 +42,9 @@ NSTATES = 16
 # strongest line (lineshape.band_margin), is taken from NORM_ITER steps of
 # power iteration on its ED matrix
 NORM_ITER = 50
+# The band of mode="DMRG" ends TOP_GAP, relative, below the highest state
+# solved (_mps_band)
+TOP_GAP = 1e-6
 
 
 def _ed_operator_norm(chain, V):
@@ -107,27 +110,59 @@ def _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
     return spec, lines
 
 
-def _warn_band(chain, V, spec, lines, emax, f, h, T1, T2, rabi):
-    """On mode="DMRG" the kept band is not grown, since more states cost
-    more solves: warn when it holds less than lineshape.BAND_WARN of the
-    band the drive needs above the highest state that can carry
-    population, the band _ed_band keeps on ED"""
-    band = lineshape.band_margin(T1, T2, rabi,
-                                 _mps_operator_norm(chain, V, spec))
+def _mps_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
+              emax, solved, site_weights):
+    """(spec, lines, emax) on mode="DMRG", submode=None: the solved states
+    up to emax, and up to what the drive needs (the band of _ed_band) as far
+    as the solved states (spectrum.SolvedStates) reach. More states than
+    that cost more solves, so they are not solved here (_warn_band)."""
+    # the highest state solved shows that none is missing below it; its own
+    # partners in a level may be missing, so the band ends under that level
+    top = np.inf if solved.complete else solved.e[-1]*(1. - TOP_GAP)
+    while True:
+        spec = spectrum.mps_spectrum(chain, V, D, emax, solved, site_weights)
+        lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
+                                tip_weight=tip_weight)
+        if spec.complete:
+            break
+        band = lineshape.band_margin(T1, T2, rabi,
+                                     _mps_operator_norm(chain, V, spec))
+        need = min(lines.carry_top + h*(float(np.max(f)) + band), top)
+        if not need > emax + lines.deg:
+            break
+        emax = need
+    return spec, lines, emax
+
+
+def _warn_band(spec, lines, emax, f, h, band, submode):
+    """Warn when the kept band, up to emax, holds less than
+    lineshape.BAND_WARN of band, the lineshape.band_margin the drive needs
+    above the highest state that can carry population, which _ed_band keeps:
+    on mode="DMRG" it ends at the highest state solved, and
+    submode="KRYLOV" keeps the band of a free spin there and on a large ED
+    space, since each photon more would need its own Krylov space. Every
+    state of the space is enough for any drive."""
+    if spec.complete:
+        return
     fmax = float(np.max(f))
     top = lines.carry_top/h # GHz above the lowest state
     kept = emax/h - top - fmax # GHz kept above the window, from top
     if kept >= lineshape.BAND_WARN*band:
         return
+    if submode is None:
+        cure = "Raise nstates (now %d states reach %.4g GHz), or use " \
+            "mode=\"ED\", which keeps them" % (spec.solved, spec.reached/h)
+    else:
+        cure = "submode=None keeps them, on mode=\"ED\" or with enough nstates"
     warnings.warn(
-        "get_esr_spectrum(mode=\"DMRG\"): the states up to %.4g GHz above the "
+        "get_esr_spectrum: the states up to %.4g GHz above the "
         "lowest can take part under this drive (%.4g GHz above the highest "
         "state the drive and the temperature populate, %.4g GHz, an "
         "estimate with the power broadening of the lines), but the states "
         "kept end at %.4g GHz, so the lines into the states above them, and "
-        "their tails in the window, are left out. mode=\"ED\" keeps them; a "
+        "their tails in the window, are left out. %s; a "
         "weaker drive (rabi) needs fewer" % (top + fmax + band, fmax + band,
-                                              top, emax/h),
+                                              top, emax/h, cure),
         RuntimeWarning, stacklevel=4)
 
 
@@ -231,11 +266,12 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
     # kT ln(1/p_cut) kept at the default p_cut. The 1% window dependence
     # that second term was added for was the homodyne tail of far lines
     # (lineshape.homodyne_taper), not the relaxation: zooming onto a line
-    # moves the DC part by 1.7e-5 on 6 spins with one term. This is the
-    # band the DMRG and the two Krylov routes keep. On mode="ED" the margin
-    # is the power-broadened one and the band follows the drive (_ed_band),
-    # and the DMRG eigenstate route warns when its band is short of that
-    # (_warn_band).
+    # moves the DC part by 1.7e-5 on 6 spins with one term. This is where
+    # the band starts. On mode="ED" the margin is the power-broadened one
+    # and the band follows the drive (_ed_band, and follow below for the
+    # Krylov route). On mode="DMRG" it follows the drive as far as the solved
+    # states reach (_mps_band), submode="KRYLOV" keeps this one, and both
+    # warn when their band is short of what the drive needs (_warn_band).
     if not (T1 > 0. and T2 > 0.):
         raise ValueError("T1 and T2 must be positive, got %r and %r" % (T1, T2))
     # T1 and T2 are those of the tip spin: the Korringa scale is divided by
@@ -254,30 +290,50 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
         epop = kT*np.log(1./p_cut) if kT > 0. else 0.
         ritz_tol = RITZ_TOL*h/(2.*np.pi*T2)
         window = (h*(np.min(f) - margin), h*(np.max(f) + margin))
+        band = lineshape.band_margin(T1, T2, rabi, _ed_operator_norm(chain, V))
+        def follow(spec): # the band of _ed_band
+            lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
+                                    tip_weight=tip_weight)
+            return (np.where(lines.carry, lines.population, 0.),
+                    lines.carry_top + h*(float(np.max(f)) + band))
         spec = spectrum.ed_krylov_spectrum(chain, V, D, emax, epop, window,
-                                           kT, nkry, ritz_tol, site_weights)
+                                           kT, nkry, ritz_tol, site_weights,
+                                           follow=follow)
+        lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
+                                tip_weight=tip_weight)
+        if not spec.followed: # a space above algebra.maxsize
+            _warn_band(spec, lines, emax, f, h, band, submode)
     elif mode == "ED":
         spec, lines = _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut,
                                f_ref, tip_weight,
                                kT*np.log(1./p_cut) if kT > 0. else 0.,
                                site_weights)
-    elif submode == "KRYLOV":
-        rm = lineshape.READ_MARGIN/(2.*np.pi*T2)
-        epop = kT*np.log(1./p_cut) if kT > 0. else 0.
-        ritz_tol = RITZ_TOL*h/(2.*np.pi*T2)
-        window = (h*(np.min(f) - margin), h*(np.max(f) + margin))
-        spec = spectrum.mps_krylov_spectrum(chain, V, D, emax, epop, window,
-                                            kT, nkry, ritz_tol, nstates,
-                                            site_weights,
-                                            read=(h*(np.min(f) - rm),
-                                                  h*(np.max(f) + rm)))
     else:
-        spec = spectrum.mps_spectrum(chain, V, D, emax, nstates, site_weights)
-    if not (mode == "ED" and submode is None): # _ed_band made its own
-        lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
-                                tip_weight=tip_weight)
-    if mode == "DMRG" and submode is None:
-        _warn_band(chain, V, spec, lines, emax, f, h, T1, T2, rabi)
+        if submode == "KRYLOV":
+            spectrum.check_mps_krylov(chain, V)
+        solved = spectrum.SolvedStates(chain, nstates,
+                                       spectrum._weights(chain, site_weights))
+        # with every state of the space solved, a Krylov space has nothing
+        # left to find
+        if submode is None or solved.complete:
+            spec, lines, emax = _mps_band(chain, V, D, f, h, kT, T1, T2, rabi,
+                                          p_cut, f_ref, tip_weight, emax,
+                                          solved, site_weights)
+        else:
+            rm = lineshape.READ_MARGIN/(2.*np.pi*T2)
+            epop = kT*np.log(1./p_cut) if kT > 0. else 0.
+            ritz_tol = RITZ_TOL*h/(2.*np.pi*T2)
+            window = (h*(np.min(f) - margin), h*(np.max(f) + margin))
+            spec = spectrum.mps_krylov_spectrum(
+                chain, V, D, emax, epop, window, kT, nkry, ritz_tol, solved,
+                site_weights, read=(h*(np.min(f) - rm), h*(np.max(f) + rm)))
+            lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut,
+                                    f_ref, tip_weight=tip_weight)
+    if mode == "DMRG":
+        _warn_band(spec, lines, emax, f, h, lineshape.band_margin(
+            T1, T2, rabi, _mps_operator_norm(chain, V, spec)), submode)
+        if spec.charges is not None:
+            spec.charges.warn()
     if method == "rates":
         dc, hom = lines.signal(f, vrf_over_vdc, phase)
     else:
@@ -352,8 +408,9 @@ class ESRSpectrumMixin():
               "DMRG" (the nstates lowest DMRG eigenstates, kept up to 30
               free-spin widths above the window and the thermal states;
               raises if they do not reach every state the window and the
-              temperature need, warns when the drive needs more states than
-              that, and warns when the energy variance of a strong line's
+              temperature need, unless they are all the states of the
+              space; keeps those the drive needs too, warns when it needs
+              more than were solved, and warns when the energy variance of a strong line's
               states bounds its position only to more than its half width).
           submode: None, or "KRYLOV": the final states of the lines come
               from a Krylov space started from V|m> for every populated m,
@@ -361,8 +418,9 @@ class ESRSpectrumMixin():
               On mode="ED" every eigenstate below the window, one block
               Krylov space of nkry blocks (default 100) from V|m>, and a
               closing one from S^a_k|n> and V|n> of the states below the
-              window and of the final states of the window lines. On
-              mode="DMRG"
+              window, of the final states of the window lines and, up to
+              2000 states, of the states the drive populates (a larger
+              space warns when the drive needs them). On mode="DMRG"
               (itensor_version 3 and "python") the nstates lowest DMRG
               states must reach the populated states and every state below
               the window, and the Krylov space of nkry steps (default 600)
@@ -374,14 +432,16 @@ class ESRSpectrumMixin():
               on mode="ED", raise, since neither is read there.
               Both raise, naming submode=None, when a final state relaxes
               into states below emax that the basis does not hold (on DMRG
-              this is checked when H conserves Sz, as it does with the tip
-              moment along a field along z).
+              this is checked when H conserves the total spin along some
+              axis, as it does with the tip moment along the field). On DMRG
+              a state that only a second photon reaches is left out, with a
+              warning.
           method: "rates" (the rate equation, default) or "floquet" (the
               driven Lindblad equation in the same eigenbasis without the
               secular and rotating-wave approximations, nharm harmonics,
               mode="ED" and up to 64 kept states, as a reference).
           p_cut: relative population below which a state is empty, from
-              the temperature or, on mode="ED", from the drive, and so
+              the temperature or from the drive, and so
               roughly the relative accuracy of the DC part (1e-6 by
               default: 1e-5 of the DC peak on 10 and 12 spins).
           h, kB: Planck's constant in energy/GHz and Boltzmann's in

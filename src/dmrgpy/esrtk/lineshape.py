@@ -49,6 +49,12 @@ from . import rates
 
 # A pair is driven only when |V_nm|^2 is above V_TOL of the largest one.
 V_TOL = 1e-20
+# On the MPS routes a pair of states that the relaxation does not connect is
+# driven only above CROSS_TOL of the largest |V_nm|^2: below it the element
+# is the rounding of the solve (1e-18 to 3e-16 on two levels of different
+# electron number), and above it the steady state is not defined and the call
+# raises.
+CROSS_TOL = 1e-12
 # A pair outside the window [f_min, f_max] is kept when it is closer to it
 # than MARGIN of its full widths; the tail of a Lorentzian at MARGIN widths
 # is 1/(4 MARGIN^2) of its peak.
@@ -198,6 +204,10 @@ class Lines():
         marg = MARGIN*gam/np.pi # MARGIN full widths, in GHz
         inwin = (fp >= np.min(f) - marg) & (fp <= np.max(f) + marg)
         cand = (e[u] - e[l] > degp) & (v2 > V_TOL*vmax) & inwin & (vmax > 0.)
+        self.labels = rates.blocks(self.Gamma)
+        if spec.route != "ED":
+            cand &= ((self.labels[u] == self.labels[l])
+                     | (v2 > CROSS_TOL*vmax))
         # the states that can carry population: the populated ones and every
         # state a driven pair reaches from them
         pop = self.p0 > p_cut*np.max(self.p0)
@@ -220,7 +230,6 @@ class Lines():
         self.Dlu = spec.D[self.l, self.u]
         self.Ddiag = np.real(np.diag(spec.D))
         self.npairs = len(self.u)
-        self.labels = rates.blocks(self.Gamma)
         if self.npairs:
             cross = self.labels[self.u] != self.labels[self.l]
             if np.any(cross):
@@ -247,14 +256,15 @@ class Lines():
             self.sres = sres
             self.hom_unit = np.maximum(2.*self.gam*np.sqrt(1. + sres),
                                        2./self.T2)
-        self.carry = self._carrying(p_cut)
+        self.population = self._carrying()
+        self.carry = self.population > p_cut
         # the energy of the highest of them, relative to the lowest state
         self.carry_top = float(np.max(e[self.carry]))
 
-    def _carrying(self, p_cut):
-        """The kept states that can carry a population above p_cut of the
-        largest one under the drive: the populated ones, and those a driven
-        pair reaches from a state that carries some, followed pair by pair.
+    def _carrying(self):
+        """The population that every kept state can carry under the drive,
+        relative to the largest one: the thermal one, or what the driven
+        pairs bring from a state that carries some, followed pair by pair.
         A pair moves s/(2(1 + s)) of the population of the state it comes
         from, s its saturation parameter at the frequency of the window
         closest to its resonance (the two-level value, half of it at full
@@ -274,7 +284,7 @@ class Lines():
                 np.maximum.at(new, self.l, pe[self.u]*t)
                 if np.array_equal(new, pe): break
                 pe = new
-        return pe > p_cut
+        return pe
 
     def _check_degenerate(self, u, l, pop):
         """Raise on two degenerate states that V, D or the relaxation couple,
