@@ -7176,9 +7176,12 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   the same numbers, and now warns when it is too small
   (`tests/test_audit_2026_12_25_task.py`).
 - `submode="TASK"` at its default keywords enlarges its tangent space from an
-  error bound of 0.03 of the peak on, and not 0.1. Curves with a bound between
-  the two move, by up to 2.9e-2 of the peak on random chains of 5 to 7 sites,
-  and these calls take longer.
+  error bound of 0.01 of the peak on, and not 0.1, and it also reads the
+  residual of the curve where several poles share one line. Curves move by up
+  to 0.2 of the peak on chains of 5 to 7 sites with one or two magnons at delta
+  = 0.3 and 0.6, and by about 2e-3 on a Heisenberg chain of 14 sites at maxm
+  30. These calls take longer. On Hubbard chains of 10 to 14 sites the error
+  against ED stays as it was, with its warning.
 - `get_dos(info=True)`: `"certificate"` is 20 times the largest doubling gap
   and not 10, so it doubles, and it warns from a gap of 4e-4 on, not 5e-4. The
   density of states does not change.

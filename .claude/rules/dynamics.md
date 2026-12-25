@@ -170,14 +170,16 @@ below.
   sqrt(variance) above `delta`; do NOT compute every variance by default
   (`test_task_pole_variance_warning.py`).
 - A default TASK call enlarges its own tangent space (`task._remedy`) when
-  share * variance / delta^2 of a line is above `ROUNDS_ERROR` = 0.03, when the
-  lines together are, or when a weight above `AUTO_MISSING` is missing. It
-  warns when that does not converge inside `AUTO_WORK`, and `POLE_ERROR` = 0.1
-  is only the bound that warns. That number bounds the error (strictly for a
-  nearest-neighbour H), a spread of `delta` means a bound of 1, and the error
-  can be half of the bound. So do NOT start the rounds at the bound that warns,
+  share * variance / delta^2 of a line is above `ROUNDS_ERROR` = 0.01, when the
+  lines together are, when the residual (`task.residual_bounds`) is above it
+  where poles whose variance was not read reach `POLE_SHARE` of the curve, or
+  when a weight above `AUTO_MISSING` is missing. It warns when that does not
+  converge inside `AUTO_WORK`, and `POLE_ERROR` = 0.1 is only the bound that
+  warns. A line at a broad delta holds several poles and only one is read, so
+  do NOT drop the residual, do NOT start the rounds at the bound that warns,
   and do NOT go back to the spread alone (`test_task_own_rounds.py`,
-  `test_audit_2026_12_25_task.py::test_default_task_on_a_magnon_with_a_small_bound`).
+  `test_audit_2026_12_25_task.py::test_default_task_reads_every_pole_of_a_broad_line`,
+  `::test_default_task_on_a_magnon_with_a_small_bound`).
 - TASK on a state the caller set that is not an eigenstate of H, its energy
   spread above `EIGENSTATE_TOL` = 1e-3 of `delta`, runs in the span of the
   state and its tangent space (`task.StateAndTangent`), and the poles hold
@@ -439,6 +441,12 @@ below.
   power of two (`unit_state_scale`) and back, and the loops restore the norm
   with `restore_norm`, never with `MPS::normalize()`
   (`test_audit_2026_12_25_v3.py::test_evolution_of_a_state_of_small_norm`).
+- `task.residual_bounds` holds only the residual outside of the tangent space;
+  the part that the Lanczos leaves is read by `task.KrylovCheck`. Do NOT add it
+  back, since it starts rounds that cure nothing.
+- The spread between runs of a default TASK call is not its error. On 12
+  Hubbard sites at maxm 64 the curve is 7e-2 of the peak from ED at any `nkry`,
+  and the tangent space makes it.
 
 ## The rules in full
 

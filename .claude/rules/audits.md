@@ -178,11 +178,14 @@ Left open on 2026-12-23, by part of the code:
   `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
   truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
   exception instead of keeping the start.
-- **The rounds of a default TASK call.** `get_poles`, and with it the average
-  over z of `zaverage.py`, knows no width and keeps the plain tangent space and
-  a fixed number of steps, with the warning only. `AUTO_WORK` and `AUTO_FACTOR`
-  are not tuned to a time: on 14 Hubbard sites at maxm 64 only one round fits,
-  the curve still moves by 0.10 of its peak, and the call warns.
+- **The rounds of a default TASK call.** On Hubbard chains at maxm 64 and delta
+  = 0.1 the default curve is 1.8e-2 (10 sites), 7e-2 (12) and 0.12 (14) of the
+  peak from ED, with a warning: `AUTO_FACTOR` = 4 lets one round run. 12 gives
+  1.2e-3 and 1.5e-2 on 10 and 12 sites at about 3 times the cost, a choice of
+  the author. When no round fits and the bound is between 0.01 and 0.1 the call
+  is silent, and `info["curve_error"]` shows the bound. `get_poles` without
+  `es`, and with it `zaverage.py`, keeps the plain tangent space, with the
+  warning only.
 - **The certificate of `get_dos`** is 20 times the doubling gap, a factor from
   random chains and not a bound, and `MOMENT_TOL` = 8e-3 is a compromise set on
   the same chains. A real check of the second half of the moments costs one
