@@ -72,6 +72,7 @@ paths:
   - "tests/test_audit_2026_12_25_spectra.py"
   - "tests/test_audit_2026_12_25_review_core.py"
   - "tests/test_audit_2026_12_25_cppdelta.py"
+  - "tests/test_audit_2026_12_25_excited.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -447,6 +448,19 @@ below.
   the end of the solve, since `gs_sweep_record` goes with it and
   `nrgclustermps` reads that record
   (`test_audit_2026_12_25_state.py::test_kpm_window_after_a_solve_that_kept_the_block_of_its_start`).
+- The start of an excited state in a sector is orthogonal to the states found,
+  and where H conserves a charge that the sector does not fix, sweeps of two
+  Krylov vectors per bond come first (`chain._orthogonal_start`,
+  `chain.EXCITED_SLOW_SWEEPS`, the same in `chain_session.h`). Without them the
+  penalty removes the values of that charge that hold a state found, and a
+  level is missing in silence. Do NOT raise the charge penalty instead, since
+  the misses become more frequent
+  (`test_audit_2026_12_25_excited.py::test_levels_of_moments_with_empty_orbitals_between`).
+- The search for the particle numbers of the ground level in `get_charge_gap`
+  does not end at one empty N, since an attraction gives N and N+2 with N+1
+  above them, and in a sector that fixes Sz alone N is found by solves at each
+  (N,Sz), not by rounding <N> (`gap._ground_particle_number`,
+  `test_audit_2026_12_25_excited.py::test_charge_gap_of_a_level_with_two_pair_numbers`).
 
 ## The rules in full
 

@@ -7341,3 +7341,19 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   a step of 3.6% at b = 0.15 and 21.7% at b = 0.05. The continuum of a gapped
   bath had the same cut (5.5e-3 for one pole at b = 0.4)
   (`tests/test_audit_2026_12_25_nrgdelta.py`).
+- `get_excited()` and `get_excited_states()` on `"python"` in a sector, when H
+  conserves one more charge than the sector fixes (Sz in a sector of Nf): no
+  level is missing. The fourth level of three moments with empty orbitals
+  between them was +0.375 for -0.375 in up to 7 of 8 solves, with no warning,
+  and the third level of an interacting chain F,1/2,1,F was -1.36029 for
+  -1.50378. When the solves for further states do not end, the call warns that
+  a level may be missing, as on v3. In a small sector the call raised for a
+  state that is solved only for the purification, and does not any more
+  (`tests/test_audit_2026_12_25_excited.py`).
+- `get_charge_gap()` when the ground level holds N and N+2 particles, as with
+  an attraction: it is E0(N+d) - E0(N) from the N farthest from N+d, on every
+  backend, without a sector and in a sector that fixes Sz alone. For the
+  attractive Hubbard chain of 3 sites (U = 3) it was 0.868 or 1.571, or a
+  ValueError, by the random start, and in the Sz sector with no warning. It is
+  0.868 now, with the warning that N is ambiguous. Unless the sector fixes N,
+  the call takes at least one more solve.
