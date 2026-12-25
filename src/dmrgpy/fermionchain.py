@@ -1231,6 +1231,8 @@ def isfermion(self):
     if type(self)==Spinful_Fermionic_Chain: return True
     if type(self)==Spinful_Fermionic_Chain_Native: return True
     if type(self)==Spinful_F_Fermionic_Chain: return True
+    # the C and Cdag of these are their fermions, on the same sites
+    if type(self) in (Majorana_Chain,Spinon_Chain): return True
     if isinstance(self,MBFermion): return True
     else: return False
     

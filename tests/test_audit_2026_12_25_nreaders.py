@@ -44,3 +44,20 @@ def test_an_added_electron_reaches_the_other_end(version, submode, kw):
     y = fc.get_dynamical_correlator(name=(fc.Cup[n-1], fc.Cdagup[0]), es=es,
                                     delta=delta, submode=submode, **kw)[1]
     assert np.max(np.abs(y - exact)) < 0.1*np.max(np.abs(exact))
+
+
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_correlation_matrix_of_the_fermions_of_a_majorana_chain(mode):
+    """<C_i^dagger C_j> of a Kitaev chain written with Majorana operators,
+    against the same H on a Fermionic_Chain"""
+    out = []
+    for cls, n in ((fermionchain.Fermionic_Chain, 4),
+                   (fermionchain.Majorana_Chain, 8)):
+        c = cls(n, itensor_version="python")
+        h = 0.3*c.N[0] - 0.4*c.N[2]
+        for i in range(3):
+            x = c.Cdag[i]*c.C[i+1] + 0.6*c.C[i]*c.C[i+1]
+            h = h + x + x.get_dagger()
+        c.set_hamiltonian(h)
+        out.append(c.get_correlation_matrix(wf=c.get_gs(mode=mode)))
+    assert out[1] == pytest.approx(out[0], abs=1e-6)
