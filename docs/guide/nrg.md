@@ -142,12 +142,47 @@ print(np.max(np.abs(a2/a1 - 1)[es < 1e-3])) # 4e-4 below the hand-over
 ```
 
 - `head`: `"dmrg"` (default; the head is solved with the `maxm` and
-  `nsweeps` of the chain, which should be short) or `"exact"`. An
-  Anderson level takes `"dmrg"` only.
+  `nsweeps` of the chain, which should be short) or `"exact"`.
 - `m`: the tail starts `m` Wilson sites before the end of the head.
 - `nkry`: the Krylov blocks of TASK on the head, above the hand-over.
 
 See `examples/kondo/spin_chain_nrg_head_tail`.
+
+### A higher spin, and two spins on the metal
+
+With `head="exact"` the impurity can also be a spin $S>1/2$ with an
+anisotropy $D_z (S^z)^2$. One channel of the metal screens a spin 1 only to
+a spin 1/2. The resonance still reaches the unitary value, but only
+logarithmically in the energy. An easy-plane anisotropy, $D_z>0$, leaves
+the state $S^z=0$ alone, and the resonance disappears.
+
+```python
+J = 0.5
+for Dz in (0.0, 0.05):
+    hc2 = ysr.kondo_chain(8, S=1, J=J*ysr.lambda_factor(4.0), Dz=Dz, Lambda=4.0)
+    (e, didv) = ysr.get_stm_spectrum(hc2, np.array([0.0, 1e-4]), submode="NRG",
+                                     head="exact", nz=4)
+    print(np.pi**2*0.5*J**2*didv*hc2.dos_factor/2) # 0.999 and 0.968, then 1e-11 and 1e-4
+```
+
+Two spins or levels on the metal, each with its own Wilson chain, and [two spins on one metal](spin-chains-metal.md#two-spins-on-one-metal)
+are taken as well. In a dimer the exchange $J_s$ competes with the
+Kondo effect. When $J_s$ is well above $T_K$ the two spins form a singlet
+and the resonance is gone:
+
+```python
+for Js in (0.0, 0.2):
+    hc2 = ysr.spin_chain_on_metal(2, 6, site=[0, 1], Js=Js, Lambda=4.0,
+                                  JK=J*ysr.lambda_factor(4.0))
+    (e, didv) = ysr.get_stm_spectrum(hc2, np.array([0.0, 0.3]), submode="NRG",
+                                     T=1e-3, imp=hc2.impurities[0])
+    print(np.pi**2*0.5*J**2*didv*hc2.dos_factor/2) # 0.971 and 0.18, then 2e-4 and 0.18
+```
+
+- `imp`: the site of the spin under the tip, one of `hc2.impurities`.
+- `keep`: 2000 by default with two Wilson chains. Each site then
+  separates the energies less, so more states are needed. A warning says
+  when the curve of one mesh still moves between `keep/2` and `keep`.
 
 ## A cluster of orbitals by NRG
 

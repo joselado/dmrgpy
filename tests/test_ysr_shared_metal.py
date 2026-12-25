@@ -256,8 +256,8 @@ def test_v3_and_python_agree_on_a_longer_metal():
 
 
 def test_routes_that_cannot_take_one_metal_refuse():
-    """Plain TASK (not measured here), the NRG route (one spin on one
-    chain) and the surrogate route (bath i under spin i, which would put
+    """Plain TASK (not measured here), the DMRG head of the NRG route (one
+    Wilson chain) and the surrogate route (bath i under spin i, which would put
     the tip electron on one channel head) refuse two spins on one metal
     before any solve."""
     from dmrgpy.ysrtk import surrogate
@@ -266,7 +266,7 @@ def test_routes_that_cannot_take_one_metal_refuse():
     with pytest.raises(ValueError):
         ysr.get_stm_spectrum(fc, _ES, delta=_DELTA)
     with pytest.raises(ValueError):
-        ysr.get_stm_spectrum(fc, _ES, submode="NRG")
+        ysr.get_stm_spectrum(fc, _ES, submode="NRG", head="dmrg")
     with pytest.raises(ValueError):
         surrogate.get_stm_spectrum(fc, _ES, spin=0, mode="ED",
                                    submode="CVM", delta=_DELTA)

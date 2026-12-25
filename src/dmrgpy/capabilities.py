@@ -213,7 +213,14 @@ _ROWS_BEFORE_GATE = (
                      "route",
                      "tests/test_nrg_adaptive_task.py::"
                      "test_the_head_tail_route_against_the_exact_route_on_"
-                     "three_spins")),
+                     "three_spins",
+                     # the exact head of the other chains (2026-12-25)
+                     "tests/test_holes_2026_12_25_imp.py::"
+                     "test_the_start_shell_against_dense_ed",
+                     "tests/test_holes_2026_12_25_imp.py::"
+                     "test_a_longer_chain_against_dmrg",
+                     "tests/test_holes_2026_12_25_imp.py::"
+                     "test_two_metals_against_one")),
     Capability("esr.spectrum", 4, (_Y, _Y, _U), ("get_esr_spectrum",),
                functions=("esrstm:get_esr_spectrum",), experimental=True),
     Capability("dynamical.ex", 4, _ALL),
