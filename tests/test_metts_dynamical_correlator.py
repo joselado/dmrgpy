@@ -121,17 +121,6 @@ def test_metts_dynamical_correlator_requires_supported_backend():
                                        nsamples=2, nwarmup=1)
 
 
-def test_metts_dynamical_correlator_v3_rejects_short_chain():
-    """Same ITensor v3 two-site-TDVP-aborts-below-3-sites guard as
-    metts_vev's own test -- Python-side guard only, no compiled extension
-    needed to exercise it."""
-    sc, h = _heisenberg_field_chain(2, "python")
-    sc.itensor_version = 3
-    with pytest.raises(NotImplementedError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
-                                       nsamples=2, nwarmup=1)
-
-
 @pytest.mark.parametrize("version", ["python", julia_live_param()])
 def test_metts_dynamical_correlator_rejects_non_positive_temperature(version):
     sc, h = _heisenberg_field_chain(3, version)
@@ -144,11 +133,9 @@ def test_metts_dynamical_correlator_rejects_non_positive_temperature(version):
 
 
 def test_metts_dynamical_correlator_njobs_rejects_julia_live():
-    """Same reasoning as test_metts_dynamical_correlator_njobs_rejects_v3
-    above: mpsjulialive's live Julia session is a single in-process session
-    too (its state lives in the live Julia process, no per-worker copy a
-    multiprocessing pool could hand out) -- njobs>1 must raise here as
-    well rather than silently ignoring the request."""
+    """mpsjulialive's live Julia session is a single in-process session,
+    and starting another one per worker is not built -- njobs>1 must raise
+    rather than silently ignoring the request."""
     ok, reason = julia_available()
     if not ok:
         pytest.skip("requires a working juliacall/Julia toolchain: %s" % reason)
@@ -176,16 +163,3 @@ def test_metts_dynamical_correlator_tdvp_cutoff_maxdim_reach_julia_live():
         (sc.Sz[0], sc.Sz[0]), 1.0, nt=3, dt=0.1, nsamples=3, nwarmup=1,
         seed=1, tdvp_cutoff=1e-6, tdvp_maxdim=1)
     assert len(ts) == len(means) == len(stderrs) == 3
-
-
-def test_metts_dynamical_correlator_v3_rejects_tdvp_cutoff_maxdim():
-    """v3's Chain::metts_dynamical_correlator has no separate real-time
-    cutoff/maxdim knob at all -- passing either must raise rather than
-    silently being ignored."""
-    sc, h = _heisenberg_field_chain(3, 3)
-    with pytest.raises(NotImplementedError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
-                                       nsamples=2, nwarmup=1, tdvp_cutoff=1e-6)
-    with pytest.raises(NotImplementedError):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), 1.0, nt=2, dt=0.1,
-                                       nsamples=2, nwarmup=1, tdvp_maxdim=10)

@@ -111,19 +111,15 @@ def test_metts_vev_multi_op_matches_separate_calls(version):
     assert results[1][1] == pytest.approx(err_sz, abs=1e-8)
 
 
-def test_metts_vev_v3_rejects_short_chain():
-    """ITensor v3's two-site TDVP hits the same 'LocalOp is default
-    constructed' SIGABRT as its two-site dmrg() for chains below 3 sites
-    (see CLAUDE.md's documented mpscpp3 bug) -- confirmed directly during
-    development (a 2-site metts_vev call crashed the whole process before
-    this guard was added). metts_vev must raise a catchable Python
-    exception instead.
-    This only exercises the Python-side guard (fires before ever touching
-    self._session), so it needs no compiled extension to run."""
+def test_metts_vev_v3_of_a_dimer():
+    """ITensor v3's two-site TDVP aborts the process below 3 sites (see
+    CLAUDE.md's documented mpscpp3 bug), so a shorter chain runs on
+    "python"."""
     sc, h = _heisenberg_field_chain(2, "python")
     sc.itensor_version = 3
-    with pytest.raises(NotImplementedError):
-        sc.metts_vev(sc.Sz[0], 1.0, nsamples=2, nwarmup=1)
+    with pytest.warns(RuntimeWarning):
+        mean, err = sc.metts_vev(h, 1.0, nsamples=200, nwarmup=5, seed=1)
+    assert abs(mean - sc.vev(h, T=1.0, mode="ED")) < 5*err
 
 
 @pytest.mark.parametrize("version", [VERSIONS[0], VERSIONS[2]])

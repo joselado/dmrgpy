@@ -7507,9 +7507,14 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 - `evolve_and_measure`, `evolution_ABA` and `evolution_DC` of `timedependent`
   raise ValueError for a complex `dt`. ED gave the state without a
   normalization, `"python"` another number, and v3 raised TypeError.
+- `metts_vev(T=np.inf)` answers on `"python"`. It raised.
 - A `Lindblad_Chain` of fermions with `H=` runs on ED also when the chain has no
   Hamiltonian. It raised AttributeError.
+- `metts_vev` and `metts_dynamical_correlator` of a chain of 2 sites on v3 run
+  on `"python"`, with a warning. They raised NotImplementedError.
 - `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
   ED by itself on one site or without a compiled extension.
 - `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that
   is too short for the sweeps goes to ED by itself.
+- `metts_vev` and `metts_dynamical_correlator` take `njobs>1` on v3, and
+  `metts_dynamical_correlator` takes `tdvp_cutoff=` and `tdvp_maxdim=` there.

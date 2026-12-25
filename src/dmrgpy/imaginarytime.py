@@ -872,6 +872,7 @@ def metts_plan(self, T, itime=None, itime_options=None, dbeta_half_step=None):
         _check_dmrg(self)
     order = opts.get("order", 2)
     beta_half = 1./(2.*T)
+    if beta_half == 0.: return None # T=inf: one step of length zero
     steps = _plan(self, beta_half, opts.get("tau0"), opts.get("nsteps", 8),
                   order)
     if itime is None:

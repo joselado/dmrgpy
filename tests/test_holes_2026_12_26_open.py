@@ -166,6 +166,49 @@ def test_non_hermitian_levels_on_ed(n):
     assert np.all(np.diff(es.real) > -1e-9) and np.max(rs) < 1e-12
 
 
+@pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
+def test_metts_on_v3_in_two_processes():
+    """The pooled averages of two Markov chains against ED"""
+    c = spinchain.Spin_Chain([2]*4, itensor_version=3)
+    c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                          + c.Sz[i]*c.Sz[i+1] for i in range(3))
+                      + 0.4*sum(c.Sz))
+    T, A = 1.0, c.Sz[0]
+    ops = [c.hamiltonian, c.Sz[1]]
+    out = c.metts_vev(ops, T, nsamples=200, nwarmup=20, seed=5, njobs=2)
+    for O, (mean, err) in zip(ops, out):
+        assert abs(mean - c.vev(O, T=T, mode="ED")) < max(5*err, 0.03)
+    H = _dense(c, c.hamiltonian)
+    e, U = np.linalg.eigh(H)
+    p = np.exp(-e/T)/np.sum(np.exp(-e/T))
+    a = np.abs(U.conj().T @ _dense(c, A) @ U)**2
+    ts, mean, err = c.metts_dynamical_correlator(
+        (A, A), T, nt=6, dt=0.3, nsamples=60, nwarmup=10, seed=5, njobs=2,
+        tdvp_cutoff=1e-8, tdvp_maxdim=20)
+    exact = np.array([np.sum(p[:, None]*a*np.exp(
+        1j*(e[:, None] - e[None])*t)) for t in ts])
+    assert np.all(np.abs(mean - exact) < np.maximum(5*err, 0.03))
+
+
+@pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
+def test_real_time_truncation_of_metts_on_v3():
+    """At bond dimension one the two real-time evolutions are mean-field
+    ones, and the samples are those of the chain all the same"""
+    c = spinchain.Spin_Chain([2]*4, itensor_version=3)
+    c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                          + 1.5*c.Sz[i]*c.Sz[i+1] for i in range(3)))
+
+    def run(**kw):
+        return c.metts_dynamical_correlator((c.Sz[1], c.Sz[1]), 0.5, nt=5,
+                                            dt=0.4, nsamples=4, nwarmup=2,
+                                            seed=3, **kw)[1]
+    plain = run()
+    assert run(tdvp_maxdim=16, tdvp_cutoff=1e-13) == pytest.approx(
+        plain, abs=1e-6)
+    assert np.max(np.abs(run(tdvp_maxdim=1) - plain)) > 1e-3
+    assert run() == pytest.approx(plain, abs=1e-10)
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 def test_block_davidson_in_a_conserved_sector(version):
     from dmrgpy.algebra import blockdavidson
@@ -203,6 +246,15 @@ def test_quench_correlator_that_leaves_the_sector(version):
         y = timedependent.evolution_DC(c, name=(c.C[0], c.Cdag[2]), nt=6,
                                        dt=0.2, mode=mode)[1]
         assert y == pytest.approx(np.array(exact), abs=1e-6)
+
+
+def test_metts_at_infinite_temperature():
+    c = spinchain.Spin_Chain([2]*3, itensor_version="python")
+    c.set_hamiltonian(c.Sx[0]*c.Sx[1] + c.Sz[1]*c.Sz[2] + 0.5*c.Sz[0])
+    H = _dense(c, c.hamiltonian)
+    mean, err = c.metts_vev(c.hamiltonian*c.hamiltonian, np.inf, nsamples=200,
+                            nwarmup=2, seed=1)
+    assert abs(mean - np.trace(H @ H)/8) < 5*err
 
 
 def test_open_fermions_without_a_hamiltonian_of_the_chain():

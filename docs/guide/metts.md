@@ -95,6 +95,9 @@ are:
   is used instead.
 - `basis_ops`: the two bases used in turn for the collapse (default
   `("Sz","Sx")`). Alternating them reduces autocorrelation.
+- `njobs`: the number of Markov chains that run at the same time, each in its
+  own process and with its own `nwarmup` steps. A script that uses it keeps
+  its calls below `if __name__ == "__main__":`.
 
 METTS is for spin and boson chains with a Hermitian $H$. A fermion chain
 is refused, so a fermion model is written as a spin chain through the
@@ -122,5 +125,7 @@ The result is in the time domain, on $t=0,\Delta t,\dots,(n_t-1)\Delta t$.
 For a spectrum, apply a window and a Fourier transform yourself, or take the
 one of the purified state in [Thermal averages](thermal-averages.md). The
 keywords `nt` and `dt` are the number of time steps and the time step.
+The entanglement grows with time, and `tdvp_maxdim` and `tdvp_cutoff` set the
+truncation of the evolution in real time apart from that of the samples.
 The exact reference on a small chain is the ED correlator of
 [Thermal averages](thermal-averages.md).
