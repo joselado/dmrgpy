@@ -33,7 +33,7 @@ from ..multioperatortk.staticoperator import symbolic
 
 
 def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
-                                nwarmup=20, dbeta_half_step=0.05,
+                                nwarmup=20, dbeta_half_step=None,
                                 basis_ops=("Sz", "Sx"), seed=None, niter=30,
                                 tdvp_cutoff=None, tdvp_maxdim=None,
                                 tdvp_niter=50, njobs=1, itime=None,
@@ -162,7 +162,9 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     # one, rather than silently becoming deterministic.
     seed_arg = seed if seed is not None else random.getrandbits(63)
 
-    from ..imaginarytime import metts_plan, session_plan_kwargs
+    from ..imaginarytime import (metts_plan, metts_step,
+                                 session_plan_kwargs)
+    dbeta_half_step = metts_step(MB, dbeta_half_step)
     plan = metts_plan(MB, T, itime, itime_options, dbeta_half_step)
     if MB.itensor_version == "julia_live":
         # This backend has no MB._session at all (its state lives in the

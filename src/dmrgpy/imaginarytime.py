@@ -796,7 +796,21 @@ def _implicit_available(self):
     return bool(self.is_hermitian(self.hamiltonian))
 
 
-def metts_plan(self, T, itime=None, itime_options=None, dbeta_half_step=0.05):
+def metts_step(self, dbeta_half_step=None):
+    """The TDVP step of the METTS evolution to beta/2: dbeta_half_step
+    itself, or by default 0.05 over the largest coefficient of H
+    (_unit()), so that the answer does not depend on the units of H. An
+    absolute 0.05 was one step of J*dtau = 5 at J=100 and T=10, where
+    <H>/J came out 3.5 per cent high (2026-12-25 audit)."""
+    if dbeta_half_step is not None: return float(dbeta_half_step)
+    if self.hamiltonian is None: return 0.05 # refused by _plan
+    # simplified: set_hamiltonian stores (H+H^dagger)/2 term by term, whose
+    # largest coefficient is half the coupling
+    u = _unit(_symbolic(self).simplify())
+    return 0.05/u if u > 0. else 0.05
+
+
+def metts_plan(self, T, itime=None, itime_options=None, dbeta_half_step=None):
     """The imaginary-time evolution a METTS sample takes to beta/2: None
     for TDVP steps of dbeta_half_step, or the implicit plan the sessions
     run (a list of betas per step of the logarithmic grid from 0 to
@@ -811,6 +825,8 @@ def metts_plan(self, T, itime=None, itime_options=None, dbeta_half_step=0.05):
     at beta/2 = 5, 10, 25, and the trapezoid rule with nsteps=8 by 2.0e-5,
     1.4e-5 and 4.6e-8, in 1.0, 1.2 and 1.6 s against 1.4, 2.8 and 7.3 s;
     with nsteps=4 it is 5 to 30 times less accurate at intermediate beta.
+
+    dbeta_half_step=None is the default step of metts_step().
 
     itime=None (the default) takes the implicit steps whenever they can
     run here and their grid needs fewer linear solves than TDVP needs
@@ -840,7 +856,8 @@ def metts_plan(self, T, itime=None, itime_options=None, dbeta_half_step=0.05):
     steps = _plan(self, beta_half, opts.get("tau0"), opts.get("nsteps", 8),
                   order)
     if itime is None:
-        ntdvp = max(1, int(np.ceil(beta_half/dbeta_half_step)))
+        ntdvp = max(1, int(np.ceil(beta_half
+                                   / metts_step(self, dbeta_half_step))))
         if len(steps)*(order//2) >= ntdvp: return None
     value, from_energy = _shift(self, opts.get("shift", "ground"))
     return dict(steps=[step_factors(dt, order) for dt in steps],
