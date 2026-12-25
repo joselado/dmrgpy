@@ -187,8 +187,9 @@ RESIDUAL_LEVELS = 6
 # others are at most 6e-4 off without a warning. The fourth is silent, 3e-2
 # off with a residual of 4e-6: the level found is an eigenvalue, and a slower
 # mode was missed. A residual does not see that. That case came from the angle
-# of a product start (clik.probe_alpha_max, expand), repaired since: 49 seeded
-# ones are at most 6e-4 off.
+# of a product start (clik.probe_alpha_max, expand), repaired since. Of 58
+# seeded ones the worst gap without a warning is 4e-3 off, on a ring with
+# several modes at the gap.
 GAP_TOL = 0.05
 
 
@@ -744,7 +745,7 @@ ED_BLOCK = 1000    # a block of L up to this size is diagonalized as a dense
 ED_DENSE = 5000    # and up to this size when the first sparse search does not
 # converge. Under a weak dissipation every mode decays slowly, so the filter
 # needs a time of many 1/rates, and more work than the dense matrix: 5 spins
-# with decays of 1e-3 did not end in 100 times its time
+# with decays of 1e-3 ran for minutes, against seconds
 ED_STEP = 30.0     # the time T of its filter exp(T L), over the 1-norm of L
 ED_TOL = 1e-11     # the accuracy of the eigenvectors of the filter
 
