@@ -27,19 +27,22 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
         h = self.get_hamiltonian()
         if not algebra.is_hermitian(h): raise NotImplementedError(
             "get_distribution: T>0 is implemented for a Hermitian H only")
-        es,vs = algebra.eigh(h)
-        p = np.exp(-(es-np.min(es))/T)
+        from .eigenblocks import all_pairs
+        be = all_pairs(self)
+        p = np.exp(-(be.e-np.min(be.e))/T)
         p = p/np.sum(p)
         if method=="KPM": # one axis for all of the states
             kwargs["scale"] = _kpm_scale(self.get_operator(X),
                                          kwargs.get("scale","auto"),
                                          kwargs.get("delta",1e-1))
         out = 0.
-        for w,v in zip(p,np.asarray(vs).T):
-            if w<1e-14: continue
-            x,y = get_distribution(self,X=X,wf=State(v,self),method=method,
-                                   **kwargs)
-            out = out + w*y
+        for idx,us,_,ws in be.states(be.e,np.where(p<1e-14,0.,p)):
+            for u,w in zip(us.T,ws):
+                v = np.zeros(be.dim,dtype=np.complex128)
+                v[idx] = u
+                x,y = get_distribution(self,X=X,wf=State(v,self),
+                                       method=method,**kwargs)
+                out = out + w*y
         return x,out
     if wf is None: wf = self.get_gs_array() # ground state
     else: wf = self.state_vector(wf,what="get_distribution")
