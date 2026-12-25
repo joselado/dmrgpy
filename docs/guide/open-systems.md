@@ -56,7 +56,8 @@ $\lVert\mathcal L r_k-\lambda_k r_k\rVert$ of the mode, a real error
 measure. A warning says when the gap is not converged; raise `nk` then
 until it does not move. A small residual means that the level exists. It
 does not exclude a slower mode that the calculation missed, so check the
-gap at a larger `nk` or from another `seed`. For the levels after the
+gap at a larger `nk` or from another `seed` (with `start=` below, from
+another pair of product states). For the levels after the
 sixth, ask for `exact_residuals=True`, since the default `res` can be much
 too small. `mz` is the magnetization profile of the steady state,
 a linear ramp from $+0.18$ to $-0.18$ that carries a spin current through the chain. Here the gap is $0.0927$ against $0.0926$
@@ -125,5 +126,7 @@ keywords are:
   eigenvector. It is a real error measure, but it costs much more on a
   large chain. For a Lindbladian the default computes it for the first six
   levels, and a number asks for that many.
-- `mode="ED"`: every eigenvalue of the dense $G$ or $\mathcal L$, in the
-  same order, as a reference on a small chain.
+- `mode="ED"`: the eigenvalues from exact diagonalization, in the same
+  order, as a reference on a small chain. For $G$, and for $\mathcal L$ up to
+  5 spins 1/2, all of them come back. For a larger $\mathcal L$ the `nk` slowest
+  ones do.

@@ -97,10 +97,11 @@ SHIFT_ABOVE = 100.0
 
 
 def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
-          substeps=1, project=None):
+          substeps=1, project=None, expand=False):
     """exp(G z)|psi>, normalized, and the log of the norm it had, as
     `substeps` TDVP steps of z/substeps (see krylov_spectrum for why a
-    strongly dissipative G needs more than one).
+    strongly dissipative G needs more than one). expand=True expands the
+    state before every one of them (_GSE_STEPS).
     one_site=True is one-site TDVP after a global subspace expansion of
     every step, the pairing of the paper; otherwise two-site TDVP.
 
@@ -125,7 +126,7 @@ def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
         lognorm = 0.0
         for _ in range(substeps):
             psi, part = _step(psi, G, z / substeps, cutoff, maxdim, niter,
-                              hermitian, one_site)
+                              hermitian, one_site, expand=expand)
             lognorm += part
             psi = project(psi)
             psi.normalize()
@@ -134,9 +135,11 @@ def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
         lognorm = 0.0
         for _ in range(substeps):
             psi, part = _step(psi, G, z / substeps, cutoff, maxdim, niter,
-                              hermitian, one_site)
+                              hermitian, one_site, expand=expand)
             lognorm += part
         return psi, lognorm
+    if expand and not one_site:
+        psi = _expanded(psi, G, cutoff, maxdim)
     e = (complex(_scalar(inner(psi, G, psi))).real
          / complex(_scalar(inner(psi, psi))).real)
     shift = e if abs(z * e) > SHIFT_ABOVE else 0.0
@@ -164,16 +167,29 @@ def _step(psi, G, z, cutoff, maxdim, niter, hermitian, one_site=False,
 # (two eigenvalues, residual 10, on the 5-site Bose-Hubbard check).
 # Expanding with G|psi> and G^2|psi> first gives the bonds the directions
 # those terms need; after a few steps two-site TDVP grows them itself.
+# A snapshot made of several TDVP steps has the expansion before each of
+# them: one alone reaches two applications of G, and the rest of a long
+# snapshot then ran in a space too small, with the same error at any number
+# of sub-steps. On 4 seeded fermions with hopping jumps the first snapshot
+# lost 0.024 of its trace with 4 sub-steps and with 64, and the call raised.
 _GSE_STEPS = 3
 _GSE_ORDER = 3
+
+
+def _expanded(psi, G, cutoff, maxdim):
+    """psi with the global subspace expansion of the first steps"""
+    with bk.pad_bonds_suspended(), np.errstate(over="warn", invalid="warn"):
+        return global_subspace_expand(G, psi, _GSE_ORDER, cutoff,
+                                      maxdim=maxdim, bond_maxdim=maxdim,
+                                      route="CLIK-MPS")
 
 
 def evolve_branch(G, psi0, z, nk, cutoff, maxdim, niter=50, hermitian=None,
                   one_site=False, deflate=None, substeps=1, meter=None,
                   bounded=False, growth_bound=None, project=None):
     """(states, substeps): nk normalized snapshots exp(G z m)|psi0>,
-    m = 0..nk-1, with a global subspace expansion before each of the first
-    _GSE_STEPS steps (before every step for one_site=True), and the number
+    m = 0..nk-1, with a global subspace expansion before each TDVP step of
+    the first _GSE_STEPS ones (of all for one_site=True), and the number
     of TDVP steps per snapshot it ended with.
 
     `deflate`, an MPS d with <d|G = 0, is projected out after every step:
@@ -227,25 +243,21 @@ def _branch_attempt(G, psi0, z, nk, cutoff, maxdim, niter, hermitian,
     states = [psi]
     total = 0.0   # log-norm gained since the start of the branch
     for m in range(nk - 1):
-        if m < _GSE_STEPS and not one_site:
-            with bk.pad_bonds_suspended():
-                psi = global_subspace_expand(G, psi, _GSE_ORDER, cutoff,
-                                             maxdim=maxdim, bond_maxdim=maxdim,
-                                             route="CLIK-MPS")
+        expand = m < _GSE_STEPS
         if not gated:
             psi, _ = _step(psi, G, z, cutoff, maxdim, niter, hermitian,
-                           one_site, substeps, project)
+                           one_site, substeps, project, expand)
         else:
             try:
                 with np.errstate(over="raise", invalid="raise"):
                     new, lognorm = _step(psi, G, z, cutoff, maxdim, niter,
                                          hermitian, one_site, substeps,
-                                         project)
+                                         project, expand)
                     verdict = _growth(lognorm, total, bound)
                     if verdict == "redo":
                         new, again = _step(psi, G, z, cutoff, maxdim, niter,
                                            hermitian, one_site, 2 * substeps,
-                                           project)
+                                           project, expand)
                         if not abs(again - lognorm) <= _GROWTH_REPEAT * lognorm:
                             verdict = "reject"
                         lognorm = again
@@ -363,7 +375,7 @@ def _step_accepted(meter, old, new, lognorm):
 
 def probe_alpha_max(G, psi0, lam0, dt, cutoff, maxdim, nsteps=8,
                     angles=None, niter=50, hermitian=None, one_site=False,
-                    substeps=1, project=None):
+                    substeps=1, project=None, expand=False):
     """The first angle of the increasing grid `angles` at which the
     complex contour stops being stable, or pi/2 if none does (the paper's
     Algorithm 3), found by bisection.
@@ -378,6 +390,13 @@ def probe_alpha_max(G, psi0, lam0, dt, cutoff, maxdim, nsteps=8,
     the paper: a short window can miss a slowly overtaking mode, which is
     why the default angle is a quarter of what this returns.
 
+    expand=True expands the first _GSE_STEPS steps as evolve_branch does. A
+    product start needs it: without it the state does not move under the
+    terms of a Lindbladian, its norm does not grow, and every angle passes.
+    On 4 fermions with number-conserving jumps the angle came out as 0.34
+    against 0.05, a mode with Im(lambda) = 10 |Re(lambda)| filled the complex
+    branch, and the slowest mode was missed.
+
     For a Hermitian generator every Im(lambda) vanishes, nothing overtakes,
     and pi/2 comes back; the angle then only scales the damping, and
     krylov_spectrum does not call this at all."""
@@ -391,9 +410,10 @@ def probe_alpha_max(G, psi0, lam0, dt, cutoff, maxdim, nsteps=8,
         psi = psi0.copy()
         psi.normalize()
         increments = []
-        for _ in range(nsteps):
+        for m in range(nsteps):
             psi, lognorm = _step(psi, G, z, cutoff, maxdim, niter, hermitian,
-                                 one_site, substeps, project)
+                                 one_site, substeps, project,
+                                 expand and m < _GSE_STEPS)
             increments.append(lognorm - (lam0 * z).real)
         return np.mean(increments[nsteps // 2:]) > 0.0
 
@@ -733,7 +753,8 @@ def krylov_spectrum(G, sites, nk=20, dt=0.5, alpha=None, maxdim=64,
         alpha = 0.25 * probe_alpha_max(G, psi_u, lam0, dt, cutoff, maxdim,
                                        niter=niter, hermitian=herm,
                                        one_site=one_site, substeps=substeps,
-                                       project=onto)
+                                       project=onto,
+                                       expand=starts is not None)
     states, _ = evolve_branch(G, psi_u, dt * np.exp(-1j * alpha), nk, cutoff,
                               maxdim, niter, herm, one_site, deflate,
                               substeps=substeps,
