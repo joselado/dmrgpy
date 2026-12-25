@@ -325,12 +325,16 @@ def _filtered_moments(self,mi,mj,delta,n_scale):
         out = None
     if out is not None and not narrow((out[2]-out[1])/self.kpm_scale):
         return out
+    warn_no_filter()
+    return None
+
+
+def warn_no_filter():
     import warnings
     warnings.warn("kpm_energy_truncate=True: the band of H is narrower than "
         "10*delta, and the energy filter has no window to take out of it; the "
         "correlator is computed without the filter",RuntimeWarning,
-        stacklevel=5)
-    return None
+        stacklevel=6)
 
 
 def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):

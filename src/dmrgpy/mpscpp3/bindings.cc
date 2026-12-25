@@ -915,6 +915,22 @@ PYBIND11_MODULE(_dmrgcpp, m)
             }, py::arg("terms_x"),py::arg("wfa"),py::arg("wfb"),
                py::arg("kpmmaxm"),py::arg("kpm_accelerate"),
                py::arg("num_polynomials"),py::arg("kpm_cutoff"))
+        .def("general_kpm_truncated",[](Chain& self,
+                               std::vector<PyTerm> const& terms_x,
+                               MPS const& wfa, MPS const& wfb, int kpmmaxm,
+                               bool kpm_accelerate, int num_polynomials,
+                               double kpm_cutoff, int trunc_dK,
+                               int trunc_nsweeps, double trunc_threshold) {
+                return self.general_kpm_truncated(terms_from_python(terms_x),
+                    wfa,wfb,kpmmaxm,kpm_accelerate,num_polynomials,kpm_cutoff,
+                    trunc_dK,trunc_nsweeps,trunc_threshold);
+            }, py::arg("terms_x"),py::arg("wfa"),py::arg("wfb"),
+               py::arg("kpmmaxm"),py::arg("kpm_accelerate"),
+               py::arg("num_polynomials"),py::arg("kpm_cutoff"),
+               py::arg("trunc_dK"),py::arg("trunc_nsweeps"),
+               py::arg("trunc_threshold"),
+               "general_kpm with the energy filter of "
+               "kpm_dynamical_correlator_truncated on every vector")
         .def("apply_charged_terms",[](Chain& self, std::vector<PyTerm> const& terms,
                                        MPS const& wf, int maxm, double cutoff) {
                 return self.apply_charged_terms(terms_from_python(terms),wf,maxm,cutoff);

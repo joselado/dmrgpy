@@ -127,13 +127,14 @@ def _ed_target(self, target):
 
 def check_call(self, mode, delta, kwargs):
     """The argument checks, before any solve: the keywords the KPM route
-    refuses, and the two settings this route does not take"""
+    refuses, and the energy filter on ED, which has none"""
     from . import kpmdmrg
     n_scale = kpmdmrg.check_kpm_arguments(self, delta=delta, **kwargs)
-    if self.kpm_energy_truncate:
+    if self.kpm_energy_truncate and mode == "ED":
         raise NotImplementedError(
-            "kpm_energy_truncate is not implemented for a pair that "
-            "changes the conserved charge in a sector")
+            "kpm_energy_truncate is not implemented on the ED KPM route; "
+            "set kpm_energy_truncate=False, or use submode='ED' for the "
+            "exact spectrum")
     return n_scale
 
 
@@ -153,7 +154,9 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1,
     es = np.asarray(es, dtype=float)
     e0, state = _reference_state(self, mode)
     total = np.zeros(len(es), dtype=np.complex128)
+    certificates = []  # of the energy filter, one per channel
     for A, B, dq in pairs:
+        self.kpm_window_certificate = None
         if not any(dq):
             _, y = _neutral_channel(self, mode, A, B, delta, es, kernel,
                                     hodc_order, hodc_eta)
@@ -161,8 +164,12 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1,
             y = _charged_channel(self, mode, names, A, B, dq, e0, state,
                                  delta, n_scale, es, kernel, hodc_order,
                                  hodc_eta)
+        certificates.append(self.kpm_window_certificate)
         if y is not None:
             total = total + np.asarray(y)
+    if self.kpm_energy_truncate:
+        from .kpmwindow import keep_worst_certificate
+        keep_worst_certificate(self, certificates)
     return es, total
 
 
@@ -178,20 +185,35 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
         return None
     if self.kpm_extrapolate:
         delta = delta*self.kpm_extrapolate_factor
+    kpm_scale, truncate = self.kpm_scale, self.kpm_energy_truncate
     emin, emax = target_window(self, target, mode)
-    if emax - emin < 10.0*delta:
+    if truncate and emax - emin < 10.0*delta:
+        # as kpmdmrg._filtered_moments: no window to take out of the band
+        kpmdmrg.warn_no_filter()
+        truncate = False
+        if kpm_scale < 0.5:
+            kpm_scale = kpmdmrg.KPM_UNFILTERED_SCALE
+    if truncate:
+        # from below the lowest level of the target sector, at FILTER_LOW,
+        # up to kpm_scale times its band above it, at FILTER_HIGH
+        half = (emax - emin)*kpm_scale/(FILTER_HIGH - FILTER_LOW)
+        c = emin - FILTER_LOW*half
+        emin, emax = c - half, c + half
+        scale = 1.0/half
+    elif emax - emin < 10.0*delta:
         # a target sector of one level, or a band narrower than the
         # broadening: the window is widened about its centre, which still
         # holds the spectrum, so that the line has the width delta
         c = 0.5*(emin + emax)
         emin, emax = c - 5.0*delta, c + 5.0*delta
-    scale = 1.0/((emax - emin)*self.kpm_scale)
+    if not truncate:
+        scale = 1.0/((emax - emin)*kpm_scale)
     n = polynomials_for_broadening(1.0/scale, delta, n_scale=n_scale)
     if mode == "ED":
         out = _ed_moments(self, target, A, B, state, emin, emax, scale, n)
     else:
         out = _mps_moments(self, names, target, A, B, dq, state, emin,
-                           emax, scale, n)
+                           emax, scale, n, truncate)
     if out is None:
         return None
     mus, bound = out
@@ -265,6 +287,14 @@ def _reference_state(self, mode):
 APPLY_BOND_FACTOR = 4
 APPLY_CUTOFF = 1e-14
 
+# Where the lowest level of the target sector and the top of the window of
+# the energy filter sit on [-1, 1]. That level carries weight for a charged
+# pair (the quasiparticle), so it is not put at the edge, as the window of
+# scaled_hamiltonian_gs_anchored does with E_0: at -0.9875 the line has 0.16
+# of its width and the frequency grid cuts it. At -0.7 it has the width of
+# plain KPM, for 17% more moments.
+FILTER_LOW, FILTER_HIGH = -0.7, 0.9875
+
 
 def apply_charged(self, names, MO, dq, wf, maxm, cutoff):
     """The state MO|wf> on the chain's backend, MO of charge dq on the
@@ -291,10 +321,12 @@ def apply_charged(self, names, MO, dq, wf, maxm, cutoff):
     return mps.MPS(self, cpp_handle=h)
 
 
-def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
+def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n,
+                 truncate=False):
     """(mus, bound): the moments <A^dag 0|T_k(H~)|B 0> of one channel on
     an MPS backend and their bound, the product of the norms of A^dag|0>
-    and B|0>, with the truncation checks of kpmdmrg"""
+    and B|0>, with the truncation checks of kpmdmrg. truncate: with the
+    energy filter, and the checks of kpmwindow"""
     from . import multioperator
     from .kpmdmrg import (kpm_bond_dimension, check_kpm_truncation,
                           check_kpm_first_moments, _bound)
@@ -317,6 +349,22 @@ def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
     s = self._session
     from .mpsalgebra import push_sweep_params
     push_sweep_params(self)
+    if truncate:
+        mu0 = complex(vj.dot(vi))
+        mu1 = complex(s.overlap_aMb(vj.cpp_handle, X.to_terms(),
+                                    vi.cpp_handle))
+        # the filter depends on the bonds of the vector it reads, so the
+        # recursion starts from vectors at kpmmaxm and kpmcutoff, as in the
+        # route of a pair that keeps the charge
+        vi = apply_charged(self, names, B, dq, wf, m, self.kpmcutoff)
+        vj = apply_charged(self, names, A.get_dagger(), dq, wf, m,
+                           self.kpmcutoff)
+        mus = _filtered_moments(self, X.to_terms(), vi.cpp_handle,
+                                vj.cpp_handle, m, int(n), target)
+        from . import kpmwindow
+        kpmwindow.check_charged_window(self, vi.cpp_handle, vj.cpp_handle,
+                                       X.to_terms(), mus, (mu0, mu1), bound)
+        return mus, bound
     if self.itensor_version == "python":
         mus = s.general_kpm(X.to_terms(), vi.cpp_handle, vj.cpp_handle, m,
                             self.kpm_accelerate, int(n), self.kpmcutoff,
@@ -330,6 +378,23 @@ def _mps_moments(self, names, target, A, B, dq, wf, emin, emax, scale, n):
     mu1 = complex(s.overlap_aMb(vj.cpp_handle, X.to_terms(), vi.cpp_handle))
     check_kpm_first_moments(self, mus, (mu0, mu1), bound)
     return mus, bound
+
+
+def _filtered_moments(self, terms, vi, vj, m, n, target):
+    """general_kpm with the energy filter on every vector"""
+    s = self._session
+    if self.itensor_version == 3:
+        return s.general_kpm_truncated(
+            terms, vi, vj, m, self.kpm_accelerate, n, self.kpmcutoff,
+            self.kpm_truncate_dK, self.kpm_truncate_nsweeps,
+            self.kpm_truncate_threshold)
+    from .kpmdmrg import _sync_kpm_energy_truncation
+    _sync_kpm_energy_truncation(self, enabled=True)
+    try:
+        return s.general_kpm(terms, vi, vj, m, self.kpm_accelerate, n,
+                             self.kpmcutoff, sector=sorted(target.items()))
+    finally:  # the flag holds for this call only
+        _sync_kpm_energy_truncation(self, enabled=False)
 
 
 # -- ED -------------------------------------------------------------------

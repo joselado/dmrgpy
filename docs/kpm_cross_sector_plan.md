@@ -62,7 +62,8 @@ work today stay byte-identical on v3, julia_live and ED.
   Charges of A and B that do not cancel raise, as SECTOR does. A target
   outside the sector range (`sector_dimension` = 0) is a zero channel,
   and so is a channel whose B|0> has zero norm (no recursion, since the
-  moment bound would trip on rounding). `kpm_energy_truncate` raises.
+  moment bound would trip on rounding). `kpm_energy_truncate` raises
+  (it runs since 2026-12-25, `docs/development.md` 4.8a).
 - The window of a target sector is two reduced-effort solves on a clone
   in that sector, the lower edge too (a bound is all the window needs, and
   `kpm_scale` gives 0.2 of the bandwidth of margin on each side), cached

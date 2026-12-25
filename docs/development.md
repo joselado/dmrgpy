@@ -8446,8 +8446,17 @@ and `sectorbuild.positions` places them on the basis of the target.
 `get_dynamical_correlator_moments` raises for a charged pair: its six
 numbers have no place for the origin E_0, and
 `dynamical_correlator_from_moments` without it measures from the bottom
-of the target band. `kpm_energy_truncate`, a non-Hermitian H and an H set
-as an MPO raise on this route. E_0 is <psi|H|psi> on ED too, so a state
+of the target band. A non-Hermitian H and an H set as an MPO raise on this
+route. With `kpm_energy_truncate` (v3 and `"python"`, since 2026-12-25; ED
+raises) the recursion filters every vector as in 4.8, on a window of its own
+per channel. The lowest level of the target sector sits at x = -0.7
+(`kpmsector.FILTER_LOW`), and the top at `kpm_scale` times the band of that
+sector above it. The window of a pair that keeps the charge puts E_0 at
+-0.9875 instead. For a charged pair the lowest level is the quasiparticle and
+carries weight, and at that edge its line has 0.16 of its width and is partly
+cut. The vectors start at `kpmmaxm` and `kpmcutoff`, and
+`kpmwindow.check_charged_window` reads them. The certificate that is kept is
+that of the worst channel, and the call warns once for all of them. E_0 is <psi|H|psi> on ED too, so a state
 set with `set_gs()` is measured from its own energy. A pair of prebuilt
 operators (`toMPO`, an ED operator) has no terms to read a charge from
 and keeps the in-sector route.

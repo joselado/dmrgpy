@@ -286,6 +286,12 @@ below.
   sweep of 10 Krylov vectors: more sweeps change nothing, and 5 vectors are too
   few (`::test_default_filter_at_a_truncated_bond_gives_ed`,
   `::test_the_filter_of_v3_is_that_of_python`).
+- The energy filter of a pair that changes the charge in a sector
+  (`kpmsector.py`) has one window per channel, with the lowest level of the
+  target sector at x = -0.7. Do NOT put it at the edge, as the route of a
+  neutral pair does with E_0: that level has weight, and the integral of a
+  Hubbard spectral function came out 7% short
+  (`test_kpm_sector_charged.py::test_energy_filter_of_a_charged_pair`).
 - The energy filter takes one application of H per Krylov vector, and each
   pass takes over the environments of the pass before; it is still the
   projector of the Krylov space

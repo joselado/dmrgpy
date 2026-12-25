@@ -7484,3 +7484,8 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   error (4.8e-3) in 2.3 to 3.8 s, where the old code took 5.4 to 7 s and the
   default takes 2.0 to 3.4 s. Plain KPM does not change
   (`tests/test_kpm_energy_window_check.py`).
+- `kpm_energy_truncate=True` in a conserved sector takes a pair that changes
+  the charge, (C, Cdag) at fixed Nf or (Sx, Sx) at fixed Sz, on v3 and
+  `"python"`. It raised NotImplementedError. The curve is within 4e-3 of the
+  peak of the exact one on its windows at `kpm_scale` 0.7 and 0.8 on 8 sites
+  (`tests/test_kpm_sector_charged.py`). ED still raises.

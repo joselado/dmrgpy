@@ -5994,6 +5994,21 @@ class Chain
         return kpm_moments(m,wfa,wfb,num_polynomials,kpmmaxm,kpm_cutoff,kpm_accelerate);
         }
 
+    // general_kpm() with the energy filter on every vector, for a scaled H
+    // on a window of the caller: the channels of kpmsector.py, whose
+    // vectors live in another sector than the state of the chain
+    std::vector<std::complex<double>>
+    general_kpm_truncated(std::vector<MOTerm> const& terms_x, MPS const& wfa,
+                MPS const& wfb, int kpmmaxm, bool kpm_accelerate,
+                int num_polynomials, double kpm_cutoff, int trunc_dK,
+                int trunc_nsweeps, double trunc_threshold)
+        {
+        auto m = mpo_from_terms(terms_x);
+        return kpm_moments_truncated(m,wfa,wfb,num_polynomials,kpmmaxm,kpm_cutoff,
+                                     kpm_accelerate,trunc_dK,trunc_nsweeps,
+                                     trunc_threshold);
+        }
+
     // Non-Hermitian KPM (port of NHKPM.jl, https://github.com/GUANGZECHEN/
     // NHKPM.jl, itself implementing the method of Phys. Rev. Lett. 130,
     // 100401): biorthogonal Chebyshev moments from a *coupled*

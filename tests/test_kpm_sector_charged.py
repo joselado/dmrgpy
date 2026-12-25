@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from numpy.polynomial import chebyshev
 
-from dmrgpy import fermionchain, spinchain, kpmsector
+from dmrgpy import fermionchain, spinchain, kpmdmrg, kpmsector
 from dmrgpy.cppext import available
 from dmrgpy.multioperator import MO2matrix
 from _helpers import julia_live_param, setup_backend
@@ -313,3 +313,64 @@ def test_backends_agree_where_the_vectors_are_truncated():
     ref = curves[versions[0]]
     for v in versions[1:]:
         assert np.max(np.abs(curves[v] - ref)) < 1e-3*np.max(np.abs(ref))
+
+
+def _exact_on_the_windows(make, pair, q, c, delta):
+    """The sum over the channels of the exact curve on the window of each,
+    what an exact energy filter gives: the poles inside the window, from a
+    dense diagonalization of every sector, with the kernel and the number
+    of moments of the route."""
+    names, pairs = kpmsector.channels(c, pair(c))
+    e0, state = kpmsector._reference_state(c, "DMRG")
+    ref = make()
+    ed = ref.get_ED_obj()
+    H = MO2matrix(ref.hamiltonian, ed).toarray()
+    charge = sum(ref.N) if names == ("Nf",) else 2.0*sum(ref.Sz)
+    Q = np.real(np.diag(MO2matrix(charge, ed).toarray()))
+    s0 = np.abs(Q - q) < 1e-9
+    w0, v0 = np.linalg.eigh(H[np.ix_(s0, s0)])
+    g = np.zeros(len(Q), complex)
+    g[s0] = v0[:, 0]
+    total = 0.0
+    for A, B, dq in pairs:
+        _, emin, emax, scale, n, d = kpmsector.charged_moments(
+            c, "DMRG", names, A, B, dq, e0, state, delta, 1)
+        s1 = np.abs(Q - q - dq[0]) < 1e-9
+        w1, v1 = np.linalg.eigh(H[np.ix_(s1, s1)])
+        b = v1.conj().T @ (MO2matrix(B, ed) @ g)[s1]
+        a = v1.conj().T @ (MO2matrix(A, ed).conj().T @ g)[s1]
+        x = scale*(w1 - 0.5*(emin + emax))
+        keep = np.abs(x) < 1.0
+        assert not keep.all()  # the window is smaller than the band
+        t = np.arccos(x[keep])
+        mus = [np.sum((np.conj(a)*b)[keep]*np.cos(k*t)) for k in range(n)]
+        total = total + kpmdmrg.dynamical_correlator_from_moments(
+            np.array(mus), emin, emax, scale, n, ES, delta=d,
+            origin=w0[0])[1]
+    return np.real(total)
+
+
+@pytest.mark.parametrize("version", BACKENDS[:2])
+@pytest.mark.parametrize("model", ["tv", "xxz"])
+def test_energy_filter_of_a_charged_pair(version, model):
+    """kpm_energy_truncate for (C_3, Cdag_3) at Nf=3 and (Sx_4, Sx_4) at
+    Sz=0, against the exact curve on the windows of the channels and the
+    sum rule. The lowest level of the target sector has weight, and with
+    that level at the edge of the window the integral was 7% short."""
+    if model == "tv":
+        make, sector = _tv_chain, dict(Nf=3)
+        pair = lambda c: (c.C[3], c.Cdag[3])
+    else:
+        make, sector = _xxz_chain, dict(Sz=0)
+        pair = lambda c: (c.Sx[4], c.Sx[4])
+    c = _on(make(), version)
+    c.set_conserved_sector(**sector)
+    c.kpm_energy_truncate = True
+    c.kpm_scale = 0.8
+    _, y = c.get_dynamical_correlator(name=pair(c), es=ES, delta=DELTA)
+    y = np.real(y)
+    assert not c.kpm_window_certificate["warned"]
+    weight = 0.25 if model == "xxz" else 1.0 - c.vev(c.N[3]).real
+    assert np.trapezoid(y, ES) == pytest.approx(weight, rel=1e-2)
+    ref = _exact_on_the_windows(make, pair, *sector.values(), c, DELTA)
+    assert np.max(np.abs(y - ref)) < 5e-3*np.max(ref)

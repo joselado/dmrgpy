@@ -140,6 +140,13 @@ def window_probe(self, mi, mj, moments):
             t1 = s.apply_pure_operator(H, v1)
         finally:
             s.set_compress_method(method)  # as the route pushed it
+    return _filter_reading(self, v1, v2, t1, same, H, moments)
+
+
+def _filter_reading(self, v1, v2, t1, same, H, moments):
+    """window_probe from the vectors t0 = v1, t0' = v2 and t1 = H' t0 of the
+    route, unfiltered"""
+    s = self._session
     mu0 = complex(s.overlap(v2, v1))
     mu1 = complex(s.overlap(v2, t1))
     n1 = abs(s.overlap(v1, v1).real)
@@ -172,6 +179,57 @@ def check_energy_window(self, mi, mj, moments, emin, emax, scale):
                                                     emax, scale)
     unfiltered_error = kpmdmrg.check_kpm_first_moments(self, unfiltered,
                                                        exact, bound)
+    _judge(self, probe, unfiltered_error)
+
+
+def check_charged_window(self, vi, vj, terms, moments, exact, bound):
+    """check_energy_window for a channel of kpmsector.py, whose vectors
+    t0 = vi and t0' = vj live in another sector than the state of the
+    chain. terms are those of the scaled H, exact and bound the first two
+    moments and their bound with nothing truncated. It keeps the
+    certificate and does not warn, which keep_worst_certificate does once
+    for all the channels."""
+    from . import kpmdmrg
+    from .mpsalgebra import truncation_override, check_compress_method
+    s = self._session
+    H = s.build_operator(terms)
+    method = check_compress_method(self.compress_method)
+    with truncation_override(self, kpmdmrg.kpm_bond_dimension(self),
+                             self.kpmcutoff):
+        try:
+            s.set_compress_method("deterministic")
+            t1 = s.apply_pure_operator(H, vi)
+        finally:
+            s.set_compress_method(method)
+    nn = abs(s.overlap(vi, vi).real) + abs(s.overlap(vj, vj).real)
+    same = abs(nn - 2.0*complex(s.overlap(vj, vi)).real) < 1e-10*nn
+    probe, unfiltered, _ = _filter_reading(self, vi, vj, t1, same, H,
+                                           moments)
+    _judge(self, probe, kpmdmrg.check_kpm_first_moments(self, unfiltered,
+                                                        exact, bound),
+           warn=False)
+
+
+def keep_worst_certificate(self, certificates):
+    """Keep, for a curve that is a sum of channels, the certificate of the
+    channel whose readings are the furthest above their tolerances, None
+    when no channel took the filter, and warn when it asks for it"""
+    def size(c):
+        return max(c["weight_removed"]/KPM_WINDOW_WEIGHT_TOL,
+                   c["first_moment_change"]/KPM_WINDOW_WEIGHT_TOL,
+                   c["filter_change"]/KPM_WINDOW_WEIGHT_TOL,
+                   (c["doubling_gap"] or 0.0)/KPM_WINDOW_GAP_TOL)
+    worst = max((c for c in certificates if c is not None), key=size,
+                default=None)
+    self.kpm_window_certificate = worst
+    if worst is not None and worst["warned"]:
+        warnings.warn(worst["warning"], RuntimeWarning, stacklevel=4)
+
+
+def _judge(self, probe, unfiltered_error, warn=True):
+    """Keep the readings as self.kpm_window_certificate, with the text of
+    the warning when one is above its tolerance, and give it when warn"""
+    from . import kpmdmrg
     outside = probe["weight_removed"]
     first = probe["first_moment_change"]
     change = probe["filter_change"]
@@ -191,7 +249,7 @@ def check_energy_window(self, mi, mj, moments, emin, emax, scale):
         kpmmaxm=int(kpmdmrg.kpm_bond_dimension(self)),
         first_moments_error=None if unfiltered_error is None
         else float(unfiltered_error),
-        fired=tuple(fired), warned=bool(fired))
+        fired=tuple(fired), warned=bool(fired), warning=None)
     if not fired:
         return
     kpmmaxm = kpmdmrg.kpm_bond_dimension(self)
@@ -213,6 +271,8 @@ def check_energy_window(self, mi, mj, moments, emin, emax, scale):
     else:  # the filter removed little: the bond dimension of the vectors
         advice = ("Raise kpmmaxm=%d first, then kpm_scale, or set "
                   "kpm_energy_truncate=False" % kpmmaxm)
-    warnings.warn("KPM energy filter at kpm_scale=%.3g: %s. %s"
-        % (self.kpm_scale, "; ".join(parts), advice),
-        RuntimeWarning, stacklevel=5)
+    text = ("KPM energy filter at kpm_scale=%.3g: %s. %s"
+            % (self.kpm_scale, "; ".join(parts), advice))
+    self.kpm_window_certificate["warning"] = text
+    if warn:
+        warnings.warn(text, RuntimeWarning, stacklevel=6)
