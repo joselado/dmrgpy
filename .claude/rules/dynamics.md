@@ -58,6 +58,8 @@ paths:
   - "tests/test_audit_2026_12_23_sectors14.py"
   - "tests/test_audit_2026_12_23_constant16.py"
   - "tests/test_audit_2026_12_24_hunt.py"
+  - "tests/test_audit_2026_12_25_spectra.py"
+  - "tests/test_audit_2026_12_25_task.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -154,10 +156,11 @@ below.
 - A finer time grid of nt points and factor f has (nt-1)*f intervals, so
   that its last time is the last time of the data
   (`test_audit_2026_12_23_spectral2.py::test_oversampling_keeps_the_line_in_place`).
-- The doubling gap of `get_dos` sees the first half of the moments only, so
-  its certificate is `MOMENT_FACTOR` = 10 times the gap and warns above
-  `MOMENT_TOL`; do NOT report the bare gap as the error
-  (`test_many_body_dos.py::test_dos_of_a_sector_at_its_default_bond_dimension`).
+- The doubling gap of `get_dos` sees the first half of the moments only, so its
+  certificate is `MOMENT_FACTOR` = 20 times the gap (the error was up to 20
+  times the gap on about 200 random chains) and warns above `MOMENT_TOL` =
+  8e-3; do NOT report the bare gap as the error
+  (`test_audit_2026_12_25_task.py::test_dos_certificate_covers_the_error_of_the_moments`).
 - TASK's error bar is two numbers: the two-site variance of a pole and
   `missing_weight`, the part of `B|GS>` outside the one-site tangent space
   (`test_audit_2026_10_task.py`).
@@ -166,11 +169,14 @@ below.
   sqrt(variance) above `delta`; do NOT compute every variance by default
   (`test_task_pole_variance_warning.py`).
 - A default TASK call enlarges its own tangent space (`task._remedy`) when
-  share * variance / delta^2 of a line is above `POLE_ERROR` = 0.1, when
-  the lines together are, or when a weight above `AUTO_MISSING` is missing,
-  and warns when that does not converge inside `AUTO_WORK`. That number
-  bounds the error (strictly for a nearest-neighbour H), and a spread of
-  `delta` means a bound of 1; do NOT go back to the spread alone (`test_task_own_rounds.py`).
+  share * variance / delta^2 of a line is above `ROUNDS_ERROR` = 0.03, when the
+  lines together are, or when a weight above `AUTO_MISSING` is missing. It
+  warns when that does not converge inside `AUTO_WORK`, and `POLE_ERROR` = 0.1
+  is only the bound that warns. That number bounds the error (strictly for a
+  nearest-neighbour H), a spread of `delta` means a bound of 1, and the error
+  can be half of the bound. So do NOT start the rounds at the bound that warns,
+  and do NOT go back to the spread alone (`test_task_own_rounds.py`,
+  `test_audit_2026_12_25_task.py::test_default_task_on_a_magnon_with_a_small_bound`).
 - TASK on a state the caller set that is not an eigenstate of H, its energy
   spread above `EIGENSTATE_TOL` = 1e-3 of `delta`, runs in the span of the
   state and its tangent space (`task.StateAndTangent`), and the poles hold
@@ -400,6 +406,33 @@ below.
 - The default window of `submode="maxent"` follows the ratio of its last
   two moments, so it has the units of H; do NOT fix it
   (`test_audit_2026_12_23_smallmods.py::test_maxent_curve_does_not_depend_on_the_units`).
+- A default TASK call (`nkry=None`) runs its Lanczos until the last tenth of
+  its steps moves the curve on `es` by less than `task.KRYLOV_TOL` = 1e-3 of
+  the peak and the bound of `task.KrylovCheck` is below `KRYLOV_BOUND` = 0.1.
+  The steps go as the band width over `delta`, so do NOT go back to a fixed
+  100, and do NOT look for a spread between runs in the ground state first
+  (`test_audit_2026_12_25_task.py::test_default_task_converges_its_lanczos`).
+  `get_poles` without `es` and `delta` still takes 100 steps.
+- A `scale=` of `get_distribution` is checked against the edges of X on every
+  backend (`distribution.window_scale`), and the window is never narrower than
+  5 delta (`WINDOW_FLOOR`); do NOT take a given scale unchecked
+  (`test_audit_2026_12_25_spectra.py::test_distribution_in_a_window_given_by_the_caller`).
+- A band narrower than 10 delta takes no energy filter
+  (`kpmdmrg._filtered_moments`), since the anchored window of the filter has no
+  floor of its own
+  (`test_audit_2026_12_25_spectra.py::test_energy_filter_of_a_band_narrower_than_the_line`).
+- An unstable step of TDZ is seen by a rise of <H> along the contour
+  (`tdz.ENERGY_RISE_TOL`), not by the norm, which grows in an exact evolution
+  of an excited state
+  (`test_audit_2026_12_25_spectra.py::test_tdz_names_the_step_when_the_step_is_unstable`).
+- The finer time grid of `factor` > 1 is a spline of degree 7
+  (`timedependent.SPLINE_DEGREE`). A cubic one filters the lines, and a degree
+  above 9 rings near w dt = pi
+  (`test_audit_2026_12_25_spectra.py::test_oversampling_keeps_the_height_of_the_line`).
+- A total time too short for `delta` is warned from the curve itself
+  (`timedependent.short_series_error`), not from delta*T, since linear
+  prediction continues some short series well
+  (`test_audit_2026_12_25_spectra.py::test_a_time_too_short_for_the_broadening_is_warned`).
 
 ## The rules in full
 

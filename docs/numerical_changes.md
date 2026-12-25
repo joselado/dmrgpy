@@ -7128,3 +7128,57 @@ on the small ones, and from
   the solves of an Ising chain in a small longitudinal field ended in the
   metastable state, and 0 of 1467 do now, on both backends and both solvers
   (`test_vumps_does_not_end_in_the_false_vacuum`).
+
+## The night of 2026-12-25
+
+The record is `docs/audit_2026_12_25_hole_hunt.md`.
+
+
+- `sc.copy()` on v3 and `"python"`, and the pickle of a v3 chain, keep the
+  state of the chain. Their first read solved again, so a state that a solve
+  does not find was lost: one promoted out of a sector (N = 2 became 4), one
+  set with `set_gs()` (<Sx1> = -0.4843 became 0.0000), or a member of a
+  degenerate level. `clone()` and `copy.deepcopy()` do not change
+  (`tests/test_audit_2026_12_25_state.py`).
+- `copy.copy(chain)` has a session of its own. A solve on the shallow copy
+  changed the KPM spectrum (0.19 on a peak of 0.47) and the excited levels
+  (-1.955 for -2.055) of the original.
+- `set_gs(x)` with an MPS on a chain that answers by ED raises `TypeError`. It
+  was dropped, and every average was that of the ground state. An ED state
+  given to `set_initial_wf()`, `set_initial_wf_guess()` or `gs_energy(wf0=)` of
+  a DMRG chain raises `TypeError` in place of `AttributeError`.
+- `gs_energy(reconverge=True)` and `get_gs(reconverge=True)` right after
+  `set_gs(x)` or `set_initial_wf(x)` sweep from x and give the ground state
+  energy. They returned <x|H|x> (0.856 for -2.055) unless something had read
+  the state in between.
+- `get_distribution(scale=...)` on DMRG with a scale below max|x|/0.95 raises
+  `ValueError`, as on ED. It returned a curve with an integral of 0.31, 0.067
+  or 0.005 for an exact 1. A window below 5 delta is widened to 5 delta on both
+  modes; on ED it raised or gave a line much narrower than delta. A
+  non-Hermitian X raises `ValueError`
+  (`tests/test_audit_2026_12_25_spectra.py`).
+- `kpm_energy_truncate=True` on a band narrower than 10 delta computes the
+  correlator without the filter and warns. The line had 0.02 to 0.5 of the
+  right width.
+- `gap.sector_gap(chain, A, d)` for a charge A = u N of spacing u: the gap is
+  that of N with d/u. It was the gap of a neighbouring sector where |d| is ten
+  spacings or more (5.1 off 27.0 on 12 free fermions), with no warning.
+- `factor` > 1 of `submode="TD"` and `"TDZ"` and of the infinite-chain S(k,w):
+  the resampling spline has degree 7 and not 3. A peak rises by 1.7e-3 at w dt
+  = 1 and by 5e-2 at w dt = 2. The default `factor=1` does not change.
+- `submode="TDZ"` with `tmax=`: the number of steps is tmax/dt rounded up. One
+  step was lost to rounding, for example at `tmax=0.3`, `dt=0.1`. `"TD"` and
+  `"TDZ"` warn when the total time is too short for `delta`.
+- `submode="TASK"` with `nkry` not given, also inside `get_stm_spectrum`: the
+  Lanczos takes as many steps as the curve needs, at least the 100 that it
+  always took. Curves move by up to 8e-3 of the peak on Hubbard chains of 6 and
+  8 sites, and by about 2e-2 on 14 sites at delta = 0.1. A given `nkry` gives
+  the same numbers, and now warns when it is too small
+  (`tests/test_audit_2026_12_25_task.py`).
+- `submode="TASK"` at its default keywords enlarges its tangent space from an
+  error bound of 0.03 of the peak on, and not 0.1. Curves with a bound between
+  the two move, by up to 2.9e-2 of the peak on random chains of 5 to 7 sites,
+  and these calls take longer.
+- `get_dos(info=True)`: `"certificate"` is 20 times the largest doubling gap
+  and not 10, so it doubles, and it warns from a gap of 4e-4 on, not 5e-4. The
+  density of states does not change.

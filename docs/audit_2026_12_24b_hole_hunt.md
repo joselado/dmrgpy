@@ -1422,7 +1422,7 @@ Better: in src/dmrgpy/manybodychain.py promote_to_dense (session branch at the m
 
 `bug` &middot; severity **MEDIUM** &middot; NARROWED &middot; lens `state`
 
-**Status**: PARTIAL on `evening/2026-12-24`. NUMBERS CHANGE. `set_initial_wf()` is done, `tests/test_audit_2026_12_24_hunt.py::test_a_state_set_on_an_ed_chain_is_measured`. An MPS given to `set_gs()` of an ED chain is still dropped with no message, and an ED state given to a DMRG chain stays as it was.
+**Status**: FIXED on 2026-12-25 (0cf5863f). NUMBERS CHANGE. An MPS given to a chain that answers by ED raises `TypeError`, and so does an ED state given to the setters of a DMRG chain. `set_gs()` of an ED state on a DMRG chain is the state of its `mode="ED"` calls, as before. `tests/test_audit_2026_12_25_state.py::test_a_state_of_the_other_solver_is_refused`.
 
 **Where**: src/dmrgpy/manybodychain.py:2008-2043 (set_initial_wf always goes to mark_injected, never to the ED object); src/dmrgpy/groundstate.py:2299-2329 (set_gs dispatches on wf.mode and not on the solver of the chain); groundstate.py:1027-1036 (mark_injected)
 
@@ -1575,7 +1575,7 @@ No test or document pins the pending mark across restart=False. docs/development
 
 `bug` &middot; severity **LOW** &middot; NARROWED &middot; lens `state`
 
-**Status**: OPEN. What `copy()` keeps is a choice of the author.
+**Status**: FIXED on 2026-12-25 (d549db6b). NUMBERS CHANGE. `copy()` and the pickle of a v3 chain keep the state; `clone()` and `copy.deepcopy()` do not. On v2 a copy of a set state warns and solves again. `tests/test_audit_2026_12_25_state.py::test_a_copy_measures_the_state_of_its_chain` and `test_a_copy_keeps_the_state_promoted_out_of_a_sector`.
 
 **Where**: src/dmrgpy/manybodychain.py:459-510 (__deepcopy__ resets the state with no warning); :435-441 (__getstate__ warns only for _gs_supplied or a pending mark, and a promoted state that was read has neither)
 
@@ -1634,7 +1634,7 @@ v 3 copy.copy: KPM of the ORIGINAL changes by 0.1892 on a peak of 0.4668; its E 
 
 `bug` &middot; severity **LOW** &middot; CONFIRMED &middot; lens `state`
 
-**Status**: OPEN. Reached only through `copy.copy()` of the standard library.
+**Status**: FIXED on 2026-12-25 (a82ad2f9). NUMBERS CHANGE. `copy.copy(chain)` is `chain.copy()`. `tests/test_audit_2026_12_25_state.py::test_a_shallow_copy_does_not_change_its_chain`.
 
 **Where**: src/dmrgpy/manybodychain.py:423-426 (__copy__ copies the dict, so _session is shared while each object has its own _session_ham_cache, e0 and wf0)
 

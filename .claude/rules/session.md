@@ -68,6 +68,8 @@ paths:
   - "tests/test_audit_2026_12_23_carry20.py"
   - "tests/test_audit_2026_12_23_keys21.py"
   - "tests/test_audit_2026_12_24_hunt.py"
+  - "tests/test_audit_2026_12_25_state.py"
+  - "tests/test_audit_2026_12_25_spectra.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -92,8 +94,12 @@ below.
   the chain still holds (`groundstate.promoted_sector`, keyed on the state
   itself), and not a state "of the caller", which would refuse a multiplet
   (`test_audit_2026_12_24_hunt.py::test_sector_spectrum_of_a_promoted_chain`).
-- `set_initial_wf()` and `gs_energy(wf0=)` on an ED chain go through
-  `groundstate.ed_ground_state`; `set_gs()` of an MPS there is still dropped (`test_a_state_set_on_an_ed_chain_is_measured`).
+- On a chain that answers by ED every setter and `gs_energy(wf0=)` take an ED
+  state and refuse an MPS (`groundstate._require_ed_state`); a DMRG start
+  refuses an ED state, while `set_gs()` of an ED state on a DMRG chain is the
+  state of its `mode="ED"` calls only
+  (`test_a_state_set_on_an_ed_chain_is_measured`,
+  `test_audit_2026_12_25_state.py::test_a_state_of_the_other_solver_is_refused`).
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
 - The sparse levels of ED are complete only after the proof round of
@@ -386,6 +392,25 @@ below.
   as a warm start (reconverge), never as the solved state; do
   NOT decide where a state lives from `wf.MBO`, only from its handle
   (`test_mps_interop.py`, `test_audit_2026_12_10_low.py`).
+- `copy()` and the pickle of a v3 chain carry the state of the chain
+  (`groundstate.held_state`, `hold_state`), with its energy, certificate and
+  left state; `clone()` and `copy.deepcopy()` do not. A library routine that
+  solves another Hamiltonian, sector or state on a copy uses `clone()`; do NOT
+  use `copy()` there
+  (`test_audit_2026_12_25_state.py::test_a_copy_measures_the_state_of_its_chain`,
+  `::test_a_copy_keeps_the_state_promoted_out_of_a_sector`).
+- A chain never shares its session: `copy.copy(chain)` is `chain.copy()`.
+  Library code that needs the bare attributes takes `_same_attributes()` and
+  does not calculate with it
+  (`test_audit_2026_12_25_state.py::test_a_shallow_copy_does_not_change_its_chain`).
+- `reconverge=True` is looked at before a set state that no read has taken: the
+  call sweeps from that state and does not return <x|H|x>
+  (`test_audit_2026_12_25_state.py::test_a_sweep_asked_for_starts_from_a_state_not_read_yet`).
+- The penalty of `gap.sector_gap` is in units of the spacing of the charge,
+  which `gap.charge_spacing` reads from the coefficients of A, and its bound is
+  `PENALTY_SCALE_LIMIT` times `gap._penalty_scale`; do NOT guess the spacing
+  from d
+  (`test_audit_2026_12_25_spectra.py::test_sector_gap_of_a_charge_of_any_spacing`).
 
 ## The rules in full
 

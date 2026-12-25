@@ -175,20 +175,20 @@ the code before 2026-12-22.
 Left open on 2026-12-23, by part of the code:
 
 - **Correlators.** `REACH_PHASE` of the default time step was measured on
-  one truncated chain only; `nt` alone shortens the total time silently,
-  and the cost grows with the reach silently; the spline of `factor` > 1
-  filters the curve; the test of the growing ROOTN basis is weak;
+  one truncated chain only, and the cost grows with the reach silently; the
+  warning of a total time that is too short misses 7 of 119 bad curves; the test of the growing ROOTN basis is weak;
   `pyitensor`'s `clik.matrix_elements` is not batched, and `clik.jl`
   truncates after its expansion; `start_expand` in `tdvp.jl` aborts on an
   exception instead of keeping the start.
-- **The rounds of a default TASK call** (2026-12-24). 1 of 299 random curves
-  is 1.7e-2 of its peak off without a warning, with a bound just below
-  `POLE_ERROR`. `get_poles`, and with it
-  the average over z of `zaverage.py`, knows no width and keeps the plain
-  tangent space, with the warning only. `AUTO_WORK` is not tuned to a time.
-- **The certificate of `get_dos`** (2026-12-24) is 10 times the doubling gap,
-  and the ratio reaches 20: 1 of 117 random chains is 8.6e-3 off in a moment
-  and 1.2e-2 of the peak in the curve, with 4.2e-3 reported and no warning.
+- **The rounds of a default TASK call.** `get_poles`, and with it the average
+  over z of `zaverage.py`, knows no width and keeps the plain tangent space and
+  a fixed number of steps, with the warning only. `AUTO_WORK` and `AUTO_FACTOR`
+  are not tuned to a time: on 14 Hubbard sites at maxm 64 only one round fits,
+  the curve still moves by 0.10 of its peak, and the call warns.
+- **The certificate of `get_dos`** is 20 times the doubling gap, a factor from
+  random chains and not a bound, and `MOMENT_TOL` = 8e-3 is a compromise set on
+  the same chains. A real check of the second half of the moments costs one
+  more overlap per step: T_2k = 2 T_(k+1) T_(k-1) - T_2. It was not tried.
 - **A missed decay mode of a Lindbladian** (2026-12-24). The residual of the
   gap says that the level is an eigenvalue. In 1 of 10 random chains a slower
   mode was missed, and the gap was 3 percent off with a residual of 4e-6 and no
