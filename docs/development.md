@@ -10288,9 +10288,12 @@ less with the twist and is narrower. Three pieces carry it.
   entries uses one grid. `broaden`, `thermal_didv`, `curve` and
   `curves` take `sens` and `b_min` (`adaptive_widths`); `curves` takes the union of the pairs
   (omega, sens). `thermal_didv` convolves every pole with -f' below
-  `THERMAL_FAR` T, as the fixed kernel does. Above it, it convolves only
-  the poles with b_k < b and a width below
-  max(THERMAL_FAR b, `NARROW_FLOOR`) T (`_narrow_poles`), at the biases
+  the cut max(`THERMAL_FAR`, `NARROW_FLOOR`/b) T (`_thermal_cut`, 240 T at
+  b = 0.15), where the fixed kernel is at least `NARROW_FLOOR` = 36 T wide;
+  the continuum of a gapped bath has the same cut, counted from the gap
+  (`nrgpairing._thermal_continuum`). Above the cut only
+  the poles with b_k < b that are narrower than that kernel at the cut
+  are convolved (`_narrow_poles`), at the biases
   near them (`_near_narrow_poles`), on the union of the windows of those
   biases (`_tip_convolution`), and reads the other poles as they are; such
   a pole is off at its own peak by at most about (pi^2/3)(T/width)^2,

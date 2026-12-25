@@ -1134,13 +1134,13 @@ def _thermal_continuum(es, xi, side, weight, gap, T, b, omega0):
     logarithmic points from omega0/100 up, so that both the kernel and
     the Fermi window are resolved; poles more than 8 b above the grid in
     ln xi carry no weight onto it and are left out. Biases beyond
-    gap + THERMAL_FAR*T take A(V) itself, whose correction is of order
-    (T/xi)^2 there. When every bias of the window is further than
+    gap + nrgspectral._thermal_cut(b)*T take A(V) itself: a pole there is at
+    least NARROW_FLOOR*T wide, so high at its own peak by at most 2.5e-3. When every bias of the window is further than
     THERMAL_WINDOW*T below the edge the continuum is out of its reach, and
     the result is 0."""
     es = np.asarray(es, dtype=float)
     out = _continuum_density(es, xi, side, weight, gap, b, omega0)
-    near = np.abs(es) < gap + nrgspectral.THERMAL_FAR*T
+    near = np.abs(es) < gap + nrgspectral._thermal_cut(b)*T
     if not np.any(near):
         return out
     out[near] = 0.0
