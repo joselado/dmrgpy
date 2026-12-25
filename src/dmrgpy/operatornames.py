@@ -111,9 +111,10 @@ def require_symbolic(op,context):
     For the correlator submodes that do not consume an operator by
     applying it, but rebuild it inside the backend from its symbolic
     term list (`MultiOperator.to_terms()`): KPM, TD, TDZ, SECTOR, METTS
-    and the variational (DDMRG) CVM solver. Those cannot be handed the
-    output of toMPO(), which has no symbolic form left -- so say that,
-    instead of dying several frames deep on a missing `to_terms`."""
+    and the variational (DDMRG) CVM solver. str2MO() reads the terms of an
+    MPO of toMPO() back for them. An operator of toMPO(mode="ED") or of
+    julia_live has no terms left -- so say that, instead of dying several
+    frames deep on a missing `to_terms`."""
     from . import multioperator
     if type(op)==multioperator.MultiOperator: return op
     if is_compiled_operator(op):
@@ -180,8 +181,10 @@ def str2MO(self,name,i=0,j=0,require_symbolic_for=None):
     accepted = (multioperator.MultiOperator,)+compiled_operator_types()
     if isinstance(A,accepted) and isinstance(B,accepted):
         if require_symbolic_for is not None:
-            require_symbolic(A,require_symbolic_for)
-            require_symbolic(B,require_symbolic_for)
+            # an MPO of toMPO() keeps the terms it was built from
+            from .multioperatortk.staticoperator import symbolic
+            A,B = [require_symbolic(symbolic(x),require_symbolic_for)
+                   for x in (A,B)]
         return [A,B]
     raise ValueError(
         "name must be a documented correlator string (with i=/j=) or a "

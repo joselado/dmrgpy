@@ -13,11 +13,10 @@ neither of which reached `str2MO` before) started rejecting it with a
 (`toMPO(Cdag[0])*toMPO(C[1])`).
 
 What is pinned here: the compiled operators pass through and give the
-same numbers as the MultiOperators they were built from, and the
-submodes that genuinely cannot take one -- they rebuild the operator
-inside the backend from `MultiOperator.to_terms()` -- say so with a
-`TypeError` naming `toMPO`, instead of an `AttributeError` several
-frames deep.
+same numbers as the MultiOperators they were built from, also on the
+submodes that rebuild the operator inside the backend from
+`MultiOperator.to_terms()`, which read the terms of the MPO back. An ED
+operator has none, and these say so with a `TypeError`.
 """
 import numpy as np
 import pytest
@@ -77,20 +76,26 @@ def test_dmrg_accepts_tompo_operators(submode):
     assert np.max(np.abs(np.array(out) - np.array(ref))) < 0.1
 
 
-@pytest.mark.parametrize("submode", ["TDZ"])
-def test_symbolic_only_submodes_name_the_problem(submode):
+@pytest.mark.parametrize("submode", ["KPM", "TDZ"])
+def test_symbolic_submodes_read_the_terms_of_an_mpo(submode):
     """KPM/TD/TDZ rebuild their operators inside the backend from
-    to_terms(), so they cannot take a StaticOperator -- and must say that.
-    TDZ lost the check in 765b537 and died inside toMPO on a missing
-    to_terms instead (2026-09-24 audit, finding 9)."""
-    sc = _heisenberg()
+    to_terms(), which an MPO keeps, also through its algebra."""
+    sc = _heisenberg(4)
     sc.setup_python()
-    B = sc.toMPO(sc.Sz[0])
-    with pytest.raises(TypeError) as excinfo:
-        _correlator(sc, B, B, submode=submode)
-    message = str(excinfo.value)
-    assert "toMPO" in message
-    assert submode in message
+    A = sc.Sz[0]*sc.Sz[1] + 0.5*sc.Sz[2]
+    ref = _correlator(sc, A, sc.Sz[2], submode=submode)
+    Sz = [sc.toMPO(x) for x in sc.Sz]
+    out = _correlator(sc, Sz[0]*Sz[1] + 0.5*Sz[2], Sz[2], submode=submode)
+    assert np.max(np.abs(ref)) > 1e-2
+    assert np.array(out) == pytest.approx(np.array(ref), abs=1e-6)
+
+
+def test_symbolic_submodes_refuse_an_ed_operator():
+    sc = _heisenberg(4)
+    sc.setup_python()
+    B = sc.toMPO(sc.Sz[0], mode="ED")
+    with pytest.raises(TypeError):
+        _correlator(sc, B, B, submode="TDZ")
 
 
 def test_product_of_tompo_operators():

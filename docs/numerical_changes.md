@@ -7507,6 +7507,10 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 - `evolve_and_measure`, `evolution_ABA` and `evolution_DC` of `timedependent`
   raise ValueError for a complex `dt`. ED gave the state without a
   normalization, `"python"` another number, and v3 raised TypeError.
+- `submode="KPM"`, `"TD"`, `"TDZ"`, `"SECTOR"` and `"TASK"`,
+  `metts_dynamical_correlator` and `evolution_DC` take the operators of
+  `toMPO()` on v3 and `"python"`, through the terms that they keep
+  (`tests/test_tompo_correlator_operators.py`). They raised TypeError.
 - `metts_vev(T=np.inf)` answers on `"python"`. It raised.
 - A `Lindblad_Chain` of fermions with `H=` runs on ED also when the chain has no
   Hamiltonian. It raised AttributeError.
