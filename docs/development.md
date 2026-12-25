@@ -7662,7 +7662,7 @@ What to know before touching it:
   which is all of it for a nearest-neighbour H. On one line this is its share times variance /
   delta^2, meaning that a spread of delta allows an error of the whole
   peak. The rounds of `expand_rounds="auto"` run with `AUTO_BONDS` = 16
-  when that number passes `POLE_ERROR` = 0.1 on a line, when the lines
+  when that number passes `ROUNDS_ERROR` = 0.03 on a line, when the lines
   together pass it (`residual_ceiling`, then `task.residual_bounds` at up
   to `CEILING_POINTS` frequencies), or when the sum rule misses more than
   `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and

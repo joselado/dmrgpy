@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import scipy.sparse.linalg as sla
 
-from dmrgpy import cppext, fermionchain
+from dmrgpy import cppext, fermionchain, spinchain
 from dmrgpy.taskdmrg import TaskRoundsWarning
 
 BACKENDS = [pytest.param(3, marks=pytest.mark.skipif(
@@ -81,3 +81,37 @@ def test_task_warns_on_too_few_lanczos_steps():
         _, y = c.get_dynamical_correlator(name=(A, B), es=ES, delta=DELTA,
                                           submode="TASK", nkry=60)
     assert np.max(np.abs(y - ref)) > 1e-2*np.max(ref.real)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_default_task_on_a_magnon_with_a_small_bound(version):
+    """One magnon on 5 spins: the error of the one-site
+    tangent space is 2.9e-2 of the peak where its bound is below 0.1."""
+    r = np.random.default_rng(185)
+    n = int(r.integers(5, 8))
+    r.integers(1, 3), r.choice(3)
+    s = float(r.choice([.1, .5]))
+    J, b = .6 + r.random(n), r.normal(size=n)*s
+    dz = float(r.choice([.7, 0., 1.]))
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    c.maxm, c.nsweeps = 40, 12
+    c.set_hamiltonian(sum(J[i]*(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                                + dz*c.Sz[i]*c.Sz[i+1]) for i in range(n-1))
+                      + sum(b[i]*c.Sz[i] for i in range(n)))
+    ed = c.get_ED_obj()
+    D = lambda O: ed.get_operator(O).toarray()
+    H, m = D(c.hamiltonian), np.real(np.diag(D(sum(c.Sz))))
+    k = np.nonzero(abs(m + n/2 - 1) < 1e-9)[0]
+    e, u = np.linalg.eigh(H[np.ix_(k, k)])
+    x = np.zeros(2**n, complex)
+    x[k] = u[:, 0]
+    f, U = np.linalg.eigh(H)
+    c.set_conserved_sector(Sz=2 - n)
+    es = np.linspace(-6, 6, 121)
+    for i in range(n):
+        for O in (c.Sx[i], c.Sz[i]):
+            wt = abs(U.conj().T @ D(O) @ x)**2
+            ref = (0.6/np.pi/((es[:, None] - f + e[0])**2 + 0.36)) @ wt
+            y = c.get_dynamical_correlator(name=(O, O), es=es, delta=0.6,
+                                           submode="TASK")[1]
+            assert np.max(abs(y - ref)) < 1e-2*ref.max()

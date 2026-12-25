@@ -3064,7 +3064,7 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
 # leaves the error <rho_a|(z-H+E0)^-1|rho_b> of the curve, exactly, with rho
 # = B|GS> - (z-H+E0)|x> the residual of the projected solution x at z = w +
 # i delta, so |rho_a| |rho_b|/(pi delta) bounds it at every w. On a line of
-# one pole that is share * variance / delta^2 of the peak (taskdmrg.POLE_ERROR
+# one pole that is share * variance / delta^2 of the peak (taskdmrg.ROUNDS_ERROR
 # starts the rounds), the share being the height of the line over the peak,
 # and the weight of B|GS> outside of T adds to it: a missing part above
 # AUTO_MISSING starts them too. AUTO_BONDS is their expand_bonds. The rounds
