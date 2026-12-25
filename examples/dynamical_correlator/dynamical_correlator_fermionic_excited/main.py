@@ -20,7 +20,7 @@ for i in range(n-1):
     h = h + (fc.N[i]-0.5)*(fc.N[i+1]-0.5)
 fc.set_hamiltonian(h)
 fc.maxm = 40 # bond dimension
-fc.nsweeps = 10 # number of DMRG sweeps
+fc.nsweeps = 30 # number of DMRG sweeps
 
 name = (fc.Cdag[1], fc.C[2]) # the two operators of the correlator
 es = np.linspace(-0.5, 6.0, 800) # energies

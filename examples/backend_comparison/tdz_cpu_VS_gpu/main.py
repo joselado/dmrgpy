@@ -11,7 +11,7 @@ from dmrgpy.pyitensor import backend
 
 def spectrum(name):
     backend.set_backend(name) # "numpy" or "jax"
-    n = 8 # number of sites
+    n = 6 # number of sites
     sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)], itensor_version="python")
     # Heisenberg Hamiltonian, H = sum_i S_i . S_{i+1}
     h = 0
@@ -22,7 +22,7 @@ def spectrum(name):
     sc.nsweeps = 3 # number of DMRG sweeps
     es = np.linspace(-0.5, 4.0, 200) # energies
     return sc.get_dynamical_correlator(mode="DMRG", submode="TDZ", es=es,
-            name=(sc.Sz[0], sc.Sz[0]), dt=0.1, nt=20)
+            name=(sc.Sz[0], sc.Sz[0]), delta=0.3)
 
 np.random.seed(1234) # same random start for both runs
 (e1, s1) = spectrum("numpy")

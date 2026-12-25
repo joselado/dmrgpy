@@ -21,8 +21,10 @@ for i in range(n): # local Hubbard interaction
 h = h + J*fc.Sz[0] # add the magnetic field in the edge
 
 fc.set_hamiltonian(h) # set the Hamiltonian to the object
+fc.maxm = 60 # bond dimension
+fc.nsweeps = 40 # number of DMRG sweeps
 
-Mz = [fc.vev(Szi) for Szi in fc.Sz] # compute magnetization in the sites
+Mz = [fc.vev(Szi).real for Szi in fc.Sz] # compute magnetization in the sites
 inds = range(n) # indexes of the sites
 import matplotlib.pyplot as plt
 plt.plot(inds,Mz,marker="o")

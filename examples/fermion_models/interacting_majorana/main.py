@@ -19,7 +19,7 @@ for i in range(n-1):
     h = h + V*(fc.N[i]-0.5)*(fc.N[i+1]-0.5)
 h = h + h.get_dagger()
 fc.set_hamiltonian(h)
-fc.maxm = 20 # bond dimension
+fc.maxm = 40 # bond dimension
 fc.nsweeps = 10 # number of DMRG sweeps
 
 i = 0 # site at the edge

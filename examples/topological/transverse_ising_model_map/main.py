@@ -11,7 +11,7 @@ from dmrgpy import spinchain
 n = 40 # number of sites
 sc = spinchain.Spin_Chain(["S=1/2" for i in range(n)])
 sc.maxm = 20 # bond dimension
-sc.nsweeps = 6 # number of DMRG sweeps
+sc.nsweeps = 20 # number of DMRG sweeps
 sc.set_hamiltonian(-sum(sc.Sz))
 wf0 = sc.get_gs().copy() # ferromagnetic state
 

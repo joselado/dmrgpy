@@ -14,8 +14,8 @@ h = 0
 for i in range(n-1):
     h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
 sc.set_hamiltonian(h)
-sc.maxm = 20 # bond dimension
-sc.kpmmaxm = 20 # bond dimension of the KPM vectors
+sc.maxm = 32 # bond dimension
+sc.kpmmaxm = 32 # bond dimension of the KPM vectors
 sc.nsweeps = 10 # number of DMRG sweeps
 sc.kpm_extrapolate = True
 sc.kpm_extrapolate_factor = 2.0

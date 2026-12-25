@@ -13,11 +13,11 @@ def energies(n): # DMRG and ED ground state energies
     h = 0
     for i in range(n-1): # hopping
         h = h + fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1]
+    h = h + h.get_dagger()
     for i in range(n): # Hubbard interaction, U=1
         h = h + (fc.Nup[i]-.5)*(fc.Ndn[i]-.5)
     for i in range(n-1): # nearest-neighbor repulsion, V=1
         h = h + (fc.Nup[i]+fc.Ndn[i])*(fc.Nup[i+1]+fc.Ndn[i+1])
-    h = h + h.get_dagger()
     fc.maxm = 40 # bond dimension
     fc.nsweeps = 40 # number of DMRG sweeps
     fc.set_hamiltonian(h)

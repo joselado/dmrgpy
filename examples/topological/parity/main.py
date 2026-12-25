@@ -21,14 +21,14 @@ def number_and_parity(mu):
     h = h + h.get_dagger()
     for i in range(L): # chemical potential
         h = h + mu*(fc.Cdagup[i]*fc.Cup[i] + fc.Cdagdn[i]*fc.Cdn[i])
-    for i in range(L-1): # Hubbard interaction
+    for i in range(L): # Hubbard interaction
         h = h + 0.5*(fc.Nup[i]-.5)*(fc.Ndn[i]-.5)
     h = h + 2.0*fc.Sz[0] # magnetic impurity
     fc.set_hamiltonian(h)
     fc.maxm = 40 # bond dimension
     fc.nsweeps = 10 # number of DMRG sweeps
     wf = fc.get_gs(mode="DMRG")
-    return wf.dot(sum(fc.N)*wf).real, wf.get_fermionic_parity()
+    return wf.dot(sum(fc.N)*wf).real, wf.get_fermionic_parity().real
 
 mus = np.linspace(-1., 0., 20)
 res = np.array([number_and_parity(mu) for mu in mus])

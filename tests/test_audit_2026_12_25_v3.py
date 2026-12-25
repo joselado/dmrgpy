@@ -33,13 +33,15 @@ def test_levels_of_a_sector_with_one_more_charge(seed, n):
     c.set_hamiltonian(h)
     c.set_conserved_sector(Sz=1)
     exact = np.sort(np.real(c.get_excited(n=n, mode="ED")))
+    warned = 0
     for _ in range(6):
         c.restart()
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             e = np.sort(np.real(c.get_excited(n=n, purify=False)))
-        if any("missing" in str(x.message) for x in w): continue
-        assert e == pytest.approx(exact, abs=1e-6)
+        if any("missing" in str(x.message) for x in w): warned += 1
+        else: assert e == pytest.approx(exact, abs=1e-6)
+    assert warned < 4
 
 
 @pytest.mark.parametrize("method", ["TDVP", "TDVP_CBE"])

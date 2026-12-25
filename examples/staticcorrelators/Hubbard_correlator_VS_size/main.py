@@ -11,9 +11,9 @@ def get(n):
     for i in range(n-1): # hopping
         h = h + fc.Cdagup[i]*fc.Cup[i+1]
         h = h + fc.Cdagdn[i]*fc.Cdn[i+1]
+    h = h + h.get_dagger()
     for i in range(n): # Hubbard
         h = h + U*(fc.Nup[i]-.5)*(fc.Ndn[i]-.5)
-    h = h + h.get_dagger()
     ##############################
     # Setup the Many Body Hamiltonian
     fc.maxm = 40

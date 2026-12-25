@@ -17,8 +17,8 @@ for i in range(n-1):
     h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
 sc.set_hamiltonian(h)
 sc.maxm = 30 # bond dimension
-sc.nsweeps = 10 # number of DMRG sweeps
-sc.kpmmaxm = 10 # bond dimension used in the KPM
+sc.nsweeps = 20 # number of DMRG sweeps
+sc.kpmmaxm = 60 # bond dimension used in the KPM
 
 data = []
 for i in range(n): # loop over sites
