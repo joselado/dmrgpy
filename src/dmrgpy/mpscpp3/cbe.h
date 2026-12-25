@@ -235,6 +235,7 @@ struct OneSiteH
         out.noPrime();
         }
     size_t size() const { return n; }
+    fastlocal::Pieces pieces() const { return {L,R,{&W}}; } // for its diagonal
     };
 
 // Zero-site (bond) effective Hamiltonian L*R.
@@ -406,11 +407,12 @@ expand_bond(MPS& psi, MPO const& H, int b, int iso_site,
 // ------------------------------------------------------------------------
 
 // Lowest eigenpair of the one-site effective Hamiltonian, by davidson()
-// as ITensor's own dmrg() runs it, from phi with a random part of
+// as ITensor's own dmrg() runs it, or with the diagonal of H as
+// preconditioner (fastlocal::ground_state), from phi with a random part of
 // norm sqrt(noise)*|phi| (cbe.py's _noisy_start). phi is overwritten.
 inline double
 local_ground_state(ITensor const& L, ITensor const& W, ITensor const& R,
-                   ITensor& phi, int niter, double noise)
+                   ITensor& phi, int niter, double noise, bool precondition)
     {
     if (noise>0)
         {
@@ -419,7 +421,9 @@ local_ground_state(ITensor const& L, ITensor const& W, ITensor const& R,
         if (nr>0) phi += (std::sqrt(noise)*np/nr)*r;
         }
     OneSiteH Heff(L,W,R,phi);
-    return davidson(Heff,phi,{"MaxIter",niter,"DebugLevel",-1});
+    auto args = Args("MaxIter",niter,"DebugLevel",-1);
+    if (precondition && Heff.size()>1) return fastlocal::ground_state(Heff,phi,args);
+    return davidson(Heff,phi,args);
     }
 
 struct SweepParams
@@ -428,6 +432,7 @@ struct SweepParams
     double cutoff;
     double noise;
     int niter;
+    bool precondition; // not in the first sweep of a random start
     };
 
 // One left-to-right then right-to-left CBE sweep. psi enters with its
@@ -447,7 +452,7 @@ cbe_sweep(MPS& psi, MPO const& H, std::vector<ITensor>& Lenv,
         expand_bond(psi,H,i,i+1,Renv[i+2],Lenv[i-1],p.maxdim,delta,0.0,0.0,shrewd);
         auto R1 = extend(Renv[i+2],psi(i+1),H(i+1));
         auto phi = psi(i);
-        energy = local_ground_state(Lenv[i-1],H(i),R1,phi,p.niter,p.noise);
+        energy = local_ground_state(Lenv[i-1],H(i),R1,phi,p.niter,p.noise,p.precondition);
         ITensor U = (i>1) ? ITensor(leftLinkIndex(psi,i),siteIndex(psi,i))
                           : ITensor(siteIndex(psi,i));
         ITensor S, V;
@@ -461,7 +466,7 @@ cbe_sweep(MPS& psi, MPO const& H, std::vector<ITensor>& Lenv,
         expand_bond(psi,H,i-1,i-1,Lenv[i-2],Renv[i+1],p.maxdim,delta,0.0,0.0,shrewd);
         auto L1 = extend(Lenv[i-2],psi(i-1),H(i-1));
         auto phi = psi(i);
-        energy = local_ground_state(L1,H(i),Renv[i+1],phi,p.niter,p.noise);
+        energy = local_ground_state(L1,H(i),Renv[i+1],phi,p.niter,p.noise,p.precondition);
         ITensor U(leftLinkIndex(psi,i)), S, V;
         svd(phi,U,S,V,args);
         psi.ref(i) = V;

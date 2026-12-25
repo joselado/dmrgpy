@@ -8088,6 +8088,20 @@ of 192. Tensors with quantum numbers go to ITensor's `LocalOp`. The ground
 state of 40 spins at `maxm=64` is 1.75 times faster, one of 16 Hubbard sites
 2.8 times, and an evolution 2 to 3 times.
 
+**The local solves of v3 (`fastlocal::ground_state`).** ITensor's `davidson()`
+has its preconditioner commented out, so the few steps per bond are Lanczos
+steps. They converge at a rate set by the gap over the width of the local
+spectrum, and a large U, a charge penalty or bosons with many levels make it
+wide. The ground state and the excited states therefore use a Davidson solver
+of this repository, with the diagonal of the local H, and of the overlap
+penalty, as preconditioner, on dense tensors and on the blocks of a sector.
+`DMRGWorker` finds it by the type of the projected H, so the vendored sweep
+stays as it is. The first sweep of a random start keeps `davidson()`, for the
+reason `"python"` takes Lanczos steps there. The ground state takes at most 5
+products per bond, as before, and an excited state at most 20, with the stop of
+`"python"` (a residual of 1e-8 of the scale of H). The upper band edge keeps
+`davidson()`.
+
 **The two-site variance of TASK.** On each bond the two-site part of H|T> is
 F_T G_B + F_A G_T, with each half projected on the discarded space first, for a
 stack of poles at once (`TangentSpace._two_site_reduced`).

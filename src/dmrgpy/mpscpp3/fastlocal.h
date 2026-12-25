@@ -28,6 +28,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <complex>
 #include <memory>
 #include <stdexcept>
@@ -39,6 +40,18 @@
 namespace fastlocal {
 
 using namespace itensor;
+
+// The tensors of a local H, for its diagonal: the environments, null at an
+// end of the chain, the MPO tensors of the open sites, and the states of a
+// penalty weight sum_i |t_i><t_i|, if any.
+struct Pieces
+    {
+    ITensor const& L;
+    ITensor const& R;
+    std::vector<ITensor const*> W;
+    std::vector<ITensor> const* penalty = nullptr;
+    double weight = 0.0;
+    };
 
 // How far from c times the identity a channel of an environment can be and
 // still be read as it, relative to c: the rounding of the orthogonality of
@@ -271,6 +284,14 @@ class FastLocalMPO : public LocalMPO
         {
         product_h(phi,phip);
         if (shift_h!=0.0) phip += shift_h*phi;
+        }
+
+    Pieces
+    pieces() const
+        {
+        std::vector<ITensor const*> w;
+        for (int i=0;i<numCenter();++i) w.push_back(&H()(position()+i));
+        return {L(),R(),w};
         }
 
     private:
@@ -515,6 +536,13 @@ class FastLocalMPO_MPS
             }
         }
 
+    Pieces
+    pieces() const
+        {
+        auto p = lmpo.pieces();
+        return {p.L,p.R,p.W,&projected,weight};
+        }
+
     explicit
     operator bool() const { return bool(lmpo); }
 
@@ -542,6 +570,296 @@ class FastLocalMPO_MPS
     std::vector<ITensor> projected;
     };
 
+// One block of a tensor, for given legs: where it starts on each of them, its
+// size there and the step in its data. A dense tensor is one block. A leg
+// that is null has one state.
+struct BlockLegs
+    {
+    std::vector<size_t> start, size, step;
+    };
+
+// f(data of the block, its legs) for every block of A; false when A is not
+// stored as a dense or a block tensor or has other legs
+template<typename F>
+bool
+each_block(ITensor const& A, std::vector<Index> const& legs, F f)
+    {
+    auto const& is = inds(A);
+    int n = (int)legs.size(), r = order(A), found = 0;
+    std::vector<int> at(n,-1);
+    for (int i=0;i<n;++i) if (legs[i])
+        {
+        for (int j=0;j<r;++j) if (is[j]==legs[i]) at[i] = j;
+        if (at[i]<0) return false;
+        ++found;
+        }
+    if (found!=r || !A.store()) return false;
+    auto call = [&](auto const* data, std::vector<size_t> const& start, std::vector<size_t> const& size)
+        {
+        BlockLegs B{std::vector<size_t>(n,0),std::vector<size_t>(n,1),std::vector<size_t>(n,0)};
+        std::vector<size_t> step(r,1);
+        for (int j=1;j<r;++j) step[j] = step[j-1]*size[j-1];
+        for (int i=0;i<n;++i) if (int j = at[i]; j>=0)
+            { B.start[i] = start[j]; B.size[i] = size[j]; B.step[i] = step[j]; }
+        f(data,B);
+        };
+    auto dense = [&](auto const& d)
+        {
+        std::vector<size_t> size;
+        for (auto const& x : is) size.push_back(dim(x));
+        call(d.data(),std::vector<size_t>(r,0),size);
+        };
+    auto blocks = [&](auto const& d)
+        {
+        std::vector<std::vector<size_t>> first(r);
+        for (int j=0;j<r;++j)
+            {
+            size_t x = 0;
+            for (int b=1;b<=nblock(is[j]);++b) { first[j].push_back(x); x += blocksize(is[j],b); }
+            }
+        std::vector<size_t> start(r), size(r);
+        for (auto const& bo : d.offsets)
+            {
+            for (int j=0;j<r;++j)
+                { start[j] = first[j][bo.block[j]]; size[j] = blocksize(is[j],bo.block[j]+1); }
+            call(d.data()+bo.offset,start,size);
+            }
+        };
+    auto const* p = A.store().p.get();
+    if (auto d = dynamic_cast<ITWrap<DenseReal> const*>(p)) dense(d->d);
+    else if (auto d = dynamic_cast<ITWrap<DenseCplx> const*>(p)) dense(d->d);
+    else if (auto d = dynamic_cast<ITWrap<QDenseReal> const*>(p)) blocks(d->d);
+    else if (auto d = dynamic_cast<ITWrap<QDenseCplx> const*>(p)) blocks(d->d);
+    else return false;
+    return true;
+    }
+
+// The diagonal of a local H of one or two sites, and of the penalty of
+// excited states, on every state of the open legs
+class Diagonal
+    {
+    public:
+    double low = 0, high = 0; // the ends of that of H
+
+    // false when a tensor is not one that each_block() reads
+    bool
+    set(Pieces const& A, ITensor const& phi)
+        {
+        if (A.W.empty() || A.W.size()>2) return false;
+        bool cplx = (A.L && isComplex(A.L)) || (A.R && isComplex(A.R));
+        for (auto w : A.W) if (isComplex(*w)) cplx = true;
+        if (!(cplx ? read<Cplx>(A,phi) : read<double>(A,phi))) return false;
+        auto ends = std::minmax_element(d.begin(),d.end());
+        low = *ends.first; high = *ends.second;
+        if (A.penalty) for (auto const& t : *A.penalty)
+            if (!each(t,[&](double& x, auto const& z) { x += A.weight*std::norm(z); }))
+                return false;
+        return true;
+        }
+
+    // r with every element over (diagonal - theta), whose size is at least
+    // `least`
+    ITensor
+    divide(ITensor const& r, double theta, double least)
+        {
+        auto out = r;
+        out.store() = r.store().p->clone(); // out shares the data of r
+        each(out,[&](double x, auto const& z)
+            {
+            double e = x-theta;
+            const_cast<std::decay_t<decltype(z)>&>(z) *= 1.0/(std::abs(e)<least ? least : e);
+            });
+        return out;
+        }
+
+    private:
+    std::vector<Index> legs; // of phi: left link, the sites, right link
+    std::vector<size_t> n;   // their dimensions
+    std::vector<double> d;
+
+    // f(element of the diagonal, element of T) for the elements of T
+    template<typename F>
+    bool
+    each(ITensor const& T, F f)
+        {
+        return each_block(T,legs,[&](auto const* p, BlockLegs const& B)
+            {
+            for (size_t y=0;y<B.size[3];++y) for (size_t t=0;t<B.size[2];++t)
+            for (size_t s=0;s<B.size[1];++s)
+                {
+                auto const* z = p+B.step[1]*s+B.step[2]*t+B.step[3]*y;
+                double* x = d.data()+B.start[0]+n[0]*(B.start[1]+s+n[1]*(B.start[2]+t
+                                                      +n[2]*(B.start[3]+y)));
+                for (size_t i=0;i<B.size[0];++i) f(x[i],z[B.step[0]*i]);
+                }
+            });
+        }
+
+    // A(k,i',i,q) at i'=i, as the array (k,i,q)
+    template<typename T>
+    static bool
+    tied(ITensor const& A, Index k, Index i, Index q, std::vector<T>& out)
+        {
+        size_t nk = k ? dim(k) : 1, ni = dim(i);
+        out.assign(nk*ni*(q ? dim(q) : 1),T(0));
+        return each_block(A,{k,prime(i),i,q},[&](auto const* p, BlockLegs const& B)
+            {
+            if (B.start[1]!=B.start[2]) return;
+            for (size_t z=0;z<B.size[3];++z) for (size_t x=0;x<B.size[1];++x)
+            for (size_t y=0;y<B.size[0];++y)
+                {
+                auto v = p[B.step[0]*y+(B.step[1]+B.step[2])*x+B.step[3]*z];
+                auto& o = out[B.start[0]+y+nk*(B.start[1]+x+ni*(B.start[3]+z))];
+                if constexpr (std::is_same<T,Cplx>::value || std::is_same<decltype(v),double>::value) o = v;
+                }
+            });
+        }
+
+    template<typename T>
+    bool
+    read(Pieces const& A, ITensor const& phi)
+        {
+        bool two = A.W.size()==2;
+        auto const& W1 = *A.W.front();
+        auto const& W2 = *A.W.back();
+        Index a, b, k, q, m, t;
+        if (A.L) { a = commonIndex(phi,A.L); k = commonIndex(A.L,W1); if (!a || !k) return false; }
+        if (A.R) { b = commonIndex(phi,A.R); q = commonIndex(A.R,W2); if (!b || !q) return false; }
+        Index s = commonIndex(phi,W1);
+        if (two) { m = commonIndex(W1,W2); t = commonIndex(phi,W2); if (!m || !t) return false; }
+        if (!s) return false;
+        legs = {a,s,t,b};
+        n.clear();
+        for (auto const& i : legs) n.push_back(i ? dim(i) : 1);
+        size_t nk = k ? dim(k) : 1, nq = q ? dim(q) : 1;
+        std::vector<T> l(1,T(1)), r(1,T(1)), w;
+        if (a && !tied(A.L,Index(),a,k,l)) return false;
+        if (b && !tied(A.R,q,b,Index(),r)) return false;
+        // x(a,s,m), then x(a,s,t,q) and the diagonal
+        size_t left = n[0], bond = nk;
+        std::vector<T> x = l;
+        for (size_t i=0;i<A.W.size();++i)
+            {
+            bool last = i+1==A.W.size();
+            if (!tied(*A.W[i],i==0 ? k : m,i==0 ? s : t,last ? q : m,w)) return false;
+            size_t next = last ? nq : dim(m);
+            std::vector<T> y(left*n[i+1]*next);
+            sketch::gemm(false,false,left,n[i+1]*next,bond,x.data(),w.data(),y.data());
+            x.swap(y);
+            left *= n[i+1];
+            bond = next;
+            }
+        std::vector<T> z(left*n[3]);
+        sketch::gemm(false,false,left,n[3],bond,x.data(),r.data(),z.data());
+        d.resize(z.size());
+        for (size_t i=0;i<z.size();++i) d[i] = std::real(z[i]);
+        return true;
+        }
+    };
+
+// The lowest eigenpair of A from phi, by Davidson with the diagonal of A.
+//
+// ITensor's davidson() has the preconditioner commented out, so its few steps
+// per bond are Lanczos steps. They converge at the rate of the gap over the
+// width of the spectrum, and with a wide one (a large U, a penalty, bosons
+// with many levels) 15 sweeps ended up to a full gap above the ground state.
+// What makes the spectrum wide is nearly diagonal there, and the correction
+// (D - theta)^-1 r takes it out. A step costs one product, as before.
+//
+// Args: MaxIter steps after the first product; Residual, the norm of the
+// residual at which it stops, relative to the spread of the diagonal around
+// theta (1e-12 of min(1,spread) without it, and never below the rounding).
+//
+// A start that has converged gets one random vector, as in davidson(): an
+// eigenstate with the wrong value of a charge that H conserves has no
+// residual, and no other step leaves it (a frozen spin emptied by hand).
+template<typename LocalH>
+Real
+ground_state(LocalH const& A, ITensor& phi, Args const& args)
+    {
+    int most = (int)std::min(args.getSizeT("MaxIter",2)+1,A.size());
+    double residual = args.getReal("Residual",0.0);
+    double const eps = std::numeric_limits<double>::epsilon();
+    Diagonal D;
+    if (!D.set(A.pieces(),phi)) return itensor::davidson(A,phi,args);
+    phi *= 1.0/norm(phi);
+    std::vector<ITensor> V{phi}, AV(1);
+    A.product(V[0],AV[0]);
+    CMatrix M(most,most);
+    M(0,0) = std::real(eltC(dag(V[0])*AV[0]));
+    double theta = 0.0, rn = 0.0;
+    for (int m=1;;++m)
+        {
+        CMatrix N(m,m), U;
+        Vector w;
+        for (int i=0;i<m;++i) for (int j=0;j<m;++j) N(i,j) = -M(i,j);
+        diagHermitian(N,U,w); // the largest first, so -M
+        theta = -w(0);
+        // the phase that keeps phi along the start
+        Cplx z = std::abs(U(0,0))>0 ? std::conj(U(0,0))/std::abs(U(0,0)) : Cplx(1);
+        phi = (z*U(0,0))*V[0];
+        ITensor r = (z*U(0,0))*AV[0];
+        for (int k=1;k<m;++k) { phi += (z*U(k,0))*V[k]; r += (z*U(k,0))*AV[k]; }
+        r += (-theta)*phi;
+        rn = norm(r);
+        double width = std::max(D.high-theta,theta-D.low);
+        double rounding = 10*eps*std::max({std::abs(D.high),std::abs(D.low),std::abs(theta)});
+        double tol = std::max(residual>0 ? residual*width : 1e-12*std::min(1.0,width),rounding);
+        bool done = !(rn>tol);
+        if (m==most || (done && m>1)) break;
+        // the correction, else r itself when the correction lies in V (H
+        // nearly diagonal)
+        ITensor t;
+        bool found = false;
+        for (int attempt=0;attempt<2 && !found;++attempt)
+            {
+            t = done ? random(phi,{"Complex",isComplex(phi)}) : r;
+            if (!done && attempt==0) t = D.divide(r,theta,width>0 ? 1e-12*width : 1.0);
+            double size = norm(t);
+            for (int pass=0;pass<2;++pass) for (auto const& v : V) t += (-eltC(dag(v)*t))*v;
+            double after = norm(t);
+            found = after>1e-10*size;
+            if (found) t *= 1.0/after;
+            }
+        if (!found) break;
+        V.push_back(t);
+        AV.emplace_back();
+        A.product(V[m],AV[m]);
+        for (int k=0;k<=m;++k)
+            {
+            Cplx z = eltC(dag(V[k])*AV[m]);
+            M(k,m) = z; M(m,k) = std::conj(z);
+            }
+        M(m,m) = std::real(M(m,m));
+        }
+    phi *= 1.0/norm(phi);
+    if (args.getInt("DebugLevel",-1)>0)
+        printfln("I %d q %.0E E %.10f",(int)V.size()-1,rn,theta); // as davidson()
+    return theta;
+    }
+
+// The local solves of DMRGWorker below, which finds them in place of
+// ITensor's davidson(). Args: PreconditionFrom, the first sweep with the
+// solver above, 0 for none. The first sweep of a random start is
+// not one: theta is far above the ground state there, and the correction
+// grows what lies near theta, so the state could be left in a wrong value of
+// a charge that H conserves (.claude/rules/pyitensor.md).
+template<typename LocalH>
+Real
+local_solve(LocalH const& A, ITensor& phi, Args const& args)
+    {
+    int from = args.getInt("PreconditionFrom",0);
+    if (from<1 || args.getInt("Sweep",1)<from || A.size()<2)
+        return itensor::davidson(A,phi,args);
+    return ground_state(A,phi,args);
+    }
+
+inline Real
+davidson(FastLocalMPO const& A, ITensor& phi, Args const& args) { return local_solve(A,phi,args); }
+
+inline Real
+davidson(FastLocalMPO_MPS const& A, ITensor& phi, Args const& args) { return local_solve(A,phi,args); }
+
 // ITensor's dmrg() for one MPO, for one MPO and states to stay orthogonal
 // to, and tdvp() for one MPO plus a number, with the products above
 inline Real
@@ -562,8 +880,9 @@ inline Real
 dmrg(MPS& psi, MPO const& H, std::vector<MPS> const& psis, Sweeps const& sweeps,
      Args const& args)
     {
-    // the refusal of states of two sectors is there
-    if (hasQNs(psi)) return itensor::dmrg(psi,H,psis,sweeps,args);
+    if (hasQNs(psi)) for (auto const& p : psis) if (totalQN(p)!=totalQN(psi))
+        throw std::invalid_argument("dmrg: the states to stay orthogonal to "
+                                    "are in another sector than the start");
     FastLocalMPO_MPS PH(H,psis,args);
     return DMRGWorker(psi,PH,sweeps,args);
     }
