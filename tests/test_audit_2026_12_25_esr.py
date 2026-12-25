@@ -121,6 +121,19 @@ def test_krylov_follows_the_drive_on_ed():
     assert error(a, b) < 1e-10
 
 
+def test_krylov_with_a_populated_final_state_on_ed():
+    """The fermion chain of finding 7 on ED: the upper states of its lines
+    are populated at 50 mK, so a state starts the closing space twice. The
+    call must still end (the first version of the loop that follows the
+    drive did not)"""
+    c = hubbard(crossing() + 6.)
+    f = np.linspace(9., 14., 21)
+    kw = dict(tip=[1., 0., 1.], T=.05, T1=100., T2=20., f_ref=10., **UNITS)
+    a = c.get_esr_spectrum(f, **kw)[1]
+    b = c.get_esr_spectrum(f, submode="KRYLOV", **kw)[1]
+    assert error(a, b) < 1e-8
+
+
 def ladder(iv):
     """A spin 1 at 20 GHz under the tip and two spins 1/2 at 7 and 100 GHz:
     levels at 0, 7, 20, 27, 40 and 47 GHz and the same 100 GHz higher. At

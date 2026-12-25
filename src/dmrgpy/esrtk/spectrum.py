@@ -1693,7 +1693,9 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     mats = [M for _, _, z, p, m in ops for M in (z, p, m)] + [Vs]
     Dop = edobj.get_operator(D)
     seeds, rest, carry = np.hstack([P, U[:, need]]), None, None
-    done = seeds # the states that have started it
+    # an orthonormal basis of the states that have started it: a final state
+    # can be a populated one, so the columns of seeds can repeat
+    done = _orth(seeds, seeds[:, :0])
     while True:
         Q2 = _closing_krylov(Hs, Q, _closing_start(mats, seeds, rest), nkry,
                              theta[0] + emax, ritz_tol)
