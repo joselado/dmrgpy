@@ -2123,6 +2123,7 @@ class KrylovCheck:
         ak = None if self.a is None else np.asarray(backend.to_host(
             backend.row_overlaps(store, self.a, m)))[:m]
         ws, U, y = self.curve(al, be, ak)
+        self.last = al, be, ak
         out = dict(steps=m - 1, error=0.0, change=0.0)
         if beta > 0.0 and m > 1:
             z = self.es + 1j * self.delta
@@ -2146,6 +2147,11 @@ class KrylovCheck:
             y0 = self.curve(al[:h], be[:max(h - 1, 0)], ak)[2]
             out["change"] = float(np.max(np.abs(y - y0)) / top)
         return out
+
+    def leading(self, steps):
+        """The curve of the first steps Lanczos steps of the last read()"""
+        al, be, ak = self.last
+        return self.curve(al[:steps + 1], be[:steps], ak)[2]
 
     def __call__(self, al, be, beta, store):
         """True when the recursion can stop."""
@@ -2234,8 +2240,9 @@ def poles(ts, b, nkry, a=None, info=None, es=None, delta=None):
     leaves outside the space (lanczos), zero on an invariant space.
 
     With es and delta, the curve the poles are read on, info["krylov"] is
-    the report of KrylovCheck, and nkry=None takes as many steps as that
-    curve needs (KRYLOV_TOL).
+    the report of KrylovCheck, info["leading"] a function of a number of
+    steps, the curve of the first ones, and nkry=None takes as many steps as
+    that curve needs (KRYLOV_TOL).
 
     On a real state and a real H a start that is a phase times a real
     vector (S_y|GS>) runs as the real one, so that the basis is real; the
@@ -2259,6 +2266,8 @@ def poles(ts, b, nkry, a=None, info=None, es=None, delta=None):
             ts, b, KRYLOV_START if nkry is None else nkry, tail=tail)
     if info is not None and check is not None and m > 0:
         info["krylov"] = check.read(al, be, tail.get("beta", 0.0), store)
+        turn = 1.0 if a is None else phase  # as on the weights below
+        info["leading"] = lambda k: turn * check.leading(k)
     if m == 0:
         if info is not None:
             info["residual"] = np.zeros(0)
@@ -2943,7 +2952,8 @@ def state_guard(Ms, Ws, ws, wt, delta):
 
 
 def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
-                     tol=None, max_rounds=None, before=None, work=None):
+                     tol=None, max_rounds=None, before=None, work=None,
+                     plain=None):
     """The rounds of expand_rounds="auto" on a tangent space ts that holds
     the first round (TangentSpace with expand_bonds): a Lanczos of nkry
     steps, the curve of its poles on es at the broadening delta, the
@@ -2961,12 +2971,18 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     compared with that of the first round, which may then stop the rounds;
     without it the first round has nothing to be compared with. work, the
     floating-point operations the rounds may take (lanczos_work), stops
-    them before a round that would pass it ("stop" is then "work").
+    them before a round that would pass it ("stop" is then "work"). With
+    nkry None and plain, the info of poles() for the space of before, a
+    round takes QUICK_STEPS of the steps only when that is what lets the
+    next one fit: its Ritz vectors feed the expansion as well, and the last
+    space is always converged. The change is then the one from the last
+    converged curve, over both rounds.
 
     Returns (poles(), info): the poles() tuple of the last space, and a
     dict with "rounds" (the expansions that added directions, the first
     included), "changes" (the change of the curve after every round from
-    the second, 0.0 for a round that added nothing), "change" (the last
+    the second that converged its Lanczos, 0.0 for a round that added
+    nothing), "change" (the last
     one, None after one round), "converged" (the last change below the
     tolerance, "tol", scaled by k),
     "stop" ("tolerance", "nothing added", "rounds", "dimension" or "work"),
@@ -2989,10 +3005,10 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
 
     last = {}  # the report of the Krylov space of the last run
 
-    def run():
+    def run(n):
         b = ts.project_operator(Wb)
         a = None if Wadag is None else ts.project_operator(Wadag)
-        return poles(ts, b, nkry, a=a, info=last, es=es, delta=delta)
+        return poles(ts, b, n, a=a, info=last, es=es, delta=delta)
 
     def steps():
         return last["krylov"]["steps"] if nkry is None else int(nkry)
@@ -3000,54 +3016,81 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     def curve(res):
         return _lorentzians(es, delta, res[0]) @ np.asarray(res[1])
 
-    res = run()
-    y = curve(res)
+    def fits(room):
+        shapes = [tuple(a.shape) for a in ts.As]
+        return expanded_dimension(shapes, room) <= MAX_PADDED_DIMENSION
+
+    def next_room():
+        return expansion_bounds([tuple(a.shape) for a in ts.As], k)
+
+    def quick(r):
+        """The steps of this round when it is cut short, None otherwise"""
+        room = next_room()
+        if (full is None or work is None or r >= cap or not any(room)
+                or not fits(room)):
+            return None
+        n = int(QUICK_STEPS * full["krylov"]["steps"])
+        here, ahead, cut = (lanczos_work(ts.As, ts.Ws, m, x) for m, x in (
+            (full["krylov"]["steps"], None), (full["krylov"]["steps"], room),
+            (n, None)))
+        return n if n > 0 and work - here < ahead <= work - cut else None
+
+    # the report of the last converged Lanczos, for the rounds cut short
+    full = dict(plain) if plain is not None and nkry is None else None
     info = dict(rounds=1, changes=[], change=None, converged=False,
                 stop="rounds", tol=tol_k, dimensions=[ts.dimension()])
-    if before is not None:
-        info["change"] = curve_change(before, y)
-        info["changes"].append(info["change"])
-        if info["change"] < tol_k:
-            info["stop"], info["converged"] = "tolerance", True
-            cap = 1
-    if work is not None:
-        work = work - lanczos_work(ts.As, ts.Ws, steps())
-    for r in range(2, cap + 1):
-        shapes = [tuple(a.shape) for a in ts.As]
-        room = expansion_bounds(shapes, k)
-        if work is not None and any(room):
-            work = work - lanczos_work(ts.As, ts.Ws, steps(), room)
-            if work < 0:
+    y, res, short, grown = before, None, False, True
+    for r in range(1, cap + 1):
+        if r > 1:
+            room = next_room()
+            m = steps() if full is None else full["krylov"]["steps"]
+            if (work is not None and any(room)
+                    and lanczos_work(ts.As, ts.Ws, m, room) > work):
                 info["stop"] = "work"
                 break
-        if expanded_dimension(shapes, room) > MAX_PADDED_DIMENSION:
-            info["stop"] = "dimension"
-            break
-        add = [0]
-        if any(room):  # else every bond is at its bound
-            ws, wt, U, (store, m) = res
-            extra = [ritz_vector((ts, store, m), U[:, i])
-                     for i in heaviest_poles(ws, wt, es, delta, RITZ_FEEDS)]
-            store = U = None
-            add = ts.expand(k, ops, extra=extra)
-            del extra
-            ts.added = [x + y_ for x, y_ in zip(ts.added, add)]
-            ts.repad()
-        if sum(add) == 0:  # the same space, so res stands
-            info["changes"].append(0.0)
-            info["change"] = 0.0
-            info["stop"], info["converged"] = "nothing added", True
-            break
-        res = None  # the basis of the old space goes
-        res = run()
+            if not fits(room):
+                info["stop"] = "dimension"
+                break
+            add = [0]
+            if any(room):  # else every bond is at its bound
+                ws, wt, U, (store, m) = res
+                extra = [ritz_vector((ts, store, m), U[:, i])
+                         for i in heaviest_poles(ws, wt, es, delta,
+                                                 RITZ_FEEDS)]
+                store = U = None
+                add = ts.expand(k, ops, extra=extra)
+                del extra
+                ts.added = [x + y_ for x, y_ in zip(ts.added, add)]
+                ts.repad()
+            grown = sum(add) > 0
+            if not grown and not short:  # the same space, so res stands
+                info["changes"].append(0.0)
+                info["change"] = 0.0
+                info["stop"], info["converged"] = "nothing added", True
+                break
+            res = None  # the basis of the old space goes
+            if grown:
+                info["rounds"] = r
+                info["dimensions"].append(ts.dimension())
+        n = quick(r) if grown else None
+        short = False
+        if n is not None:
+            res = run(n)
+            work = work - lanczos_work(ts.As, ts.Ws, n)
+            short = curve_change(full["leading"](n), curve(res)) >= tol_k
+            if short:
+                continue
+        res = run(nkry)
+        if work is not None:
+            work = work - lanczos_work(ts.As, ts.Ws, steps())
+        if full is not None:
+            full = dict(last)
         y_new = curve(res)
-        change = curve_change(y, y_new)
+        if y is not None:
+            info["change"] = curve_change(y, y_new)
+            info["changes"].append(info["change"])
         y = y_new
-        info["rounds"] = r
-        info["changes"].append(change)
-        info["change"] = change
-        info["dimensions"].append(ts.dimension())
-        if change < tol_k:
+        if info["change"] is not None and info["change"] < tol_k:
             info["stop"], info["converged"] = "tolerance", True
             break
     info["nkry"] = steps()
@@ -3074,6 +3117,14 @@ AUTO_MISSING = 1e-6
 AUTO_BONDS = 16
 AUTO_WORK = 5e10
 AUTO_FACTOR = 4.0
+# The share of the Lanczos steps of a round that is cut short because the
+# next round fits only then (expansion_rounds). Hubbard chain of 10 sites,
+# U = 4, maxm 64, delta = 0.1, against ED: one converged round leaves 1.8e-2
+# of the peak, a short one before it 3.3e-3, at 4.6 in place of 2.7 times the
+# work of the plain Lanczos, that one counted; 7.2e-2 and 3.1e-2 on 12 sites, at
+# 5.2 and 3.0 times. 0.35 and 0.5 give the same, and one round of 32 directions
+# per bond 1.5e-2 at 3.7 times.
+QUICK_STEPS = 0.4
 
 
 def lanczos_work(As, Ws, nkry, room=None):
@@ -3132,15 +3183,16 @@ def residual_bounds(ts, res, Wb, Wadag, es, delta):
     return np.array(norms[0]) * np.array(norms[-1]) / (np.pi * delta)
 
 
-def _remedy(ts, res, Wb, Wadag, nkry, es, delta, steps):
+def _remedy(ts, res, Wb, Wadag, nkry, es, delta, plain):
     """The rounds of expansion_rounds from the poles res of the plain space
     ts, whose curve is in doubt: a first expansion by AUTO_BONDS fed by the
     RITZ_FEEDS heaviest poles as well, then the rounds, inside the work of
     AUTO_WORK and AUTO_FACTOR. (res, info): the poles of the last space and
     the certificate, with "automatic" True and "rounds" 0 when no round
-    fits or nothing can be added. steps is the number of Lanczos steps that
-    gave res, for the count of the work."""
+    fits or nothing can be added. plain is the info of poles() on res, whose
+    number of Lanczos steps counts the work."""
     ws, wt, U, (store, m) = res
+    steps = plain["krylov"]["steps"]
     info = dict(rounds=0, changes=[], change=None, converged=False,
                 stop="nothing added", tol=EXPAND_TOL, nkry=int(steps),
                 dimensions=[ts.dimension()], krylov_change=0.0,
@@ -3165,7 +3217,7 @@ def _remedy(ts, res, Wb, Wadag, nkry, es, delta, steps):
     ts.added = [p + q for p, q in zip(ts.added, add)]
     ts.repad()
     res, out = expansion_rounds(ts, Wb, Wadag, nkry, es, delta, AUTO_BONDS,
-                                before=y, work=work)
+                                before=y, work=work, plain=plain)
     out["automatic"] = True
     return res, out
 
@@ -3282,7 +3334,7 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
                 doubt = np.max(bounds) > limit
         if doubt:
             res, info = _remedy(ts, (ws, weights, U, (store, m)), Wb, Wadag,
-                                nkry, es, delta, pinfo["krylov"]["steps"])
+                                nkry, es, delta, pinfo)
             if info["rounds"]:
                 ws, weights, U, (store, m) = res
                 var = selected(ws, weights, U, store, m)
