@@ -18,7 +18,7 @@ for i in range(n):
 sc.set_hamiltonian(h) # set the Hamiltonian
 
 Ts = np.linspace(1e-7,4.,10) # temperatures
-Szs = [sc.vev(sc.Sz[0],mode="ED",T=T) for T in Ts] # expectation values
+Szs = [sc.vev(sc.Sz[0],mode="ED",T=T).real for T in Ts] # expectation values
 
 import matplotlib.pyplot as plt
 

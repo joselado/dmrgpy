@@ -18,7 +18,7 @@ h = h - B*sc.Sz[0] # local perturbation
 
 sc.set_hamiltonian(h)
 
-mz = [sc.vev(sc.Sz[i]) for i in range(n)]
+mz = [sc.vev(sc.Sz[i]).real for i in range(n)]
 
 import matplotlib.pyplot as plt
 plt.rcParams['font.size'] = 22
