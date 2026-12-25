@@ -7453,3 +7453,11 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - A `Bosonic_Chain` on v3 with a site of one level (`maxnb=1`) stopped the
   whole Python process at the first hopping onto it. It gives the energy of ED
   now (`tests/test_audit_2026_12_25_burst.py`).
+- `get_distribution(mode="ED", method="INV")` when max|X| is above 9 or `delta`
+  above 2. The window was |x| < 10 whatever X was, so an X of 15 gave an
+  integral of 0.010 for 1, without a warning. It follows X now, as
+  `method="KPM"` does, and a `scale=` below the values of X raises ValueError
+  (`tests/test_audit_2026_12_25_burst.py`).
+- The non-Hermitian KPM (`submode="KPM"`, `E_max=`) raises ValueError when its
+  moments diverge, since `E_max` is below the norm of z-H. It returned numbers
+  up to 1e121.

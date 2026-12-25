@@ -92,11 +92,11 @@ def distribution_kpm(wf0,X=None,scale="auto",
     return xs2,ys2*scale/np.pi # return correlator
 
 
-def distribution_inversion(wf0,X=None,scale=10.0,
+def distribution_inversion(wf0,X=None,scale="auto",
         delta=2e-1,mode="full"):
   """Calculate a correlation function SiSj in a frequency window |x|<scale,
-  None and "auto" as in _kpm_scale"""
-  if scale is None or isinstance(scale,str): scale = _kpm_scale(X,scale,delta)
+  scale as in _kpm_scale"""
+  scale = _kpm_scale(X,scale,delta)
   es=np.linspace(-scale,scale,5*int(scale/delta))
   ## default method
   iden = np.identity(X.shape[0],dtype=np.complex128) # identity

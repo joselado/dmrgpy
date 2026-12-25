@@ -28,23 +28,39 @@ from ..algebra import algebra
 SYMMETRIC_TOL = 1e-9
 
 
+def check_moments(mu_n,na,nb,E_max,z):
+    """Refuse the Chebyshev moments of (z-H)/E_max when they show that
+    E_max is below the norm of z-H. The moments are derivatives of the odd
+    Chebyshev polynomials (spec_from_moments_nh): with a norm of at most 1
+    they grow as the order squared times na*nb, the norms of the two
+    states, and above it they grow exponentially (1e121 on 8 sites with an
+    E_max above the largest |E|, 2026-12-25 audit)."""
+    big = np.max(np.abs(mu_n))
+    if not big<=10.*(2*len(mu_n))**2*na*nb+1e-300: # "not <=", for a NaN too
+        raise ValueError("the non-Hermitian KPM diverges at z=%s: E_max=%s "
+                "is below the norm of z-H. Give a larger E_max, about the "
+                "full width of the spectrum" % (z,E_max))
+
+
 def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson"):
     """NH-KPM dynamical correlator for the DMRG backends (itensor_version
     3, "python" and "julia_live"). name=(A,B) computes the density in the
     complex plane <psi_L|A delta^2(z-H) B|psi_R> (see the module docstring) at
     z=e0+es+1j*delta, with (psi_L,psi_R) the biorthogonal ground state
-    pair from nhdmrg(). E_max (a real upper bound for the spectral radius
-    of H) must be supplied by the user - there is no automatic estimator
-    yet for non-Hermitian operators (see maximum_energy() in
-    chain_session.h, which only works for Hermitian H). A state set by
+    pair from nhdmrg(). E_max (a real upper bound for the norm of z-H at
+    every z of the curve, about the full width of the spectrum) must be
+    supplied by the user - there is no automatic estimator yet for
+    non-Hermitian operators (see maximum_energy() in chain_session.h, which
+    only works for Hermitian H). One that is too small makes the moments
+    diverge and raises (check_moments). A state set by
     hand has no left partner, so after set_gs()/set_initial_wf()/
     gs_energy(wf0=...) this raises rather than pairing it with the left
     state of an earlier solve."""
     if name is None: raise ValueError("name=(A,B) must be provided")
     if E_max is None:
-        raise ValueError("E_max (an upper bound for the spectral radius "
-                "of the Hamiltonian) must be provided for the "
+        raise ValueError("E_max (an upper bound for the norm of z-H, about "
+                "the full width of the spectrum) must be provided for the "
                 "non-Hermitian KPM dynamical correlator")
     if self.itensor_version not in (3,"python","julia_live"):
         raise NotImplementedError("NH-KPM dynamical correlator is only "
@@ -105,6 +121,7 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     else:
         from ..mpsalgebra import push_compress_method
         push_compress_method(self)
+    na,nb = [np.sqrt(abs(w.dot(w))) for w in (wfa,wfb)]
     for i in range(len(es)):
         z = e0+es[i]+1j*delta
         hs = (z*ident-h)*(1./E_max)
@@ -122,6 +139,7 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
             mu_n = self._session.nhkpm_moments(hs.to_terms(),
                     hs_dag.to_terms(),wfa.cpp_handle,wfb.cpp_handle,int(n),
                     kpm_bond_dimension(self),float(self.kpmcutoff),**kwargs)
+        check_moments(mu_n,na,nb,E_max,z)
         out[i] = kpm.spec_from_moments_nh(np.array(mu_n),E_max,
                                           kernel=kernel)
     return es,out
@@ -136,8 +154,8 @@ def dynamical_correlator_nhkpm_ed(self,name=None,delta=1e-1,
     by hand (refused in edtk/dynamics.py)."""
     if name is None: raise ValueError("name=(A,B) must be provided")
     if E_max is None:
-        raise ValueError("E_max (an upper bound for the spectral radius "
-                "of the Hamiltonian) must be provided for the "
+        raise ValueError("E_max (an upper bound for the norm of z-H, about "
+                "the full width of the spectrum) must be provided for the "
                 "non-Hermitian KPM dynamical correlator")
     from ..edtk.edchain import EDOperator
     A = EDOperator(name[0],self).SO
@@ -149,5 +167,6 @@ def dynamical_correlator_nhkpm_ed(self,name=None,delta=1e-1,
     out = np.zeros(len(es),dtype=np.complex128)
     for i in range(len(es)):
         z = e0+es[i]+1j*delta
-        out[i] = kpm.get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=n,kernel=kernel)
+        out[i] = kpm.get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=n,kernel=kernel,
+                                     check=check_moments)
     return es,out

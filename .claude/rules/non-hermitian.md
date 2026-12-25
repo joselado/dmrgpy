@@ -25,6 +25,7 @@ paths:
   - "tests/test_audit_2026_12_25_nh.py"
   - "tests/test_audit_2026_12_25_review_imp.py"
   - "tests/test_holes_2026_12_25_infnh.py"
+  - "tests/test_audit_2026_12_25_burst.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -214,6 +215,11 @@ below.
   were 2e-3 off at a trace right to 3e-7, so the trace does not certify the
   step
   (`test_holes_2026_12_25_infnh.py::test_free_fermions_with_loss_from_a_density_wave`).
+- `E_max` of the non-Hermitian KPM bounds the norm of z-H and not the largest
+  |E|. The moments may grow as the order squared, since they are derivatives of
+  the Chebyshev polynomials; do NOT bound them by the norms of the two states
+  alone (`nonhermitian/kpm.py::check_moments`,
+  `test_audit_2026_12_25_burst.py::test_nhkpm_refuses_a_diverging_expansion`).
 
 ## The rules in full
 

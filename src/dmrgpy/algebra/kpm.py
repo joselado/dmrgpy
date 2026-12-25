@@ -302,7 +302,7 @@ def spec_from_moments_nh(mu_n,E_max,kernel="jackson"):
   return np.sum(gn*np.asarray(mu_n)*signs)*2./(np.pi*E_max**2)
 
 
-def get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=100,kernel="jackson"):
+def get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=100,kernel="jackson",check=None):
   """Non-Hermitian KPM dynamical correlator/spectral function at a single
   complex frequency z: the density <wfb|delta^2(z-h)|wfa> in the complex
   plane, smoothed by the kernel, computed by
@@ -317,6 +317,8 @@ def get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=100,kernel="jackson"):
           dtype=np.complex128))/E_max
   hs_dag = hs.conj().T.tocsc() # sparse: the dense one is dim^2 numbers
   mu_n = get_mu_n_nh(hs,hs_dag,wfa,wfb,n=n)
+  if check is not None: # nonhermitian/kpm.py, check_moments
+      check(mu_n,np.linalg.norm(wfa),np.linalg.norm(wfb),E_max,z)
   return spec_from_moments_nh(mu_n,E_max,kernel=kernel)
 
 
