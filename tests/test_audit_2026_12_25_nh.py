@@ -59,10 +59,12 @@ def test_ed_spectrum_of_six_spins_in_a_field():
         assert obs(sc.Sz[i], 0).real == pytest.approx(single[i][1], abs=1e-8)
 
 
-@pytest.mark.parametrize("symmetric", [False, True])
-def test_sparse_lindbladian_is_the_dense_one(monkeypatch, symmetric):
+@pytest.mark.parametrize("model", ["drive", "symmetric", "weak"])
+def test_sparse_lindbladian_is_the_dense_one(monkeypatch, model):
     """Four spins, with a drive at the ends, or with jumps that conserve the
-    total spin, whose steady state is not unique"""
+    total spin, whose steady state is not unique, or with decays of 1e-3 in a
+    field, where all the modes are slow"""
+    symmetric = model == "symmetric"
     n = 4
     sc = _spins(n)
 
@@ -72,6 +74,10 @@ def test_sparse_lindbladian_is_the_dense_one(monkeypatch, symmetric):
     sc.set_hamiltonian(bond(0) + bond(1) + 0.7*bond(2))
     if symmetric:
         jumps = [0.5*bond(i) for i in range(n-1)]
+    elif model == "weak":
+        sc.set_hamiltonian(sc.hamiltonian + sum((0.3 + 0.2*i)*sc.Sx[i]
+                                                for i in range(n)))
+        jumps = [0.03*_lower(sc, i) for i in range(n)]
     else:
         jumps = [0.6*_lower(sc, 0), 0.5*_lower(sc, n-1).get_dagger(),
                  0.4*sc.Sz[1]]
@@ -141,3 +147,28 @@ def test_gap_of_a_seeded_lindbladian_in_a_staggered_field(backend):
     _, lc = lindbladian()
     lam = lc.get_spectrum(start=([0, 0, 1, 1], [1, 0, 0, 1]))[0]
     assert -lam[1].real == pytest.approx(-exact[1].real, rel=1e-3)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_seeded_lindbladian_with_hopping_jumps(backend):
+    """One fermion that hops one way around four sites, from product states,
+    against ED in the sector. The first snapshot is longer than what one
+    subspace expansion reaches, and no number of sub-steps repaired it: the
+    call raised"""
+    n = 4
+
+    def lindbladian():
+        fc = fermionchain.Fermionic_Chain(n, itensor_version=backend)
+        fc.maxm = 100
+        fc.set_hamiltonian(sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+                               for i in range(n-1)))
+        return fc, Lindblad_Chain(fc, [1.2*fc.Cdag[(i+1) % n]*fc.C[i]
+                                       for i in range(n)])
+    fc, lc = lindbladian()
+    fc.set_conserved_sector(Nf=1)
+    exact, _, obs = lc.get_spectrum(mode="ED")
+    density = [obs(x, 0).real for x in fc.N]
+    fc, lc = lindbladian()
+    lam, _, obs = lc.get_spectrum(start=([1, 0, 0, 0], [0, 0, 0, 1]))
+    assert -lam[1].real == pytest.approx(-exact[1].real, rel=1e-4)
+    assert [obs(x, 0).real for x in fc.N] == pytest.approx(density, abs=1e-5)

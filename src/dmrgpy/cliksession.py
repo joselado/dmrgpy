@@ -167,14 +167,17 @@ class _Centered:
         return self.mpo, self.constant
 
 
-def _step(ops, psi, G, z, niter, substeps=1):
+def _step(ops, psi, G, z, niter, substeps=1, expand=False):
     """clik._step on the session: exp(G z)|psi>, normalized, and the log
-    of its norm, as `substeps` TDVP steps. With ops.centered set (a
+    of its norm, as `substeps` TDVP steps, each with an expansion of the
+    state before it for expand=True. With ops.centered set (a
     _Centered of G) the steps run under G minus a constant, whose factor
     is put back in the log of the norm."""
     centered = getattr(ops, "centered", None)
     lognorm = 0.0
     for _ in range(substeps):
+        if expand:
+            psi = ops.expand(G, psi)
         M, e = G, 0.0
         if centered is not None:
             M, e = centered.at(ops, psi, z / substeps)
@@ -219,15 +222,15 @@ def _branch_attempt(ops, G, psi0, z, nk, niter, deflate, substeps, meter,
     states = [psi]
     total = 0.0   # log-norm gained since the start of the branch
     for m in range(nk - 1):
-        if m < _clik._GSE_STEPS:
-            psi = ops.expand(G, psi)
+        expand = m < _clik._GSE_STEPS
         verdict = None
         try:
-            new, lognorm = _step(ops, psi, G, z, niter, substeps)
+            new, lognorm = _step(ops, psi, G, z, niter, substeps, expand)
             if gated:
                 verdict = _clik._growth(lognorm, total, bound)
             if verdict == "redo":   # see the comment above clik._GROWTH_TOL
-                new, again = _step(ops, psi, G, z, niter, 2 * substeps)
+                new, again = _step(ops, psi, G, z, niter, 2 * substeps,
+                                   expand)
                 if not abs(again - lognorm) <= _clik._GROWTH_REPEAT * lognorm:
                     verdict = "reject"
                 lognorm = again
@@ -279,9 +282,8 @@ def probe_alpha_max(ops, G, psi0, lam0, dt, nsteps=8, angles=None, niter=50,
         psi = ops.normalized(psi0)
         increments = []
         for m in range(nsteps):
-            if expand and m < _clik._GSE_STEPS:
-                psi = ops.expand(G, psi)
-            psi, lognorm = _step(ops, psi, G, z, niter, substeps)
+            psi, lognorm = _step(ops, psi, G, z, niter, substeps,
+                                 expand and m < _clik._GSE_STEPS)
             increments.append(lognorm - (lam0 * z).real)
         return np.mean(increments[nsteps // 2:]) > 0.0
 
