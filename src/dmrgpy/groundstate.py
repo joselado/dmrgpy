@@ -2058,7 +2058,8 @@ def _kept_on_error(self):
     old = {k:self.__dict__[k] for k in ("wf0","e0","computed_gs",
             "gs_certificate","skip_dmrg_gs","gs_from_file","_gs_injected",
             "_gs_supplied","_gs_solver_key","_gs_sweeps_unconverged",
-            "_gs_sector_wrong") if k in self.__dict__}
+            "_gs_sector_wrong","_gs_block_open","_gs_no_edge","_gs_terms")
+            if k in self.__dict__}
     current = gs_is_current(self)
     try: yield
     except BaseException:
