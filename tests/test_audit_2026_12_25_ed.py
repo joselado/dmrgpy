@@ -1,7 +1,10 @@
-"""submode="ED" at T=0 on ED, against Lehmann sums of dense matrices."""
+"""submode="ED" at T=0 on ED: a degenerate ground level in a conserved
+sector, and a space above the dense limit whose symmetry blocks are small,
+against Lehmann sums of dense matrices."""
 import numpy as np
+import pytest
 
-from dmrgpy import spinchain
+from dmrgpy import fermionchain, spinchain
 from dmrgpy.algebra import algebra
 
 ES, DELTA = np.linspace(-3, 6, 40), 0.1
@@ -24,6 +27,31 @@ def _average(H, A, B, sel):
         m = (u.conj()@A@w)*(w.conj().T@(B@u))
         y = y + (DELTA/np.pi/((ES[:, None] - em + e[0])**2 + DELTA**2))@m
     return y/len(level), len(level)
+
+
+@pytest.mark.parametrize("flux", [0., 0.7])
+def test_ground_level_of_a_sector_is_averaged(flux):
+    """Two particles on a ring of six sites: k and -k without a flux, one
+    state with it. The constant in H leaves the curve, and the sector is not
+    the one of the global ground state."""
+    n = 6
+    c = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    t = np.exp(1j*flux/n)
+    c.set_hamiltonian(sum(-t*c.Cdag[i]*c.C[(i+1) % n]
+                          - np.conj(t)*c.Cdag[(i+1) % n]*c.C[i]
+                          + c.N[i]*c.N[(i+1) % n] - 0.8*c.N[i]
+                          for i in range(n)) + 7.)
+    H = _dense(c, c.hamiltonian)
+    N = np.real(np.diag(_dense(c, sum(c.N))))
+    sel = np.flatnonzero(abs(N - 2) < 1e-9)
+    pairs = [(c.C[0], c.Cdag[0]), (c.C[2], c.Cdag[2]), (c.Cdag[1], c.C[3])]
+    exact = [_average(H, _dense(c, A), _dense(c, B), sel) for A, B in pairs]
+    c.set_conserved_sector(Nf=2)
+    for pair, (y, members) in zip(pairs, exact):
+        assert members == (2 if flux == 0. else 1)
+        x = c.get_dynamical_correlator(mode="ED", submode="ED", name=pair,
+                                       es=ES, delta=DELTA)[1]
+        assert np.max(np.abs(x - y)) < 1e-9*np.max(np.abs(y))
 
 
 def test_the_limit_of_states_is_on_the_symmetry_blocks(monkeypatch):

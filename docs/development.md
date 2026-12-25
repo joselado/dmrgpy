@@ -8319,7 +8319,11 @@ at fixed Sz) leaves the sector, but the correlator needs the sector only for
 its state. `Many_Body_Chain.get_dynamical_correlator` then runs every submode
 but KPM and SECTOR on a copy of the chain with no sector, whose ground state
 is set to the one of the sector (`import_mps`, or the vector on the full space
-on ED). On `"python"` the block routes of 4.17 find the charge again by
+on ED). `mode="ED", submode="ED"` is the exception, since it averages over the
+ground level: its initial states are the levels of the sector below `dex`, or
+the thermal ensemble of the sector at T>0, and its final states those of the
+full space (`sectorpair._lehmann_ed`). A state given with `set_gs()` is
+measured alone. On `"python"` the block routes of 4.17 find the charge again by
 themselves.
 
 ### 4.8a KPM in a sector for a pair that changes the charge (`kpmsector.py`)
