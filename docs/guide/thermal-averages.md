@@ -116,6 +116,12 @@ es, cs = sc.get_dynamical_correlator(mode="ED", submode="ED", T=0.5,
                                      name=(sc.Sz[0], sc.Sz[0]))
 ```
 
+`submode="ED"` is the exact sum with Lorentzian lines. The submodes `"KPM"`,
+`"TD"` and `"ROOTN"` give the same spectrum with the line shape of the DMRG
+method of that name, which is what we compare a DMRG curve with. `"EX"` sums over
+the `nex` lowest states, also on DMRG. It needs a temperature well below the
+energy of the highest one, and a warning says when it is not.
+
 The dynamical correlator returns the frequencies `es` and the thermal spectral function
 `cs`, in the convention of [Dynamical correlators](dynamical-correlators.md).
 The

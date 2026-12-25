@@ -7445,9 +7445,18 @@ peak, at half the cost (a measurement of the old user guide).
 
 **The moments of a distribution.** `get_distribution_moments()` returns
 the raw Chebyshev moments of the expansion of `get_distribution()`
-(`kpmdmrg.general_kpm_moments`), as `(mus, shift, scale)`. It has no ED
-version: with `mode="ED"` it raises `NotImplementedError`
-(`Many_Body_Chain.get_distribution_moments`).
+(`kpmdmrg.general_kpm_moments`), as `(mus, shift, scale)`. ED has its own
+(`edtk/distribution.distribution_moments`), with a window centred at zero and
+4 `scale/delta` moments, where DMRG takes the band of X and 3 `scale/delta`.
+At T>0 both sum over the ensemble: DMRG on the purified state, ED on the
+vectors sqrt(p_n)|n> in blocks of columns.
+
+**The origin of the moments of a correlator.** `emin`, the second number of
+`get_dynamical_correlator_moments()`, is a `kpmdmrg.BandEdge`, a float that also
+carries the energy that frequencies are measured from.
+`dynamical_correlator_from_moments` reads it when it gets no `origin=`. The two
+differ at T>0, where the window is [-W, W] and the origin 0, after `set_gs()` of
+an excited state, and for a pair that leaves a conserved sector.
 
 #### 4.8a-sector Sector-resolved correlators (`sectordc.py`, `submode="SECTOR"`)
 
@@ -8443,10 +8452,9 @@ definite charge dq, and each channel is one KPM recursion:
 ED builds the block of B from sector q to sector q+dq without the full
 space: `sectorbuild._apply_terms` gives the entries that leave sector q,
 and `sectorbuild.positions` places them on the basis of the target.
-`get_dynamical_correlator_moments` raises for a charged pair: its six
-numbers have no place for the origin E_0, and
-`dynamical_correlator_from_moments` without it measures from the bottom
-of the target band. A non-Hermitian H and an H set as an MPO raise on this
+`get_dynamical_correlator_moments` takes a charged pair of one channel
+(`kpmsector.moments`), with E_0 carried by `emin`. A pair of several channels
+raises, since each has its own window. A non-Hermitian H and an H set as an MPO raise on this
 route. With `kpm_energy_truncate` (v3 and `"python"`, since 2026-12-25; ED
 raises) the recursion filters every vector as in 4.8, on a window of its own
 per channel. The lowest level of the target sector sits at x = -0.7
@@ -13197,12 +13205,26 @@ $|m\rangle|n^*\rangle$. So the thermal correlator is an ordinary one of the
 doubled chain, with $|\Psi\rangle$ as its ground state of energy zero, and the
 submodes run as they are. `_mirrored` writes $H^T$ term by term, with the
 conjugate of each matrix. TDZ is refused, since the negative frequencies grow
-on its complex contour, and so are EX and SECTOR, which sum over the lowest
-states of the chain. TASK works in the tangent space of $|\Psi\rangle$. The
+on its complex contour, and so is SECTOR, which sums over the lowest states of
+the target sector. EX does not use $|\Psi\rangle$: `dcex.thermal_correlator`
+takes the `nex` lowest states of the chain as initial and final states, on DMRG
+and ED, and warns when the weight of the highest one is above
+`THERMAL_WEIGHT_TOL`. TASK works in the tangent space of $|\Psi\rangle$. The
 largest error against ED was 1.5e-3 of the peak at T=0.2J and 7.5e-2 at T=J
 (8 spins, `maxm=60`, delta=0.1J), and `TaskPoleWarning` came in the second
 case. ROOTN solves for each frequency and is the slowest. In a sector only the state
 carries it, and the doubled chain has none, so A and B can change the charge.
+
+**Spectra at T>0 on ED** (`edtk/thermaldynamics.py`). In the eigenbasis of H
+the operator $L$ is diagonal, and $B|\Psi\rangle$ is the array
+$\sqrt{p_n}\langle m|B|n\rangle$, so a submode of T=0 runs on the doubled space
+at the cost of one array operation per step. `Ensemble` holds the thermal
+states, of the sector when there is one, and the final states, of the full space
+when the pair changes the charge. INV, CVM, `CVM_explicit` and ROOTN are the
+exact Lorentzian sum of `submode="ED"`. ROOTN with `nkry=` runs its recursion.
+KPM takes the moments $\sum_k M_kT_j(x_k)$ of the poles on the window of the
+DMRG route, by one cosine transform (`chebyshev_moments`). TD runs
+`timedependent.dynamical_correlator` on `Doubled`, a stand-in of an `EDchain`.
 
 **A local quench at T>0** (`evolution_ABA(T=)`). The doubled A acts on
 $|\Psi\rangle$, which is then not a zero mode, and the evolution is the one of
@@ -13215,7 +13237,9 @@ states of the sector in the full space.
 `get_dynamical_correlator(manifold=True)` (`dynamicstk/groundlevel.py`). It
 sets each member of `get_gs_manifold` on a copy of the chain and averages the
 curves with equal weights. The members are kept per chain with the key of the
-solver settings, and an overlap between them warns.
+solver settings, and an overlap between them warns. `dex=` takes the levels
+with an excitation energy below it instead (`groundlevel.levels_below`), the
+average that `mode="ED", submode="ED"` makes off the full spectrum.
 
 **`get_krylov_spectrum` in a sector** uses the same projection
 (`thermalmps.sector_projector`) after each step, on a copy of the chain without
