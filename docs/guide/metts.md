@@ -56,7 +56,9 @@ ground-state energy $E_0$. With `mode="ED"` and a start from
 It works for a Hermitian $H$. In a
 [conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
 the state keeps its charge, and long times give the lowest level of the
-sector. See
+sector. For a start that mixes several sectors, evolve the part in each
+sector alone: the truncation of a mixed state leaks into other sectors, and at
+long times the state can end in a lower level there, which gives a warning. See
 `examples/finite_temperature/imaginary_time_log_grid`.
 
 ## METTS

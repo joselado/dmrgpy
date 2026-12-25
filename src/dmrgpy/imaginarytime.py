@@ -56,7 +56,10 @@ a step does one of three things.
 - The ground state grows against the state by e^{<H>-E0} per unit of time,
   so after a growth of e^GROUND_GAIN in all, the start held it below
   e^-GROUND_GAIN: the state holds no ground state above the truncation, and
-  what grows there is rounding. That is a property of the start, so it
+  what grows there is rounding. A product state of a long chain has such an
+  overlap too, 2^-50 for 100 spins that turn into their field, and goes to
+  the ground state all the same, so <H> has to stand still during a growth
+  of e^STOOD_GAIN of it. That is a property of the start, so it
   holds for the rest of the run. A grid step in which the ground state
   would grow by more than that is stopped there. From then on a step is
   R(z) = 1/p_k(z), p_k the Taylor polynomial of e^z of the even order k
@@ -82,6 +85,14 @@ a step does one of three things.
   from nsteps = 12 on. These steps make a line of their own, and a time of
   the grid between two of its states is one damped step from the earlier
   one, which the line does not see.
+
+A start that mixes charge sectors that H conserves is the one case where the
+error on the other sectors is not rounding. The Schmidt vectors of such a
+state have no definite charge, so every truncation puts a weight of up to the
+cutoff into the other sectors, and a lower level there takes over in time: 6
+fermions with N = 4 and a part of 1e-3 in N = 3 ended in the ground state, at
+N = 2. The run compares the sectors of its end with those of its start and
+warns (_SectorWatch).
 
 The extra substeps are about GROUND_GAIN max(1, nsteps/4) in number, and 8
 per panel for the damped line, so the cost keeps growing as log(tau).
@@ -133,6 +144,13 @@ GROUND_GAIN = 14.
 FAR = 1e4
 # the growth of the rounding above which a run warns (1e-3 in amplitude)
 ROUNDING_GAIN = 30.
+# <H> stands still when tau |d<H>/dtau| is below this part of <H> - E0, and
+# the part of the growth that has to fall in such times
+STILL = 0.1
+STOOD_GAIN = 5.
+# the weight at the end above which a run warns, in the charge sectors where
+# the start has less than the cutoff
+SECTOR_LEAK = 1e-6
 # the rise of <H> above its minimum, in units of the range of H, above which
 # a run warns: the exact evolution only lowers <H>
 RISE_TOL = 1e-6
@@ -170,6 +188,7 @@ class _GroundShift():
         self.low = e0       # l, the lowest level the state shows
         self.tau = 0.
         self.gain = 0.      # the growth of the ground state, an exponent
+        self.stood = 0.     # the part of gain while <H> stood still
         self.empty = False  # True once the state holds no ground state
         self.line = None    # the last state of the damped line, at self.tau
         self.end = 0.       # the last time of the grid
@@ -186,14 +205,15 @@ class _GroundShift():
     def advance(self, psi, dtau, step, energy):
         """The state after the next grid step dtau. The step is stopped where
         the ground state would have grown by more than e^GROUND_GAIN before
-        the state is known to hold none, and it is damped from there. A
+        the state is known to hold none, and it is damped from there; past
+        that growth it is stopped at every further e^STOOD_GAIN. A
         ground state that has taken over in a part finishes the step at the
         shift it began with."""
         self.end, low, left = self.end + dtau, self.low, dtau
         while not self.empty:
             u = left*(self.low - self.e0)
-            room = GROUND_GAIN + 0.01 - self.gain
-            part = left*room/u if 0. < room < u else left
+            room = max(GROUND_GAIN - self.gain, STOOD_GAIN) + 0.01
+            part = left*room/u if room < u else left
             for betas, s in self._steps(part): psi = step(psi, betas, s)
             self._measured(energy(psi), part, low)
             left -= part
@@ -241,16 +261,18 @@ class _GroundShift():
         self.rise = max(self.rise, energy - self.lowest)
         self.tau += dtau
         drop = self.tau*max(0., (self.energy - energy)/dtau)
-        self.energy = energy
+        self.energy, gain = energy, self.gain
         if self.empty:
             u = dtau*(low - self.e0)
             p = sum((-u)**j/factorial(j) for j in range(self.order+1))
             self.gain += max(0., -np.log(p))
-            self._check()
         else:
             self.gain += dtau*(energy - self.e0)
-            self.empty = (self.gain >= GROUND_GAIN
-                          and not self._fell(self.low))
+        if drop <= STILL*(energy - self.e0): self.stood += self.gain - gain
+        self.empty = self.empty or (self.gain >= GROUND_GAIN
+                                    and self.stood >= STOOD_GAIN
+                                    and not self._fell(self.low))
+        if self.empty: self._check()
         self.low = max(self.e0, energy - drop)
 
     def finish(self, maxm, stacklevel=4):
@@ -265,7 +287,9 @@ class _GroundShift():
                 RuntimeWarning, stacklevel=stacklevel)
 
     def _check(self):
-        if self.warned or self.gain <= ROUNDING_GAIN: return
+        """Warns when the rounding on the ground state has grown large"""
+        if (self.warned or self.gain <= ROUNDING_GAIN
+                or self.stood <= GROUND_GAIN): return
         self.warned = True
         import warnings
         warnings.warn("evolve_imaginary_time: the start has no weight on "
@@ -295,6 +319,71 @@ def _stepper(self, shift, value, order, nsteps):
     if not scale:  # H is a constant
         return _FixedShift(value, order)
     return _GroundShift(value, nsteps, order, scale)
+
+
+def _sector_weights(self, wf, name):
+    """{charge: weight} of the state wf in every sector of the charge name.
+    The weights come from a contraction that carries the charge of the sites
+    so far, without a cancellation between sectors, so rounding is far below
+    the cutoff."""
+    from .mpsinterop import export_arrays
+    from .multioperatortk.charge import chain_sites
+    sites = chain_sites(self)
+    env = {0: np.ones((1, 1), dtype=complex)}
+    for i, A in enumerate(export_arrays(wf)):
+        new = {}
+        for st in range(A.shape[1]):
+            c = sites.state_charge(i + 1, st + 1, (name,))[0]
+            a = A[:, st, :]
+            if not np.any(a): continue
+            for q, E in env.items():
+                x = a.conj().T @ (E @ a)
+                new[q + c] = new[q + c] + x if q + c in new else x
+        env = new
+    weights = {q: float(np.trace(E).real) for q, E in env.items()}
+    total = sum(weights.values())
+    return {q: w/total for q, w in weights.items()}
+
+
+class _SectorWatch():
+    """Warns when a run ends in charge sectors where its start had no weight
+    above the cutoff.
+
+    H keeps the weight of a state in every sector of a conserved charge out
+    of the others, and so does the truncation of a state with one charge,
+    whose Schmidt vectors have a charge each. Those of a state that mixes
+    sectors do not, and each truncation then puts a weight of up to the
+    cutoff into other sectors, not of 1e-32 as rounding does. It grows as
+    e^{2 tau (E - E')} when their lowest level E' is lower. A weight below
+    the cutoff in the start can come from the same truncation, in the sum
+    that made it, so it does not count as held."""
+    def __init__(self, chain, wf):
+        self.chain, self.held = chain, {}
+        if getattr(chain, "conserved_sector", None): return
+        from .mpsinterop import in_sector_storage
+        from .multioperatortk.charge import conserved_qn_names
+        if in_sector_storage(wf): return
+        for name in conserved_qn_names(chain, chain.hamiltonian):
+            self.held[name] = {q for q, w in
+                               _sector_weights(chain, wf, name).items()
+                               if w > chain.cutoff}
+
+    def finish(self, wf, stacklevel=3):
+        for name, held in self.held.items():
+            weights = _sector_weights(self.chain, wf, name)
+            new = {q: w for q, w in weights.items() if q not in held}
+            if sum(new.values()) <= SECTOR_LEAK: continue
+            import warnings
+            q = max(new, key=new.get)
+            warnings.warn("evolve_imaginary_time: the final state has a "
+                    "weight of %.1e in sectors of %s where the start has "
+                    "less than cutoff=%.0e (mostly %s=%d). H conserves %s, "
+                    "and a weight that small cannot be told from the error "
+                    "of the truncation, which grows when the energy there "
+                    "is lower: evolve the part of the start in each sector "
+                    "alone, best with set_conserved_sector"
+                    % (sum(new.values()), name, self.chain.cutoff, name, q,
+                       name), RuntimeWarning, stacklevel=stacklevel)
 
 
 def log_grid(tau, tau0, nsteps):
@@ -575,6 +664,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         state = mps.MPS(self, cpp_handle=handle)
         return state.aMb(Hop, state).real
     if follows: stepper.start(energy(psi))
+    watch = _SectorWatch(self, mps.MPS(self, cpp_handle=psi))
     start = None
     if auto:
         from .timedependent import StartExpansion, _below_full_bonds
@@ -608,6 +698,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(session, "evolve_imaginary_time")
     state = mps.MPS(self, cpp_handle=psi).copy()
+    watch.finish(state, stacklevel=4)
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, state
 
@@ -650,6 +741,7 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
     follows = isinstance(stepper, _GroundShift)
     def energy(jlmps): return complex(Main.aMb(jlmps, H, jlmps)).real
     if follows: stepper.start(energy(psi))
+    watch = _SectorWatch(self, _julia_mps(self, psi))
     def implicit(jlmps, betas, s):
         betas = jlconvert(Main.Vector[Main.ComplexF64],
                           [complex(b) for b in betas])
@@ -677,7 +769,9 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
     if follows: stepper.finish(self.maxm, stacklevel=5)
     if expanded: warn_refused_expansions("evolve_imaginary_time")
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
-    return taus, vals, _julia_mps(self, psi)
+    state = _julia_mps(self, psi)
+    watch.finish(state, stacklevel=5)
+    return taus, vals, state
 
 
 _PLAN_KEYWORDS = ("nsteps", "tau0", "order", "shift", "nsweeps", "tol",
