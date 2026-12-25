@@ -1937,11 +1937,16 @@ def local_excitation_gap_windowed(superblock, n_uc, window=1, niter=300):
         bond = right
     phys = [_unprimed_site_index(w) for w in chain]
 
-    order_in = [HL_ket] + phys + [HR_ket]
-    order_out = [HL_bra] + [ind.prime(1) for ind in phys] + [HR_bra]
+    return _gap_of_block([HL] + chain + [HR], [HL_ket] + phys + [HR_ket],
+                         [HL_bra] + [ind.prime(1) for ind in phys] + [HR_bra],
+                         niter)
+
+
+def _gap_of_block(pieces, order_in, order_out, niter):
+    """The difference of the two lowest levels of the Hermitian operator that
+    the network `pieces` is, from the legs `order_in` to `order_out`."""
     shape = tuple(ind.dim for ind in order_in)
-    matvec = kernels.make_matvec([HL] + chain + [HR], order_in, shape,
-                                 order_out)
+    matvec = kernels.make_matvec(pieces, order_in, shape, order_out)
     dim = int(np.prod(shape))
 
     # Both levels from the shifted deflation of `_lowest_two_eigenvalues`.
@@ -2432,10 +2437,11 @@ class _CorrelatorEnv:
         # 517.8 MB for a 2-site cell at maxm=64, one E4 being 268 MB,
         # against 5.8 MB now).
         self.Es = _transfer_chain(self.cell, self.n_cell)
+        left, right = getattr(result, "fixed_points", (None, None))
         self.rho_after, self.eta = _all_right_fixed_points(
-            self.Es, self.n_cell)
+            self.Es, self.n_cell, known=right)
         self.l_before, _eta_l, _scales = _all_left_fixed_points(
-            self.Es, self.n_cell)
+            self.Es, self.n_cell, known=left)
 
 
 def _correlator_env(result):
@@ -2645,7 +2651,25 @@ def _dominant_right_fixed_point(Es, sites=None):
         sites=sites)
 
 
-def _all_right_fixed_points(Es, n_uc, sites=None):
+def _known_fixed_point(Es, known, side):
+    """(known, eigenvalue) with trace one when the matrix `known` reproduces
+    itself under the transfer of the whole cell, or None. A state in mixed
+    gauge names its fixed points. With two leading eigenvalues that are equal
+    to rounding (a chain that orders at T = 0, just above it) an eigensolver
+    returns any mixture of two states instead."""
+    if known is None:
+        return None
+    x = known / np.trace(known)
+    y, n = x, len(Es)
+    for p in (range(n - 1, -1, -1) if side == "right" else range(n)):
+        y = _apply_position(Es, p, y, side)
+    eta = np.trace(y)
+    if np.linalg.norm(y - eta * x) > 1e-6 * abs(eta) * np.linalg.norm(x):
+        return None
+    return x, eta
+
+
+def _all_right_fixed_points(Es, n_uc, sites=None, known=None):
     """rho_after[p] = the fixed-point "everything strictly after site p,
     wrapping back around" density matrix, for every sublattice position --
     obtained from one dominant-eigenvector computation (the p=n_uc-1 case)
@@ -2654,8 +2678,10 @@ def _all_right_fixed_points(Es, n_uc, sites=None):
 
     `Es` is either the plain list or a `_TransferChain`; the propagation
     step goes through `_apply_position`, so a chain never materializes the
-    tensor it propagates through either."""
-    rho_full, eta = _dominant_right_fixed_point(Es, sites=sites)
+    tensor it propagates through either. `known` is the fixed point itself
+    where the state names it (`_known_fixed_point`)."""
+    rho_full, eta = (_known_fixed_point(Es, known, "right")
+                     or _dominant_right_fixed_point(Es, sites=sites))
     rho_after = [None] * n_uc
     rho_after[n_uc - 1] = rho_full
     cur = rho_full
@@ -2751,7 +2777,7 @@ def two_point_correlator(result, opname_i, p_i, opname_j, r):
     the stringless product of two bare matrices. Both the endpoint matrices
     and the decision of whether a string is open at all come from
     `_term_site_matrices` -- the very same helper `_classify_terms` uses to
-    build the Hamiltonian's own 2-site terms -- so a correlator and a
+    build the Hamiltonian's own multi-site terms -- so a correlator and a
     Hamiltonian term written with the same operator names cannot disagree
     about the convention (endpoint F, ordering sign, and which of the two
     sites carries the extra factor). For parity-even operators ("N", "Sz",
@@ -3088,7 +3114,7 @@ def _dominant_left_fixed_point(Es, sites=None):
         sites=sites)
 
 
-def _all_left_fixed_points(Es, n_uc, sites=None):
+def _all_left_fixed_points(Es, n_uc, sites=None, known=None):
     """rho_before[p] = the fixed-point "everything strictly before site p,
     wrapping back around" density matrix, for every sublattice position --
     mirrors `_all_right_fixed_points`, propagating *forward* (rho_before[0]
@@ -3120,7 +3146,8 @@ def _all_left_fixed_points(Es, n_uc, sites=None):
     cur_natural[p]/scales[p], propagating one more (linear) step and
     renormalizing again preserves that relationship with
     scales[p+1]=scales[p]*this step's own divided-out trace)."""
-    rho_full, eta = _dominant_left_fixed_point(Es, sites=sites)
+    rho_full, eta = (_known_fixed_point(Es, known, "left")
+                     or _dominant_left_fixed_point(Es, sites=sites))
     rho_before = [None] * n_uc
     rho_before[0] = rho_full
     scales = [1.0] * n_uc

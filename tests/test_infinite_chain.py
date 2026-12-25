@@ -87,16 +87,17 @@ def test_n_uc2_dimerized_chain_matches_finite_size_extrapolation():
 def test_n_uc_above_2_is_constructible_and_idmrg_still_rejects_it():
     """Construction no longer rejects a big cell: gs_method="vumps" (the
     default) handles any n_uc via the sequential multi-site algorithm. The
-    restriction now lives with the algorithm that actually has it -- the
-    growing algorithm's micro-step pairing, which is only adjacent for
-    n_uc<=2 -- so gs_method="idmrg" must still refuse."""
+    growing algorithm's micro-step pairing is only adjacent for n_uc<=2, so
+    gs_method="idmrg" goes to VUMPS there and warns. The model is the
+    classical Ising chain, -1/4 per bond."""
     ic = infinitechain.Infinite_Spin_Chain(["1/2", "1/2", "1/2"])
     assert ic.n_uc == 3
-    ic.gs_method = "idmrg"
-    ic.set_hamiltonian(ic.SzC[0] * ic.SzC[1] + ic.SzC[1] * ic.SzC[2]
-                        + ic.SzC[2] * ic.SzR[0])
-    with pytest.raises(NotImplementedError):
-        ic.gs_energy()
+    with pytest.warns(RuntimeWarning):
+        ic.gs_method = "idmrg"
+    ic.set_hamiltonian(-1 * (ic.SzC[0] * ic.SzC[1] + ic.SzC[1] * ic.SzC[2]
+                             + ic.SzC[2] * ic.SzR[0]) - 0.5 * ic.SzC[0])
+    ic.maxm = 2
+    assert ic.gs_energy() == pytest.approx(-0.25 - 0.25 / 3, abs=1e-8)
 
 
 def test_itensor_version_other_than_python_or_3_not_implemented():
@@ -572,16 +573,16 @@ def test_excitation_energies_matches_exact_tfim_dispersion_d2():
         assert got.real == pytest.approx(exact, abs=2e-3)
 
 
-def test_excitation_energies_gs_method_idmrg_not_implemented():
-    """excitation_energies/excitation_gap need VUMPSResult's own mixed-
-    gauge {AL,AR,C,GL,GR} -- the default gs_method="idmrg" (the growing
-    algorithm) has no equivalent, so it is rejected explicitly rather than
-    silently misused."""
+def test_excitation_gap_under_gs_method_idmrg():
+    """excitation_energies/excitation_gap need the mixed gauge of VUMPS, so
+    under gs_method="idmrg" the chain is solved again with it, with a
+    warning. The gap of a polarized chain is the field minus the exchange."""
     ic = infinitechain.Infinite_Spin_Chain(["1/2"])
     ic.gs_method = "idmrg"
     ic.set_hamiltonian(ic.SxC[0] * ic.SxR[0] + ic.SyC[0] * ic.SyR[0] - 2.0 * ic.SzC[0])
-    with pytest.raises(NotImplementedError):
-        ic.excitation_gap()
+    ic.maxm = 1
+    with pytest.warns(RuntimeWarning):
+        assert ic.excitation_gap() == pytest.approx(1.0, abs=1e-6)
 
 
 # -- local_excitation_gap: the "local superblock gap" (pyitensor/idmrg.py's
@@ -625,18 +626,17 @@ def test_local_excitation_gap_matches_finite_size_dimerized_gap():
     assert local_gap == pytest.approx(finite_gap, abs=0.05)
 
 
-def test_local_excitation_gap_itensor_version3_requires_gs_method_idmrg():
-    """window=0 IS implemented on the v3 C++ backend now
-    (Chain::idmrg_local_excitation_gap, see
-    test_idmrg_correlator_v3.py's own value check) -- but, exactly like
-    the pyitensor backend, only under gs_method="idmrg": the growing
-    algorithm's final local superblock is what gets re-diagonalized, and
-    VUMPS never produces one."""
+def test_local_excitation_gap_itensor_version3_under_both_solvers():
+    """The superblock of iDMRG (Chain::idmrg_local_excitation_gap) and the
+    same block between the environments of a VUMPS state give one gap: two
+    free sites next to polarized ones, field 2 and exchange 1/2."""
     ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=3)
     ic.gs_method = "vumps"
     ic.set_hamiltonian(ic.SxC[0] * ic.SxR[0] + ic.SyC[0] * ic.SyR[0] - 2.0 * ic.SzC[0])
-    with pytest.raises(NotImplementedError):
-        ic.local_excitation_gap()
+    ic.maxm = 1
+    assert ic.local_excitation_gap() == pytest.approx(1.5, abs=1e-6)
+    ic.gs_method = "idmrg"
+    assert ic.local_excitation_gap() == pytest.approx(1.5, abs=1e-6)
 
 
 def _tfim_chain(J=1.0, h=2.0, maxm=12, maxiter=200, etol=1e-10):
@@ -826,7 +826,7 @@ def _free_fermion_energy_density(t1, t2, t3, nk=20001):
     t2 != t1 dimerizes the chain (opening a gap), and t3 is what makes this
     a genuine test of the Jordan-Wigner string: it couples the two A sites
     of adjacent cells, i.e. a term whose two endpoints have a site strictly
-    between them, so its bond carries carry_ferm=True."""
+    between them, so its bond carries the string."""
     k = np.linspace(-np.pi, np.pi, nk, endpoint=False)
     H = np.zeros((len(k), 2, 2), dtype=complex)
     H[:, 0, 0] = 2 * t3 * np.cos(k)
@@ -933,7 +933,7 @@ def test_interacting_spinful_cell_backends_agree():
     assumed. This Kondo-lattice-like cell converges slowly and both backends
     start from unseeded random states, so repeated runs at maxm=8 scatter by
     as much as 5e-2 -- while deliberately dropping the Jordan-Wigner string
-    (forcing carry_ferm=False, i.e. reintroducing exactly the bug this work
+    (i.e. reintroducing exactly the bug this work
     fixed) moves the energy by only 2.9e-2. The noise is larger than the
     signal, so a cross-backend energy tolerance here would either be too
     tight to pass reliably or too loose to catch the bug it appears to guard.

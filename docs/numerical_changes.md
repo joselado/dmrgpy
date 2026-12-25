@@ -7495,6 +7495,16 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `set_hamiltonian` of an infinite chain takes terms on any number of sites, on
   v3 and `"python"` and with both solvers. A term on three or more sites raised
   ValueError.
+- `gs_method = "idmrg"` on a cell of more than two sites keeps `"vumps"` and
+  warns. `gs_energy()` raised NotImplementedError.
+- `excitation_energies`, `excitation_gap`, `spectral_weights` and
+  `dynamical_structure_factor` under `gs_method="idmrg"` solve the chain with
+  VUMPS on an internal copy and warn. They raised NotImplementedError.
+- `td_dynamical_correlator` and `local_excitation_gap` run on a VUMPS state,
+  the default, for any cell. They raised NotImplementedError.
+- `td_dynamical_correlator` on v3 with `gs_method="idmrg"` raises `n_window`,
+  with a warning, when `x_values` reach outside the window. It raised
+  RuntimeError.
 
 No number that was returned before changes
 (`tests/test_holes_2026_12_26_infinite.py`).
