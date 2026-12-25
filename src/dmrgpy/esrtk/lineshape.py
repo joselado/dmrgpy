@@ -247,14 +247,15 @@ class Lines():
             self.sres = sres
             self.hom_unit = np.maximum(2.*self.gam*np.sqrt(1. + sres),
                                        2./self.T2)
-        self.carry = self._carrying(p_cut)
+        self.population = self._carrying()
+        self.carry = self.population > p_cut
         # the energy of the highest of them, relative to the lowest state
         self.carry_top = float(np.max(e[self.carry]))
 
-    def _carrying(self, p_cut):
-        """The kept states that can carry a population above p_cut of the
-        largest one under the drive: the populated ones, and those a driven
-        pair reaches from a state that carries some, followed pair by pair.
+    def _carrying(self):
+        """The population that every kept state can carry under the drive,
+        relative to the largest one: the thermal one, or what the driven
+        pairs bring from a state that carries some, followed pair by pair.
         A pair moves s/(2(1 + s)) of the population of the state it comes
         from, s its saturation parameter at the frequency of the window
         closest to its resonance (the two-level value, half of it at full
@@ -274,7 +275,7 @@ class Lines():
                 np.maximum.at(new, self.l, pe[self.u]*t)
                 if np.array_equal(new, pe): break
                 pe = new
-        return pe > p_cut
+        return pe
 
     def _check_degenerate(self, u, l, pop):
         """Raise on two degenerate states that V, D or the relaxation couple,

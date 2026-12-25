@@ -254,8 +254,17 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
         epop = kT*np.log(1./p_cut) if kT > 0. else 0.
         ritz_tol = RITZ_TOL*h/(2.*np.pi*T2)
         window = (h*(np.min(f) - margin), h*(np.max(f) + margin))
+        band = lineshape.band_margin(T1, T2, rabi, _ed_operator_norm(chain, V))
+        def follow(spec): # the band of _ed_band
+            lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
+                                    tip_weight=tip_weight)
+            return (np.where(lines.carry, lines.population, 0.),
+                    lines.carry_top + h*(float(np.max(f)) + band))
         spec = spectrum.ed_krylov_spectrum(chain, V, D, emax, epop, window,
-                                           kT, nkry, ritz_tol, site_weights)
+                                           kT, nkry, ritz_tol, site_weights,
+                                           follow=follow)
+        lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
+                                tip_weight=tip_weight)
     elif mode == "ED":
         spec, lines = _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut,
                                f_ref, tip_weight,

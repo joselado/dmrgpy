@@ -30,8 +30,10 @@ from S^a_k|n> and V|n> for the states below the window and the converged
 final states n of the window lines, adds the relaxation partners and the
 states of a second photon that V|m> and H never reach: when V conserves a
 quantum number of H that S^a_k does not (a tip moment along the field),
-the whole of the other sectors. H is diagonalized in the span of the
-eigenstates and of both spaces. This follows the pattern of
+the whole of the other sectors. It starts again from every kept state that
+the drive populates, so the band follows the drive as on the eigenstate
+route. H is diagonalized in the span of the eigenstates and of both
+spaces. This follows the pattern of
 kondospectrumtk/krylovkondo.py, with one difference that is measured: the
 relaxation needs one common basis. A two-level Bloch line per transition,
 as separate Krylov spaces would give, was 46 to 61% of the peak off the
@@ -120,6 +122,10 @@ LINE_TOL = 1e-6
 CLOSE_WIDTH = 128
 CLOSE_SEED = 20261121
 CLOSE_GROWTH = 1.25
+# A state that carries population under the drive starts the closing space
+# again when more than SEED_WEIGHT of its norm squared lies outside the span
+# of the states that started it before
+SEED_WEIGHT = 1e-3
 # The closure guard of both Krylov routes. For each final state n of a
 # window line, the part of W|n> outside the kept states, W a witness of the
 # Korringa operators, is resolved in energy by GUARD_STEPS Lanczos steps of
@@ -175,6 +181,10 @@ class ESRSpectrum():
         # the highest energy the builder solved for, relative to the lowest
         # state (the MPS route keeps fewer states than it solves)
         self.reached = reached
+        # whether these are every state of the space
+        self.complete = False
+        # their _Charges, on a chain with a charge no spin operator moves
+        self.charges = None
 
 
 def site_operators(chain):
@@ -1165,20 +1175,32 @@ def _rayleigh_ritz(Hs, Q, emax, width):
     return theta, y, cand[inside], res[inside]
 
 
-def _ed_lines(e, Vm, res, epop, kT, window):
-    """(popm, need): the populated states (up to epop above the lowest) and
-    the final states of the lines in the window out of them, those n with
-    |V_nm|^2 p_m above LINE_TOL of the strongest line and |E_n - E_m| in
-    the window give or take the residual of n"""
+def _ed_lines(e, Vm, res, epop, kT, window, carry=None):
+    """(popm, need): the populated states (up to epop above the lowest, and
+    those with a weight in carry, the populations under the drive relative
+    to the largest) and the final states of the lines in the window out of
+    them, those n with |V_nm|^2 p_m above LINE_TOL of the strongest line and
+    |E_n - E_m| in the window give or take the residual of n"""
     popm = e <= epop
     p = np.zeros(len(e))
     p[popm] = np.exp(-e[popm]/kT) if kT > 0. else (e[popm] == 0.)
+    if carry is not None:
+        p = np.maximum(p, carry)
+        popm = popm | (carry > 0.)
     strength = np.abs(Vm)**2*p[None, :] # zero unless m is populated
     de = np.abs(e[:, None] - e[None, :])
     inwin = (de + res[:, None] >= window[0]) & (de - res[:, None] <= window[1])
     smax = np.max(strength*inwin) if strength.size else 0.
     line = inwin & (strength > LINE_TOL*smax) & (smax > 0.)
     return popm, np.any(line, axis=1)
+
+
+def _move_weights(U, Uo, p):
+    """The weights p of the Ritz states Uo on the Ritz states U of a larger
+    space, zero where they are below half the smallest one of p"""
+    q = np.abs(_H(U) @ Uo)**2 @ p
+    q[q < 0.5*np.min(p[p > 0.])] = 0.
+    return q
 
 
 def _check_finals(need, res, ritz_tol, nkry):
@@ -1200,16 +1222,19 @@ def _sparse_operator(edobj, op):
     return sp.csr_matrix(M, dtype=complex)
 
 
-def _closing_start(mats, X):
-    """The start of the closing stage: M X for every matrix of mats, or
-    CLOSE_WIDTH random combinations of their columns when there are more
-    than CLOSE_WIDTH of them (see CLOSE_WIDTH)"""
-    if len(mats)*X.shape[1] <= CLOSE_WIDTH:
-        return np.hstack([M @ X for M in mats])
+def _closing_start(mats, X, rest=None):
+    """The start of the closing stage: M X for every matrix of mats, and the
+    columns of rest, or CLOSE_WIDTH random combinations of all of them when
+    there are more than CLOSE_WIDTH (see CLOSE_WIDTH)"""
+    nr = 0 if rest is None else rest.shape[1]
+    if len(mats)*X.shape[1] + nr <= CLOSE_WIDTH:
+        return np.hstack([M @ X for M in mats] + ([rest] if nr else []))
     rng = np.random.default_rng(CLOSE_SEED)
     out = 0.
     for M in mats:
         out = out + M @ (X @ rng.standard_normal((X.shape[1], CLOSE_WIDTH)))
+    if nr:
+        out = out + rest @ rng.standard_normal((nr, CLOSE_WIDTH))
     return out
 
 
@@ -1375,7 +1400,7 @@ def _ed_guard(Hs, Vs, ops, U, e, e0, K, finals, emax, kT):
 
 
 def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
-                       site_weights=None):
+                       site_weights=None, follow=None):
     """ESRSpectrum from the eigenstates up to max(epop, window[0]) above the
     lowest (the populated ones, up to epop, and every state below the
     window), the Ritz states of one block Krylov space started from V|m>
@@ -1403,7 +1428,15 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     is along the field (2 of the 4 states of the dimer were kept without
     it, and its line came out -5.0 times the eigenstate one), and the upper
     states of a second photon (the |+1> of a saturated spin 1). The guard
-    _ed_guard checks the closure at the end."""
+    _ed_guard checks the closure at the end.
+
+    follow makes the kept states follow the drive, as esrstm._ed_band does
+    for the eigenstates: follow(spec) gives the population of every kept
+    state under the drive, relative to the largest (0 where it is
+    negligible), and the emax it needs. The states that carry some and have
+    not started the closing space yet start it again, together with the
+    residuals of the Ritz states below the new emax, until no new state
+    carries population, one pass per photon."""
     w = _weights(chain, site_weights)
     edobj = chain.get_ED_obj()
     Hs = sp.csr_matrix(edobj.get_hamiltonian())
@@ -1456,30 +1489,56 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
         p = _sparse_operator(edobj, Sp[k])
         ops.append((k, w[k], z, p, sp.csr_matrix(_H(p))))
     mats = [M for _, _, z, p, m in ops for M in (z, p, m)] + [Vs]
-    S0 = _closing_start(mats, np.hstack([P, U[:, need]]))
-    Q2 = _closing_krylov(Hs, Q, S0, nkry, theta[0] + emax, ritz_tol)
-    del S0
-    if Q2.shape[1]:
-        Q = np.hstack([Q, Q2])
+    Dop = edobj.get_operator(D)
+    seeds, rest, carry = np.hstack([P, U[:, need]]), None, None
+    done = seeds # the states that have started it
+    while True:
+        Q2 = _closing_krylov(Hs, Q, _closing_start(mats, seeds, rest), nkry,
+                             theta[0] + emax, ritz_tol)
+        if Q2.shape[1]:
+            Q = np.hstack([Q, Q2])
+            theta, y, cand, res = _rayleigh_ritz(Hs, Q, emax, width)
+            Uo, U = U, Q @ y[:, cand]
+            e = theta[cand] - theta[cand[0]]
+            Vm = _transform(Vs, U)
+            if carry is not None: # the weights on the new Ritz states
+                carry = _move_weights(U, Uo, carry)
+            popm, need = _ed_lines(e, Vm, res, epop, kT, window, carry)
+            _check_finals(need, res, ritz_tol, nkry)
         del Q2
-        theta, y, cand, res = _rayleigh_ritz(Hs, Q, emax, width)
-        U = Q @ y[:, cand]
-        e = theta[cand] - theta[cand[0]]
-        Vm = _transform(Vs, U)
-        popm, need = _ed_lines(e, Vm, res, epop, kT, window)
-        _check_finals(need, res, ritz_tol, nkry)
-    del Q
-    Dm = _transform(edobj.get_operator(D), U)
-    K = np.zeros((len(e), len(e)))
-    for _, wk, z, p, _ in ops:
-        zk = _transform(z, U)
-        pk = _transform(p, U)
-        p2 = np.abs(pk)**2
-        K += wk*(np.abs(zk)**2 + 0.5*(p2 + p2.T))
+        Dm = _transform(Dop, U)
+        K = np.zeros((len(e), len(e)))
+        for _, wk, z, p, _ in ops:
+            zk = _transform(z, U)
+            pk = _transform(p, U)
+            p2 = np.abs(pk)**2
+            K += wk*(np.abs(zk)**2 + 0.5*(p2 + p2.T))
+        lowk = e <= ecut
+        sigma = np.where(need | popm | lowk, res, 0.)
+        out = ESRSpectrum(e, Vm, Dm, K, sigma=sigma, route="KRYLOV",
+                          reached=theta[-1] - theta[0])
+        out.sigma_measured = res
+        out.emax = emax
+        out.complete = len(e) == dim
+        if follow is None or out.complete:
+            break
+        carry, top = follow(out)
+        X = U[:, (carry > 0.) | need]
+        left = X - done @ (_H(done) @ X)
+        new = np.linalg.norm(left, axis=0)**2 > SEED_WEIGHT
+        if not np.any(new) and not top > emax + ritz_tol:
+            break
+        seeds = X[:, new]
+        done = np.hstack([done, _orth(seeds, done)])
+        if top > emax + ritz_tol:
+            emax = top
+            theta, y, cand, res = _rayleigh_ritz(Hs, Q, emax, width)
+            Uo, U = U, Q @ y[:, cand]
+            carry = _move_weights(U, Uo, carry)
+            e = theta[cand] - theta[cand[0]]
+            Vm = _transform(Vs, U)
+            popm, need = _ed_lines(e, Vm, res, epop, kT, window, carry)
+        loose = res > ritz_tol
+        rest = Hs @ U[:, loose] - U[:, loose]*theta[cand[loose]][None, :]
     _ed_guard(Hs, Vs, ops, U, e, theta[cand[0]], K, need, emax, kT)
-    lowk = e <= ecut
-    sigma = np.where(need | popm | lowk, res, 0.)
-    out = ESRSpectrum(e, Vm, Dm, K, sigma=sigma, route="KRYLOV",
-                      reached=theta[-1] - theta[0])
-    out.sigma_measured = res
     return out

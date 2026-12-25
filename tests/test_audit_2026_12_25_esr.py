@@ -26,6 +26,22 @@ def error(a, b):
     return np.max(np.abs(np.asarray(a) - b))/np.max(np.abs(a))
 
 
+F0 = 20.
+FL = np.linspace(19.9, 20.1, 41)
+KL = dict(tip=[.6, 0., .8], T1=100., T2=50., f_ref=F0, **UNITS)
+
+
+def test_krylov_follows_the_drive_on_ed():
+    """A saturated spin 3/2 at T = 0, whose three rungs all lie at 20 GHz:
+    the Krylov space of the ground state holds the first one only, and the
+    line was 0.66 of the peak off with no word"""
+    c = spinchain.Spin_Chain(["S=3/2"])
+    c.set_hamiltonian(F0*c.Sz[0])
+    a = c.get_esr_spectrum(FL, T=0., rabi=5e-2, **KL)[1]
+    b = c.get_esr_spectrum(FL, T=0., rabi=5e-2, submode="KRYLOV", **KL)[1]
+    assert error(a, b) < 1e-10
+
+
 @pytest.mark.parametrize("axis", [[1., 0., 0.], [.6, 0., .8]])
 @pytest.mark.parametrize("iv", BACKENDS)
 def test_dmrg_krylov_guard_for_a_field_along_any_axis(iv, axis):
