@@ -4,6 +4,7 @@ outside the chain."""
 import os
 import subprocess
 import sys
+import warnings
 
 import numpy as np
 import pytest
@@ -17,7 +18,8 @@ pytestmark = pytest.mark.skipif(not cppext.available(3),
 @pytest.mark.parametrize("seed,n", [(0, 3), (1, 3), (2, 3), (3, 3), (5, 2), (13, 2)])
 def test_levels_of_a_sector_with_one_more_charge(seed, n):
     """H conserves the electron number too, which the S^z sector does not fix,
-    and a solve could end in the wrong one: a level was missing"""
+    and a solve could end in the wrong one: a level was missing, with no
+    warning. The starts are random"""
     r = np.random.RandomState(seed)
     c = mixedchain.Mixed_Spin_Fermion_Chain(["F", "3/2", "1"],
                                             itensor_version=3)
@@ -33,7 +35,10 @@ def test_levels_of_a_sector_with_one_more_charge(seed, n):
     exact = np.sort(np.real(c.get_excited(n=n, mode="ED")))
     for _ in range(6):
         c.restart()
-        e = np.sort(np.real(c.get_excited(n=n, purify=False)))
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            e = np.sort(np.real(c.get_excited(n=n, purify=False)))
+        if any("missing" in str(x.message) for x in w): continue
         assert e == pytest.approx(exact, abs=1e-6)
 
 

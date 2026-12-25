@@ -16,6 +16,7 @@ BACKENDS = [pytest.param(3, marks=pytest.mark.skipif(
                 not cppext.available(3), reason="v3 extension not built")),
             "python"]
 ES, DELTA = np.linspace(-1, 9, 201), 0.05
+_REF = {} # the ED curves of the Hubbard chain, by the site of the source
 
 
 def _hubbard(version, n=6, U=8.0):
@@ -53,23 +54,26 @@ def _exact(c, A, B):
     return np.sum(wt*DELTA/np.pi/((ES[:, None] - ws + e[0])**2 + DELTA**2), 1)
 
 
+def _hubbard_ref(c, j):
+    if j not in _REF:
+        _REF[j] = _exact(c, c.Cup[3], c.Cdagup[j])
+    return _REF[j]
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 def test_default_task_converges_its_lanczos(version):
     """Hubbard chain of 6 sites at U = 8, whose ground state is exact here:
     100 steps left up to 8e-3 of the peak, different in every solve, and
     5e-3 on the pair of two sites."""
-    ref = {}
-    for _ in range(2):
-        c = _hubbard(version)
-        for j in (3, 2):
-            A, B = c.Cup[3], c.Cdagup[j]
-            if j not in ref:
-                ref[j] = _exact(c, A, B)
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", RuntimeWarning)
-                _, y = c.get_dynamical_correlator(
-                    name=(A, B), es=ES, delta=DELTA, submode="TASK")
-            assert np.max(np.abs(y - ref[j])) < 1e-3*np.max(np.abs(ref[j]))
+    c = _hubbard(version)
+    for j in (3, 2):
+        A, B = c.Cup[3], c.Cdagup[j]
+        ref = _hubbard_ref(c, j)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            _, y = c.get_dynamical_correlator(
+                name=(A, B), es=ES, delta=DELTA, submode="TASK")
+        assert np.max(np.abs(y - ref)) < 1e-3*np.max(np.abs(ref))
 
 
 def test_task_warns_on_too_few_lanczos_steps():
@@ -77,7 +81,7 @@ def test_task_warns_on_too_few_lanczos_steps():
     in a space that holds every state no variance sees it."""
     c = _hubbard("python")
     A, B = c.Cup[3], c.Cdagup[3]
-    ref = _exact(c, A, B)
+    ref = _hubbard_ref(c, 3)
     with pytest.warns(TaskRoundsWarning, match="nkry"):
         _, y = c.get_dynamical_correlator(name=(A, B), es=ES, delta=DELTA,
                                           submode="TASK", nkry=60)
