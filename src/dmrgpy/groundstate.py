@@ -738,10 +738,10 @@ def _probe_blocks(self,starts):
     state. They run on a copy of the chain with a session of its own, so
     the session of the chain keeps its state, its energy and its sweep
     record."""
-    from copy import copy,deepcopy
+    from copy import deepcopy
     from . import mpsinterop
     from .multioperatortk.charge import chain_sites
-    light = copy(self) # the states and caches of the chain are not copied
+    light = self._same_attributes() # the states and caches of the chain are not copied
     for k in ("wf0","_dcex_excited_cache","_sector_states_cache",
               "_n_gs_manifold","pychain_object","ed_obj","_ED_obj"):
         if k in light.__dict__: light.__dict__[k] = None
@@ -953,7 +953,7 @@ def ed_ground_state(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
     - wf0=x with reconverge=False makes x the chain's state through
       set_gs(), so that every later reader measures x, as on DMRG. x must
       be an ED state (random_state() on this route gives one); an MPS
-      raises TypeError, since set_gs() would take its DMRG branch.
+      raises TypeError, as it does from the setters (_require_ed_state).
     - wf0=x as a start, reconverge None or True: a sweep from x ends on
       the ground state, and the exact solve is that state, so x itself is
       not read; a state set by hand before is dropped, as the sweep
@@ -971,16 +971,34 @@ def ed_ground_state(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
     require_hamiltonian(self)
     ed = self.get_ED_obj()
     if wf0 is None: return ed
-    if getattr(wf0,"mode",None)!="ED":
-        raise TypeError("wf0= on a chain that answers by ED must be an ED "
-                "state, as random_state() gives on it; got %s. (mode.py "
-                "routes this chain to ED: mode=\"ED\", itensor_version=3 "
-                "below 3 sites, or no compiled extension.)"
-                % type(wf0).__name__)
+    _require_ed_state(wf0)
     if reconverge is False: set_gs(self,wf0) # x, as it is
     elif getattr(ed,"_injected_state",False):
         ed.computed_gs = False # the next read solves, replacing the set state
     return ed
+
+
+def _require_ed_state(wf):
+    """Refuse a state that is not an ED vector on a chain that answers by
+    ED, whose readers would never see it."""
+    if getattr(wf,"mode",None)!="ED":
+        raise TypeError("a state given to a chain that answers by ED must be "
+                "an ED state, as get_gs() and random_state() give on it; got "
+                "%s. (mode.py routes this chain to ED: mode=\"ED\", "
+                "itensor_version=3 below 3 sites, or no compiled extension.)"
+                % type(wf).__name__)
+
+
+def _own_mps(self,wf):
+    """A state given to a DMRG solver as a state of this chain
+    (mpsinterop.native). An ED state, which has no MPS, is refused."""
+    if getattr(wf,"mode",None)=="ED":
+        raise TypeError("a start state, or a state given with "
+                "set_initial_wf(), has to be an MPS on a chain that answers "
+                "by DMRG; got an ED state. set_gs() keeps an ED state for "
+                "the calls with mode=\"ED\"")
+    from . import mpsinterop
+    return mpsinterop.native(self,wf)
 
 
 def mark_injected(self,wf,reconverge=False,supplied=True):
@@ -1007,10 +1025,10 @@ def mark_injected(self,wf,reconverge=False,supplied=True):
     set_initial_wf() and set_initial_wf_guess() never reached the Julia
     solve, which started from its own random state (|<x|gs>|^2 anywhere
     from 0.0008 to 0.68 over runs, for a doublet member x of a 3-site
-    chain), and set_gs() raised AttributeError on the Julia MPS. On a C++ backend that fell back to ED
-    there is nothing to hand the state to, and the old behaviour stands:
-    set_gs() stores it as current and set_initial_wf() leaves the next
-    solve to that backend. Returns whether the state was marked.
+    chain), and set_gs() raised AttributeError on the Julia MPS. A chain
+    that answers by ED takes ED states only, and the setters never bring
+    one here. Returns whether the state was marked, which needs a session
+    or julia_live.
 
     supplied=False is for the library's own re-marks of a state it
     computed (promote_to_dense): the state is taken unswept like any
@@ -1023,8 +1041,7 @@ def mark_injected(self,wf,reconverge=False,supplied=True):
     # a state of another backend, session or storage becomes one of this
     # chain first, exactly (mpsinterop.native: in its sector when one is
     # set, raising for weight outside it)
-    from . import mpsinterop
-    self.wf0 = unit_copy(mpsinterop.native(self,wf))
+    self.wf0 = unit_copy(_own_mps(self,wf))
     if (getattr(self,"_session",None) is None
             and self.itensor_version!="julia_live"):
         self._gs_injected = None
@@ -1042,7 +1059,81 @@ def pending_injection(self):
     otherwise (see mark_injected())."""
     mark = getattr(self,"_gs_injected",None)
     if mark is None or mark[1] is not self.wf0: return None
+    copied = mark[3] if len(mark)>3 else None # see hold_state()
+    if copied is not None and copied["key"] not in (None,solver_key(self)):
+        # a setting changed since the solve of the chain it was copied from,
+        # which would sweep from it too, or start fresh from a generalized one
+        return None if generalized_state(self) else "reconverge"
     return mark[0]
+
+
+# What a solve that did not converge leaves next to its state, keyed to the
+# state object, for warn_unconverged()
+_STATE_WARNINGS = ("_gs_sweeps_unconverged","_gs_sector_wrong",
+        "_gs_unconverged")
+
+
+def held_state(self):
+    """The state of this chain and what goes with it, for hold_state() on a
+    copy of the chain or on the chain restored from a pickle; None when it
+    holds no state. Without it the copy solved again, and a state that a
+    solve does not find was lost without a word: one of the caller, one
+    promoted out of a sector, a member of a degenerate level (2026-12-24b
+    hole hunt, finding 20). A state left as the start of the next solve by
+    set_hamiltonian(H, restart=False) is not held.
+
+    The states in it belong to this chain (MBO), whichever chain made them,
+    so that a pickle restores them together with it."""
+    from copy import deepcopy
+    from . import mpsinterop
+    wf = self.wf0
+    if wf is None or mpsinterop.kind(wf) is None: return None
+    def own(x):
+        x = x.copy()
+        x.MBO = self
+        return x
+    mark = getattr(self,"_gs_injected",None)
+    if mark is not None and mark[1] is not wf: mark = None
+    if mark is not None: # not read yet
+        mode,supplied = mark[0],mark[2]
+        copied = mark[3] if len(mark)>3 else None
+    elif not self.computed_gs: return None
+    else:
+        mode,supplied = "skip",state_supplied(self)
+        left = (self.nh_left_wf if getattr(self,"_nh_left_for",None) is wf
+                else None)
+        notes = {k:getattr(self,k,None) for k in _STATE_WARNINGS}
+        copied = dict(key=getattr(self,"_gs_solver_key",None),e0=self.e0,
+                supplied=bool(getattr(self,"_gs_supplied",False)),
+                left=None if left is None else own(left),
+                certificates={k:deepcopy(getattr(self,k,None)) for k in
+                    ("gs_certificate","generalized_certificate")},
+                notes={k:deepcopy(v[1:]) for k,v in notes.items()
+                    if v is not None and v[0] is wf})
+    promoted = getattr(self,"_gs_promoted",None)
+    if promoted is not None and promoted[1] is not wf: promoted = None
+    return dict(wf=own(wf),mode=mode,supplied=supplied,copied=copied,
+            promoted=None if promoted is None else dict(promoted[0]),
+            generalized=generalized_state(self))
+
+
+def hold_state(self,held):
+    """Give this chain the state of held_state(), as one that no read has
+    taken yet: the next read puts it on the session unswept, with the energy
+    and the certificate it had (_take_injected_state). When a setting of the
+    solver changed before that read, the chain solves again
+    (pending_injection), as the chain it comes from does."""
+    from . import mpsinterop
+    mark_injected(self,held["wf"],reconverge=(held["mode"]=="reconverge"),
+                  supplied=held["supplied"])
+    copied = held["copied"]
+    if copied is not None:
+        if copied["left"] is not None:
+            copied = dict(copied,left=mpsinterop.native(self,copied["left"]))
+        self._gs_injected = self._gs_injected[:3]+(copied,)
+    if held["promoted"] is not None:
+        self._gs_promoted = (held["promoted"],self.wf0)
+    if held["generalized"]: self._gs_generalized = self.wf0
 
 
 def generalized_state(self):
@@ -1274,15 +1365,24 @@ def _take_injected_state(self,wf,supplied=True):
     The state is taken as the unit vector x/||x|| (unit_copy()), whichever
     route brought it here, the non-Hermitian gs_energy(wf0=x,
     reconverge=False) included; for a state normalized when it was marked
-    this is a no-op, and the division of e0 by <x|x> below with it."""
-    from . import mpsinterop
-    wf = unit_copy(mpsinterop.native(self,wf))
+    this is a no-op, and the division of e0 by <x|x> below with it.
+
+    A state that hold_state() gave to a copy of a chain comes back with what
+    the solve of that chain left next to it: its energy, its certificate, the
+    warning of a solve that did not converge, and the left state of a
+    non-Hermitian pair."""
+    mark = getattr(self,"_gs_injected",None)
+    copied = (mark[3] if mark is not None and len(mark)>3 and mark[1] is wf
+              else None)
+    if copied is not None: supplied = copied["supplied"]
+    generalized = copied is not None and generalized_state(self)
+    wf = unit_copy(_own_mps(self,wf))
     session = _on_session(self)
     if session:
         _session_parameters(self)
         send_hamiltonian(self) # precondition: H on the session
         self._session.set_wavefunction(detached_copy(wf).cpp_handle)
-    e = _state_energy(self,wf)
+    e = _state_energy(self,wf) if copied is None else copied["e0"]
     left = None if supplied else promoted_sector(self)
     self.e0 = e
     self.wf0 = wf
@@ -1295,6 +1395,13 @@ def _take_injected_state(self,wf,supplied=True):
     self.gs_from_file = True
     self.skip_dmrg_gs = True
     self._gs_solver_key = solver_key(self) if session else None
+    if copied is not None:
+        for k,v in copied["certificates"].items(): setattr(self,k,v)
+        for k,v in copied["notes"].items(): setattr(self,k,(wf,)+tuple(v))
+        if copied["left"] is not None:
+            self.nh_left_wf,self._nh_left_for = copied["left"],wf
+        if generalized: self._gs_generalized = wf
+        warn_unconverged(self)
     return e
 
 
@@ -1525,7 +1632,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
       the session and swept from, or taken unswept with reconverge=False;
     - a state the caller injected (mark_injected()): taken unswept, with
       e0 = <wf|H|wf>, after set_gs()/set_initial_wf(), and swept from after
-      set_initial_wf_guess();
+      set_initial_wf_guess() or with reconverge=True;
     - otherwise the session's own state: its cached energy when it has one
       under the current Hamiltonian and parameters (skip_dmrg_gs, which
       reconverge=True overrides), a sweep from it when it does not. The
@@ -1545,15 +1652,22 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
     reached (check_fluctuation()).
     """
     supplied = True
+    guess = True # a start the caller gave, whose block is his choice
     if wf0 is not None:
         mode = "skip" if reconverge is False else "reconverge"
-        from . import mpsinterop
-        start = unit_copy(mpsinterop.native(self,wf0)) # the ray, as a set state is (finding 1)
+        start = unit_copy(_own_mps(self,wf0)) # the ray, as a set state is (finding 1)
     else:
         mode = pending_injection(self)
         start = self.wf0
         if mode is not None and len(self._gs_injected)>2:
             supplied = self._gs_injected[2]
+        # a sweep asked for by name starts from the state also when no read
+        # has taken it yet
+        if mode=="skip" and reconverge is True: mode,guess = "reconverge",False
+        # a start that the library left (set_hamiltonian(H, restart=False), a
+        # switch of backend, a copy) is not a choice of the block either
+        if mode is None or not supplied or len(self._gs_injected)>3:
+            guess = False
     if mode=="skip":
         out = _take_injected_state(self,start,supplied=supplied)
     else:
@@ -1610,7 +1724,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             # check below then reads the solve whose state is kept
             out = check_frozen_charge(self,out)
             out = check_product_bound(self,out)
-            if mode is None: out = check_sector_blocks(self,out)
+            if not guess: out = check_sector_blocks(self,out)
             check_sector_solve(self,out)
             if maxde is None: check_gs_convergence(self)
             else:
@@ -1752,8 +1866,7 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
     supplied = True
     if wf0 is not None:
         mode = "skip" if reconverge is False else "reconverge"
-        from . import mpsinterop
-        start = unit_copy(mpsinterop.native(self,wf0)) # the ray, as a set state is (finding 1)
+        start = unit_copy(_own_mps(self,wf0)) # the ray, as a set state is (finding 1)
     else:
         mode = pending_injection(self)
         start = self.wf0
@@ -2324,11 +2437,18 @@ def set_gs(MBO,wf):
 
     The state is set as the ray it names, x/||x||, on every backend, ED
     included, so get_gs() hands back the unit vector (see unit_copy() for
-    why, and for the zero state, which raises ValueError)."""
+    why, and for the zero state, which raises ValueError).
+
+    On a chain that answers by ED (pinned to it, or by a fallback of
+    mode.py) an MPS raises TypeError: every reader of that chain takes the
+    state of the ED object, and the MPS was dropped without a word. An ED
+    state on a DMRG chain is kept on the ED object, and it is the state of
+    the calls with mode="ED" alone."""
     mode = wf.mode # get the mode
     if mode=="DMRG": # DMRG mode
-        if not mark_injected(MBO,wf,reconverge=False):
-            MBO.computed_gs = True # no session: the state is current as set
+        from .mode import resolve_mode
+        if resolve_mode(MBO)=="ED": _require_ed_state(wf)
+        mark_injected(MBO,wf,reconverge=False)
     elif mode=="ED": # ED mode
         v = unit_copy(wf).v # the ray; every ED reader used to read x as given
         # a state of another conserved sector is refused, not stored as

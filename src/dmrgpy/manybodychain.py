@@ -421,30 +421,41 @@ class Many_Body_Chain():
           initialize(self)
       else: raise ValueError("Unknown itensor_version %r" % self.itensor_version)
   def __copy__(self):
+      """copy.copy(chain) is chain.copy(). A shallow copy shared the live
+      session, so a solve on the copy left its state and its Hamiltonian
+      there for the correlators of the original (2026-12-24b hole hunt,
+      finding 21)."""
+      return self.copy()
+  def _same_attributes(self):
+      """A second object with the attributes of this one, the session
+      included: for the library, to drop some of them before a pickle or a
+      deepcopy. Do not calculate with it."""
       out = self.__class__.__new__(self.__class__)
       out.__dict__.update(self.__dict__)
       return out
   def __getstate__(self):
       """What a pickle of the chain holds. A session of ITensor (v2, v3)
-      does not pickle, so the chain goes without it, without its ground
-      state and without its caches, and the restored chain solves on its
-      first ground-state read, as a copy does. On "python" and on ED the
-      whole chain pickles."""
+      does not pickle, so the chain goes without it and without its caches.
+      On v3 its ground state, solved or set by hand, goes along as site
+      arrays, and the restored chain answers with it; v2 has no array
+      bridge, so the restored chain solves on its first ground-state read.
+      On "python" and on ED the whole chain pickles."""
       if self._session is None or self.itensor_version not in (2,3):
           return self.__dict__
-      if (getattr(self,"_gs_supplied",False)
+      held = groundstate.held_state(self) if self._moves_states() else None
+      if held is None and (getattr(self,"_gs_supplied",False)
               or getattr(self,"_gs_injected",None) is not None):
           import warnings
           warnings.warn("the state given with set_gs() or set_initial_wf() "
                   "is not kept in the pickle of an itensor_version=%s chain; "
                   "pickle the state next to the chain and set it again"
                   %self.itensor_version,stacklevel=2)
-      from copy import copy
-      out = copy(self)
+      out = self._same_attributes()
       out._reset_dmrg_state()
       for k in ("_session","pychain_object","_session_ham_cache",
                 "_n_gs_manifold"): out.__dict__[k] = None
       out.__dict__["_pickled_session"] = True
+      out.__dict__["_pickled_gs"] = held
       return out.__dict__
   def __setstate__(self,state):
       """Restore a pickled chain, with a new session when it had one"""
@@ -456,6 +467,13 @@ class Many_Body_Chain():
       if self.conserved_sector: self._apply_conserved_sector()
       # states restored before their chain, which holds them
       for wf in self.__dict__.pop("_pickled_states",[]): wf._restore()
+      held = self.__dict__.pop("_pickled_gs",None)
+      if held is not None: groundstate.hold_state(self,held)
+  def _moves_states(self):
+      """Whether a state of this chain can go to another session of its
+      backend: v2 has no way, and neither has an extension that cannot tell
+      whose site indices a state has"""
+      return hasattr(self._session,"mps_site_set")
   def __deepcopy__(self,memo):
       """Deepcopy that never tries to copy the in-process extension session
       (an opaque Chain object -- pybind11-backed for itensor_version 2/3,
@@ -510,7 +528,7 @@ class Many_Body_Chain():
           # session, and every correlator ran only because its first line
           # forced a re-solve (2026-09-24b hole hunt, finding 13's
           # reviewer); now the clone solves on its first ground-state read,
-          # like any fresh chain.
+          # like any fresh chain. copy() gives it the state, converted.
           out._reset_dmrg_state()
           # an MPO Hamiltonian is an operator of the original chain
           groundstate.own_hamiltonian(out)
@@ -1075,14 +1093,29 @@ class Many_Body_Chain():
       from .mode import get_mode
       return get_mode(self,**kwargs)
   def copy(self):
-      """Return a copy of the chain (alias for clone())"""
-      return self.clone() # clone and create a new one
-      from copy import deepcopy
-      return deepcopy(self)
+      """Return an independent copy of the chain that answers as this one
+      does: the same Hamiltonian, settings and conserved sector, and the
+      same state, solved, set by hand (set_gs(), set_initial_wf()) or
+      promoted out of a sector. On the copy too, a change of a setting of
+      the solver or of the Hamiltonian makes the next read solve again.
+      itensor_version=2 cannot move a state to another session: its copy
+      solves again, with a warning when the state was set by hand."""
+      out = self.clone()
+      if self._session is None: return out # the copy has the state already
+      held = groundstate.held_state(self)
+      if held is None: return out
+      if self._moves_states(): groundstate.hold_state(out,held)
+      elif held["supplied"]:
+          import warnings
+          warnings.warn("the state given with set_gs() or set_initial_wf() "
+                  "is not kept in the copy of an itensor_version=%s chain, "
+                  "which solves for its ground state"
+                  %self.itensor_version,RuntimeWarning,stacklevel=2)
+      return out
   def clone(self):
-      """
-      Clone the object
-      """
+      """A copy of the chain without its ground state on v2, v3 and
+      "python" (copy() keeps it), for a calculation with another
+      Hamiltonian, sector or state, as copy.deepcopy(chain) gives."""
       from copy import deepcopy
       name = "dmrgpy_clone_"+str(np.random.randint(10000))
       out = deepcopy(self) # full copy of the object
@@ -1136,11 +1169,20 @@ class Many_Body_Chain():
       MO = groundstate.own_operator(self,MO)
       if restart: self.restart() # restar the calculation
       else:
-          if groundstate.pending_injection(self)=="skip":
+          mark = getattr(self,"_gs_injected",None)
+          copied = (mark is not None and len(mark)>3
+                    and mark[1] is self.wf0) # groundstate.hold_state()
+          if copied and self.itensor_version=="python":
+              # as on the chain it is a copy of, whose session drops its
+              # state when the terms change
+              self._gs_injected = None
+          elif copied or groundstate.pending_injection(self)=="skip":
               # a state that no read has taken yet belongs to the old
               # Hamiltonian too: it is a start now and not the answer
               groundstate.mark_injected(self,self.wf0,reconverge=True,
                                         supplied=False)
+              if copied: # still no start that the caller gave
+                  self._gs_injected += (dict(mark[3],key=None,left=None),)
               self.skip_dmrg_gs = False
           groundstate.mark_warm_start(self) # the julia_live warm start
           self.computed_gs = False
@@ -2034,7 +2076,8 @@ class Many_Body_Chain():
 
       On a chain that answers by ED, `wf` is an ED state and goes to the ED
       object, as with set_gs() and gs_energy(wf0=wf): reconverge=True leaves
-      the exact ground state, and an MPS raises TypeError."""
+      the exact ground state, and an MPS raises TypeError. On a DMRG chain
+      an ED state raises TypeError."""
       from .mode import resolve_mode
       if wf is not None and resolve_mode(self)=="ED":
         if reconverge: groundstate.unit_copy(wf) # refuse a zero state
@@ -2061,7 +2104,10 @@ class Many_Body_Chain():
         if reconverge: self.skip_dmrg_gs = False # reconverge the calculation
         else: self.skip_dmrg_gs = True # take the state as it is
   def set_gs(self,wf):
-      """Set the ground state"""
+      """Make `wf` this chain's state, unswept, for every later reader; see
+      set_initial_wf(). On a chain that answers by ED it is an ED state (an
+      MPS raises TypeError). An ED state given to a DMRG chain is the state
+      of its calls with mode="ED" only."""
       from .groundstate import set_gs 
       groundstate.set_gs(self,wf) # set this as ground state
   def get_gs(self,best=False,n=1,mode="DMRG",**kwargs):

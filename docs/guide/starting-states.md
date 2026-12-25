@@ -34,6 +34,8 @@ After `set_initial_wf` or `set_gs`, every method of the chain measures
 the state we set, with `gs_energy()` returning its energy
 $\langle\psi|H|\psi\rangle$. This gives the variational energy of a trial
 state, and the correlators or the time evolution of a prepared state.
+The state has to come from the solver that answers: a chain with
+`sc.mode="ED"` takes a state of an ED chain, and a chain on DMRG an MPS.
 The state is normalized when it is set. `sc.set_initial_wf(None)`, or a
 new `set_hamiltonian`, drops the state, and the next call solves for the
 ground state again.

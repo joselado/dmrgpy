@@ -133,7 +133,7 @@ def on_mode(self, kwargs):
             "the spectral function on mode=\"ED\" is that of the ground state "
             "of ED, and this chain holds a state set by hand; set mode=\"ED\" "
             "on the chain before it")
-    out = self.copy()
+    out = self.clone()
     out.mode = "ED"
     return out
 
@@ -446,7 +446,7 @@ def _charge_ground_energy(self, reference, sector):
     key = tuple(sorted(sector.items()))
     if entry is not None and key in entry["ground_energies"]:
         return entry["ground_energies"][key]
-    clone = entry["clone"] if entry is not None else self.copy()
+    clone = entry["clone"] if entry is not None else self.clone()
     clone.set_conserved_sector(**sector)
     try:
         e = float(np.real(clone.gs_energy()))
@@ -515,7 +515,7 @@ def _prepare(self, name, i, j, sector, conserve):
     A, B = _resolve_operators(self, name, i, j)
     _check_backend(self)
     e_supplied = _supplied_state_energy(self)
-    clone = self.copy()  # every sector switch happens here, never on the
+    clone = self.clone()  # every sector switch happens here, never on the
     # caller's chain: the pipeline ends outside the sector, and that must
     # not be a side effect the caller sees.
     names, reference = _quantum_numbers(self, clone, sector, conserve,
