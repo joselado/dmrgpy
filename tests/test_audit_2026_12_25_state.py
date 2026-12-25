@@ -6,7 +6,7 @@ import pickle
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, gap, spinchain
+from dmrgpy import cppext, fermionchain, spinchain
 
 BACKENDS = ["python", 3]
 
@@ -101,3 +101,19 @@ def test_a_copy_keeps_the_state_promoted_out_of_a_sector(version, take):
                                     submode="SECTOR")[1] for x in (fc, c)]
     assert np.abs(y[0]).max() > 0.1
     assert np.abs(y[0] - y[1]).max() < 1e-6*np.abs(y[0]).max()
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_shallow_copy_does_not_change_its_chain(version):
+    """copy.copy(chain) shared the session, so the correlators and the levels
+    of the chain were those of what the copy solved"""
+    sc = _spins(version)
+    k = dict(name=(sc.Sz[0], sc.Sz[0]), es=np.linspace(-1., 6., 71), delta=0.2)
+    y = sc.get_dynamical_correlator(**k)[1]
+    c = copy.copy(sc)
+    c.set_hamiltonian(_spins(version, bx=2.).hamiltonian)
+    c.gs_energy()
+    z = sc.get_dynamical_correlator(**k)[1]
+    assert np.abs(z - y).max() < 1e-6*np.abs(y).max()
+    assert np.array(sc.get_excited(n=2)) == pytest.approx(
+        np.array(sc.get_excited(n=2, mode="ED")), abs=1e-5)

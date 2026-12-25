@@ -738,10 +738,10 @@ def _probe_blocks(self,starts):
     state. They run on a copy of the chain with a session of its own, so
     the session of the chain keeps its state, its energy and its sweep
     record."""
-    from copy import copy,deepcopy
+    from copy import deepcopy
     from . import mpsinterop
     from .multioperatortk.charge import chain_sites
-    light = copy(self) # the states and caches of the chain are not copied
+    light = self._same_attributes() # the states and caches of the chain are not copied
     for k in ("wf0","_dcex_excited_cache","_sector_states_cache",
               "_n_gs_manifold","pychain_object","ed_obj","_ED_obj"):
         if k in light.__dict__: light.__dict__[k] = None

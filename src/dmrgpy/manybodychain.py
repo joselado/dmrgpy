@@ -421,6 +421,15 @@ class Many_Body_Chain():
           initialize(self)
       else: raise ValueError("Unknown itensor_version %r" % self.itensor_version)
   def __copy__(self):
+      """copy.copy(chain) is chain.copy(). A shallow copy shared the live
+      session, so a solve on the copy left its state and its Hamiltonian
+      there for the correlators of the original (2026-12-24b hole hunt,
+      finding 21)."""
+      return self.copy()
+  def _same_attributes(self):
+      """A second object with the attributes of this one, the session
+      included: for the library, to drop some of them before a pickle or a
+      deepcopy. Do not calculate with it."""
       out = self.__class__.__new__(self.__class__)
       out.__dict__.update(self.__dict__)
       return out
@@ -441,8 +450,7 @@ class Many_Body_Chain():
                   "is not kept in the pickle of an itensor_version=%s chain; "
                   "pickle the state next to the chain and set it again"
                   %self.itensor_version,stacklevel=2)
-      from copy import copy
-      out = copy(self)
+      out = self._same_attributes()
       out._reset_dmrg_state()
       for k in ("_session","pychain_object","_session_ham_cache",
                 "_n_gs_manifold"): out.__dict__[k] = None
