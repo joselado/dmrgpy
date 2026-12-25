@@ -7316,3 +7316,18 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   It ended in a `TypeError`.
 - `get_distribution(mode="ED")` works in a space of one or two states, for
   example the sector of the largest total Sz, where it raised a `TypeError`.
+- `timedependent.evolution_ABA` takes `T`, and in a conserved sector A and B
+  may change the charge. `evolve_and_measure` and `evolution_ABA` take a list
+  of operators. `get_dynamical_correlator(T=)` on DMRG takes `submode="TASK"`
+  and `"ROOTN"`. All of these raised before
+  (`tests/test_holes_2026_12_25_dyn.py`).
+- `get_dynamical_correlator` takes `manifold=True`, the average over a
+  degenerate ground level. `get_full_SS_correlator` runs on DMRG too and takes
+  `T`; its numbers on ED stay. With a non-Hermitian H whose ground level is
+  degenerate it raises `NotImplementedError`, where it averaged over states
+  that are not orthogonal.
+- `evolve_imaginary_time` warns when the final state has more than 1e-6 of its
+  weight in charge sectors where the start has less than the cutoff. No number
+  changes. A start that mixes two sectors can end in the ground state of a
+  third one (6 fermions, N = 4 plus 1e-3 of N = 3, tau = 100: E = -2.836 for
+  -2.587).

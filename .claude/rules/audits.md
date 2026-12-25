@@ -207,8 +207,14 @@ Left open on 2026-12-23, by part of the code:
   not the limit T to 0 of the thermal one (a question for the author);
   METTS runs in reals on `"python"` only, for static averages on plain TDVP
   steps (`.claude/rules/thermal.md`); in imaginary time a start that mixes two
-  sectors can end in the ground state of a third one with no warning (0.25
-  off in energy at tau = 100 on 6 fermions); an evolution under a non-Hermitian
+  sectors can end in the ground state of a third one (0.25 off in energy at
+  tau = 100 on 6 fermions), with a warning since 2026-12-25; the repair would
+  evolve each sector alone, and a parity is not watched; a start with a small
+  admixture of a lower level on each of many sites stops at a level in between
+  with no warning (0.25 per site off for 8 free spins at an amplitude of 0.01),
+  and a reset of the growth cures it and breaks the starts of another sector;
+  `evolution_ABA` at T far below the gap keeps the step error of TDVP with no
+  warning (2.8e-4 at dt = 0.1), where `TDVP_GSE` gives 1e-8; an evolution under a non-Hermitian
   H whose norm falls amplifies the truncation (6e5 times on a boson chain) with
   no warning, and only a smaller `cutoff` shows it; a weak dissipation on 6
   spins costs a failed sparse search before the dense matrix.

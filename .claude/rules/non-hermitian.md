@@ -23,6 +23,7 @@ paths:
   - "src/dmrgpy/cliksession.py"
   - "src/dmrgpy/pyitensor/clik.py"
   - "tests/test_audit_2026_12_25_nh.py"
+  - "tests/test_audit_2026_12_25_review_imp.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -202,6 +203,10 @@ below.
   mode that turns fast. It needs the dense fallback (`ED_DENSE`): with weak
   rates every mode is slow and the filter does not separate them
   (`test_audit_2026_12_25_nh.py::test_sparse_lindbladian_is_the_dense_one`).
+- The sparse Lindblad spectrum sorts the zero modes with a trace first inside
+  each block and between the blocks (`lindblad._slow_first`). Do NOT cut a
+  block by the real part alone
+  (`test_audit_2026_12_25_review_imp.py::test_steady_state_next_to_spins_without_decay`).
 
 ## The rules in full
 

@@ -65,6 +65,8 @@ paths:
   - "src/dmrgpy/edtk/dynamics.py"
   - "tests/test_audit_2026_12_25_review_dyn.py"
   - "tests/test_task_two_rounds.py"
+  - "tests/test_holes_2026_12_25_dyn.py"
+  - "src/dmrgpy/dynamicstk/groundlevel.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -480,6 +482,20 @@ below.
   steps only when that lets the next round fit, and the last space always runs
   a converged Lanczos; do NOT return a short round, and do NOT count its curve
   as a change (`test_task_two_rounds.py`).
+- An operator that changes the charge in `evolution_ABA` leaves the sector on a
+  copy of the chain (`sectorpair.without_sector`, or the doubled chain at T>0),
+  and h has to conserve the sector, else ValueError
+  (`test_holes_2026_12_25_dyn.py::test_local_quench_that_leaves_the_sector`).
+- A list of operators in `evolve_and_measure` and `evolution_ABA` runs the
+  session loop one step at a time and measures the unnormalized state between
+  the steps; the GSE and CBE expansions stay in the first steps of the whole
+  run and are not repeated at every call
+  (`test_holes_2026_12_25_dyn.py::test_several_operators_along_one_evolution`).
+- `get_dynamical_correlator(manifold=True)` finds the ground level on a copy of
+  the chain, so a state from `set_gs` does not enter, and it needs an
+  orthonormal basis: overlaps warn, and a degenerate level of a non-Hermitian H
+  raises
+  (`test_holes_2026_12_25_dyn.py::test_average_over_a_degenerate_ground_level`).
 
 ## The rules in full
 

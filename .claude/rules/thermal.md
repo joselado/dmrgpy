@@ -23,6 +23,8 @@ paths:
   - "tests/test_audit_2026_12_23_constant16.py"
   - "tests/test_audit_2026_12_23_carry20.py"
   - "tests/test_audit_2026_12_25_nh.py"
+  - "tests/test_audit_2026_12_25_review_imp.py"
+  - "tests/test_holes_2026_12_25_dyn.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -176,6 +178,22 @@ below.
   follow `nsteps`: each one can multiply the rounding on the ground state by
   two, and from `nsteps` = 12 on the run left the sector of the start
   (`test_audit_2026_12_25_nh.py::test_fine_steps_do_not_leave_the_sector_of_the_start`).
+- `submode="TASK"` of a thermal correlator is for a temperature below the
+  exchange or the hopping; above it the tangent space of the purified state
+  misses weight, and `TaskPoleWarning` says so. TDZ, EX and SECTOR stay refused
+  (`test_holes_2026_12_25_dyn.py::test_thermal_spectrum_from_the_resolvent_submodes`).
+- A start that mixes charge sectors leaks into other sectors at each
+  truncation, up to the cutoff, since its Schmidt vectors have no definite
+  charge. `evolve_imaginary_time` compares the sectors of the end with those of
+  the start (`imaginarytime._SectorWatch`) and warns. A sector counts as held
+  only above the cutoff; do NOT lower this to rounding, since the sum that made
+  the start is truncated too
+  (`test_audit_2026_12_25_review_imp.py::test_a_start_of_two_sectors_is_right_or_warns`).
+- A start is declared empty of the ground state only when the growth passes
+  `GROUND_GAIN` and <H> stood still for `STOOD_GAIN` of it
+  (`imaginarytime._GroundShift`). Do NOT go back to the growth alone, since the
+  overlap of any product state falls exponentially with the length
+  (`test_audit_2026_12_25_review_imp.py::test_many_free_spins_reach_their_ground_state`).
 
 ## The rules in full
 
