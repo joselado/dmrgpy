@@ -70,6 +70,8 @@ paths:
   - "tests/test_audit_2026_12_24_hunt.py"
   - "tests/test_audit_2026_12_25_state.py"
   - "tests/test_audit_2026_12_25_spectra.py"
+  - "tests/test_audit_2026_12_25_review_core.py"
+  - "tests/test_audit_2026_12_25_cppdelta.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -167,10 +169,14 @@ below.
   `test_audit_2026_12_23_scaling.py::test_purified_levels_are_the_ed_ones`).
 - `julia_live` starts every DMRG solve from a random MPS, so its solves
   vary run to run by solver noise (`test_audit_2026_09_25b_julia.py`).
-- A Hermitian ground-state solve on v3 and `"python"` checks the energy
-  change of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of
-  H, warns naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`;
-  do NOT loosen it to quiet a test (`test_gs_convergence_check.py`).
+- A Hermitian ground-state solve on v3 and `"python"` checks the energy change
+  of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of H, and of at
+  most ten times its moving terms (`groundstate.sweep_tolerance`), since a
+  large penalty in H otherwise hides a solve that is a gap too high. It warns
+  naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`; do NOT loosen
+  it to quiet a test, and do NOT go back to the full scale
+  (`test_gs_convergence_check.py`,
+  `test_audit_2026_12_25_cppdelta.py::test_a_wrong_energy_under_a_penalty_warns`).
 - The same solve warns naming `maxm` (`TruncatedGroundStateWarning`) when
   the spread of the local energies of its last sweep, times n/5, is above
   `GS_TRUNCATION_TOL` = 3e-6 of the scale of H: converged sweeps can sit in
@@ -411,6 +417,21 @@ below.
   `PENALTY_SCALE_LIMIT` times `gap._penalty_scale`; do NOT guess the spacing
   from d
   (`test_audit_2026_12_25_spectra.py::test_sector_gap_of_a_charge_of_any_spacing`).
+- A solve that fails puts the state of the chain back
+  (`groundstate._kept_on_error`). The sweep runs in place on the session, so
+  after a throw the session holds a half swept state or none, while
+  `computed_gs` and the send cache still say that the state is current. A
+  method that changes a solver setting for an inner solve puts it back in a
+  `finally`
+  (`test_audit_2026_12_25_review_core.py::test_a_stopped_solve_leaves_the_state_of_the_chain`,
+  `::test_a_stopped_refinement_puts_the_settings_back`).
+- A gap sweeps on until its energies settle (`gap._solve`, `GAP_SOLVES`), and a
+  penalized state with a variance of A above `MIXED_N_TOL` = 1e-3 takes a
+  larger penalty. The unpenalized ground state was the first cause of the wrong
+  gap of bosons on v3: it mixed two particle numbers, so E0 and the target were
+  both off. Do NOT loosen the threshold back to 0.1, where a mixture was
+  accepted silently, 2e-3 off
+  (`test_audit_2026_12_25_review_core.py::test_sector_gap_of_bosons_of_many_levels`).
 
 ## The rules in full
 

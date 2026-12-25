@@ -7246,6 +7246,38 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   below 1e-20 ended the process.
 - An error inside ITensor raises `RuntimeError` on v3. It ended the Python
   process.
-- `submode="KPM"` on v3 with a large constant in H: the moments were off by
-  3e-3 of the weight at a constant of 1e4 and by 0.11 at 1e5 (couplings of
-  order one). They do not depend on the constant now.
+- `submode="KPM"` on v3 with a large constant in H does not depend on it. On
+  random chains of 6 sites the curve was 5e-3 of its peak off at a constant of
+  1e3 and 9e-2 at 1e5 (couplings of order one), and 5e-2 and 0.16 with
+  `kpm_energy_truncate=True`. The eigenvalue of `gs_energy_generalized()` was
+  up to 8e-6 off at 1e5 (`tests/test_audit_2026_12_25_cppdelta.py`).
+- `get_dynamical_correlator(mode="ED", submode="ED")` at T = 0 in a conserved
+  sector with a degenerate ground level, for a pair that changes the charge (C
+  and Cdag at fixed Nf, S- and S+ at fixed Sz): the average over the level,
+  where it was the curve of one arbitrary state. The change is up to 0.98 of
+  the peak on a Hubbard trimer at Nf = 3. A `Spinon_Chain` with an odd number
+  of spins had the same error. A level that is not degenerate gives the same
+  curve (`tests/test_audit_2026_12_25_ed.py`).
+- The same submode at T = 0, `get_gr(mode="ED")` and
+  `get_distribution(mode="ED", T=)` work above 2000 states when each symmetry
+  block has at most 2000, where they raised.
+- `submode="TD"` and `"TDZ"` at the default `dt` and `alpha0`, for a state set
+  with `set_gs()` (or `wf0=` on ED) that is not an eigenstate of H, when B
+  multiplies it by a number (Sz_i on a Neel state, N_i on a density wave): the
+  step and the angle follow the energy of the lines. In units of the peak TDZ
+  was 0.4 to 527 off at delta = 0.05, TEBD 0.15 at J = 5 and TDVP 0.17 at J =
+  30. A solved ground state gives the same curve.
+- `submode="KPM"` on ED in a sector takes sums of Sx and Sy with any
+  coefficients. It raised for some of them.
+- `gap.sector_gap` and `get_charge_gap` on v3 for bosons with many levels: the
+  gap was up to 3.5e-4 off (1.18444 for 1.18479 on 3 sites of 5 levels), nearly
+  always with a warning, or the call raised. It agrees with ED to 1e-6 now
+  (`tests/test_audit_2026_12_25_review_core.py`).
+- After a `gs_energy()` that stopped with an error or with Ctrl-C, a correlator
+  is that of the state the chain held before the call. It was that of a half
+  swept state. `gs_energy(maxde=)` puts `maxm`, `nsweeps`, `noise` and
+  `bond_ramp` back also when it fails.
+- A ground state solve on v3 or `"python"` whose H has diagonal terms more than
+  ten times larger than the rest (a charge penalty, a very large U) can warn
+  that it did not converge, where it was silent. On v3, 33 of 162 such solves
+  of 8 spins were wrong in silence, the worst by a full gap. No energy changes.

@@ -61,6 +61,8 @@ paths:
   - "tests/test_audit_2026_12_25_spectra.py"
   - "tests/test_audit_2026_12_25_task.py"
   - "tests/test_audit_2026_12_25_v3.py"
+  - "tests/test_audit_2026_12_25_ed.py"
+  - "src/dmrgpy/edtk/dynamics.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -207,10 +209,16 @@ below.
   site or by delta^2, and do NOT read the change as an error bound
   (`test_task_ritz_rounds.py`).
 - In a sector, a pair that changes the charge runs on a copy of the chain
-  without the sector that holds the state of the sector (`sectorpair.py`),
-  on every submode but KPM and SECTOR, on DMRG and ED. A clone starts with
-  no state, so the state is set with `import_mps`; do NOT rely on the clone,
-  which solves for the global ground state (`test_sector_pair.py`).
+  without the sector that holds the state of the sector (`sectorpair.py`), on
+  every submode but KPM and SECTOR, on DMRG and ED. A clone starts with no
+  state, so the state is set with `import_mps`; do NOT rely on the clone, which
+  solves for the global ground state (`test_sector_pair.py`). `mode="ED"`,
+  `submode="ED"` averages over the ground level of the sector instead
+  (`sectorpair._lehmann_ed`), with the final states of the full space and the
+  energies counted from the lowest level of the sector; do NOT send it through
+  `without_sector`, which carries one state of the level
+  (`test_audit_2026_12_25_ed.py::test_ground_level_of_a_sector_is_averaged`,
+  `test_audit_2026_12_25_spectra.py::test_equivalent_sites_of_a_degenerate_sector_have_one_curve`).
 - The sweeps of `CVM_explicit` that have not converged after three expand the
   bonds of y before each further one (`widen`, `Kwiden` on v3). Do NOT take it
   out: a y of small rank wandered for ever, 8e-2 of the peak off on 6 sites
@@ -447,6 +455,19 @@ below.
 - The spread between runs of a default TASK call is not its error. On 12
   Hubbard sites at maxm 64 the curve is 7e-2 of the peak from ED at any `nkry`,
   and the tangent space makes it.
+- A Lehmann sum on ED reads the eigenpairs by symmetry block
+  (`eigenblocks.all_pairs`, `edtk.dynamics.lehmann_terms`), so
+  `algebra.maxsize` is a limit on the largest block; do NOT call
+  `get_diagonalized_hamiltonian()` for it, whose cap is on the whole space
+  (`test_audit_2026_12_25_ed.py::test_the_limit_of_states_is_on_the_symmetry_blocks`).
+- `EDchain.level_blocks()` decides whether `submode="ED"` averages over a level
+  or measures a given state, and not `_injected_state`, which a `Spinon_Chain`
+  also sets for its own solve
+  (`test_audit_2026_12_25_ed.py::test_ground_level_of_a_spinon_chain_is_averaged`).
+- KPM on ED in a sector compares the entries that leave the target sector with
+  1e-10 of the largest entry of one term (`kpmsector._ed_block`), never with
+  zero: the S- part of a sum of Sx and Sy cancels to rounding
+  (`test_audit_2026_12_25_spectra.py::test_kpm_of_a_tilted_spin_wave_in_a_sector_on_ed`).
 
 ## The rules in full
 
@@ -901,7 +922,13 @@ below.
   with no warning. At J = 30 the fixed `dt=0.1` gave a curve 0.92 of the
   peak off, and it is 1.2e-3 off now. The reach is the cube root of the
   norm of (H-E0)^3 B|GS> over the norm of B|GS>, with the elastic part
-  taken out, and dt*reach stays at or below `REACH_PHASE` = 1. The norm of H
+  taken out. That part is elastic only for an eigenstate of H: for a state set
+  with `set_gs()` or `wf0=` the reach is the larger of the value of the whole
+  B|psi> and that of its part orthogonal to |psi>. Do NOT take the elastic
+  part out alone: for a density wave and B = N_0 the reach was 0, and TDZ was
+  527 times the peak off
+  (`test_audit_2026_12_25_spectra.py::test_charge_response_of_a_set_charge_density_wave`).
+  And dt*reach stays at or below `REACH_PHASE` = 1. The norm of H
   grows with the length
   of the chain and the lines of a local operator do not, so a bound by the
   norm would cost steps for nothing. A given `dt` warns above
