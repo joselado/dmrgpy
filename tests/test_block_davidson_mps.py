@@ -168,8 +168,8 @@ def test_refusals():
     with pytest.raises(ValueError, match="mmax"):
         blockdavidson.block_davidson_mps(ch, h, 2, mmax=10)
     ch.set_conserved_sector(Nf=2)
-    with pytest.raises(NotImplementedError, match="sector"):
-        blockdavidson.block_davidson_mps(ch, h, 1)
+    with pytest.raises(ValueError): # H leaves the sector
+        blockdavidson.block_davidson_mps(ch, h + ch.C[0]*ch.C[1], 1)
     ed, h = nonreciprocal_chain(4)
     ed.itensor_version = 2
     with pytest.raises(NotImplementedError, match="python"):
