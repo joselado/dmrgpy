@@ -133,6 +133,25 @@ def test_quench_correlator_of_non_reciprocal_electrons(version):
     assert y == pytest.approx(x, abs=1e-5)
 
 
+@pytest.mark.parametrize("sector", [None, 2])
+def test_generalized_eigenvalue_of_a_non_hermitian_hamiltonian_on_ed(sector):
+    c = fermionchain.Fermionic_Chain(4)
+    h = sum(1.3*np.exp(0.2j)*c.Cdag[i]*c.C[i+1] + 0.8*c.Cdag[i+1]*c.C[i]
+            + 0.6*c.N[i]*c.N[i+1] for i in range(3)) - 0.3j*c.N[1]
+    c.set_hamiltonian(h)
+    N = 2 + sum(c.N[i]*c.N[i+1] for i in range(3)) + 0.4*c.N[0]
+    H, M = _dense(c, h), _dense(c, N)
+    if sector is not None:
+        charge = np.diag(_dense(c, sum(c.N))).real
+        keep = np.flatnonzero(np.abs(charge - sector) < 1e-9)
+        H, M = H[np.ix_(keep, keep)], M[np.ix_(keep, keep)]
+    w = sla.eigvals(H, M)
+    if sector is not None:
+        c.set_conserved_sector(Nf=sector)
+    e = c.gs_energy_generalized(N, mode="ED")
+    assert e == pytest.approx(w[np.argmin(w.real)], abs=1e-9)
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 def test_quench_correlator_that_leaves_the_sector(version):
     """<GS|C e^{i(H-E0)t} C^dag|GS> with the state of a sector that does not

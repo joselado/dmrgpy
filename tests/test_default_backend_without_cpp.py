@@ -98,18 +98,12 @@ def test_two_sites_is_still_real_dmrg_on_pyitensor():
 def test_generalized_solver_of_a_one_site_chain():
     """One site has no two-site update, and the self-consistent iteration
     returned the Rayleigh quotient of a state no sweep ever touched
-    (-0.3049 against an exact -0.5). A Hermitian H goes to ED, as for
-    gs_energy(), and a non-Hermitian one, whose sweep is two-site too,
-    raises."""
-    for h in ("hermitian", "non_hermitian"):
+    (-0.3049 against an exact -0.5). It goes to ED, as for gs_energy(), also
+    for a non-Hermitian H."""
+    for field, exact in ((0.6, 0.5), (0.6j, 0.5 * (0.8**2 - 0.6**2)**0.5)):
         sc = spinchain.Spin_Chain(["S=1/2"], itensor_version="python")
-        sc.set_hamiltonian(0.8 * sc.Sz[0]
-                           + (0.6j if h == "non_hermitian" else 0.6) * sc.Sx[0])
-        if h == "hermitian":
-            assert sc.gs_energy_generalized(sc.Id) == pytest.approx(-0.5)
-            continue
-        with pytest.raises(RuntimeError, match="two-site DMRG"):
-            sc.gs_energy_generalized(sc.Id)
+        sc.set_hamiltonian(0.8 * sc.Sz[0] + field * sc.Sx[0])
+        assert sc.gs_energy_generalized(sc.Id) == pytest.approx(-exact)
 
 
 def test_generalized_solver_still_works_at_two_sites():
