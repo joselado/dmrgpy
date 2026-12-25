@@ -18,7 +18,7 @@ pairs = [sc.Sx[i]*sc.Sx[i+1] for i in range(n-1)] # correlators
 #pairs = [(n//2,n//2+i) for i in range(1,n//2-1)] # correlators
 #pairs = [(n//2,i+1) for i in range(n-1)] # correlators
 sc.gs_energy() # compute the correlator between these sites
-cs = [sc.vev(p) for p in pairs] # compute the correlator between these sites
+cs = [sc.vev(p).real for p in pairs] # compute the correlator between these sites
 import matplotlib.pyplot as plt
 plt.plot(range(len(cs)),cs,marker="o") # correlator using DMRG
 plt.show()

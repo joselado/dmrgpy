@@ -5,7 +5,8 @@ import os ; import sys ; sys.path.append(os.getcwd()+'/../../../src')
 # a staggered imaginary field i g (-1)^i Sz_i, which is PT symmetric. Four
 # levels share the smallest real part, a real one twice and a
 # complex-conjugate pair. get_nh_levels() finds them by imaginary-time
-# evolution with H itself. We compare with exact diagonalization (ED).
+# evolution with H itself, and gives the double level once. We compare
+# with exact diagonalization (ED).
 import numpy as np
 from dmrgpy import spinchain
 

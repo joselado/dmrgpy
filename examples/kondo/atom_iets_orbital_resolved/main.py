@@ -16,7 +16,7 @@ es = np.linspace(0., 0.1, 301) # bias window in eV
 import matplotlib.pyplot as plt
 for iorb in range(len(orbs)):
     x, y = atom.get_spinflip(fc, es=es, iorb=iorb, delta=1e-3, dex=1e-3)
-    plt.plot(x*1e3, y, label=orbs[iorb])
+    plt.plot(x*1e3, y.real, label=orbs[iorb])
 plt.xlabel("bias (meV)")
 plt.ylabel("spin-flip signal")
 plt.legend()

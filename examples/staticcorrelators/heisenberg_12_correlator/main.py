@@ -13,7 +13,7 @@ for i in range(n-1):
     h = h +sc.Sz[i]*sc.Sz[i+1]
 
 sc.set_hamiltonian(h)
-sxi = [sc.vev(sc.Sx[0]*sc.Sx[i]) for i in range(n)]
+sxi = [sc.vev(sc.Sx[0]*sc.Sx[i]).real for i in range(n)]
 
 import matplotlib.pyplot as plt
 
