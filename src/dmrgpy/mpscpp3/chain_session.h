@@ -1814,6 +1814,57 @@ class Chain
         return lam;
         }
 
+    // A fresh start without its part along the states found. In a sector the
+    // penalty of that part, many times the bandwidth, falls on the values of
+    // an extra conserved charge that hold a state found: their weight was
+    // lost in the first local solves, and with it the next level when it has
+    // the same value of that charge.
+    MPS
+    orthogonal_start(std::vector<MPS> const& wfs) const
+        {
+        auto psi = fresh_start(maxm_);
+        double left = 1.0;
+        std::vector<MPS> terms{psi};
+        for (auto const& w : wfs)
+            {
+            Cplx c = innerC(w,psi);
+            left -= std::norm(c);
+            if (c!=Cplx(0)) terms.push_back((-c)*w);
+            }
+        // the start lies in the span of the states found: nothing to keep
+        if (terms.size()==1 || !(left>1e-6)) return psi;
+        auto out = sum_states(terms,{"MaxDim",maxm_,"Cutoff",cutoff_});
+        double nrm = std::sqrt(std::abs(innerC(out,out)));
+        if (!(nrm>1e-3)) return psi;
+        out /= nrm;
+        return out;
+        }
+
+    // The start of an excited state. In a sector it is the best of
+    // excited_starts_ of them after two sweeps each, since a single one can
+    // still end in the wrong value of such a charge.
+    MPS
+    excited_start(MPO const& Hs, std::vector<MPS> const& wfs,
+                  Sweeps const& sweeps, Args const& args) const
+        {
+        if (!has_sector_) return fresh_start(maxm_);
+        if (excited_starts_<2 || sweeps.nsweep()<2) return orthogonal_start(wfs);
+        auto few = Sweeps(2);
+        few.maxdim() = sweeps.maxdim(1);
+        few.cutoff() = sweeps.cutoff(1);
+        few.niter() = sweeps.niter(1);
+        few.noise() = sweeps.noise(1);
+        MPS best;
+        double low = 0;
+        for (int k=0;k<excited_starts_;++k)
+            {
+            auto psi = orthogonal_start(wfs);
+            double e = fastlocal::dmrg(psi,Hs,wfs,few,args);
+            if (k==0 || e<low) { low = e; best = psi; }
+            }
+        return best;
+        }
+
     ExcitedResult
     excited_states(int n, double scale_lagrange=1.0, bool do_gram_schmidt=false)
         {
@@ -1837,25 +1888,56 @@ class Chain
         // The overlap penalty is an energy, so it scales with the operator
         // the solver sees (see solver_hamiltonian()).
         auto Hs = solver_hamiltonian(H_);
-        for (int i=1;i<n;i++)
+        // Each solve looks for the lowest state orthogonal to those found, so
+        // the energies come out in ascending order. One below an earlier one
+        // means that a solve ended too high, in another value of a charge
+        // that H conserves and the sector does not fix, and that the states
+        // found may still have a gap. Then more states are solved, until one
+        // does not come out among the n lowest.
+        std::vector<double> es{innerC(psi0,H_,psi0).real()};
+        double tie = 1e-6*std::max(width,floor);
+        bool more = n>1;
+        while (more)
             {
             // A solve can end in a state already found, pushed up by the
             // penalty: where H conserves a charge that the sector does not
             // fix, no local solve leaves it. It is then done again from new
             // starts (chain.py's TRAPPED_WEIGHT).
             MPS psi1;
+            double found = 0.0;
             for (int attempt=0;attempt<excited_tries_;attempt++)
                 {
-                psi1 = fresh_start(maxm_);
                 auto args = dmrg_args();
                 args.add("Weight",weight*hscale_up_);
+                psi1 = excited_start(Hs,wfs,sweeps,args);
                 fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
                 psi1.normalize();
-                double found = 0.0;
+                found = 0.0;
                 for (auto& w : wfs) found += std::norm(innerC(w,psi1));
                 if (found<=1e-2) break;
                 }
+            if ((int)wfs.size()>=n && found>1e-2) break; // no state is left
+            double e = innerC(psi1,H_,psi1).real();
+            // the highest of the n-1 lowest excited states before this one
+            // (the state held may be one set by hand)
+            std::vector<double> low(es.begin()+1,es.end());
+            std::sort(low.begin(),low.end());
+            bool below = !low.empty() &&
+                         e<low.at(std::min((int)low.size(),n-1)-1)-tie;
             wfs.push_back(psi1);
+            es.push_back(e);
+            more = (int)wfs.size()<n
+                   || ((int)wfs.size()<2*n && has_sector_ && below);
+            }
+        if ((int)wfs.size()>n)
+            {
+            // the ground state of the session first, then the lowest others
+            std::vector<int> k(wfs.size()-1);
+            for (size_t i=0;i<k.size();i++) k[i] = int(i)+1;
+            std::stable_sort(k.begin(),k.end(),[&](int a, int b) { return es[a]<es[b]; });
+            std::vector<MPS> kept{wfs[0]};
+            for (int i=0;i<n-1;i++) kept.push_back(wfs[k[i]]);
+            wfs = kept;
             }
         if (do_gram_schmidt) wfs = gram_schmidt(wfs);
         ExcitedResult out;
@@ -17712,6 +17794,7 @@ class Chain
     // multiplies H_ by.
     double hscale_up_ = 1.0;
     double hunit_ = 1.0; // the largest coefficient of H, constants left out
+    int excited_starts_ = 2; // starts of an excited state in a sector
     int excited_tries_ = 10; // solves of an excited state trapped in a found one
     // whether a term of H_ acts on sites further apart than two neighbours
     // (terms_skip_a_site), true when H_ came in as an MPO

@@ -1,5 +1,6 @@
-"""The v3 session on inputs at the edge: the evolution of a state of
-very small norm and an index outside the chain."""
+"""The v3 session on inputs at the edge: levels of a sector where H conserves
+one more charge, the evolution of a state of very small norm and an index
+outside the chain."""
 import os
 import subprocess
 import sys
@@ -7,10 +8,33 @@ import sys
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, spinchain, timedependent
+from dmrgpy import cppext, mixedchain, spinchain, timedependent
 
 pytestmark = pytest.mark.skipif(not cppext.available(3),
                                 reason="needs the v3 extension")
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_levels_of_a_sector_with_one_more_charge(seed):
+    """H conserves the electron number too, which the S^z sector does not fix,
+    and a solve could end in the wrong one: a level was missing"""
+    r = np.random.RandomState(seed)
+    c = mixedchain.Mixed_Spin_Fermion_Chain(["F", "3/2", "1"],
+                                            itensor_version=3)
+    c.maxm, c.nsweeps = 40, 12
+    h = 0
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        h = h + r.normal()*c.SS(i, j) + r.normal()*c.Sz[i]*c.Sz[j]
+    for i in range(3):
+        h = h + r.normal()*c.Sz[i]
+    h = h + r.normal()*c.Ntot[0] + r.normal()*c.Nup[0]*c.Ndn[0]
+    c.set_hamiltonian(h)
+    c.set_conserved_sector(Sz=1)
+    exact = np.sort(np.real(c.get_excited(n=3, mode="ED")))
+    for _ in range(4):
+        c.restart()
+        e = np.sort(np.real(c.get_excited(n=3, purify=False)))
+        assert e == pytest.approx(exact, abs=1e-6)
 
 
 @pytest.mark.parametrize("method", ["TDVP", "TDVP_CBE"])
