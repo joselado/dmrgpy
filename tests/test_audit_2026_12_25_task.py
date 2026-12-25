@@ -1,0 +1,83 @@
+"""The default TASK spectrum converges its own Lanczos
+(pyitensor/task.py, KrylovCheck): the steps needed go as the band width
+over delta, and a fixed number of them leaves a curve that is off and that
+moves with the random start of the ground state."""
+import warnings
+
+import numpy as np
+import pytest
+import scipy.sparse.linalg as sla
+
+from dmrgpy import cppext, fermionchain
+from dmrgpy.taskdmrg import TaskRoundsWarning
+
+BACKENDS = [pytest.param(3, marks=pytest.mark.skipif(
+                not cppext.available(3), reason="v3 extension not built")),
+            "python"]
+ES, DELTA = np.linspace(-1, 9, 201), 0.05
+
+
+def _hubbard(version, n=6, U=8.0):
+    c = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=version)
+    hop = sum(c.Cdagup[i]*c.Cup[i+1] + c.Cdagdn[i]*c.Cdn[i+1]
+              for i in range(n-1))
+    c.set_hamiltonian(-1.0*(hop + hop.get_dagger())
+                      + sum(U*c.Nup[i]*c.Ndn[i] - U/2*(c.Nup[i] + c.Ndn[i])
+                            for i in range(n)))
+    return c
+
+
+def _exact(c, A, B):
+    """Im part of the resolvent <A (w - H + E0 + i delta)^-1 B> of ED"""
+    ed = c.get_ED_obj()
+    D = lambda O: ed.get_operator(O).tocsr()
+    H = D(c.hamiltonian)
+    e, v = sla.eigsh(H, k=1, which="SA", tol=1e-13)
+    b, a = D(B) @ v[:, 0], D(A).conj().T @ v[:, 0]
+    Q, al, be = np.zeros((401, len(b)), dtype=complex), [], []
+    Q[0] = b/np.linalg.norm(b)
+    for k in range(400):
+        w = H @ Q[k]
+        al.append(np.vdot(Q[k], w).real)
+        for _ in range(2):
+            w = w - Q[:k+1].T @ (Q[:k+1].conj() @ w)
+        be.append(np.linalg.norm(w))
+        if be[-1] < 1e-9:
+            break
+        Q[k+1] = w/be[-1]
+    m = len(al)
+    ws, U = np.linalg.eigh(np.diag(al) + np.diag(be[:m-1], 1)
+                           + np.diag(be[:m-1], -1))
+    wt = (U.T @ (Q[:m].conj() @ a)).conj()*U[0]*np.linalg.norm(b)
+    return np.sum(wt*DELTA/np.pi/((ES[:, None] - ws + e[0])**2 + DELTA**2), 1)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_default_task_converges_its_lanczos(version):
+    """Hubbard chain of 6 sites at U = 8, whose ground state is exact here:
+    100 steps left up to 8e-3 of the peak, different in every solve, and
+    5e-3 on the pair of two sites."""
+    ref = {}
+    for _ in range(2):
+        c = _hubbard(version)
+        for j in (3, 2):
+            A, B = c.Cup[3], c.Cdagup[j]
+            if j not in ref:
+                ref[j] = _exact(c, A, B)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", RuntimeWarning)
+                _, y = c.get_dynamical_correlator(
+                    name=(A, B), es=ES, delta=DELTA, submode="TASK")
+            assert np.max(np.abs(y - ref[j])) < 1e-3*np.max(np.abs(ref[j]))
+
+
+def test_task_warns_on_too_few_lanczos_steps():
+    """nkry of the caller is kept, and is not silent where it is too small;
+    in a space that holds every state no variance sees it."""
+    c = _hubbard("python")
+    A, B = c.Cup[3], c.Cdagup[3]
+    ref = _exact(c, A, B)
+    with pytest.warns(TaskRoundsWarning, match="nkry"):
+        _, y = c.get_dynamical_correlator(name=(A, B), es=ES, delta=DELTA,
+                                          submode="TASK", nkry=60)
+    assert np.max(np.abs(y - ref)) > 1e-2*np.max(ref.real)

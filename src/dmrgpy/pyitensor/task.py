@@ -2055,7 +2055,115 @@ class StateAndTangent:
 # would copy the basis.
 
 
-def lanczos(ts, b, nkry, breakdown=1e-10, tail=None):
+# The number of Lanczos steps of a call that names none (nkry=None) and
+# whose curve is read on es at the width delta. The Krylov space needed goes
+# as the band width over delta, so a fixed number is not converged on a long
+# chain, and where it is not the curve also moves with the smallest Schmidt
+# states, which differ between two solves. Hubbard chain of 14 sites at U = 4,
+# maxm 64 (v3, four solves, energies equal to 1e-8, against 400 steps), the
+# error of the Krylov space over the peak, the change of the curve over the
+# last tenth of the steps, and KrylovCheck's bound:
+#
+#     delta  steps   error    change   bound
+#     0.1     100    1.2e-2   2.1e-2   1.3
+#     0.1     200    3.1e-4   8.4e-4   2.9e-2
+#     0.05    100    7.3e-2   9.5e-2   17
+#     0.05    300    1.8e-3   2.8e-3   0.21
+#
+# The recursion takes KRYLOV_START steps and goes on until the change is
+# below KRYLOV_TOL and the bound, which guards against a curve that rests,
+# below KRYLOV_BOUND, at most KRYLOV_CAP steps, or as many as fit in
+# KRYLOV_BYTES (never less than KRYLOV_START).
+KRYLOV_START = 100
+KRYLOV_CAP = 1000
+KRYLOV_BYTES = 1 << 31
+KRYLOV_TOL = 1e-3
+KRYLOV_BOUND = 0.1
+
+
+class KrylovCheck:
+    """The error that the Krylov space leaves on the curve of
+    <a|delta(w-H+E0)|b> on es at the width delta, a = None for a = b; ts, a
+    and b as in poles().
+
+    With T the tridiagonal matrix of m vectors, G = (z-T)^-1, z = w + i
+    delta, and v the next Krylov vector, of norm beta before it is
+    normalized, the resolvent of the tangent space is exactly
+
+        <a|(z-PHP)^-1|b> = a_K^dag G b_K + <l|(z-PHP)^-1|v> r,
+        r = beta G_{m-1,0} |b|,   <l| = <a_out| + beta (a_K^dag G)_{m-1} <v|,
+
+    a_out the part of a outside of the Krylov space. The norm of the
+    resolvent is at most 1/delta, so |l| |r|/(pi delta) bounds the error of
+    the curve. It costs nothing but the matrix T."""
+
+    def __init__(self, ts, b, a, es, delta, start=KRYLOV_START):
+        self.ts, self.delta, self.start = ts, float(delta), int(start)
+        self.es = np.atleast_1d(np.asarray(es, dtype=float))
+        self.nb = float(ts.norm(b))
+        self.a = None if a is None else ts.flat(a)
+        self.na = self.nb if a is None else float(ts.norm(a))
+        self.next = self.start
+
+    def curve(self, al, be, ak):
+        """(poles, U, curve) of the leading len(al) Krylov vectors"""
+        m = len(al)
+        ws, U = np.linalg.eigh(np.diag(al) + np.diag(be[:m - 1], 1)
+                               + np.diag(be[:m - 1], -1))
+        wt = (self.nb * U[0, :]) ** 2 if ak is None else (
+            (U.T @ ak[:m]).conj() * U[0, :] * self.nb)
+        return ws, U, _lorentzians(self.es, self.delta, ws) @ wt
+
+    def read(self, al, be, beta, store):
+        """The report on the space of the len(al) vectors in store: "error",
+        the bound over the peak on es, "change", the change of the curve
+        over the last tenth of the steps (krylov_change), and "steps"."""
+        al, be = np.asarray(al, dtype=float), np.asarray(be, dtype=float)
+        m = len(al)
+        ak = None if self.a is None else np.asarray(backend.to_host(
+            backend.row_overlaps(store, self.a, m)))[:m]
+        ws, U, y = self.curve(al, be, ak)
+        out = dict(steps=m - 1, error=0.0, change=0.0)
+        if beta > 0.0 and m > 1:
+            z = self.es + 1j * self.delta
+            G = 1.0 / (z[:, None] - ws[None, :])
+            right = beta * np.abs(G @ (U[m - 1] * U[0])) * self.nb
+            if ak is None:
+                left = right
+            else:
+                x = U.T @ ak
+                out_a = np.sqrt(max(self.na ** 2 - np.sum(np.abs(x) ** 2), 0.0))
+                left = out_a + beta * np.maximum(
+                    np.abs(G @ (U[m - 1] * x.conj())),
+                    np.abs(G @ (U[m - 1] * x)))
+            # a curve far below the scale of the two vectors is read
+            # against a part of that scale
+            top = max(np.max(np.abs(y)), 1e-3 * self.na * self.nb
+                      / (np.pi * self.delta), 1e-300)
+            out["error"] = float(np.max(left * right)
+                                 / (np.pi * self.delta) / top)
+            h = max(1, int(m * KRYLOV_FRACTION))
+            y0 = self.curve(al[:h], be[:max(h - 1, 0)], ak)[2]
+            out["change"] = float(np.max(np.abs(y - y0)) / top)
+        return out
+
+    def __call__(self, al, be, beta, store):
+        """True when the recursion can stop."""
+        if len(al) - 1 < self.next:
+            return False
+        self.next = len(al) - 1 + max(10, len(al) // 10)
+        out = self.read(al, be, beta, store)
+        return out["change"] <= KRYLOV_TOL and out["error"] <= KRYLOV_BOUND
+
+
+def krylov_cap(v):
+    """The largest number of Lanczos steps of nkry=None from the flat vector
+    v."""
+    rows = KRYLOV_BYTES // max(1, v.size * np.dtype(v.dtype).itemsize)
+    return int(max(KRYLOV_START, min(KRYLOV_CAP, rows)))
+
+
+def lanczos(ts, b, nkry, breakdown=1e-10, tail=None, stop=None):
     """Lanczos on P(H-E0)P from the tangent vector b, with full
     reorthogonalization done twice per step (the paper's step vii).
 
@@ -2067,7 +2175,9 @@ def lanczos(ts, b, nkry, breakdown=1e-10, tail=None):
     (apply_h_many_flat, a stack of one). With tail a dict, tail["beta"]
     is the norm of what the last step leaves outside the space (0 when it
     is invariant), so that the residual of a Ritz vector u is
-    |tail["beta"] u[m-1]|."""
+    |tail["beta"] u[m-1]|. stop, a function of alpha, beta, the norm of
+    the next vector and the store (KrylovCheck), ends the recursion when it
+    returns True, with the result of nkry equal to the steps taken."""
     xp = backend.xp()
     nb = ts.norm(b)
     if nb == 0.0:
@@ -2076,7 +2186,8 @@ def lanczos(ts, b, nkry, breakdown=1e-10, tail=None):
     # reorthogonalization is two matrix products rather than a Python sum
     # over sites per pair of vectors (a third of the time at L=32, D=64).
     v0 = ts.flat(b) / nb
-    store = xp.zeros((nkry + 1, v0.size), dtype=v0.dtype)
+    rows = nkry + 1 if stop is None else min(nkry, KRYLOV_START) + 1
+    store = xp.zeros((rows, v0.size), dtype=v0.dtype)
     store = backend.setrow(store, 0, v0)
     alpha, beta = [], []
     m = 1
@@ -2099,13 +2210,21 @@ def lanczos(ts, b, nkry, breakdown=1e-10, tail=None):
             if tail is not None:
                 tail["beta"] = 0.0
             break
+        if stop is not None and stop(alpha, beta, bnext, store):
+            if tail is not None:
+                tail["beta"] = bnext
+            break
         beta.append(bnext)
+        if m == store.shape[0]:  # only with stop, which can end before nkry
+            more = min(nkry + 1, m + max(m // 2, 1)) - m
+            store = xp.concatenate(
+                [store, xp.zeros((more, store.shape[1]), dtype=store.dtype)])
         store = backend.setrow(store, m, w / bnext)
         m += 1
     return np.array(alpha), np.array(beta), store, m
 
 
-def poles(ts, b, nkry, a=None, info=None):
+def poles(ts, b, nkry, a=None, info=None, es=None, delta=None):
     """Discrete poles (w_alpha) and weights of <GS|A delta(w-H+E0) B|GS>
     projected to the tangent space, b = P B|GS> and a = P A^dagger|GS>
     (a = None means A = B^dagger). Also returns the Ritz vectors' Krylov
@@ -2113,6 +2232,10 @@ def poles(ts, b, nkry, a=None, info=None):
     dict, info["residual"] is the residual norm ||(P(H-E0)P - w)|alpha>||
     of every Ritz vector, |beta u[m-1]| with beta the norm the last step
     leaves outside the space (lanczos), zero on an invariant space.
+
+    With es and delta, the curve the poles are read on, info["krylov"] is
+    the report of KrylovCheck, and nkry=None takes as many steps as that
+    curve needs (KRYLOV_TOL).
 
     On a real state and a real H a start that is a phase times a real
     vector (S_y|GS>) runs as the real one, so that the basis is real; the
@@ -2126,10 +2249,20 @@ def poles(ts, b, nkry, a=None, info=None):
         if ra is not None:
             phase, a = np.conj(ra[0]) * phase, ra[1]
     tail = {} if info is not None else None
-    al, be, store, m = lanczos(ts, b, nkry, tail=tail)
+    check = (None if es is None or delta is None or np.size(es) == 0
+             else KrylovCheck(ts, b, a, es, delta))
+    if nkry is None and check is not None:
+        cap = krylov_cap(ts.flat(b))
+        al, be, store, m = lanczos(ts, b, cap, tail=tail, stop=check)
+    else:
+        al, be, store, m = lanczos(
+            ts, b, KRYLOV_START if nkry is None else nkry, tail=tail)
+    if info is not None and check is not None and m > 0:
+        info["krylov"] = check.read(al, be, tail.get("beta", 0.0), store)
     if m == 0:
         if info is not None:
             info["residual"] = np.zeros(0)
+            info["krylov"] = dict(steps=0, error=0.0, change=0.0)
         return np.zeros(0), np.zeros(0, dtype=complex), None, (store, m)
     Tm = np.diag(al[:m]) + np.diag(be[:m - 1], 1) + np.diag(be[:m - 1], -1)
     ws, U = np.linalg.eigh(Tm)
@@ -2838,8 +2971,10 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     tolerance, "tol", scaled by k),
     "stop" ("tolerance", "nothing added", "rounds", "dimension" or "work"),
     "tol",
-    "dimensions" (the tangent dimension after every round), "nkry",
-    "krylov_change" (krylov_change of the last Lanczos) and "krylov_ok"
+    "dimensions" (the tangent dimension after every round), "nkry" (the
+    steps of the last Lanczos when nkry is None, which then takes as many
+    as the curve needs), "krylov_change" (krylov_change of the last
+    Lanczos), "krylov_error" (the bound of KrylovCheck on it) and "krylov_ok"
     (krylov_change at most tol). Every
     array comes from backend.xp(); only the poles, the weights and the
     curve are on the host."""
@@ -2852,10 +2987,15 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     k = check_expand_bonds(expand_bonds)
     ops = [Wb] + ([] if Wadag is None else [Wadag])
 
+    last = {}  # the report of the Krylov space of the last run
+
     def run():
         b = ts.project_operator(Wb)
         a = None if Wadag is None else ts.project_operator(Wadag)
-        return poles(ts, b, nkry, a=a)
+        return poles(ts, b, nkry, a=a, info=last, es=es, delta=delta)
+
+    def steps():
+        return last["krylov"]["steps"] if nkry is None else int(nkry)
 
     def curve(res):
         return _lorentzians(es, delta, res[0]) @ np.asarray(res[1])
@@ -2863,8 +3003,7 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
     res = run()
     y = curve(res)
     info = dict(rounds=1, changes=[], change=None, converged=False,
-                stop="rounds", tol=tol_k, dimensions=[ts.dimension()],
-                nkry=int(nkry))
+                stop="rounds", tol=tol_k, dimensions=[ts.dimension()])
     if before is not None:
         info["change"] = curve_change(before, y)
         info["changes"].append(info["change"])
@@ -2872,12 +3011,12 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
             info["stop"], info["converged"] = "tolerance", True
             cap = 1
     if work is not None:
-        work = work - lanczos_work(ts.As, ts.Ws, nkry)
+        work = work - lanczos_work(ts.As, ts.Ws, steps())
     for r in range(2, cap + 1):
         shapes = [tuple(a.shape) for a in ts.As]
         room = expansion_bounds(shapes, k)
         if work is not None and any(room):
-            work = work - lanczos_work(ts.As, ts.Ws, nkry, room)
+            work = work - lanczos_work(ts.As, ts.Ws, steps(), room)
             if work < 0:
                 info["stop"] = "work"
                 break
@@ -2911,7 +3050,11 @@ def expansion_rounds(ts, Wb, Wadag, nkry, es, delta, expand_bonds,
         if change < tol_k:
             info["stop"], info["converged"] = "tolerance", True
             break
-    info["krylov_change"] = krylov_change(res, es, delta, nkry)
+    info["nkry"] = steps()
+    info["krylov_change"] = (  # 0 on an invariant space, whatever its size
+        krylov_change(res, es, delta, steps())
+        if last["krylov"]["error"] > 0.0 else 0.0)
+    info["krylov_error"] = last["krylov"]["error"]
     info["krylov_ok"] = bool(info["krylov_change"] <= tol)
     return res, info
 
@@ -2990,24 +3133,25 @@ def residual_bounds(ts, res, Wb, Wadag, es, delta):
     return np.array(norms[0]) * np.array(norms[-1]) / (np.pi * delta)
 
 
-def _remedy(ts, res, Wb, Wadag, nkry, es, delta):
+def _remedy(ts, res, Wb, Wadag, nkry, es, delta, steps):
     """The rounds of expansion_rounds from the poles res of the plain space
     ts, whose curve is in doubt: a first expansion by AUTO_BONDS fed by the
     RITZ_FEEDS heaviest poles as well, then the rounds, inside the work of
     AUTO_WORK and AUTO_FACTOR. (res, info): the poles of the last space and
     the certificate, with "automatic" True and "rounds" 0 when no round
-    fits or nothing can be added."""
+    fits or nothing can be added. steps is the number of Lanczos steps that
+    gave res, for the count of the work."""
     ws, wt, U, (store, m) = res
     info = dict(rounds=0, changes=[], change=None, converged=False,
-                stop="nothing added", tol=EXPAND_TOL, nkry=int(nkry),
+                stop="nothing added", tol=EXPAND_TOL, nkry=int(steps),
                 dimensions=[ts.dimension()], krylov_change=0.0,
                 krylov_ok=True, automatic=True)
     shapes = [tuple(a.shape) for a in ts.As]
     room = expansion_bounds(shapes, AUTO_BONDS)
-    work = max(AUTO_WORK, AUTO_FACTOR * lanczos_work(ts.As, ts.Ws, nkry))
+    work = max(AUTO_WORK, AUTO_FACTOR * lanczos_work(ts.As, ts.Ws, steps))
     if not any(room):
         return res, info
-    if (lanczos_work(ts.As, ts.Ws, nkry, room) > work
+    if (lanczos_work(ts.As, ts.Ws, steps, room) > work
             or expanded_dimension(shapes, room) > MAX_PADDED_DIMENSION):
         info["stop"] = "work"
         return res, info
@@ -3030,7 +3174,8 @@ def _remedy(ts, res, Wb, Wadag, nkry, es, delta):
 def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
                      pad_bonds=None, expand_bonds=None, expand_rounds=1,
                      es=None, delta=None, rounds_info=None, Wd=None,
-                     slope_info=None, eigenstate=True, remedy=None):
+                     slope_info=None, eigenstate=True, remedy=None,
+                     krylov_info=None):
     """The poles of <GS|A delta(w-H+E0) B|GS> from site arrays alone: Ms
     the ground-state MPS, Ws the Hamiltonian MPO, Wb the MPO of B and Wadag
     that of A^dagger (None when A = B^dagger). Shared by every backend that
@@ -3046,8 +3191,11 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     discarded space of B|GS> and A^dagger|GS> instead (module docstring,
     "Expanded bonds"), repeated up to expand_rounds times.
 
-    expand_rounds="auto" runs expansion_rounds, which needs the curve the
-    poles are read on: es and delta. Its certificate goes into the dict
+    With es and delta, the curve the poles are read on, nkry=None takes as
+    many Lanczos steps as that curve needs, and the dict krylov_info gets
+    the report of KrylovCheck on the space of the plain route.
+
+    expand_rounds="auto" runs expansion_rounds, which needs that curve too. Its certificate goes into the dict
     rounds_info, when one is given, with the guard on the ground state
     (state_guard, STATE_TOL) and "warning", None here, which the caller
     that warns fills in.
@@ -3101,8 +3249,11 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     else:
         b = ts.project_operator(Wb)
         a = None if Wadag is None else ts.project_operator(Wadag)
-        pinfo = {} if Wd is not None else None
-        ws, weights, U, (store, m) = poles(ts, b, nkry, a=a, info=pinfo)
+        pinfo = {}
+        ws, weights, U, (store, m) = poles(ts, b, nkry, a=a, info=pinfo,
+                                           es=es, delta=delta)
+        if krylov_info is not None:
+            krylov_info.update(pinfo.get("krylov", {}))
     if Wd is not None:
         t0 = time.perf_counter()
         sl, d0 = ((np.zeros(0), 0.0) if m == 0 else
@@ -3132,7 +3283,7 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
                     delta)) > limit
         if doubt:
             res, info = _remedy(ts, (ws, weights, U, (store, m)), Wb, Wadag,
-                                nkry, es, delta)
+                                nkry, es, delta, pinfo["krylov"]["steps"])
             if info["rounds"]:
                 ws, weights, U, (store, m) = res
                 var = selected(ws, weights, U, store, m)
