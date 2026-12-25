@@ -1664,8 +1664,9 @@ class Many_Body_Chain():
 
       T: the temperature (default 0). At T>0 the correlator is the thermal
       average, in a conserved sector the one over its states: on DMRG
-      with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM"
-      and "CVM_explicit"), on ED with the sum over all states."""
+      with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM",
+      "CVM_explicit", "ROOTN" and "TASK"), on ED with the sum over all
+      states."""
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode

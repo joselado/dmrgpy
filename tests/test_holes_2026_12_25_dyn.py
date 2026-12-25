@@ -142,3 +142,20 @@ def test_light_cone_at_a_larger_size(version):
         out.append(np.diag(U @ n0 @ U.conj().T).real - 0.5)
     assert np.max(np.abs(got - out)) < 5e-4
     assert np.ptp(got[:, n//2].real) > 0.2
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("model,submode", [
+    (_spins, "TASK"), (_fermions, "TASK"), (_spins, "ROOTN")])
+def test_thermal_spectrum_from_the_resolvent_submodes(model, submode, version):
+    """At a temperature below the band width, in a sector, A and B = A^dagger
+    change its charge"""
+    c, H, _, A, _, _, sector = model(version)
+    c.maxm = 64
+    c.set_hamiltonian(H)
+    c.set_conserved_sector(**sector)
+    es = np.linspace(-3, 3, 41 if submode == "TASK" else 3)
+    kw = dict(name=(A.get_dagger(), A), T=0.4, delta=0.2, es=es)
+    exact = c.get_dynamical_correlator(mode="ED", **kw)[1]
+    got = c.get_dynamical_correlator(submode=submode, **kw)[1]
+    assert np.max(np.abs(got - exact)) < 5e-3*np.max(np.abs(exact))

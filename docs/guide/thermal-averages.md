@@ -69,12 +69,15 @@ es, s = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), T=0.5,
 
 It has weight at negative frequencies, where a thermal excitation gives its
 energy back. The calculation uses the purified state of the previous section,
-and takes the submodes `"KPM"` (default), `"TD"`, `"CVM"` and
-`"CVM_explicit"` of [Dynamical correlators](dynamical-correlators.md). A pair
+and takes the submodes `"KPM"` (default), `"TASK"`, `"TD"`, `"CVM"`,
+`"CVM_explicit"` and `"ROOTN"` of
+[Choosing a correlator method](correlator-methods.md). A pair
 like $(C_i,C^\dagger_j)$ works in a conserved sector too. The average then
 runs over the sector. The chain is doubled, so this
-costs much more than the spectrum at $T=0$. `"KPM"` is the fastest of the
-four, by a factor of about 10.
+costs much more than the spectrum at $T=0$. `"KPM"` is much faster than the
+methods that solve for each frequency or time. `"TASK"` gives sharp lines at a
+temperature below the exchange or the hopping. At a higher temperature it
+loses accuracy, and a warning says so.
 
 The functions built from this correlator take `T=` too:
 `get_spin_spectral_function` for the spin structure factor,

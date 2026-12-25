@@ -13051,8 +13051,12 @@ of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on
 $|m\rangle|n^*\rangle$. So the thermal correlator is an ordinary one of the
 doubled chain, with $|\Psi\rangle$ as its ground state of energy zero, and the
 submodes run as they are. `_mirrored` writes $H^T$ term by term, with the
-conjugate of each matrix. Submodes on a complex contour (TDZ, TASK) are
-refused, since the negative frequencies grow there. In a sector only the state
+conjugate of each matrix. TDZ is refused, since the negative frequencies grow
+on its complex contour, and so are EX and SECTOR, which sum over the lowest
+states of the chain. TASK works in the tangent space of $|\Psi\rangle$. The
+largest error against ED was 1.5e-3 of the peak at T=0.2J and 7.5e-2 at T=J
+(8 spins, `maxm=60`, delta=0.1J), and `TaskPoleWarning` came in the second
+case. ROOTN solves for each frequency and is the slowest. In a sector only the state
 carries it, and the doubled chain has none, so A and B can change the charge.
 
 **A local quench at T>0** (`evolution_ABA(T=)`). The doubled A acts on

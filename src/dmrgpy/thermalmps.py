@@ -256,10 +256,12 @@ def thermal_overlaps(self, T, operators):
     return out
 
 
-# The submodes that take a state in the middle of the spectrum. TDZ and TASK
-# evolve on a complex contour, where the negative frequencies grow, and EX and
-# SECTOR sum over the lowest states of the chain.
-SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit")
+# The submodes that take a state in the middle of the spectrum. TDZ evolves on
+# a complex contour, where the negative frequencies grow, and EX and SECTOR
+# sum over the lowest states of the chain. TASK works in the tangent space of
+# the purified state, which holds the excitations of low temperatures; it
+# measures the spread of its poles and warns where it does not.
+SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit", "ROOTN", "TASK")
 
 
 def _on_ancilla(m, sites, i):
