@@ -1711,6 +1711,8 @@ class Many_Body_Chain():
       from . import sectorpair
       if kwargs.get("submode","KPM") not in sectorpair.OWN_ROUTE \
               and sectorpair.changes_charge(self,name):
+          if sectorpair.averages_ground_level(self,mode,kwargs):
+              return sectorpair.ground_level_ed(self,**kwargs)
           return sectorpair.without_sector(self,mode,kwargs.get("submode")
                   ).get_dynamical_correlator(mode=mode,**kwargs)
       if mode=="DMRG":

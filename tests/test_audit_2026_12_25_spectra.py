@@ -230,3 +230,18 @@ def test_charge_response_of_a_set_charge_density_wave(version, submode,
     (_, y), w = _caught(fc.get_dynamical_correlator, **kw)
     assert np.max(np.abs(y-exact)) < 1e-2*np.max(np.abs(exact))
     assert "dt" not in w and "alpha0" not in w
+
+
+def test_equivalent_sites_of_a_degenerate_sector_have_one_curve():
+    """The Heisenberg triangle at Sz=1/2 has two ground states. The exact
+    sum averages over them for every pair, so Sx on each site, which leaves
+    the sector, gives what Sz gives, by the rotation symmetry"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*3)
+    sc.set_hamiltonian(sum(sc.SS(i, (i+1) % 3) for i in range(3)))
+    sc.set_conserved_sector(Sz=1)
+    kw = dict(mode="ED", submode="ED", es=np.linspace(-1, 4, 21), delta=0.3)
+    ref = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), **kw)[1]
+    assert np.max(np.abs(ref)) > 0.1
+    for X in sc.Sx:
+        y = sc.get_dynamical_correlator(name=(X, X), **kw)[1]
+        assert np.max(np.abs(y-ref)) < 1e-10

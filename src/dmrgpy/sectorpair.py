@@ -10,7 +10,9 @@ charge, so nothing but the sectors that B|0> has a part in enters, and E_0
 stays the energy of |0>. The sector is needed to find |0> and for nothing
 after it. So the correlator runs on a copy of the chain without the sector
 that holds the same state with the same energy (import_mps on DMRG, the
-vector on the full space on ED). KPM keeps its own route (kpmsector.py),
+vector on the full space on ED). The exact sum of ED, submode="ED", averages
+over a degenerate ground level, so it takes the states of the sector and not
+one of them (ground_level_ed). KPM keeps its own route (kpmsector.py),
 whose window is that of the sector of B|0>, and SECTOR solves its sectors
 itself.
 """
@@ -67,6 +69,61 @@ def without_sector(self, mode, submode=None):
     return out
 
 
+def _lehmann_ed(self, name, weights, es, delta):
+    """The Lehmann sum of a pair that leaves the sector on ED: the initial
+    states are those of the sector, weights(x) of their energies x above the
+    lowest one, ascending, and the final states those of the full space"""
+    from .edtk.dynamics import dynamical_sum_thermal_closed
+    ed = self._ed_reader()
+    out = self.clone()
+    out.set_conserved_sector()
+    full = out._ed_reader()
+    cols = ed._sector_cols
+    en, v = ed.get_diagonalized_hamiltonian()
+    em, w = full.get_diagonalized_hamiltonian()
+    en, em, v, w = (np.asarray(x) for x in (en, em, v, w))
+    p = np.asarray(weights(en - en.min()), dtype=float)
+    keep = p > 0
+    en, v, p = en[keep], v[:, keep], p[keep]
+    A = np.asarray(v.conj().T @ (full.get_operator(name[0]).tocsr()[cols] @ w))
+    B = np.asarray(w.conj().T @ (full.get_operator(name[1]).tocsc()[:, cols]
+                                 @ v))
+    es = np.asarray(es, dtype=float)
+    s = dynamical_sum_thermal_closed(
+        en, em, es, float(delta), np.ascontiguousarray(A, dtype=complex),
+        np.ascontiguousarray(B, dtype=complex), p/p.sum())
+    return es, 1j*s/(2*np.pi)
+
+
+def averages_ground_level(self, mode, kwargs):
+    """Whether the call is the exact sum of ED at T=0 for the solved ground
+    level, which averages over the states of a degenerate one"""
+    from .algebra import algebra
+    if (mode != "ED" or kwargs.get("submode", "KPM") != "ED"
+            or kwargs.get("wf0") is not None):
+        return False
+    ed = self._ed_reader()
+    return (not getattr(ed, "_injected_state", False)
+            and algebra.is_hermitian(ed.get_hamiltonian()))
+
+
+def ground_level_ed(self, name, submode="ED", wf0=None, delta=2e-2, dex=1e-5,
+                    es=np.linspace(-1.0, 10.0, 600)):
+    """The correlator at T=0 on ED of a pair that leaves the sector, averaged
+    with equal weights over the states of the sector within dex of its lowest
+    level, as edtk.dynamics.dynamical_correlator_ED does for a pair that
+    keeps the charge. One state of a degenerate level is an arbitrary choice:
+    on a Heisenberg triangle at Sz=1/2 the three sites had three curves."""
+    from .cvm import check_delta
+    from .edtk.dynamics import check_dex_sensitivity
+    check_delta(delta)
+
+    def weights(x):
+        check_dex_sensitivity(x, dex, delta=delta)
+        return x < dex
+    return _lehmann_ed(self, name, weights, es, delta)
+
+
 def thermal_ed(self, name, T, submode="KPM", delta=2e-2,
                es=np.linspace(-1.0, 10.0, 600)):
     """The correlator at T>0 on ED of a pair that leaves the sector: the
@@ -74,31 +131,12 @@ def thermal_ed(self, name, T, submode="KPM", delta=2e-2,
     the full space"""
     from .algebra import algebra
     from .cvm import check_delta
-    from .edtk.dynamics import dynamical_sum_thermal_closed
     check_delta(delta)
     if submode != "ED":
         raise NotImplementedError("get_dynamical_correlator: T>0 on ED is "
                                   "implemented for submode=\"ED\", got %r"
                                   % (submode,))
-    ed = self._ed_reader()
-    h = ed.get_hamiltonian()
-    if not algebra.is_hermitian(h):
+    if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
         raise NotImplementedError("get_dynamical_correlator: T>0 is not "
                                   "implemented for non-Hermitian Hamiltonians")
-    out = self.clone()
-    out.set_conserved_sector()
-    full = out._ed_reader()
-    cols = ed._sector_cols
-    en, v = algebra.eigh(h)
-    em, w = algebra.eigh(full.get_hamiltonian())
-    v, w = np.asarray(v), np.asarray(w)
-    A = np.asarray(v.conj().T @ (full.get_operator(name[0]).tocsr()[cols] @ w))
-    B = np.asarray(w.conj().T @ (full.get_operator(name[1]).tocsc()[:, cols]
-                                 @ v))
-    p = np.exp(-(en - en.min())/T)
-    es = np.asarray(es, dtype=float)
-    s = dynamical_sum_thermal_closed(
-        np.asarray(en), np.asarray(em), es, float(delta),
-        np.ascontiguousarray(A, dtype=complex),
-        np.ascontiguousarray(B, dtype=complex), p/p.sum())
-    return es, 1j*s/(2*np.pi)
+    return _lehmann_ed(self, name, lambda x: np.exp(-x/T), es, delta)
