@@ -64,3 +64,26 @@ def test_both_spins_given_by_hand_add_up_to_didv(B):
         A = nrgspectral.impurity_didv(es, st, 0.03, 1e-2, **kw)[1]
         ref = nrgspectral.impurity_didv(es, _level(B), 0.03, 1e-2, **kw)[1]
     assert A["d_up"] + A["d_dn"] == pytest.approx(ref["d_up"], rel=1e-8)
+
+
+def test_the_default_chain_reaches_a_low_temperature():
+    """dI/dV(0) of a resonant level at T = 1e-13 D is 2/(pi Gamma) on the
+    default chain. It was that of the last levels of 40 sites, several
+    times too large; a chain that short warns now, and one that ends just
+    below T has the value of the long one"""
+    es, G, T = np.array([0.0]), 0.05, 1e-13
+    kw = dict(D=1.0, Lambda=4.0, nz=4, b=0.4, keep=100)
+
+    def didv(**extra):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _, A, info = nrgspectral.impurity_didv(es, _level(0.0), G, T,
+                                                   **kw, **extra)
+        ends = any("chain ends" in str(x.message) for x in w)
+        assert ends == (not info["reached"])
+        return A["d_up"][0], info["reached"]
+    A, reached = didv()
+    assert reached and A == pytest.approx(2/(np.pi*G), rel=0.05)
+    assert didv(n=46) == (pytest.approx(A, rel=0.01), True)
+    short, reached = didv(n=40)
+    assert not reached and short > 2*A

@@ -1812,11 +1812,11 @@ def _result(su2, shells, T, R0, wD, cols, allc, keep, keep0, stored,
 
 
 @capabilities.experimental("stm.nrg_cluster")
-def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
+def impurity_poles(start, Gamma, n=None, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
                    keep=2000, T=0.0, wilson=None, **kwargs):
     """nrgspectral.impurity_poles on multiplets: start a shell of
     fermion_impurity_shell of this module (or its SU2Start), the same
-    chain, tD, start_cut and keep0 default (None, the whole cluster);
+    chain, n, tD, start_cut and keep0 default (None, the whole cluster);
     extra keywords go to spectral_poles of this module. A start of two
     baths (start.F2) is nrgspectral.impurity_poles on this route (su2 the
     multiplets of start), which builds the two chains (Gamma a pair, step,
@@ -1831,6 +1831,8 @@ def impurity_poles(start, Gamma, n=40, Lambda=2.0, D=0.5, z=0.0, mesh="zp",
                                           Lambda=Lambda, D=D, z=z, mesh=mesh,
                                           keep=keep, T=T, wilson=wilson,
                                           su2=start, **kwargs)
+    n = nrgspectral._default_sites(n, T, Lambda, D, wilson,
+                                   kwargs.get("stop_omega"))
     if wilson is None:
         eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D),
                                           z=z, mesh=mesh)

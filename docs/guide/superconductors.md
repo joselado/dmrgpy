@@ -298,7 +298,7 @@ phase, a warning says so, and `info["I_z"]` and `info["parity"]` give each
 mesh. The spectral function of the level, with its Andreev
 levels inside the gap, is
 `nrgpairing.junction_spectrum(es, st, Delta_j, Gamma_j)` on a grid `es`
-of a few gaps. This route is experimental.
+of a few gaps, summed over both spins. This route is experimental.
 
 - `v`, `v2`, `v3`: the orbitals of the cluster, or combinations of them,
   that touch lead 0, 1 and 2; `tips` names the orbital of the spectrum.

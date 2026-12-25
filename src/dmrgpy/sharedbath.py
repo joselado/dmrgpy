@@ -289,7 +289,7 @@ def _channels(start, Gamma, F, D, mesh):
 
 
 @capabilities.experimental("stm.nrg_cluster")
-def shared_bath_poles(start, Gamma, F, n=40, Lambda=2.0, D=0.5, z=0.0,
+def shared_bath_poles(start, Gamma, F, n=None, Lambda=2.0, D=0.5, z=0.0,
                       mesh="zp", keep=2000, T=0.0, step="pair", **kwargs):
     """Poles of the tips of start, a cluster with two contacts d1 and d2
     on one metal (a start shell of two baths, fermion_impurity_shell with

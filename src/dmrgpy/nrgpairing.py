@@ -1268,12 +1268,6 @@ def _sub_checks(cert, out, mean, half, gap):
     cert["parity_change"] = sum(a*b < 0 for a, b in zip(here, side(half)))
 
 
-def _chain_length(stop_omega, Lambda, D):
-    """Enough Wilson sites for the chain to reach stop_omega, with some to
-    spare; the stop rule of iterate cuts it there."""
-    return int(np.ceil(2.0*np.log(D/stop_omega)/np.log(Lambda))) + 6
-
-
 @capabilities.experimental("stm.nrg_pairing")
 def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                      Lambda=4.0, D=1.0, B=0.0, mesh="mean", U=0.0, keep=1000,
@@ -1384,7 +1378,7 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
         so = gap*(stop_gap if stop_gap is not None else STOP_GAP)
         if T > 0.0:
             so = min(so, T/100.0)
-        n = _chain_length(so, Lambda, D)
+        n = nrgspectral._chain_length(so, Lambda, D)
     norm = (lambda_factor(Lambda) if (continuum_norm and mesh == "mean")
             else 1.0)
     out = dict(z=[(z + dz) % 1.0 for dz in twists(nz)], A_z=[], subgap=[],
@@ -2421,7 +2415,8 @@ def _junction_run(start, names, Dl, G, n, Lambda, D, z, mesh, keep, T, su2,
     if stop_omega is None and T > 0.0:
         stop_omega = T/100.0
     if n is None:
-        n = 40 if stop_omega is None else _chain_length(stop_omega, Lambda, D)
+        n = (nrgspectral.N_SITES if stop_omega is None else
+             nrgspectral._chain_length(stop_omega, Lambda, D))
     eps, t, chan, step_kw, step, chains = _junction_sites(
         K, n, Lambda, D, z, mesh, wilson, step)
     tD = np.array([nrgspectral.bath_hopping(g, D=D, Lambda=Lambda, mesh=mesh)
