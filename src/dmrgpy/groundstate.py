@@ -1632,7 +1632,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
       the session and swept from, or taken unswept with reconverge=False;
     - a state the caller injected (mark_injected()): taken unswept, with
       e0 = <wf|H|wf>, after set_gs()/set_initial_wf(), and swept from after
-      set_initial_wf_guess();
+      set_initial_wf_guess() or with reconverge=True;
     - otherwise the session's own state: its cached energy when it has one
       under the current Hamiltonian and parameters (skip_dmrg_gs, which
       reconverge=True overrides), a sweep from it when it does not. The
@@ -1660,6 +1660,9 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
         start = self.wf0
         if mode is not None and len(self._gs_injected)>2:
             supplied = self._gs_injected[2]
+        # a sweep asked for by name starts from the state also when no read
+        # has taken it yet
+        if mode=="skip" and reconverge is True: mode = "reconverge"
     if mode=="skip":
         out = _take_injected_state(self,start,supplied=supplied)
     else:

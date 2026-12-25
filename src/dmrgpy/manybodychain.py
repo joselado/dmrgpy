@@ -1170,9 +1170,13 @@ class Many_Body_Chain():
       if restart: self.restart() # restar the calculation
       else:
           mark = getattr(self,"_gs_injected",None)
-          if (groundstate.pending_injection(self)=="skip"
-                  or (mark is not None and len(mark)>3
-                      and mark[1] is self.wf0)): # groundstate.hold_state()
+          copied = (mark is not None and len(mark)>3
+                    and mark[1] is self.wf0) # groundstate.hold_state()
+          if copied and self.itensor_version=="python":
+              # as on the chain it is a copy of, whose session drops its
+              # state when the terms change
+              self._gs_injected = None
+          elif copied or groundstate.pending_injection(self)=="skip":
               # a state that no read has taken yet belongs to the old
               # Hamiltonian too: it is a start now and not the answer
               groundstate.mark_injected(self,self.wf0,reconverge=True,

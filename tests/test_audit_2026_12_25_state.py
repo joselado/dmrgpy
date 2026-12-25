@@ -104,6 +104,18 @@ def test_a_copy_keeps_the_state_promoted_out_of_a_sector(version, take):
 
 
 @pytest.mark.parametrize("version", BACKENDS)
+def test_a_sweep_asked_for_starts_from_a_state_not_read_yet(version):
+    """gs_energy(reconverge=True) right after set_gs(x), and on a copy, is
+    the ground state energy, as after a read of x"""
+    sc = _spins(version)
+    sc.set_gs(_spins(version, bx=2.).get_gs())
+    e = sc.gs_energy(mode="ED")
+    c = sc.copy()
+    assert sc.gs_energy(reconverge=True) == pytest.approx(e, abs=1e-6)
+    assert c.gs_energy(reconverge=True) == pytest.approx(e, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
 def test_a_shallow_copy_does_not_change_its_chain(version):
     """copy.copy(chain) shared the session, so the correlators and the levels
     of the chain were those of what the copy solved"""
