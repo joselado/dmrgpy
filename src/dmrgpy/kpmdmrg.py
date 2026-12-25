@@ -593,7 +593,8 @@ def scale_operator(self,X,a=-0.9,b=0.9,delta=0.,scale=None):
     inside of it when the band is narrow against the broadening delta: an X
     that is a constant in the space has no width to divide by. A scale given
     by the caller is the half width of the window around zero instead, the
-    X/scale of mode="ED", with the check of distribution.window_scale."""
+    X/scale of mode="ED", with the check of distribution.window_scale; "auto",
+    the default of mode="ED", is None here."""
     from .multioperatortk.staticoperator import symbolic
     from .distribution import (WINDOW_FLOOR, refuse_non_hermitian,
                                window_scale)
@@ -602,7 +603,7 @@ def scale_operator(self,X,a=-0.9,b=0.9,delta=0.,scale=None):
     refuse_non_hermitian(is_hermitian(self,X))
     A = self.lowest_eigenvalue(X) # compute the lowest eigenvalue
     B = -self.lowest_eigenvalue(-X) # compute the highest eigenvalue
-    if scale is not None:
+    if scale is not None and not isinstance(scale,str):
         scale = window_scale(scale,max(abs(A),abs(B)),delta)
         return X/scale,scale,0.0 # no additional shift
     ab = b - a  # width of the output
