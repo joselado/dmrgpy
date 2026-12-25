@@ -19,10 +19,11 @@ SPACING_TOL = 1e-3
 
 
 def charge_spacing(A):
-    """The spacing of the eigenvalues of a charge A = sum_i c_i Q_i + const,
-    Q_i the Sz of a site or a product of numbers of particles: the largest g
-    of which every c_i is a multiple. None for another A, and for
-    coefficients with no common divisor above SPACING_TOL of the largest."""
+    """(g,cmax) of a charge A = sum_i c_i Q_i + const, Q_i the Sz of a site
+    or a product of numbers of particles: the spacing g of its eigenvalues,
+    the largest number of which every c_i is a multiple, and cmax the largest
+    |c_i|. None for another A, and for coefficients with no common divisor
+    above SPACING_TOL of the largest."""
     from .multioperatortk.canonical import canonical_dict
     from .multioperatortk.staticoperator import symbolic
     A = symbolic(A)
@@ -41,7 +42,7 @@ def charge_spacing(A):
     g,cmax = cs[0],max(cs)
     for c in cs[1:]: # Euclid, on real numbers
         while c>1e-8*cmax: g,c = c,abs(g-c*round(g/c))
-    return g if g>SPACING_TOL*cmax else None
+    return (g,cmax) if g>SPACING_TOL*cmax else None
 
 
 def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
@@ -66,8 +67,7 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
     or as |d| when d is below 1, and a spacing much below that is not
     resolved."""
     # in units of the spacing, where every tolerance below is meant
-    unit = charge_spacing(A)
-    if unit is None: unit = abs(d) if 0<abs(d)<1 else 1.0
+    unit,cmax = charge_spacing(A) or 2*(abs(d) if 0<abs(d)<1 else 1.0,)
     if unit!=1.0:
         A = (1.0/unit)*A
         if lagrange is not None: lagrange = lagrange*unit**2
@@ -83,6 +83,11 @@ def sector_gap(self,A,d=1.,lagrange=None,info=False,mode="DMRG"):
                 "the ground level is degenerate between sectors, A does not "
                 "commute with H, or the solve did not converge"
                 % (n0*unit,var*unit**2),stacklevel=2)
+    if lagrange is None:
+        # per particle and not per spacing: the penalty of N_a + 1.05 N_b is
+        # 400 times larger for one particle than for one spacing, which spoils
+        # the solve on v3. A target that needs more takes the doublings
+        lagrange = _penalty_start(mbo,e0)*(unit/cmax)**2
     return _penalty_gap(mbo,A,n0,e0,d,lagrange,info,mode,unit)
 
 

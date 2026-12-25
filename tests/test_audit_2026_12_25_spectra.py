@@ -85,6 +85,28 @@ def test_sector_gap_of_a_charge_of_any_spacing(version, mode):
         assert out == pytest.approx(np.sum(e[1:k+1]), abs=1e-6)
 
 
+def test_sector_gap_of_two_charges_of_close_weight():
+    """Two wires with a particle number each, A = N_a + 1.05 N_b: the spacing
+    is 0.05 and a particle is 20 of them, so one particle less in the second
+    wire is not one less in the first. The start of the penalty is per
+    particle, and per spacing the solve of v3 does not always converge"""
+    _skip(3)
+    fc = fermionchain.Fermionic_Chain(6, itensor_version=3)
+    h = np.zeros((6, 6))
+    for i in (0, 1, 3, 4): h[i, i+1] = h[i+1, i] = 1.0
+    h += np.diag([-0.3]*3 + [0.4]*3)
+    fc.set_hamiltonian(sum(h[i, j]*fc.Cdag[i]*fc.C[j] for i in range(6)
+                           for j in range(6) if h[i, j] != 0))
+    A = sum(fc.N[:3]) + 1.05*sum(fc.N[3:])
+    a, b = np.linalg.eigvalsh(h[:3, :3]), np.linalg.eigvalsh(h[3:, 3:])
+    n = [int(np.sum(e < 0)) for e in (a, b)]
+    out, add = -a[n[0]-1], b[n[1]]
+    for d, e, mode in ((-1.0, out, "DMRG"), (1.05, add, "DMRG"),
+                       (-1.05, -b[n[1]-1], "ED")):
+        assert gap.sector_gap(fc, A, d=d, mode=mode) == pytest.approx(
+            e, abs=1e-5)
+
+
 def test_sector_gap_of_a_spin_boson_chain():
     """One spin 1/2 next to two modes that exchange a boson: the gap to one
     boson more, against the lowest level of each number"""
