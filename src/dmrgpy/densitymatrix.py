@@ -5,7 +5,11 @@ def reduced_dm(self,i=0,mode="DMRG",T=0.):
     """
     Compute the reduced density matrix of site i, of the ground state or,
     with T>0, of the thermal state. The site is as in a list: -1 is the last
-    one, and one outside of the chain is an IndexError
+    one, and one outside of the chain is an IndexError. The element [a,b] is
+    <a|rho|b> in the order of the local states, so [1,0] is <C_i> on a
+    spinless fermion. On itensor_version=2 an element between two states of
+    different fermion parity has no Jordan-Wigner string and is not <C_i>
+    for i>0: it is right only for a state of definite parity.
     """
     from .mode import resolve_mode
     i = range(len(self.sites))[i] # v3 stops the process on a wrong site
@@ -18,37 +22,32 @@ def reduced_dm(self,i=0,mode="DMRG",T=0.):
     # entropy). resolve_mode() answers "DMRG" on a julia_live chain that
     # asks for nothing else, so this costs that backend nothing.
     if resolve_mode(self,mode=mode)=="ED":
-        # the last matrix of the site arrays of the state, in the order of
-        # their local states, which is that of the MPS backends
         A = _ed_arrays(self,self.get_gs(mode="ED"))
-        L = np.ones((1,1))
-        for a in A[:i]:
-            L = np.einsum("ab,asc,bsd->cd",L,a.conj(),a,optimize=True)
-        R = np.ones((1,1))
-        for a in A[:i:-1]:
-            R = np.einsum("cd,asc,bsd->ab",R,a.conj(),a,optimize=True)
-        dm = np.einsum("ab,asc,btd,cd->ts",L,A[i].conj(),A[i],R,optimize=True)
-        n2 = np.trace(dm).real
-        if not n2>0.0: raise ValueError("get_rdm: the chain's state has "
-                "zero norm, so it has no density matrix")
-        return dm/n2
-    wf = self.get_gs() # compute ground state
-    # A density matrix of the ray: every backend's reduced_dm divided the
-    # state by <wf|wf> rather than by its square root, a no-op only while
-    # the state is unit norm, and set_gs(c*s)/set_initial_wf(c*s)/
-    # gs_energy(wf0=c*s, reconverge=False) hand over a caller's state
-    # unswept, so the matrix came back as rho/c^2 (2026-09-25 hole hunt
-    # 25b, finding 11). Normalized here once, for all four backends; the
-    # backend's own division then divides by 1. Not wf.normalize(), which
-    # returns None below its tolerance.
+    else:
+        from . import mpsinterop
+        wf = self.get_gs() # compute ground state
+        if self.itensor_version==2: return _session_dm(self,wf,i)
+        A = mpsinterop.export_arrays(wf)
+    # the contraction of thermal_dms and of the entropies: an element that
+    # changes the fermion parity carries the string of the sites left of i,
+    # and the session's own reduced_dm() leaves it out
+    dm = _dms_of_arrays(self,A,i)[0].T
+    n2 = np.trace(dm).real # the matrix of the ray, for any norm
+    if not n2>0.0: # "not >", so that a NaN is caught too
+        raise ValueError("get_rdm: the chain's state has zero norm "
+                "(<wf|wf> = %r), so it has no density matrix"%n2)
+    return dm/n2
+
+
+def _session_dm(self,wf,i):
+    """get_rdm on itensor_version=2, which does not export its site arrays"""
+    # the state is normalized here: the session divides by <wf|wf>. Not
+    # wf.normalize(), which returns None below its tolerance
     nrm2 = float(np.real(wf.dot(wf)))
-    if not nrm2>0.0: # "not >", so that a NaN is caught too
+    if not nrm2>0.0:
         raise ValueError("get_rdm: the chain's state has zero norm "
                 "(<wf|wf> = %r), so it has no density matrix"%nrm2)
     if abs(nrm2-1.0)>1e-14: wf = wf*(1.0/np.sqrt(nrm2))
-    if self.itensor_version=="julia_live":
-        from .mpsjulialive import densitymatrix as dmjl
-        return dmjl.reduced_dm(self,wf,i)
     return self._session.reduced_dm(wf.cpp_handle,i+1)
 
 

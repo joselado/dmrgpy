@@ -251,9 +251,10 @@ def get_correlation_matrix_zeroT(self,operators=None,
         return correlation_matrix_explicit(operators,wf,self)
     elif dmmode=="full":
         from ..edtk.edchain import State
-        if isinstance(wf,State) or not fermionchain.isfermion(self):
-            # an ED state has no session to sweep it, and the sweep has no
-            # C on a local moment; the matrix is the same one
+        if isinstance(wf,State) or not _C_of_sites(self):
+            # an ED state has no session to sweep it, and the sweep has the
+            # C of spinless sites only, in their order; the matrix is the
+            # same one
             return correlation_matrix_explicit(operators,wf,self)
         return cpp_correlation_matrix(wf)
     else: # unreachable: dmmode was validated against DM_MODES above
@@ -558,14 +559,23 @@ def _full_applies(self,wf,basis,operators=None):
     if operators is not None and not _is_own_C(self,operators):
         return False
     mbo = getattr(wf,"MBO",None)
-    sites = getattr(self,"sites",None)
-    spinless = sites is not None and len(sites)>0 and \
-            all(str(c)=="0" for c in sites) # Cdag/C on every site
-    if spinless and getattr(wf,"cpp_handle",None) is not None and \
+    if not _C_of_sites(self): return False
+    if getattr(wf,"cpp_handle",None) is not None and \
             getattr(mbo,"itensor_version",None) in ("python",3) and \
             hasattr(getattr(mbo,"_session",None),"correlation_matrix_sweep"):
         return True
     return _julia_spinless(wf) # julia_live, mpsjulialive/correlations.jl
+
+
+def _C_of_sites(self):
+    """True when every site of the chain is a spinless fermion and its C is
+    that of the sites, in their order: a subclass can define another one,
+    and the one-sweep matrix is the one of the sites"""
+    sites = getattr(self,"sites",None)
+    return sites is not None and len(sites)>0 and \
+            all(str(c)=="0" for c in sites) and \
+            _single_factor_modes(getattr(self,"C",[])) \
+                    ==[("C",k+1) for k in range(len(sites))]
 
 
 def _is_own_C(self,operators):
