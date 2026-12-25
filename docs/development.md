@@ -13012,6 +13012,16 @@ every method that takes a state on the state of a copy and of another
 sector, so that an abort fails the test), and the conformance probe
 `state.interop`.
 
+### 4.18b Several observables along one evolution
+
+A session loop of `evolve_and_measure` measures one operator. For a list,
+`timedependent._stepwise` runs the same loop one step at a time and reads the
+state between the steps with `correlator.sweep_vevs`, one sweep for all the
+operators it serves, and one MPO for each of the others. The expansions of the
+start (GSE, CBE) run in the first steps only, as for a single operator. A
+single operator keeps the loop of the session. julia_live takes one evolution
+per operator.
+
 ### 4.19 Thermal averages of any chain on DMRG (`thermalmps.py`)
 
 `vev(O, T=T)` on v3 and `"python"` measures the purified state

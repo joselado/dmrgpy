@@ -5,7 +5,7 @@ import pytest
 import scipy.linalg as sla
 
 from dmrgpy import cppext, fermionchain, spinchain
-from dmrgpy.timedependent import evolution_ABA
+from dmrgpy.timedependent import evolution_ABA, evolve_and_measure
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the v3 extension"))]
@@ -71,3 +71,74 @@ def test_local_quench_that_leaves_the_sector(model, T, version):
                                     mode=mode)
             assert np.max(np.abs(ts - dt*np.arange(nt))) < 1e-12
             assert np.max(np.abs(out - ref)) < tol
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("method", ["TDVP", "TDVP_GSE", "TDVP_CBE", "TEBD",
+                                    "MPO"])
+@pytest.mark.parametrize("model", [_spins, _fermions])
+def test_several_operators_along_one_evolution(model, method, version):
+    """A list of operators gives one column each, from a state that is not
+    normalized: one-site and two-site operators and one on every site, also
+    for a Hamiltonian with loss"""
+    c, H, h, A, B, Q, _ = model(version)
+    c.maxm, c.tevol_method = 64, method
+    c.set_hamiltonian(H)
+    if method not in ("TEBD", "MPO"):  # terms that skip a site, and loss
+        x = c.Sz if model is _spins else c.N
+        h = h + 0.4*x[0]*x[2] - 0.2j*x[1]
+    P = Q*Q*B  # many sites, not Hermitian for the fermions
+    mh, mA, *ms = _dense(c, h, A, B, P, Q)
+    wf = c.get_gs()
+    nt, dt = 10, 0.05 if method.startswith("TDVP") else 0.02
+    _, w = np.linalg.eigh(_dense(c, H)[0])
+    x = mA @ w[:, 0]
+    norm, U, ref = np.linalg.norm(x), sla.expm(-1j*dt*mh), []
+    for _ in range(nt):
+        ref.append([np.vdot(x, m @ x) for m in ms])
+        x = U @ x
+        x = x*norm/np.linalg.norm(x)
+    for mode, tol in (("ED", 1e-9), ("DMRG", 1e-3)):
+        ts, out = evolution_ABA(c, A=A, B=[B, P, Q], h=h, nt=nt, dt=dt,
+                                wf=wf if mode == "DMRG" else None, mode=mode)
+        assert out.shape == (nt, 3)
+        assert np.max(np.abs(out - ref)) < tol
+    # the evolution is that of a single operator
+    one = evolution_ABA(c, A=A, B=P, h=h, nt=nt, dt=dt, wf=wf)[1]
+    assert np.max(np.abs(out[:, 1] - one)) < 1e-6
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_profile_from_a_thermal_state(version):
+    c, H, h, A, B, Q, sector = _spins(version)
+    c.maxm = 64
+    c.set_hamiltonian(H)
+    c.set_conserved_sector(**sector)
+    kw = dict(operator=list(c.Sz), h=h, T=0.6, nt=10, dt=0.05)
+    ed = evolve_and_measure(c, mode="ED", **kw)[1]
+    kw["operator"] = c.Sz[1]
+    assert np.max(np.abs(ed[:, 1] - evolve_and_measure(c, mode="ED", **kw)[1])
+                  ) < 1e-12
+    kw["operator"] = list(c.Sz)
+    assert np.max(np.abs(evolve_and_measure(c, **kw)[1] - ed)) < 1e-5
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_light_cone_at_a_larger_size(version):
+    """A domain wall of the XX chain, free fermions of hopping 1/2: the
+    profile along one evolution, and the exact one"""
+    n, nt, dt = 16, 21, 0.1
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    c.maxm = 32
+    c.set_hamiltonian(sum((-1. if i < n//2 else 1.)*c.Sz[i]
+                          for i in range(n)))
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] for i in range(n-1))
+    got = evolve_and_measure(c, operator=list(c.Sz), h=h, nt=nt, dt=dt)[1]
+    hop = 0.5*(np.eye(n, k=1) + np.eye(n, k=-1))
+    n0 = np.diag(np.arange(n) < n//2).astype(float)
+    out = []
+    for k in range(nt):
+        U = sla.expm(-1j*hop*k*dt)
+        out.append(np.diag(U @ n0 @ U.conj().T).real - 0.5)
+    assert np.max(np.abs(got - out)) < 5e-4
+    assert np.ptp(got[:, n//2].real) > 0.2

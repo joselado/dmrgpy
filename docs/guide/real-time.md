@@ -32,7 +32,9 @@ sc.set_hamiltonian(h1)                     # quench to H1
 
 The keywords are:
 
-- `operator`: the observable measured at each time.
+- `operator`: the observable measured at each time. A list of observables,
+  as `list(sc.Sz)`, gives an array with the time first and the observable
+  second, from one evolution.
 - `nt`, `dt`: the number of time steps (default 1000) and the time step
   (default 0.01). A smaller `dt` is more accurate.
 - `wf`: the initial state. Without it, the ground state of the chain is
