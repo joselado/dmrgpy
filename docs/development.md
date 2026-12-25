@@ -7663,7 +7663,7 @@ What to know before touching it:
   which is all of it for a nearest-neighbour H. On one line this is its share times variance /
   delta^2, meaning that a spread of delta allows an error of the whole
   peak. The rounds of `expand_rounds="auto"` run with `AUTO_BONDS` = 16
-  when that number passes `ROUNDS_ERROR` = 0.03 on a line, when the lines
+  when that number passes `ROUNDS_ERROR` = 0.01 on a line, when the lines
   together pass it (`residual_ceiling`, then `task.residual_bounds` at up
   to `CEILING_POINTS` frequencies), or when the sum rule misses more than
   `AUTO_MISSING`. They stop at `AUTO_WORK` floating-point operations, and
@@ -7680,10 +7680,16 @@ What to know before touching it:
 
   The rounds ran on 63 of the first 260, 6 times without need. They started
   at a bound of 0.1 then, and the curve that is still wrong, 1.7e-2 of its
-  peak off without a warning, had a bound of 0.076. They start at 0.03 now,
-  and `POLE_ERROR` = 0.1 is only the bound that warns: on 289 chains of 5 to
-  7 sites with one or two magnons the largest silent error went from 2.9e-2 to
-  4.2e-3 of the peak, with rounds in 67 calls against 59. On the 39 longer chains all calls together take
+  peak off without a warning, had a bound of 0.076. They start at 0.01 now,
+  and `POLE_ERROR` = 0.1 is only the bound that warns. The variance is read
+  on one pole per line, and at a broad delta a line holds several poles, so
+  a loose pole next to an exact one was not seen (2.7e-2 of the peak off at a
+  bound of 1e-22). The residual (`task.residual_bounds`) is therefore also
+  computed where the poles that were not read reach `POLE_SHARE` of the
+  curve. When the rounds that it starts do not fit, the call warns on it above
+  `POLE_ERROR`. On 278 chains of 5 to 7 sites with one or two magnons the largest
+  silent error is 1.8e-3 of the peak, with rounds in 85 calls against 71
+  with a start at 0.03 and without the residual. On the 39 longer chains all calls together take
   5 times longer, and one call up to 50 times (at most 18 s).
 - The number of Lanczos steps follows the curve (2026-12-25,
   `task.KrylovCheck`). The steps needed go as the band width over delta, so

@@ -3094,11 +3094,12 @@ def lanczos_work(As, Ws, nkry, room=None):
 
 def residual_bounds(ts, res, Wb, Wadag, es, delta):
     """|rho_a(z)| |rho_b(z)|/(pi delta) at z = w + i delta for every w of es:
-    a bound of the error that the projection on ts and the Lanczos leave on
-    the curve there, in the units of the curve. rho_b = B|GS> - (z-H+E0)|x>
-    is the residual of the solution x of the poles res, and rho_a that of
-    A^dagger|GS>. Of the part outside of ts only the two-site one is
-    computed, at two two-site sweeps per w and operator."""
+    a bound of the error that the projection on ts leaves on the curve
+    there, in the units of the curve. rho_b = B|GS> - (z-H+E0)|x> is the
+    residual of the solution x of the poles res, and rho_a that of
+    A^dagger|GS>. Only their two-site part outside of ts is computed, at two
+    two-site sweeps per w and operator. The part inside is what the Lanczos
+    did not reach: KrylovCheck reads it, and no larger space cures it."""
     _, _, U, (store, m) = res
     ws = np.asarray(res[0], dtype=float)
     out = np.zeros(len(es))
@@ -3119,9 +3120,7 @@ def residual_bounds(ts, res, Wb, Wadag, es, delta):
         for w in es:
             z = w + 1j * delta
             x = ritz_vector((ts, store, m), U @ (c / (z - ws)))
-            v = ts.flat(x)
-            inside = flat - z * v + ts.apply_h_many_flat(v[None, :])[0]
-            tot = float(xp.vdot(inside, inside).real)
+            tot = 0.0
             T = x if out_h is None else x[1:]
             for l, y in enumerate(plain._two_site_reduced(
                     [t[None] for t in T])):
@@ -3274,19 +3273,27 @@ def correlator_poles(Ms, Ws, Wb, Wadag=None, nkry=100, variance=False,
     var = None
     if callable(variance):
         var = selected(ws, weights, U, store, m)
-        doubt = False
+        doubt, bounds = False, None
         if remedy is not None:
             doubt, zs, limit = remedy(ws, weights, var)
             if not doubt and len(zs):
-                doubt = np.max(residual_bounds(
-                    ts, (ws, weights, U, (store, m)), Wb, Wadag, zs,
-                    delta)) > limit
+                bounds = residual_bounds(
+                    ts, (ws, weights, U, (store, m)), Wb, Wadag, zs, delta)
+                doubt = np.max(bounds) > limit
         if doubt:
             res, info = _remedy(ts, (ws, weights, U, (store, m)), Wb, Wadag,
                                 nkry, es, delta, pinfo["krylov"]["steps"])
             if info["rounds"]:
                 ws, weights, U, (store, m) = res
                 var = selected(ws, weights, U, store, m)
+            if bounds is not None and not info["converged"]:
+                # no variance that was read says so: the caller warns on it
+                if info["rounds"]:
+                    bounds = residual_bounds(
+                        ts, (ws, weights, U, (store, m)), Wb, Wadag, zs,
+                        delta)
+                info["residual"] = (float(zs[np.argmax(bounds)]),
+                                    float(np.max(bounds)))
             info.update(state_guard(Ms, Ws, ws, weights, delta))
             if not eigenstate:
                 info.update(state_error=0.0, state_ok=True)
