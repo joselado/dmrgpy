@@ -2072,7 +2072,12 @@ def _kept_on_error(self):
     current = gs_is_current(self)
     try: yield
     except BaseException:
+        sent = getattr(self,"_gs_terms",None)
         self.__dict__.update(old)
+        # a solve that sent another H to the session (Spinon_Chain) left the
+        # H of the old state in the mark
+        if sent is not None and _terms_of_state(self) is None:
+            self._gs_terms = sent
         if _on_session(self):
             if current and self.wf0 is not None:
                 self._session.set_wavefunction(

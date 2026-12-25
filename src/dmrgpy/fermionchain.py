@@ -1164,6 +1164,14 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
                     mode=mode,name=name,**kwargs)
         return super().get_dynamical_correlator(mode=mode,name=name,i=i,j=j,
                                                 **kwargs)
+    def get_gs_manifold(self,**kwargs):
+        """The ground-state manifold of P H P, the level that get_gs() is a
+        member of"""
+        chain = self._whole_space()
+        chain.set_hamiltonian(self._projected_hamiltonian())
+        wfs = chain.get_gs_manifold(**kwargs)
+        if self.get_mode(mode=kwargs.get("mode","DMRG"))=="ED": return wfs
+        return [self.import_mps(wf) for wf in wfs]
     def bandwidth(self,h,**kwargs):
         """The bandwidth of h in the whole space, not the projected one"""
         return self._whole_space().bandwidth(h,**kwargs)
