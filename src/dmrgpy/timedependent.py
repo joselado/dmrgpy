@@ -806,6 +806,12 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     return ts,cs
 
 
+def _norm_of_state(wf):
+    """||wf|| of an MPS, an ED state or its vector"""
+    if isinstance(wf,np.ndarray): return float(np.linalg.norm(wf))
+    return float(np.sqrt(abs(complex(wf.dot(wf)))))
+
+
 def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
         h=None,T=0.,**kwargs):
     """Apply A, evolve and measure: <wf|A^dagger e^{iht} B e^{-iht} A|wf>.
@@ -837,8 +843,10 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
         # the same state on a copy without the sector
         if h is None: h = self.hamiltonian
         sectorpair.require_conserved(self,(h,),"evolution_ABA: h=")
+        norm = 1. if wf is None else _norm_of_state(wf)
         self = sectorpair.without_sector(self,mode,wf0=wf)
-        wf = None
+        # the copy holds the unit vector, and the result has the norm of wf
+        if wf is not None: wf = norm*self.get_gs(mode=mode)
     if mode=="DMRG":
         if wf is None: wf = self.get_gs() # get ground state
         wfA = A*wf # apply the operator

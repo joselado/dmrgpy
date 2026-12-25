@@ -52,8 +52,13 @@ def elastic_average(fc,A,mode,submode,kwargs):
     energy line instead, which depends on the member eigh returned (3.9%
     of the peak on the d5 sextet). A state set with set_gs() or passed
     as wf0=, and every other submode, start from one state, which is
-    what fc.vev reads."""
+    what fc.vev reads. manifold=True averages every submode over the
+    ground level, and the shift with it."""
     T = kwargs.get("T",0.)
+    if kwargs.get("manifold") and not T>0.:
+        from ..dynamicstk.groundlevel import members
+        return complex(np.mean([fc.vev(A,mode=mode,wf=wf)
+                                for wf in members(fc,mode)]))
     if mode=="ED" and submode=="ED":
         edobj = fc._ed_reader()
         # T>0 is the thermal sum whatever the state (it reads neither wf0=

@@ -151,6 +151,9 @@ STOOD_GAIN = 5.
 # the weight at the end above which a run warns, in the charge sectors where
 # the start has less than the cutoff
 SECTOR_LEAK = 1e-6
+# the ratio of the weights of two neighboring sectors down to which the
+# second one is the tail of the first, 1/n on a chain of n spins 1/2
+SECTOR_TAIL = 1e-3
 # the rise of <H> above its minimum, in units of the range of H, above which
 # a run warns: the exact evolution only lowers <H>
 RISE_TOL = 1e-6
@@ -345,6 +348,22 @@ def _sector_weights(self, wf, name):
     return {q: w/total for q, w in weights.items()}
 
 
+def _held_sectors(weights, cutoff):
+    """The sectors where a state of these weights has a part of its own:
+    those above the cutoff, and from them on every next one with at least
+    SECTOR_TAIL of the weight of the one before. The charge of a long chain
+    in a product state or in a purification has a smooth distribution,
+    whose ends are far below the cutoff (2^-40 for 40 spins) and which a
+    field moves as a whole. A weight that comes from a truncation is a jump
+    down."""
+    order = sorted(q for q, w in weights.items() if w > 0.)
+    held = {q for q in order if weights[q] > cutoff}
+    for line in (order, order[::-1]):
+        for p, q in zip(line, line[1:]):
+            if p in held and weights[q] >= SECTOR_TAIL*weights[p]: held.add(q)
+    return held
+
+
 class _SectorWatch():
     """Warns when a run ends in charge sectors where its start had no weight
     above the cutoff.
@@ -356,7 +375,8 @@ class _SectorWatch():
     cutoff into other sectors, not of 1e-32 as rounding does. It grows as
     e^{2 tau (E - E')} when their lowest level E' is lower. A weight below
     the cutoff in the start can come from the same truncation, in the sum
-    that made it, so it does not count as held."""
+    that made it, so it does not count as held, except in the tail of the
+    distribution of a long chain (_held_sectors)."""
     def __init__(self, chain, wf):
         self.chain, self.held = chain, {}
         if getattr(chain, "conserved_sector", None): return
@@ -364,9 +384,8 @@ class _SectorWatch():
         from .multioperatortk.charge import conserved_qn_names
         if in_sector_storage(wf): return
         for name in conserved_qn_names(chain, chain.hamiltonian):
-            self.held[name] = {q for q, w in
-                               _sector_weights(chain, wf, name).items()
-                               if w > chain.cutoff}
+            self.held[name] = _held_sectors(
+                _sector_weights(chain, wf, name), chain.cutoff)
 
     def finish(self, wf, stacklevel=3):
         for name, held in self.held.items():
