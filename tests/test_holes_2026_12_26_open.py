@@ -117,6 +117,45 @@ def test_spectrum_of_a_steady_state(version):
         assert y == pytest.approx(exact, abs=tol*np.max(np.abs(exact)))
 
 
+@pytest.mark.parametrize("version", BACKENDS)
+def test_quench_correlator_of_non_reciprocal_electrons(version):
+    """<GS|A e^{i(H-E0)t} B|GS> of a Hubbard chain with a hopping that is not
+    reciprocal, against ED, for operators with a Jordan-Wigner string"""
+    c = fermionchain.Spinful_Fermionic_Chain(3, itensor_version=version)
+    h = sum(2*(c.Nup[i] - 0.5)*(c.Ndn[i] - 0.5) for i in range(3))
+    for i in range(2):
+        for a, b in ((c.Cup, c.Cdagup), (c.Cdn, c.Cdagdn)):
+            h = h + 1.3*np.exp(0.2j)*b[i]*a[i+1] + 0.8*b[i+1]*a[i]
+    c.set_hamiltonian(h + 0.1*c.Nup[0] - 0.2j*c.Ndn[1])
+    name = (c.Cup[0], c.Cdagup[1])
+    x = timedependent.evolution_DC(c, name=name, nt=8, dt=0.1, mode="ED")[1]
+    y = timedependent.evolution_DC(c, name=name, nt=8, dt=0.1)[1]
+    assert y == pytest.approx(x, abs=1e-5)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_quench_correlator_that_leaves_the_sector(version):
+    """<GS|C e^{i(H-E0)t} C^dag|GS> with the state of a sector that does not
+    hold the global ground state, against dense matrices"""
+    c = fermionchain.Fermionic_Chain(5, itensor_version=version)
+    hop = sum(np.exp(0.3j)*c.Cdag[i]*c.C[i+1] for i in range(4))
+    c.set_hamiltonian(hop + hop.get_dagger()
+                      + 0.8*sum(c.N[i]*c.N[i+1] for i in range(4)))
+    H, charge = _dense(c, c.hamiltonian), np.diag(_dense(c, sum(c.N))).real
+    A, B = _dense(c, c.C[0]), _dense(c, c.Cdag[2])
+    keep = np.flatnonzero(np.abs(charge - 1) < 1e-9)
+    e, U = np.linalg.eigh(H[np.ix_(keep, keep)])
+    g = np.zeros(len(H), dtype=complex)
+    g[keep] = U[:, 0]
+    c.set_conserved_sector(Nf=1)
+    exact = [np.vdot(g, A @ sla.expm(0.2j*k*(H - e[0]*np.eye(len(H)))) @ B @ g)
+             for k in range(6)]
+    for mode in ("ED", "DMRG"):
+        y = timedependent.evolution_DC(c, name=(c.C[0], c.Cdag[2]), nt=6,
+                                       dt=0.2, mode=mode)[1]
+        assert y == pytest.approx(np.array(exact), abs=1e-6)
+
+
 def test_open_fermions_without_a_hamiltonian_of_the_chain():
     """The loss of electrons at a rate g: <N>(t) = e^{-g t}, and in the empty
     steady state <c(t) c^dag> = e^{-i e t - g t/2}"""

@@ -103,12 +103,37 @@ def _solver(self,mode,wf=None):
     return self.get_mode(mode=mode) if hasattr(self,"get_mode") else mode
 
 
-def evolution_DC(self,mode="DMRG",**kwargs):
+def _real_step(dt):
+    """dt, refused when it is complex: the bra and the ket evolve by the same
+    real time in these functions, and each backend made something else of a
+    complex one"""
+    if np.iscomplexobj(dt) and np.imag(dt)!=0.:
+        raise ValueError("the time step dt must be real, got %r. For "
+                "imaginary time use evolve_imaginary_time(), and "
+                "submode='TDZ' for a correlator along a complex contour"
+                % (dt,))
+    return np.real(dt)
+
+
+def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,**kwargs):
+    """(ts, C): C(t) = <GS|A e^{i(H-E0)t} B|GS> for name=(A,B), or a string
+    name with its sites i and j. In a conserved sector the pair may change the
+    charge, as in evolution_ABA."""
     mode = _solver(self,mode)
-    if mode=="DMRG":  return evolution_dmrg_DC(self,**kwargs)
+    if "dt" in kwargs: kwargs["dt"] = _real_step(kwargs["dt"])
+    name = operatornames.str2MO(self,name,i=i,j=j)
+    from . import sectorpair
+    if sectorpair.changes_charge(self,name):
+        self = sectorpair.without_sector(self,mode)
+    if mode=="DMRG":  return evolution_dmrg_DC(self,name=name,**kwargs)
     if mode=="ED": 
         edobj = self.get_ED_obj() # get the ED object
-        return tded.evolution_DC(edobj,h=self.hamiltonian,**kwargs)
+        if kwargs.get("wf0") is None and kwargs.get("e0") is None:
+            # of a state set with set_gs(), its own energy, as on DMRG
+            v = np.asarray(edobj.get_gs_array()).reshape(-1)
+            e0 = np.vdot(v,edobj.MO2matrix(self.hamiltonian)@v)/np.vdot(v,v)
+            kwargs["e0"] = e0.real if self.is_hermitian(self.hamiltonian) else e0
+        return tded.evolution_DC(edobj,h=self.hamiltonian,name=name,**kwargs)
 
 
 
@@ -201,9 +226,7 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     # The sessions start from their own Hermitian ground state, shift by a
     # real energy and restore the norm at each step
     if not self.is_hermitian(self.hamiltonian):
-        raise NotImplementedError("evolution_DC: the DMRG route needs a Hermitian "
-            "Hamiltonian; use evolve_and_measure_biorthogonal(), or "
-            "get_dynamical_correlator(submode=\"CVM_explicit\")")
+        return _evolution_dmrg_DC_nh(self,name,nt,dt,**kwargs)
     if self.itensor_version=="julia_live":
         from .mpsjulialive import timedependent as tdjl
         return tdjl.evolution_dmrg_DC(self,name=name,nt=nt,dt=dt,**kwargs)
@@ -274,6 +297,42 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
 
 
 
+def _evolution_dmrg_DC_nh(self,name,nt,dt,**kwargs):
+    """evolution_dmrg_DC for a non-Hermitian H,
+
+        <GS|A e^{i(H-E0)t} B|GS>,
+
+    with the conjugate of the right ground state as the bra and the complex
+    E0, the series of mode="ED" and of the non-Hermitian resolvents
+    (nonhermitian/dynamics.py). The levels have complex energies, so the
+    series can grow, and the norm of the state is kept."""
+    if self.itensor_version not in (3,"python"):
+        raise NotImplementedError("evolution_DC: a non-Hermitian Hamiltonian "
+            "needs itensor_version=3 or \"python\", or mode=\"ED\"")
+    from .biorthogonalevolution import mps_stepper
+    A,B = operatornames.str2MO(self,name,
+            require_symbolic_for="submode='TD'",**kwargs)
+    gs = self.get_gs()
+    gs = gs*(1./gs.norm())
+    bra,ket = A.get_dagger()*gs,B*gs
+    nt = int(nt)
+    out = np.zeros(nt,dtype=np.complex128)
+    log = 0.0
+    if bra.norm()>0. and ket.norm()>0.:
+        H = symbolic(self.hamiltonian)
+        h = -1*(H - complex(gs.aMb(H,gs)))
+        step = mps_stepper(self,self.toMPO(h),h,dt,ket,[bra],
+                route="evolution_DC")
+        for k in range(nt):
+            n = ket.norm() # of unit norm, the factor in log
+            log += np.log(n)
+            ket = ket*(1./n)
+            out[k] = np.exp(log)*bra.dot(ket)
+            if k+1<nt: ket = step(ket)
+    return dt*np.arange(nt),out
+
+
+
 def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     """Evolve and measure <psi(t)|operator|psi(t)>, psi(t) = e^{-iht}|wf>,
     with h the chain's Hamiltonian unless given. For a non-Hermitian h the
@@ -306,6 +365,7 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
         the expanded basis (default 1e-8).
     cbe_delta: "TDVP_CBE" expands each bond to (1+cbe_delta)*maxm states
         before a local step and trims it back to maxm (default 0.1)."""
+    dt = _real_step(dt)
     if T!=0.:
         if kwargs.pop("wf",None) is not None:
             raise ValueError("evolve_and_measure: wf= and T>0 exclude each "
@@ -839,6 +899,8 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
     sector, and h has to conserve it."""
     if A is None: A = multioperator.identity()
     if B is None: B = multioperator.identity()
+    dt = _real_step(dt)
+    if multioperator.isnumber(B): B = multioperator.obj2MO(B)
     if T!=0.:
         if wf is not None:
             raise ValueError("evolution_ABA: wf= and T>0 exclude each other")

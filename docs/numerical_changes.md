@@ -7498,5 +7498,14 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 - `Lindblad_Chain.two_time_correlator` and
   `Lindblad_Chain.get_dynamical_correlator` are new, and
   `Lindblad_Chain.evolve_and_measure` takes `T=`.
+- `timedependent.evolution_DC` on DMRG takes a non-Hermitian H, on v3 and
+  `"python"`. It gives the series of `mode="ED"`, with the conjugate of the
+  right ground state as the bra and the complex E0. In a conserved sector the
+  pair may change the charge, as (C, Cdag) does, on ED and on DMRG. After
+  `set_gs()` the energy E0 of `mode="ED"` is that of the state, as on DMRG; it
+  was the one of the ground state, a phase of the whole series.
+- `evolve_and_measure`, `evolution_ABA` and `evolution_DC` of `timedependent`
+  raise ValueError for a complex `dt`. ED gave the state without a
+  normalization, `"python"` another number, and v3 raised TypeError.
 - A `Lindblad_Chain` of fermions with `H=` runs on ED also when the chain has no
   Hamiltonian. It raised AttributeError.
