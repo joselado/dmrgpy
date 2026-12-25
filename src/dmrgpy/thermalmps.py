@@ -257,11 +257,12 @@ def thermal_overlaps(self, T, operators):
 
 
 # The submodes that take a state in the middle of the spectrum. TDZ evolves on
-# a complex contour, where the negative frequencies grow, and EX and SECTOR
-# sum over the lowest states of the chain. TASK works in the tangent space of
+# a complex contour, where the negative frequencies grow, and SECTOR sums over
+# the lowest states of the target sector. EX is the one that does not use the
+# purified state, but the lowest states of the chain (dcex.py). TASK works in the tangent space of
 # the purified state, which holds the excitations of low temperatures; it
 # measures the spread of its poles and warns where it does not.
-SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit", "ROOTN", "TASK")
+SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit", "ROOTN", "TASK", "EX")
 
 
 def _on_ancilla(m, sites, i):
@@ -506,6 +507,11 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     if A is None or B is None:
         raise capabilities.REFUSAL("get_dynamical_correlator: T>0 on DMRG "
                                    "takes sums of operators, not an MPO")
+    if submode == "EX": # the lowest states of the chain itself
+        from . import dcex, sectorpair
+        if sectorpair.changes_charge(self, (A, B)):
+            sectorpair._refuse_ex()
+        return dcex.thermal_correlator(self, (A, B), T, **kwargs)
     chain = difference_chain(self, T)
     out = chain.get_dynamical_correlator(
         name=(doubled_operator(A), doubled_operator(B)), submode=submode,

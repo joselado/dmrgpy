@@ -1676,8 +1676,10 @@ class Many_Body_Chain():
       T: the temperature (default 0). At T>0 the correlator is the thermal
       average, in a conserved sector the one over its states: on DMRG
       with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM",
-      "CVM_explicit", "ROOTN" and "TASK"), on ED with the sum over all
-      states.
+      "CVM_explicit", "ROOTN" and "TASK"), on ED with all the states
+      (edtk/thermaldynamics.py), as the exact sum (submode="ED", the
+      default) or with the kernel of "KPM", "TD" or "ROOTN". "EX" takes the
+      nex lowest states on both.
 
       manifold: True averages over a degenerate ground level, with the same
       weight for each member of get_gs_manifold(), on every submode but
@@ -1713,8 +1715,7 @@ class Many_Body_Chain():
       elif mode=="DMRG":
           from . import thermalmps
           return thermalmps.thermal_correlator(self,**kwargs)
-      elif kwargs.setdefault("submode","ED") in ("CVM","CVM_explicit"):
-          kwargs["submode"] = "ED" # the same Lorentzian sum
+      else: kwargs.setdefault("submode","ED") # the exact sum
       if T>0. and name is not None:
           from . import sectorpair
           if sectorpair.changes_charge(self,name):
@@ -1752,12 +1753,10 @@ class Many_Body_Chain():
           # across only so that the ED route can refuse it; the moment
           # extrapolation is applied there as on DMRG (it used to be
           # ignored on ED, 2026-12-06 hole hunt, left open)
-          edobj.kpm_scale = self.kpm_scale
-          edobj.kpm_n_scale = self.kpm_n_scale
-          edobj.kpm_energy_truncate = self.kpm_energy_truncate
-          edobj.kpm_extrapolate = self.kpm_extrapolate
-          edobj.kpm_extrapolate_factor = self.kpm_extrapolate_factor
-          edobj.kpm_extrapolate_mode = self.kpm_extrapolate_mode
+          for key in ("kpm_scale","kpm_n_scale","kpm_energy_truncate",
+                      "kpm_extrapolate","kpm_extrapolate_factor",
+                      "kpm_extrapolate_mode"):
+              setattr(edobj,key,getattr(self,key))
           return edobj.get_dynamical_correlator(**kwargs)
   def get_spectral_function(self,*args,**kwargs):
       """Single-particle spectral function A_ij(w) of a fermionic chain,

@@ -52,15 +52,19 @@ def require_conserved(self, ops, what):
                              % (what, self.conserved_sector))
 
 
+def _refuse_ex():
+    # its lowest states would be those of every sector
+    raise NotImplementedError(
+        "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
+        "a pair that changes the charge needs the lowest states of "
+        "another sector; submode=\"SECTOR\" sums over those")
+
+
 def without_sector(self, mode, submode=None, wf0=None):
     """A copy of the chain with no conserved sector whose ground state is
     the one of the sector, or on ED the state wf0 of the sector."""
     if submode == "EX":
-        # its lowest states would be those of every sector
-        raise NotImplementedError(
-            "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
-            "a pair that changes the charge needs the lowest states of "
-            "another sector; submode=\"SECTOR\" sums over those")
+        _refuse_ex()
     if wf0 is None: wf0 = self.get_gs(mode=mode) # free on a solved chain
     out = self.clone()
     out.set_conserved_sector()
@@ -122,19 +126,40 @@ def _lehmann_ed(self, name, T=0., dex=1e-5, delta=2e-2,
     return es, lehmann_density(initial, all_pairs(full), e0, A, B, es, delta)
 
 
-def thermal_ed(self, name, T, submode="KPM", **kwargs):
+def thermal_ed(self, name, T, submode="ED", **kwargs):
     """The correlator at T>0 on ED of a pair that leaves the sector: the
     initial states and Z are those of the sector, the final states those of
     the full space"""
     from .algebra import algebra
-    if submode != "ED":
-        raise NotImplementedError("get_dynamical_correlator: T>0 on ED is "
-                                  "implemented for submode=\"ED\", got %r"
-                                  % (submode,))
+    from .cvm import check_delta
+    from .edtk import thermaldynamics
+    thermaldynamics.check_submode(submode)
+    if submode == "EX":
+        _refuse_ex()
     if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
         raise NotImplementedError("get_dynamical_correlator: T>0 is not "
                                   "implemented for non-Hermitian Hamiltonians")
     if "dex" in kwargs: # the levels of T=0
         raise TypeError("get_dynamical_correlator: dex= is the width of the "
                         "ground level at T=0 and has no meaning at T>0")
+    if "delta" in kwargs:
+        check_delta(kwargs["delta"])
+    if submode in ("KPM", "TD", "ROOTN"): # the kernels of T=0
+        ens, A, B = thermal_ensemble(self, name, T)
+        return thermaldynamics.correlator(ens, A, B, submode, self, **kwargs)
+    kwargs.pop("rtol", None) # of the Krylov solve of CVM at T=0
     return _lehmann_ed(self, name, T=T, **kwargs)
+
+
+def thermal_ensemble(self, name, T):
+    """(Ensemble, A, B) of a pair on ED at T>0: the matrices of the pair on
+    the space of the chain, or on the full space when the pair leaves the
+    conserved sector, whose states stay the thermal ones"""
+    from .edtk.thermaldynamics import Ensemble
+    ed = full = self._ed_reader()
+    if changes_charge(self, name):
+        out = self.clone()
+        out.set_conserved_sector()
+        full = out._ed_reader()
+    A, B = (full.get_operator(x) for x in name)
+    return Ensemble(ed, T, full=None if full is ed else full), A, B

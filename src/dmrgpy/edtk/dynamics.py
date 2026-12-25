@@ -38,15 +38,19 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         # to validate the finite-T MPS/METTS dynamical correlator (see
         # vevtk/mettsdynamicalcorrelator.py), the dynamical analog of
         # thermal_vev_ex's static Boltzmann sum in vevtk/thermalvev.py.
-        if submode!="ED":
-            raise NotImplementedError(
-                "get_dynamical_correlator: T>0 is only implemented for "
-                "submode='ED' (the exact Lehmann sum) so far, got "
-                "submode=%r" % (submode,))
+        from . import thermaldynamics
+        thermaldynamics.check_submode(submode)
         if not herm:
             raise NotImplementedError(
                 "get_dynamical_correlator: T>0 is not implemented for "
                 "non-Hermitian Hamiltonians")
+        if submode=="EX":
+            from .. import dcex
+            return dcex.thermal_correlator(self,name,T,**kwargs)
+        if submode in ("KPM","TD","ROOTN"): # the kernels of T=0
+            return thermaldynamics.correlator(
+                    thermaldynamics.Ensemble(self,T),A,B,submode,self,**kwargs)
+        kwargs.pop("rtol",None) # of the Krylov solve of CVM at T=0
         from . import eigenblocks
         be = eigenblocks.of_ed(self) # None when H is one block
         if be is not None: # block by block, no dense view of the vectors
