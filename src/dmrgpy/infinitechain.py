@@ -121,6 +121,10 @@ def _warn_if_growth_missed_local_ground_state(e0_fresh, e0_stored):
             RuntimeWarning, stacklevel=3)
 
 
+# The dropped weight of a quench above which evolve_and_measure warns
+QUENCH_DISCARDED = 1e-5
+
+
 def _wrap_terms(op_terms, name):
     out = MultiOperator.__new__(MultiOperator)
     out.name = name
@@ -556,6 +560,8 @@ class Infinite_Many_Body_Chain:
                                       # Schmidt spectra of the two bonds of
                                       # the extracted two-site cell, see
                                       # _measure_cell_asymmetry
+        self._thermal_state = None   # (key, pyitensor.itebd.State) of the
+                                      # last temperature, _itebd_thermal
         self._excitation_env = None  # pyitensor.idmrg_excitations.
                                       # ExcitationEnvironment, lazily built by
                                       # excitation_energies/excitation_gap and
@@ -1121,8 +1127,20 @@ class Infinite_Many_Body_Chain:
         chain.set_verbose(self.verbose)
         return chain
 
-    def vev(self, opname, p, group="C"):
-        """<opname> at site p (0..n_uc-1) of cell-group `group` -- by
+    def vev(self, opname, p=None, group="C", T=0.):
+        """<opname> at site p, or the average of an operator, at temperature
+        T.
+
+        vev(op) with a MultiOperator, a sum of terms on the operators of the
+        chain, each on any number of sites (the current of a bond, a
+        three-spin product, the Hamiltonian itself), is <op>. T > 0 gives
+        the thermal average of the infinite chain, grand canonical with the
+        chemical potential that H contains, by a purified state cooled in
+        imaginary time (`_itebd_thermal`) at the bond dimension maxm. Both
+        run on itensor_version="python" and 3 with either gs_method.
+
+        The rest is on vev(opname, p) at T=0,
+        <opname> at site p (0..n_uc-1) of cell-group `group` -- by
         translational invariance this is identical for every group, `group`
         is accepted purely so callers can write whichever reads most
         naturally (SxL/SxC/SxR all describe the same infinite chain).
@@ -1154,6 +1172,13 @@ class Infinite_Many_Body_Chain:
         no average of the fermions."""
         if group not in ("L", "C", "R"):
             raise ValueError("vev: group must be 'L', 'C' or 'R', got {!r}".format(group))
+        if not isinstance(opname, str):
+            if p is not None:
+                raise ValueError("vev: an operator already names its sites, "
+                                 "so p= is not read")
+            return self._average(opname, T=T)
+        if p is None:
+            raise ValueError("vev: give the site p of the cell")
         if not (0 <= p < self.n_uc):
             raise ValueError("vev: p must be in 0..{} (n_uc-1), got {!r}".format(
                 self.n_uc - 1, p))
@@ -1161,6 +1186,8 @@ class Infinite_Many_Body_Chain:
             self._ensure_ground_state()
             self._pyitensor_sites().site_type(p + 1).matrix(opname)
             return 0j
+        if T != 0:
+            return self._average(self.get_operator(opname, p), T=T)
         if self.itensor_version == "julia_live":
             self._check_julia_live_scope("vev")
             self._ensure_ground_state()
@@ -1202,7 +1229,7 @@ class Infinite_Many_Body_Chain:
             "itensor_version={!r}, gs_method={!r}".format(
                 self.itensor_version, self.gs_method))
 
-    def correlator(self, opname_i, p_i, opname_j, r):
+    def correlator(self, opname_i, p_i, opname_j, r, T=0.):
         """<opname_i(site p_i) opname_j(site p_i + r)>, r measured in
         physical sites (r>=0) -- see pyitensor.idmrg.two_point_correlator/
         pyitensor.vumps.two_point_correlator for the r=0 (same-site)
@@ -1243,6 +1270,11 @@ class Infinite_Many_Body_Chain:
                 "({!r}, {!r}) has odd total fermion parity -- its "
                 "Jordan-Wigner string cannot be closed".format(
                     opname_i, opname_j))
+        if T != 0:
+            cell, p_j = divmod(p_i + r, self.n_uc)
+            return self._average(self.get_operator(opname_i, p_i)
+                                 * self.get_operator(opname_j, p_j, group=cell),
+                                 T=T)
         if self.itensor_version == "julia_live":
             self._check_julia_live_scope("correlator")
             self._ensure_ground_state()
@@ -1281,34 +1313,222 @@ class Infinite_Many_Body_Chain:
             "itensor_version={!r}, gs_method={!r}".format(
                 self.itensor_version, self.gs_method))
 
+    # -- quenches and thermal states (pyitensor/itebd.py) --
+
+    def evolve_and_measure(self, operator=None, nt=1000, dt=1e-2, h=None,
+                           T=0., maxdim=None, cutoff=None, info=False):
+        """Global quench of the infinite chain: (ts, values) with
+        values[n] = <psi(t_n)|operator|psi(t_n)>, t_n = n dt,
+        psi(t) = exp(-i h t)|GS>, and GS the ground state of this chain's
+        own Hamiltonian. Everything is in the thermodynamic limit, with no
+        edge and no recurrence.
+
+        operator: a sum of terms on the operators of the chain (SzC[0],
+        SzC[0]*SzR[0], get_operator(name, i, group=r)), each on any number
+        of sites. The value is that of the sum as it is written, so a term
+        on one site gives the average on that site. A list of operators
+        gives an array of shape (len(operator), nt) from one evolution.
+        h: the Hamiltonian after the quench, written like the one of
+        set_hamiltonian, one term that is repeated in every cell. A term can
+        touch any number of sites here. Default: the chain's own.
+        T: for T > 0 the evolution starts from the thermal state of the
+        chain's own Hamiltonian, and the values are Tr[rho(0) O(t)].
+        For a non-Hermitian h the state is normalized at every time.
+
+        maxdim (default maxm) is the largest bond dimension and cutoff
+        (default self.cutoff) the weight that one truncation may drop. The
+        entanglement grows linearly after a quench, so maxdim sets the time
+        that can be reached. A warning says from which time the dropped
+        weight is above 1e-5. dt is only the time between measurements:
+        the splitting error of the evolution is kept below 1e-6 by substeps.
+
+        info=True returns a dict as third output: "discarded", the weight
+        dropped up to each time; "energy", the energy of h per site, which a
+        Hermitian h conserves, so that its drift is a check; "entropy", the
+        entanglement entropy of a bond; "loschmidt", the rate
+        -log|<psi(0)|psi(t)>|^2/L, whose kinks are the dynamical quantum
+        phase transitions (T=0 only, else None; from a VUMPS ground state
+        that breaks a symmetry it is the rate of that one broken state);
+        "log_norm", log <psi|psi> per site under a non-Hermitian h;
+        "maxdim", "substeps" and "converged".
+
+        The method is iTEBD (pyitensor/itebd.py) on the state of either
+        solver and of either backend, itensor_version="python" or 3."""
+        from .pyitensor import itebd
+        self._refuse_julia_live("evolve_and_measure")
+        if self.hamiltonian is None:
+            raise RuntimeError("Infinite_Many_Body_Chain.evolve_and_measure "
+                               "called before set_hamiltonian")
+        if operator is None:
+            raise ValueError("evolve_and_measure: give the operator")
+        single = not isinstance(operator, (list, tuple))
+        operators = [multioperator.obj2MO(o).op
+                     for o in ([operator] if single else operator)]
+        terms = multioperator.obj2MO(self.hamiltonian if h is None else h).op
+        if maxdim is None:
+            maxdim = self.maxm
+        if cutoff is None:
+            cutoff = self.cutoff
+        sites_uc, n_uc = self._pyitensor_sites(), self.n_uc
+        couplings = itebd.Couplings(terms, sites_uc, n_uc)
+        b = couplings.b
+        if T < 0:
+            raise ValueError("evolve_and_measure: T must be >= 0")
+        if T == 0:
+            state = self._itebd_state(b)
+        else:
+            state = self._itebd_thermal(T, maxdim, cutoff, b=b).copy()
+            if state.b != b:            # the couplings before reach further
+                b = state.b
+                couplings = itebd.Couplings(terms, sites_uc, n_uc, b=b)
+        start = state.copy()
+        observables = [itebd.Observable(o, sites_uc, n_uc, b)
+                       for o in operators]
+        n = couplings.substeps(dt)
+        gates = couplings.gates(-1j * dt / n)
+        n_sites = 2 * b * n_uc              # of two blocks
+        parity = self._cell_parities(1) if self.gs_method == "vumps" else None
+        if self.gs_method == "idmrg":
+            from .pyitensor.idmrg_excitations import cell_parity
+            parity = [cell_parity(sites_uc, n_uc)]
+        parity = None if not parity or parity[0] is None else parity[0]
+        if parity is not None:
+            block = parity
+            for _ in range(b - 1):
+                block = np.kron(block, parity)
+            parity = block
+        state.discarded = state.log_norm = 0.0
+        values = np.zeros((len(observables), nt), dtype=complex)
+        log = dict(discarded=np.zeros(nt), entropy=np.zeros(nt),
+                   energy=np.zeros(nt, dtype=complex), log_norm=np.zeros(nt),
+                   loschmidt=np.zeros(nt) if T == 0 else None)
+        for i in range(nt):
+            if i:
+                state.step(gates, n, cutoff, maxdim, couplings.hermitian)
+            for k, o in enumerate(observables):
+                values[k, i] = o(state)
+            log["discarded"][i] = state.discarded
+            if info:
+                log["entropy"][i] = state.entropy()
+                log["energy"][i] = (state.pair_expectation(couplings.gate_h)
+                                    / (b * n_uc))
+                log["log_norm"][i] = state.log_norm / n_sites
+                if T == 0:
+                    f = itebd.overlap_per_pair(state, start, parity)
+                    log["loschmidt"][i] = -2 * np.log(f) / n_sites
+        late = np.flatnonzero(log["discarded"] > QUENCH_DISCARDED)
+        if late.size:
+            warnings.warn(
+                "evolve_and_measure: from t = {:.3g} on the truncation to "
+                "maxdim={} has dropped a weight above {:g}, so the values "
+                "at later times are not converged: raise maxdim or "
+                "maxm".format(late[0] * dt, maxdim, QUENCH_DISCARDED),
+                RuntimeWarning, stacklevel=2)
+        ts = dt * np.arange(nt)
+        out = (ts, values[0] if single else values)
+        if info:
+            if couplings.hermitian:
+                log["energy"] = log["energy"].real
+            log.update(maxdim=state.maxdim, substeps=n,
+                       converged=not late.size)
+            out += (log,)
+        return out
+
+    def _itebd_state(self, b):
+        """The ground state as an itebd.State with blocks of b cells."""
+        from .pyitensor import idmrg, itebd, vumps
+        state = self._python_state("evolve_and_measure")
+        if self.gs_method == "vumps" and self._state_origin is None:
+            self._warn_unconverged_vumps_state("evolve_and_measure")
+        if self.gs_method == "idmrg":
+            cell, n_cell = idmrg._correlator_cell(state)
+            n_sites = 2 * b * self.n_uc
+            arrays = [np.asarray(idmrg._as_lpr(cell[k % n_cell]))
+                      for k in range(n_sites)]
+            blocks = []
+            for part in (arrays[:n_sites // 2], arrays[n_sites // 2:]):
+                A = part[0]
+                for x in part[1:]:
+                    A = np.tensordot(A, x, axes=([2], [0]))
+                    A = A.reshape(A.shape[0], -1, A.shape[-1])
+                blocks.append(A[:, :, None, :].astype(complex))
+            out = itebd.State(blocks, [
+                np.ones(A.shape[0]) / np.sqrt(A.shape[0]) for A in blocks], b)
+            for _ in range(2):  # the cell is left-canonical, not right
+                out.canonicalize()
+            return out
+        AR, C = np.asarray(state.AR), np.asarray(state.C)
+        return itebd.State.from_mixed_gauge(AR, C, b)
+
+    def _itebd_thermal(self, T, maxdim, cutoff, b=1):
+        """The thermal state of the chain's own Hamiltonian at T > 0 as an
+        itebd.State with blocks of at least b cells: the purified identity,
+        each block with its copy as ancilla, evolved to beta/2 in imaginary
+        time. The state of the last call is kept."""
+        from .pyitensor import itebd
+        key = (self.itensor_version, getattr(self, "_h_token", 0), float(T),
+               maxdim, cutoff, b)
+        if self._thermal_state is not None and self._thermal_state[0] == key:
+            return self._thermal_state[1]
+        couplings = itebd.Couplings(
+            multioperator.obj2MO(self.hamiltonian).op,
+            self._pyitensor_sites(), self.n_uc, b=b)
+        if not couplings.hermitian:
+            raise ValueError("a thermal state of an infinite chain needs a "
+                             "Hermitian Hamiltonian")
+        state = itebd.State.infinite_temperature(couplings.d, couplings.b)
+        n = couplings.substeps(0.5 / T)
+        state.step(couplings.gates(-0.5 / T / n), n, cutoff, maxdim, False)
+        if state.discarded > QUENCH_DISCARDED:
+            warnings.warn(
+                "the thermal state at T = {:.3g} is truncated: maxdim={} "
+                "dropped a weight of {:.2g} on the way from infinite "
+                "temperature: raise maxm".format(T, maxdim, state.discarded),
+                RuntimeWarning, stacklevel=3)
+        self._thermal_state = (key, state)
+        return state
+
+    def _average(self, op, T=0.):
+        """<op> for a MultiOperator on the cells of the chain, each term on
+        any number of sites, in the stored state or in the thermal state."""
+        from .pyitensor import itebd
+        self._refuse_julia_live("vev of an operator or at T > 0")
+        if T < 0:
+            raise ValueError("vev: T must be >= 0")
+        state = (self._itebd_thermal(T, self.maxm, self.cutoff) if T > 0
+                 else self._itebd_state(1))
+        return itebd.Observable(multioperator.obj2MO(op).op,
+                                self._pyitensor_sites(), self.n_uc,
+                                state.b)(state)
+
     # -- readers of the state: profiles, entanglement, correlation length --
 
-    def get_magnetization(self):
-        """(<Sx>, <Sy>, <Sz>) on the sites of the unit cell, an array of
-        shape (3, n_uc), as `Spin_Chain.get_magnetization` gives it per
-        site of a finite chain. For spin sites and spinful fermions (site
-        code 1). `vev` one by one, with its warnings."""
+    def get_magnetization(self, T=0.):
+        """(<Sx>, <Sy>, <Sz>) on the sites of the unit cell at temperature
+        T, an array of shape (3, n_uc), as `Spin_Chain.get_magnetization`
+        gives it per site of a finite chain. For spin sites and spinful
+        fermions (site code 1). `vev` one by one, with its warnings."""
         rows = []
         for p in range(self.n_uc):
             if self.site_types[p] == 1: # S+ = c^dag_up c_dn on this site
-                sp = complex(self.vev("S+", p))
+                sp = complex(self.vev("S+", p, T=T))
                 rows.append((sp.real, sp.imag,
-                             complex(self.vev("Sz", p)).real))
+                             complex(self.vev("Sz", p, T=T)).real))
             else:
                 self._require_site_operator("get_magnetization", "Sz", p)
-                rows.append([complex(self.vev(name, p)).real
+                rows.append([complex(self.vev(name, p, T=T)).real
                              for name in ("Sx", "Sy", "Sz")])
         return np.array(rows, dtype=float).T
 
-    def get_density(self):
-        """The number of particles on each site of the unit cell, summed
-        over the spin on a spinful site: an array of n_uc numbers. Its mean
-        is the filling per site."""
+    def get_density(self, T=0.):
+        """The number of particles on each site of the unit cell at
+        temperature T, summed over the spin on a spinful site: an array of
+        n_uc numbers. Its mean is the filling per site."""
         out = []
         for p in range(self.n_uc):
             name = "Ntot" if self.site_types[p] == 1 else "N"
             self._require_site_operator("get_density", name, p)
-            out.append(complex(self.vev(name, p)).real)
+            out.append(complex(self.vev(name, p, T=T)).real)
         return np.array(out)
 
     def _require_site_operator(self, caller, name, p):
@@ -1637,7 +1857,7 @@ class Infinite_Many_Body_Chain:
         layout every pyitensor site matrix has), which is then split into
         a chain of site tensors by successive SVDs, dropping only singular
         values at zero, so the MPO is exact."""
-        from .pyitensor import idmrg
+        from .pyitensor import itebd
         from .pyitensor.index import Index
         from .pyitensor.tensor import ITensor
         op = multioperator.obj2MO(op)
@@ -1657,30 +1877,14 @@ class Infinite_Many_Body_Chain:
                         "applied identically in every cell, so write every "
                         "factor on the central-cell operators (SxC[i], "
                         "get_operator(name, i))".format(name, site, n_uc - 1))
-            if len(term) == 1:  # a multiple of the identity
-                mats = [np.eye(d, dtype=complex) for d in dims]
-                coef = complex(term[0])
-            else:
-                try:
-                    rel_sites, coef, touched, ferm = idmrg._term_site_matrices(
-                        term, sites_uc, n_uc)
-                except ValueError as exc:
-                    raise ValueError(
-                        "apply_operator: {} -- a parity-odd operator drags a "
-                        "Jordan-Wigner string across every cell to the "
-                        "left, which a per-cell operator cannot "
-                        "hold".format(exc)) from None
-                mats = [None] * n_uc
-                carry = False
-                for k, site in enumerate(rel_sites):
-                    mats[site] = touched[k]
-                    carry = carry != ferm[k]
-                    if carry and k + 1 < len(rel_sites):
-                        for q in range(site + 1, rel_sites[k + 1]):
-                            mats[q] = sites_uc.site_type(q + 1).matrix("F")
-                for p in range(n_uc):
-                    if mats[p] is None:
-                        mats[p] = np.eye(dims[p], dtype=complex)
+            try:
+                coef, mats = itebd.term_on_window(term, sites_uc, n_uc, n_uc)
+            except ValueError as exc:
+                raise ValueError(
+                    "apply_operator: {} -- a parity-odd operator drags a "
+                    "Jordan-Wigner string across every cell to the "
+                    "left, which a per-cell operator cannot "
+                    "hold".format(exc)) from None
             M = mats[0]
             for m in mats[1:]:
                 M = np.kron(M, m)

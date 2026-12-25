@@ -1,5 +1,6 @@
-"""Open quantum systems: the Lindbladian of a chain, its spectrum and its
-steady state (Phase 2 of docs/clik_mps_lindblad_plan.md).
+"""Open quantum systems: the Lindbladian of a chain, its spectrum, its
+steady state (Phase 2 of docs/clik_mps_lindblad_plan.md) and the evolution of
+a density matrix.
 
 The master equation
 
@@ -160,6 +161,68 @@ def _doubled_chain(chain):
     from .manybodychain import Many_Body_Chain
     return Many_Body_Chain([s for s in chain.sites for _ in (0, 1)],
                            itensor_version=version)
+
+
+EVOLVE_STEP = 0.1 # the first TDVP step of evolve_and_measure, in units of
+# 1/rate_unit
+EVOLVE_STEP_TOL = 1e-4 # the distance of the states of one dt with n and 2n
+# TDVP steps, both of norm one, above which n is doubled. The trace does not
+# see this error: from a Neel state, with a subspace expansion before each dt
+# alone, the averages were wrong by 2e-3 at a trace right to 3e-7
+EVOLVE_TRACE_STEP = 1e-5 # a dt that moves the trace by more is repeated
+# with twice the TDVP steps. The truncation moves the trace too, and by more
+# with more steps, so where the repetition does not help the bound is raised
+EVOLVE_MAX_REFINE = 32 # the most TDVP steps, over the first number of them
+EVOLVE_TRACE_TOL = 1e-3 # the total change of the trace above which it warns
+
+
+class EvolutionWarning(RuntimeWarning):
+    """An evolved density matrix is not converged."""
+
+
+def pure_density_arrays(arrays, maxdim, cutoff):
+    """|psi><psi| as the site arrays (left, physical, right) of the doubled
+    chain, ket and bra alternating, from the arrays of psi.
+
+    The ket and the bra are independent, so the Schmidt values of a cut of
+    the doubled chain are the products s_a s_b of those of the two cuts of
+    psi, and the state is truncated by keeping the pairs (a, b) of largest
+    product: at most maxdim, with a dropped weight up to cutoff."""
+    B = [np.asarray(A, dtype=complex) for A in arrays]
+    n = len(B)
+    for i in range(n - 1):                 # left-canonical
+        l, d, r = B[i].shape
+        q, R = np.linalg.qr(B[i].reshape(l*d, r))
+        B[i] = q.reshape(l, d, -1)
+        B[i + 1] = np.tensordot(R, B[i + 1], axes=([1], [0]))
+    B[-1] = B[-1]/np.linalg.norm(B[-1])
+    s = [np.ones(1)]*(n + 1)               # s[i] on the left of site i
+    for i in range(n - 1, 0, -1):          # Schmidt bases of the right part
+        l, d, r = B[i].shape
+        U, x, Vh = np.linalg.svd(B[i].reshape(l, d*r), full_matrices=False)
+        x, U, Vh = x[x > 1e-14*x[0]], U[:, x > 1e-14*x[0]], Vh[x > 1e-14*x[0]]
+        s[i] = x/np.linalg.norm(x)
+        B[i] = Vh.reshape(-1, d, r)
+        B[i - 1] = np.tensordot(B[i - 1], U*x, axes=([2], [0]))
+
+    def pairs(x, y):
+        p = np.outer(x, y).ravel()**2
+        order = np.argsort(-p)
+        kept = p[order]
+        tail = np.cumsum(kept[::-1])[::-1]
+        keep = min(max(1, int(np.count_nonzero(tail > cutoff))), maxdim)
+        return np.unravel_index(order[:keep], (len(x), len(y)))
+    out = []
+    left = pairs(s[0], s[0])
+    for i in range(n):
+        middle = pairs(s[i + 1], s[i])     # after the ket of site i
+        right = pairs(s[i + 1], s[i + 1])
+        ket = B[i][left[0]][:, :, middle[0]]
+        out.append(ket*(left[1][:, None] == middle[1][None, :])[:, None, :])
+        bra = B[i].conj()[middle[1]][:, :, right[1]]
+        out.append(bra*(middle[0][:, None] == right[0][None, :])[:, None, :])
+        left = right
+    return out
 
 
 DT = 2.0 # the first guess of the step between snapshots, in units of
@@ -468,6 +531,251 @@ class Lindblad_Chain():
             # after a change of settings, with the keywords of the last call
             self.get_spectrum(**(kwargs or self._spectrum_kwargs))
         return self._spectrum[2](O, 0)
+
+    def evolve_and_measure(self, operator=None, nt=100, dt=0.1, wf=None,
+                           rho0=None, mode="DMRG", info=False):
+        """(ts, values): values[n] = Tr[O rho(t_n)]/Tr rho(t_n), t_n = n dt,
+        with rho(t) the solution of the master equation.
+
+        operator: O, or a list of operators, which gives an array of shape
+        (len(operator), nt) from one evolution.
+        wf: the pure initial state, rho(0) = |wf><wf| (default: the ground
+        state of the chain). rho0: an operator of the chain instead, the
+        initial density matrix up to its trace: the identity for infinite
+        temperature, or a product of projectors for a product state.
+        A conserved sector of the chain only chooses its ground state: the
+        jumps can leave it, so the evolution is in the full space.
+        mode="ED": the exact evolution of the dense rho, for a small chain.
+
+        On DMRG |rho>> is evolved on the doubled chain by two-site TDVP, at
+        its bond dimension self.doubled.maxm and cutoff, with a subspace
+        expansion before each TDVP step. dt is the time between
+        measurements, and the number n of TDVP steps in it is chosen by two
+        tests. At times that double, the states of n and 2n steps have to
+        agree to EVOLVE_STEP_TOL. In every dt the trace, which the exact flow
+        conserves and nothing here fixes, may change by EVOLVE_TRACE_STEP, or
+        by what the truncation makes of it when more steps do not help. An
+        EvolutionWarning says when it has moved by more than EVOLVE_TRACE_TOL.
+        info=True returns a dict as third output with "trace", Tr rho(t)/Tr
+        rho(0) before the normalization, "step_error", the largest distance
+        of the first test at the n that was kept, "substeps", the last n,
+        "maxdim" and "converged"."""
+        if operator is None:
+            raise ValueError("Lindblad_Chain.evolve_and_measure: give the "
+                             "operator")
+        if wf is not None and rho0 is not None:
+            raise ValueError("Lindblad_Chain.evolve_and_measure: wf= and "
+                             "rho0= exclude each other")
+        single = not isinstance(operator, (list, tuple))
+        operators = [multioperator.obj2MO(o)
+                     for o in ([operator] if single else operator)]
+        if rho0 is not None:
+            rho0 = multioperator.obj2MO(rho0)
+        if mode == "ED" or self.chain.get_mode(mode=mode) == "ED":
+            values, log = self._evolve_ed(operators, int(nt), dt, wf, rho0)
+        elif mode == "DMRG":
+            values, log = self._evolve_dmrg(operators, int(nt), dt, wf, rho0)
+        else:
+            raise ValueError("Lindblad_Chain: unrecognized mode " + repr(mode))
+        out = (dt*np.arange(int(nt)), values[0] if single else values)
+        return out + (log,) if info else out
+
+    def _initial_mps(self, wf, rho0):
+        """|rho(0)>> on the session of the doubled chain."""
+        from . import mpsinterop
+        dc = self.doubled
+        if rho0 is not None:
+            from .mps import MPS
+            one = MPS(dc, cpp_handle=self._identity())
+            return dc.applyoperator(_ket(self.chain, rho0), one).cpp_handle
+        if wf is None:
+            wf = self.chain.get_gs(mode="DMRG")
+        arrays = pure_density_arrays(mpsinterop.export_arrays(wf), dc.maxm,
+                                     dc.cutoff)
+        return mpsinterop.from_arrays(dc, arrays).cpp_handle
+
+    def _stepper(self):
+        """(expand, step) on the session of the doubled chain: a global
+        subspace expansion of psi, and step(psi, z) = (exp(z L)|psi>
+        normalized, the logarithm of its norm) by one TDVP step."""
+        dc = self.doubled
+        hermitian = dc.is_hermitian(self.L)
+        dc._session.set_sweep_params(dc.maxm, dc.nsweeps, dc.cutoff, dc.noise)
+        dc._session.set_mpomaxm(max(dc.maxm, dc.mpomaxm))
+        if dc.itensor_version == 3:
+            from . import cliksession
+            dc._session.set_verbose(dc.verbose)
+            ops = cliksession.Session(dc, hermitian)
+            G = ops.mpo(self.L)
+            ops.centered = cliksession._Centered(ops, G, self.L)
+            return (lambda psi: ops.expand(G, psi),
+                    lambda psi, z: cliksession._step(ops, psi, G, z, 50))
+        from .pyitensor import clik
+        from .pyitensor import backend as bk
+        G = dc._session._mpo(self.L.to_terms())
+
+        def expand(psi):
+            with bk.pad_bonds_suspended():
+                return clik.global_subspace_expand(
+                    G, psi, clik._GSE_ORDER, dc.cutoff, maxdim=dc.maxm,
+                    bond_maxdim=dc.maxm, route="Lindblad evolution")
+        return expand, lambda psi, z: clik._step(
+            psi, G, z, dc.cutoff, dc.maxm, 50, hermitian)
+
+    def _evolve_dmrg(self, operators, nt, dt, wf, rho0):
+        import warnings
+        from .mps import MPS
+        psi = self._initial_mps(wf, rho0)
+        inner, sandwich, mpo = self._algebra()
+        one = self._identity()
+        Os = [mpo(_ket(self.chain, O)) for O in operators]
+        expand, step = self._stepper()
+        psi = MPS(self.doubled, cpp_handle=psi).normalize().cpp_handle
+        start = inner(one, psi)
+        if not abs(start) > 1e-10*np.sqrt(abs(inner(one, one))):
+            raise ValueError("Lindblad_Chain.evolve_and_measure: the initial "
+                             "density matrix has no trace")
+        n = max(1, int(np.ceil(abs(dt)*rate_unit(self.H, self.jumps)
+                               / EVOLVE_STEP)))
+        values = np.zeros((len(Os), nt), dtype=complex)
+        trace, log = np.zeros(nt, dtype=complex), 0.0
+
+        def attempt(psi, before, n):
+            """(state, log of its norm, change of the trace) of one dt"""
+            total = 0.0
+            try:
+                with np.errstate(over="raise", invalid="raise"):
+                    for _ in range(n):
+                        psi, gain = step(expand(psi), dt/n)
+                        total += gain
+                    after = inner(one, psi)*np.exp(total)
+            except (np.linalg.LinAlgError, FloatingPointError, RuntimeError):
+                return None, 0.0, np.inf
+            err = abs(after/before - 1.0)
+            return psi, total, err if np.isfinite(err) else np.inf
+
+        def distance(a, b):
+            if a[0] is None or b[0] is None:
+                return np.inf
+            return np.sqrt(max(0.0, 2.0 - 2.0*inner(a[0], b[0]).real))
+        most, least, step_error = EVOLVE_MAX_REFINE*n, n, 0.0
+        bound = EVOLVE_TRACE_STEP
+        for i in range(1, nt + 1):
+            here = inner(one, psi)
+            trace[i - 1] = here/start*np.exp(log)
+            for k, O in enumerate(Os):
+                values[k, i - 1] = sandwich(one, O, psi)/here
+            if i == nt:
+                break
+            new, used = attempt(psi, here, n), n
+            if i & (i - 1) == 0:            # i = 1, 2, 4, 8, ...
+                finer = attempt(psi, here, 2*n)
+                d = distance(new, finer)
+                while d > EVOLVE_STEP_TOL and 2*n < most:
+                    again = attempt(psi, here, 4*n)
+                    closer = distance(finer, again)
+                    if not closer < 0.5*d and np.isfinite(d):
+                        break               # the truncation, not the step
+                    finer, d, n = again, closer, 2*n
+                least, step_error = n, max(step_error, d)
+                new, used = finer, 2*n
+            while new[2] > bound and used < most:
+                again = attempt(psi, here, 2*used)
+                if not again[2] < 0.5*new[2] and np.isfinite(new[2]):
+                    bound = 2*new[2]        # the truncation again
+                    break
+                new, used = again, 2*used
+                n = used
+            if new[0] is None:
+                raise RuntimeError(
+                    "Lindblad_Chain.evolve_and_measure: a step of dt=%.3g "
+                    "is unstable with %d TDVP steps; reduce dt" % (dt, used))
+            if new[2] < bound/16 and n > least:
+                n = n//2
+            psi, log = new[0], log + new[1]
+        moved = np.flatnonzero(~(np.abs(trace - 1.0) <= EVOLVE_TRACE_TOL))
+        if moved.size:
+            warnings.warn(
+                "Lindblad_Chain.evolve_and_measure: from t = %.3g on the trace "
+                "of the density matrix, which the evolution conserves, has "
+                "moved by more than %g, so the values at later times are not "
+                "converged: raise maxm (now %d) or lower cutoff (now %.1g) of "
+                "the chain before the Lindblad_Chain is built"
+                % (moved[0]*dt, EVOLVE_TRACE_TOL, self.doubled.maxm,
+                   self.doubled.cutoff), EvolutionWarning, stacklevel=3)
+        if step_error > 10*EVOLVE_STEP_TOL:
+            warnings.warn(
+                "Lindblad_Chain.evolve_and_measure: the states of %d and %d "
+                "TDVP steps per dt still differ by %.1g, so the values are "
+                "not converged: raise maxm (now %d) of the chain before the "
+                "Lindblad_Chain is built, or reduce dt"
+                % (least, 2*least, step_error, self.doubled.maxm),
+                EvolutionWarning, stacklevel=3)
+        return values, dict(trace=trace, step_error=step_error, substeps=n,
+                            maxdim=self.doubled.maxm,
+                            converged=not moved.size
+                            and step_error <= 10*EVOLVE_STEP_TOL)
+
+    def _evolve_ed(self, operators, nt, dt, wf, rho0):
+        """The dense rho, L applied as matrix products"""
+        import scipy.sparse as sp
+        from scipy.sparse.linalg import expm_multiply
+        chain = self.chain
+        if getattr(chain, "conserved_sector", None):
+            chain = chain.clone()
+            chain.set_conserved_sector()
+        ed = chain.get_ED_obj()
+
+        def matrix(op):
+            return sp.csr_matrix(ed.get_operator(op))
+        if rho0 is not None:
+            rho = np.asarray(matrix(rho0).todense(), dtype=complex)
+        else:
+            v = self._ed_vector(wf)
+            rho = np.outer(v, v.conj())
+        D = len(rho)
+        I = sp.identity(D, format="csr")
+        L = sp.csr_matrix((D*D, D*D), dtype=complex)
+        if self.H is not None and not (np.isscalar(self.H) and self.H == 0):
+            H = matrix(self.H)
+            L = L - 1j*(sp.kron(H, I) - sp.kron(I, H.T))
+        for J in self.jumps:
+            J = matrix(J)
+            JJ = J.conj().T @ J
+            L = L + (sp.kron(J, J.conj()) - 0.5*sp.kron(JJ, I)
+                     - 0.5*sp.kron(I, JJ.T))
+        if not abs(np.trace(rho)) > 1e-10*np.linalg.norm(rho):
+            raise ValueError("Lindblad_Chain.evolve_and_measure: the initial "
+                             "density matrix has no trace")
+        rho = rho/np.trace(rho)
+        if nt > 1:
+            series = expm_multiply(sp.csr_matrix(L), rho.ravel(), start=0.0,
+                                   stop=dt*(nt - 1), num=nt, endpoint=True)
+        else:
+            series = rho.ravel()[None]
+        trace = np.array([np.trace(r.reshape(D, D)) for r in series])
+        values = np.zeros((len(operators), nt), dtype=complex)
+        for k, O in enumerate(operators):
+            row = np.asarray(matrix(O).T.todense()).ravel()  # Tr(O rho)
+            values[k] = series @ row/trace
+        return values, dict(trace=trace, step_error=0.0, substeps=0, maxdim=D,
+                            converged=True)
+
+    def _ed_vector(self, wf):
+        """The state wf (default: the ground state) as a vector of ED"""
+        if wf is None:
+            wf = self.chain.get_gs(mode="ED")
+        if hasattr(wf, "v"):
+            v = np.asarray(wf.v).ravel()
+            cols = getattr(wf.MBO, "_sector_cols", None)
+            if cols is not None:        # to the full space
+                v = wf.MBO.sector_embed(v)
+        elif hasattr(wf, "cpp_handle") or hasattr(wf, "jlmps"):
+            raise ValueError("Lindblad_Chain.evolve_and_measure: mode=\"ED\" "
+                             "takes a state of get_gs(mode=\"ED\")")
+        else:
+            v = np.asarray(wf)
+        return v.ravel()/np.linalg.norm(v)
 
     def _krylov_run(self, nk, dt, substeps, alpha, gram_tol, seed, start,
                     exact_residuals):

@@ -367,6 +367,22 @@ reduction to the existing finite-chain KPM stack, see below)
 Conserved sectors are not available for infinite chains: the class has
 no `set_conserved_sector`.
 
+**Quenches and thermal averages (`pyitensor/itebd.py`).**
+`evolve_and_measure` and the `T=` of `vev`, `correlator`,
+`get_magnetization` and `get_density` run iTEBD on dense arrays, for both
+backends and both `gs_method`s, since `_itebd_state` reads the stored ground
+state as arrays. `Couplings` groups the cells that a term spans into a block,
+so that H is a sum of matrices on two neighboring blocks, and refuses a block
+of more than 64 states. `State` is a period of two blocks in right-canonical
+form with Schmidt values, updated as Hastings does. A step is the
+fourth-order splitting S6 of Blanes and Moan. A gate that is not unitary, in
+imaginary time or under a non-Hermitian H, spoils the canonical form, so
+`canonicalize` restores it after each step from the two fixed points of the
+transfer matrix. A thermal state is the purified identity, each block with
+its copy as an ancilla index that no gate touches, so the Jordan-Wigner
+strings stay on the physical index alone. The checks of a run are the dropped
+weight, which warns above `QUENCH_DISCARDED`, and the energy drift.
+
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`
 rather than falling back silently (there's no ED oracle for an infinite
@@ -5324,6 +5340,16 @@ The seeded Lindblad starts (`product_mps`) are the same on both. `krylov_spectru
 sends the sweep parameters, because the witness probe leaves the session
 at a bond dimension of 8: in the other order the whole v3 evolution ran
 at 8 and the levels were 1e-3 off.
+
+`Lindblad_Chain.evolve_and_measure` evolves one density matrix with the same
+steps. The pure initial state goes to the doubled chain as arrays
+(`lindblad.pure_density_arrays`), whose Schmidt values are the products of
+those of the ket and the bra. A bond of the chain is a coupling of second
+neighbors on the doubled chain, which two-site TDVP does not reach from a
+product state, so a global subspace expansion comes before every TDVP step.
+The trace does not see that error, so the number of steps is chosen by
+comparing the states of n and 2n steps at times that double, and by the change
+of the trace in every `dt`.
 
 Measured on one P-core, BLAS at one thread, nk=20, wall time of the whole
 call (v3 / `"python"`): Heisenberg spin 1/2, maxm=32, dt=0.5, n=12 5.5 s /

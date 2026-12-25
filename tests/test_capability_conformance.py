@@ -603,7 +603,62 @@ def r_infinite_entanglement():
     return np.array([0.5, 0.5, np.log(2), 1 / np.log(3), 0, 0, 0])
 
 
+def _infinite_ising(backend, g):
+    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=backend)
+    ic.maxm = 30
+
+    def h(g):
+        return -4 * ic.SxC[0] * ic.SxR[0] - 2 * g * ic.SzC[0]
+    ic.set_hamiltonian(h(g))
+    return ic, h
+
+
+def _ising_modes(g):
+    k = np.pi * (np.arange(1000) + 0.5) / 1000
+    return (2 * np.sqrt(1 + g * g - 2 * g * np.cos(k)),
+            np.arctan2(np.sin(k), g - np.cos(k)))
+
+
+def p_infinite_thermal(backend):
+    """Energy and transverse magnetization of the Ising chain at T = 0.5."""
+    ic, _ = _infinite_ising(backend, 1.5)
+    return [ic.vev(ic.hamiltonian, T=0.5), 2 * ic.vev("Sz", 0, T=0.5)]
+
+
+def r_infinite_thermal():
+    e, a = _ising_modes(1.5)
+    return [-np.mean(e * np.tanh(e)) / 2, np.mean(np.cos(a) * np.tanh(e))]
+
+
+def p_infinite_quench(backend):
+    """The magnetization after a quench of the field from 2.5 to 0.5."""
+    ic, h = _infinite_ising(backend, 2.5)
+    return ic.evolve_and_measure(2 * ic.SzC[0], h=h(0.5), nt=4, dt=0.3)[1]
+
+
+def r_infinite_quench():
+    a, (e, b) = _ising_modes(2.5)[1], _ising_modes(0.5)
+    phase = np.cos(2 * np.outer(0.3 * np.arange(4), e))
+    return np.mean(np.cos(a - b) * np.cos(b)
+                   - np.sin(a - b) * np.sin(b) * phase, axis=1)
+
+
+def p_lindblad_evolution(backend):
+    """A spin chain pumped at one end, from its ground state."""
+    from dmrgpy.lindblad import Lindblad_Chain
+    sc = _spin(backend, n=4)
+    lc = Lindblad_Chain(sc, [0.7 * (sc.Sx[0] + 1j * sc.Sy[0]),
+                             0.4 * sc.Sz[2]])
+    return lc.evolve_and_measure([sc.Sz[0], sc.Sz[3]], nt=4, dt=0.5,
+                                 mode="ED" if backend == ED else "DMRG")[1]
+
+
 PROBES = {
+    "infinite.thermal": Probe(p_infinite_thermal, r_infinite_thermal,
+                              tol=1e-5),
+    "evolution.infinite": Probe(p_infinite_quench, r_infinite_quench,
+                                tol=1e-5),
+    "evolution.lindblad": Probe(p_lindblad_evolution, tol=1e-4),
     "infinite.entanglement": Probe(p_infinite_entanglement,
                                    r_infinite_entanglement, tol=1e-5),
     "gs.energy": Probe(p_gs_energy),

@@ -18,6 +18,8 @@ size they reach:
   error bar. It is built on imaginary-time evolution, on the same page.
 - Exact diagonalization, below: a sum over the eigenstates. Statics and
   dynamics, exact, for small chains. It is the reference for the other two.
+- [An infinite chain](infinite-chains.md#thermal-averages): static averages
+  in the thermodynamic limit.
 
 On this page we use a short spin-1/2 Heisenberg chain:
 
