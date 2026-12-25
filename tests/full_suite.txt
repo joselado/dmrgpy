@@ -690,3 +690,4 @@ tests/test_audit_2026_12_25_spectra.py::test_tdz_names_the_step_when_the_step_is
 tests/test_holes_2026_12_25_dyn.py::test_average_over_a_degenerate_ground_level[_degenerate_spins-python]
 tests/test_holes_2026_12_25_dyn.py::test_thermal_spectrum_from_the_resolvent_submodes[_spins-ROOTN-python]
 tests/test_holes_2026_12_25_dyn.py::test_unpolarized_spin_correlator_of_a_degenerate_ring[python]
+tests/test_audit_2026_12_25_spectra.py::test_charge_response_of_a_set_charge_density_wave[python-TD-TEBD-5.0-0.1]
