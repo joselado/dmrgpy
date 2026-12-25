@@ -1592,7 +1592,7 @@ class Chain
             for (int sw=1;sw<=sweeps.nsweep();sw++)
                 sp.push_back({sweeps.maxdim(sw),sweeps.cutoff(sw),
                               (fresh && sw==1) ? sweeps.noise(1) : 0.0,
-                              dmrg_niter_});
+                              dmrg_niter_,!(fresh && sw==1)});
             announce_solver_scale();
             energy = cbe::dmrg_cbe(wf0_,solver_hamiltonian(H_),sp,cbe_delta_,
                                    true,!verbose_)/hscale_up_;
@@ -1602,7 +1602,9 @@ class Chain
             // the observer records the sweeps for gs_sweep_record(), and
             // prints what ITensor's default one prints
             SweepRecorder obs(wf0_,dmrg_args());
-            energy = fastlocal::dmrg(wf0_,solver_hamiltonian(H_),sweeps,obs,dmrg_args())/hscale_up_;
+            auto args = dmrg_args();
+            args.add("PreconditionFrom",fresh ? 2 : 1);
+            energy = fastlocal::dmrg(wf0_,solver_hamiltonian(H_),sweeps,obs,args)/hscale_up_;
             for (auto& r : obs.record)
                 for (int k=0;k<3;k++) r[k] /= hscale_up_; // energies, see solver_hamiltonian()
             gs_record = obs.record;
@@ -1765,6 +1767,7 @@ class Chain
                   "(see mode.py's own itensor_version==3 guard) -- use "
                   "itensor_version=\"python\" for short chains instead");
         auto A = mpo_from_terms(terms_a);
+        bool fresh = !have_wf0_;
         if (!have_wf0_)
             {
             wf0_ = fresh_start(maxm_);
@@ -1788,7 +1791,9 @@ class Chain
             sweeps1.niter() = dmrg_niter_; // see dmrg_niter_
             // lam is read back from innerC below, so only the state of
             // this solve is used and the unit scale needs no undoing
-            fastlocal::dmrg(wf0_,solver_hamiltonian(Heff),sweeps1,dmrg_args());
+            auto args = dmrg_args();
+            args.add("PreconditionFrom",(fresh && sw==1) ? 0 : 1);
+            fastlocal::dmrg(wf0_,solver_hamiltonian(Heff),sweeps1,args);
             double a_psi = innerC(wf0_,A,wf0_).real();
             // positive, not only nonzero: A=-1 returned the largest
             // eigenvalue and an indefinite A a number that is no eigenvalue
@@ -1871,6 +1876,7 @@ class Chain
         if (!have_H_) throw std::runtime_error("Chain::excited_states called before set_hamiltonian");
         if (!have_wf0_) gs_energy(); // ensure a ground state is available
         auto sweeps = make_sweeps();
+        sweeps.niter() = excited_niter_;
         open_spin_charges(sweeps);
         std::vector<MPS> wfs;
         auto psi0 = wf0_;
@@ -1912,6 +1918,8 @@ class Chain
                 auto args = dmrg_args();
                 args.add("Weight",weight*hscale_up_);
                 psi1 = excited_start(Hs,wfs,sweeps,args);
+                args.add("PreconditionFrom",(has_sector_ && sweeps.nsweep()>1) ? 1 : 2);
+                args.add("Residual",excited_residual_);
                 fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
                 psi1.normalize();
                 found = 0.0;
@@ -16581,8 +16589,18 @@ class Chain
     // -1.7015621 over repeated runs, a 30-site one 1e-6 high. Four steps
     // reach ED to 1e-15 in every repeat, at about 1.5x the sweep cost;
     // three left 2e-9. davidson() still stops early on a residual below
-    // 1e-12, so a converged solve costs no more than before.
+    // 1e-12, so a converged solve costs no more than before. After the
+    // first sweep of a random start the steps are those of
+    // fastlocal::ground_state, with the diagonal of H as preconditioner.
     static constexpr int dmrg_niter_ = 4;
+
+    // The steps of an excited state, and the relative residual at which its
+    // local solves stop: the budget of pyitensor (DAVIDSON_NITER_PENALIZED).
+    // With 4 steps the higher levels of a 4-site Hubbard chain with random
+    // couplings came out 1e-5 to 5e-3 too high. With the stop, 8 spins take
+    // fewer products than 4 steps did.
+    static constexpr int excited_niter_ = 19;
+    static constexpr double excited_residual_ = 1e-8;
 
     Sweeps
     make_sweeps(int ns, int maxdim) const
