@@ -100,6 +100,10 @@ ELASTIC_MEAN = 1e-6
 # An inelastic weight below this part of <B^dag B> is the error of the solves
 # (B a conserved quantity, a field on a product state): nothing is missing.
 INELASTIC_FLOOR = 1e-8
+# How far above the ground state of the reference sector, in units of the
+# energy scale of H, the state of the chain may end before SECTOR says that
+# it measures another state.
+HELD_TOL = 1e-5
 
 
 def _resolve_operators(self, name, i, j):
@@ -165,17 +169,17 @@ def _check_backend(self):
             "which have non-Hermitian implementations.")
 
 
-def _quantum_numbers(self, clone, sector, conserve, state_charges=False):
+def _quantum_numbers(self, sector, conserve, state_charges=False):
     """Which quantities to conserve, and the reference sector's targets.
 
     Three ways the reference sector gets fixed, in order of directness:
     the caller passes it, the chain already has one set (the natural
     workflow -- solve at fixed filling, then ask for the spectral
-    function there), or it is measured on an unconstrained ground state
-    and rounded. The measurement is a fallback rather than the default
-    path because a genuinely charge-superposed ground state has no sector
-    interpretation at all, and rounding one would invent an answer; that
-    case warns loudly instead.
+    function there), or it is measured on the state of the chain, the one
+    every other submode reads, and rounded. The measurement is a fallback
+    rather than the default path because a genuinely charge-superposed
+    state has no sector interpretation at all, and rounding one would
+    invent an answer; that case warns loudly instead.
     """
     offered = chargetk.offered_qn_names(self)
     if not offered:
@@ -227,16 +231,16 @@ def _quantum_numbers(self, clone, sector, conserve, state_charges=False):
             if name not in targets and name in own: targets[name] = own[name]
     missing = tuple(n for n in names if n not in targets)
     if missing:
-        for name, q in zip(missing, _reference_charges(self, clone, missing)):
+        for name, q in zip(missing, _reference_charges(self, missing)):
             targets[name] = _nearest_charge(name, q)
     return tuple(names), targets
 
 
 class _SectorCache(dict):
     """The cache of the sector states of a chain (_sector_states), with the
-    measured charges of its unconstrained ground state beside the entries,
-    so that both are dropped together and only the entries, which hold a
-    clone each, count for _STATE_CACHE_SIZE."""
+    measured charges of its ground state beside the entries, so that both
+    are dropped together and only the entries, which hold a clone each,
+    count for _STATE_CACHE_SIZE."""
 
     def __init__(self):
         super().__init__()
@@ -252,23 +256,26 @@ def _sector_cache(self):
     return cache
 
 
-def _reference_charges(self, clone, names):
-    """<Q> of each quantity of `names` in the unconstrained ground state,
-    solved once for all the operators, sites and channels of a sweep. The
-    names of one call are read off one state: on a degenerate ground state
-    two solves can land in two sectors."""
+def _reference_charges(self, names):
+    """<Q> of each quantity of `names` in the state of the chain, solved for
+    when there is none, and read once per state for all the operators, sites
+    and channels of a sweep.
+
+    It is the state of the chain and not a new solve on a clone: a chain that
+    left a sector and was swept again, or changed its backend, can still hold
+    the state of that sector, and a new solve finds the global ground state,
+    in another one. On a degenerate level two solves differ too."""
+    state = self.get_gs()  # as every other submode reads it
     charges = _sector_cache(self).charges
-    # the clone keeps the sector of the chain, so the state is the lowest in it
-    key = (_reference_key(self, self.conserved_sector or {}), names)
-    if key not in charges:
-        charges[key] = tuple(_measure_charge(self, clone, n) for n in names)
-    return charges[key]
+    held = charges.get(names)
+    if held is None or held[0] is not state:  # ED gives a new object
+        held = (state, tuple(_measure_charge(self, n) for n in names))
+        charges[names] = held
+    return held[1]
 
 
-def _measure_charge(self, clone, name):
-    """<Q> of one quantity, measured on the unconstrained ground state of
-    the clone (never on the caller's own chain, whose cached state this must
-    not disturb)."""
+def _measure_charge(self, name):
+    """<Q> of one quantity in the state of the chain"""
     op = chargetk.charge_operator(self, name)
     if op is None:
         raise ValueError(
@@ -277,7 +284,7 @@ def _measure_charge(self, clone, name):
             "%s operator to measure it with. Say which sector explicitly, "
             "with set_conserved_sector(%s=...) on the chain or sector={%s: "
             "...} on this call." % (name, name, name, repr(name)))
-    return complex(clone.vev(op)).real
+    return complex(self.vev(op)).real
 
 
 def _nearest_charge(name, q):
@@ -287,7 +294,7 @@ def _nearest_charge(name, q):
     if abs(q - target) > 1e-3:
         warnings.warn(
             "get_dynamical_correlator(submode=\"SECTOR\"): the "
-            "unconstrained ground state has <%s> = %.6g, which is not an "
+            "ground state of the chain has <%s> = %.6g, which is not an "
             "integer -- it is a superposition of sectors, and a "
             "sector-resolved correlator of it is not well defined. "
             "Proceeding from the nearest sector, %s=%d; pass sector= "
@@ -470,12 +477,63 @@ def _supplied_state_energy(self):
     read from it, and _poles_for_pair accepts it only if it is that ground
     state, by energy."""
     from . import groundstate
+    if _on_ed(self):
+        if not (self.has_ED_obj
+                and getattr(self.ED_obj, "_injected_state", False)):
+            return None
+        return complex(self.vev(symbolic(self.hamiltonian))).real
     if not groundstate.state_supplied(self): return None
-    generalized = groundstate.generalized_state(self)
     self.get_gs()
-    if generalized and not groundstate.generalized_state(self):
+    if not groundstate.state_supplied(self):
         return None # stale, and now replaced by a solve of H
     return float(np.real(self.e0))
+
+
+def _held_state(self, sector):
+    """(E, supplied): the energy of the state that the chain holds, and
+    whether the caller set it (_supplied_state_energy). None when no state
+    was needed so far, on ED, and for a sector= of this call, which asks for
+    that sector whatever the chain holds."""
+    from . import groundstate
+    e = _supplied_state_energy(self)
+    if e is not None:
+        return e, True
+    if sector is not None or _on_ed(self) or not groundstate.gs_is_current(self):
+        return None
+    return float(np.real(self.e0)), False
+
+
+def _check_held_state(self, held, reference, e0, quiet=False):
+    """Compare the state that the chain holds, held = _held_state(), with
+    the ground state of the reference sector, of energy e0, which is what
+    SECTOR measures. A state of the caller that is another one is refused.
+    A solve that ended above e0 (a start in another block that the sweeps
+    did not leave, for example) is told, beyond the error of its
+    truncation."""
+    if held is None: return
+    from .groundstate import energy_scale
+    e, supplied = held
+    if supplied:
+        if abs(e - e0) > 1e-6*(1.0 + abs(e0)):
+            raise NotImplementedError(
+                "get_dynamical_correlator(submode=\"SECTOR\"): the state set "
+                "on this chain (set_gs()/set_initial_wf()/"
+                "gs_energy_generalized()) has energy %.10g, and "
+                "the ground state of its sector %s, which is what SECTOR "
+                "measures, has %.10g, so it is not that state. Use a submode "
+                "that reads the chain's state: KPM, CVM, CVM_explicit, ROOTN, "
+                "TD, TDZ or EX." % (e, _sector_str(reference), e0))
+        return
+    cert = self.gs_certificate or {}
+    tol = max(HELD_TOL*energy_scale(self, e0), 10*(cert.get("error") or 0.0))
+    if e - e0 > tol and not quiet:
+        warnings.warn(
+            "get_dynamical_correlator(submode=\"SECTOR\"): the state of the "
+            "chain has energy %.10g, and the ground state of the sector %s, "
+            "which is what SECTOR measures, has %.10g: the solve of the chain "
+            "did not reach the ground state, and the other submodes measure "
+            "the state it ended in. Call restart(), or raise nsweeps or maxm."
+            % (e, _sector_str(reference), e0), RuntimeWarning, stacklevel=2)
 
 
 def _supplied_charges(self, names, reference):
@@ -510,17 +568,16 @@ def _supplied_charges(self, names, reference):
 def _prepare(self, name, i, j, sector, conserve):
     """Everything the pipeline needs before any sector is touched: the two
     operators, the clone every sector switch happens on, the reference
-    sector, and the energy of a state the caller set on the chain, if
-    any."""
+    sector, and the energy of the state that the chain holds, if any."""
     A, B = _resolve_operators(self, name, i, j)
     _check_backend(self)
-    e_supplied = _supplied_state_energy(self)
+    e_supplied = _supplied_state_energy(self) # which takes a state set by hand
     clone = self.clone()  # every sector switch happens here, never on the
     # caller's chain: the pipeline ends outside the sector, and that must
     # not be a side effect the caller sees.
-    names, reference = _quantum_numbers(self, clone, sector, conserve,
+    names, reference = _quantum_numbers(self, sector, conserve,
             state_charges=e_supplied is not None)
-    return A, B, clone, names, reference, e_supplied
+    return A, B, clone, names, reference, _held_state(self, sector)
 
 
 def _homogeneous_pairs(self, A, B, names):
@@ -555,7 +612,7 @@ def _algebra(clone):
 
 
 def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
-                    quiet=False, e_supplied=None, **kwargs):
+                    quiet=False, held=None, **kwargs):
     """One charge-homogeneous contribution: the poles of <0|A|n><n|B|0>
     over the states of the single sector B|gs> lands in."""
     from .groundstate import coefficient_scale, energy_scale
@@ -575,15 +632,7 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
         raise
     clone, wf0, wfs, energies, e0 = _sector_states(
         self, clone, reference, target, nex, **kwargs)
-    if e_supplied is not None and abs(e_supplied - e0) > 1e-6*(1.0 + abs(e0)):
-        raise NotImplementedError(
-            "get_dynamical_correlator(submode=\"SECTOR\"): the state set on "
-            "this chain (set_gs()/set_initial_wf()/gs_energy_generalized()) "
-            "has energy %.10g, and "
-            "the ground state of its sector %s, which is what SECTOR "
-            "measures, has %.10g, so it is not that state. Use a submode "
-            "that reads the chain's state: KPM, CVM, CVM_explicit, ROOTN, "
-            "TD, TDZ or EX." % (e_supplied, _sector_str(reference), e0))
+    _check_held_state(self, held, reference, e0, quiet=quiet)
 
     overlap, aMb = _algebra(clone)
     norm0 = complex(overlap(wf0, wf0)).real
@@ -687,7 +736,7 @@ def sector_poles(self, name=None, i=0, j=0, nex=20, sector=None,
     themselves -- to build S(q,w) out of them, say -- needs them attached
     to one identified sector.
     """
-    A, B, clone, names, reference, e_supplied = _prepare(
+    A, B, clone, names, reference, held = _prepare(
         self, name, i, j, sector, conserve)
     pairs = _homogeneous_pairs(self, A, B, names)
     if len(pairs) > 1:
@@ -700,7 +749,7 @@ def sector_poles(self, name=None, i=0, j=0, nex=20, sector=None,
                                      for _, _, q in pairs)))
     Aq, Bq, dqB = pairs[0]
     out = _poles_for_pair(self, clone, names, reference, Aq, Bq, dqB, nex,
-                          quiet=quiet, e_supplied=e_supplied, **kwargs)
+                          quiet=quiet, held=held, **kwargs)
     self._sector_dc_info = out[2]  # readable afterwards without changing
     # the (x,y) return shape every other submode has
     return out
@@ -730,7 +779,7 @@ def sector_lehmann(self, name=None, i=0, j=0, nex=20, sector=None,
     and Sz-2 sectors instead of from one. A channel whose target sector is
     empty adds nothing; EmptyTargetSector is raised when all of them are.
     """
-    A, B, clone, names, reference, e_supplied = _prepare(
+    A, B, clone, names, reference, held = _prepare(
         self, name, i, j, sector, conserve)
     pairs = _homogeneous_pairs(self, A, B, names)
     poles, weights, channels, empty = [], [], [], None
@@ -738,7 +787,7 @@ def sector_lehmann(self, name=None, i=0, j=0, nex=20, sector=None,
         try:
             e, w, ch = _poles_for_pair(self, clone, names, reference, Aq, Bq,
                                        dqB, nex, quiet=quiet,
-                                       e_supplied=e_supplied, **kwargs)
+                                       held=held, **kwargs)
         except EmptyTargetSector as exc:
             empty = exc
             continue

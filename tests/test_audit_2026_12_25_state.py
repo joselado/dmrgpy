@@ -6,7 +6,7 @@ import pickle
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy import cppext, fermionchain, groundstate, spinchain
 
 BACKENDS = ["python", 3]
 
@@ -160,3 +160,45 @@ def test_a_set_state_in_a_wrong_block_is_left_by_the_next_solve(route):
         assert fc.gs_energy() == pytest.approx(e, abs=1e-6)
     else:
         assert fc.gs_energy(reconverge=True) == pytest.approx(e, abs=1e-6)
+
+
+@pytest.mark.parametrize("version,step", [("python", "reconverge"),
+                                          (3, "switch"), (3, "maxm")])
+def test_sector_measures_the_state_that_the_chain_kept(version, step,
+                                                       monkeypatch):
+    """A chain solved at Nf=2 and promoted, where the ground state has three
+    fermions, and swept once more: the spectrum of SECTOR was that of three
+    fermions, also where the chain still held two"""
+    _skip(version)
+    monkeypatch.setattr(groundstate, "BLOCK_PROBES", 0) # keep it at Nf=2
+    n = 5
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = sum(fc.Cdag[i]*fc.C[i+1] for i in range(n-1))
+    fc.set_hamiltonian(h + h.get_dagger()
+                       + 0.7*sum(fc.N[i]*fc.N[i+1] for i in range(n-1))
+                       - 1.2*sum((1 + 0.2*i)*fc.N[i] for i in range(n)))
+    fc.set_conserved_sector(Nf=2)
+    fc.gs_energy()
+    fc.promote_to_dense()
+    fc.gs_energy()
+    if step == "reconverge":
+        fc.gs_energy(reconverge=True)
+    elif step == "maxm":
+        fc.maxm = 40
+    else:
+        fc.setup_python()
+    y = [fc.get_dynamical_correlator(name=(fc.C[1], fc.Cdag[1]), delta=0.2,
+                                     es=np.linspace(-6., 6., 61),
+                                     submode=s)[1] for s in ("SECTOR", "CVM")]
+    assert np.abs(y[0] - y[1]).max() < 1e-3*np.abs(y[1]).max()
+
+
+def test_sector_refuses_a_set_state_on_an_ed_chain():
+    """The highest level of the Sz=0 sector set on an ED chain: the spin
+    spectral function was that of the lowest one"""
+    sc = _spins("python", n=4, mode="ED")
+    w = [x for x in sc.get_excited_states(n=16)[1]
+         if abs(sc.vev(sum(sc.Sz), wf=x)) < 1e-6][-1]
+    sc.set_gs(w)
+    with pytest.raises(NotImplementedError):
+        sc.get_spin_spectral_function(i=1)
