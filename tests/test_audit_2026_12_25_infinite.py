@@ -41,3 +41,12 @@ def test_local_gap_scales_with_the_hamiltonian(window, version):
         for _ in range(2):
             gap = ic.local_excitation_gap(window=window)
             assert np.real(gap)/s == pytest.approx(0.7, abs=1e-3)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_no_order_at_finite_temperature(version):
+    """A chain that orders at T = 0 has <Sx> = 0 at any T > 0"""
+    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=version)
+    ic.set_hamiltonian(-4*ic.SxC[0]*ic.SxR[0] - 0.2*ic.SzC[0])
+    for T in (0.05, 0.04):
+        assert abs(ic.vev("Sx", 0, T=T)) < 1e-6

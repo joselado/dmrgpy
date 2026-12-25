@@ -7466,3 +7466,6 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   from t = 0 on with no warning (10 Heisenberg spins at `maxm=20`: <Sz3 Sz6> =
   -0.0230 for -0.0320). `info` has the new key `start_error`. The numbers do
   not change.
+- `local_excitation_gap` of a chain with couplings below about 1e-6 next to a
+  constant of order one was 6 to 9 times too large; the constant is taken out
+  before the solve (iDMRG of `"python"`, and `window>0` on v3).

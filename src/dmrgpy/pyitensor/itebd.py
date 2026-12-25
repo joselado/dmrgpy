@@ -165,21 +165,24 @@ def _fixed_point(action, x0):
     """(eigenvalue, eigenvector) of largest modulus of a completely positive
     map on D x D matrices, from the guess x0, made Hermitian with trace D."""
     D = len(x0)
-    if D <= 6:
-        M = np.stack([action(e.reshape(D, D)).ravel()
-                      for e in np.eye(D * D, dtype=complex)], axis=1)
-        w, V = np.linalg.eig(M)
-        k = int(np.argmax(np.abs(w)))
-        w, x = w[k], V[:, k].reshape(D, D)
+    # Products from the guess first, at every D. A chain that orders at T = 0
+    # has two leading eigenvalues equal to rounding at low T. The products
+    # keep the symmetry of the thermal state, an eigensolver returns any
+    # mixture of the two eigenvectors.
+    x = x0 / np.linalg.norm(x0)
+    for _ in range(100):
+        y = action(x)
+        w = np.vdot(x, y)
+        if np.linalg.norm(y - w * x) <= 1e-13 * abs(w):
+            break
+        x = y / np.linalg.norm(y)
     else:
-        # the guess is close, so a few products settle most steps
-        x = x0 / np.linalg.norm(x0)
-        for _ in range(8):
-            y = action(x)
-            w = np.vdot(x, y)
-            if np.linalg.norm(y - w * x) <= 1e-13 * abs(w):
-                break
-            x = y / np.linalg.norm(y)
+        if D <= 6:
+            M = np.stack([action(e.reshape(D, D)).ravel()
+                          for e in np.eye(D * D, dtype=complex)], axis=1)
+            w, V = np.linalg.eig(M)
+            k = int(np.argmax(np.abs(w)))
+            w, x = w[k], V[:, k].reshape(D, D)
         else:
             op = spla.LinearOperator(
                 (D * D, D * D), dtype=complex,

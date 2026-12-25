@@ -1691,9 +1691,11 @@ def _lowest_two_eigenvalues(matvec, psi0_stored, dim, niter):
     hr = matvec(r)
     unit = float(np.linalg.norm(hr - r * np.vdot(r, hr)))
     if 0.0 < unit < 0.1:
-        e0, e1 = _lowest_two_eigenvalues(lambda v: matvec(v) / unit,
-                                         psi0_stored, dim, niter)
-        return e0 * unit, e1 * unit
+        # the offset out first: divided by unit it would set the scale
+        mid = float(np.vdot(r, hr).real)
+        e0, e1 = _lowest_two_eigenvalues(
+            lambda v: (matvec(v) - mid * v) / unit, psi0_stored, dim, niter)
+        return mid + e0 * unit, mid + e1 * unit
     psi0 = psi0_stored / np.linalg.norm(psi0_stored)
     e0_c, v_warm = _lanczos_ground_state(matvec, psi0, niter=niter)
     e0 = float(np.real(e0_c))
