@@ -7914,3 +7914,6 @@ the spin does not reach.
   raises a `ValueError`.
 - `get_esr_spectrum(nharm=)` other than 2 with `method="rates"` raises a
   `ValueError`. It was ignored there, since only the Floquet route reads it.
+- `get_kondo_spectrum(order="LL", mode="DMRG")` runs on v3 and `"python"`. It
+  raised `NotImplementedError`. The logarithms beyond third order come from the
+  lowest `nstates` states (16), and the call warns when the others matter.

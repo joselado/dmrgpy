@@ -144,3 +144,22 @@ def test_esr_spectrum_of_a_spin_boson_chain(version):
     a = ref.get_esr_spectrum(f, **kw)[1]
     b = c.get_esr_spectrum(f, mode="DMRG", nstates=8, **kw)[1]
     assert b == pytest.approx(a, abs=1e-3*np.max(np.abs(a)))
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_leading_logs_on_dmrg(version):
+    """order="LL" from the lowest DMRG states against the full eigenbasis,
+    on a chain with a complex H, and with every state of the space"""
+    _skip(version)
+    eV = np.linspace(-6*m, 6*m, 25)
+    for spins, nstates, T, bound in ((("1", "1/2", "3/2"), 24, 0., 1e-6),
+                                     (("1", "1/2", "3/2", "1/2"), 16, 0., 2e-2),
+                                     (("1", "1/2", "3/2", "1/2"), 16, 3., 2e-2)):
+        kw = dict(T=T, Jrho_s=-0.1, U=0.3, order="LL")
+        a = _spins("python", spins).get_kondo_spectrum(eV, **kw)[1]
+        c = _spins(version, spins)
+        c.maxm, c.nsweeps = 60, 20
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            b = c.get_kondo_spectrum(eV, mode="DMRG", nstates=nstates, **kw)[1]
+        assert b == pytest.approx(a, abs=bound*np.nanmax(np.abs(a)))

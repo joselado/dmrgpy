@@ -23,12 +23,6 @@ def test_mistyped_mode_with_LL_is_a_value_error_naming_the_modes():
         sc.get_kondo_spectrum(np.linspace(-1, 1, 3), mode="ed", order=3)
 
 
-def test_LL_on_DMRG_is_still_not_implemented():
-    sc = chain()
-    with pytest.raises(NotImplementedError, match="mode=\"ED\" only"):
-        sc.get_kondo_spectrum(np.linspace(-1, 1, 3), mode="DMRG", order="LL")
-
-
 @pytest.mark.parametrize("n_gs", [0])
 def test_n_gs_is_checked_before_anything_is_built(monkeypatch, n_gs):
     from dmrgpy.kondospectrumtk import stepfunctions, taskkondo, edkondo
