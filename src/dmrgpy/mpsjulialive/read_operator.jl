@@ -25,6 +25,8 @@ end
 
 function toMPO(ls,sites)
 	ampo = read_operator(ls)
+	# an operator whose terms all cancelled, which MPO(OpSum) refuses
+	parse(Int,ls[1]) == 0 && return 0.0*identity_mpo(sites)
 	return MPO(ampo,sites)
 end
 

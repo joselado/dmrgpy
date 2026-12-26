@@ -56,23 +56,26 @@ function get_sites_qn(ls::Vector{String}, conserve_nf::Bool,
 end
 
 
-# MPO times MPS on QN sites. mpsalgebra.jl's applyoperator removes the
-# prime of contract()'s output by a second contraction against an identity
-# MPO, which QN indices refuse (both primed indices point out). apply()
-# does contract() and noprime() in one step. It contracts exactly and then
-# truncates ("naive"), since the "densitymatrix" algorithm raises a
-# BoundsError on QN blocks that a product of a few sectors leaves empty.
+# MPO times MPS on QN sites. It contracts exactly and then truncates
+# ("naive"), since the "densitymatrix" algorithm raises a BoundsError on QN
+# blocks that a product of a few sectors leaves empty.
 # A result that is zero, exactly (N on the empty state) or to rounding
 # (the total Sz on an Sz=0 state), is returned untruncated: truncate()
 # raises on it, with no blocks at all or with a norm that is the square
 # root of -4e-17. The untruncated product is exact, only larger.
-function applyoperator(sites::AbstractVector{<:Index{<:AbstractVector}},
-        A, psi0, maxdim, cutoff; alg = "naive")
+applyoperator(sites::AbstractVector{<:Index{<:AbstractVector}}, A, psi0,
+        maxdim, cutoff; alg = "naive") = apply_qn(A, psi0, maxdim, cutoff)
+
+# what a decomposition raises on a tensor without blocks, or on a norm that
+# is the square root of a rounding error
+qn_block_error(e) = e isa DomainError || e isa BoundsError || e isa ArgumentError
+
+function apply_qn(A, psi0, maxdim, cutoff)
   psi1 = apply(A, psi0; alg = "naive", truncate = false)
   try
     return truncate(psi1; maxdim = maxdim, cutoff = cutoff)
   catch e
-    (e isa DomainError || e isa BoundsError || e isa ArgumentError) || rethrow()
+    qn_block_error(e) || rethrow()
     return psi1
   end
 end

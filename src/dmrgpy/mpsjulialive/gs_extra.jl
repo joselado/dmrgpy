@@ -24,8 +24,7 @@ end
 # M|psi>, truncated to maxdim and to the relative cutoff, with plain site
 # indices on the result.
 function gs_extra_apply(M,psi,maxdim,cutoff)
-  return apply(M,gs_extra_clean(psi);maxdim=maxdim,cutoff=cutoff,
-               alg="densitymatrix")
+  return apply_op(M,gs_extra_clean(psi),maxdim,cutoff)
 end
 
 

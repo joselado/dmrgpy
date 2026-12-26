@@ -40,7 +40,15 @@ function apply_op(A,psi0,maxdim,cutoff;alg="densitymatrix")
 	# orthogonalizes its result, since tdvp()/dmrg() require a
 	# well-defined orthogonality center on their input) -- one primitive
 	# instead of two independently-written near-duplicates.
-	return apply(A,psi0;maxdim=maxdim,cutoff=cutoff,alg=alg)
+	# On QN sites a result that is zero to rounding, such as (H-E) on an
+	# eigenstate, has a density matrix without blocks, and "densitymatrix"
+	# raises: apply_qn (sites_qn.jl) takes it.
+	try
+		return apply(A,psi0;maxdim=maxdim,cutoff=cutoff,alg=alg)
+	catch e
+		(hasqns(psi0[1]) && qn_block_error(e)) || rethrow()
+		return apply_qn(A,psi0,maxdim,cutoff)
+	end
 end
 
 

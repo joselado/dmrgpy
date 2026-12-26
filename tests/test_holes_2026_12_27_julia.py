@@ -20,6 +20,30 @@ from _helpers import julia_live_param
 JL = pytest.mark.parametrize("backend", [julia_live_param()])
 
 
+# -- operators that vanish ----------------------------------------------------
+
+def hopping_chain(n, backend, phase=0.):
+    """Fermions with a hopping exp(i phase i)/2, the XX chain at phase 0"""
+    c = fermionchain.Fermionic_Chain(n, itensor_version=backend)
+    h = sum(0.5*np.exp(1j*phase*i)*c.Cdag[i]*c.C[i+1] for i in range(n-1))
+    c.set_hamiltonian(h + h.get_dagger())
+    return c
+
+
+@JL
+def test_operators_that_vanish(backend):
+    """One whose terms cancel is zero and does not change a sum, and H-E is
+    zero on the ground state, in a sector"""
+    c = hopping_chain(4, backend, phase=0.3)
+    c.set_conserved_sector(Nf=2)
+    zero = c.N[1] - c.N[1]
+    assert abs(c.vev(zero)) < 1e-12
+    assert c.vev(c.N[1] + zero) == pytest.approx(c.vev(c.N[1]), abs=1e-12)
+    assert c.is_hermitian(c.hamiltonian)
+    e = c.gs_energy()
+    assert abs(c.vev(c.hamiltonian - e, npow=2)) < 1e-10
+
+
 # -- infinite chains ---------------------------------------------------------
 
 T1, T2, M = np.exp(0.4j), 0.4, 0.3
