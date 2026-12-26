@@ -8005,7 +8005,14 @@ $T=0$, and there must be at most `n_gs`-1 of them: at a truncated `maxm`
 the partner of a member is not at zero (1.5e-9 eV on 9 sites at
 `maxm=10`, where the first version refused the average), and one state of
 a doublet with `n_gs=1` is refused. And a pole the spin reaches below the
-state handed over raises, where $T=0$ warns. Below the bound
+state handed over raises, where $T=0$ warns. Since 2026-12-26
+`get_kondo_spectrum` catches the refusal of a warm sample (`WarmSample`) on
+v3 and `"python"` and runs `thermaltask.thermal_task_dIdV`: the lowest
+eigenstates by `get_excited_states` down to the Boltzmann factor `p_cut`,
+one `TaskKondoSpectrum(excited=True)` on each, and the sums of
+`conductance.py` with weights $e^{-e/k_BT}/Z$. The Ritz states of the ground
+state are never populated, since its tangent space does not hold the
+excitations of an excited state. Below the bound
 the route agrees with `mode="ED"` to about that factor (2e-8 on the 3-site
 chain of the guide at 0.5 K and 10 T, 1.7e-4 at a Boltzmann factor of
 1.3e-4, and 1e-9 at saturation with a factor of $e^{-45}$). A chain too

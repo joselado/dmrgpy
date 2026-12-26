@@ -24,7 +24,8 @@ import numpy as np
 # T>0 here is the temperature of the electrodes only (the thermal steps and
 # the thermal Kondo log of conductance.py), which is the thermal state of
 # the whole problem while kT is far below the lowest excitation; above
-# that the route is edkondo.KondoSpectrum, and the constructor raises.
+# that the constructor raises (WarmSample), and get_kondo_spectrum sums over
+# the occupied eigenstates, each with a space of its own (thermaltask.py).
 #
 # Which Ritz states are eigenstates of PHP is measured, by the residual norm
 # ||(PHP - e)|a>|| the block Krylov returns for each of them. It matters at
@@ -64,6 +65,11 @@ THERMAL_WIDTH = 5.4
 # RESOLVED_SHARE of sigma or of the gap.
 PARTNER_ERROR = 10.
 RESOLVED_SHARE = 0.1
+
+
+class WarmSample(ValueError):
+    """The sample is not in the state (or the n_gs manifold) that a
+    TaskKondoSpectrum runs from: another state is occupied at T."""
 
 
 def zero_window(sigma, gap):
@@ -123,10 +129,15 @@ class TaskKondoSpectrum():
     small bond dimension the space can miss the spin flip, or the exchange
     that moves it, and it is then enlarged. space says which one the
     spectrum was built in and space_check what the check left; None, the
-    default, builds in the plain space with no check."""
+    default, builds in the plain space with no check.
+
+    excited=True says that the state of the chain is one occupied eigenstate
+    of a thermal sum (thermaltask.py), and not the ground state: the states
+    below it are then lines like the others, and nothing is asked of T."""
     def __init__(self, chain, site, nkry=100, kB=8.617333262e-5,
                  degeneracy_tol=1e-9, T=0., n_gs=1, manifold_window=0.,
-                 order=3, broadening=0., member_split=None, emax=None):
+                 order=3, broadening=0., member_split=None, emax=None,
+                 excited=False):
         from .. import taskdmrg
         taskdmrg._check_backend(chain, "get_kondo_spectrum(mode=\"DMRG\")")
         if isinstance(nkry, bool) or not isinstance(nkry, (int, np.integer)) or nkry < 1:
@@ -179,6 +190,7 @@ class TaskKondoSpectrum():
         # energy spread of the state (None: not needed) and the poles it
         # leaves open, see _partners_to_zero
         self.sigma, self.unresolved = None, np.zeros(0)
+        self.excited = bool(excited)
         if np.any((e != 0.) & (np.abs(e) <= broadening)):
             self._partners_to_zero(e, mats, width, broadening, n_gs, member_split)
         # A Ritz energy of P(H-E0)P is the energy of an actual state, so one
@@ -192,7 +204,7 @@ class TaskKondoSpectrum():
         # Krylov space finds it at the bottom of the spectrum, with no
         # matrix element to anything the sums reach (Ne=21 next to an
         # Ne=20 sector 89 meV lower, on 7 orbitals of 20).
-        if np.min(e) < 0.:
+        if np.min(e) < 0. and not self.excited:
             import warnings
             below = np.flatnonzero(e < 0.)
             reached = connected_to_ground_state(mats)
@@ -220,7 +232,7 @@ class TaskKondoSpectrum():
         self.p = np.zeros(self.dim)
         self.p[0] = 1.
         self.Sx, self.Sy, self.Sz = mats
-        if self.T > 0.:
+        if self.T > 0. and not self.excited:
             self._check_cold(mats, n_gs)
 
     def _partners_to_zero(self, e, mats, width, broadening, n_gs, member_split):
@@ -319,7 +331,7 @@ class TaskKondoSpectrum():
         reached = connected_to_ground_state(mats)[1:]
         partners = rows[np.abs(e[1:]) <= near]
         if len(partners) > n_gs - 1:
-            raise ValueError(
+            raise WarmSample(
                 "get_kondo_spectrum(mode=\"DMRG\", T=%g): %d more state(s) "
                 "lie within %.3g of the ground state, so at this "
                 "temperature the sample is in a manifold of %d states and "
@@ -364,14 +376,14 @@ class TaskKondoSpectrum():
                 "%.0e. Raise nkry, or use mode=\"ED\"."
                 % (self.T, lowest, self.nkry, self.residual[k], floor,
                    np.exp(-floor / kT), THERMAL_OCCUPATION))
-        raise ValueError(
+        raise WarmSample(
             "get_kondo_spectrum(mode=\"DMRG\", T=%g): the lowest "
             "excitation the spin of site %d reaches is %.3g above "
             "the ground state, a Boltzmann factor of %.2g at this "
             "temperature, above %.0e. The DMRG route keeps the "
             "sample in its ground state and only the electrodes at "
             "T, so it is not the thermal spectrum here; use "
-            "mode=\"ED\", or %s."
+            "mode=\"ED\" or itensor_version=\"python\" or 3, or %s."
             % (self.T, self.site, lowest, np.exp(-lowest / kT),
                THERMAL_OCCUPATION, bound))
 
@@ -406,7 +418,8 @@ class TaskKondoSpectrum():
         w = sum(np.abs(M[:, 0]) ** 2 for M in (self.Sx, self.Sy, self.Sz))
         total = max(float(np.sum(w)), 1e-300)
         width = max(float(np.max(np.abs(self.e))), 1e-300)
-        window = (self.e > 0.) & (self.e <= emax) & (w > 1e-14 * total)
+        window = ((self.e != 0. if self.excited else self.e > 0.)
+                  & (self.e <= emax) & (w > 1e-14 * total))
         loose = window & (self.residual > CONVERGED_RESIDUAL * width)
         if self.T > 0. and loose.any():
             # a thermal step does not resolve poles closer than its width.

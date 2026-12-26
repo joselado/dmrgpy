@@ -7489,3 +7489,14 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   `"python"`. It raised NotImplementedError. The curve is within 4e-3 of the
   peak of the exact one on its windows at `kpm_scale` 0.7 and 0.8 on 8 sites
   (`tests/test_kpm_sector_charged.py`). ED still raises.
+
+## Impurities on superconductors and warm samples, 2026-12-26
+
+These calls raised, or did not exist, and now run. No number of a call that
+ran before has changed.
+
+- `get_kondo_spectrum(mode="DMRG", submode="TASK")` at a temperature where
+  excited states of the sample are occupied, or on a degenerate ground level
+  without `n_gs` at $T>0$, raised a `ValueError`. On v3 and `"python"` it now
+  sums over the occupied eigenstates, at second and third order, and warns.
+  `julia_live` raises as before.

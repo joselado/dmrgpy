@@ -308,16 +308,20 @@ class KondoSpectrumMixin():
               temperature of the electrodes, as mode="ED" does, and keeps
               the sample in its ground state (or in the n_gs manifold),
               which is the thermal state while kT is far below the lowest
-              excitation: the call raises ValueError when the Boltzmann
-              factor of the lowest pole above the ground state exceeds
-              taskkondo.THERMAL_OCCUPATION (1e-3), and mode="ED" is then
-              the route. The check sees the states the spin of the site
-              reaches from the ground state, not the others. It also
-              raises when that lowest pole is not converged in nkry (a
-              Ritz energy is an upper bound, so the excitation could be
-              lower), when more states lie within 1e-3 kT of the ground
-              state than n_gs declares, and when the spin reaches a state
-              below the one DMRG converged to.
+              excitation. When the Boltzmann factor of the lowest pole
+              above the ground state exceeds taskkondo.THERMAL_OCCUPATION
+              (1e-3), or more states lie within 1e-3 kT of the ground state
+              than n_gs declares, the call sums over the occupied
+              eigenstates instead (thermaltask.thermal_task_dIdV, "python"
+              and 3), each one solved by DMRG and with its own tangent
+              space, down to the Boltzmann factor p_cut (1e-3), and warns
+              with their number; above thermaltask.MAX_STATES of them it
+              raises, and so does "julia_live". The check sees the states
+              the spin of the site reaches from the ground state, not the
+              others. The call raises when that lowest pole is not converged
+              in nkry (a Ritz energy is an upper bound, so the excitation
+              could be lower), and when the spin reaches a state below the
+              one DMRG converged to.
 
         Returns (eV, dIdV)."""
         if order not in (2, 3, "LL"):
@@ -469,6 +473,7 @@ class KondoSpectrumMixin():
                              "the degenerate ground-state manifold to "
                              "average over, got %r" % (n_gs,))
         implicit = submode is None
+        split_of = [None] # the split of the n_gs members, read by terms()
         if submode is None:
             # TASK wherever it exists (taskdmrg.BACKENDS: "python", 3 and
             # "julia_live"): exact at saturation, no grids to choose, and
@@ -493,17 +498,19 @@ class KondoSpectrumMixin():
             unused = sorted(k for k, v in (("delta", delta), ("es", es),
                     ("dt2", dt2), ("n_t2_half", n_t2_half), ("dtau", dtau),
                     ("n_tau_half", n_tau_half)) if v is not None)
+            p_cut = dc_kwargs.pop("p_cut", None)
             unused += sorted(dc_kwargs)
+            if p_cut is not None and not T > 0.:
+                unused.append("p_cut (at T=0)")
             if unused:
                 raise TypeError(
                     "get_kondo_spectrum(mode=\"DMRG\", submode=\"TASK\") "
-                    "takes nkry and n_gs only, it sums the poles exactly "
-                    "with no frequency or time grid; got "+", ".join(unused)
+                    "takes nkry, n_gs and, at T>0, p_cut only, it sums the "
+                    "poles exactly with no frequency or time grid; got "+", ".join(unused)
                     +(". TASK is the default on itensor_version in %s; "
                       "pass submode=\"KPM\" (or another correlator submode) "
                       "for the correlator and two-time route these grids "
                       "belong to" % (_task_backends(),) if implicit else ""))
-            member_split = None # set below for n_gs>1, read by terms()
             Fb = None
             if T > 0. and order == 3:
                 # the thermal Kondo log, tabulated once for every member
@@ -525,7 +532,7 @@ class KondoSpectrumMixin():
                                            T=T, n_gs=n_gs,
                                            manifold_window=Gamma0 if n_gs > 1 else 0.,
                                            order=order, broadening=Gamma0,
-                                           member_split=member_split,
+                                           member_split=split_of[0],
                                            emax=(np.max(np.abs(eV))
                                                  if len(eV) else None))
                     ks.warn_space()
@@ -593,7 +600,36 @@ class KondoSpectrumMixin():
                             Gamma0=Gamma0, mode="DMRG", submode=submode,
                             delta=delta, es=es, **dc_kwargs)
                 return dIdV
-        if n_gs == 1: return eV, terms() # the single converged state
+        if submode == "TASK" and T > 0.:
+            from .taskkondo import WarmSample
+            try:
+                return eV, self._kondo_terms_average(terms, n_gs, submode,
+                                                     split_tol, split_of)
+            except WarmSample:
+                # an excited state is occupied: the sum over the occupied
+                # eigenstates, each with a tangent space of its own
+                if getattr(self, "_session", None) is None:
+                    raise # julia_live has no session to set a state on
+                import warnings
+                from .thermaltask import thermal_task_dIdV
+                out, n = thermal_task_dIdV(
+                    self, eV, site, Jrho_s, T, U=U, T0=T0, omega0=omega0,
+                    Gamma0=Gamma0, order=order, kB=kB, nkry=nkry,
+                    p_cut=p_cut, stacklevel=4)
+                warnings.warn(
+                    "get_kondo_spectrum(submode=\"TASK\", T=%g): excited "
+                    "states of the sample are occupied at this temperature, "
+                    "so dI/dV is the thermal sum over the lowest %d "
+                    "eigenstates, each solved by DMRG (p_cut sets where the "
+                    "sum ends)" % (T, n), RuntimeWarning, stacklevel=3)
+                return eV, out
+        return eV, self._kondo_terms_average(terms, n_gs, submode, split_tol,
+                                             split_of)
+    def _kondo_terms_average(self, terms, n_gs, submode, split_tol, split_of):
+        """terms() on the ground state, or its average over the n_gs
+        states of the ground manifold. split_of is a list that terms()
+        reads the spread of the energies of the members from."""
+        if n_gs == 1: return terms() # the single converged state
         # n_gs>1: equal-weight average over an orthonormal basis of the
         # manifold, mode="ED"'s T->0+ limit (edkondo.KondoSpectrum). Every
         # term is linear in the ground-state density matrix, so the
@@ -630,7 +666,7 @@ class KondoSpectrumMixin():
                 "ED). mode=\"ED\" averages the degenerate manifold at T=0 "
                 "on its own." % (self.itensor_version,))
         import warnings
-        from .. import groundstate
+        from .thermaltask import states_in_turn
         gs0 = self.get_gs() # the solved state, put back afterwards
         e0 = self.gs_energy()
         if submode == "TASK":
@@ -644,7 +680,7 @@ class KondoSpectrumMixin():
             raise RuntimeError("n_gs=%d: get_excited_states returned only %d "
                                "independent states" % (n_gs, len(members)))
         split = np.max(np.abs(np.real(np.asarray(energies)) - e0))
-        member_split = float(np.ptp(np.real(np.asarray(energies))))
+        split_of[0] = float(np.ptp(np.real(np.asarray(energies))))
         if split > split_tol:
             warnings.warn(
                 "get_kondo_spectrum(n_gs=%d): a member of the averaged "
@@ -653,7 +689,7 @@ class KondoSpectrumMixin():
                 "the T->0+ average over a degenerate manifold, so this is "
                 "not a T=0 average unless those states are meant to be "
                 "degenerate." % (n_gs, split, split_tol), RuntimeWarning,
-                stacklevel=3)
+                stacklevel=4)
         # set_gs() marks each member as injected, so the first correlator
         # of terms() hands it to the session unswept, where KPM and TD read
         # it, and gives it its own energy <wf|H|wf> as self.e0, which is
@@ -671,19 +707,11 @@ class KondoSpectrumMixin():
         #
         # The chain's state is restored as a unit afterwards: wf0, e0,
         # computed_gs, the solver key and the injection mark, plus the
-        # session's own state. Restoring wf0 alone left gs_energy() on the
-        # last member's energy (finding 14).
-        snapshot = (self.wf0, self.e0, self.computed_gs,
-                    getattr(self, "_gs_solver_key", None),
-                    getattr(self, "_gs_injected", None),
-                    getattr(self, "_gs_supplied", False))
+        # session's own state (thermaltask.states_in_turn). Restoring wf0
+        # alone left gs_energy() on the last member's energy (finding 14).
         total = 0.
-        try:
+        with states_in_turn(self):
             for wf in members:
                 self.set_gs(wf)
                 total = total + terms()
-        finally:
-            (self.wf0, self.e0, self.computed_gs, self._gs_solver_key,
-             self._gs_injected, self._gs_supplied) = snapshot
-            session.set_wavefunction(groundstate.detached_copy(gs0).cpp_handle)
-        return eV, total/len(members)
+        return total/len(members)
