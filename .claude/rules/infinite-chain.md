@@ -381,8 +381,9 @@ superseded reasoning rather than deleting it.
 ## iDMRG on `itensor_version=3`
 
 `gs_method="idmrg"` covers a cell of 1 or 2 sites and needs `maxiter` of at
-least 2. `infinitechain.gs_energy` checks both before either backend
-(NotImplementedError and ValueError). The C++ guards behind it are throws;
+least 2. On a larger cell the setter of `gs_method` takes "vumps" and warns, so
+no reader sees "idmrg" there, and `infinitechain.gs_energy` checks `maxiter`
+before either backend (ValueError). The C++ guards behind it are throws;
 as ITensor's `Error()` they aborted the process on v3. Do NOT leave a check
 of the public input to the C++ alone
 (`test_audit_2026_12_23_cpp10.py::test_idmrg_refuses_what_it_cannot_solve`).
@@ -569,6 +570,24 @@ NOT drop the string of the odd sector
 - `kpm_finite` refuses a window that `mode.py` would send to ED
   (`::test_kpm_finite_refuses_a_window_that_dmrg_cannot_solve`).
 
+## Terms on many sites and the window of any state (2026-12-26)
+
+- A term is one pending channel per site that it passes, with the matrix of
+  each of these sites in `mats_mid` (`idmrg._classify_terms`,
+  `idmrg_classify_terms`): Id, F where the string is open, or the operator of
+  the term. Its reach decides the solver, not the number of its operators
+  (`test_holes_2026_12_26_infinite.py::test_cluster_ising_chain`,
+  `::test_three_site_terms_in_real_time`).
+- `td_dynamical_correlator` and `local_excitation_gap` of a VUMPS state run on
+  `idmrg_window.MixedGaugeState`. Its cell is left-canonical, its frozen right
+  block is right-canonical and the Schmidt matrix between them is diagonal. Do
+  NOT build GR from the left tensors: the right block is then not orthonormal
+  (`::test_window_of_a_vumps_state`).
+- At T > 0 the window evolves with H on the chain minus its transpose on the
+  copy. Do NOT drop the part of the copy: the purification is an eigenstate of
+  the difference only, and with H alone the blocks outside the window would
+  move (`::test_thermal_green_function`, `::test_thermal_spin_correlator`).
+
 ## The window of an iDMRG state (audit of 2026-12-23)
 
 - **The string of a fermionic operator goes through the frozen left
@@ -638,7 +657,8 @@ NOT drop the string of the odd sector
 On v3 the gauge steps of `apply_operator` and `summps`
 (`vx_canonicalize_n1`, `vumps_complete_mixed_gauge`) and the C++ excitation
 functions still form rank-4 tensors: a memory limit, not a wrong number.
-The window refuses the topological phase of the Kitaev chain, the sign of
+The window of an iDMRG state refuses the topological phase of the Kitaev chain
+(the one of a VUMPS state takes it, by a scratch run at mu=1, pairing 0.7), the sign of
 its odd channels on v3 is tested only through the Green function, and its
 vacuum branch doubles the cost. By reading only, with no run that shows it:
 a state whose spare bond directions repeat the physical one has no small
@@ -673,3 +693,27 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   that are equal to rounding at low T, and any mixture of the two gave <Sx> =
   0.5 for 0
   (`test_audit_2026_12_25_infinite.py::test_no_order_at_finite_temperature`).
+  For the same reason the window takes the fixed points that a state in mixed
+  gauge names (`MixedGaugeState.fixed_points`, `idmrg._known_fixed_point`)
+  (`test_holes_2026_12_26_infinite.py::test_window_of_a_chain_that_orders_at_zero_temperature`).
+- The correlation length at T > 0 has two sectors on a fermionic chain: even
+  matrices without a string, and odd ones with F on the physical sites only
+  (`itebd.correlation_radius`). Do NOT read it off the whole spectrum, as at
+  T = 0: there the string is a gauge transformation, at T > 0 it is not. Its
+  state is cut at a hundredth of `cutoff`, since at the default one xi of free
+  fermions at high T was 0.4 per cent off
+  (`::test_thermal_correlation_length`).
+- The blocks of `itebd.py` have the length of the longest coupling, not that of
+  the cell (`itebd.Blocks`), and a period is any even number of them. Do NOT
+  group whole cells: a gate costs the third power of the block dimension
+  (`::test_thermal_state_and_quench_of_a_large_cell`).
+- Two blocks after a gate stay as three factors (`itebd._TwoBlocks`). Their
+  product has the fourth power of the block dimension in entries, so do NOT
+  form it for a block of several sites. It is cut with a sampled range (`itebd._leading_svd`),
+  and the weight that the sample misses counts as discarded
+  (`::test_thermal_average_with_a_long_coupling`).
+- When every start of the last rung of `"python"` failed, up to
+  `vumps._RESCUE_STARTS` random ones follow. The warm start has directions of
+  zero weight when `maxm` is above the bond dimension of the state, and with
+  `vumps_nrestarts=1` it was the only one
+  (`test_holes_2026_12_26_infinite.py::test_one_start_at_a_bond_dimension_above_that_of_the_state`).

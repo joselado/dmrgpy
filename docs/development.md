@@ -371,10 +371,12 @@ no `set_conserved_sector`.
 `evolve_and_measure` and the `T=` of `vev`, `correlator`,
 `get_magnetization` and `get_density` run iTEBD on dense arrays, for both
 backends and both `gs_method`s, since `_itebd_state` reads the stored ground
-state as arrays. `Couplings` groups the cells that a term spans into a block,
-so that H is a sum of matrices on two neighboring blocks, and refuses a block
-of more than 64 states. `State` is a period of two blocks in right-canonical
-form with Schmidt values, updated as Hastings does. A step is the
+state as arrays. `Blocks` cuts the chain into blocks of w sites, with w the
+reach of the couplings in sites, so that H is a sum of matrices on two
+neighboring blocks (`Couplings`), and a block of more than 64 states is
+refused. The size of the unit cell does not enter. `State` is a period of an
+even number of blocks that holds whole cells, in right-canonical form with
+Schmidt values, updated as Hastings does. A step is the
 fourth-order splitting S6 of Blanes and Moan. A gate that is not unitary, in
 imaginary time or under a non-Hermitian H, spoils the canonical form, so
 `canonicalize` restores it after each step from the two fixed points of the
@@ -457,10 +459,9 @@ wrong is what left `itensor_version=3` unable to run a fermionic infinite
 chain at all until 2026-08-22. `multioperator.jordan_wigner()` is the
 *finite*-chain transform: it makes every fermionic operator at site `s`
 carry an explicit `F` on sites `1..s-1`, a string anchored at site 1 of
-the chain. An infinite chain has no site 1, and the strings also break the
-documented "at most 2 distinct sites per term" contract, since each `F`
-factor lands on a site of its own -- so `Chain::idmrg_ground_state`
-rejected any term whose endpoints were not adjacent (the adjacent case
+the chain. An infinite chain has no site 1, and each `F`
+factor lands on a site of its own -- so `Chain::idmrg_ground_state`, which
+then took terms on two sites only, rejected any term whose endpoints were not adjacent (the adjacent case
 happens to survive, because the global string then collapses to exactly
 the correct endpoint-`F` composition with nothing in between, which is why
 the spin-only test suite never noticed). Both backends now thread the
@@ -468,16 +469,20 @@ string themselves, locally and translation-invariantly between each term's
 own two endpoints: `pyitensor/idmrg.py`'s `_term_site_matrices` (which
 always did) and `mpscpp3/chain_session.h`'s `idmrg_classify_terms`, a port
 of it -- fermionic reordering sign, the endpoint `F` factor,
-`IdmrgBond::carry_ferm` (consumed by `idmrg_build_row`, which propagates
-`F` rather than `Id` along that bond's pending channel), and rejection of
-odd total fermion parity. `idmrg_classify_terms` serves
+`IdmrgBond::mats_mid` (the matrices of the sites between the two ends,
+which `idmrg_build_row` puts along that bond's pending channel), and
+rejection of odd total fermion parity. An entry of `mats_mid` is `Id`, `F`
+where the string is open, or the operator that the term has on that site,
+so a term can act on any number of sites, and every reader takes it from
+the automaton. `idmrg_classify_terms` serves
 `Chain::vumps_ground_state` too, so one implementation covers both
 `gs_method`s. Odd-parity terms are additionally caught in
 `infinitechain.py`'s own `_canonicalize_hamiltonian`, on the raw terms
 every backend shares, so that they give the same exception. The C++
-rejection behind it throws. For `gs_method="idmrg"`,
-`infinitechain.gs_energy` also refuses a cell of more than 2 sites and
-`maxiter` below 2 before either backend. Cross-site
+rejection behind it throws. `gs_method="idmrg"` on a cell of more than 2
+sites is out of reach of the growth loop: the setter of `gs_method` takes
+`"vumps"` there and warns. `infinitechain.gs_energy` refuses `maxiter`
+below 2 for iDMRG before either backend. Cross-site
 correlators of fermionic operators are a separate, still-unthreaded code
 path and are refused outright -- see `Infinite_Many_Body_Chain.
 correlator`'s own guard.
@@ -528,21 +533,32 @@ right-bond object through plain `AR` transfer tensors
 (`idmrg._apply_transfer_from_left`, reused as-is) before a final trace
 closure. `Infinite_Many_Body_Chain.vev`/`correlator` dispatch on
 `self.gs_method` to call either `idmrg.py`'s or `vumps.py`'s version
-directly. `local_excitation_gap` remains `gs_method="idmrg"`-only (it
-re-diagonalizes the growing algorithm's own final 2-site effective
-Hamiltonian, which has no VUMPS equivalent; its `window>0` variant is
-additionally `itensor_version="python"`-only, being an explicit prototype
-rather than stable API). `itensor_version=3` mirrors all of this: both
+directly. `local_excitation_gap` diagonalizes the final 2-site effective
+Hamiltonian of the growing algorithm, or for a VUMPS state the same block
+between the environments of its mixed gauge (`idmrg_window.local_gap`).
+`itensor_version=3` mirrors all of this: both
 `gs_method` values support `vev`/`correlator` there
 (`Chain::vumps_onsite_expectation`/`vumps_two_point_correlator` and
 `Chain::idmrg_onsite_expectation`/`idmrg_two_point_correlator`), and
 `local_excitation_gap` at `window=0` maps onto
 `Chain::idmrg_local_excitation_gap`. `excitation_energies`/`excitation_gap`
-are
-the opposite of `vev`/`correlator`: they require `gs_method="vumps"` (see
+take a VUMPS state only (see
 below), since the tangent-space excitation ansatz needs exactly the
 mixed-gauge `{AL,AR,C,GL,GR}` `VUMPSResult` carries, which `IDMRGResult`
-has no equivalent of.
+has no equivalent of. Under `gs_method="idmrg"` they solve an internal copy
+of the chain with VUMPS and warn (`Infinite_Many_Body_Chain._with_vumps`).
+
+**The window on a mixed gauge.** `td_dynamical_correlator` runs the
+kernels of `idmrg_window.py` on an `IDMRGResult` or on a
+`MixedGaugeState`, which has the same attributes: the cell to tile, the
+two environments and the automaton. It is built from center tensors
+between diagonal bond matrices, so the frozen right block is orthonormal
+and the Schmidt matrix of the edge is known. `from_vumps` takes the grouped
+state of either backend, for any cell and reach. `from_thermal` takes the
+purified state of `itebd.py` at T > 0, whose Hamiltonian is H on the chain
+minus its transpose on the copy: the purification is its eigenstate with
+eigenvalue zero, so the blocks outside the window are stationary. Only v3
+with `gs_method="idmrg"` at T = 0 runs the compiled window.
 
 **A confirmed, documented convergence-robustness gap, not fully closed.**
 Plain single-attempt VUMPS from a random initial tensor was confirmed
@@ -1505,11 +1521,8 @@ form a momentum-resolved band `E(k)`, not a single discrete state a
 finite chain has, so `Infinite_Many_Body_Chain.excitation_energies
 (k, n=1)`/`excitation_gap(ks=None)` implement the standard single-mode/
 quasiparticle ansatz (Haegeman et al.), built on top of a **VUMPS**
-ground state's own mixed-gauge `{AL, AR, C, GL, GR}` (requires
-`gs_method="vumps"`, the default -- the opposite requirement from
-`local_excitation_gap`/`td_dynamical_correlator`, which need
-`gs_method="idmrg"` specifically; `vev`/`correlator` work under either
-— see above): a tangent-space vector
+ground state's own mixed-gauge `{AL, AR, C, GL, GR}` (under
+`gs_method="idmrg"` an internal copy is solved by VUMPS, see above): a tangent-space vector
 `|Phi_k(X)> = sum_n e^{ikn} |...A_L A_L B_n(X) A_R A_R...>` with one
 excitation tensor `B(X)` inserted at every unit-cell position, weighted
 by momentum `k`. Multi-site unit cells are handled entirely inside

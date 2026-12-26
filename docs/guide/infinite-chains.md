@@ -45,6 +45,10 @@ At $J_2=0.4$ this chain is dimerized, so its ground state has a period of
 two sites. A one-site cell cannot hold it and the solver does not
 converge. Use the same couplings on a two-site cell for this phase.
 
+A term can act on any number of sites, such as the chirality
+$\mathbf S_0\cdot(\mathbf S_1\times\mathbf S_2)$ or a hopping that depends on
+the density of the site it passes.
+
 Fermionic chains use `Infinite_Many_Body_Chain` with a list of site
 codes: `0` for a spinless fermion (`C`, `Cdag`, `N`) and `1` for a
 spinful site (`Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`). The
@@ -69,7 +73,8 @@ converge.
   bond dimension `maxm` directly in the thermodynamic limit, for any unit
   cell and any range of coupling.
 - `"idmrg"`: infinite DMRG, which grows a finite chain from the center
-  until the energy per site converges. Only `n_uc` of 1 or 2.
+  until the energy per site converges. Only `n_uc` of 1 or 2, and a larger
+  cell is solved by VUMPS, with a warning.
 
 The keywords are:
 
@@ -190,7 +195,9 @@ e = ic.vev(ic.hamiltonian, T=0.5)             # energy per cell at T=0.5
 czz = ic.correlator("Sz", 0, "Sz", 1, T=0.5)  # <Sz_0 Sz_1>
 ```
 
-`get_magnetization` and `get_density` take `T` too. The average is grand
+`get_magnetization` and `get_density` take `T` too, and
+`get_correlation_length(T=0.5)` gives the correlation length of the thermal
+state. The average is grand
 canonical, with the chemical potential that is in $H$. The state is
 $e^{-H/T}$ written as a pure state with one ancilla per site, as in
 [Purification](purification.md), here directly in the thermodynamic limit.
@@ -225,12 +232,12 @@ fermion parities are returned. A level with one more fermion is at the
 momentum $k$ of $\sum_ne^{ikn}c^\dagger_n|\mathrm{GS}\rangle$, and one with
 one fermion less at that of $\sum_ne^{ikn}c_n|\mathrm{GS}\rangle$. So the
 lowest level of a band insulator follows its band, and that of a
-superconductor its quasiparticle energy $E_k$. The calculation needs
-`gs_method="vumps"`, and the couplings can have any finite range. The cell
+superconductor its quasiparticle energy $E_k$. The calculation takes the
+VUMPS state, and the couplings can have any finite range. The cell
 is treated as one site
 here, so the cost grows as the product of its local dimensions. A cheaper and rougher
-estimate, `local_excitation_gap()` with `gs_method="idmrg"`, comes
-out about 10 per cent too high. With `window=2` two more free sites on each
+estimate, `local_excitation_gap()`, comes
+out about 5 per cent too high. With `window=2` two more free sites on each
 side are kept, and it is closer.
 
 ## Dynamical structure factor
@@ -252,7 +259,7 @@ factor $\sum_re^{ikr}(\langle O_0O_r\rangle-\langle O\rangle^2)$, so
 `w.sum()/total` is the fraction of the weight in the computed branches.
 When it is close to 1, a single-mode picture is valid at that $k$. In
 `dynamical_structure_factor`, `delta` is a Lorentzian broadening for
-plotting. Both need `gs_method="vumps"`. On a fermionic chain a density or
+plotting. On a fermionic chain a density or
 a spin operator gives the branches of even fermion parity. A fermionic
 operator (`"C"`, `"Cdag"`) gives the single-particle branches, the peaks
 of the spectral function $A(k,\omega)$ measured by ARPES. For `"Cdag"`,
@@ -294,10 +301,7 @@ $\langle O_i(t)O_j\rangle$ and its spectrum in an infinite chain:
 es, ys = ict.kpm_finite("Sx", 0, "Sx", 0, n_window=16,
              window_chain_kwargs=dict(maxm=30, nsweeps=15),
              delta=0.3, es=np.linspace(0, 10, 200))
-ici = infinitechain.Infinite_Spin_Chain(["1/2"])        # the same chain,
-ici.gs_method = "idmrg"                                  # solved by iDMRG
-ici.set_hamiltonian(-4.0*ici.SxC[0]*ici.SxR[0] - 2.0*g*ici.SzC[0])
-ks, omegas, Skw = ici.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
+ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
              dt=0.05, nt=200, maxdim=60, x_values=range(-6, 7),
              ks=np.linspace(-np.pi, np.pi, 41), delta=0.5)
 ```
@@ -313,10 +317,14 @@ ks, omegas, Skw = ici.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
   `delta*nt*dt` is about 5 or more, and a shorter time gives a warning. A
   smaller `delta` then needs a larger `nt`, and a window that holds the
   excitation for that time. Converge
-  `n_window` and `x_values` separately. It needs `gs_method="idmrg"`, and
+  `n_window` and `x_values` separately.
   `connected=True` (default) subtracts $\langle O_i\rangle\langle O_j\rangle$.
   It returns the one-sided Fourier transform, unlike a finite chain, so
-  take the real part of `Skw` for the spectral function.
+  take the real part of `Skw` for the spectral function. With `T=0.5` the
+  average is that of the thermal state at this temperature
+  ([Thermal averages](#thermal-averages)), and `ict.maxm` is the bond
+  dimension of that state. The spectrum then has weight at negative
+  $\omega$ too, smaller by $e^{-|\omega|/T}$.
 
 See `examples/idmrg/td_dynamical_correlator` for both.
 
@@ -379,7 +387,7 @@ f = ict.overlap(flipped)                     # fidelity per site, 0 to 1
 - `overlap(other)`: the fidelity per site, 1 for the same state, the
   infinite-chain version of [Fidelity susceptibility](fidelity.md). On a
   fermionic chain two states that differ by the total fermion parity count
-  as the same state.
+  as the same state. The two chains may use different solvers and backends.
 - `summps(other)`: the direct sum. It is refused for two normalized states,
   which every solved chain has, since a cat state has no uniform MPS.
 

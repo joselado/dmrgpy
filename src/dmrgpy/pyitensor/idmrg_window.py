@@ -120,6 +120,7 @@ import numpy as np
 
 from . import idmrg as _idmrg_mod
 from . import kernels
+from .index import Index
 from .mpscontainer import MPO, MPS
 from .sites.base import is_fermionic
 from .svd import qr_split, svd
@@ -1234,10 +1235,11 @@ class _IWEnv:
         # tensors, identical answer and no chi^4 array allocated at all.
         # See idmrg._TransferChain.
         Es = _idmrg_mod._transfer_chain(self.cell, self.n_cell)
+        left, right = getattr(result, "fixed_points", (None, None))
         self.rho_after, _eta = _idmrg_mod._all_right_fixed_points(
-            Es, self.n_cell)
+            Es, self.n_cell, known=right)
         self.l_before, _eta_l, _scales = _idmrg_mod._all_left_fixed_points(
-            Es, self.n_cell)
+            Es, self.n_cell, known=left)
         self.Y, self.Y_pinv = _right_bond_matrix(
             self.rho_after[self.n_cell - 1])
         self._calibrations = {}
@@ -1271,6 +1273,199 @@ def _window_env(result):
         env = _IWEnv(result)
         result._iw_env = env
     return env
+
+
+# -- the window of a state in mixed gauge ----------------------------------
+
+def _split_block(AC, dims):
+    """The center tensor AC = AL.s' = s.AR (left, physical, right) of a block
+    of sites, s and s' the diagonal positive matrices of its two bonds, as
+    (lefts, rights): one left and one right isometry per site."""
+    def cut(M):
+        U, S, Vh = np.linalg.svd(M, full_matrices=False)
+        k = max(1, int(np.count_nonzero(S > 1e-12 * S[0])))
+        return U[:, :k], S[:k], Vh[:k]
+
+    def polar(M):
+        U, _S, Vh = np.linalg.svd(M, full_matrices=False)
+        return U @ Vh
+    Dl, _, Dr = AC.shape
+    lefts, M = [], AC
+    for d in dims[:-1]:
+        U, S, Vh = cut(M.reshape(M.shape[0] * d, -1))
+        lefts.append(U.reshape(-1, d, U.shape[1]))
+        M = S[:, None] * Vh
+    lefts.append(polar(M.reshape(-1, Dr)).reshape(-1, dims[-1], Dr))
+    rights, M = [], AC
+    for d in dims[:0:-1]:
+        U, S, Vh = cut(M.reshape(-1, d * M.shape[-1]))
+        rights.insert(0, Vh.reshape(Vh.shape[0], d, -1))
+        M = U * S
+    rights.insert(0, polar(M.reshape(Dl, -1)).reshape(Dl, dims[0], -1))
+    return lefts, rights
+
+
+class MixedGaugeState:
+    """A uniform state given by the center tensors of its blocks, with what
+    this module reads off an `IDMRGResult`: the cell to tile and the two
+    environments of the Hamiltonian. The state has to be an eigenstate of
+    that Hamiltonian.
+
+    `blocks` are the tensors AC (left, physical, right) of the consecutive
+    blocks of one period, each between bond matrices that are diagonal and
+    positive, `s` the one on the left of the first block. The period is any
+    number of unit cells. `onsite` and `bonds` are the terms of H as
+    `idmrg._classify_terms` gives them, on the sites `sites_uc`.
+
+    `GL[k]` and `GR[k]` are the environments (channel, ket, bra) on the left
+    and on the right of site k of the period, `W_list` its automaton. The cell
+    is left-canonical and the frozen right block is right-canonical, so the
+    Schmidt matrix of the right edge is `s`, as `_right_bond_matrix`
+    takes it."""
+
+    def __init__(self, blocks, s, sites_uc, n_uc, onsite, bonds):
+        from . import vumps_ms
+        dims = [sites_uc.dim(p + 1) for p in range(n_uc)]
+        lefts, rights = [], []
+        for AC in blocks:
+            here, d = [], 1
+            while d < AC.shape[1]:
+                here.append(dims[(len(lefts) + len(here)) % n_uc])
+                d *= here[-1]
+            L, R = _split_block(AC, here)
+            lefts, rights = lefts + L, rights + R
+        self.sites_uc, self.n_uc = sites_uc, n_uc
+        self.W_bulk = _idmrg_mod._automaton_tensors(onsite, bonds, sites_uc,
+                                                    n_uc)
+        n, D = len(lefts), len(s)
+        # of the transfer of the period, left and right
+        self.fixed_points = (np.eye(D, dtype=complex),
+                             np.diag(s**2).astype(complex))
+        self.W_list = vumps_ms.uniform_automaton(
+            [self.W_bulk[k % n_uc].array for k in range(n)])
+        self.GL, self.GR, _e = vumps_ms.environments(
+            lefts, rights, self.W_list, D, C_cell=np.diag(s).astype(complex))
+        links = [Index(A.shape[0], tags="Link") for A in lefts]
+        self.cell_raw = [
+            ITensor((links[k], sites_uc.si(k % n_uc + 1), links[(k + 1) % n]),
+                    np.asarray(A, dtype=complex))
+            for k, A in enumerate(lefts)]
+        self.cell_list = self.U_list = self.cell_raw
+        self.env_HL, self.env_HL_mpo, self.env_HL_ket, self.env_HL_bra = (
+            self._cap(self.GL[0]))
+        self.env_HR, self.env_HR_mpo, self.env_HR_ket, self.env_HR_bra = (
+            self._cap(self.GR[n - 1]))
+
+    def _cap(self, G):
+        # the channels past those of this bond are the padding of W_list
+        G = np.asarray(G[:self.W_bulk[0].inds[0].dim], dtype=complex)
+        mpo, ket, bra = (Index(m, tags="Link") for m in G.shape)
+        return ITensor((mpo, ket, bra), G), mpo, ket, bra
+
+
+def from_vumps(state, h_intra_op, h_inter_op):
+    """The MixedGaugeState of a grouped VUMPS state (AL, AR, C, sites_uc and
+    n_uc, without the bond directions that carry no weight,
+    `vumps.resolved_state`) under the Hamiltonian it is the ground state
+    of. The cell can have any number of sites, and a coupling any reach."""
+    U, s, Vh = np.linalg.svd(np.asarray(state.C))
+    AC = np.tensordot(np.asarray(state.AL), np.asarray(state.C),
+                      axes=([2], [0]))
+    AC = np.einsum('al,asb,br->lsr', U.conj(), AC, Vh.conj().T, optimize=True)
+    norm = np.linalg.norm(s)
+    onsite, bonds = _idmrg_mod._classify_terms(h_intra_op, h_inter_op,
+                                               state.sites_uc, state.n_uc)
+    return MixedGaugeState([AC / norm], s / norm, state.sites_uc, state.n_uc,
+                           onsite, bonds)
+
+
+def local_gap(state, window=0, niter=300):
+    """`idmrg.local_excitation_gap_windowed` on a MixedGaugeState: the two
+    lowest levels of 2*window+2 free sites around the cut between two cells,
+    between the environments of the ground state. Any number of sites per
+    cell."""
+    n = len(state.W_list)
+    chain = [state.W_list[k % n] for k in range(-window - 1, window + 1)]
+    HL, HR = state.GL[(-window - 1) % n], state.GR[window % n]
+    links = [Index(W.shape[0], tags="Link") for W in chain]
+    links.append(Index(chain[-1].shape[3], tags="Link"))
+    phys = [Index(W.shape[1], tags="Site") for W in chain]
+    ket_l, bra_l = (Index(HL.shape[1], tags="Link") for _ in range(2))
+    ket_r, bra_r = (Index(HR.shape[1], tags="Link") for _ in range(2))
+    pieces = ([ITensor((links[0], ket_l, bra_l), HL)]
+              + [ITensor((links[k], s, s.prime(1), links[k + 1]), W)
+                 for k, (s, W) in enumerate(zip(phys, chain))]
+              + [ITensor((links[-1], ket_r, bra_r), HR)])
+    return _idmrg_mod._gap_of_block(pieces, [ket_l] + phys + [ket_r],
+                                    [bra_l] + [s.prime(1) for s in phys]
+                                    + [bra_r], niter)
+
+
+class _PurifiedSites:
+    """The sites of a purified chain: each site with its copy, and the named
+    operators on the physical one."""
+
+    def __init__(self, sites_uc, n_uc):
+        self._sites = sites_uc
+        self._si = [Index(sites_uc.dim(p + 1)**2, tags="Site")
+                    for p in range(n_uc)]
+
+    def si(self, p):
+        return self._si[p - 1]
+
+    def dim(self, p):
+        return self._si[p - 1].dim
+
+    def site_type(self, p):
+        return _PurifiedSite(self._sites.site_type(p), self._sites.dim(p))
+
+
+class _PurifiedSite:
+    def __init__(self, st, d):
+        self._st, self._d = st, d
+
+    def matrix(self, name):
+        return np.kron(self._st.matrix(name), np.eye(self._d))
+
+
+def from_thermal(state, h_intra_op, h_inter_op, sites_uc, n_uc):
+    """The MixedGaugeState of a purified thermal state (`itebd.State`).
+
+    A purification |rho^(1/2)> is an eigenstate, with the eigenvalue zero, of
+    H on the chain minus H^T on its copy, so what stands outside a window
+    does not evolve and the window works as at T=0. The copy does not act on
+    a correlator: <rho^(1/2)| A exp(-i(H-H^T)t) B |rho^(1/2)> is
+    Tr[rho A(t) B]."""
+    onsite, bonds = _idmrg_mod._classify_terms(h_intra_op, h_inter_op,
+                                               sites_uc, n_uc)
+    eyes = [np.eye(sites_uc.dim(p + 1)) for p in range(n_uc)]
+
+    def on_chain(M, p):
+        return np.kron(M, eyes[p % n_uc])
+
+    def on_copy(M, p):
+        return np.kron(eyes[p % n_uc], M.T)
+    onsite2, bonds2 = [], []
+    for lift, sign in ((on_chain, 1.0), (on_copy, -1.0)):
+        onsite2 += [(p, sign * c, lift(M, p)) for p, c, M in onsite]
+        for b in bonds:
+            a = b["rel_a"]
+            bonds2.append(dict(
+                b, coef=sign * b["coef"], mat_a=lift(b["mat_a"], a),
+                mat_b=lift(b["mat_b"], b["rel_b"]),
+                mats_mid=[lift(M, a + 1 + k)
+                          for k, M in enumerate(b["mats_mid"])]))
+    # physical (i_0 i_1 ..., q_0 q_1 ...) of a block to (i_0 q_0) (i_1 q_1) ...
+    m = state.blocks.w
+    order = [0] + [x for k in range(m) for x in (1 + k, 1 + m + k)] + [1 + 2*m]
+    blocks = []
+    for k, (B, s) in enumerate(zip(state.B, state.s)):
+        dims = state.blocks.site_dims[k * m:(k + 1) * m]
+        T = B.reshape([B.shape[0]] + dims + dims + [B.shape[3]])
+        T = np.transpose(T, order).reshape(B.shape[0], -1, B.shape[3])
+        blocks.append(s[:, None, None] * T)
+    return MixedGaugeState(blocks, state.s[0], _PurifiedSites(sites_uc, n_uc),
+                           n_uc, onsite2, bonds2)
 
 
 # -- Sec. V.1 steps 3-5: shifted overlaps, S(x,t) --------------------------

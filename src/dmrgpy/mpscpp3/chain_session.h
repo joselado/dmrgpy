@@ -389,7 +389,7 @@ struct TdWindowResult
 // (start, kind=0) self-loops via Id and is the only channel a new 2-site
 // term may start from; "F" (accumulator, kind=1) self-loops via Id
 // (picking up onsite terms) and receives completed pending channels;
-// kind=2 is a "pending" channel for a still-open 2-site term, identified
+// kind=2 is a "pending" channel for a still-open multi-site term, identified
 // by (bond_index, r) exactly as in the Python port.
 struct IdmrgChan
     {
@@ -398,16 +398,18 @@ struct IdmrgChan
     int r; // valid iff kind==2
     };
 
-// A classified 2-site term (idmrg.py's "bonds" dict) -- mat_a/mat_b are
+// A classified term on two or more sites (idmrg.py's "bonds" dict), rel_a
+// and rel_b being its first and last one -- mat_a/mat_b are
 // dense, row-major (d*d)-sized operator matrices in the same (in,out)
 // convention as ITensor's own SiteSet::op() (see idmrg_op_dense).
-// carry_ferm: whether a Jordan-Wigner string is open between rel_a and
-// rel_b (set by idmrg_classify_terms, consumed by idmrg_build_row).
+// mats_mid[k] is the matrix on site rel_a+1+k: the term's own operator
+// there, else "F" while a Jordan-Wigner string is open, else Id
+// (set by idmrg_classify_terms, consumed by idmrg_build_row).
 struct IdmrgBond
     {
     int rel_a, rel_b;
     std::vector<Cplx> mat_a, mat_b;
-    bool carry_ferm;
+    std::vector<std::vector<Cplx>> mats_mid;
     Cplx coef;
     };
 
@@ -10278,7 +10280,7 @@ class Chain
 
     // Classifies every term (terms_intra ++ terms_inter, MOTerm's own
     // 1-based sites converted to 0-based here to match idmrg.py's own
-    // arithmetic exactly) into 1-site (onsite) and 2-site (bonds) pieces,
+    // arithmetic exactly) into 1-site (onsite) and multi-site (bonds) pieces,
     // composing multiple same-site operator factors via reversed matrix
     // product exactly like _term_site_matrices does (mats[-1] first,
     // then left-multiplied by each earlier factor in reverse -- i.e. for
@@ -10297,9 +10299,9 @@ class Chain
     //   * an endpoint F factor on any touched site whose own parity differs
     //     from the parity carried in from its left (HTerm::resolve()'s own
     //     need_F);
-    //   * carry_ferm on the resulting 2-site bond, so idmrg_build_row
-    //     propagates F rather than Id along the pending channel spanning
-    //     the term's two endpoints;
+    //   * F rather than Id in mats_mid on the sites between two touched
+    //     ones while the string is open, which idmrg_build_row propagates
+    //     along the pending channel spanning the term's two endpoints;
     //   * rejection of odd total fermion parity, whose string could never
     //     be closed within the unit cell.
     // See _term_site_matrices' own (much longer) docstring for the
@@ -10331,10 +10333,6 @@ class Chain
             std::vector<int> rel_sites;
             for (auto const& kv : by_site) rel_sites.push_back(kv.first);
             std::sort(rel_sites.begin(),rel_sites.end());
-            if (rel_sites.size()>2)
-                throw std::invalid_argument("Chain::idmrg_ground_state: a term touches more than "
-                      "2 distinct sites -- only 1- and 2-site terms are "
-                      "supported");
             std::vector<std::vector<Cplx>> mats;
             std::vector<bool> ferm;
             bool carry = false; // parity carried in from the touched sites to the left
@@ -10361,20 +10359,37 @@ class Chain
                       "closed within the unit cell");
             if (rel_sites.size()==1)
                 onsite.push_back(IdmrgOnsite{rel_sites[0],coef,mats[0]});
-            else if (rel_sites.size()==2)
+            else if (rel_sites.size()>=2)
                 {
-                int a = rel_sites[0], b = rel_sites[1];
+                int a = rel_sites.front(), b = rel_sites.back();
                 if (a>=n_uc)
                     throw std::runtime_error("Chain::idmrg_ground_state: internal error -- "
                           "inter-cell term does not touch the central cell");
-                // carry_ferm: the string is open between the two endpoints
-                // exactly when the first one has odd parity of its own.
-                bonds.push_back(IdmrgBond{a,b,mats[0],mats[1],ferm[0],coef});
+                std::vector<std::vector<Cplx>> mid;
+                bool open_string = ferm[0];
+                size_t next = 1; // the next touched site
+                for (int rel=a+1;rel<b;++rel)
+                    {
+                    int p = rel % n_uc;
+                    if (rel==rel_sites[next])
+                        {
+                        mid.push_back(mats[next]);
+                        if (ferm[next]) open_string = !open_string;
+                        ++next;
+                        continue;
+                        }
+                    if (open_string) { mid.push_back(idmrg_op_dense(p,"F")); continue; }
+                    int d = dim(sites_.si(p+1));
+                    std::vector<Cplx> I((size_t)d*d,Cplx(0,0));
+                    for (int i=0;i<d;++i) I[(size_t)i*d+i] = Cplx(1,0);
+                    mid.push_back(std::move(I));
+                    }
+                bonds.push_back(IdmrgBond{a,b,mats.front(),mats.back(),std::move(mid),coef});
                 }
             }
         }
 
-    // [(bond_index,r), ...] for every 2-site term with a "pending"
+    // [(bond_index,r), ...] for every multi-site term with a "pending"
     // instance active just before absorbing sublattice p -- exactly
     // idmrg.py's own _active_channels_at, same formula/derivation (see
     // that function's own docstring for why "+1").
@@ -10430,9 +10445,8 @@ class Chain
     // left/right channel lists -- a direct translation of
     // _build_automaton's own big if/elif transition-rule chain (see that
     // function's docstring for the derivation of each case), including its
-    // Jordan-Wigner string handling: the last branch (a pending channel
-    // propagating one more site) carries this site's own "F" whenever the
-    // bond it belongs to has carry_ferm set, and plain Id otherwise.
+    // last branch (a pending channel absorbing one more site), which takes
+    // the matrix of that site from the bond's own mats_mid.
     IdmrgAutomatonRow
     idmrg_build_row(int p, int n_uc, std::vector<IdmrgBond> const& bonds,
                      std::vector<IdmrgOnsite> const& onsite,
@@ -10512,8 +10526,10 @@ class Chain
             else if (!l_triv && !r_triv)
                 {
                 if (lch.bond_index==rch.bond_index && rch.r==lch.r-1)
-                    setmat(li,ri,bonds[lch.bond_index].carry_ferm
-                                    ? idmrg_op_dense(p,"F") : eye());
+                    {
+                    auto const& b = bonds[lch.bond_index];
+                    setmat(li,ri,b.mats_mid[b.rel_b-lch.r-b.rel_a]);
+                    }
                 }
             }
         return row;
@@ -13360,8 +13376,11 @@ class Chain
         for (auto const& o : onsite)
             if (!is_identity_multiple(o.mat)) unit = std::max(unit,std::abs(o.coef));
         for (auto const& b : bonds)
-            if (!(is_identity_multiple(b.mat_a) && is_identity_multiple(b.mat_b)))
-                unit = std::max(unit,std::abs(b.coef));
+            {
+            bool constant = is_identity_multiple(b.mat_a) && is_identity_multiple(b.mat_b);
+            for (auto const& m : b.mats_mid) constant = constant && is_identity_multiple(m);
+            if (!constant) unit = std::max(unit,std::abs(b.coef));
+            }
         return (unit > 0.0) ? unit : 1.0;
         }
 

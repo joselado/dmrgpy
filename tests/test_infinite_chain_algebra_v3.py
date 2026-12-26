@@ -86,9 +86,12 @@ def test_overlap_matches_python(D):
     assert f[3] == pytest.approx(f["python"], abs=1e-6)
 
 
-def test_overlap_across_backends_raises():
-    with pytest.raises(ValueError):
-        _tfim(1.5, 1, 3).overlap(_tfim(1.5, 1, "python"))
+def test_overlap_across_backends():
+    """At D=1 and g=1.5 each solver ends in one of two product states, tilted
+    by the angles +-theta from the field with cos(theta) = g/2: the fidelity
+    per site is 1 for the same one and g/2 for two different ones."""
+    f = _tfim(1.5, 1, 3).overlap(_tfim(1.5, 1, "python"))
+    assert min(abs(f - 1.0), abs(f - 0.75)) < 1e-8
 
 
 def _scaled(ic, factor):

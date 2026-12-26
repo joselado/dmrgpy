@@ -298,9 +298,8 @@ def test_overlap_rejects_mismatched_chains():
     two = _field_chain(5.0, "vumps", spins=("1/2", "1/2"))
     with pytest.raises(ValueError, match="unit cells"):
         one.overlap(two)
-    other_method = _field_chain(5.0, "idmrg")
-    with pytest.raises(ValueError, match="gs_method"):
-        one.overlap(other_method)
+    assert one.overlap(_field_chain(5.0, "idmrg")) == (
+        pytest.approx(1.0, abs=1e-6))
     with pytest.raises(TypeError):
         one.overlap(1.0)
 

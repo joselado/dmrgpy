@@ -146,14 +146,13 @@ def test_auto_integrator_in_a_sector(version):
 
 
 @pytest.mark.parametrize("version", BACKENDS)
-@pytest.mark.parametrize("cell,maxiter,error", [(3, 20, NotImplementedError),
-                                                (1, 1, ValueError)])
-def test_idmrg_refuses_what_it_cannot_solve(version, cell, maxiter, error):
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"]*cell, itensor_version=version)
-    ic.gs_method, ic.maxm, ic.maxiter = "idmrg", 4, maxiter
-    ic.set_hamiltonian(sum(ic.SzC[i]*ic.SzC[i+1] for i in range(cell-1))
-                       + ic.SzC[cell-1]*ic.SzR[0] + 0.5*ic.SxC[0])
-    with pytest.raises(error):
+def test_idmrg_refuses_what_it_cannot_solve(version):
+    """One iteration has no energy density. A cell of three sites goes to
+    VUMPS (test_infinite_chain.py)."""
+    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=version)
+    ic.gs_method, ic.maxm, ic.maxiter = "idmrg", 4, 1
+    ic.set_hamiltonian(ic.SzC[0]*ic.SzR[0] + 0.5*ic.SxC[0])
+    with pytest.raises(ValueError):
         ic.gs_energy()
 
 

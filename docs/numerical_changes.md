@@ -7621,3 +7621,39 @@ error of Julia and answer too, and so does `get_kondo_spectrum` with `n_gs`
 above 1. `tevol_method="TEBD"` with an H beyond first neighbors raises
 NotImplementedError, as on `"python"`, and no longer an error of Julia
 (`tests/test_holes_2026_12_26_julia.py`).
+
+### Infinite chains
+
+- `set_hamiltonian` of an infinite chain takes terms on any number of sites, on
+  v3 and `"python"` and with both solvers. A term on three or more sites raised
+  ValueError.
+- `gs_method = "idmrg"` on a cell of more than two sites keeps `"vumps"` and
+  warns. `gs_energy()` raised NotImplementedError.
+- `excitation_energies`, `excitation_gap`, `spectral_weights` and
+  `dynamical_structure_factor` under `gs_method="idmrg"` solve the chain with
+  VUMPS on an internal copy and warn. They raised NotImplementedError.
+- `td_dynamical_correlator` and `local_excitation_gap` run on a VUMPS state,
+  the default, for any cell. They raised NotImplementedError.
+- `td_dynamical_correlator(..., T=)` gives the correlator of the thermal state.
+- `td_dynamical_correlator` on v3 with `gs_method="idmrg"` raises `n_window`,
+  with a warning, when `x_values` reach outside the window. It raised
+  RuntimeError.
+
+- `get_correlation_length` of an infinite chain takes `T`.
+- On `"python"`, VUMPS with `vumps_nrestarts=1` and a `maxm` above the bond
+  dimension that the state needs goes on with random starts. It could
+  raise RuntimeError in every run, where v3 gave the energy.
+- `overlap` of two infinite chains takes chains of different backends and of
+  different `gs_method`, which raised ValueError.
+- The thermal averages and the quench of an infinite chain work on blocks as
+  long as the couplings, and not on whole cells. A cell of more than 64 states
+  raised NotImplementedError. The value of an operator is the mean over all the
+  cells of the period, and `info["entropy"]` is that of the cut between two
+  cells, as before. Numbers move by about the dropped weight.
+- The thermal state and the quench of a coupling longer than one site take
+  only the leading singular values of their large blocks, from a sampled range.
+  Numbers move below the truncation: 4e-10 at a discarded weight of 1e-5, 1e-6
+  at 1e-4.
+
+Nothing else that was returned before changes
+(`tests/test_holes_2026_12_26_infinite.py`).
