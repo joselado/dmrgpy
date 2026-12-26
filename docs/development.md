@@ -3966,6 +3966,24 @@ Notable, deliberate implementation details (not bugs to "fix"):
   `wf=self.wf0` (the common case, see `timedependent.py`'s
   `evolve_and_measure_dmrg()`) would silently corrupt the cached ground
   state itself.
+- `timedependent._evolve_session` holds all the loops of the integrators,
+  and `evolve_and_measure_dmrg` calls it once. For a function `h(t)`,
+  `_evolve_driven` takes the midpoint rule: one step of the same integrator
+  under H(t+dt/2). The Hermitian TDVP routes keep one state of the start
+  expansion over the whole run (`_SplitState`), since a new expansion at every
+  step would restart the count of its steps. ED takes the commutator-free
+  Magnus step of fourth order and halves it until it converges
+  (`edtk/timedependent.driven_series`), and `_DrivenMatrix` builds the matrix
+  of each distinct term of H(t) once.
+- `timedependent._check_evolution` is the certificate of `evolve_and_measure`
+  on v3 and `"python"`. At the first and at the final state it compares one
+  step of `dt` with two of `dt/2`, and with one at 1.25 `maxm` when a bond is
+  full. The step errors are added in phase, so `step_error` is an upper
+  estimate. The truncation errors are added in square. `STEP_TOL` and
+  `TRUNCATION_TOL` were read from random quenches against ED. `submode="TD"` reads the truncation only, on the state after the
+  time that the damping leaves (`_marked_truncation`), and warns above
+  `SERIES_TRUNCATION_TOL`. TDZ takes no check, and
+  `evolution_DC` that of `evolve_and_measure`, off (`_check=False`) under TD.
 - All three session backends implement a real non-Hermitian DMRG
   (`Chain::nhdmrg`, driven by `nhdmrg.py`, exposed as
   `Many_Body_Chain.nhdmrg()`): a port of ITensorNHDMRG.jl's

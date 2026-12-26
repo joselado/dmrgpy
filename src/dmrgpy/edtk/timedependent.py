@@ -34,7 +34,9 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     Bops = [self.MO2matrix(x) for x in (B if many else [B])] # get operators
     Cop = self.MO2matrix(C) # get operator
     ts = np.array([dt*ii for ii in range(nt)]) # times
-    Hop = self.MO2matrix(h) # get Hamiltonian
+    from ..timedependent import driven_hamiltonian
+    driven = driven_hamiltonian(h)
+    if not driven: Hop = self.MO2matrix(h) # get Hamiltonian
     if wf is None: # the cached ground state, see evolution_DC below
         wf = self.get_gs_array()
     else: # the state provided, refused when it is of another sector
@@ -44,6 +46,9 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     # and then the two states are one: it is evolved once, not twice
     same = C is A
     wfC = wfA if same else Cop@wf # apply operator
+    if driven:
+        out = driven_series(self,h,Bops,wfA,wfA if same else wfC,dt,nt)
+        return ts,(out if many else out[:,0])
     out = _braket_series(Hop,Bops,wfA,wfA if same else wfC,dt,nt)
     if out is not None: return ts,(out if many else out[:,0])
     cs = [] # empty list
@@ -137,6 +142,92 @@ def _braket_series(H,Bops,wa,wc,dt,nt):
     return cs
 
 
+class _DrivenMatrix(object):
+    """The matrix of h(t) for every t. The coefficients of the terms of h(t)
+    span a space of a few dimensions, two for H0 + f(t) V, and only the
+    members of a basis of it are built term by term."""
+    def __init__(self,ed,h):
+        self.ed,self.h = ed,h
+        self.keys,self.basis,self.mats = {},[],[]
+
+    def __call__(self,t):
+        from ..multioperatortk.staticoperator import symbolic
+        ht = symbolic(self.h(t))
+        if not isinstance(ht,multioperator.MultiOperator):
+            return csr_matrix(self.ed.MO2matrix(ht))
+        c = {}
+        for coef,ops in ht.to_terms():
+            key = self.keys.setdefault(tuple(map(tuple,ops)),len(self.keys))
+            c[key] = c.get(key,0.) + complex(coef)
+        v = np.zeros(len(self.keys),dtype=np.complex128)
+        for k,x in c.items(): v[k] = x
+        if self.basis:
+            M = np.zeros((len(v),len(self.basis)),dtype=np.complex128)
+            for j,b in enumerate(self.basis): M[:len(b),j] = b
+            x = np.linalg.lstsq(M,v,rcond=None)[0]
+            if np.linalg.norm(M@x-v) <= 1e-13*np.linalg.norm(v):
+                return sum(a*m for a,m in zip(x,self.mats))
+        m = csr_matrix(self.ed.MO2matrix(ht),dtype=np.complex128)
+        self.basis.append(v)
+        self.mats.append(m)
+        return m
+
+
+# the change of <O> between n and 2n steps inside dt at which the evolution
+# under an h(t) on ED stops, and the largest n
+DRIVE_TOL,DRIVE_STEPS = 1e-9,64
+
+
+def driven_series(self,h,Bops,wa,wc,dt,nt):
+    """<wc(t)|B|wa(t)> at t = 0, dt, ... under a Hamiltonian h(t), one column
+    per operator of Bops, for vectors or for the columns of matrices. A step
+    is the commutator-free Magnus formula of fourth order (Blanes and Moan,
+    Appl. Numer. Math. 56, 1519 (2006)), two exponentials of h at its two
+    Gauss points, repeated with half the step until the result stands still.
+    A state under a non-Hermitian h(t) keeps its norm."""
+    from ..algebra import algebra
+    mat = _DrivenMatrix(self,h)
+    same = wc is wa
+    wa = np.asarray(wa,dtype=np.complex128)
+    wc = wa if same else np.asarray(wc,dtype=np.complex128)
+    def series(n):
+        d,s3 = dt/n,np.sqrt(3.)
+        x,y = wa,wc
+        out = np.zeros((nt,len(Bops)),dtype=np.complex128)
+        for k in range(nt):
+            out[k] = [np.vdot(y,np.asarray(B@x)) for B in Bops]
+            for j in range(n if k+1<nt else 0):
+                t = k*dt + j*d
+                h1 = mat(t+(0.5-s3/6.)*d)
+                h2 = mat(t+(0.5+s3/6.)*d)
+                a1,a2 = (3.-2.*s3)/12.,(3.+2.*s3)/12.
+                n0 = np.linalg.norm(x)
+                for u,v in ((a2,a1),(a1,a2)):
+                    g = -1j*d*csr_matrix(u*h1+v*h2)
+                    x = slg.expm_multiply(g,x)
+                    if not same: y = slg.expm_multiply(g,y)
+                if same and n0>0. and not algebra.is_hermitian(h1):
+                    x = x*(n0/np.linalg.norm(x))
+                if same: y = x
+        return out
+    n = 1
+    out = series(n)
+    while True:
+        new = series(2*n)
+        n,change = 2*n,np.max(np.abs(new-out)) if nt>0 else 0.
+        out = new
+        if change <= DRIVE_TOL*max(1.,np.max(np.abs(new)) if nt>0 else 0.):
+            return out
+        if n>=DRIVE_STEPS:
+            if change > 1e-6*max(1.,np.max(np.abs(new))):
+                import warnings
+                warnings.warn("evolve_and_measure: the evolution under h(t) "
+                        "on ED still changes by %.1e with half the time step; "
+                        "use a smaller dt" % change,RuntimeWarning,
+                        stacklevel=5)
+            return out
+
+
 def evolve_and_measure(self,h,operator=None,**kwargs):
     """Evolve and measure"""
     one = multioperator.identity()
@@ -164,6 +255,13 @@ def thermal_evolve_and_measure(self,h,operator,T,nt,dt,A=None,full=None):
         self,vs = full,v
     if A is not None: vs = np.asarray(self.MO2matrix(A)@vs)
     ts = dt*np.arange(int(nt))
+    from ..timedependent import driven_hamiltonian
+    if driven_hamiltonian(h):
+        psi = vs*np.sqrt(p) # one column per level of H
+        many = isinstance(operator,(list,tuple))
+        Os = [self.MO2matrix(x) for x in (operator if many else [operator])]
+        out = driven_series(self,h,Os,psi,psi,dt,int(nt))
+        return ts,(out if many else out[:,0])
     hm = self.MO2matrix(h)
     if not algebra.ishermitian(hm):
         step = algebra.expm(-1j*dt*hm)

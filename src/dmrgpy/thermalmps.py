@@ -490,7 +490,7 @@ def spectral_route(self, kwargs, caller):
 
 
 def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
-                       mode="DMRG", start=None):
+                       mode="DMRG", start=None, info=False):
     """(ts, <O(t)>) after a quench from a thermal state,
 
         <O(t)> = Tr[rho(0) e^{iht} O e^{-iht}], rho(0) = e^{-H/T}/Z,
@@ -518,6 +518,10 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     Os = list(operator) if many else [operator]
     if not Os:
         raise ValueError("evolve_and_measure: give at least one operator")
+    # an h(t) is a function of the time, taken at one time for the checks
+    drive = h if timedependent.driven_hamiltonian(h) else None
+    if drive is not None:
+        h = drive(0.5*dt)
     ops = [self.hamiltonian, self.hamiltonian if h is None else h]
     ops = [symbolic(x) for x in ops + Os + ([] if start is None else [start])]
     if any(x is None for x in ops):
@@ -536,6 +540,8 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     sectorpair.require_conserved(self, [h] + Os if A is None else [h],
                                  "evolve_and_measure: h= and operator="
                                  if A is None else "evolution_ABA: h=")
+    if drive is not None:
+        drive = timedependent._in_sector(self, drive, "evolve_and_measure: h=")
     if mode == "ED":
         from .edtk.timedependent import thermal_evolve_and_measure
         ed = self.get_ED_obj()
@@ -544,16 +550,22 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
             full = self.clone()
             full.set_conserved_sector()
             full = full.get_ED_obj()
-        return thermal_evolve_and_measure(ed, h, Os if many else Os[0], T, nt,
-                                          dt, A=A, full=full)
+        out = thermal_evolve_and_measure(
+            ed, h if drive is None else drive, Os if many else Os[0], T, nt,
+            dt, A=A, full=full)
+        return out + (dict(timedependent.EXACT_EVOLUTION),) if info else out
     chain, wf = _own_settings(self, *purified_state(self, T))
     if A is not None:
         wf = doubled_operator(A)*wf
     X = doubled_operator(h)
     chain.set_hamiltonian(X)
     Os = [doubled_operator(O) for O in Os]
+    if drive is not None:
+        def X(t):
+            return doubled_operator(multioperator.obj2MO(symbolic(drive(t))))
     return timedependent.evolve_and_measure_dmrg(
-        chain, operator=Os if many else Os[0], h=X, wf=wf, nt=nt, dt=dt)
+        chain, operator=Os if many else Os[0], h=X, wf=wf, nt=nt, dt=dt,
+        info=info)
 
 
 def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):

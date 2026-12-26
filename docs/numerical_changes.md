@@ -7906,6 +7906,16 @@ the spin does not reach.
 
 ### Time evolution and correlators of a Hermitian chain
 
+- `evolve_and_measure(h=...)` takes a function `h(t)`, on ED, v3 and `"python"`,
+  at zero and finite temperature and in a conserved sector. It raised an error
+  (`tests/test_holes_2026_12_27_real.py`).
+- `tevol_method="TEBD"` with a coupling beyond first neighbors, or in a
+  conserved sector on v3, takes TDVP and warns, and so does `"TDVP_CBE"` in a
+  conserved sector on v3. They raised an error. `julia_live` still raises.
+- `evolve_and_measure` on v3 and `"python"` estimates the error of its last state
+  from `dt` and `maxm`, warns when it is large, and returns it with `info=True`.
+  It costs six to ten time steps. `evolution_DC` gives the same warnings at zero
+  temperature. The values do not change.
 - A default TASK call that ends with a bound of the error above 0.03 of the peak,
   because no more rounds fit in its work, warns. It was silent up to 0.1. On one
   magnon in 39 random chains the largest error without a warning goes from 0.15

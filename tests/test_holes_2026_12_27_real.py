@@ -1,0 +1,225 @@
+"""Real-time evolution and the correlators of the ground state (2026-12-27):
+a Hamiltonian that depends on time, and what an integrator does out of its
+reach. The references are dense matrices written here, or ED."""
+import warnings
+
+import numpy as np
+import pytest
+from scipy.integrate import solve_ivp
+
+from dmrgpy import fermionchain, spinchain, timedependent
+
+VERSIONS = [3, "python"]
+
+
+def _kron(ops, n):
+    """The product of the 2x2 matrices of ops = {site: matrix} on n sites"""
+    out = np.eye(1, dtype=complex)
+    for i in range(n):
+        out = np.kron(out, ops.get(i, np.eye(2)))
+    return out
+
+
+def _fermions(n):
+    """The annihilation operators of n sites, with their strings"""
+    a, z = np.array([[0., 1.], [0., 0.]]), np.diag([1., -1.])
+    return [_kron({**{j: z for j in range(i)}, i: a}, n) for i in range(n)]
+
+
+def _solve(h, psi, ops, ts):
+    """<O>(t) of i d/dt psi = h(t) psi by a Runge-Kutta solver"""
+    y = solve_ivp(lambda t, x: -1j*(h(t)@x), (0., ts[-1]),
+                  np.asarray(psi, dtype=complex), t_eval=ts, method="DOP853",
+                  rtol=1e-10, atol=1e-12).y.T
+    return np.array([[np.vdot(x, O@x) for O in ops] for x in y])
+
+
+def _driven_fermions(version, n=5):
+    """A ring segment with complex hoppings, next-nearest ones too, whose
+    phase turns with the time, from its ground state"""
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c = _fermions(n)
+
+    def build(C, D):
+        hop = sum((1. - .5*(d-1))*np.exp(.4j*i)*D[i]*C[i+d]
+                  for d in (1, 2) for i in range(n-d))
+        pot = sum(.3*i*D[i]*C[i] for i in range(n))
+        pot = pot + sum(.7*D[i]*C[i]*D[i+1]*C[i+1] for i in range(n-1))
+        return hop, pot
+    hop, pot = build(fc.C, fc.Cdag)
+
+    class M:  # so that * is the matrix product
+        def __init__(self, m): self.m = m
+        def __mul__(self, o): return M(self.m@o.m)
+        def __rmul__(self, x): return M(x*self.m)
+        def __add__(self, o): return M(self.m+(o.m if o else 0.))
+        __radd__ = __add__
+    mhop, mpot = (x.m for x in build([M(x) for x in c],
+                                     [M(x.conj().T) for x in c]))
+
+    def h(t):
+        a = np.exp(1j*np.sin(1.3*t))*hop
+        return a + a.get_dagger() + pot
+
+    def m(t):
+        a = np.exp(1j*np.sin(1.3*t))*mhop
+        return a + a.conj().T + mpot
+    fc.set_hamiltonian(h(0.) - .5*sum(fc.N))
+    psi = np.linalg.eigh(m(0.) - .5*sum(x.conj().T@x for x in c))[1][:, 0]
+    ops = [fc.N[0], fc.Cdag[1]*fc.C[3]]
+    mops = [c[0].conj().T@c[0], c[1].conj().T@c[3]]
+    return fc, h, ops, m, psi, mops
+
+
+@pytest.mark.parametrize("version,method", [
+    ("ED", "TDVP"), (3, "TDVP"), ("python", "TDVP"), (3, "TDVP_GSE"),
+    ("python", "TDVP_CBE"), (3, "MPO")])
+def test_a_drive_of_fermions(version, method):
+    ed = version == "ED"
+    fc, h, ops, m, psi, mops = _driven_fermions(3 if ed else version)
+    fc.tevol_method = method
+    ts, y = timedependent.evolve_and_measure(
+        fc, operator=ops, h=h, nt=31, dt=.05, mode="ED" if ed else "DMRG")
+    ref = _solve(m, psi, mops, np.real(ts))
+    assert np.max(np.ptp(np.real(ref), axis=0)) > .1
+    assert np.max(np.abs(y - ref)) < (1e-7 if ed else 2e-3)
+    if version == "python" and method == "TDVP":  # second order in dt
+        y2 = timedependent.evolve_and_measure(fc, operator=ops, h=h, nt=61,
+                                              dt=.025)[1][::2]
+        assert np.max(np.abs(y2 - ref)) < .3*np.max(np.abs(y - ref))
+
+
+@pytest.mark.parametrize("version,method", [("python", "AUTO"), (3, "TEBD")])
+def test_a_ramp_of_a_spin_chain(version, method):
+    """From the paramagnet into the ordered phase of the Ising chain, with
+    the coupling off at the start, and one operator in place of a list"""
+    n = 6
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    sc.tevol_method = method
+    zz = sum(sc.Sz[i]*sc.Sz[i+1] for i in range(n-1))
+    x, tau = sum(sc.Sx) + .1*sum(sc.Sy), 4.
+    sc.set_hamiltonian(-1.*x)
+
+    def h(t): return -1.*(1.-t/tau)*x - 6.*max(t-.5, 0.)/tau*zz
+    out = [timedependent.evolve_and_measure(sc, operator=sc.Sz[2]*sc.Sz[3],
+                                            h=h, nt=81, dt=.05, mode=mode)[1]
+           for mode in ("DMRG", "ED")]
+    assert np.ptp(np.real(out[1])) > .1
+    assert np.max(np.abs(out[0]-out[1])) < 5e-3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_drive_of_a_thermal_state_and_of_a_sector(version):
+    fc, h, ops, m, psi, mops = _driven_fermions(version, 4)
+    H = m(0.) - .5*sum(x.conj().T@x for x in _fermions(4))
+    e, v = np.linalg.eigh(H)
+    p = np.exp(-(e-e[0])/.6)
+    ts, y = timedependent.evolve_and_measure(fc, operator=ops, h=h, T=.6,
+                                             nt=16, dt=.05)
+    ref = sum(w*_solve(m, x, mops, np.real(ts))
+              for w, x in zip(p/p.sum(), v.T))
+    assert np.max(np.abs(y-ref)) < 2e-3
+    ed = timedependent.evolve_and_measure(fc, operator=ops, h=h, T=.6, nt=16,
+                                          dt=.05, mode="ED")[1]
+    assert np.max(np.abs(ed-ref)) < 1e-7
+    # one more electron on the ground state of two
+    fc.set_conserved_sector(Nf=2)
+    y = [timedependent.evolution_ABA(fc, A=fc.Cdag[3], B=ops, h=h, nt=16,
+                                     dt=.05, mode=mode)[1]
+         for mode in ("DMRG", "ED")]
+    assert np.max(np.abs(y[0]-y[1])) < 2e-3
+    with pytest.raises(ValueError):
+        timedependent.evolution_ABA(fc, A=fc.Cdag[3], B=ops, nt=2, dt=.05,
+                                    h=lambda t: h(t) + fc.C[0] + fc.Cdag[0])
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_tebd_beyond_first_neighbors_takes_tdvp(version):
+    n = 6
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    h = sum(S[i]*S[i+d]*(1. if d == 1 else .4) for d in (1, 2)
+            for i in range(n-d) for S in (sc.Sx, sc.Sy, sc.Sz))
+    sc.set_hamiltonian(sum((-1)**i*sc.Sz[i] for i in range(n)))
+    sc.tevol_method = "TEBD"
+    with pytest.warns(RuntimeWarning):
+        y = timedependent.evolve_and_measure(sc, operator=sc.Sz[0], h=h,
+                                             nt=20, dt=.1)[1]
+    ed = timedependent.evolve_and_measure(sc, operator=sc.Sz[0], h=h, nt=20,
+                                          dt=.1, mode="ED")[1]
+    assert np.max(np.abs(y-ed)) < 1e-3
+    sc.set_hamiltonian(h)
+    es = np.linspace(0., 4., 30)
+    with pytest.warns(RuntimeWarning):
+        y = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), es=es,
+                                        delta=.5, submode="TD")[1]
+    ed = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), es=es,
+                                     delta=.5, mode="ED", submode="ED")[1]
+    assert np.max(np.abs(y-ed)) < 1e-2*np.max(np.abs(ed))
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_expanded_bonds_in_a_sector(version):
+    """tevol_method="TDVP_CBE" at a fixed number of electrons, against ED"""
+    fc, h, ops, _, _, _ = _driven_fermions(version, 5)
+    fc.set_conserved_sector(Nf=2)
+    fc.tevol_method = "TDVP_CBE"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        y, ed = [timedependent.evolve_and_measure(
+            fc, operator=ops, h=h(.3), nt=20, dt=.1, mode=mode)[1]
+            for mode in ("DMRG", "ED")]
+        assert np.ptp(np.real(ed), axis=0).max() > .05
+        assert np.max(np.abs(y-ed)) < 1e-3
+        kw = dict(name=(fc.N[1], fc.N[1]), es=np.linspace(0, 4, 20), delta=1.)
+        y = fc.get_dynamical_correlator(
+            submode="TD" if version == 3 else "TDZ", **kw)[1]
+        ed = fc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+        assert np.max(np.abs(y-ed)) < 1e-2*np.max(np.abs(ed))
+
+
+def _dm_chain(version, n=4):
+    """A spin chain with a Dzyaloshinskii-Moriya term, so a complex H, and a
+    second-neighbor coupling"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    h = sum((1.-.1*i)*S[i]*S[i+1] for i in range(n-1)
+            for S in (sc.Sx, sc.Sy, sc.Sz))
+    h = h + sum(.4*(sc.Sx[i]*sc.Sy[i+1] - sc.Sy[i]*sc.Sx[i+1])
+                for i in range(n-1))
+    h = h + sum(.3*sc.Sz[i]*sc.Sz[i+2] for i in range(n-2)) + .2*sc.Sz[0]
+    sc.set_hamiltonian(h)
+    return sc
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_errors_of_the_last_state_are_estimated(version):
+    """A quench of the Neel state against ED: the estimates are above the
+    error of the magnetizations, each one follows its own cause, and a good
+    run has none"""
+    n = 8
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    neel = sum((-1)**i*sc.Sz[i] for i in range(n))
+    h = 4.*sum(S[i]*S[i+1] for i in range(n-1)
+               for S in (sc.Sx, sc.Sy, sc.Sz))
+    sc.set_hamiltonian(neel)
+    wf = sc.get_gs()
+
+    def run(maxm, dt, nt):
+        sc.maxm = maxm
+        kw = dict(operator=list(sc.Sz), h=h, nt=nt, dt=dt, info=True)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, y, info = timedependent.evolve_and_measure(sc, wf=wf, **kw)
+        ed = timedependent.evolve_and_measure(sc, mode="ED", **kw)
+        assert ed[2]["converged"]
+        return np.max(np.abs(y - ed[1])), info
+
+    error, info = run(40, .02, 60)
+    assert info["converged"] and error < 1e-3
+    error, coarse = run(40, .5, 12)
+    assert coarse["truncation_error"] < 1e-3 < error
+    assert info["step_error"] < .1*coarse["step_error"]
+    assert error < coarse["step_error"]
+    assert error < 1e-2 or not coarse["converged"]
+    error, info = run(5, .02, 100)
+    assert not info["converged"] and error > 1e-2
+    assert info["truncation_error"] > info["step_error"]

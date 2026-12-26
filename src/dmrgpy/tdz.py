@@ -52,6 +52,7 @@ from .timedependent import _fourier_transform_correlator
 from .timedependent import lehmann_density_from_one_sided
 from .timedependent import time_step, step_integrator
 from .timedependent import short_series_error, warn_short_series
+from .timedependent import without_cbe_in_a_sector
 
 _MAX_SUPPORTED_ORDER = 4  # explicit Appendix-B g^(n) formulas only go this far
 
@@ -376,6 +377,7 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     return ts[:nt], cs[:nt], last[:nt], rise
 
 
+@without_cbe_in_a_sector
 def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
         dt=None, tmax=None, nt=None, delta=5e-2, damping_periods=6,
         window=[-1, 10], factor=1, damping="exp", predict=False,
