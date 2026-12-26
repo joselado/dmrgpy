@@ -7921,6 +7921,7 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
   an exact eigenstate in a sector. Both raised an error of Julia.
 - `evolve_and_measure_biorthogonal`, and `evolution_DC` with `submode="TD"`
   for a non-Hermitian Hamiltonian.
+- `get_krylov_spectrum(traceless=True)` of a Lindbladian.
 - `dmrg_method="CBE"` in a conserved sector.
 - This one changes a number. The start of a solve in a conserved sector was a
   random circuit on a domain wall, with all the charge on one side. On a long

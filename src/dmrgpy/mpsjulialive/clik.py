@@ -26,6 +26,9 @@ import numpy as np
 
 from .juliasession import Main
 from ..pyitensor import clik as _clik
+from ..pyitensor import vectorize
+from ..pyitensor.chain import _mps_arrays_lpr
+from ..pyitensor.sites import SiteX
 
 
 def _number(z):
@@ -92,18 +95,20 @@ class Session:
         p, u = Main.clik_random_starts(self.chain.jlsites, int(m), int(seed))
         return p, u
 
-    def _not_ported(self, what):
-        raise NotImplementedError(
-            "get_krylov_spectrum on julia_live: " + what
-            + " is on itensor_version=\"python\" and 3 only")
+    def _from_arrays(self, arrays):
+        return Main.mps_from_site_arrays(arrays, self.chain.jlsites)
 
     def product_state(self, vecs):
-        return Main.mps_from_site_arrays(
-            [np.asarray(v, dtype=complex).reshape(1, -1, 1) for v in vecs],
-            self.chain.jlsites)
+        return self._from_arrays(
+            [np.asarray(v, dtype=complex).reshape(1, -1, 1) for v in vecs])
 
+    # the vectorized identity of a doubled chain, all of it or in one
+    # sector, for the traceless branch of a Lindbladian: the state of
+    # pyitensor, by its site arrays
     def identity_mps(self):
-        self._not_ported("the traceless branch of a Lindbladian")
+        return self._from_arrays(_mps_arrays_lpr(
+            vectorize.identity_mps(SiteX(list(self.chain.sites)))))
 
     def sector_identity_mps(self, q):
-        self._not_ported("the traceless branch of a Lindbladian")
+        return self._from_arrays(_mps_arrays_lpr(
+            vectorize.sector_identity_mps(SiteX(list(self.chain.sites)), q)))

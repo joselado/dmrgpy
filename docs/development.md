@@ -5310,10 +5310,9 @@ second start has most of its weight on the lowest product state of one block
 **Spectrum from time-evolved snapshots (`pyitensor/clik.py`,
 `krylovspectrum.py`).** `Many_Body_Chain.get_krylov_spectrum` is the
 eigensolver of arXiv:2509.07709 for any generator G (default `-H`), and is
-Phase 1 of `docs/clik_mps_lindblad_plan.md`. It exists on `"python"` and
-on `itensor_version=3`. v2 and `julia_live` raise `NotImplementedError`,
-and so does a conserved sector, since the random starts are not confined
-to it. `mode="ED"` is a
+Phase 1 of `docs/clik_mps_lindblad_plan.md`. It exists on `"python"`,
+`itensor_version=3` and `julia_live`, also in a conserved sector. v2 raises
+`NotImplementedError`. `mode="ED"` is a
 dense `eig` of G in the same order. The default time step is a first
 guess, 0.5 over `generator_unit`, which is read off the terms that move the
 state. The call checks it on the levels it finds

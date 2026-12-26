@@ -113,7 +113,7 @@ _ROWS_BEFORE_GATE = (
     Capability("excited.penalty", 1, _ALL,
                ("get_excited", "get_excited_states", "get_gap")),
     Capability("excited.non_hermitian", 1, _ALL),
-    Capability("krylov.spectrum", 1, (_Y, _Y, _P),
+    Capability("krylov.spectrum", 1, _ALL,
                ("get_krylov_spectrum",)),
     Capability("generalized.hermitian", 1, _ALL,
                ("gs_energy_generalized",)),
@@ -376,7 +376,7 @@ _ROWS_SINCE_GATE = (
     # 3. Two-time correlators of an open chain by quantum regression, and
     # their spectrum (Lindblad_Chain.two_time_correlator and
     # get_dynamical_correlator, 2026-12-26).
-    Capability("evolution.lindblad_correlator", 3, (_Y, _Y, _U),
+    Capability("evolution.lindblad_correlator", 3, _ALL,
                gate=("tests/test_holes_2026_12_26_open.py::"
                      "test_two_time_correlators_of_free_fermions_with_gain_"
                      "and_loss",

@@ -436,7 +436,7 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
     clik.krylov_spectrum. On itensor_version=3 it is cliksession.py's
     port, whose KrylovSpectrum reads its matrix elements on the session,
     and on "julia_live" the same port on mpsjulialive/clik.py's
-    operations, without the traceless branch of a Lindbladian."""
+    operations."""
     if self.itensor_version not in ("python", 3, "julia_live"):
         raise NotImplementedError(
             "get_krylov_spectrum runs on itensor_version=\"python\", 3 and "
@@ -446,12 +446,6 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
     if dt is None:
         dt = DT / generator_unit(G)
     if self.itensor_version == "julia_live":
-        # only Lindblad_Chain passes these, and it puts the doubled chain
-        # of a julia_live chain on "python" (lindblad.py)
-        if traceless or sector_charge is not None:
-            raise NotImplementedError(
-                "get_krylov_spectrum on julia_live: the traceless branch of "
-                "a Lindbladian runs on itensor_version=\"python\" and 3")
         from . import cliksession
         from .mpsjulialive import clik
         # before the operations read maxm: the probe sets it to 8 and back
@@ -459,7 +453,8 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
         return cliksession.krylov_spectrum(
                 self, G, hermitian, nk=nk, dt=dt, alpha=alpha,
                 gram_tol=gram_tol, seed=seed, starts=starts,
-                exact_residuals=exact_residuals, substeps=substeps,
+                exact_residuals=exact_residuals, traceless=traceless,
+                sector_charge=sector_charge, substeps=substeps,
                 ops=clik.Session(self, hermitian), project=project)
     # decided before the sweep parameters go to the session: the witness
     # probe of is_hermitian() runs at a bond dimension of at most 8 and

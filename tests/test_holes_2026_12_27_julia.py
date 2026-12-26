@@ -207,6 +207,45 @@ def test_correlator_in_time_of_a_non_hermitian_chain(backend):
     assert np.max(np.abs(out[0] - out[1])) < 1e-4
 
 
+# -- the Krylov spectrum of a Lindbladian ------------------------------------
+
+@JL
+def test_slowest_decay_of_a_lindbladian(backend):
+    """The traceless branch finds the slowest decaying mode, and the first
+    one the steady state"""
+    from dmrgpy.krylovspectrum import krylov_spectrum_dmrg
+    from dmrgpy.lindblad import vectorized_lindbladian
+    sx, sy, sz = (np.array([[0, 1], [1, 0]])/2, np.array([[0, -1j], [1j, 0]])/2,
+                  np.diag([0.5, -0.5]))
+    n = 2
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    H = sc.Sx[0]*sc.Sx[1] + sc.Sy[0]*sc.Sy[1] + 0.5*sc.Sz[0]*sc.Sz[1] \
+        + 0.3*sc.Sx[0]
+    jumps = [0.7*(sc.Sx[0] + 1j*sc.Sy[0]), 0.6*(sc.Sx[1] - 1j*sc.Sy[1])]
+    one = np.eye(2)
+    x = [np.kron(sx, one), np.kron(one, sx)]
+    y = [np.kron(sy, one), np.kron(one, sy)]
+    z = [np.kron(sz, one), np.kron(one, sz)]
+    h = x[0]@x[1] + y[0]@y[1] + 0.5*z[0]@z[1] + 0.3*x[0]
+    J = [0.7*(x[0] + 1j*y[0]), 0.6*(x[1] - 1j*y[1])]
+    I = np.eye(4)
+    L = -1j*(np.kron(h, I) - np.kron(I, h.T))
+    for j in J:
+        jj = j.conj().T@j
+        L = L + np.kron(j, j.conj()) - 0.5*(np.kron(jj, I) + np.kron(I, jj.T))
+    exact = la.eigvals(L)
+    dc = spinchain.Spin_Chain(["S=1/2"]*(2*n))
+    dc.setup_julia()
+    dc.maxm = 16
+    ks = krylov_spectrum_dmrg(dc, vectorized_lindbladian(H, jumps), nk=16,
+                              dt=0.5, traceless=True)
+    lam = ks.eigenvalues[np.argsort(-ks.eigenvalues.real)]
+    exact = exact[np.argsort(-exact.real)]
+    assert abs(lam[0]) < 1e-5
+    assert np.min(np.abs(exact - lam[1])) < 1e-4
+    assert lam[1].real == pytest.approx(exact[1].real, abs=1e-4)
+
+
 # -- the start of a solve in a sector ----------------------------------------
 
 @JL
