@@ -7555,3 +7555,5 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   on every submode of ED.
 - `submode="EX"` with `mode="ED"` takes a pair that changes the charge in a
   sector at T=0, as DMRG does. It raised ValueError.
+- An unknown keyword raises TypeError for `submode="TD"` and `"INV"` of ED. It
+  was ignored, as `dex=` was for `"TD"` at T>0.

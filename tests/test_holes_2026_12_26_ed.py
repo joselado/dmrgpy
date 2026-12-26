@@ -317,3 +317,14 @@ def test_lowest_states_of_the_target_sector_on_ed():
     exact = c.get_dynamical_correlator(submode="ED", **kw)[1]
     assert c.get_dynamical_correlator(submode="EX", **kw)[1] \
         == pytest.approx(exact, abs=1e-8)
+
+
+@pytest.mark.parametrize("submode,t", [("TD", T), ("INV", 0.)])
+def test_a_keyword_that_is_not_read_is_refused(submode, t):
+    """A width of the ground level has no meaning at T>0 and "nex" none for a
+    resolvent"""
+    c, h, pair, _ = _chain(_spins, False)
+    key = {"dex": 0.1} if t > 0. else {"nex": 5}
+    with pytest.raises(TypeError):
+        c.get_dynamical_correlator(mode="ED", submode=submode, T=t, name=pair,
+                                   delta=DELTA, es=ES, **key)
