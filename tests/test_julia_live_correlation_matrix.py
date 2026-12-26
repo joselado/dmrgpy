@@ -4,8 +4,6 @@ dmmode="explicit" on the same state, "python" dmmode="full" and ED. The
 chain has a next-nearest-neighbor hopping and a staggered onsite energy,
 so the odd-distance entries are not zero by symmetry and a wrong
 Jordan-Wigner sign would show in them."""
-import types
-
 import numpy as np
 import pytest
 
@@ -61,12 +59,17 @@ def test_julia_default_under_a_sector_is_full(version):
     """_default_dmmode picks "full" for a julia_live state of spinless
     fermions when a sector is set, and not for Nambu or a spin chain."""
     fc = chain(version)
+    fc.set_conserved_sector(Nf=4)
     wf = fc.get_gs()
-    sector = types.SimpleNamespace(conserved_sector={"Nf": 4})
-    assert correlationentropy._default_dmmode(sector, wf, "electron") == "full"
-    assert correlationentropy._default_dmmode(sector, wf, "Nambu") == "explicit"
+    assert correlationentropy._default_dmmode(fc, wf, "electron") == "full"
+    assert correlationentropy._default_dmmode(fc, wf, "Nambu") == "explicit"
+    ed = chain("ED")
+    ed.set_conserved_sector(Nf=4)
+    assert np.max(np.abs(np.asarray(fc.get_correlation_matrix())
+                         - np.asarray(ed.get_correlation_matrix()))) < 1e-6
     sc = spinchain.Spin_Chain(["S=1/2"] * 4)
     setup_backend(sc, version)
-    sc.set_hamiltonian(sc.Sz[0] * sc.Sz[1] + sc.Sx[1] * sc.Sx[2])
-    assert correlationentropy._default_dmmode(sector, sc.get_gs(),
+    sc.set_hamiltonian(sum(sc.SS(i, i + 1) for i in range(3)))
+    sc.set_conserved_sector(Sz=0)
+    assert correlationentropy._default_dmmode(sc, sc.get_gs(),
                                               "electron") == "explicit"
