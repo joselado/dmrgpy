@@ -1,5 +1,7 @@
 """Open systems, quenches and generalized eigenvalues on routes that used to
 raise: against free fermions, dense matrices and ED."""
+import warnings
+
 import numpy as np
 import pytest
 import scipy.linalg as sla
@@ -452,3 +454,23 @@ def test_metts_basis_that_the_sites_do_not_have(version):
                           for i in range(2)))
     with pytest.raises(ValueError):
         c.metts_vev(c.N[0], T=1.0, nsamples=2, basis_ops=("Sz", "Sx"))
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_steady_state_of_a_sector_with_another_conserved_charge(version):
+    """The electrons of a sector of Nf keep Sz too, one steady state for each
+    value. The one returned depends on the start, which has to be said, on
+    DMRG as on ED, and not when Sz is fixed as well."""
+    c = fermionchain.Spinful_Fermionic_Chain_Native(2, itensor_version=version)
+    h = c.Cdagup[0]*c.Cup[1] + c.Cdagdn[0]*c.Cdn[1]
+    c.set_hamiltonian(h + h.get_dagger()
+                      + 1.3*sum(c.Nup[i]*c.Ndn[i] for i in range(2)))
+    lc = Lindblad_Chain(c, [0.8*x for x in c.Nup + c.Ndn]
+                        + [0.7*c.Cdagup[0]*c.Cup[1] + 0.5*c.Cdagdn[0]*c.Cdn[1]])
+    for sector, several in (({"Nf": 2}, True), ({"Nf": 2, "Sz": 0}, False)):
+        c.set_conserved_sector(**sector)
+        for mode in ("ED", "DMRG"):
+            with warnings.catch_warnings(record=True) as log:
+                warnings.simplefilter("always")
+                lc.get_spectrum(nk=12, mode=mode)
+            assert any(w.category is RuntimeWarning for w in log) == several

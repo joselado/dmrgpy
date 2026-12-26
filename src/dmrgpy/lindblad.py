@@ -592,6 +592,28 @@ class Lindblad_Chain():
         return {name: a for name, a, b in zip(names, *charges)
                 if a == b} or None
 
+    def _free_charges(self, sector, psi):
+        """The charges that H and every jump conserve, that the sector does
+        not fix, and that take other values in it than in the product state
+        psi: a start from psi sees one steady state of several"""
+        from .multioperatortk.charge import (chain_sites, conserved_qn_names,
+                                             offered_qn_names,
+                                             sector_dimension)
+        names = tuple(x for x in offered_qn_names(self.chain)
+                      if x not in sector)
+        for O in [self.H] + self.jumps:
+            if names and O is not None and not np.isscalar(O):
+                names = tuple(conserved_qn_names(self.chain, O, names))
+        sites, whole = chain_sites(self.chain), None
+        out = []
+        for name in names:
+            q = sum(sites.state_charge(i + 1, s + 1, (name,))[0]
+                    for i, s in enumerate(psi))
+            whole = whole or sector_dimension(self.chain, sector)
+            if sector_dimension(self.chain, {**sector, name: q}) < whole:
+                out.append(name)
+        return out
+
     def _sector_start(self, sector, seed):
         """Two different product states of a sector, for start="""
         from .multioperatortk.charge import chain_sites
@@ -1366,6 +1388,17 @@ class Lindblad_Chain():
                 again = None
             if again is not None and again["ratio"] < run["ratio"]:
                 run = again
+        sector = self._sector() if start is None else None
+        if sector:
+            free = self._free_charges(sector,
+                                      self._sector_start(sector, seed)[0])
+            if free:
+                warnings.warn(
+                    "Lindblad_Chain: H and the jumps also conserve %s, which "
+                    "the conserved sector of the chain does not fix, so the "
+                    "steady state is not unique and the one returned is that "
+                    "of one value; fix it with set_conserved_sector()"
+                    % " and ".join(free), RuntimeWarning, stacklevel=3)
         ks, lam, res, C = run["ks"], run["lam"], run["res"], run["C"]
         traces, one = run["traces"], run["one"]
         order = _steady_first(lam, run["rel"])
