@@ -95,6 +95,11 @@ a hunt: `docs/audit_2026_11_15_hole_hunt.md` holds four defects found by the
 2026-11-15 backend benchmark, one fixed at the size it was found at, two
 fixed on 2026-12-06 and one open (see "Left open" below).
 
+`docs/compatibility_holes_2026_12_26.md` is the record of the night of
+2026-12-26, which filled combinations of feature, backend, mode, temperature,
+sector and site type that raised or were ignored. It has the wrong numbers
+found on the way and what is open; the tests are `test_holes_2026_12_26_*.py`.
+
 ## Out of scope by construction
 
 **Out of scope by construction** for every hunt: the vendored ITensor and
