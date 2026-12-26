@@ -66,6 +66,8 @@ two couplings.
   change $T_K$.
 - `B`: a field on the impurity only, needed for `definition="local"`.
   Take it well below $T_K$. Use `B=0` for the other two definitions.
+- `S`, `Dz`: a larger spin and its anisotropy, as in `kondo_chain`. Read
+  `r.S_imp` and `r.Tchi_imp`, since $T_K$ is defined for a spin 1/2.
 - `keep`: the number of states kept per site. 400 is enough at
   $\Lambda = 4$. `kondo_temperature` warns when the run is truncated.
 - `definition` (in `kondo_temperature`): `"wilson"` (default),

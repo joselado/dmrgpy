@@ -12,7 +12,8 @@ Kondo coupled by JK to the first site of a Wilson chain,
 the Hamiltonian of ysr.spin_chain_on_metal, and for ns = 1 that of
 ysr.kondo_chain at Delta = 0 (the spin is a bare doublet here, the chains
 of ysr hold it as a penalized fermion site, whose low states are the
-same). JK is the coupling on the chain, as ysr takes it. The operators are
+same). S= makes the spins larger, with the anisotropy Dz (S^z)^2. JK is
+the coupling on the chain, as ysr takes it. The operators are
 the tunneling vertices of ysr.tunneling_operators,
 
     X^dag_sigma = sum_s' f^dag_{0 s'} [U delta + sigma.S_site]_{s' sigma}/2,
@@ -113,6 +114,7 @@ kondo_chain agree with its ED dynamical correlator; at J = 0 the spectrum
 is (U^2/2 + 3/8) times the density of states per spin of the first site.
 """
 
+import fractions
 import warnings
 
 import numpy as np
@@ -238,34 +240,72 @@ def _local_site():
     return c
 
 
-def _heisenberg_cluster(ns, Js, B):
-    """H of ns spins 1/2 (Js S_i.S_{i+1} + B sum S^z_i) in the product
-    basis (index 0 = up), its S^z_i and S^+_i, and 2S^z of every basis
-    state."""
-    sz = np.diag([0.5, -0.5])
-    sp = np.array([[0.0, 1.0], [0.0, 0.0]]) # S^+|dn> = |up>
+def _heisenberg_cluster(ns, Js, B, S=None, Dz=0.0):
+    """H of ns spins (Js S_i.S_{i+1} + B sum S^z_i + sum Dz_i (S^z_i)^2) in
+    the product basis (index 0 = every spin up), its S^z_i and S^+_i, and
+    2S^z of every basis state. The spins are 1/2 (S=None), or S, a number
+    or one value per spin; Dz likewise."""
+    s = _spin_values(ns, S)
+    dims = [k + 1 for k in s] # s holds 2S_i
+    d = [float(x) for x in np.broadcast_to(np.asarray(Dz, dtype=float), (ns,))]
 
     def spin(o, i):
-        return np.kron(np.kron(np.eye(2**i), o), np.eye(2**(ns - i - 1)))
+        return np.kron(np.kron(np.eye(int(np.prod(dims[:i]))), o),
+                       np.eye(int(np.prod(dims[i+1:]))))
 
-    Sz = [spin(sz, i) for i in range(ns)]
-    Sp = [spin(sp, i) for i in range(ns)]
-    H = np.zeros((2**ns, 2**ns))
+    Sz, Sp = [], []
+    for i in range(ns):
+        m = 0.5*np.arange(s[i], -s[i] - 1, -2)
+        j = 0.5*s[i]
+        Sz.append(spin(np.diag(m), i)) # S^+|m> = sqrt(j(j+1) - m(m+1))|m+1>
+        Sp.append(spin(np.diag(np.sqrt(j*(j + 1) - m[1:]*(m[1:] + 1)), 1), i))
+    H = np.zeros(Sz[0].shape)
     for i in range(ns - 1):
         H = H + Js*(Sz[i] @ Sz[i+1] + 0.5*(Sp[i] @ Sp[i+1].T
                                             + Sp[i].T @ Sp[i+1]))
     for i in range(ns):
         H = H + B*Sz[i]
-    bits = (np.arange(2**ns)[:, None] >> np.arange(ns)[::-1][None, :]) & 1
-    s2 = np.sum(1 - 2*bits, axis=1)
-    return H, Sz, Sp, [int(x) for x in s2]
+        if d[i] != 0.0:
+            H = H + d[i]*(Sz[i] @ Sz[i])
+    s2 = 2*np.sum([np.diag(o) for o in Sz], axis=0)
+    return H, Sz, Sp, [int(round(x)) for x in s2]
+
+
+def _spin_values(ns, S):
+    """2S of each of the ns spins, from S=None (1/2), one value ("1", "3/2",
+    a number) or one per spin; with 4 prod(2S_i + 1) states, the start shell
+    must not be above that of MAX_START_SPINS spins 1/2."""
+    many = isinstance(S, (list, tuple, np.ndarray))
+    if many and len(S) != ns:
+        raise ValueError("S holds %d values for %d spins" % (len(S), ns))
+    out = []
+    for x in (S if many else [0.5 if S is None else S]*ns):
+        k = 2*fractions.Fraction(str(x))
+        if k.denominator != 1 or k < 1:
+            raise ValueError("S must be 1/2, 1, 3/2, ..., got %r" % (x,))
+        out.append(int(k))
+    if np.prod([k + 1.0 for k in out]) > 2**MAX_START_SPINS:
+        raise ValueError("the start shell is dense, and the spins %s have "
+                         "more than %d states"
+                         % ([str(fractions.Fraction(k, 2)) for k in out],
+                            2**MAX_START_SPINS))
+    return out
+
+
+def _anisotropic(ns, S, Dz):
+    """Whether Dz splits a spin of the cluster (it is a constant at 1/2)"""
+    d = np.broadcast_to(np.asarray(Dz, dtype=float), (ns,))
+    return any(k > 1 and x != 0.0 for k, x in zip(_spin_values(ns, S), d))
 
 
 def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
-                       eps0=0.0, omega=1.0, operators="tip", project=None):
+                       eps0=0.0, omega=1.0, operators="tip", project=None,
+                       S=None, Dz=0.0):
     """The exact start shell: ns spins 1/2 (index 0 = up) and the first
     Wilson site, with the Hamiltonian of the module docstring restricted
-    to them (eps0 the onsite energy of the Wilson site). site (default
+    to them (eps0 the onsite energy of the Wilson site). S makes them
+    larger spins (one value, or one per spin), with the anisotropy
+    Dz (S^z)^2 of each, a number or one per spin. site (default
     ns-1, the end spin, as in ysr.spin_chain_on_metal) is the spin under
     the tip and the one Kondo coupled. operators="tip" gives the two
     vertices "up" and "dn" of ysr.tunneling_operators (X^dag_sigma, with
@@ -291,7 +331,7 @@ def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
         raise ValueError("site must be one of the spins 0..%d, got %r"
                          % (ns - 1, site))
     site = int(site)
-    Hc, Sz, Sp, s2 = _heisenberg_cluster(ns, Js, B)
+    Hc, Sz, Sp, s2 = _heisenberg_cluster(ns, Js, B, S=S, Dz=Dz)
     Szs, Sps = Sz[site], Sp[site]
     if project is not None:
         if operators == "spins":
@@ -301,7 +341,7 @@ def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
                          omega=omega, operators=operators,
                          info=dict(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                                    eps0=eps0, operators=operators,
-                                   project=project),
+                                   project=project, S=S, Dz=Dz),
                          spins=list(zip(Sz, Sp)))
 
 
@@ -3515,15 +3555,18 @@ def _flip_symmetric(start, tol=1e-13):
 
 def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
                 B=0.0, z=0.0, mesh="mean", wilson=None, U=0.0, keep=400,
-                T=0.0, operators="tip", project=None, su2="auto", **kwargs):
+                T=0.0, operators="tip", project=None, su2="auto", S=None,
+                Dz=0.0, **kwargs):
     """Poles of the STM spectrum of ysr.spin_chain_on_metal(ns, n, site,
     Js, JK, Lambda, D, B, z, mesh, wilson) (ysr.kondo_chain(n, J=JK, B=B)
     for ns = 1) by spectral_poles, from the exact start shell of the spins
     and the first Wilson site. wilson=(eps, t) replaces the Wilson chain
     (n values and n-1). The scale of the start shell is sqrt(Lambda)|t_0|,
     as in nrgthermo, and that of shell k is |t_{k-1}|. Extra keywords go
-    to spectral_poles; project goes to spin_cluster_shell. Returns an
-    NRGSpectrum, with eps and t.
+    to spectral_poles; project, S and Dz go to spin_cluster_shell: S is
+    the size of the spins (1/2 by default) and Dz their anisotropy
+    Dz (S^z)^2, each one value or one per spin. Returns an NRGSpectrum,
+    with eps and t.
 
     adaptive=True also returns the sensitivity of every pole, or of
     every (frequency, r) cell when binned (sens, spectral_poles), from the
@@ -3536,7 +3579,7 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
 
     su2 picks the route as in impurity_poles. "auto" (the default) runs
     on spin multiplets (nrgsu2.spectral_poles, the same poles to
-    roundoff and faster) at B = 0 without project; a keyword that this
+    roundoff and faster) at B = 0 without project and Dz; a keyword that this
     route does not serve (_SU2_SERVED) falls back to the abelian route
     with a warning. True takes the multiplets or raises, False is the
     abelian route. result.su2 says which ran."""
@@ -3552,20 +3595,23 @@ def chain_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Lambda=4.0, D=1.0,
     conv = None
     if su2 is not False and not (su2 == "auto" and B != 0.0):
         from . import nrgsu2
-        if project is not None:
+        if project is not None or _anisotropic(ns, S, Dz):
             if su2 is True:
-                raise ValueError("su2=True does not take project=")
+                raise ValueError("su2=True does not take %s="
+                                 % ("project" if project is not None
+                                    else "Dz"))
         else:
             sh = nrgsu2.spin_cluster_shell(ns=ns, site=site, Js=Js, JK=JK,
                                            B=B, U=U, eps0=eps[0], omega=omega,
-                                           operators=operators)
+                                           operators=operators, S=S)
             conv, why = _su2_route(sh, su2, kwargs)
             if why is not None:
                 _warn_su2(why, "chain_poles")
     if conv is None:
         start = spin_cluster_shell(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                                    eps0=eps[0], omega=omega,
-                                   operators=operators, project=project)
+                                   operators=operators, project=project,
+                                   S=S, Dz=Dz)
     wilson_dz = kwargs.pop("wilson_dz", None)
     checks = None
     if kwargs.get("adaptive"):

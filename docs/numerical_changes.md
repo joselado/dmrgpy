@@ -7518,3 +7518,8 @@ ran before has changed.
   a `ValueError`, as `wilsonchain.star_levels` does.
 - `get_kondo_screening` and `get_kondo_cloud` exist on a
   `Mixed_Spin_Fermion_Chain`, with a spin site of any $S$ as the impurity.
+- `nrgspectral.chain_poles`, `stm_spectrum`, `spin_spectrum` and
+  `spin_correlations` take `S` and `Dz`, one value or one per spin. They held
+  spins 1/2 only.
+- `nrgthermo.kondo_nrg` takes `S` and `Dz`, for the entropy and the moment of
+  a larger spin. It held a spin 1/2 only.

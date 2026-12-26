@@ -141,11 +141,15 @@ class NRGResult(object):
         self.__dict__.update(kw)
 
 
-def _impurity_shell(B):
-    """The bare impurity doublet as a shell: labels (Q=0, 2Sz=+-1)."""
-    E = {(0, 1): np.array([0.5*B]), (0, -1): np.array([-0.5*B])}
-    Sz = {(0, 1): np.array([[0.5]]), (0, -1): np.array([[-0.5]])}
-    Sp = {((0, 1), (0, -1)): np.array([[1.0]])} # S^+ from 2Sz=-1 to +1
+def _impurity_shell(B, S2=1, Dz=0.0):
+    """The bare impurity spin S = S2/2 as a shell, with the energies
+    B m + Dz m^2: labels (Q=0, 2Sz=2m)."""
+    ms = range(S2, -S2 - 1, -2)
+    E = {(0, m): np.array([0.5*B*m + 0.25*Dz*m*m]) for m in ms}
+    Sz = {(0, m): np.array([[0.5*m]]) for m in ms}
+    # S^+ from 2Sz = m to m + 2, 1 for the doublet
+    Sp = {((0, m + 2), (0, m)): np.array(
+        [[np.sqrt(0.25*(S2*(S2 + 2) - m*(m + 2)))]]) for m in ms if m < S2}
     return {"E": E, "Sz": Sz, "F": None, "Sp": Sp}
 
 
@@ -334,7 +338,7 @@ def _free_thermo(levels, beta):
     return var, S
 
 
-def _abelian_shells(eps, t, J, B, keep, omega0):
+def _abelian_shells(eps, t, J, B, keep, omega0, S2=1, Dz=0.0):
     """The shells of kondo_nrg on the labels (Q, 2 S^z_tot), at any field,
     one at a time: (omega_N, E0, states, nkept, members). states lists the
     blocks as (g, m, m2, e, sz): the energies e above E0, the sums over the
@@ -342,7 +346,7 @@ def _abelian_shells(eps, t, J, B, keep, omega0):
     every state (None at B = 0). members() gives the energies of all states
     above E0 and their labels."""
     need_sz = B != 0.0
-    shell, offset = _impurity_shell(B), 0.0
+    shell, offset = _impurity_shell(B, S2, Dz), 0.0
     for N in range(len(eps)):
         omega = omega0 if N == 0 else abs(t[N-1])
         shell, full, e0 = _step(shell, eps[N], J if N == 0 else t[N-1],
@@ -360,14 +364,14 @@ def _abelian_shells(eps, t, J, B, keep, omega0):
                sum(len(e) for e in shell["E"].values()), members)
 
 
-def _multiplet_shells(eps, t, J, keep, omega0):
+def _multiplet_shells(eps, t, J, keep, omega0, S2=1):
     """The shells of _abelian_shells at B = 0 from the pass on the spin
     multiplets (Q, 2S) of nrgsu2, with no operator carried: the same
     energies and the same kept states (keep counted in states) from
     smaller blocks."""
     from . import nrgspectral, nrgsu2
     # behind the decorators: this module has no experimental row
-    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(1, 0.0, 0.0)
+    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(1, 0.0, 0.0, S=0.5*S2)
     start = nrgsu2.multiplets.__wrapped__(nrgsu2.cluster_shell.__wrapped__(
         Hc, s2, Sz[0], Sp[0], Sp[0], JK=J, eps0=eps[0], omega=omega0))
     start.ops = {} # only the energies are read
@@ -437,13 +441,14 @@ def _warn_cut_entropy(T, dS, keep, where, stacklevel=3):
 
 
 def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
-              keep=800, beta_bar=0.75):
-    """Iterative diagonalization of the spin-1/2 Kondo impurity on the
+              keep=800, beta_bar=0.75, S="1/2", Dz=0.0):
+    """Iterative diagonalization of the Kondo impurity on the
     Wilson chain of n sites (the chain of ysr.kondo_chain with the same n,
     Lambda, D, z and mesh, at Delta = 0), keeping keep states per shell
     (None keeps all). J is the coupling on the chain and B the field on the
-    impurity, B S^z_imp. Thermodynamics at T_N = omega_N/beta_bar, omega_N =
-    |t_{N-1}| (omega_0 = sqrt(Lambda)|t_0|). At B = 0 the shells are
+    impurity, B S^z_imp. The impurity is a spin 1/2, or a spin S with the
+    anisotropy Dz (S^z)^2, both as in ysr.kondo_chain. Thermodynamics at T_N = omega_N/beta_bar, omega_N =
+    |t_{N-1}| (omega_0 = sqrt(Lambda)|t_0|). At B = Dz = 0 the shells are
     diagonalized by spin multiplet, 3 to 4 times faster at keep 400 to 800
     than by S^z_tot, with the same numbers to rounding. Returns an
     NRGResult.
@@ -465,13 +470,16 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
                              isinstance(keep, (int, np.integer)) or keep < 1):
         raise ValueError("keep must be None (keep all) or a positive integer, "
                          "got %r" % (keep,))
+    from . import nrgspectral
+    S2, = nrgspectral._spin_values(1, S)
     eps, t = wilsonchain.wilson_chain(n, Lambda=Lambda, band=(-D, D), z=z,
                                       mesh=mesh)
     need_sz = B != 0.0
     free_levels = _free_chain_levels(eps, t)
     omega0 = np.sqrt(Lambda)*abs(t[0]) if n > 1 else D
-    shells = (_abelian_shells(eps, t, J, B, keep, omega0) if need_sz
-              else _multiplet_shells(eps, t, J, keep, omega0))
+    shells = (_abelian_shells(eps, t, J, B, keep, omega0, S2, Dz)
+              if need_sz or Dz != 0.0
+              else _multiplet_shells(eps, t, J, keep, omega0, S2))
     rows = {k: [] for k in ("N", "T", "omega", "E0", "Tchi_tot", "Tchi_free",
                             "S_tot", "S_free", "Sz_imp", "nkept",
                             "cut_entropy")}
@@ -511,7 +519,7 @@ def kondo_nrg(n, J=0.2, Lambda=4.0, D=1.0, z=0.0, mesh="mean", B=0.0,
     r["spectrum"] = spectrum + offset
     _warn_cut_entropy(r["T"], r["cut_entropy"], keep, "kondo_nrg")
     return NRGResult(J=J, Lambda=Lambda, D=D, z=z, mesh=mesh, B=B, keep=keep,
-                     beta_bar=beta_bar, **r)
+                     beta_bar=beta_bar, S=0.5*S2, Dz=Dz, **r)
 
 
 def even_odd_average(T, O):
@@ -573,7 +581,15 @@ def kondo_temperature(res, definition="wilson", window=None):
     "wilson" and "crossing" also T_cross, slope_even, slope_odd,
     intercept_even, intercept_odd, chi0_averaged (the slope of the
     even-odd averaged curve), nshells and window; for "local" spread
-    (max - min of chi_loc over the window, relative) and nshells."""
+    (max - min of chi_loc over the window, relative) and nshells.
+
+    All three are defined for a spin 1/2, and a run with a larger S raises:
+    one channel screens it to S - 1/2 only, so T chi_imp and chi_loc do not
+    reach their screened values."""
+    if getattr(res, "S", 0.5) != 0.5:
+        raise ValueError("kondo_temperature is that of a spin 1/2; the run "
+                         "has S = %g, which one channel of the metal does not "
+                         "screen fully: read S_imp and Tchi_imp" % res.S)
     T = res.T
     if definition == "local":
         if res.chi_loc is None:

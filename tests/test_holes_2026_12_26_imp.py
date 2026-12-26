@@ -274,3 +274,53 @@ def test_the_cloud_of_a_local_moment(version):
     assert s["M_imp"] == pytest.approx(1.0, abs=1e-9)
     assert s["M_env"] == pytest.approx(-1.0, abs=1e-6)
     assert s["schmidt"] == pytest.approx([0.5**0.5]*2, abs=1e-6)
+
+
+@pytest.mark.parametrize("S,Dz,B,T", [
+    (["1", "1/2"], [0.2, 0.0], 0.05, 0.0), (["1/2", "3/2"], -0.1, 0.0, 0.08)])
+def test_the_spin_spectrum_of_larger_spins(S, Dz, B, T):
+    """Two spins of different size with an anisotropy, the second one on the
+    metal: S^z and S^+ of it with every state kept, against the dense
+    Hamiltonian of a mixed chain."""
+    eps, t = wilsonchain.wilson_chain(2, Lambda=4.0, band=(-1.0, 1.0), z=0.3)
+    r = nrgspectral.chain_poles(ns=2, n=2, Js=0.3, JK=0.4, B=B, S=S, Dz=Dz,
+                                wilson=(eps, t), keep=None, T=T,
+                                bins_per_decade=None, operators="spin")
+    c = mixedchain.Mixed_Spin_Fermion_Chain(S + ["F", "F"],
+                                            itensor_version="python")
+    hop = t[0]*(c.Cdagup[2]*c.Cup[3] + c.Cdagdn[2]*c.Cdn[3])
+    h = 0.3*c.SS(0, 1) + 0.4*c.SS(1, 2) + hop + hop.get_dagger()
+    for i in (0, 1):
+        h = h + B*c.Sz[i] + np.broadcast_to(Dz, 2)[i]*c.Sz[i]*c.Sz[i] \
+            + eps[i]*c.Ntot[2 + i]
+    c.set_hamiltonian(h)
+    ed = c.get_ED_obj()
+    dense = lambda o: np.real(np.asarray(ed.get_operator(o).todense()))
+    ops = {"Sz": dense(c.Sz[1]), "S+": dense(c.Sx[1] + 1j*c.Sy[1])}
+    assert_halves(r, dense_halves(dense(c.hamiltonian), ops, T,
+                                  nrgspectral.DEG_TOL*r.omega_n[-1]))
+
+
+def test_the_thermodynamics_of_a_spin_one():
+    """Every state of a spin 1 with an anisotropy and a field on two Wilson
+    sites against dense ED, and the fixed points of a long chain: one channel
+    screens the spin to a free spin 1/2, an easy plane leaves the singlet
+    S^z = 0, and an easy axis a doublet, whose moment the metal reduces."""
+    kw = dict(J=0.4, Lambda=4.0, z=0.3)
+    r = nrgthermo.kondo_nrg(2, S=1, Dz=0.15, B=0.05, keep=None, **kw)
+    eps, t = wilsonchain.wilson_chain(2, Lambda=4.0, band=(-1.0, 1.0), z=0.3)
+    c = mixedchain.Mixed_Spin_Fermion_Chain(["1", "F", "F"],
+                                            itensor_version="python")
+    hop = t[0]*(c.Cdagup[1]*c.Cup[2] + c.Cdagdn[1]*c.Cdn[2])
+    c.set_hamiltonian(0.4*c.SS(0, 1) + hop + hop.get_dagger() + 0.05*c.Sz[0]
+                      + 0.15*c.Sz[0]*c.Sz[0] + eps[0]*c.Ntot[1]
+                      + eps[1]*c.Ntot[2])
+    H = c.get_ED_obj().get_hamiltonian().toarray()
+    assert np.sort(r.spectrum) == pytest.approx(np.linalg.eigvalsh(H),
+                                                abs=1e-12)
+    for Dz, entropy, moment in ((0.0, np.log(2), 0.25), (0.1, 0.0, 0.0),
+                                (-0.1, np.log(2), None)):
+        r = nrgthermo.kondo_nrg(40, S=1, Dz=Dz, keep=400, **dict(kw, J=0.6))
+        assert np.mean(r.S_imp[-2:]) == pytest.approx(entropy, abs=0.02)
+        if moment is not None:
+            assert np.mean(r.Tchi_imp[-2:]) == pytest.approx(moment, abs=0.02)

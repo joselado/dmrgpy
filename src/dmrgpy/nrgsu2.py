@@ -326,9 +326,9 @@ def cluster_shell(Hc, s2, Sz, Sp, spin, JK=0.2, U=0.0, eps0=0.0, omega=1.0,
 
 @capabilities.experimental("stm.nrg_cluster")
 def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
-                       eps0=0.0, omega=1.0, operators="tip"):
-    """nrgspectral.spin_cluster_shell (without project) with the total
-    S^+ attached. B != 0 gives a shell that multiplets refuses."""
+                       eps0=0.0, omega=1.0, operators="tip", S=None):
+    """nrgspectral.spin_cluster_shell (without project and Dz) with the
+    total S^+ attached. B != 0 gives a shell that multiplets refuses."""
     ns = int(ns)
     if not 1 <= ns <= nrgspectral.MAX_START_SPINS:
         raise ValueError("spin_cluster_shell: 1 <= ns <= %d, got %r"
@@ -339,12 +339,12 @@ def spin_cluster_shell(ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
         raise ValueError("site must be one of the spins 0..%d, got %r"
                          % (ns - 1, site))
     site = int(site)
-    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B, S=S)
     return cluster_shell(Hc, s2, Sz[site], Sp[site], sum(Sp), JK=JK, U=U,
                          eps0=eps0, omega=omega, operators=operators,
                          info=dict(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                                    eps0=eps0, operators=operators,
-                                   project=None),
+                                   project=None, S=S),
                          spins=list(zip(Sz, Sp)))
 
 
