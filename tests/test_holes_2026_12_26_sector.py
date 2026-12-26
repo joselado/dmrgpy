@@ -337,3 +337,35 @@ def test_a_term_that_breaks_the_charge_is_refused(version):
     with pytest.raises(ValueError):
         fc.set_hamiltonian(paired_chain(C, Cd) + C[0] + Cd[0])
         fc.gs_energy(mode="ED" if version == "ED" else "DMRG")
+
+
+# -- the sector and the energy that SECTOR measures from ---------------------
+
+@pytest.mark.filterwarnings("ignore:get_dynamical_correlator")
+@pytest.mark.parametrize("version", BACKENDS)
+def test_reference_of_a_superposition_of_clock_charges(version):
+    """A Z4 chain whose ground level holds the charges 1 and 3, so that a
+    solve ends in any combination of the two. Their mean is near 2, a sector
+    that starts far above: SECTOR has to take one of the two"""
+    n, Z = 3, 4
+
+    def h(S, T):
+        out = 0
+        for i in range(n):
+            out = out + mul(T[i], T[i]) - 0.05*(T[i] + dag(T[i]))
+        for i in range(n - 1):
+            x = 0.3*mul(dag(S[i]), S[i+1])
+            out = out - x - dag(x)
+        return out
+    S, T, q = dense_clock(n, Z)
+    e = [sector_states(h(S, T), q, v)[0][0] for v in range(Z)]
+    assert e[1] == pytest.approx(e[3], abs=1e-10) and e[2] > e[1] + 1.
+    pc = settings(parafermions(version, Z, n))
+    pc.set_hamiltonian(h(pc.Sig, pc.Tau))
+    for _ in range(6):
+        pc.restart()
+        info = pc.get_dynamical_correlator(
+            name=(pc.Sig[1], pc.Sigd[1]), es=ES, delta=DELTA, nex=1,
+            submode="SECTOR", return_poles=True)[2]
+        assert info["reference_sector"]["T"] in (1, 3)
+        assert info["e0"] == pytest.approx(e[1], abs=1e-6)

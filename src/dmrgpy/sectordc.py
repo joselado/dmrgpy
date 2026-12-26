@@ -238,7 +238,7 @@ def _quantum_numbers(self, sector, conserve, state_charges=False):
     missing = tuple(n for n in names if n not in targets)
     if missing:
         for name, q in zip(missing, _reference_charges(self, missing)):
-            targets[name] = _nearest_charge(name, q)
+            targets[name] = _nearest_charge(name, *q)
     return tuple(names), targets
 
 
@@ -263,9 +263,9 @@ def _sector_cache(self):
 
 
 def _reference_charges(self, names):
-    """<Q> of each quantity of `names` in the state of the chain, solved for
-    when there is none, and read once per state for all the operators, sites
-    and channels of a sweep.
+    """The charge of each quantity of `names` in the state of the chain
+    (_measure_charge), solved for when there is none, and read once per
+    state for all the operators, sites and channels of a sweep.
 
     It is the state of the chain and not a new solve on a clone: a chain that
     left a sector and was swept again, or changed its backend, can still hold
@@ -281,7 +281,18 @@ def _reference_charges(self, names):
 
 
 def _measure_charge(self, name):
-    """<Q> of one quantity in the state of the chain"""
+    """(target, off, text) of one quantity in the state of the chain: the
+    integer nearest to <Q>, how far <Q> is from it, and what was measured.
+    For a charge modulo n the target is the charge of largest weight and off
+    the weight of the others: the mean of 0 and 2 is 1, a charge that such a
+    state does not have."""
+    modular = self.get_modular_charge_operators()
+    if name in modular:
+        w = [complex(self.vev(chargetk.modular_projector(self, name, q))).real
+             for q in range(modular[name][0])]
+        target = int(np.argmax(w))
+        return target, 1.0 - w[target], "a weight of %.6g in %s=%d" % (
+            w[target], name, target)
     op = chargetk.charge_operator(self, name)
     if op is None:
         raise ValueError(
@@ -290,22 +301,23 @@ def _measure_charge(self, name):
             "%s operator to measure it with. Say which sector explicitly, "
             "with set_conserved_sector(%s=...) on the chain or sector={%s: "
             "...} on this call." % (name, name, name, repr(name)))
-    return complex(self.vev(op)).real
-
-
-def _nearest_charge(name, q):
-    """The reference sector's target from the measured <Q> = q, with a
-    warning when q is not an integer"""
+    q = complex(self.vev(op)).real
     target = int(np.round(q))
-    if abs(q - target) > 1e-3:
+    return target, abs(q - target), "<%s> = %.6g" % (name, q)
+
+
+def _nearest_charge(name, target, off, text):
+    """The reference sector's target from _measure_charge, with a warning
+    when the state has no definite charge"""
+    if off > 1e-3:
         warnings.warn(
             "get_dynamical_correlator(submode=\"SECTOR\"): the "
-            "ground state of the chain has <%s> = %.6g, which is not an "
-            "integer -- it is a superposition of sectors, and a "
+            "ground state of the chain has %s, not a definite "
+            "charge -- it is a superposition of sectors, and a "
             "sector-resolved correlator of it is not well defined. "
             "Proceeding from the nearest sector, %s=%d; pass sector= "
             "explicitly if that is not what you meant."
-            % (name, q, name, target))
+            % (text, name, target))
     return target
 
 
@@ -547,19 +559,17 @@ def _supplied_charges(self, names, reference):
     reference sector's when that was fixed by sector= or the chain."""
     out = {}
     for name in names:
-        op = chargetk.charge_operator(self, name)
-        if op is None: continue
-        q = complex(self.vev(op)).real
-        n = int(np.round(q))
-        if abs(q - n) > 1e-6:
+        if chargetk.charge_operator(self, name) is None: continue
+        n, off, text = _measure_charge(self, name)
+        if off > 1e-6:
             raise NotImplementedError(
                 "get_dynamical_correlator(submode=\"SECTOR\"): the state "
                 "set on this chain (set_gs()/set_initial_wf()/"
-                "gs_energy_generalized()) has <%s> = "
-                "%.6g, not a definite charge, and SECTOR measures the ground "
+                "gs_energy_generalized()) has %s, "
+                "not a definite charge, and SECTOR measures the ground "
                 "state of one sector. Use a submode that reads the chain's "
                 "state: KPM, CVM, CVM_explicit, ROOTN, TD, TDZ or EX."
-                % (name, q))
+                % text)
         out[name] = n
         if name in reference and reference[name] != n:
             raise NotImplementedError(

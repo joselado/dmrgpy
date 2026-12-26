@@ -7499,3 +7499,7 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   (`tests/test_holes_2026_12_26_sector.py`).
 - `submode="SECTOR"` on a chain whose H conserves no other charge takes these
   sectors by itself. It raised ValueError.
+- `submode="SECTOR"` with no `T` given, on a ground state that combines two
+  clock charges, starts from the charge of largest weight. It rounded the mean
+  of the charges. For a Z4 ground level with T=1 and T=3 the mean can round to
+  T=2, whose lowest state was 1.24 above the ground state in one case.
