@@ -211,11 +211,11 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
     R_AB(z) = <GS|A (z - (H - E0))^-1 B|GS>. On mode="ED" R is the exact
     Lehmann sum over the full spectrum. On mode="DMRG" it is the direct
     resolvent solve of submode="CVM_explicit" (cvmexplicit.py), on
-    itensor_version="python" and 3, with bond dimension chain.cvm_maxm,
+    every backend but v2, with bond dimension chain.cvm_maxm,
     sweeps chain.inverse_nsweeps and tolerance chain.cvm_weight_tol; a
     frequency whose solve misses its certificate is returned with a
-    RuntimeWarning naming the two keywords. itensor_version=2 and
-    "julia_live" raise NotImplementedError. In a conserved sector
+    RuntimeWarning naming the two keywords. itensor_version=2 raises
+    NotImplementedError. In a conserved sector
     c_j^dag|GS> is solved outside of it.
 
     For a non-Hermitian H the ground state is the one of gs_energy(), the
@@ -419,17 +419,21 @@ def _gr_dmrg_biorthogonal(self,es,delta,A,B):
 
 def _on_last_spin(terms,n,factors):
     """The terms times sum_k c_k X_k on the site n, factors = [(c_k,X_k)]"""
+    if not isinstance(terms,list): # a MultiOperator, for julia_live
+        from .multioperator import obj2MO
+        return terms*sum(c*obj2MO([(x,n-1)]) for c,x in factors)
     return [(complex(c)*x,list(ops)+[(name,n)]) for c,ops in terms
             for x,name in factors]
 
 
 def _check_gr_backend(self):
+    if self.itensor_version=="julia_live": return
     if self.itensor_version not in ("python",3) or \
             getattr(self,"_session",None) is None:
         raise NotImplementedError(
             "get_gr: the retarded Green's function on DMRG needs the direct "
-            "resolvent solve of itensor_version='python' or 3 (got %r); "
-            "use mode='ED' at small size" % (self.itensor_version,))
+            "resolvent solve of itensor_version='python', 3 or 'julia_live' "
+            "(got %r); use mode='ED' at small size" % (self.itensor_version,))
 
 
 def _gr_dmrg(self,es,delta,A,B,e0=None,pair=None):
@@ -447,27 +451,29 @@ def _gr_dmrg(self,es,delta,A,B,e0=None,pair=None):
     tol = cvmexplicit.weight_tolerance(self)
     maxm = cvm.correction_vector_maxm(self)
     nsweeps = cvm.inverse_nsweeps(self)
+    from .mpsalgebra import handle_of, session_of, terms_of
     if pair is None:
-        ground_state_on_session(self) # the chain's state, on the session too
+        if self.itensor_version!="julia_live": # it has no session
+            ground_state_on_session(self) # the chain's state, there too
         chain,wf = self,self.get_gs()
     else:
         from .mpsalgebra import push_sweep_params
         chain,wf = pair
         push_sweep_params(chain)
     if e0 is None: e0 = self.gs_energy()
-    terms_h = symbolic(self.hamiltonian).to_terms()
+    terms_h = terms_of(chain,symbolic(self.hamiltonian))
     def resolvent(A,B,zs):
-        terms_a,terms_b = A.get_dagger().to_terms(),B.to_terms()
+        terms_a,terms_b = terms_of(chain,A.get_dagger()),terms_of(chain,B)
         if pair is not None: # the ket |R> and the bra <L| of _paired_chain
             n = len(chain.sites)
             terms_a = _on_last_spin(terms_a,n,[(1.0,"S+")])
             terms_b = _on_last_spin(terms_b,n,[(0.5,"Id"),(1.0,"Sz")])
         elif canonical.is_dagger_pair(A,B): terms_a = None
-        recs = chain._session.resolvent_correlator(terms_h,terms_b,
-                terms_a,wf.cpp_handle,[complex(z) for z in zs],maxm,
+        recs = session_of(chain).resolvent_correlator(terms_h,terms_b,
+                terms_a,handle_of(wf),[complex(z) for z in zs],maxm,
                 nsweeps,tol,pair is None,"complex")
         from .pyitensor.gse import warn_session_rejections
-        warn_session_rejections(chain._session,"get_gr") # see cvmexplicit
+        warn_session_rejections(session_of(chain),"get_gr") # see cvmexplicit
         return [dict(r) for r in recs]
     rp = resolvent(A,B,[e0+w+1j*delta for w in es])
     rh = resolvent(B,A,[e0-w-1j*delta for w in es])

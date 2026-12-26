@@ -1,14 +1,13 @@
 """submode="CVM_explicit", and submode="CVM" at its default
-chain.cvm_solver="direct", on itensor_version="python" and 3: the direct
-solve of the resolvent,
+chain.cvm_solver="direct": the direct solve of the resolvent,
 
     (z - H) y = B|GS>,   z = E0 + omega +- i*delta,
 
 by two-site sweeps on a complex MPS y at bond dimension chain.cvm_maxm,
 and C_AB(omega) = i(G^R - G^A)/(2 pi), G = <GS|A y>, the house convention
-of dynamics.py. The sweeps are pyitensor/resolvent.py on "python" and its
-port Chain::resolvent_correlator on v3, behind one session method,
-resolvent_correlator.
+of dynamics.py. The sweeps are pyitensor/resolvent.py on "python", and its
+ports Chain::resolvent_correlator on v3 and mpsjulialive/resolvent.jl on
+"julia_live", behind one session method, resolvent_correlator.
 
 What sets it apart from applyinverse, which this submode used before:
 
@@ -33,16 +32,17 @@ What sets it apart from applyinverse, which this submode used before:
   are returned either way.
 - delta must be positive, inverse_nsweeps and cvm_maxm (when set) are
   integers >= 1; anything else raises ValueError before any solve, on
-  both backends.
+  every backend.
 
-A conserved sector, an operator given as toMPO() output, and the other
-backends keep the route through applyinverse (the conjugate gradient for
-submode="CVM"), with a warning on "python" and v3 naming the switch.
+A conserved sector ("julia_live" sweeps inside it), an operator given as
+toMPO() output, and v2 keep the route through applyinverse (the conjugate
+gradient for submode="CVM"), with a warning naming the switch.
 """
 
 import warnings
 
 import numpy as np
+from .mpsalgebra import handle_of, session_of, terms_of
 from .multioperatortk.staticoperator import symbolic
 
 from .pyitensor.resolvent import (DISCARDED_FACTOR, SWEEP_FRACTION,
@@ -74,16 +74,28 @@ def truncated(est, tol):
     return [k for k, e in enumerate(est) if e is not None and e > tol]
 
 
+def _charged(self, A, B):
+    """Whether A and B each change the charges of the sector by one amount:
+    the block sparse sweeps of julia_live then stay in one sector"""
+    from .multioperatortk.charge import multioperator_charge
+    names = tuple(sorted(self.conserved_sector))
+    return all(multioperator_charge(self, X, names) is not None
+               for X in (A, B))
+
+
 def applies(self, A, B):
     """Whether this chain and pair take the direct sweeps; the reason when
     they do not, or None. The ED object (edtk/edchain.py) reaches the same
     function for a non-Hermitian H and keeps its own route."""
-    if getattr(self, "itensor_version", None) not in ("python", 3) or \
+    if getattr(self, "itensor_version", None) == "julia_live":
+        if self.ns < 2: return False, None
+    elif getattr(self, "itensor_version", None) not in ("python", 3) or \
             getattr(self, "_session", None) is None:
         return False, None
     if getattr(self, "mode", "DMRG") == "ED":  # an ED state has no MPS
         return False, None
-    if getattr(self, "conserved_sector", None):
+    if getattr(self, "conserved_sector", None) and not (
+            self.itensor_version == "julia_live" and _charged(self, A, B)):
         return False, ("a conserved sector is set (%s), and the sweeps work "
                        "on dense sites only" % (self.conserved_sector,))
     from .multioperator import MultiOperator
@@ -99,9 +111,11 @@ def _low_rank_start(self, terms_h, terms_b, wf, maxdim):
     interleaved chain, a magnon of a polarized ladder"""
     from .timedependent import (terms_skip_a_site, bonds_below_full,
                                 START_OPEN_STATES)
+    if not isinstance(terms_h, list): # julia_live
+        terms_h = terms_h.to_terms()
     if not terms_skip_a_site(terms_h):
         return False
-    s = self._session
+    s = session_of(self)
     if self.itensor_version == "python":
         from .pyitensor import backend
         if backend.pad_bonds(): # the width does not show the rank
@@ -154,7 +168,7 @@ def resolvent_records(self, terms_h, terms_b, terms_a, wf, zs, maxdim,
     low = nsweeps > WIDEN_AFTER and \
         _low_rank_start(self, terms_h, terms_b, wf, maxdim)
     n = max(nsweeps, WIDEN_AFTER + self.ns//2 + 2) if low else nsweeps
-    recs = [dict(r) for r in self._session.resolvent_correlator(
+    recs = [dict(r) for r in session_of(self).resolvent_correlator(
         terms_h, terms_b, terms_a, wf, zs, maxdim, n, -1.0 if low else tol,
         hermitian, monitor)]
     if not low:
@@ -189,21 +203,21 @@ def dynamical_correlator(self, A, B, es, delta, info=False,
     if hermitian and not adjoint:
         sign = conjugation_symmetry(self, A, B, wf, tol)
     mirror = sign is not None
-    terms_a = None if adjoint else A.get_dagger().to_terms()
+    terms_a = None if adjoint else terms_of(self, A.get_dagger())
     zs = [e0 + e + 1j * delta for e in es]
     if not (one or mirror):
         zs = zs + [e0 + e - 1j * delta for e in es]
     # the stop of a mirrored solve stays on the complex G: Im G alone has
     # zeros for such a pair, and stopping on it moved the weight
     recs = resolvent_records(self,
-        symbolic(self.hamiltonian).to_terms(), B.to_terms(), terms_a,
-        wf.cpp_handle, zs, maxm, nsweeps, tol, hermitian,
+        terms_of(self, symbolic(self.hamiltonian)), terms_of(self, B),
+        terms_a, handle_of(wf), zs, maxm, nsweeps, tol, hermitian,
         "imag" if one else "complex")
     # a cold start takes a global subspace expansion when a term of H
     # skips a site (2026-12-18b audit); v3 counts one its certificate
     # refused, "python" warns itself
     from .pyitensor.gse import warn_session_rejections
-    warn_session_rejections(self._session, submode)
+    warn_session_rejections(session_of(self), submode)
     nw = len(es)
     out = []
     rep = {k: [] for k in INFO_KEYS}
@@ -288,7 +302,7 @@ def conjugation_symmetry(self, A, B, wf, tol):
     if sa is None or sb is None:
         return None
     try:
-        arrays = self._session.mps_site_arrays(wf.cpp_handle)
+        arrays = session_of(self).mps_site_arrays(handle_of(wf))
     except Exception:
         arrays = None
     if arrays is not None and all(

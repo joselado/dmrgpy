@@ -1137,15 +1137,16 @@ def _continuation_inputs(self,X,Y,wf,zs,rep):
     if direct:
         from .pyitensor.resolvent import DISCARDED_FACTOR
         hermitian = bool(self.is_hermitian(self.hamiltonian))
+        from .mpsalgebra import handle_of, session_of, terms_of
         terms_x = None if canonical.is_dagger_pair(X,Y) else \
-                X.get_dagger().to_terms()
+                terms_of(self,X.get_dagger())
         recs = cvmexplicit.resolvent_records(self,
-                symbolic(self.hamiltonian).to_terms(),Y.to_terms(),terms_x,
-                wf.cpp_handle,zs,
+                terms_of(self,symbolic(self.hamiltonian)),terms_of(self,Y),
+                terms_x,handle_of(wf),zs,
                 correction_vector_maxm(self),inverse_nsweeps(self),
                 CONTINUATION_TOL,hermitian,"complex")
         from .pyitensor.gse import warn_session_rejections
-        warn_session_rejections(self._session,"CVMimag") # see cvmexplicit
+        warn_session_rejections(session_of(self),"CVMimag") # see cvmexplicit
         rep["route"] = "sweeps"
         for z,r in zip(zs,recs):
             rep["z"].append(complex(z))

@@ -107,9 +107,9 @@ Krylov poles of arXiv:2510.07279) is on itensor_version="python", 3 and
 itensor_version="julia_live" takes the same dispatch as the session
 backends, and so the same shared submode modules (timedependent.py,
 rootndmrg.py, cvm.py, tdz.py, dcex.py, distribution.py, taskdmrg.py,
-sectordc.py, nonhermitian/), including CVM_explicit, CVMimag and the
-non-Hermitian CVM (through bicgstab.jl's applyinverse) and the
-non-Hermitian KPM (nhkpm.jl). Only its KPM moments are its own
+sectordc.py, nonhermitian/), including CVM, CVM_explicit and CVMimag
+(cvmexplicit.py on resolvent.jl's sweeps, also in a conserved sector) and
+the non-Hermitian KPM (nhkpm.jl). Only its KPM moments are its own
 (mpsjulialive/dynamics.py::kpm_moments plus kpm.jl), reached through
 kpmdmrg.dynamical_correlator_moments, so the moment count, the cut to
 exactly n and kpm_extrapolate are the shared ones; the window's band
