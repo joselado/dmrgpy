@@ -13,11 +13,9 @@ neither of which reached `str2MO` before) started rejecting it with a
 (`toMPO(Cdag[0])*toMPO(C[1])`).
 
 What is pinned here: the compiled operators pass through and give the
-same numbers as the MultiOperators they were built from, and the
-submodes that genuinely cannot take one -- they rebuild the operator
-inside the backend from `MultiOperator.to_terms()` -- say so with a
-`TypeError` naming `toMPO`, instead of an `AttributeError` several
-frames deep.
+same numbers as the MultiOperators they were built from, also on the
+submodes that rebuild the operator inside the backend from
+`MultiOperator.to_terms()`.
 """
 import numpy as np
 import pytest
@@ -78,19 +76,20 @@ def test_dmrg_accepts_tompo_operators(submode):
 
 
 @pytest.mark.parametrize("submode", ["TDZ"])
-def test_symbolic_only_submodes_name_the_problem(submode):
+def test_submodes_that_need_the_terms_read_them_off_the_mpo(submode):
     """KPM/TD/TDZ rebuild their operators inside the backend from
-    to_terms(), so they cannot take a StaticOperator -- and must say that.
-    TDZ lost the check in 765b537 and died inside toMPO on a missing
-    to_terms instead (2026-09-24 audit, finding 9)."""
+    to_terms(), which a StaticOperator has in its recipe. The operator of
+    toMPO(mode="ED") has none, and TypeError says so."""
     sc = _heisenberg()
     sc.setup_python()
+    kw = dict(submode=submode, es=np.linspace(-1.0, 4.0, 8))
+    ref = _correlator(sc, sc.Sz[0], sc.Sz[0], **kw)
     B = sc.toMPO(sc.Sz[0])
-    with pytest.raises(TypeError) as excinfo:
+    out = _correlator(sc, B, B, **kw)
+    assert np.max(np.abs(np.array(out) - np.array(ref))) < 1e-6
+    B = sc.toMPO(sc.Sz[0], mode="ED")
+    with pytest.raises(TypeError):
         _correlator(sc, B, B, submode=submode)
-    message = str(excinfo.value)
-    assert "toMPO" in message
-    assert submode in message
 
 
 def test_product_of_tompo_operators():

@@ -97,10 +97,10 @@ integral over the plane is <psi_L|A B|psi_R>.
 
 The two backends do not offer the same submodes, so "every submode"
 never means "every (mode,submode) pair": mode="DMRG" takes the names in
-SUBMODES below, while mode="ED" implements KPM, ED, EX, INV, CVM, ROOTN
-and TD and raises NotImplementedError for the rest (edtk/dynamics.py).
-"INV" is ED-only; "TDZ", "CVM_explicit", "CVMimag", "SECTOR", "TASK"
-and "maxent" are DMRG-only, and "TASK" (taskdmrg.py, the tangent-space
+SUBMODES below, while mode="ED" implements KPM, ED, EX, INV, CVM,
+CVM_explicit, ROOTN, TD and maxent and raises NotImplementedError for the
+rest (edtk/dynamics.py). "INV" is ED-only; "TDZ", "CVMimag", "SECTOR" and
+"TASK" are DMRG-only, and "TASK" (taskdmrg.py, the tangent-space
 Krylov poles of arXiv:2510.07279) is on itensor_version="python", 3 and
 "julia_live".
 

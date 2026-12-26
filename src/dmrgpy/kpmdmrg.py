@@ -337,6 +337,19 @@ def warn_no_filter():
         stacklevel=6)
 
 
+class BandEdge(float):
+    """The lower edge of a window of KPM moments that also carries `origin`,
+    the energy frequencies are measured from, where the two differ: at T>0
+    the window [-W,W] is centred at the frequency zero, and in a conserved
+    sector a pair that changes the charge has the window of another sector.
+    dynamical_correlator_from_moments reads it."""
+    def __new__(cls,edge,origin):
+        out = float.__new__(cls,edge)
+        out.origin = float(origin)
+        return out
+    def __getnewargs__(self): return float(self),self.origin
+
+
 def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     """Compute the raw (undamped) KPM-DMRG Chebyshev moments
     <name[0]|T_k(H_scaled)|name[1]> of a dynamical correlator, plus
@@ -440,9 +453,10 @@ def dynamical_correlator_from_moments(mus,emin,emax,scale,n,es,
     correlator() for the meaning of kernel/hodc_order/hodc_eta.
 
     origin is the energy frequencies are measured from, the measured
-    state's own energy; None means emin, the lower band edge, which is the
-    same number whenever that state is the solved ground state."""
-    if origin is None: origin = emin
+    state's own energy; None means the one that emin carries (BandEdge), or
+    emin itself, the lower band edge, which is the same number whenever that
+    state is the solved ground state."""
+    if origin is None: origin = getattr(emin,"origin",emin)
     xs = 0.99*np.linspace(-1.0,1.0,int(n*10),endpoint=False) # energies
     if kernel=="hodc":
         # hodc_eta is quoted in physical energy units, like delta and es;

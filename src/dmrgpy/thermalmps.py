@@ -257,11 +257,12 @@ def thermal_overlaps(self, T, operators):
 
 
 # The submodes that take a state in the middle of the spectrum. TDZ evolves on
-# a complex contour, where the negative frequencies grow, and EX and SECTOR
-# sum over the lowest states of the chain. TASK works in the tangent space of
+# a complex contour, where the negative frequencies grow, and SECTOR sums over
+# the lowest states of the target sector. EX is the one that does not use the
+# purified state, but the lowest states of the chain (dcex.py). TASK works in the tangent space of
 # the purified state, which holds the excitations of low temperatures; it
 # measures the spread of its poles and warns where it does not.
-SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit", "ROOTN", "TASK")
+SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit", "ROOTN", "TASK", "EX")
 
 
 def _on_ancilla(m, sites, i):
@@ -329,16 +330,19 @@ def difference_chain(self, T, caller="get_dynamical_correlator"):
     return chain
 
 
-def thermal_distribution(self, X, T, **kwargs):
+def thermal_distribution(self, X, T, A=None, B=None,
+                         caller="get_distribution", **kwargs):
     """(x, p(x)) of the operator X in the thermal state, p(x) =
-    1/Z sum_n e^{-E_n/T} <n|delta(x-X)|n>, from the purified state on DMRG"""
-    from .multioperatortk.staticoperator import symbolic
-    if symbolic(X) is None:
-        raise capabilities.REFUSAL("get_distribution: T>0 on DMRG takes a "
-                                   "sum of operators, not an MPO")
+    1/Z sum_n e^{-E_n/T} <n|delta(x-X)|n>, from the purified state on DMRG,
+    or its moments with caller="get_distribution_moments". A and B are the
+    operators of <n|B^dagger delta(x-X) A|n>."""
+    from .operatornames import require_symbolic
     chain, wf = _own_settings(self, *purified_state(self, T))
-    out = chain.get_distribution(X=doubled_operator(symbolic(X)), wf=wf,
-                                 **kwargs)
+    for key, O in (("A", A), ("B", B)):
+        if O is not None:
+            kwargs[key] = doubled_operator(require_symbolic(O, caller))
+    X = doubled_operator(require_symbolic(X, caller))
+    out = getattr(chain, caller)(X=X, wf=wf, **kwargs)
     self.kpm_window_certificate = chain.kpm_window_certificate
     return out
 
@@ -486,6 +490,18 @@ def spin_spectral_function(self, i=0, j=None, nex=None, delta=2e-2,
     return np.array(es), zz + 0.5*(pm + mp)
 
 
+def thermal_moments(self, name, T, **kwargs):
+    """get_dynamical_correlator_moments at T>0 on DMRG, the moments of
+    thermal_correlator(submode="KPM")"""
+    from .operatornames import require_symbolic
+    chain = difference_chain(self, T, "get_dynamical_correlator_moments")
+    out = chain.get_dynamical_correlator_moments(
+        name=tuple(doubled_operator(require_symbolic(x, "T>0 on DMRG"))
+                   for x in name), **kwargs)
+    self.kpm_window_certificate = chain.kpm_window_certificate
+    return out
+
+
 def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     """The dynamical correlator at temperature T on DMRG,
 
@@ -494,7 +510,7 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     that of the purified state |Psi> under L = H - H^T, with H^T on the
     ancillas: L|Psi> = 0, and L is E_m - E_n on |m>|n*>. In a conserved
     sector n runs over the sector, and A and B can leave it."""
-    from .multioperatortk.staticoperator import symbolic
+    from .operatornames import require_symbolic
     if submode not in SUBMODES:
         raise NotImplementedError(
             "get_dynamical_correlator: T>0 on DMRG takes submode %s, got %r"
@@ -502,10 +518,12 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     if name is None:
         raise ValueError("get_dynamical_correlator: name (the two-operator "
                          "tuple) must be given")
-    A, B = (symbolic(x) for x in name)
-    if A is None or B is None:
-        raise capabilities.REFUSAL("get_dynamical_correlator: T>0 on DMRG "
-                                   "takes sums of operators, not an MPO")
+    A, B = (require_symbolic(x, "T>0 on DMRG") for x in name)
+    if submode == "EX": # the lowest states of the chain itself
+        from . import dcex, sectorpair
+        if sectorpair.changes_charge(self, (A, B)):
+            sectorpair._refuse_ex()
+        return dcex.thermal_correlator(self, (A, B), T, **kwargs)
     chain = difference_chain(self, T)
     out = chain.get_dynamical_correlator(
         name=(doubled_operator(A), doubled_operator(B)), submode=submode,

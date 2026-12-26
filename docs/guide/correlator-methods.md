@@ -260,7 +260,9 @@ pair5 = (sc5.Sx[0] + 1j*sc5.Sy[0], sc5.Sx[0] - 1j*sc5.Sy[0])   # S^+ and S^-
 (x, y) = sc5.get_dynamical_correlator(name=pair5, manifold=True, es=es, delta=0.1)
 ```
 
-It works for every `submode` except `"SECTOR"`, also with `mode="ED"`, and
+With `dex=0.1` instead, the average runs over all the states with an excitation
+energy below 0.1, as on ED. Both keywords work for every `submode` except
+`"SECTOR"`, also with `mode="ED"`, and
 the cost is one spectrum per member. The members are the states of
 `sc5.get_gs_manifold()`, inside a [conserved sector](ground-state.md) when one
 is set.

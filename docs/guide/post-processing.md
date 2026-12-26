@@ -87,3 +87,5 @@ mus, emin, emax, scale, npol, delta = sc10.get_dynamical_correlator_moments(
 (x, y) = kpmdmrg.dynamical_correlator_from_moments(mus, emin, emax, scale,
         npol, es, kernel="hodc", delta=delta)
 ```
+
+The moments take a temperature `T=` and `mode="ED"` too.

@@ -72,8 +72,8 @@ class Spin_chain(edchain.EDchain):
       if type(name)==multioperator.MultiOperator:
           # in the conserved sector when one is set, see EDchain.operator_matrix
           return self.operator_matrix(name)
-      elif type(name)==edchain.EDOperator:
-          # an already-built ED operator (toMPO(mode="ED")); the base
+      elif edchain.is_built(name):
+          # an already-built operator (toMPO()); the base
           # class understands one, and this override has to as well
           # (submode="TD", via edtk/timedependent.py::evolution_DC)
           return edchain.edoperator_matrix(self,name)

@@ -146,10 +146,12 @@ class MBFermion(edchain.EDchain):
         return identity(self.nMB,dtype=np.complex128,format="csc")
     def add_multioperator(self,m):
         """
-        Add a multioperator Hamiltonian, or one given as an MPO
+        Add a multioperator Hamiltonian, or one given as an MPO. None is a
+        chain with no Hamiltonian yet, whose operators can be built and
+        whose get_hamiltonian() raises
         """
-        if not edchain.is_mpo(m):
-            m.op # not an operator (no Hamiltonian set) fails here, not later
+        if m is not None and not edchain.is_mpo(m):
+            m.op # not an operator fails here, not later
         self._h_mos.append(m)
         self.hamiltonian = m
         self.EDHamiltonian = None
@@ -160,6 +162,9 @@ class MBFermion(edchain.EDchain):
         """Return the Hamiltonian, in the conserved sector when one is set,
         built from the MultiOperators that were added"""
         if self.EDHamiltonian is None:
+            if None in self._h_mos:
+                from ..groundstate import NO_HAMILTONIAN
+                raise ValueError(NO_HAMILTONIAN)
             if not self._h_mos: H = self.get_zero().tocsr()
             else:
                 m = self._h_mos[0]
@@ -217,8 +222,8 @@ class MBFermion(edchain.EDchain):
         if type(name)==multioperator.MultiOperator:
             # in the conserved sector when one is set, see EDchain.operator_matrix
             return self.operator_matrix(name)
-        elif type(name)==edchain.EDOperator:
-            # an already-built ED operator (toMPO(mode="ED")) -- see the
+        elif edchain.is_built(name):
+            # an already-built operator (toMPO()) -- see the
             # same branch in the base class and in pychain/build.py
             return edchain.edoperator_matrix(self,name)
 

@@ -1123,6 +1123,7 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
         return kept[2]
     vev = _spinon_thermal("vev")
     get_distribution = _spinon_thermal("get_distribution")
+    get_distribution_moments = _spinon_thermal("get_distribution_moments")
     get_correlation_matrix = _spinon_thermal("get_correlation_matrix")
     get_correlation_eigenvalues = _spinon_thermal(
             "get_correlation_eigenvalues")
@@ -1147,23 +1148,35 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
                 "get_gr with T>0 on a Spinon_Chain: a spinon leaves the "
                 "space of one particle per site")
         return super().get_gr(**kwargs)
+    def _thermal_pair(self,name,i,j):
+        """The operators of a correlator at T>0, which the projector and
+        the thermal average need to keep one particle per site"""
+        from . import operatornames
+        name = operatornames.str2MO(self,name,i=i,j=j)
+        if not all(_keeps_one_per_site(X) for X in
+                   (self.hamiltonian,)+tuple(name)):
+            raise NotImplementedError(
+                "a dynamical correlator with T>0 on a Spinon_Chain "
+                "takes an H and operators that keep one particle per "
+                "site, such as Sx, Sy and Sz and their products")
+        return name
     def get_dynamical_correlator(self,mode="DMRG",name=None,i=None,j=None,
                                  **kwargs):
         if kwargs.get("T",0.)>0. and name is not None:
-            from . import operatornames
-            name = operatornames.str2MO(self,name,i=0 if i is None else i,
-                                        j=0 if j is None else j)
-            i,j = None,None
-            if not all(_keeps_one_per_site(X) for X in
-                       (self.hamiltonian,)+tuple(name)):
-                raise NotImplementedError(
-                    "get_dynamical_correlator with T>0 on a Spinon_Chain "
-                    "takes an H and operators that keep one particle per "
-                    "site, such as Sx, Sy and Sz and their products")
+            name = self._thermal_pair(name,0 if i is None else i,
+                                      0 if j is None else j)
             return self._thermal_chain(kwargs["T"]).get_dynamical_correlator(
                     mode=mode,name=name,**kwargs)
         return super().get_dynamical_correlator(mode=mode,name=name,i=i,j=j,
                                                 **kwargs)
+    def get_dynamical_correlator_moments(self,name=None,T=0.,i=0,j=0,
+                                         **kwargs):
+        if T>0. and name is not None:
+            name = self._thermal_pair(name,i,j)
+            return self._thermal_chain(T).get_dynamical_correlator_moments(
+                    name=name,T=T,**kwargs)
+        return super().get_dynamical_correlator_moments(name=name,T=T,i=i,
+                                                        j=j,**kwargs)
     def _level_chain(self):
         """A chain whose ground level is that of P H P, the one get_gs() is
         a member of; get_gs_manifold() is that of H"""

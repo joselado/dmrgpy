@@ -1584,7 +1584,8 @@ class Many_Body_Chain():
           return {0:2,1:4}.get(code,code) # fermions, or a spin (2S+1)
       return np.sum(np.log([dimension(s) for s in self.sites]))
   def inverse_trace(self,A,**kwargs):
-      """Compute the trace of the inverse of an operator"""
+      """The trace of the inverse of an operator over the dimension of the
+      space (mpsalgebratk/trace.py)"""
       return mpsalgebra.inverse_trace(self,A,**kwargs)
   def run(self,**kwargs):
       """Run the calculation, dispatching through mode.py"""
@@ -1656,10 +1657,10 @@ class Many_Body_Chain():
       for the spin operators ("XX", "YY", "ZZ", "+-" for S+_i and S-_j,
       ...), and "cdc", "ccd", "cc" and "densitydensity" for the fermion
       operators C, Cdag and N of the chain. The pair may also be
-      operators already built with toMPO(A), so that a scan does not
-      build them again: the DMRG submodes "EX", "CVM" and "ROOTN" take
-      them, and mode="ED" takes toMPO(A, mode="ED"); the other submodes
-      raise and need the MultiOperator itself.
+      operators already built with toMPO(A): the DMRG submodes "EX",
+      "CVM" and "ROOTN" apply them as they are, so that a scan does not
+      build them again, and the others build them from their terms.
+      mode="ED" takes toMPO(A, mode="ED") too.
 
       Three chain settings extrapolate the KPM moments (submode="KPM" on
       DMRG and ED, and get_distribution() on DMRG; real moments only):
@@ -1676,13 +1677,20 @@ class Many_Body_Chain():
       T: the temperature (default 0). At T>0 the correlator is the thermal
       average, in a conserved sector the one over its states: on DMRG
       with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM",
-      "CVM_explicit", "ROOTN" and "TASK"), on ED with the sum over all
-      states.
+      "CVM_explicit", "ROOTN" and "TASK"), on ED with all the states
+      (edtk/thermaldynamics.py), as the exact sum (submode="ED", the
+      default) or with the kernel of "KPM", "TD" or "ROOTN". "EX" takes the
+      nex lowest states on both.
 
       manifold: True averages over a degenerate ground level, with the same
       weight for each member of get_gs_manifold(), on every submode but
       "SECTOR" (dynamicstk/groundlevel.py). The default (False) measures the
-      state of the chain."""
+      state of the chain.
+
+      dex: the average runs over all the states with an excitation energy
+      below dex, with equal weights, each measured from its own energy, on
+      the same submodes. The default is the state of the chain, and 1e-5 on
+      mode="ED", submode="ED". It has no effect on a state given by hand."""
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
@@ -1700,21 +1708,42 @@ class Many_Body_Chain():
                                       j=0 if j is None else j)
           kwargs["name"] = name
       T = kwargs.get("T",0.)
+      if name is not None and (T>0. or getattr(self,"conserved_sector",None)):
+          # the charge of an operator is read off its terms, and an MPO of
+          # toMPO() has them in its recipe
+          from .multioperatortk.staticoperator import symbolic
+          name = kwargs["name"] = [symbolic(x) for x in name]
       if not T>=0.:
           raise ValueError("get_dynamical_correlator: T must be >= 0, got "
                            "T=%r" % (T,))
       if T==0.: kwargs.pop("T",None)
+      elif kwargs.pop("wf0",None) is not None: raise ValueError(
+          "get_dynamical_correlator: give a state wf0 or a temperature T")
       if kwargs.pop("manifold",False):
           if T>0.: raise ValueError("get_dynamical_correlator: manifold=True "
                   "is the average at T=0; leave it out with T>0")
           from .dynamicstk import groundlevel
+          if kwargs.get("dex") is not None: raise ValueError(
+              "get_dynamical_correlator: manifold=True averages over the "
+              "ground level and dex= over the states below it; give one")
           return groundlevel.dynamical_correlator(self,mode=mode,**kwargs)
+      # submode="ED" of ED reads dex= itself, off the full spectrum
+      if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED"):
+          dex = kwargs.pop("dex",None)
+          # a state given by hand is the one measured, as submode="ED" does
+          given = kwargs.get("wf0") is not None or (
+                  getattr(self._ed_reader(),"_injected_state",False)
+                  if mode=="ED"
+                  else groundstate.state_supplied(self))
+          if dex is not None and not given:
+              from .dynamicstk import groundlevel
+              return groundlevel.dynamical_correlator(self,mode=mode,dex=dex,
+                                                      **kwargs)
       if T==0.: pass
       elif mode=="DMRG":
           from . import thermalmps
           return thermalmps.thermal_correlator(self,**kwargs)
-      elif kwargs.setdefault("submode","ED") in ("CVM","CVM_explicit"):
-          kwargs["submode"] = "ED" # the same Lorentzian sum
+      else: kwargs.setdefault("submode","ED") # the exact sum
       if T>0. and name is not None:
           from . import sectorpair
           if sectorpair.changes_charge(self,name):
@@ -1738,27 +1767,18 @@ class Many_Body_Chain():
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)
       elif mode=="ED":
+          if kwargs.get("submode")=="maxent" and T==0. \
+                  and self.is_hermitian(self.hamiltonian):
+              from . import distribution # the moments of the ED state
+              kwargs.pop("submode")
+              return distribution.dynamical_correlator_positive_defined(self,
+                      mode="ED",**kwargs)
           # kpm_n_scale and kpm_energy_truncate are checked on the ED side,
           # in edtk/dynamics.py::get_dynamical_correlator, on the Hermitian
           # KPM branch that reads them (the non-Hermitian KPM reads
           # neither) and before any ground-state work, the counterpart of
           # kpmdmrg.dynamical_correlator_moments on the DMRG side
-          edobj = self._ed_reader() # refuses a chain with no Hamiltonian
-          # The KPM route reads the rescaling window and the moment-count
-          # multiplier off the chain, and an EDchain keeps no reference
-          # back to the one that built it -- so push them across here,
-          # the same shape as kpmdmrg._sync_kpm_energy_truncation pushing
-          # the truncation knobs onto a session. The truncation flag goes
-          # across only so that the ED route can refuse it; the moment
-          # extrapolation is applied there as on DMRG (it used to be
-          # ignored on ED, 2026-12-06 hole hunt, left open)
-          edobj.kpm_scale = self.kpm_scale
-          edobj.kpm_n_scale = self.kpm_n_scale
-          edobj.kpm_energy_truncate = self.kpm_energy_truncate
-          edobj.kpm_extrapolate = self.kpm_extrapolate
-          edobj.kpm_extrapolate_factor = self.kpm_extrapolate_factor
-          edobj.kpm_extrapolate_mode = self.kpm_extrapolate_mode
-          return edobj.get_dynamical_correlator(**kwargs)
+          return self._ed_kpm_reader().get_dynamical_correlator(**kwargs)
   def get_spectral_function(self,*args,**kwargs):
       """Single-particle spectral function A_ij(w) of a fermionic chain,
       assembled from the eigenstates of the N+1 and N-1 particle-number
@@ -1788,7 +1808,7 @@ class Many_Body_Chain():
       out = sectordc.spin_spectral_function(chain,*args,**kwargs)
       self._spin_spectral_function_info = chain._spin_spectral_function_info
       return out
-  def get_dynamical_correlator_moments(self,**kwargs):
+  def get_dynamical_correlator_moments(self,mode="DMRG",T=0.,**kwargs):
       """Return the raw KPM Chebyshev moments of a dynamical correlator,
       together with the rescaling data needed to reconstruct a spectrum
       from them: (mus,emin,emax,scale,n,delta).
@@ -1799,30 +1819,52 @@ class Many_Body_Chain():
       with any kernel ("jackson", "lorentz", "plain", "hodc") without
       repeating the DMRG work, which is what makes a kernel-vs-kernel
       comparison meaningful (same moments, no re-convergence in between).
-      DMRG/KPM only -- there is no ED counterpart, since the ED path
-      builds spectra by explicit summation rather than from moments."""
-      from . import kpmdmrg, kpmwindow
+
+      name, i, j, delta, T and mode as in get_dynamical_correlator. emin and
+      emax are the edges of the band that is expanded: at T>0 the band
+      [-W,W] of the energy differences, W the bandwidth of H. emin also
+      carries the energy that frequencies are measured from
+      (kpmdmrg.BandEdge), which the reconstruction reads."""
+      from . import kpmdmrg, kpmwindow, thermalmps
       kpmwindow.clear_certificate(self) # never the one of an older call
-      name = kwargs.get("name")
-      if name is not None:
-          name = operatornames.str2MO(self,name,i=kwargs.get("i",0),
-                                      j=kwargs.get("j",0))
+      mode = self.get_mode(mode=mode)
+      if not T>=0.: raise ValueError("get_dynamical_correlator_moments: T "
+              "must be >= 0, got T=%r" % (T,))
+      name = kwargs.pop("name",None)
+      if name is None: raise ValueError("get_dynamical_correlator_moments: "
+              "name (the two-operator tuple) must be given")
+      name = operatornames.str2MO(self,name,i=kwargs.pop("i",0),
+              j=kwargs.pop("j",0))
+      from .multioperatortk.staticoperator import symbolic
+      name = [symbolic(x) for x in name] # the terms of an MPO
+      if T>0. and mode=="DMRG":
+          return thermalmps.thermal_moments(self,name,T,**kwargs)
+      if T>0.:
+          from . import sectorpair
+          if sectorpair.changes_charge(self,name):
+              return sectorpair.thermal_moments_ed(self,name,T,**kwargs)
+      else:
           from . import kpmsector
           chans = kpmsector.channels(self,name)
           if chans is not None:
-              # a channel of charge dq is measured from E_0 of the chain's
-              # sector, which lies outside its window; the six numbers
-              # returned here have no place for that origin, and
-              # dynamical_correlator_from_moments without it measures
-              # from the bottom of the target band
-              raise NotImplementedError(
-                  "get_dynamical_correlator_moments: in a conserved "
-                  "sector this pair changes the charge, and its spectrum "
-                  "is measured from the energy of the chain's sector, "
-                  "which the returned moments cannot carry. Use "
-                  "get_dynamical_correlator(name=...), which runs the same "
-                  "moments (kpmsector.charged_moments).")
-      return kpmdmrg.dynamical_correlator_moments(self,**kwargs)
+              return kpmsector.moments(self,mode,chans,**kwargs)
+      if mode=="ED":
+          from .edtk import dynamics as eddynamics
+          return eddynamics.dynamical_correlator_moments(
+                  self._ed_kpm_reader(),name,T=T,**kwargs)
+      out = kpmdmrg.dynamical_correlator_moments(self,name=name,**kwargs)
+      # measured from the energy of the state, as get_dynamical_correlator
+      return (out[0],kpmdmrg.BandEdge(out[1],np.real(self.e0)))+out[2:]
+  def _ed_kpm_reader(self):
+      """_ed_reader() with the KPM settings of the chain, which the KPM
+      routes of ED read off the ED object. kpm_energy_truncate goes across
+      only so that the correlator can refuse it."""
+      edobj = self._ed_reader() # refuses a chain with no Hamiltonian
+      for key in ("kpm_scale","kpm_n_scale","kpm_energy_truncate",
+                  "kpm_extrapolate","kpm_extrapolate_factor",
+                  "kpm_extrapolate_mode"):
+          setattr(edobj,key,getattr(self,key))
+      return edobj
   def get_distribution(self,mode="DMRG",**kwargs):
       """Return the distribution of an operator's spectrum, (x, p(x)) by
       the kernel polynomial method on DMRG.
@@ -1844,48 +1886,34 @@ class Many_Body_Chain():
       # (mode="ED", or itensor_version=3 on a <3-site chain), handing
       # session-only code an ED State and failing with the opaque
       # "'State' object has no attribute 'cpp_handle'"
-      from . import kpmwindow
+      return self._distribution("get_distribution",mode,**kwargs)
+  def _distribution(self,caller,mode,T=0.,**kwargs):
+      """get_distribution, or get_distribution_moments, by solver and T"""
+      from . import distribution, kpmwindow, thermalmps
+      from .edtk import distribution as eddistribution
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
-      T = kwargs.pop("T",0.)
       if not T>=0.: raise ValueError(
-          "get_distribution: T must be >= 0, got T=%r" % (T,))
-      if T>0.:
-          if kwargs.pop("wf",None) is not None: raise ValueError(
-              "get_distribution: give a state wf or a temperature T")
-          if mode=="DMRG":
-              from . import thermalmps
-              return thermalmps.thermal_distribution(self,T=T,**kwargs)
-          return self._ed_reader().get_distribution(T=T,**kwargs)
-      if mode=="DMRG":
-          from . import distribution
-          return distribution.get_distribution(self,**kwargs)
-     #     raise # not implemented
-       #   return dynamics.get_dynamical_correlator(self,**kwargs)
-      elif mode=="ED": 
-          return self._ed_reader().get_distribution(**kwargs)
-      else: raise ValueError("get_distribution: unknown mode %r" % mode)
+          "%s: T must be >= 0, got T=%r" % (caller,T))
+      if T>0. and kwargs.pop("wf",None) is not None: raise ValueError(
+          "%s: give a state wf or a temperature T" % caller)
+      if mode=="ED":
+          f = {"get_distribution":eddistribution.get_distribution,
+               "get_distribution_moments":
+                        eddistribution.distribution_moments}[caller]
+          return f(self._ed_kpm_reader(),T=T,**kwargs)
+      if T>0.: return thermalmps.thermal_distribution(self,T=T,
+              caller=caller,**kwargs)
+      return getattr(distribution,caller)(self,**kwargs)
   def get_distribution_moments(self,mode="DMRG",**kwargs):
       """Return the moments of the distribution of an operator's spectrum,
       the raw Chebyshev moments of the rescaled operator, as the tuple
       (mus, shift, scale): a point x' of the rescaled axis is the value
       (x'+shift)*scale of X. It takes the keywords of get_distribution()
-      but kernel= and xs= (X required, wf, delta, scale), and has no ED
-      version (mode="ED" raises)."""
-      from . import kpmwindow
-      kpmwindow.clear_certificate(self) # never the one of an older call
-      mode = self.get_mode(mode=mode) # overwrite mode, see get_distribution
-      if mode=="DMRG":
-          from . import distribution
-          return distribution.get_distribution_moments(self,**kwargs)
-      elif mode=="ED":
-          raise NotImplementedError(
-              "get_distribution_moments has no ED implementation (the ED "
-              "path builds spectra by explicit summation, not from KPM "
-              "moments). Note mode.py routes to ED on its own when the "
-              "requested C++ extension is unavailable, or for "
-              "itensor_version=3 on a chain with fewer than 3 sites.")
-      else: raise ValueError("Unrecognized mode "+repr(mode))
+      but kernel= and xs= (X required, wf, delta, scale, T). The window
+      differs between the solvers when scale= is not given: on DMRG the band
+      of X, on ED one centred at zero."""
+      return self._distribution("get_distribution_moments",mode,**kwargs)
   @capabilities.experimental("spectrum.many_body_dos")
   def get_dos(self,**kwargs):
       """The many-body density of states (es, rho),

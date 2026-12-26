@@ -47,6 +47,11 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     correction_vector_maxm(self) # cvm_maxm is checked before any work
     AB = operatornames.str2MO(self,name,i=i,j=j) # resolve operators once
     A,B = AB[0],AB[1]
+    if resolve_cvm_solver(self)=="variational":
+        # the CG path only applies A and B, so it takes the operators of
+        # toMPO(); this solver takes their terms
+        A,B = [operatornames.require_symbolic(x,"cvm_solver='variational'")
+               for x in (A,B)]
     if _use_ddmrg(self,A,B): # variational solver (python, v3, julia_live)
         return dynamical_correlator_ddmrg(self,A,B,es=es,delta=delta,
                                           info=info)
@@ -219,14 +224,6 @@ def _use_ddmrg(self,A,B):
     """
     if resolve_cvm_solver(self)!="variational": return False
     if self.itensor_version not in ("python",3,"julia_live"): return False
-    # Unlike the CG path below, which only ever *applies* A and B (so the
-    # already-built operators toMPO() returns work there unchanged), this
-    # solver hands their symbolic term lists to ddmrg_correction_vector.
-    # Checked here rather than in dynamical_correlator_ddmrg because the
-    # A==B^dagger test just below already needs operator algebra a
-    # StaticOperator does not have (operator_norm calls .simplify()).
-    operatornames.require_symbolic(A,"cvm_solver='variational'")
-    operatornames.require_symbolic(B,"cvm_solver='variational'")
     # Symbolically first, as the TD route decides the same question
     # (timedependent._pair_is_self_adjoint): the canonical form proves an
     # adjoint pair at any scale and refuses a name whose adjoint it does

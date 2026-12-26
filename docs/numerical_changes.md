@@ -7510,3 +7510,41 @@ Calls that one solver refused and another one answered.
   raised ValueError. A pair that changes the charge gives the sum over the
   states of the sector it goes to, that of `submode="SECTOR"`; it raised
   NotImplementedError. An `nex` above the size of the whole space is cut too.
+
+### ED and finite temperature
+
+Pinned by `tests/test_holes_2026_12_26_ed.py`.
+
+- `get_dynamical_correlator(mode="ED", T=T)` takes the submodes KPM, TD, ROOTN,
+  INV and EX, also in a conserved sector and for a pair that changes the charge.
+  They raised NotImplementedError. INV, CVM and ROOTN are the exact sum of
+  `submode="ED"`. EX, on DMRG too, takes the `nex` lowest states and at T>0 refuses a
+  pair that changes the charge in a sector.
+- `submode="CVM_explicit"` runs on ED at T=0, as the resolvent of `"CVM"`, and
+  `submode="maxent"` on the moments of the ED state. They raised, also on a 2-site v3 chain, which goes to ED by itself.
+- `get_dynamical_correlator_moments` takes `mode="ED"` and `T=`, and a pair that
+  changes the charge in a sector by one amount. The returned `emin` carries the
+  origin of the frequencies, so `dynamical_correlator_from_moments` without
+  `origin=` measures a state given with `set_gs()` from its own energy. It
+  measured from the lower band edge before, and that curve moves.
+- `get_distribution_moments` takes `mode="ED"` and `T=`.
+- `get_dynamical_correlator(dex=)` averages over the levels below `dex` on every
+  submode but SECTOR, on DMRG and ED. It raised TypeError but on
+  `mode="ED", submode="ED"`.
+- `get_distribution(mode="ED")` takes `kernel=`, `hodc_order=`, `hodc_eta=`, `A=`
+  and `B=`, as DMRG does, and it follows `kpm_extrapolate`, which it ignored. A
+  missing `X=` raises TypeError on both.
+- `get_distribution(A=, B=, T=T)` on DMRG measured A and B on wrong sites of the
+  doubled chain. With A = B = Sz of one spin the integral at T=0.6 was 0.604 for
+  an exact 0.25.
+- `get_dynamical_correlator(mode="ED", wf0=, T=T)` raises ValueError. The state
+  was ignored.
+- A pair split into channels in a sector takes every `kernel=` on ED.
+- An MPO of `toMPO()` is taken on ED by the correlators, `get_distribution`,
+  `applyinverse` and `inverse_trace`. On v3 and `"python"` the submodes that
+  build the operators from their terms (KPM, TD, TDZ, TASK, SECTOR) take one
+  too. Both raised TypeError.
+- `inverse_trace` raises for an unknown `mode=`, where it returned None, and for
+  an unknown keyword, which it ignored on ED.
+- `toMPO(A, mode="ED")` on a fermion chain with no Hamiltonian gives the
+  operator. It raised AttributeError.

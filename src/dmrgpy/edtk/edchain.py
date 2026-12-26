@@ -63,7 +63,9 @@ def edoperator_matrix(MBO,op):
     """The matrix of the EDOperator op, for the ED object MBO. One built in
     another conserved sector is in another basis, also when the dimensions
     agree, and is refused with ValueError. The sectors are compared by
-    value, as in EDchain.state_vector."""
+    value, as in EDchain.state_vector. An MPO of toMPO() is built from its
+    recipe."""
+    if is_mpo(op): return op.ed_matrix(MBO)
     mine = getattr(MBO,"conserved_sector",None)
     its = getattr(op.MBO,"conserved_sector",None)
     if op.MBO is not MBO and not _same_sector(mine,its):
@@ -79,6 +81,12 @@ def is_mpo(op):
     the ED builds from its recipe (StaticOperator.ed_matrix)"""
     from ..multioperatortk.staticoperator import StaticOperator
     return isinstance(op,StaticOperator)
+
+
+def is_built(op):
+    """Whether op is an operator of toMPO(), of ED or of the DMRG backends,
+    for edoperator_matrix"""
+    return type(op)==EDOperator or is_mpo(op)
 
 
 def _check_excited_keywords(name,method,solver):
@@ -367,7 +375,7 @@ class EDchain():
             return self.operator_matrix(name)
         elif type(name)==str: # string
             return self.operators[(name,i)] # return the operator
-        elif type(name)==EDOperator:
+        elif is_built(name):
             return edoperator_matrix(self,name)
         else: # unrecognized type
             raise TypeError("the ED backend cannot build an operator from "
@@ -377,8 +385,7 @@ class EDchain():
         """Return the Hamiltonian"""
         if self.EDHamiltonian is None:
             h = self.hamiltonian
-            if is_mpo(h): out = h.ed_matrix(self)
-            else: out = self.get_operator(h) # return operator
+            out = self.get_operator(h) # return operator
             self.EDHamiltonian = out
             return out
         else: return self.EDHamiltonian
@@ -631,8 +638,7 @@ class EDchain():
         return State(slg.expm_multiply(h,v),self)
     def get_ED_obj(self): return self
     def MO2matrix(self,m): 
-        if type(m)==EDOperator: return edoperator_matrix(self,m)
-        if is_mpo(m): return m.ed_matrix(self)
+        if is_built(m): return edoperator_matrix(self,m)
         if multioperator.isnumber(m): # a number times the identity
             m = multioperator.MultiOperator(c=m)
         return self.operator_matrix(m)
@@ -855,7 +861,7 @@ class State():
         fall into a **kwargs that nothing read (2026-12-06 hole hunt,
         edstate-2)."""
         if multioperator.isnumber(a): return (1./a)*self # a times identity
-        if type(a)==multioperator.MultiOperator: # multioperator
+        if type(a)==multioperator.MultiOperator or is_mpo(a):
             A = self.MBO.MO2matrix(a)  # get the matrix
         elif type(a)==EDOperator: # multioperator
             if isinstance(a.MBO,EDchain): # refuse another sector's state
@@ -872,7 +878,7 @@ def obj2matrix(self,a):
     """ Transform to a matrix, self is an MBO and a the object to transform"""
     if type(a)==multioperator.MultiOperator or multioperator.isnumber(a):
         return self.MO2matrix(a)  # get the matrix
-    elif type(a)==EDOperator: # EDoperator
+    elif is_built(a): # an operator of toMPO()
         return edoperator_matrix(self,a)  # get the matrix
     else: raise TypeError("obj2matrix takes a MultiOperator or "
             "an EDOperator, got %s" % type(a).__name__)
@@ -901,19 +907,15 @@ class EDOperator():
                 self._terms = sectorbuild.full_terms(MBO,MO)
             if self._terms is None: # generate the static operator
                 self.SO = MBO.get_operator(MO)
-        elif type(MO)==EDOperator:
+        elif is_built(MO):
             self.SO = edoperator_matrix(MBO,MO).copy() # dummy copy
         else:
-            # a bare `raise` here meant "RuntimeError: No active exception
-            # to reraise" for the one thing that plausibly lands here: an
-            # operator built for a different backend (a StaticOperator from
-            # toMPO(mode="DMRG")) passed to a mode="ED" call
             raise TypeError(
-                "EDOperator takes a MultiOperator or another EDOperator, "
-                "got "+type(MO).__name__+". Operators built for the DMRG "
-                "backend (toMPO(mode=\"DMRG\") -> StaticOperator) cannot "
-                "be reused under mode=\"ED\"; build them with "
-                "toMPO(mode=\"ED\"), or pass the MultiOperator itself.")
+                "EDOperator takes a MultiOperator or an operator of "
+                "toMPO(), got "+type(MO).__name__+". An operator built on "
+                "julia_live cannot be reused under mode=\"ED\"; build it "
+                "with toMPO(mode=\"ED\"), or pass the MultiOperator "
+                "itself.")
     @property
     def SO(self):
         """The matrix of the operator"""

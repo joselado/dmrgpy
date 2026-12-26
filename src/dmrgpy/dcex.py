@@ -128,6 +128,51 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
 
 
 
+# The Boltzmann weight of the highest state of the basis, relative to Z,
+# above which thermal_correlator warns: the states left out come next.
+THERMAL_WEIGHT_TOL = 1e-3
+
+
+def thermal_correlator(self,name,T,delta=2e-2,nex=20,
+        es=np.linspace(-1.0,10.0,1000),scale=10.0,**kwargs):
+    """submode="EX" at T>0, sum_nm p_n <n|A|m><m|B|n> delta(w-E_m+E_n) with
+    n and m in the nex lowest eigenstates and p_n = e^{-E_n/T}/Z over them.
+    The initial states need T well below the energy of the highest one, which
+    is checked; the lines to states above it are missing, as at T=0."""
+    from .edtk.edchain import EDchain
+    from .excited import space_dimension
+    from .edtk.dynamics import _add_pairs
+    from .edtk.polesum import PoleSum
+    ed = isinstance(self,EDchain)
+    if not ed:
+        from . import groundstate
+        if groundstate.state_supplied(self): # the basis would grow from it
+            self = groundstate.ground_state_clone(self)
+    es = np.asarray(es,dtype=float)
+    _,ws = get_cached_excited_states(self,n=nex,scale=scale,**kwargs)
+    kept = self._dcex_excited_cache[2]
+    if not kept: kept.update(_reduced_basis(self,ws))
+    if not kept["hermitian"]: raise NotImplementedError(
+            "get_dynamical_correlator: T>0 needs a Hermitian Hamiltonian")
+    e,C = kept["levels"]
+    p = np.exp(-(e-e[0])/T)
+    p = p/np.sum(p)
+    dim = space_dimension(self)
+    if p[-1]>THERMAL_WEIGHT_TOL and (dim is None or len(e)<dim):
+        import warnings
+        warnings.warn("submode='EX' at T=%g: the highest of the %d states has "
+                "a Boltzmann weight of %.1e, so the states left out count; "
+                "raise nex" % (T,len(e),p[-1]),RuntimeWarning,stacklevel=5)
+    def elements(op):
+        if ed: O = _ed_elements(_ed_matrix(self,op),ws)
+        else: O = np.array([[a.aMb(op,b) for b in ws] for a in ws])
+        return np.conjugate(C.T)@O@C
+    A,B = [elements(x) for x in operatornames.str2MO(self,name)]
+    s = PoleSum(es,delta,len(e)**2,e[0]-e[-1],e[-1]-e[0])
+    _add_pairs(s,e,e,A,B,p)
+    return es,delta*s.result()/np.pi
+
+
 def _reduced_basis(self,ws):
     """What the EX correlator needs of the basis ws and of H alone, as a
     dict: "U", the S-orthonormal directions of the basis, "Hred", H on

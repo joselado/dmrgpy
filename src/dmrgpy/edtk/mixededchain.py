@@ -136,11 +136,11 @@ class MixedSpinFermionED(EDchain):
         """Return an operator: a MultiOperator or an EDOperator as a
         (sector-restricted) many-body matrix, or a single-site name at
         physical site i as a full-space matrix"""
-        from .edchain import EDOperator,edoperator_matrix
+        from .edchain import edoperator_matrix,is_built
         if type(name)==multioperator.MultiOperator:
             # in the conserved sector when one is set, see EDchain.operator_matrix
             return self.operator_matrix(name)
-        elif type(name)==EDOperator: return edoperator_matrix(self,name)
+        elif is_built(name): return edoperator_matrix(self,name)
         elif isinstance(name,str):
             key = (name,i)
             if key not in self.operators: self.operators[key] = self._build(name,i)

@@ -182,8 +182,9 @@ def get_moments_vivj_python(m0,vi,vj,n=100):
 
   m0 must be Hermitian with its spectrum in [-1,1]; the moments are
   checked against the exact bound ||vi||*||vj|| as they are produced
-  (check_kpm_moment), and a moment above it raises RuntimeError. Both
-  callers go through dm_vivj_energy: the Hermitian branch of
+  (check_kpm_moment), and a moment above it raises RuntimeError. vi and vj
+  are vectors, or matrices whose columns are pairs of vectors, with the
+  moments summed over the columns. The callers are the Hermitian branch of
   edtk/dynamics.py (the non-Hermitian KPM uses get_mu_n_nh instead) and
   edtk/distribution.py, whose X is Hermitian by construction (its scale
   comes from eigsh), where the check also catches a `scale` too small for
@@ -194,9 +195,10 @@ def get_moments_vivj_python(m0,vi,vj,n=100):
   recursion and the same check, run on the whole array after the loop."""
   from ..edtk import device
   if device.on_device(m0.shape[0]):
-    return device.kpm_moments(m0,vi,vj,n)
-  vi = np.asarray(vi).reshape(-1)
-  vj = np.asarray(vj).reshape(-1)
+    vi,vj = [np.reshape(v,(m0.shape[0],-1)) for v in (vi,vj)]
+    return sum(device.kpm_moments(m0,a,b,n) for a,b in zip(vi.T,vj.T))
+  vi,vj = np.asarray(vi),np.asarray(vj)
+  if vi.size==m0.shape[0]: vi,vj = vi.reshape(-1),vj.reshape(-1)
   same = np.array_equal(vi,vj)
   # in float64 when the matrix and both vectors are real
   m = algebra._real_matrix(m0)
@@ -616,67 +618,38 @@ def polynomials_for_broadening(half_width,delta,n_scale=1,nmin=16):
     return max(int(nmin),npol*n_scale)
 
 
-def dm_vivj_energy(m_in,vi,vj,scale=10.,npol=None,ne=500,x=None,
-        transform=None,kernel="jackson",hodc_order=6,hodc_eta=None):
-  """Return the correlation function, the Jackson-damped Chebyshev
-  reconstruction of <vj|delta(E-m_in)|vi>, on a grid spanning
-  [-0.95,0.95]*scale or at the energies x if given.
-
-  Its normalization is not the density's: both branches return pi/scale
-  times the physical density (the sibling dm_ij_energy returns pi times
-  it, one factor of scale less), so a caller that wants the density
-  multiplies by scale/pi. Both callers do exactly that,
-  edtk/dynamics.py::dynamical_correlator_kpm with *half/np.pi (the
-  O2-calibrated ED KPM correlator) and edtk/distribution.py::
-  distribution_kpm with *scale/np.pi; the latter divided by pi alone
-  until finding 3 of docs/audit_2026_09_24_hole_hunt.md, so ED's
-  get_distribution integrated to 1/scale. It is left as it is, rather
-  than normalized like dm_ij_energy, because doing so means changing
-  both callers in step. transform, when given, maps the npol moments to
-  the moments that are reconstructed (the moment extrapolation of
-  kpm_extrapolate). kernel, hodc_order and hodc_eta are those of
-  generate_profile, with hodc_eta in the rescaled units of m_in/scale."""
-  if npol is None: npol = ne
-  mus = get_moments_vivj(m_in/scale,vi,vj,n=npol)
-  if transform is not None: mus = np.asarray(transform(mus))
-  if np.sum(np.abs(mus.imag))>0.001:
-#    print("WARNING, off diagonal has nonzero imaginary elements",np.sum(np.abs(mus.imag)))
-    pass
+def profile_of_moments(mus,scale=10.,x=None,npol=None,kernel="jackson",
+        hodc_order=6,hodc_eta=None):
+  """(x, y), the density <vj|delta(E-m)|vi> from the moments of
+  get_moments_vivj(m/scale,vi,vj), on a grid spanning [-0.95,0.95]*scale
+  or at the energies x if given. npol sets the grid, by default the number
+  of moments. kernel, hodc_order and hodc_eta are those of generate_profile,
+  with hodc_eta in the rescaled units of m/scale."""
+  mus = np.asarray(mus)
+  opts = dict(kernel=kernel,use_fortran=use_fortran,hodc_order=hodc_order,
+              hodc_eta=hodc_eta)
   if x is None:
+    if npol is None: npol = len(mus)
     xs = np.linspace(-1.0,1.0,npol*10,endpoint=True)*0.95 # energies
-    ysr,ysi = generate_profile_pair(mus.real,mus.imag,xs,kernel=kernel,
-            use_fortran=use_fortran,hodc_order=hodc_order,
-            hodc_eta=hodc_eta) # so it is the Green function
-    ys = (ysr - 1j*ysi)/scale*np.pi
-    xs = scale*xs # reescale
-    ys = ys/scale # reescale
-    return xs,ys
-  else:
-    # Evaluate the Chebyshev reconstruction directly at the caller's
-    # requested frequencies instead of building a dense npol*10-point
-    # grid (spanning the full [-0.95,0.95]*scale domain, regardless of
-    # how few/localized the requested points are) and interpolating
-    # down to `x` afterwards -- for the common case (x has a few
-    # hundred/thousand points, npol in the thousands) this used to be
-    # the dominant cost of the whole KPM dynamical correlator. Points
-    # outside the KPM-valid domain [-0.95,0.95]*scale are set to 0,
-    # matching the previous interp1d(...,fill_value=0.0) behavior.
-    x = np.asarray(x,dtype=float)
-    xr = x/scale
-    valid = np.abs(xr)<=0.95
-    yout = np.zeros(x.shape,dtype=np.complex128)
-    if np.any(valid):
-      ysr,ysi = generate_profile_pair(mus.real,mus.imag,xr[valid],
-              kernel=kernel,use_fortran=use_fortran,
-              hodc_order=hodc_order,hodc_eta=hodc_eta)
-      yout[valid] = (ysr - 1j*ysi)/scale*np.pi/scale
-    return x,yout
-
-
-
-
-
-
+    ysr,ysi = generate_profile_pair(mus.real,mus.imag,xs,**opts)
+    return scale*xs,(ysr + 1j*ysi)/scale
+  # Evaluate the Chebyshev reconstruction directly at the caller's
+  # requested frequencies instead of building a dense npol*10-point
+  # grid (spanning the full [-0.95,0.95]*scale domain, regardless of
+  # how few/localized the requested points are) and interpolating
+  # down to `x` afterwards -- for the common case (x has a few
+  # hundred/thousand points, npol in the thousands) this used to be
+  # the dominant cost of the whole KPM dynamical correlator. Points
+  # outside the KPM-valid domain [-0.95,0.95]*scale are set to 0,
+  # matching the previous interp1d(...,fill_value=0.0) behavior.
+  x = np.asarray(x,dtype=float)
+  xr = x/scale
+  valid = np.abs(xr)<=0.95
+  yout = np.zeros(x.shape,dtype=np.complex128)
+  if np.any(valid):
+    ysr,ysi = generate_profile_pair(mus.real,mus.imag,xr[valid],**opts)
+    yout[valid] = (ysr + 1j*ysi)/scale
+  return x,yout
 
 
 # ---------------------------------------------------------------------
@@ -911,7 +884,7 @@ def generate_profile_pair(mus_r,mus_i,xs,kernel="jackson",use_fortran=use_fortra
     against the same xs grid in one pass. generate_profile's Chebyshev
     recursion (tp = 2*xs*t - tm) depends only on xs, not on the moments,
     so the callers that need mus.real and mus.imag reconstructed
-    separately (dm_ij_energy/dm_vivj_energy -- kept apart rather than
+    separately (dm_ij_energy/profile_of_moments -- kept apart rather than
     summed, since the final result combines them as ysr - 1j*ysi, not
     generate_profile(mus_r+1j*mus_i)) used to redo that recursion twice;
     this shares it across both instead."""

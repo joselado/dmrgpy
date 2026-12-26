@@ -173,6 +173,35 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1,
     return es, total
 
 
+def moments(self, mode, chans, delta=1e-1, **kwargs):
+    """get_dynamical_correlator_moments in a sector for a pair that changes
+    the charge by one amount. emin carries the energy of the chain's sector,
+    from which the frequencies are measured."""
+    from .kpmdmrg import BandEdge
+    names, pairs = chans
+    if len(pairs) > 1:
+        raise NotImplementedError(
+            "get_dynamical_correlator_moments: in a conserved sector this "
+            "pair has parts of different charge, and each part has the "
+            "window of its own sector, so there is no single list of "
+            "moments. Give the parts one by one (S+ and S- for Sx), or use "
+            "get_dynamical_correlator, which adds their curves")
+    if not self.is_hermitian(self.hamiltonian):
+        raise NotImplementedError(
+            "get_dynamical_correlator_moments: a pair that changes the "
+            "conserved charge needs a Hermitian Hamiltonian")
+    n_scale = check_call(self, mode, delta, kwargs)
+    A, B, dq = pairs[0]
+    e0, state = _reference_state(self, mode)
+    out = charged_moments(self, mode, names, A, B, dq, e0, state, delta,
+                          n_scale)
+    if out is None:
+        raise ValueError("get_dynamical_correlator_moments: this pair takes "
+                         "the state to no state of another sector, so its "
+                         "spectrum is zero")
+    return (out[0], BandEdge(out[1], e0)) + out[2:]
+
+
 def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
                     n_scale):
     """(mus, emin, emax, scale, n, delta) of one channel of charge dq, as
@@ -243,12 +272,9 @@ def _neutral_channel(self, mode, A, B, delta, es, kernel, hodc_order,
     """A channel of charge 0 of a split pair: the existing in-sector
     route on its two parts"""
     if mode == "ED":
-        if kernel != "jackson":
-            raise NotImplementedError(
-                "a pair split into channels with a neutral part takes "
-                "kernel=\"jackson\" on ED, the kernel of the ED route")
         return self.get_dynamical_correlator(
-            mode="ED", submode="KPM", name=(A, B), delta=delta, es=es)
+            mode="ED", submode="KPM", name=(A, B), delta=delta, es=es,
+            kernel=kernel, hodc_order=hodc_order, hodc_eta=hodc_eta)
     from . import kpmdmrg
     return kpmdmrg.get_dynamical_correlator(
         self, name=(A, B), delta=delta, kernel=kernel, es=es,
