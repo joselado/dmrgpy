@@ -7611,9 +7611,14 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   of the charges. For a Z4 ground level with T=1 and T=3 the mean can round to
   T=2, whose lowest state was 1.24 above the ground state in one case.
 - `get_spectral_function()` on a chain with no fixed particle number (a
-  pairing term) has mu=0, the chemical potential in H. With `Sz` conserved mu
-  was half the Zeeman splitting, with opposite signs for the two spins, so the
-  curve of each spin was shifted (0.3 at a splitting of 0.6).
+  pairing term), or in a sector that fixes `Sz` and not `Nf`, has mu=0, the
+  chemical potential in H. With `Sz` conserved mu was half the Zeeman splitting,
+  with opposite signs for the two spins, so the curve of each spin was shifted
+  (0.3 at a splitting of 0.6).
+- `submode="SECTOR"` on a ground state that combines the two members of a
+  doublet starts from the nearest sector that has states. <Sz> could round to 0
+  for an odd number of spins 1/2, and about 3 in 8 calls on v3 raised
+  `EmptyTargetSector` for three spins.
 - A thermal average of a `Spinon_Chain` in the parity `Pf` that one particle
   per site does not have raises ValueError. It returned an average over states
   with empty and double sites (-0.350 for the energy of three spins at T=0.5).

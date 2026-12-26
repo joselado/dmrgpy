@@ -68,6 +68,7 @@ the sector can be diagonalized whole. submode="SECTOR" itself stays a DMRG
 submode: mode="ED", submode="ED" is that sum over every state.
 """
 
+import itertools
 import warnings
 
 import numpy as np
@@ -237,8 +238,12 @@ def _quantum_numbers(self, sector, conserve, state_charges=False):
             if name not in targets and name in own: targets[name] = own[name]
     missing = tuple(n for n in names if n not in targets)
     if missing:
-        for name, q in zip(missing, _reference_charges(self, missing)):
-            targets[name] = _nearest_charge(name, *q)
+        measured = dict(zip(missing, _reference_charges(self, missing)))
+        targets.update({n: q[0] for n, q in measured.items()})
+        targets = _held_sector(self, targets, measured)
+        for name, (target, off, text, _) in measured.items():
+            if off > INDEFINITE or targets[name] != target:
+                _warn_superposition(name, targets[name], text)
     return tuple(names), targets
 
 
@@ -281,8 +286,8 @@ def _reference_charges(self, names):
 
 
 def _measure_charge(self, name):
-    """(target, off, text) of one quantity in the state of the chain: the
-    integer nearest to <Q>, how far <Q> is from it, and what was measured.
+    """(target, off, text, mean) of one quantity in the state of the chain: the
+    integer nearest to <Q>, how far <Q> is from it, what was measured, and <Q>.
     For a charge modulo n the target is the charge of largest weight and off
     the weight of the others: the mean of 0 and 2 is 1, a charge that such a
     state does not have."""
@@ -292,7 +297,7 @@ def _measure_charge(self, name):
              for q in range(modular[name][0])]
         target = int(np.argmax(w))
         return target, 1.0 - w[target], "a weight of %.6g in %s=%d" % (
-            w[target], name, target)
+            w[target], name, target), target
     op = chargetk.charge_operator(self, name)
     if op is None:
         raise ValueError(
@@ -303,22 +308,42 @@ def _measure_charge(self, name):
             "...} on this call." % (name, name, name, repr(name)))
     q = complex(self.vev(op)).real
     target = int(np.round(q))
-    return target, abs(q - target), "<%s> = %.6g" % (name, q)
+    return target, abs(q - target), "<%s> = %.6g" % (name, q), q
 
 
-def _nearest_charge(name, target, off, text):
-    """The reference sector's target from _measure_charge, with a warning
-    when the state has no definite charge"""
-    if off > 1e-3:
-        warnings.warn(
-            "get_dynamical_correlator(submode=\"SECTOR\"): the "
-            "ground state of the chain has %s, not a definite "
-            "charge -- it is a superposition of sectors, and a "
-            "sector-resolved correlator of it is not well defined. "
-            "Proceeding from the nearest sector, %s=%d; pass sector= "
-            "explicitly if that is not what you meant."
-            % (text, name, target))
-    return target
+INDEFINITE = 1e-3  # `off` of _measure_charge above which there is no charge
+
+
+def _held_sector(self, targets, measured):
+    """`targets`, or when no state of the chain has these charges, the nearest
+    sector that has one. A combination of the two members of a doublet has
+    <Sz> between -1 and 1, and the integer 0 is no Sz of an odd number of
+    spins 1/2. Only the charges that the state leaves indefinite move, and Sz
+    when all look definite, since equal weights of 1 and -1 have the mean 0."""
+    if chargetk.sector_dimension(self, targets):
+        return targets
+    additive = [n for n in measured
+                if n not in self.get_modular_charge_operators()]
+    free = ([n for n in additive if measured[n][1] > INDEFINITE]
+            or [n for n in additive if n == "Sz"])
+    near = [[targets[n] + d for d in (0, -1, 1, -2, 2)] for n in free]
+    for qs in sorted(itertools.product(*near), key=lambda qs: sum(
+            (q - measured[n][3])**2 for q, n in zip(qs, free))):
+        moved = dict(targets, **dict(zip(free, qs)))
+        if chargetk.sector_dimension(self, moved):
+            return moved
+    return targets
+
+
+def _warn_superposition(name, target, text):
+    """The warning on a reference sector from a state with no definite charge"""
+    warnings.warn(
+        "get_dynamical_correlator(submode=\"SECTOR\"): the "
+        "ground state of the chain has %s, not a definite "
+        "charge -- it is a superposition of sectors, and a "
+        "sector-resolved correlator of it is not well defined. "
+        "Proceeding from the nearest sector, %s=%d; pass sector= "
+        "explicitly if that is not what you meant." % (text, name, target))
 
 
 class EmptyTargetSector(ValueError):
@@ -560,7 +585,7 @@ def _supplied_charges(self, names, reference):
     out = {}
     for name in names:
         if chargetk.charge_operator(self, name) is None: continue
-        n, off, text = _measure_charge(self, name)
+        n, off, text, _ = _measure_charge(self, name)
         if off > 1e-6:
             raise NotImplementedError(
                 "get_dynamical_correlator(submode=\"SECTOR\"): the state "

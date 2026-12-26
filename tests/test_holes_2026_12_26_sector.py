@@ -2,11 +2,13 @@
 of a chain with pairing and the clock charge T of a parafermion chain. The
 references are dense matrices built here, restricted to the basis states of
 one charge, and the BdG levels of a quadratic chain."""
+import warnings
+
 import numpy as np
 import pytest
 import scipy.linalg as la
 
-from dmrgpy import fermionchain, parafermionchain
+from dmrgpy import fermionchain, parafermionchain, spinchain
 
 BACKENDS = [3, "python"]
 
@@ -477,3 +479,24 @@ def test_a_spin_next_to_the_first_electron_carries_no_electron_number():
     clocks = parafermionchain.Parafermionic_Chain(3)
     clocks.set_conserved_sector(T=1)
     assert not groundstate._has_neutral_sites(clocks)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_sector_spectrum_from_a_doublet(version):
+    """The ground level of three spins is a doublet, and a solve ends in any
+    combination of its two members. <Sz> then rounds to 0 at random, a charge
+    that no state has. The curve of Sz is the same for both members."""
+    es = np.linspace(-1, 4, 51)
+
+    def curve(itensor_version, **kwargs):
+        sc = spinchain.Spin_Chain(["S=1/2"]*3, itensor_version=itensor_version)
+        sc.set_hamiltonian(sum(S[i]*S[i+1] for i in range(2)
+                               for S in (sc.Sx, sc.Sy, sc.Sz)))
+        return sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), es=es,
+                                           delta=0.2, **kwargs)[1].real
+    exact = curve("python", mode="ED", submode="ED")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore") # no definite charge, on purpose
+        for _ in range(6):
+            assert curve(version, submode="SECTOR") == pytest.approx(
+                exact, abs=1e-6)

@@ -67,10 +67,16 @@ These calls gave a number before, with no warning, and the number was wrong.
   too, depended on the random start on DMRG (0, 0.57 or 1 for the density of one
   spin). It warns now, as on ED.
 
-One change of the night was itself a wrong number, found by the tests that were
-there before. The new parity sectors took the noise floor of v3 away on a Kondo
-chain at fixed Nf, and 12 sites ended 3.6e-4 too high. It is repaired and has
-its own test.
+Two changes of the night broke calls that worked. The new parity sectors took the
+noise floor of v3 away on a Kondo chain at fixed Nf, and 12 sites ended 3.6e-4
+too high. The tests that were there before found it. The new blocks of the
+infinite chains refused a thermal state with one long coupling per cell. One of
+two agents that read the whole diff again, only for such cases, found it. Both
+are repaired and have a test.
+
+`submode="SECTOR"` also failed at random before, for a ground state that is a
+doublet: <Sz> rounded to a charge that no state has. It takes the nearest sector
+with states now.
 
 ## Left open
 
