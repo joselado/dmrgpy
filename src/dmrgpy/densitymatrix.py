@@ -94,12 +94,16 @@ def thermal_dms(self,T,i,j=None,mode="DMRG"):
     """(rho_i,) or (rho_i, rho_j, rho_ij) of e^{-H/T}/Tr e^{-H/T}, in the
     order of _general_dms, whose matrix is the transpose of get_rdm. The
     states are traced out on a purified state: of the doubled chain on DMRG
-    (thermalmps.py), and of the levels, sum_n sqrt(p_n)|n>|n>, on ED."""
+    (thermalmps.py), and of the levels, sum_n sqrt(p_n)|n>|n>, on ED. For a
+    non-Hermitian H, e^{-H/T} is |R><L| of two such states, and the matrix is
+    not Hermitian."""
     if not T>0.: raise ValueError("the temperature must be positive, got "
             "T=%r"%(T,))
     n = len(self.sites)
     i = range(n)[i] # as a list index, negative ones included
     if j is not None: j = range(n)[j]
+    if not self.is_hermitian(self.hamiltonian):
+        return _nh_thermal_dms(self,T,i,j,mode)
     if self.get_mode(mode=mode)=="DMRG":
         from . import mpsinterop, thermalmps
         doubled,wf = thermalmps.purified_state(self,T)
@@ -112,9 +116,6 @@ def thermal_dms(self,T,i,j=None,mode="DMRG"):
         from . import capabilities
         from .algebra import algebra
         ed = self._ed_reader()
-        if not self.is_hermitian(self.hamiltonian):
-            raise capabilities.REFUSAL("the density matrix of a site at T>0 "
-                    "needs a Hermitian Hamiltonian")
         h = ed.get_hamiltonian()
         if h.shape[0]>algebra.maxsize:
             raise capabilities.REFUSAL("the density matrix of a site at T>0 "
@@ -126,6 +127,47 @@ def thermal_dms(self,T,i,j=None,mode="DMRG"):
         vs = np.asarray(vs)[:,keep]*np.sqrt(p[keep]/np.sum(p))
         dms = _dms_of_arrays(self,_split(self,vs,ed._sector_cols),i,j)
     return tuple(dm/np.trace(dm).real for dm in dms)
+
+
+def _nh_thermal_dms(self,T,i,j,mode):
+    """thermal_dms for a non-Hermitian H, whose states |R> and |L> are joined
+    by |R><L| = 1/4 sum_k i^k |R+i^k L><R+i^k L|"""
+    signs = None
+    if self.get_mode(mode=mode)=="DMRG":
+        from . import mpsinterop, thermalmps
+        chain,L,R = thermalmps.thermal_pair(self,T)
+        R,L = mpsinterop.export_arrays(R),mpsinterop.export_arrays(L)
+        signs = [f for site in self.sites for f in (_string(site),None)]
+        i,j = 2*i,None if j is None else 2*j
+    else:
+        from .edtk.nhthermal import density_matrix
+        ed,chain = self._ed_reader(),self
+        rho = np.asarray(density_matrix(ed,T))
+        # two factors of the same size
+        size = np.sqrt(np.linalg.norm(rho)/np.sqrt(len(rho)))
+        R = _split(self,rho/size,ed._sector_cols)
+        L = _split(self,size*np.eye(len(rho),dtype=complex),ed._sector_cols)
+    out = None
+    for k in range(4):
+        dms = _dms_of_arrays(chain,_sum_arrays(R,L,1j**k),i,j,signs=signs)
+        dms = [1j**k*np.asarray(dm) for dm in dms]
+        out = dms if out is None else [x+y for x,y in zip(out,dms)]
+    return tuple(dm/np.trace(dm) for dm in out)
+
+
+def _sum_arrays(A,B,c):
+    """The site arrays of A + c B, with one common last link"""
+    out,n = [],len(A)
+    for k,(a,b) in enumerate(zip(A,B)):
+        if k==0: b = c*b
+        l = (0,0) if k==0 else (a.shape[0],0)
+        r = (0,0) if k==n-1 else (a.shape[2],0)
+        shape = (b.shape[0]+l[0],a.shape[1],b.shape[2]+r[0])
+        t = np.zeros(shape,dtype=np.complex128)
+        t[:a.shape[0],:,:a.shape[2]] += a
+        t[l[0]:,:,r[0]:] += b
+        out.append(t)
+    return out
 
 
 def _projective(self):

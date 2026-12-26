@@ -151,3 +151,23 @@ def test_lowest_level_with_a_metric_that_does_not_commute(version):
     levels = sla.eig(*dense(c, h, a), right=False)
     assert complex(c.gs_energy_generalized(a)).real == pytest.approx(
         np.min(levels.real), abs=1e-6)
+
+
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_thermal_density_matrix_of_a_site(mode, version):
+    c, h = fermions(3, version)
+    c.set_hamiltonian(h + 0.4*(c.C[0]*c.C[1] + c.Cdag[1]*c.Cdag[0]))
+    H, *ops = dense(c, c.hamiltonian, c.N[1], c.Cdag[0]*c.C[1])
+    rho = thermal(H, 0.7)
+    d = c.get_rdm(i=1, T=0.7, mode=mode)
+    assert np.trace(d) == pytest.approx(1, abs=1e-8)
+    assert d[1, 1] == pytest.approx(np.trace(rho @ ops[0]), abs=1e-6)
+    sc = spinchain.Spin_Chain(["1/2"]*3, itensor_version=version)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + (0.6 + 0.3j)*sc.Sz[i]*sc.Sz[i+1]
+            for i in range(2)) + 0.4j*sc.Sy[0] + 0.5*sc.Sx[1]
+    sc.set_hamiltonian(h)
+    H, x, y = dense(sc, h, sc.Sx[1], sc.Sy[1])
+    rho = thermal(H, 0.7)
+    d = sc.get_rdm(i=1, T=0.7, mode=mode)
+    assert d[1, 0] == pytest.approx(np.trace(rho @ (x + 1j*y)), abs=1e-6)
+    assert d[0, 1] == pytest.approx(np.trace(rho @ (x - 1j*y)), abs=1e-6)

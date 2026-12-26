@@ -7912,6 +7912,8 @@ the spin does not reach.
   $T\to0$ has the left ground state as bra.
 - `evolve_and_measure(T=)` and `evolution_ABA(T=)` start from the thermal state
   of a non-Hermitian $H$ too. They raised.
+- `get_rdm(T=)` gives the density matrix of a site for a non-Hermitian $H$. It
+  raised. The matrix is not Hermitian.
 - `submode="KPM"` with a non-Hermitian $H$ in a conserved sector takes a pair
   that changes the charge, and so does `submode="EX"`. Both raised.
 - `gs_energy_generalized(A)` of a non-Hermitian $H$ with an $A$ that does not
