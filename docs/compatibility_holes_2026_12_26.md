@@ -19,6 +19,13 @@ Six agents took one part of the code each, and wrote the code and its tests. A
 second agent read every part again and compared it with matrices of its own. The
 full suite was not run, only the tests of the files that changed.
 
+At the end the script ran on the code before the night and on the new one, for
+nine kinds of chains, plain, in a sector and non-Hermitian. Apart from the
+changes in the ledger, ED and `"python"` give the same numbers, and those of v3
+moved by at most 8e-4 of the peak, as its random starts do. The exception is
+`get_dos` of fermions and bosons, an average over random states, where two runs
+of v3 on 4 or 5 sites differ by 10 to 20 percent, before and after.
+
 ## What was filled
 
 | Part | Now runs | Reference |
@@ -74,6 +81,11 @@ its own test.
   has no check of its truncation (1.4 percent off at 12 fermions with
   `kpmmaxm=60`). ED refuses TDZ, TASK, CVMimag and SECTOR at T > 0. `dex=` stops
   at 32 states, with a warning.
+- **Distributions.** Without `scale=`, `get_distribution` takes a window of 10 on
+  ED and the band of X on DMRG. The lines at the edges of the band are then
+  sharper on DMRG, and the curves differ by up to 39 percent of the peak (5
+  spins, `delta=0.1`). At one `scale=` they agree to 1e-3. Which default both
+  should take is a question for the author.
 - **Sectors.** The parity of a chain of spins and bosons needs a new name of the
   charge, a question for the author. v2 and `julia_live` have no `Pf` and no
   `T`. The sector tests stop at 8 sites, and one BdG chain at 60.
