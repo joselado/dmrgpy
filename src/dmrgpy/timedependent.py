@@ -321,9 +321,10 @@ def _evolution_dmrg_DC_nh(self,name,nt,dt,**kwargs):
     E0, the series of mode="ED" and of the non-Hermitian resolvents
     (nonhermitian/dynamics.py). The levels have complex energies, so the
     series can grow, and the norm of the state is kept."""
-    if self.itensor_version not in (3,"python"):
+    if self.itensor_version not in (3,"python","julia_live"):
         raise NotImplementedError("evolution_DC: a non-Hermitian Hamiltonian "
-            "needs itensor_version=3 or \"python\", or mode=\"ED\"")
+            "needs itensor_version=3, \"python\" or \"julia_live\", or "
+            "mode=\"ED\"")
     from .biorthogonalevolution import mps_stepper
     A,B = operatornames.str2MO(self,name,
             require_symbolic_for="submode='TD'",**kwargs)

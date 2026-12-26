@@ -170,6 +170,43 @@ def test_levels_of_a_modular_sector(model, charge, values, backend):
     assert len(low) == len(values)  # the sectors have different levels
 
 
+# -- non-Hermitian evolution -------------------------------------------------
+
+def lossy(backend, n=5):
+    sc = _set(spinchain.Spin_Chain(["S=1/2"]*n), backend)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + 0.7*sc.Sz[i]*sc.Sz[i+1]
+            + 0.4*(sc.Sx[i]*sc.Sy[i+1] - sc.Sy[i]*sc.Sx[i+1])
+            for i in range(n-1)) + 0.3*sc.Sz[0]*sc.Sz[2]
+    sc.set_hamiltonian(h + sum(0.2*(i+1)*sc.Sx[i] for i in range(n)))
+    return sc, h + 0.4j*sc.Sz[0] - 0.3j*sc.Sz[2]
+
+
+@JL
+def test_biorthogonal_evolution(backend):
+    out = []
+    for b in (backend, "ED"):
+        sc, h = lossy(b)
+        wf = sc.get_gs()
+        sc.set_hamiltonian(h)
+        out.append(np.array(sc.evolve_and_measure_biorthogonal(
+            sc.Sz[1], wf, nt=8, dt=0.1)[1]))
+    assert np.max(np.abs(out[1] - out[1][0])) > 1e-2
+    assert np.max(np.abs(out[0] - out[1])) < 1e-4
+
+
+@JL
+def test_correlator_in_time_of_a_non_hermitian_chain(backend):
+    out = []
+    for b in (backend, "ED"):
+        sc, h = lossy(b, n=4)
+        sc.set_hamiltonian(h + sum(0.2*(i+1)*sc.Sx[i] for i in range(4)))
+        out.append(timedependent.evolution_DC(
+            sc, name=(sc.Sz[0], sc.Sz[1]), nt=8, dt=0.1,
+            mode="ED" if b == "ED" else "DMRG")[1])
+    assert np.max(np.abs(out[1])) > 1e-2
+    assert np.max(np.abs(out[0] - out[1])) < 1e-4
+
+
 # -- the start of a solve in a sector ----------------------------------------
 
 @JL

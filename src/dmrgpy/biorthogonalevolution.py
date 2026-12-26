@@ -161,9 +161,10 @@ def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
 
 def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
     from .timedependent import check_tevol_method
-    if self.itensor_version not in (3, "python"):
+    if self.itensor_version not in (3, "python", "julia_live"):
         raise REFUSAL("evolve_and_measure_biorthogonal runs on "
-                      "itensor_version=3 and \"python\" only (got %r); "
+                      "itensor_version=3, \"python\" and \"julia_live\" "
+                      "only (got %r); "
                       "mode=\"ED\" is the exact route"
                       % (self.itensor_version,))
     check_tevol_method(self)
@@ -176,8 +177,9 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
                       "not available for this method, two-site TDVP is "
                       "used instead" % (self.tevol_method,), UserWarning,
                       stacklevel=4)
-    from .groundstate import send_hamiltonian
-    send_hamiltonian(self)
+    if self.itensor_version != "julia_live":  # it has no session
+        from .groundstate import send_hamiltonian
+        send_hamiltonian(self)
     Hop = self.toMPO(h)
     Hd = None if hermitian else self.toMPO(h.get_dagger())
     Aop = self.toMPO(O)
@@ -201,6 +203,9 @@ def mps_stepper(self, op, h, dt, wf, bras, observable=None, route="evolution",
     of the norm kept, for the MultiOperator h and its MPO op, from the state
     wf on. bras are the states that the evolved one is contracted with, and
     observable the MPO between them (None for overlaps)."""
+    if self.itensor_version == "julia_live":
+        from .mpsjulialive import timedependent as tdjl
+        return tdjl.mps_stepper(self, op, h, dt, wf, route, hermitian)
     from .timedependent import (_skips_a_site, _below_full_bonds,
                                 StartExpansion, expansion_operator)
     from . import mps as mpsmod

@@ -12784,7 +12784,9 @@ with its own truncation. The coupled cross-Gram scheme is not built.
 - The route follows the state (`wavefunction_mode`). An ED state goes
   through `EDchain.state_vector`, so a state of another sector is
   refused, and both vectors are evolved with `expm_multiply`.
-- `julia_live` and v2 raise `NotImplementedError`.
+- `julia_live` takes the two-site steps of `tdvp.jl`
+  (`mpsjulialive/timedependent.py::mps_stepper`), which also run
+  `evolution_DC` of a non-Hermitian H. v2 raises `NotImplementedError`.
 
 The measured checks are in `docs/biorthogonal_tdvp_plan.md`.
 
