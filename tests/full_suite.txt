@@ -697,3 +697,4 @@ tests/test_holes_2026_12_25_dyn.py::test_unpolarized_spin_correlator_of_a_degene
 tests/test_audit_2026_12_25_spectra.py::test_charge_response_of_a_set_charge_density_wave[python-TD-TEBD-5.0-0.1]
 tests/test_holes_2026_12_27_infinite.py::test_long_hoppings_at_finite_temperature_and_in_time[1-2-spins3-4-1.0-10.0-0.02-24-0.001]
 tests/test_holes_2026_12_27_infinite.py::test_long_hoppings_at_finite_temperature_and_in_time[1-5-spins4-16-0.05-2.0-0.15-40-0.001]
+tests/test_holes_2026_12_27_infinite.py::test_spectral_function_of_a_two_site_cell[0.8]

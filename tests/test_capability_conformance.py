@@ -641,6 +641,65 @@ def r_infinite_thermal():
     return [-np.mean(e * np.tanh(e)) / 2, np.mean(np.cos(a) * np.tanh(e))]
 
 
+def _infinite_diatomic(backend, maxm):
+    """Spinless fermions with hopping -1 and levels +1 and -1 in turn"""
+    ic = infinitechain.Infinite_Many_Body_Chain([0, 0],
+                                                itensor_version=backend)
+    ic.maxm = maxm
+    h = ic.get_operator("N", 0) - ic.get_operator("N", 1)
+    for a, b in (((0, 0), (1, 0)), ((1, 0), (0, 1))):
+        hop = (ic.get_operator("Cdag", a[0], group=a[1])
+               * ic.get_operator("C", b[0], group=b[1]))
+        h = h - hop - hop.get_dagger()
+    ic.set_hamiltonian(h)
+    return ic
+
+
+_QS = np.array([0.3, 1.2, 2.6])
+
+
+def p_infinite_structure_factor(backend):
+    """The occupation of a momentum and of a site."""
+    ic = _infinite_diatomic(backend, 12)
+    return np.append(ic.get_structure_factor("C", _QS),
+                     ic.get_rdm(0, 1)[1, 1])
+
+
+def r_infinite_structure_factor():
+    k = 2 * np.pi * (np.arange(1000) + 0.5) / 1000
+    e = np.sqrt(1 + 4 * np.cos(np.append(_QS, k))**2)
+    return np.append((1 + 2 * np.cos(_QS) / e[:3]) / 2,
+                     np.mean(1 - 1 / e[3:]) / 2)
+
+
+def p_infinite_spectral_function(backend):
+    """A(k,w) of the two bands with a wide line."""
+    ic = _infinite_diatomic(backend, 12)
+    return ic.get_spectral_function(ks=_QS, es=[-1.5, 0.5, 2.0], delta=4.0)[2]
+
+
+def r_infinite_spectral_function():
+    e = np.sqrt(1 + 4 * np.cos(_QS)**2)
+    weight = (1 + 2 * np.cos(_QS) / e) / 2           # of the lower band
+    line = [[4 / np.pi / ((w - x)**2 + 16) for w in (-1.5, 0.5, 2.0)]
+            for x in np.append(-e, e)]
+    return weight[:, None] * line[:3] + (1 - weight)[:, None] * line[3:]
+
+
+def p_infinite_filling(backend):
+    """The chemical potential for 0.3 particles per site at T = 1."""
+    ic = _infinite_diatomic(backend, 20)
+    return [ic.set_filling(0.3, T=1.0, tol=1e-5)]
+
+
+def r_infinite_filling():
+    from scipy.optimize import brentq
+    k = 2 * np.pi * (np.arange(1000) + 0.5) / 1000
+    e = np.sqrt(1 + 4 * np.cos(k)**2)
+    e = np.concatenate([e, -e])
+    return [brentq(lambda mu: np.mean(1 / (1 + np.exp(e - mu))) - 0.3, -5, 5)]
+
+
 def p_infinite_cat_state(backend):
     """The order of sqrt(1/4)|up> + sqrt(3/4)|down>, over that of |up>."""
     states = []
@@ -695,8 +754,15 @@ def p_lindblad_correlator(backend):
 PROBES = {
     "infinite.thermal": Probe(p_infinite_thermal, r_infinite_thermal,
                               tol=1e-5),
+    "infinite.structure_factor": Probe(p_infinite_structure_factor,
+                                       r_infinite_structure_factor, tol=1e-4),
+    "infinite.spectral_function": Probe(p_infinite_spectral_function,
+                                        r_infinite_spectral_function,
+                                        tol=2e-3),
     "infinite.cat_state": Probe(p_infinite_cat_state, r_infinite_cat_state,
                                 tol=1e-6),
+    "infinite.filling": Probe(p_infinite_filling, r_infinite_filling,
+                              tol=1e-3),
     "evolution.infinite": Probe(p_infinite_quench, r_infinite_quench,
                                 tol=1e-5),
     "evolution.lindblad": Probe(p_lindblad_evolution, tol=1e-4),

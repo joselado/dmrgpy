@@ -157,6 +157,22 @@ of sites, for example the exchange energy of one bond:
 bond = ic.vev(ic.SxC[0]*ic.SxR[0] + ic.SyC[0]*ic.SyR[0] + ic.SzC[0]*ic.SzR[0])
 ```
 
+The static structure factor
+$S(q)=\sum_re^{iqr}(\langle A^\dagger_0A_r\rangle-\langle A^\dagger_0\rangle\langle A_r\rangle)$,
+measured by neutrons for a spin operator, sums the correlator over all
+distances:
+
+```python
+qs = np.linspace(0, np.pi, 50)            # radians per site
+S = ic.get_structure_factor("Sz", qs)
+```
+
+With `"C"` on a fermionic chain it is the occupation $n(-q)$ of the
+momentum $-q$. `get_rdm(i, n)` gives the reduced density matrix of the `n`
+sites from site `i` on. `m, P = ic.get_counting_statistics("Sz", n)` gives the
+probabilities $P$ of the values $m$ of $\sum_iS^z_i$ on `n` sites, which
+snapshots of cold atoms measure.
+
 The right panel of the figure in [Two solvers](#two-solvers) shows
 $|\langle S^z_0S^z_r\rangle|$ of the Heisenberg chain on a two-site
 cell at `maxm=96`, averaged over the two sites. There is no edge, so the
@@ -199,10 +215,13 @@ e = ic.vev(ic.hamiltonian, T=0.5)             # energy per cell at T=0.5
 czz = ic.correlator("Sz", 0, "Sz", 1, T=0.5)  # <Sz_0 Sz_1>
 ```
 
-`get_magnetization` and `get_density` take `T` too, and
-`get_correlation_length(T=0.5)` gives the correlation length of the thermal
-state. The average is grand
-canonical, with the chemical potential that is in $H$. The state is
+The readers of the state (`get_magnetization`, `get_density`,
+`get_structure_factor`, `get_rdm`, `get_counting_statistics`,
+`get_correlation_length`) take `T` too. `get_free_energy(T)` is the free
+energy $f$ per site, so $(e-f)/T$ with $e$ per site is the entropy. The
+average is grand canonical, with the chemical potential that is in $H$. On a
+fermionic chain, `mu = fc.set_filling(0.3, T=0.5)` finds the one that gives 0.3
+particles per site, and leaves $H-\mu N$ as the Hamiltonian. The state is
 $e^{-H/T}$ written as a pure state with one ancilla per site, as in
 [Purification](purification.md), here directly in the thermodynamic limit.
 So there is no edge and no level spacing, and the specific heat
@@ -331,6 +350,10 @@ ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
   ([Thermal averages](#thermal-averages)), and `ict.maxm` is the bond
   dimension of that state. The spectrum then has weight at negative
   $\omega$ too, smaller by $e^{-|\omega|/T}$.
+- `ks, es, A = fc.get_spectral_function(delta=0.2)`: the spectral function
+  $A(k,\omega)$ of a fermionic chain, the added particle at $\omega>0$ and the
+  removed one, which ARPES measures, at $\omega<0$. It is the sum of two such
+  window runs per site of the cell, on the momentum per site.
 
 See `examples/idmrg/td_dynamical_correlator` for both.
 

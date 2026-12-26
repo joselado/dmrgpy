@@ -94,7 +94,7 @@ def test_superposition_of_ordered_states(version, method):
     bond = up.get_operator("Sx", 0) * up.get_operator("Sx", 0, group=1)
     readers = [lambda c: c.vev("Sx", 0), lambda c: c.vev("Sz", 0),
                lambda c: c.vev(bond), lambda c: c.correlator("Sx", 0, "Sx", 3),
-               lambda c: c.evolve_and_measure(
+               lambda c: c.get_rdm(0, 2), lambda c: c.evolve_and_measure(
                    [up.get_operator("Sx", 0), bond], nt=3, dt=0.2,
                    h=2 * up.get_operator("Sy", 0))[1]]
     for read in readers:
@@ -175,6 +175,120 @@ def test_order_far_below_the_gap(version):
             x = np.sinh(h / T)
             assert m == pytest.approx(
                 x / np.sqrt(x**2 + np.exp(-4 / T)), abs=1e-5)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("n,T,method", [
+    (3, 0.7, "vumps"), (2, 0.0, "vumps"), (2, 0.0, "idmrg")])
+def test_structure_factor_and_density_matrix(version, n, T, method):
+    """S(q) of Cdag is 1-n(q), S(q) of N follows from Wick's theorem, and the
+    density matrix of three sites holds their correlators, with complex
+    hoppings."""
+    t, mu, bloch = _hoppings(n, 1, 5 + n)
+    if T == 0:
+        mu[:] = -3.0, 3.0               # a gap, in the matrix of bloch too
+    ic = _chain([0] * n, _fermions(t, mu), version, 40 if T else 8,
+                method)
+    ic.cutoff = 1e-12
+    ks, qs = 2 * np.pi * np.arange(60) / 60 / n, np.array([0.3, -1.7, 2.9])
+    site = np.arange(n)
+
+    def G(q):                           # <c_b^dagger c_a>, phases by site
+        U = np.exp(1j * q * site)
+        return U.conj()[:, None] * _occupation(bloch(q * n), T) * U
+    occupied = [G(q).sum().real / n for q in qs]
+    assert ic.get_structure_factor("Cdag", qs, T=T) == pytest.approx(
+        1 - np.array(occupied), abs=1e-5)
+    assert ic.get_structure_factor("C", -qs, T=T) == pytest.approx(
+        occupied, abs=1e-5)
+    # <N_-q N_q>: a particle at k, a hole at k+q
+    wick = [np.mean([np.sum(G(k) * (np.eye(n) - G(k + q)).T).real
+                     for k in ks]) / n for q in qs]
+    assert ic.get_structure_factor("N", qs, T=T) == pytest.approx(
+        wick, abs=1e-5)
+    rho = ic.get_rdm(1, 3, T=T)
+    c, F, one = np.array([[0, 1], [0, 0]]), np.diag([1, -1]), np.eye(2)
+    ops = [np.kron(np.kron(c, one), one), np.kron(np.kron(F, c), one),
+           np.kron(np.kron(F, F), c)]
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        assert np.trace(rho @ ops[i].T @ ops[j]) == pytest.approx(
+            ic.correlator("Cdag", (1 + i) % n, "C", j - i, T=T), abs=1e-6)
+
+
+def test_filling_of_a_chain():
+    """The chemical potential for a given filling: free fermions at T > 0, and
+    U/2 for the half-filled Hubbard chain."""
+    t, mu, bloch = _hoppings(2, 1, 4)
+    ic = _chain([0, 0], _fermions(t, mu), "python", 24)
+    m = ic.set_filling(0.7, T=0.5)
+    ks = 2 * np.pi * np.arange(200) / 200
+    exact = np.mean([np.trace(_occupation(bloch(k) - m * np.eye(2), 0.5)).real
+                     for k in ks]) / 2
+    assert exact == pytest.approx(0.7, abs=2e-4)
+    hubbard = [(4.0, [("Nup", 0), ("Ndn", 0)])]
+    hubbard += _fermions([(0, 1, -1.0)], [0.0], ("up", "dn"))
+    ic = _chain([1], hubbard, "python", 30)
+    assert ic.set_filling(1.0, T=1.0) == pytest.approx(2.0, abs=1e-2)
+
+
+@pytest.mark.parametrize("T", [0.0, 0.8])
+def test_spectral_function_of_a_two_site_cell(T):
+    """A(k,w) of free fermions with complex hoppings: the Lorentzians of the
+    bands with the weight |sum_a e^{-ika} u_a|^2/2 at each momentum."""
+    t, mu, bloch = _hoppings(2, 1, 6)
+    mu[:] = -1.5, 1.5
+    t = [(i, j, 0.4 * a / abs(a)) for i, j, a in t]
+    ic = _chain([0, 0], _fermions(t, mu), "python", 16)
+    ic.cutoff = 1e-9
+    delta, ks, es = 1.2, np.array([-1.9, 0.4, 2.2]), np.linspace(-3, 3, 31)
+    _, _, A = ic.get_spectral_function(ks=ks, es=es, delta=delta, T=T)
+    for k, row in zip(ks, A):
+        H = np.diag(mu).astype(complex)
+        for i, j, a in t:                      # phases by site
+            H[i, j % 2] += a * np.exp(1j * k * (j - i))
+            H[j % 2, i] += np.conj(a) * np.exp(-1j * k * (j - i))
+        e, V = np.linalg.eigh(H)
+        w = np.abs(V.sum(axis=0))**2 / 2
+        exact = np.sum(w * delta / np.pi / ((es[:, None] - e)**2 + delta**2),
+                       axis=1)
+        assert np.abs(row - exact).max() < 3e-3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_free_energy(version):
+    """-T log Z per site of the Ising chain in a field and of free fermions"""
+    T, g = 0.6, 0.8
+    ic = _ising(g, 2, version, "vumps", 20)
+    k = np.pi * (np.arange(400) + 0.5) / 400
+    e = 2 * np.sqrt(1 + g**2 - 2 * g * np.cos(k))
+    assert ic.get_free_energy(T) == pytest.approx(
+        -T * np.mean(np.log(2 * np.cosh(e / 2 / T))), abs=1e-6)
+    t, mu, bloch = _hoppings(2, 2, 9)
+    ic = _chain([0, 0], _fermions(t, mu), version, 40)
+    levels = [np.linalg.eigvalsh(bloch(k)) for k in 2 * np.pi
+              * np.arange(200) / 200]
+    assert ic.get_free_energy(1.0) == pytest.approx(
+        -np.mean(np.log(1 + np.exp(-np.array(levels)))), abs=1e-5)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("T", [0.0, 0.7])
+def test_counting_statistics_of_free_fermions(version, T):
+    """The number of particles on 6 sites: <e^{i a N}> is the determinant of
+    1 + (e^{ia} - 1) G on the block (Levitov and Lesovik)."""
+    t, mu, bloch = _hoppings(2, 1, 11)
+    mu[:] = -2.0, 2.0
+    ic = _chain([0, 0], _fermions(t, mu), version, 40 if T else 8)
+    ic.cutoff = 1e-12
+    m, P = ic.get_counting_statistics("N", 6, i=1, T=T)
+    ks = 2 * np.pi * np.arange(100) / 100
+    occ = [_occupation(bloch(k), T) for k in ks]
+    G = np.array([[np.mean([o[i % 2, j % 2] * np.exp(1j * k * (i//2 - j//2))
+                            for k, o in zip(ks, occ)])
+                   for j in range(1, 7)] for i in range(1, 7)])
+    for a in (0.4, 1.7, 3.0):
+        assert np.sum(P * np.exp(1j * a * m)) == pytest.approx(
+            np.linalg.det(np.eye(6) + (np.exp(1j * a) - 1) * G), abs=1e-5)
 
 
 def _power(F, n):

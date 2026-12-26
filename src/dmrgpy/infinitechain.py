@@ -1573,6 +1573,256 @@ class Infinite_Many_Body_Chain:
             out.append(complex(self.vev(name, p, T=T)).real)
         return np.array(out)
 
+    def set_filling(self, filling, T=0., tol=1e-4):
+        """Find the chemical potential mu for which the number of particles
+        per site, over the sites that hold particles (in a Kondo lattice the
+        electronic ones), is `filling` within `tol`. H is replaced by
+        H - mu N, with N the number of particles, and mu is returned. The
+        density grows with mu, so mu is bracketed and found by Brent's
+        method, with one ground state or one thermal state per step (about
+        10).
+
+        At T=0 every mu inside a gap gives the filling of the insulator, and
+        one of them is returned. A metal at T=0 is slow, since VUMPS converges
+        slowly there, and a low T is the faster way to its filling. A filling
+        inside a jump of the density (a phase separation, or a `maxm` too
+        small for a metal) cannot be reached: a warning gives the closest
+        one."""
+        from scipy.optimize import brentq
+        self._refuse_julia_live("set_filling")
+        if self.hamiltonian is None:
+            raise RuntimeError("set_filling called before set_hamiltonian")
+        most, N, count = 0.0, 0, 0
+        for p, t in enumerate(self.site_types):
+            name = "Ntot" if t == 1 else "N"
+            try:
+                M = self._pyitensor_sites().site_type(p + 1).matrix(name)
+            except (KeyError, ValueError):       # a spin
+                continue
+            most, count = most + np.diag(M).real.max(), count + 1
+            N = N + self.get_operator(name, p)
+        if not count:
+            raise ValueError("set_filling: no site of the cell holds particles")
+        most = most / count
+        if not 0 < filling < most:
+            raise ValueError("set_filling: the filling must be between 0 and "
+                             "{:g}, got {!r}".format(most, filling))
+        h = self.hamiltonian
+        # beyond this |mu| the chain is empty or full
+        edge = 40.0 * T + 1.0 + 2.0 * most * sum(
+            abs(complex(t[0])) for t in multioperator.obj2MO(h).op)
+        found = {-edge: -filling, edge: most - filling}
+
+        class Reached(Exception):
+            pass
+
+        def closest():
+            return min(found, key=lambda mu: abs(found[mu]))
+
+        def off(mu):
+            if mu not in found:
+                self.set_hamiltonian(h - mu * N)
+                found[mu] = float(np.real(self.vev(N, T=T))) / count - filling
+                if abs(found[mu]) < tol:
+                    raise Reached
+            return found[mu]
+        try:
+            brentq(off, -edge, edge, xtol=1e-9 * edge, rtol=1e-12, maxiter=60)
+        except Reached:
+            return closest()
+        mu = closest()
+        self.set_hamiltonian(h - mu * N)
+        warnings.warn(
+            "set_filling: the closest filling to {:g} is {:.6g}, at mu = {:.6g}, "
+            "since the density jumps there: raise maxm, or the chain "
+            "separates into two phases".format(
+                filling, filling + found[mu], mu), RuntimeWarning,
+            stacklevel=2)
+        return mu
+
+    def get_free_energy(self, T):
+        """The free energy per site of the thermal state, -T log(Z)/L, from
+        the norm that the purified state gains on the way from infinite
+        temperature. The energy per site is e = vev(H, T=T)/n_uc, and the
+        entropy per site (e - f)/T."""
+        self._refuse_julia_live("get_free_energy")
+        if self.hamiltonian is None:
+            raise RuntimeError("get_free_energy called before set_hamiltonian")
+        if not T > 0:
+            raise ValueError("get_free_energy: T must be > 0")
+        state = self._itebd_thermal(T, self.maxm, self.cutoff)
+        dims = self._pyitensor_sites()
+        states = sum(math.log(dims.dim(p + 1)) for p in range(self.n_uc))
+        return -T * (states / self.n_uc
+                     + state.log_norm / state.blocks.n_sites)
+
+    def get_spectral_function(self, ks=None, es=None, n_window=None,
+                              name="C", delta=0.2, dt=0.1, nt=None, T=0.,
+                              **kwargs):
+        """The one-particle spectral function of a fermionic chain in the
+        thermodynamic limit,
+
+            A(k,w) = 1/L sum_ij e^{-ik(i-j)} A_ij(w),
+            A_ij(w) = sum_n [<0|c_i|n><n|c_j^+|0> delta(w - E_n + E_0)
+                            + <0|c_j^+|n><n|c_i|0> delta(w + E_n - E_0)],
+
+        measured by ARPES (w < 0) and inverse photoemission (w > 0), as
+        (ks, es, A) with A of shape (len(ks), len(es)). w = 0 is the
+        chemical potential that H contains, k is in radians per site, and each
+        level has a Lorentzian of half width `delta`. The integral over w is
+        1 per spin and momentum. For a cell of n_uc sites A(k,w) is the
+        unfolded function, on k from -pi to pi per site.
+
+        name: the annihilation operator. The default "C" is the sum over
+        both spins on spinful sites, "Cup" or "Cdn" takes one.
+        n_window, dt, nt and the other keywords are those of
+        `td_dynamical_correlator`, which runs twice for each site of the
+        cell. The time nt*dt is 6/delta by default. The window has to hold
+        the light cone of that time, so by default it has 2 t r nt dt sites
+        on each side, with t the largest coupling between two sites and r
+        its reach. The cost grows as 1/delta^2. A smaller window or a larger
+        `delta` makes it cheaper."""
+        self._refuse_julia_live("get_spectral_function")
+        if self.hamiltonian is None:
+            raise RuntimeError(
+                "get_spectral_function called before set_hamiltonian")
+        names = [name]
+        if name == "C" and set(self.site_types) == {1}:
+            names = ["Cup", "Cdn"]
+        for p in range(self.n_uc):
+            for c in names:
+                self._require_site_operator("get_spectral_function", c, p)
+        ks = np.linspace(-np.pi, np.pi, 101) if ks is None else np.asarray(ks)
+        es = np.linspace(-4, 4, 401) if es is None else np.asarray(es)
+        if nt is None:
+            nt = int(np.ceil(6.0 / delta / dt))
+        if n_window is None:
+            n_window = self._light_cone_window(nt * dt)
+        far = max(1, (n_window // 2 - 1) * self.n_uc)
+        kwargs.setdefault("x_values", range(-far, far + 1))
+        A = np.zeros((len(ks), len(es)))
+        for p in range(self.n_uc):
+            for c in names:
+                cdag = c.replace("C", "Cdag", 1)
+                for a, b, sign in ((c, cdag, 1), (cdag, c, -1)):
+                    order = np.argsort(sign * es)
+                    S = self.td_dynamical_correlator(
+                        a, p, b, n_window, dt=dt, nt=nt, T=T, delta=delta,
+                        ks=sign * ks, es=(sign * es)[order], **kwargs)[2]
+                    A[:, order] += np.real(S) / self.n_uc
+        return ks, es, A
+
+    def _light_cone_window(self, time):
+        """The cells of a window that holds a light cone up to `time`, with
+        the largest hopping t and the largest reach r of H: the velocity
+        of free fermions, 2 t r, on both sides."""
+        speed = reach = 0
+        for t in multioperator.obj2MO(self.hamiltonian).op:
+            sites = [int(f[1]) for f in t[1:]]
+            r = max(sites) - min(sites) if sites else 0
+            reach, speed = max(reach, r), max(speed, 2 * abs(complex(t[0])) * r)
+        return 2 * int(np.ceil((speed * time + 4 * reach) / self.n_uc)) + 1
+
+    def _branch_states(self, caller, T):
+        """[(weight, itebd.State)] on blocks of one site: the thermal state
+        for T > 0, and at T = 0 the ordered states that the stored one is a
+        superposition of."""
+        from .pyitensor import itebd
+        self._refuse_julia_live(caller)
+        if T < 0:
+            raise ValueError("{}: T must be >= 0".format(caller))
+        blocks = itebd.Blocks(self._pyitensor_sites(), self.n_uc)
+        if T > 0:
+            state = self._itebd_thermal(T, self.maxm, self.cutoff)
+            return [(1.0, state.on_sites())]
+        return self._ordered_states(caller, blocks)
+
+    def get_structure_factor(self, name, qs, T=0.):
+        """The static structure factor of the operator `name` of the sites,
+
+            S(q) = 1/L sum_ij e^{iq(j-i)} (<A_i^+ A_j> - <A_i^+><A_j>),
+
+        in the ground state or, with T > 0, in the thermal state, for the
+        wave vectors `qs` in radians per site (a number gives a number).
+        S(q) is real and >= 0. The Bragg peaks of a state with an order are
+        in <A_i^+><A_j> and are not part of it.
+
+        A fermionic operator carries its Jordan-Wigner string, so S(q) of
+        "C" is the occupation n(-q) of the momentum -q, and that of "Cdag"
+        is 1-n(q). The sum runs over all distances, at the `maxm` of the
+        state: a divergence of a gapless chain (a Fermi step) is rounded at
+        q below 1/xi. Both `gs_method`, on "python" and v3."""
+        from .pyitensor import itebd
+        for p in range(self.n_uc):
+            self._require_site_operator("get_structure_factor", name, p)
+        q = np.atleast_1d(np.asarray(qs, dtype=float))
+        out, done = np.zeros(len(q)), True
+        for weight, state in self._branch_states("get_structure_factor", T):
+            S, converged = itebd.structure_factor(state, name, q)
+            out, done = out + weight * S, done and converged
+        if not done:
+            warnings.warn(
+                "get_structure_factor: the connected correlator has not decayed "
+                "after {} sites, so S(q) is that of the shorter distances"
+                .format(itebd.SUM_SITES), RuntimeWarning, stacklevel=2)
+        return out if np.ndim(qs) else float(out[0])
+
+    def get_rdm(self, i=0, n=1, T=0.):
+        """The reduced density matrix of the n sites i, i+1, ... (i counts
+        from the start of a unit cell), in the ground state or, with T > 0,
+        in the thermal state, with trace 1. The element [a, b] is <a|rho|b>,
+        with the local states in the order of `get_rdm` of a finite chain
+        and the site i the slowest index. On fermions the product states are
+        those of the Jordan-Wigner order of these sites.
+
+        -Tr(rho log rho) is the entanglement entropy of a block of n sites.
+        The matrix has the dimension of the block, at most 4096. In a
+        superposition of ordered states it is the mean over them. Both
+        `gs_method`, on "python" and v3."""
+        from .pyitensor import itebd
+        if n < 1 or int(n) != n:
+            raise ValueError("get_rdm: n must be a positive integer")
+        i, n = int(i) % self.n_uc, int(n)
+        sites = self._pyitensor_sites()
+        dim = math.prod(sites.dim((i + k) % self.n_uc + 1) for k in range(n))
+        if dim > 4096:
+            raise ValueError("get_rdm: {} sites have {} states, above 4096"
+                             .format(n, dim))
+        return sum(weight * itebd.density_matrix(state, i, n)
+                   for weight, state in self._branch_states("get_rdm", T))
+
+    def get_counting_statistics(self, name, n, i=0, T=0.):
+        """The full counting statistics (m, P) of the operator `name` summed
+        over the n sites i, i+1, ... (i counts from the start of a unit
+        cell): P[k] is the probability to measure the value m[k] of
+        sum_j name_j, in the ground state or, with T > 0, in the thermal
+        state. "N" gives the number of particles in a block, "Sz" its
+        magnetization. The mean of m over n is the density, and its variance
+        over n goes to S(q=0) for a long block. The operator has to be
+        Hermitian and local, without a Jordan-Wigner string. Both
+        `gs_method`, on "python" and v3."""
+        from .pyitensor import itebd
+        if n < 1 or int(n) != n:
+            raise ValueError("get_counting_statistics: n must be a positive "
+                             "integer")
+        i, sites, projectors = int(i) % self.n_uc, self._pyitensor_sites(), []
+        for p in range(self.n_uc):
+            self._require_site_operator("get_counting_statistics", name, p)
+            M = np.asarray(sites.site_type(p + 1).matrix(name))
+            if itebd.is_fermionic(name) or not np.allclose(M, M.conj().T):
+                raise ValueError("get_counting_statistics: {!r} is not a "
+                                 "Hermitian local operator".format(name))
+            e, V = np.linalg.eigh(M)
+            projectors.append([
+                (x, V[:, abs(e - x) < 1e-9] @ V[:, abs(e - x) < 1e-9].conj().T)
+                for x in np.unique(np.round(e, 9))])
+        total = {}
+        for weight, state in self._branch_states("get_counting_statistics", T):
+            for m, x in itebd.counting(state, projectors, i, int(n)).items():
+                total[m] = total.get(m, 0.0) + weight * x
+        m = np.array(sorted(total))
+        return m, np.array([total[x] for x in m])
+
     def _require_site_operator(self, caller, name, p):
         """Raise ValueError when site p of the cell has no operator `name`."""
         try:
