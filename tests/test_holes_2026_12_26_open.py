@@ -487,3 +487,23 @@ def test_open_evolution_from_no_thermal_state(mode):
     lc = Lindblad_Chain(c, [c.Sz[1]], H=c.Sx[0])
     with pytest.raises(NotImplementedError):
         lc.evolve_and_measure(c.Sz[0], nt=2, dt=0.1, T=0.5, mode=mode)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_operators_of_tompo_read_as_the_sums_they_come_from(version):
+    c = fermionchain.Fermionic_Chain(4, itensor_version=version)
+    hop = sum(np.exp(0.3j)*c.Cdag[i]*c.C[i+1] for i in range(3))
+    c.set_hamiltonian(hop + hop.get_dagger() + 0.5*c.N[0]*c.N[1])
+    O, A = c.Cdag[0]*c.C[1], 1.0 + 0.2*c.N[0]
+    jumps = [0.5*c.C[0], 0.4*c.Cdag[3]]
+
+    def values(f, mode):
+        lc = Lindblad_Chain(c, [f(J) for J in jumps])
+        return [c.vev(f(O), T=0.6, mode=mode),
+                c.gs_energy_generalized(f(A), mode=mode),
+                lc.evolve_and_measure(f(O), nt=3, dt=0.2, T=0.5,
+                                      mode=mode)[1][-1],
+                lc.two_time_correlator((f(c.Cdag[0]), f(c.C[1])), nt=3, dt=0.2,
+                                       T=0.5, mode=mode)[1][-1]]
+    assert np.array(values(c.toMPO, "DMRG")) == pytest.approx(
+        np.array(values(lambda x: x, "ED")), abs=1e-5)
