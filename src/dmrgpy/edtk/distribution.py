@@ -82,7 +82,7 @@ def distribution_moments(self,X=None,wf=None,T=0.,scale="auto",delta=1e-1,
     extrapolate = getattr(self,"kpm_extrapolate",False)
     if extrapolate: delta = delta*self.kpm_extrapolate_factor
     scale = _kpm_scale(X,scale,delta)
-    n = 4*int(scale/delta) # number of polynomials
+    n = int(3*scale/delta) # number of polynomials, that of DMRG
     A,B = [None if O is None else self.get_operator(O) for O in (A,B)]
     M = X/scale
     mus,na,nb = 0.,0.,0.

@@ -1852,6 +1852,10 @@ class Many_Body_Chain():
           from .edtk import dynamics as eddynamics
           return eddynamics.dynamical_correlator_moments(
                   self._ed_kpm_reader(),name,T=T,**kwargs)
+      if not self.is_hermitian(self.hamiltonian): # as on ED
+          # its levels are complex, outside of the window of the expansion
+          raise NotImplementedError("get_dynamical_correlator_moments needs "
+                                    "a Hermitian Hamiltonian")
       out = kpmdmrg.dynamical_correlator_moments(self,name=name,**kwargs)
       # measured from the energy of the state, as get_dynamical_correlator
       return (out[0],kpmdmrg.BandEdge(out[1],np.real(self.e0)))+out[2:]

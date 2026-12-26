@@ -7510,6 +7510,8 @@ Calls that one solver refused and another one answered.
   raised ValueError. A pair that changes the charge gives the sum over the
   states of the sector it goes to, that of `submode="SECTOR"`; it raised
   NotImplementedError. An `nex` above the size of the whole space is cut too.
+- `Bosonic_Chain(n, maxnb=6)` and `SpinBoson_Chain(sites, maxnb=6)` take one
+  number for every boson site. They raised TypeError.
 
 ### ED and finite temperature
 
@@ -7527,6 +7529,9 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   origin of the frequencies, so `dynamical_correlator_from_moments` without
   `origin=` measures a state given with `set_gs()` from its own energy. It
   measured from the lower band edge before, and that curve moves.
+- `get_dynamical_correlator_moments` of a non-Hermitian H raises
+  NotImplementedError on DMRG, as on ED. It returned moments of an expansion
+  that assumes real levels, or RuntimeError when they diverged.
 - `get_distribution_moments` takes `mode="ED"` and `T=`.
 - `get_dynamical_correlator(dex=)` averages over the levels below `dex` on every
   submode but SECTOR, on DMRG and ED. It raised TypeError but on
@@ -7534,6 +7539,12 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
 - `get_distribution(mode="ED")` takes `kernel=`, `hodc_order=`, `hodc_eta=`, `A=`
   and `B=`, as DMRG does, and it follows `kpm_extrapolate`, which it ignored. A
   missing `X=` raises TypeError on both.
+- `get_distribution(mode="ED")` uses 3 `scale`/`delta` moments, as DMRG does. It
+  used 4, so at the same `delta` and `scale` its peaks were 4/3 higher and
+  narrower than those of DMRG.
+- `get_distribution` on DMRG reads the moments that `delta` asks for. The
+  recursion returns up to two more, which made the curve narrower by 2/n for n
+  moments (3 percent at `scale=4`, `delta=0.2`).
 - `get_distribution(A=, B=, T=T)` on DMRG measured A and B on wrong sites of the
   doubled chain. With A = B = Sz of one spin the integral at T=0.6 was 0.604 for
   an exact 0.25.

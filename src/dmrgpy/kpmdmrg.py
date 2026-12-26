@@ -523,6 +523,8 @@ def general_kpm_moments(self,X=None,A=None,B=None,
         if B is not None: wfb = self.applyoperator(B,wf)
         else: wfb = wf
     mus = general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,self.kpm_accelerate)
+    # the recursions return one or two more, which narrow the kernel
+    mus = mus[:num_p]
     if self.kpm_extrapolate:
         mus = extrapolate(self,mus,_bound(wfa,wfb))
     return mus,shift,scale
@@ -687,7 +689,7 @@ def kpm_moments_wfa_wfb(self,X=None,wfa=None,wfb=None,
     num_p = int(3*scale/delta) # number of polynomials
     if wfa is None or wfb is None:
         raise TypeError("Wavefunctions must be provided (wfa= and wfb=)")
-    mus = general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,False)
+    mus = general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,False)[:num_p]
     if self.kpm_extrapolate:
         mus = extrapolate(self,mus,_bound(wfa,wfb))
     return mus,shift,scale

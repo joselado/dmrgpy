@@ -5,7 +5,7 @@ operator written out."""
 import numpy as np
 import pytest
 
-from dmrgpy import correlator, fermionchain, spinchain
+from dmrgpy import bosonchain, correlator, fermionchain, spinchain
 
 BACKENDS = ["ED", 3, "python"]
 
@@ -101,3 +101,47 @@ def test_excited_state_sum_in_a_small_sector(version):
         ref = ed.get_dynamical_correlator(name=name, es=es, delta=.2,
                                           mode="ED", submode="ED")[1]
         assert np.max(np.abs(y - ref)) < 1e-3*np.max(np.abs(ref))
+
+
+def test_one_number_of_levels_for_every_boson_site():
+    """An integer maxnb is the list with that entry at every boson site."""
+    def energy(c, h):
+        c.set_hamiltonian(h(c))
+        return c.gs_energy(mode="ED")
+
+    def hop(b):
+        h = b.Adag[0]*b.A[1] + 1.5*b.Adag[1]*b.A[2]
+        return h + h.get_dagger() + sum(n*n - 1.5*n for n in b.N)
+    es = [energy(bosonchain.Bosonic_Chain(3, maxnb=m), hop)
+          for m in (3, [3]*3, 2)]
+    assert es[0] == pytest.approx(es[1], abs=1e-10)
+    assert abs(es[0] - es[2]) > 1e-3
+
+    def rabi(c):
+        return c.N[0] + .7*c.Sx[1]*c.X[0] + .3*c.Sz[1]
+    es = [energy(bosonchain.SpinBoson_Chain(["B", "S=1/2"], maxnb=m), rabi)
+          for m in (6, [6, None], 3)]
+    assert es[0] == pytest.approx(es[1], abs=1e-10)
+    assert abs(es[0] - es[2]) > 1e-6
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_one_delta_is_one_resolution_of_a_distribution(version):
+    """The distribution of an operator is the same curve on ED and DMRG."""
+    c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=version)
+    c.set_hamiltonian(sum(c.Sz[i]*c.Sz[i+1] for i in range(3))
+                      + .4*sum(c.Sx) + .1*c.Sz[0])
+    X, xs = sum(c.Sz), np.linspace(-2.5, 2.5, 80)
+    y, ref = (c.get_distribution(X=X, xs=xs, delta=.2, scale=4., mode=m)[1]
+              for m in ("DMRG", "ED"))
+    assert np.allclose(y, ref, atol=2e-3*np.max(np.abs(ref)))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_no_chebyshev_moments_of_a_non_hermitian_hamiltonian(backend):
+    c = _on(spinchain.Spin_Chain(["S=1/2"]*4,
+                                 itensor_version=_version(backend)), backend)
+    c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] for i in range(3))
+                      + .2j*sum(c.Sz))
+    with pytest.raises(NotImplementedError):
+        c.get_dynamical_correlator_moments(name=(c.Sx[0], c.Sx[0]), delta=.3)

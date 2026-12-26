@@ -40,9 +40,11 @@ def _check_backend_supports_maxnb(version,maxnb):
 
 
 class Bosonic_Chain(Many_Body_Chain):
-    """Bosonic Hamiltonian"""
+    """Bosonic Hamiltonian. maxnb is the local dimension of the sites, one
+    number for all of them or a list with one entry per site"""
     def __init__(self,n,maxnb=None,**kwargs):
-        if maxnb is None: maxnb = [4 for i in range(n)] # maximum # of bosons
+        if maxnb is None: maxnb = 4 # maximum # of bosons
+        if np.ndim(maxnb)==0: maxnb = [maxnb]*n # the same on every site
         elif len(maxnb)!=n:
             raise ValueError("maxnb has length %d, but n=%d sites were requested"%(len(maxnb),n))
         bad = [m for m in maxnb if isinstance(m, bool) or
@@ -179,14 +181,17 @@ def is_boson(n):
         raise ValueError("unrecognized site type code "+repr(n))
 
 class SpinBoson_Chain(Many_Body_Chain):
-    """Bosonic Hamiltonian"""
+    """Bosons and spins. maxnb is the local dimension of the boson sites, one
+    number for all of them or a list with None at the spin sites"""
     def __init__(self,sitesin,n=None,maxnb=None,**kwargs):
         if n is not None and n!=len(sitesin):
             # n is redundant -- sitesin already gives the length -- and it
             # used to be accepted and dropped on the floor
             raise ValueError("n=%d contradicts the %d site labels given"
                     %(n,len(sitesin)))
-        if maxnb is None: maxnb = [None for s in sitesin]
+        if np.ndim(maxnb)==0: # None, or the same on every boson site
+            maxnb = [maxnb if get_site_spin(s) is None else None
+                     for s in sitesin]
         elif len(maxnb)!=len(sitesin):
             raise ValueError("maxnb has length %d, but %d site labels were "
                     "given; pass one entry per site (None at the spin "
