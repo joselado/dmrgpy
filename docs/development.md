@@ -5500,8 +5500,10 @@ it. Per step, on one P-core with BLAS at one thread (v3 / `"python"`): the
 Neel quench of a Heisenberg chain, L=30, maxm=64, dt=0.1, 0.065 s / 0.107 s
 on the Lanczos route; the driven XXZ Lindbladian above on the Arnoldi
 route, maxm=64, dt=0.1, 0.0137 s / 0.0152 s on 4 physical sites and
-0.155 s / 0.121 s on 8. So v3 wins on the Lanczos route and loses by about
-1.3x on the Arnoldi one, which is built on ITensor objects, as for CLIK. Both backends approach exp(tL) linearly in dt, 0.075 at
+0.155 s / 0.121 s on 8. So v3 won on the Lanczos route and lost by about
+1.3x on the Arnoldi one, which was built on ITensor objects then
+(`ArnoldiBasis` came later, and made a Lindbladian steady state of native
+electrons 2.1 times faster). Both backends approach exp(tL) linearly in dt, 0.075 at
 dt=0.5, 0.012 at dt=0.1 and 0.0023 at dt=0.02 on the worst `<Sz_i>`.
 The two-site Arnoldi TDVP (`tdvp_arnoldi_step`) gives the same three
 numbers from the same start, at a bond dimension that truncates nothing,
@@ -8228,8 +8230,11 @@ chain loops decide once before stepping. Pinned by
 `evolve_and_measure_tdvp` and the biorthogonal evolution decide before
 their first step, and take `cbe.h`'s `tdvp_arnoldi_step` for a non-Hermitian H. Its
 Lanczos steps are right at a weak loss and stop unconverged at a strong one
-(`tests/test_audit_2026_12_23_cpp10.py`). In a conserved sector, and with
-`TDVP_GSE`, v3 still takes Lanczos steps.
+(`tests/test_audit_2026_12_23_cpp10.py`). `TDVP_GSE` and a conserved sector
+take Arnoldi steps too. The local products are those of `fastlocal.h`, and the
+Krylov vectors of a dense tensor are the columns of one array
+(`cbe::ArnoldiBasis`), so a Gram-Schmidt pass is two matrix-vector products.
+Tensors with quantum numbers keep the sums of ITensors.
 
 **Truncation via the smaller Gram matrix (`pyitensor/svd.py`).** Every
 truncation in the pure-Python engine is "reshape across an index partition,
@@ -12577,8 +12582,8 @@ arXiv:2609.15099: each state is evolved by the chain's two-site TDVP step
 with its own truncation. The coupled cross-Gram scheme is not built.
 
 - One Python loop serves v3 and `"python"`. It calls
-  `self._session.tdvp_step(H, psi, dt, 2, 50, 0)`, or on v3 outside a
-  sector `tdvp_arnoldi_step(H, psi, dt, 50)` when H is not Hermitian, with
+  `self._session.tdvp_step(H, psi, dt, 2, 50, 0)`, or on v3
+  `tdvp_arnoldi_step(H, psi, dt, 50)` when H is not Hermitian, with
   two MPOs, H and H^dagger, built once from the MultiOperator
   (`get_dagger()`). The left ket is evolved forward. This is not the transposed left state of
   NH-DMRG.

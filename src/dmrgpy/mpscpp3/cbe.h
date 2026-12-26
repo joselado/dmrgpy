@@ -759,6 +759,149 @@ tdvp_cbe_step(MPS& psi, MPO const& H, Cplx dt, double cutoff, int maxdim,
 // Arnoldi exponential and two-site TDVP for a non-Hermitian MPO
 // ------------------------------------------------------------------------
 
+// The orthonormal basis of arnoldi_exp(). The vectors of a dense phi are the
+// columns of one array, so that a Gram-Schmidt pass is two matrix-vector
+// products. As sums of tensors, each with a copy of its vector, the passes
+// took nearly all the time of a Lindbladian step. A tensor with quantum
+// numbers keeps the sums.
+class ArnoldiBasis
+    {
+    public:
+    explicit
+    ArnoldiBasis(ITensor const& phi)
+        : is(inds(phi)), n(dim(inds(phi))), dense(order(phi)>0 && !hasQNs(phi))
+        { for (auto const& i : is) legs.push_back(i); }
+
+    void
+    clear() { Q.clear(); re.clear(); cx.clear(); }
+
+    // the next vector, x/norm for x the first one or what the last
+    // orthogonalize() left
+    ITensor
+    add(ITensor const& x, double norm)
+        {
+        Q.push_back(x/norm);
+        if (!dense) return Q.back();
+        ITensor q = Q.back();
+        if (cx.empty() && !isComplex(q)) append(re,q);
+        else { to_complex(); append(cx,q); }
+        Q.back() = ITensor(); // it lives in the array
+        return q;
+        }
+
+    // Two passes of Gram-Schmidt on w; the projections, and w is what is left
+    std::vector<Cplx>
+    orthogonalize(ITensor& w)
+        {
+        int k = (int)Q.size();
+        std::vector<Cplx> h(k,0.);
+        if (!dense)
+            {
+            for (int pass=0;pass<2;pass++) for (int j=0;j<k;j++)
+                {
+                Cplx z = eltC(dag(Q[j])*w);
+                w -= z*Q[j];
+                h[j] += z;
+                }
+            return h;
+            }
+        if (isComplex(w)) to_complex();
+        if (cx.empty()) project(re,w,h);
+        else project(cx,w,h);
+        return h;
+        }
+
+    // sum_j c_j q_j
+    ITensor
+    combination(std::vector<Cplx> const& c) const
+        {
+        if (!dense)
+            {
+            ITensor out = c[0]*Q[0];
+            for (size_t j=1;j<c.size();j++) out += c[j]*Q[j];
+            return out;
+            }
+        bool real_ = cx.empty();
+        for (auto z : c) if (z.imag()!=0) real_ = false;
+        if (real_)
+            {
+            std::vector<double> d;
+            for (auto z : c) d.push_back(z.real());
+            return sum(re,d);
+            }
+        if (cx.empty())
+            {
+            std::vector<Cplx> q(re.begin(),re.end());
+            return sum(q,c);
+            }
+        return sum(cx,c);
+        }
+
+    private:
+    IndexSet is;
+    std::vector<Index> legs; // the same
+    size_t n;
+    bool dense;
+    std::vector<ITensor> Q; // null tensors when dense, which count them
+    std::vector<double> re; // the array, real until a vector is complex
+    std::vector<Cplx> cx;
+
+    void
+    to_complex()
+        {
+        if (!cx.empty()) return;
+        cx.assign(re.begin(),re.end());
+        re.clear();
+        }
+
+    template<typename T>
+    std::vector<T>
+    array(ITensor const& A) const
+        { return sketch::to_array<T>(A,legs); }
+
+    template<typename T>
+    ITensor
+    tensor(std::vector<T> const& x) const
+        {
+        return ITensor(is,Dense<T>(typename Dense<T>::storage_type(x.begin(),x.end())));
+        }
+
+    template<typename T>
+    void
+    append(std::vector<T>& A, ITensor const& q) const
+        {
+        auto x = array<T>(q);
+        A.insert(A.end(),x.begin(),x.end());
+        }
+
+    template<typename T>
+    void
+    project(std::vector<T> const& A, ITensor& w, std::vector<Cplx>& h) const
+        {
+        int k = (int)h.size();
+        auto x = array<T>(w);
+        std::vector<T> y(n), z(k);
+        for (int pass=0;pass<2;pass++)
+            {
+            // Q^dag x = conj(Q^T conj(x))
+            for (size_t i=0;i<n;++i) y[i] = sketch::conj_(x[i]);
+            sketch::gemm(true,false,k,1,(int)n,A.data(),y.data(),z.data());
+            for (int j=0;j<k;++j) { z[j] = -sketch::conj_(z[j]); h[j] -= z[j]; }
+            sketch::gemm(false,false,(int)n,1,k,A.data(),z.data(),x.data(),T(1));
+            }
+        w = tensor(x);
+        }
+
+    template<typename T>
+    ITensor
+    sum(std::vector<T> const& A, std::vector<T> const& c) const
+        {
+        std::vector<T> x(n);
+        sketch::gemm(false,false,(int)n,1,(int)c.size(),A.data(),c.data(),x.data());
+        return tensor(x);
+        }
+    };
+
 // exp(coeff*A)|phi> for a general BigMatrix A, pyitensor/tdvp.py's
 // _arnoldi_expm_multiply(): the whole projection column is kept (two
 // classical Gram-Schmidt passes), so the Hessenberg relation holds for a
@@ -774,8 +917,6 @@ arnoldi_exp(BigM const& A, ITensor& phi, Cplx coeff, int niter,
     if (beta0==0) return;
     int n = (int)A.size();
     int m = std::max(1,std::min(niter,n));
-    auto inner = [](ITensor const& a, ITensor const& b)
-        { return eltC(dag(a)*b); };
     auto first_column = [](CMatrix const& Hm, int k, Cplx z)
         {
         CMatrix Hk(k,k);
@@ -793,11 +934,12 @@ arnoldi_exp(BigM const& A, ITensor& phi, Cplx coeff, int niter,
         return std::abs(z)*hnext*std::abs(c.back()) < goal*std::sqrt(nc);
         };
     ITensor v = phi;
+    ArnoldiBasis Q(phi);
     double remaining = 1.0, frac = 1.0;
     for (int sub=0;sub<max_substeps;sub++)
         {
-        std::vector<ITensor> Q;
-        Q.push_back(v/beta0);
+        Q.clear();
+        ITensor q = Q.add(v,beta0);
         CMatrix Hm(m+1,m);
         for (int a=0;a<m+1;a++) for (int b=0;b<m;b++) Hm(a,b) = 0;
         double scale = 0, hnext = 0;
@@ -808,15 +950,8 @@ arnoldi_exp(BigM const& A, ITensor& phi, Cplx coeff, int niter,
             {
             k = it+1;
             ITensor w;
-            A.product(Q[it],w);
-            std::vector<Cplx> h(k,0.);
-            for (int pass=0;pass<2;pass++)
-                for (int j=0;j<k;j++)
-                    {
-                    auto hj = inner(Q[j],w);
-                    w -= hj*Q[j];
-                    h[j] += hj;
-                    }
+            A.product(q,w);
+            auto h = Q.orthogonalize(w);
             hnext = norm(w);
             for (int j=0;j<k;j++)
                 {
@@ -829,7 +964,7 @@ arnoldi_exp(BigM const& A, ITensor& phi, Cplx coeff, int niter,
             if (hnext<=tol*scale || k>=n || estimate_ok(coeff*frac,hnext,c,errgoal))
                 { converged = true; break; }
             if (k==m) break;
-            Q.push_back(w/hnext);
+            q = Q.add(w,hnext);
             }
         if (!converged)
             {
@@ -846,9 +981,8 @@ arnoldi_exp(BigM const& A, ITensor& phi, Cplx coeff, int niter,
                     "unconverged Krylov space meets the error goal");
             frac = s;
             }
-        ITensor out = (beta0*c[0])*Q[0];
-        for (int j=1;j<k;j++) out += (beta0*c[j])*Q[j];
-        v = out;
+        for (auto& x : c) x *= beta0;
+        v = Q.combination(c);
         if (converged && frac>=remaining) { phi = v; return; }
         remaining -= frac;
         frac = std::min(frac,remaining);
@@ -859,34 +993,12 @@ arnoldi_exp(BigM const& A, ITensor& phi, Cplx coeff, int niter,
         "allowed number of sub-steps; reduce dt");
     }
 
-// Two-site effective Hamiltonian L*W1*W2*R.
-struct TwoSiteH
-    {
-    ITensor const& L;
-    ITensor const& W1;
-    ITensor const& W2;
-    ITensor const& R;
-    size_t n;
-    TwoSiteH(ITensor const& L_, ITensor const& W1_, ITensor const& W2_,
-             ITensor const& R_, ITensor const& phi)
-        : L(L_), W1(W1_), W2(W2_), R(R_), n(dim(inds(phi))) {}
-    void
-    product(ITensor const& phi, ITensor& out) const
-        {
-        out = L ? L*phi : phi;
-        out *= W1;
-        out *= W2;
-        if (R) out *= R;
-        out.noPrime();
-        }
-    size_t size() const { return n; }
-    };
-
 // One step exp(-i*dt*H) of two-site TDVP whose local exponentials are
 // arnoldi_exp(), pyitensor's tdvp_step() for a non-Hermitian MPO: a
 // left-to-right half sweep by dt/2 (forward two-site step, SVD at
 // maxdim/cutoff, backward one-site step) and its mirror. dt may be
-// complex; the norm is not restored.
+// complex; the norm is not restored. The local products are the ones of
+// DMRG and of the Hermitian TDVP (fastlocal.h).
 inline void
 tdvp_arnoldi_step(MPS& psi, MPO const& H, Cplx dt, double cutoff,
                   int maxdim, int niter)
@@ -897,39 +1009,46 @@ tdvp_arnoldi_step(MPS& psi, MPO const& H, Cplx dt, double cutoff,
     Cplx fwd = Cplx(0,-1)*tau, bwd = Cplx(0,1)*tau;
     auto args = Args("Cutoff",cutoff,"MaxDim",maxdim);
     psi.position(1);
-    std::vector<ITensor> Lenv, Renv;
-    right_environments(psi,H,Renv);
-    Lenv.assign(n+2,ITensor());
+    fastlocal::FastLocalMPO PH(H);
+    auto evolve = [&](int centers, int b, ITensor& phi, Cplx coeff)
+        {
+        PH.numCenter(centers);
+        PH.position(b,psi);
+        arnoldi_exp(PH,phi,coeff,niter);
+        };
     for (int b=1;b<n;b++)
         {
         auto sb = siteIndex(psi,b);
         ITensor U = (b>1) ? ITensor(leftLinkIndex(psi,b),sb) : ITensor(sb);
         auto phi = psi(b)*psi(b+1);
-        arnoldi_exp(TwoSiteH(Lenv[b-1],H(b),H(b+1),Renv[b+2],phi),phi,fwd,niter);
+        evolve(2,b,phi,fwd);
         ITensor S, V;
         svd(phi,U,S,V,args);
         psi.ref(b) = U;
-        Lenv[b] = extend(Lenv[b-1],U,H(b));
         auto C = S*V;
-        if (b<n-1)
-            arnoldi_exp(OneSiteH(Lenv[b],H(b+1),Renv[b+2],C),C,bwd,niter);
         psi.ref(b+1) = C;
+        if (b<n-1)
+            {
+            evolve(1,b+1,C,bwd);
+            psi.ref(b+1) = C;
+            }
         }
-    Renv.assign(n+2,ITensor());
     for (int b=n-1;b>=1;b--)
         {
         auto sb = siteIndex(psi,b);
         ITensor U = (b>1) ? ITensor(leftLinkIndex(psi,b),sb) : ITensor(sb);
         auto phi = psi(b)*psi(b+1);
-        arnoldi_exp(TwoSiteH(Lenv[b-1],H(b),H(b+1),Renv[b+2],phi),phi,fwd,niter);
+        evolve(2,b,phi,fwd);
         ITensor S, V;
         svd(phi,U,S,V,args);
         psi.ref(b+1) = V;
-        Renv[b+1] = extend(Renv[b+2],V,H(b+1));
         auto C = U*S;
-        if (b>1)
-            arnoldi_exp(OneSiteH(Lenv[b-1],H(b),Renv[b+1],C),C,bwd,niter);
         psi.ref(b) = C;
+        if (b>1)
+            {
+            evolve(1,b,C,bwd);
+            psi.ref(b) = C;
+            }
         }
     psi.leftLim(0);
     psi.rightLim(2);
@@ -944,15 +1063,21 @@ tdvp_arnoldi_step_one_site(MPS& psi, MPO const& H, Cplx dt, int niter)
     if (state_vanishes(psi)) return;
     int n = length(psi);
     Cplx tau = dt/2.0;
+    Cplx fwd = Cplx(0,-1)*tau, bwd = Cplx(0,1)*tau;
     auto args = Args("Truncate",false);
     psi.position(1);
-    std::vector<ITensor> Lenv, Renv; // Lenv[i], Renv[i] hold site i
-    right_environments(psi,H,Renv);
-    Lenv.assign(n+2,ITensor());
+    fastlocal::FastLocalMPO PH(H);
+    // one site at b, or the bond on the left of b
+    auto evolve = [&](int centers, int b, ITensor& phi, Cplx coeff)
+        {
+        PH.numCenter(centers);
+        PH.position(b,psi);
+        arnoldi_exp(PH,phi,coeff,niter);
+        };
     for (int i=1;i<=n;i++)
         {
         auto phi = psi(i);
-        forward(Lenv[i-1],H(i),Renv[i+1],phi,tau,niter,false);
+        evolve(1,i,phi,fwd);
         if (i==n) { psi.ref(i) = phi; break; }
         ITensor U = (i>1) ? ITensor(leftLinkIndex(psi,i),siteIndex(psi,i))
                           : ITensor(siteIndex(psi,i));
@@ -960,22 +1085,19 @@ tdvp_arnoldi_step_one_site(MPS& psi, MPO const& H, Cplx dt, int niter)
         svd(phi,U,S,V,args);
         auto C = S*V;
         psi.ref(i) = U;
-        Lenv[i] = extend(Lenv[i-1],U,H(i));
-        backward(Lenv[i],Renv[i+1],C,tau,niter,false);
+        evolve(0,i+1,C,bwd);
         psi.ref(i+1) = C*psi(i+1);
         }
-    Renv.assign(n+2,ITensor());
     for (int i=n;i>=1;i--)
         {
         auto phi = psi(i);
-        forward(Lenv[i-1],H(i),Renv[i+1],phi,tau,niter,false);
+        evolve(1,i,phi,fwd);
         if (i==1) { psi.ref(i) = phi; break; }
         ITensor U(leftLinkIndex(psi,i)), S, V;
         svd(phi,U,S,V,args);
         auto C = U*S;
         psi.ref(i) = V;
-        Renv[i] = extend(Renv[i+1],V,H(i));
-        backward(Lenv[i-1],Renv[i],C,tau,niter,false);
+        evolve(0,i,C,bwd);
         psi.ref(i-1) = psi(i-1)*C;
         }
     psi.leftLim(0);
