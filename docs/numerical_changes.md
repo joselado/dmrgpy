@@ -7507,3 +7507,6 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   pairing term) has mu=0, the chemical potential in H. With `Sz` conserved mu
   was half the Zeeman splitting, with opposite signs for the two spins, so the
   curve of each spin was shifted (0.3 at a splitting of 0.6).
+- A thermal average of a `Spinon_Chain` in the parity `Pf` that one particle
+  per site does not have raises ValueError. It returned an average over states
+  with empty and double sites (-0.350 for the energy of three spins at T=0.5).

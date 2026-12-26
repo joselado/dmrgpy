@@ -400,3 +400,21 @@ def test_spectral_function_with_pairing_in_a_field(version):
             y = fc.get_spectral_function(i=0, spin=spin, es=ES, delta=DELTA,
                                          nex=8, mode=mode, quiet=True)[1]
             assert y == pytest.approx(ref, abs=2e-4)
+
+
+@pytest.mark.parametrize("mode", ["DMRG", "ED"])
+def test_thermal_spinon_chain_in_a_parity(mode):
+    """One particle per site fixes the parity of a Spinon_Chain. The other
+    parity has only states with an empty or a double site, whose average is
+    not one of the spin chain"""
+    n, T = 3, 0.5
+    sc = settings(fermionchain.Spinon_Chain(n, itensor_version="python"))
+    H = sum(s[i]*s[i+1] for s in (sc.Sx, sc.Sy, sc.Sz) for i in range(n - 1))
+    sc.set_hamiltonian(H)
+    e = np.array([-1.]*2 + [0.]*2 + [0.5]*4) # three spins 1/2, open
+    p = np.exp(-e/T)
+    sc.set_conserved_sector(Pf=1)
+    assert sc.vev(H, T=T, mode=mode) == pytest.approx(p@e/p.sum(), abs=1e-4)
+    sc.set_conserved_sector(Pf=0)
+    with pytest.raises(ValueError):
+        sc.vev(H, T=T, mode=mode)
