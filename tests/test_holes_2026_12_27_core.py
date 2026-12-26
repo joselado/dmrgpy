@@ -115,6 +115,21 @@ def bosons(levels, g, version):
     return c, H
 
 
+@pytest.mark.parametrize("levels,g,version", [
+    ([30, 30], .3, "python"), ([30, 30], 1e-3, "python"),
+    ([8, 8, 8], .05, "python"), pytest.param([8, 8, 8], .05, 3, marks=V3.marks)])
+def test_very_anharmonic_bosons(levels, g, version):
+    """The solve ended with five or more bosons on a site, E = 384 to 1000 for
+    an exact -g: the first sweeps chose a wrong particle number."""
+    for seed in range(3):
+        np.random.seed(seed)
+        c, H = bosons(levels, g, version)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            e = c.gs_energy()
+        assert e == pytest.approx(np.linalg.eigvalsh(H)[0], abs=1e-6)
+
+
 @pytest.mark.parametrize("version", ["python", V3])
 def test_the_certificate_is_that_of_the_state_returned(version, monkeypatch):
     """A second solve that does not end lower is dropped, and the certificate

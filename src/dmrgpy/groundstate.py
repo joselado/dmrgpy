@@ -334,6 +334,56 @@ def energy_scale(self,e0=None):
     return max(abs(float(np.real(e0))) if e0 is not None else 0.0,1e-300)
 
 
+def moving_scale(self):
+    """The sum of the magnitudes of the coefficients of the terms of H that
+    move something, 0 for a diagonal H and for one given as an MPO."""
+    from .multioperatortk.canonical import is_diagonal
+    terms = getattr(self.hamiltonian,"op",None) or []
+    return sum(abs(complex(t[0])) for t in terms
+               if not all(is_diagonal(f[0]) for f in t[1:]))
+
+
+def is_stiff(self):
+    """True when the diagonal terms of H are more than MOVING_SHARE times
+    those that move something: a charge penalty, a large U, a high power of a
+    boson number. The levels that the sweeps have to tell apart are then a
+    small part of the local spectrum, and the first sweeps of a random start
+    choose between them badly. On sites of more than four levels a term
+    counts with the norms of its operators, which reach 7e5 for N^4 on a boson
+    site of 30 levels."""
+    moving = moving_scale(self)
+    if not moving>0.0: return False
+    if energy_scale(self)>MOVING_SHARE*moving: return True
+    from .multioperatortk.charge import chain_sites
+    sites = chain_sites(self)
+    if max(sites.dim(i+1) for i in range(sites.length()))<=4: return False
+    norms = _term_norms(self)
+    return norms is not None and bool(norms[0]>MOVING_SHARE*norms[1])
+
+
+def _term_norms(self):
+    """(diagonal, moving): the sums of the norms of the diagonal terms of H and
+    of those that move something, constants left out, each a bound on its part
+    of H. None when a name is not one of the site."""
+    from .multioperatortk.canonical import is_diagonal
+    from .multioperatortk.charge import chain_sites
+    sites = chain_sites(self)
+    norms,out = {},[0.0,0.0]
+    try:
+        for t in self.hamiltonian.op:
+            w = abs(complex(t[0]))
+            for name,i in t[1:]:
+                if name[0]=="C": name = "A"+name[1:] # without its string
+                key = (sites.site_type(int(i)+1),name)
+                if key not in norms:
+                    norms[key] = float(np.linalg.norm(key[0].matrix(name),2))
+                w *= norms[key]
+            if not all(is_diagonal(f[0]) for f in t[1:]): out[1] += w
+            elif any(f[0]!="Id" for f in t[1:]): out[0] += w
+    except (KeyError,IndexError,ValueError,NotImplementedError): return None
+    return out
+
+
 def sweep_tolerance(self,scale):
     """The tolerance of the sweep check, relative to scale = energy_scale():
     GS_SWEEP_TOL, or less where the diagonal terms of H are more than
@@ -342,10 +392,7 @@ def sweep_tolerance(self,scale):
     P=1e3: v3 ended a gap (0.25) above the ground state while its energy
     still moved by 5e-5 per sweep, and said nothing. An H that is diagonal,
     or given as an MPO, keeps GS_SWEEP_TOL."""
-    from .multioperatortk.canonical import is_diagonal
-    terms = getattr(self.hamiltonian,"op",None) or []
-    moving = sum(abs(complex(t[0])) for t in terms
-                 if not all(is_diagonal(f[0]) for f in t[1:]))
+    moving = moving_scale(self)
     if not moving>0.0: return GS_SWEEP_TOL
     return min(GS_SWEEP_TOL,max(GS_SWEEP_TOL*MOVING_SHARE*moving/scale,
                                 SWEEP_TOL_FLOOR))
@@ -646,7 +693,11 @@ def _sector_product_bound(self):
     ampo = AutoMPO.from_terms(sites,sectortk.sector_terms(sites,sector,terms))
     e,plan = sectortk.lowest_product_state(sites,sector,ampo,
                                            PRODUCT_BOUND_STATES)
-    out = (e,plan,sectortk.bound_tolerance(terms,PRODUCT_BOUND_TOL),
+    tol = sectortk.bound_tolerance(terms,PRODUCT_BOUND_TOL)
+    if is_stiff(self): # the penalty is in no level, as in sweep_tolerance
+        tol = min(tol,max(PRODUCT_BOUND_TOL*MOVING_SHARE*moving_scale(self),
+                          SWEEP_TOL_FLOOR*energy_scale(self)))
+    out = (e,plan,tol,
            extra_charge(sites,sector,ampo) is not None)
     self._product_bound_cache = (sector,terms,out)
     return out
@@ -691,17 +742,21 @@ def _keep_first_solve(self,old,record):
 
 def check_product_bound(self,out):
     """Check a v3 solve in a conserved sector against the lowest product
-    state found in the sector, a variational bound (_sector_product_bound).
+    state found in the sector, a variational bound (_sector_product_bound),
+    and outside a sector that of a stiff H (is_stiff) on v3 and "python".
     A solve above it is in a wrong block of a charge that H conserves and
     the sector does not fix, which no local solve leaves, or in a local
     minimum, a wrong pattern of domains for example. It is solved again from
     that product state, the lower state is kept, and a RuntimeWarning says
     so. Returns the energy. The bound is one-sided: a wrong state below
     every product state is not seen.
-    "python" does the same inside its session, on a fresh start
+    "python" does the same for a sector inside its session, on a fresh start
     (pyitensor/chain.py's _extra_charge_probe)."""
-    if (self.itensor_version!=3 or not PRODUCT_BOUND_STATES
-            or not getattr(self,"conserved_sector",None)): return out
+    inside = bool(getattr(self,"conserved_sector",None))
+    if (self.itensor_version not in ((3,) if inside else (3,"python"))
+            or not PRODUCT_BOUND_STATES
+            or getattr(self,"_no_block_probe",False)
+            or not (inside or is_stiff(self))): return out
     bound = _sector_product_bound(self)
     if bound is None: return out
     e,plan,tol,extra = bound
@@ -717,16 +772,18 @@ def check_product_bound(self,out):
         arrays.append(a)
     old,record = self.wf0,_session_record(self)
     start = mpsinterop.from_arrays(self,arrays)
-    msg = ("gs_energy: the solve in the sector ended at %.10g, above the "
-        "product state of the sector at %.10g: " % (out0,e))
+    where = " of the sector" if inside else ""
+    msg = ("gs_energy: the solve%s ended at %.10g, above the product state"
+        "%s at %.10g: " % (" in the sector" if inside else "",out0,where,e))
     try:
         self._session.set_wavefunction(_expanded_product(self,start,e))
         new = self._session.gs_energy(skip_dmrg=False)
     except (RuntimeError,ValueError,NotImplementedError) as exc:
         new = np.inf # the first solve is kept
         msg += "The solve from that state failed ("+str(exc)+"). "
-    msg += ("H conserves a charge that the sector does not fix, and the "
-        "sweeps stayed in a wrong block of it. " if extra else
+    msg += ("H conserves a charge that %s, and the sweeps stayed in a wrong "
+        "block of it. " % ("the sector does not fix" if inside else
+            "no sector fixes") if extra else
         "the sweeps stayed in a local minimum. ")
     if float(np.real(new))<out0-tol:
         out = new
@@ -737,12 +794,12 @@ def check_product_bound(self,out):
             "and that state is returned" % float(np.real(new)))
         if float(np.real(new))>e+tol:
             msg += (", still above the product state, so it is not the "
-                    "ground state of the sector")
+                    "ground state"+where)
     else: # the state of the first solve goes back
         _keep_first_solve(self,old,record)
         msg += ("A second solve from that product state did not end lower, "
-            "and the first one is returned: it is not the ground state of "
-            "the sector; raise nsweeps or maxm")
+            "and the first one is returned: it is not the ground state"+
+            where+"; raise nsweeps or maxm")
     # a seed does not warn; stacklevel 5: the caller of gs_energy()
     if not getattr(self,"_gs_seed",False):
         warnings.warn(msg,RuntimeWarning,stacklevel=5)
@@ -760,13 +817,16 @@ def _sector_block_starts(self):
     """[(E, plan)]: the lowest product state of each of the BLOCK_PROBES
     blocks of lowest product energy (sector.lowest_product_states_by_block),
     or None when H conserves no charge that the sector does not fix, when
-    the blocks cannot be read, or when there is one block only. Cached on
-    the terms."""
+    the blocks cannot be read, or when there is one block only. A stiff H
+    (is_stiff) then has the lowest product state alone. Cached on the
+    terms."""
     bound = _sector_product_bound(self)
-    if bound is None or not bound[3]: return None
+    if bound is None: return None
+    one = [bound[:2]] if is_stiff(self) else None
+    if not bound[3]: return one
     c = self._product_bound_cache # (sector, terms, bound), just checked
     b = getattr(self,"_block_starts_cache",None)
-    if b is not None and b[0] is c[1] and b[1]==c[0]: return b[2]
+    if b is not None and b[0] is c[1] and b[1]==c[0]: return b[2] or one
     from .multioperatortk.charge import chain_sites
     from .pyitensor import sector as sectortk
     from .pyitensor.autompo import AutoMPO
@@ -776,7 +836,7 @@ def _sector_block_starts(self):
             PRODUCT_BOUND_STATES,BLOCK_PROBES,low=c[2][:2])
     if out is not None and len(out)<2: out = None
     self._block_starts_cache = (c[1],c[0],out)
-    return out
+    return out or one
 
 
 def _probe_blocks(self,starts):
@@ -833,6 +893,8 @@ def check_sector_blocks(self,out):
     no solve of this H chose (_gs_block_open): one that was promoted out of a
     sector, came from another backend, was set by hand, or was the state of
     another H (restart=False). A fresh start there has weight in every block.
+    It also runs when H is stiff (is_stiff), since the first sweeps then keep
+    a wrong state of the many that a random start holds.
 
     What it does not cover: a block that is not among the BLOCK_PROBES
     lowest in product energy, or that none of the product states searched
@@ -845,11 +907,20 @@ def check_sector_blocks(self,out):
     edges of the session, which make their own solves; julia_live and v2.
     A silent check is not a certificate."""
     if (self.itensor_version not in (3,"python") or not BLOCK_PROBES
+            or getattr(self,"_no_block_probe",False)
             or not (getattr(self,"conserved_sector",None)
-                    or getattr(self,"_gs_block_open",False))
-            or getattr(self,"_no_block_probe",False)): return out
+                    or getattr(self,"_gs_block_open",False)
+                    or is_stiff(self))): return out
     starts = _sector_block_starts(self)
     if starts is None: return out
+    if not (getattr(self,"conserved_sector",None)
+            or getattr(self,"_gs_block_open",False)) and len(starts)>1:
+        # H of a block is at least its lowest diagonal element less the norm of
+        # the moving terms, so a penalty leaves few blocks to look at
+        norms = _term_norms(self)
+        if norms is not None:
+            low = min(s[0] for s in starts)
+            starts = [s for s in starts if s[0]-norms[1]<=low]
     out0 = float(np.real(out))
     tol = self._product_bound_cache[2][2]
     if int(self.maxm)<=BLOCK_PROBE_MAXM:
@@ -870,13 +941,15 @@ def check_sector_blocks(self,out):
     from . import mpsinterop
     old,record = self.wf0,_session_record(self)
     inside = bool(getattr(self,"conserved_sector",None))
+    kept = getattr(self,"_gs_block_open",False)
     msg = ("gs_energy: the solve%s ended at %.10g, and a short "
-        "solve at maxm %d from the lowest product state of one of the "
-        "blocks of a charge that H conserves and %s "
+        "solve at maxm %d from the lowest product state%s "
         "ended lower, at %.10g. " % (" in the sector" if inside else
-        ", which started from a state kept from before,",out0,
+        ", which started from a state kept from before," if kept else "",out0,
         max(2,min(int(self.maxm),BLOCK_PROBE_MAXM)),
-        "the sector does not fix" if inside else "that state fixed",best[0]))
+        "" if len(starts)<2 else " of one of the blocks of a charge that H "
+        "conserves and "+("the sector does not fix" if inside else
+            "that state fixed" if kept else "no sector fixes"),best[0]))
     try:
         start = unit_copy(mpsinterop.native(self,best[1]))
         self._session.set_wavefunction(detached_copy(start).cpp_handle)
@@ -893,7 +966,9 @@ def check_sector_blocks(self,out):
             "state is returned; " % float(np.real(new)))
         msg += ("set_conserved_sector on the other charge too when H has one"
             if inside else "to stay in the block of the state before, set it "
-            "with set_conserved_sector")
+            "with set_conserved_sector" if kept else "the diagonal terms of H "
+            "are far larger than the others, and the sweeps stayed in a wrong "
+            "state")
     else: # the state of the first solve goes back
         _keep_first_solve(self,old,record)
         msg += ("The solve from that state with the settings of the chain "
@@ -1830,7 +1905,8 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
             # the frozen spins first: a miss is solved again, and the sweep
             # check below then reads the solve whose state is kept
             out = check_frozen_charge(self,out)
-            out = check_product_bound(self,out)
+            if not guess or getattr(self,"conserved_sector",None):
+                out = check_product_bound(self,out)
             if not guess:
                 out = check_sector_blocks(self,out)
                 self._gs_block_open = False
@@ -2085,7 +2161,8 @@ def _kept_on_error(self):
     old = {k:self.__dict__[k] for k in ("wf0","e0","computed_gs",
             "gs_certificate","skip_dmrg_gs","gs_from_file","_gs_injected",
             "_gs_supplied","_gs_solver_key","_gs_sweeps_unconverged",
-            "_gs_sector_wrong","_gs_block_open","_gs_no_edge","_gs_terms")
+            "_gs_sector_wrong","_gs_block_open","_gs_no_edge","_gs_terms",
+            "_gs_record_kept")
             if k in self.__dict__}
     current = gs_is_current(self)
     try: yield

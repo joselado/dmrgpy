@@ -218,8 +218,7 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   electron on an empty interleaved chain is 1 to 2 percent off with the default
   `TDVP` and with `TDVP_CBE` at dt = 0.1, linear in dt and with no warning;
   `TDVP_GSE` is 1e-4 off at up to 10 times the cost.
-- **Two very anharmonic boson sites** on `"python"` end in a wrong particle
-  number, silently, and `nh_gs_method="filter"` returned the second level in 3
+- **Non-Hermitian levels.** `nh_gs_method="filter"` returned the second level in 3
   of 24 runs.
 - **`julia_live`** was not run on the changes of 2026-12-25.
 

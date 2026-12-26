@@ -7913,6 +7913,12 @@ the spin does not reach.
   penalty of $10^4$: 3.4e-4 off for eight spins, with no warning, and below 1e-6 now.
   A boson hopping of 2e-5 next to $N_i^2N_j^2$ (10 levels) was cut to zero, and the
   energy of one particle was 0 for $-\sqrt2$ times the hopping.
+- `gs_energy` of very anharmonic bosons on `"python"`, two sites with $N^4-N^3$,
+  30 levels and a hopping of 1e-3 to 0.3, gave 250 to 1000 for an exact energy of
+  minus the hopping, with no warning. It is 1e-9 off now. When the diagonal terms
+  of $H$ are far larger than the others, the solve is compared with the lowest
+  product state and with a short solve from it, on v3 and `"python"`. A lower state
+  is followed, with a warning. This adds to the time of such a solve only.
 - `cvm_dynamical_correlator` of v3 (`cvm_solver="cg"`) next to a large constant $C$
   in $H$: the error grew to 0.14 at $C=10^7$, which is the peak of the curve. The
   curve does not depend on $C$ now, up to $10^8$.

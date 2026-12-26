@@ -312,6 +312,12 @@ below.
   or start the caller gave
   (`test_audit_2026_12_23_blocks15.py::test_one_particle_in_two_unconnected_groups`,
   `::test_bandwidth_of_one_particle_in_two_unconnected_groups`).
+- Both comparisons also run outside a sector, on v3 and `"python"`, when H is
+  stiff (`groundstate.is_stiff`: diagonal terms more than ten times the terms
+  that move something, counted with the size of the operators on sites of more
+  than four levels). The first sweeps then keep a wrong state of the many of a
+  random start: five bosons on a site for N^4 - N^3
+  (`test_holes_2026_12_27_core.py::test_very_anharmonic_bosons`).
 - A second solve that does not end lower is dropped, and the record of the first
   one goes back with its state (`groundstate._keep_first_solve`), so that
   `gs_certificate` speaks of the state returned
