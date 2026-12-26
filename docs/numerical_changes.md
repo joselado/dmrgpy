@@ -7914,6 +7914,9 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
   quench. The ground state is the one of the Julia VUMPS. For
   `gs_method="idmrg"`, a cell of more than two sites or a coupling beyond the
   next cell, the solver of `"python"` is used, with a warning.
+- `set_conserved_sector` with a charge modulo n (`Pf`, `Pb`, `T`), and with
+  `Nf`, `Nb` or `Sz` alone on a chain with two kinds of sites.
+  `submode="SECTOR"` takes such a charge too.
 - An operator whose terms cancel, such as `N[1]-N[1]`, and `(H-E)` applied to
   an exact eigenstate in a sector. Both raised an error of Julia.
 - `dmrg_method="CBE"` in a conserved sector.

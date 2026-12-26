@@ -114,6 +114,62 @@ def test_solves_outside_the_julia_vumps(backend):
     assert e == pytest.approx(-0.25 - 0.1, abs=1e-7)
 
 
+# -- sectors of a charge modulo n --------------------------------------------
+
+def _set(chain, backend, maxm=40):
+    if backend == "ED": chain.mode = "ED"
+    else: chain.setup_julia()
+    chain.maxm, chain.nsweeps, chain.cutoff = maxm, 12, 1e-12
+    return chain
+
+
+def paired(backend, n=6):
+    """A chain with complex hopping and pairing and an interaction"""
+    fc = _set(fermionchain.Fermionic_Chain(n), backend)
+    h = sum(np.exp(0.5j*i)*fc.Cdag[i]*fc.C[i+1]
+            + 0.6*np.exp(1.1j*i)*fc.C[i]*fc.C[i+1] for i in range(n-1))
+    h = h + h.get_dagger()
+    h = h + sum(0.8*fc.N[i]*fc.N[i+1] for i in range(n-1))
+    fc.set_hamiltonian(h + sum((0.3*i - 0.7)*fc.N[i] for i in range(n)))
+    return fc
+
+
+def clock(backend, n=4):
+    """A chiral chain of Z3 parafermions"""
+    pc = _set(parafermionchain.Parafermionic_Chain(n, Z=3), backend)
+    h = sum(-(1 + 0.1*i)*np.exp(0.3j)*pc.Sig[i].get_dagger()*pc.Sig[i+1]
+            for i in range(n-1))
+    h = h - 0.8*np.exp(0.2j)*sum(pc.Tau[i] for i in range(n))
+    pc.set_hamiltonian(h + h.get_dagger())
+    return pc
+
+
+def rabi(backend, n=3):
+    """Coupled bosonic modes with pair creation, which keeps the parity"""
+    bc = _set(bosonchain.Bosonic_Chain(n, maxnb=[4]*n), backend)
+    h = sum(np.exp(0.7j)*bc.Adag[i]*bc.A[i+1] + 0.3j*bc.A[i]*bc.A[i+1]
+            for i in range(n-1))
+    h = h + h.get_dagger()
+    bc.set_hamiltonian(h + sum((1. + 0.2*i)*bc.N[i] + 0.4*bc.N[i]*bc.N[i]
+                               for i in range(n)))
+    return bc
+
+
+@JL
+@pytest.mark.parametrize("model,charge,values", [
+    (paired, "Pf", (0, 1)), (clock, "T", (0, 1, 2)), (rabi, "Pb", (0, 1))])
+def test_levels_of_a_modular_sector(model, charge, values, backend):
+    jl, ed = model(backend), model("ED")
+    low = set()
+    for v in values:
+        jl.set_conserved_sector(**{charge: v})
+        ed.set_conserved_sector(**{charge: v})
+        e = np.sort(jl.get_excited(n=2))
+        assert e == pytest.approx(np.sort(ed.get_excited(n=2)), abs=1e-5)
+        low.add(round(e[0], 4))
+    assert len(low) == len(values)  # the sectors have different levels
+
+
 # -- the start of a solve in a sector ----------------------------------------
 
 @JL

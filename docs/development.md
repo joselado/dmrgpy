@@ -280,13 +280,10 @@ Sectors on the mixed chain. `get_sector_charge_operators` gives total Sz in
 fermion location exists. On DMRG the modes of a fermion location carry Sz
 next to Nf through the spin labels of `_site_spins()` (§4.3a), and a spin
 site carries Sz, so Sz alone and (Nf, Sz) are sectors on every backend with
-sectors. Nf alone is one on v3 and `"python"`: a DMRG site set needs a charge
-on every site, and a spin site takes one block of charge zero there
-(`neutral_index` in `get_sites.h`, `SiteX._names_at`). On `julia_live`
-`Mixed_Spin_Fermion_Chain._ed_only_quantum_numbers` names that request, and
-`_apply_conserved_sector` refuses it with NotImplementedError unless the chain
-is pinned to `mode="ED"`; `set_conserved_sector`'s handler rolls the request
-back. `submode="SECTOR"` runs in (Nf, Sz) when H conserves both, and in Nf
+sectors. So is Nf alone: a DMRG site set needs a charge
+on every site, and a spin site takes one block of charge zero
+(`neutral_index` in `get_sites.h`, `SiteX._names_at`, `sites_qn.jl`).
+`submode="SECTOR"` runs in (Nf, Sz) when H conserves both, and in Nf
 when it conserves only that. Pinned by `tests/test_mixed_nf_sector.py`,
 `tests/test_mixed_chain_ed.py` and `tests/test_interleaved_sz_sector.py`;
 `tests/_dense_jw_reference.py` is the independent dense oracle, with a
@@ -343,8 +340,8 @@ The ED object of `bosonchain.SpinBoson_Chain` is
 the matrices of `edtk/mixededchain.spin_matrices`. It has the cap of
 `BosonChain`, 10000 states, applied to the sector when one is set. The chain
 has `Nb` on its boson sites and `Sz` on its spin sites. Both together are a
-sector on ED and on DMRG. One of them alone is a sector on ED only, since a
-DMRG site set needs a charge on every site. A spin can also be written as a two-level boson
+sector on ED and on DMRG. So is one of them
+alone, where the other sites take the charge zero. A spin can also be written as a two-level boson
 site of a `Bosonic_Chain`, as `spin_boson_chain()` does (section 4.8e).
 
 ### 4.1b Infinite chains (`infinitechain.py`, `pyitensor/idmrg.py`)
@@ -3124,8 +3121,10 @@ implementations:
 `multioperatortk/charge.py` reduces the charges of operators the same way, so
 C and Cdag carry the same charge 1 of `Pf`. A new reader adds charges with
 `charge.shifted` or `siteset.wrap`, or refuses with `charge.refuse_modular`.
-v2 and `julia_live` raise NotImplementedError. Pinned by
-`tests/test_holes_2026_12_26_sector.py`.
+On `julia_live`, `sector.py` passes the charge of every basis state
+(`SiteX.state_charge`) and the moduli to `get_sites_qn`, which builds the QN
+indices of any charge from them. v2 raises NotImplementedError. Pinned by
+`tests/test_holes_2026_12_26_sector.py` and `tests/test_holes_2026_12_27_julia.py`.
 
 The direct build *refuses* an operator that does not commute with the
 charge. The check is not term by term: `Sx[i]*Sx[j]` alone changes Sz and
@@ -3157,17 +3156,7 @@ Two asymmetries against the DMRG backends, both deliberate:
   with, so `mode="ED"` answers in the full space afterwards.
 - **One quantity alone on a chain with two kinds of sites**
   (`Nb` or `Sz` on `SpinBoson_Chain`, `Nf` on `Mixed_Spin_Fermion_Chain`)
-  works on v3 and `"python"` since 2026-12-24, where the other sites take the
-  charge zero. On `julia_live` it is ED only, because its site set needs a
-  charge of its own on every site.
-  `Many_Body_Chain._ed_only_quantum_numbers()` names those requests
-  explicitly rather than having `_apply_conserved_sector` infer them from a
-  swallowed exception, which would have silently thrown away the session's
-  eager validation of *every* request, including unreachable targets on
-  ordinary chains. `_sector_on_session` records whether the session
-  actually carries the sector, and `get_mode()` refuses DMRG when it does
-  not, so an ED-only sector can never be answered by a session that is not
-  in it.
+  works on every backend with sectors. The other sites take the charge zero.
 
 **Sz on spinless modes.** `Spinful_Fermionic_Chain` stores orbital i as the
 spinless modes 2i (up) and 2i+1 (down), whose site type (code 0) carries only
@@ -7168,9 +7157,9 @@ same site codes and used for nothing else): every operator passes
 and raises the same `ValueError` as `"python"` for a term that breaks the
 sector, and a fresh solve, an excited state or `random_state()` starts
 from a random MPS (link dimension up to 4 for `random_state()`) around
-pyitensor's in-sector product state. The two backends agree on units and
-on basis-state order for every site type with a QN version (S=1/2, S=1,
-`Fermion`, `Electron`, `Boson`; any other code raises), which is what
+pyitensor's in-sector product state. The charge of every basis state is
+pyitensor's too, so the two backends agree on units and on basis-state order
+for every site type, which is what
 makes `promote_mps` a relabelling: `dense(psi)` with the site indices
 replaced by the dense set. An MPO applied to an MPS on QN sites uses
 `apply()` with the naive contraction, since the identity-MPO trick of

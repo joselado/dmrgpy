@@ -204,11 +204,7 @@ def _quantum_numbers(self, sector, conserve, state_charges=False):
     elif chain_sector:
         names = tuple(chain_sector.keys())
     else:
-        candidates = offered
-        if self.itensor_version == "julia_live" and not _on_ed(self):
-            candidates = chargetk.offered_qn_names(self) # additive only
-        names = chargetk.conserved_qn_names(self, self.hamiltonian,
-                                            candidates)
+        names = chargetk.conserved_qn_names(self, self.hamiltonian, offered)
         if "Nf" in names: # which fixes the parity
             names = tuple(n for n in names if n != "Pf")
         if len(names) > 1: # which goes alone

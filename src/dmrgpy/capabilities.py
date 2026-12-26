@@ -247,7 +247,7 @@ _ROWS_SINCE_GATE = (
     # 1. A sector of a charge that is conserved modulo n only: the fermion
     # parity Pf of a chain with pairing, the clock charge T of the
     # parafermions (2026-12-26).
-    Capability("sector.modular", 1, _NO_JULIA,
+    Capability("sector.modular", 1, _ALL,
                ("get_modular_charge_operators",),
                gate=("tests/test_holes_2026_12_26_sector.py::"
                      "test_parity_sectors_of_a_paired_chain",

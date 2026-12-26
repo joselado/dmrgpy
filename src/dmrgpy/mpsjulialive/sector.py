@@ -70,24 +70,24 @@ def apply(MBO):
     if len(set(names)) != len(names):
         raise ValueError("set_conserved_sector: repeated quantum number "
                          "in %s" % (names,))
-    modular = [k for k in names if k in MBO.get_modular_charge_operators()]
-    if modular:
-        raise NotImplementedError(
-            "set_conserved_sector on itensor_version=\"julia_live\" has no "
-            "charge defined modulo n (%s); use itensor_version=3 or "
-            "\"python\", or mode=\"ED\"" % ", ".join(modular))
     sites = _bookkeeping_sites(MBO, names)
     plan = even_plan(sites, qns)  # ValueError if empty
     from juliacall import convert as jlconvert
     from .juliasession import Main, to_julia_strvec
     from .sites import sites_text
+    ints = lambda v: jlconvert(Main.Vector[Main.Int], [int(x) for x in v])
+    charges = [q for i in range(1, len(MBO.sites) + 1)
+               for st in range(1, sites.dim(i) + 1)
+               for q in sites.state_charge(i, st, names)]
     jl = Main.get_sites_qn(to_julia_strvec(sites_text(MBO)),
-                           "Nf" in names, "Sz" in names, "Nb" in names,
-                           jlconvert(Main.Vector[Main.Int], _spins(MBO, names)))
+                           to_julia_strvec(names), ints(sites.moduli(names)),
+                           ints(charges))
     MBO.jlsites = jl
     MBO._jl_sector_plan = [int(s) for s in plan]
     MBO._jl_sector_qns = qns
     return True
+
+
 EVEN_KEEP = 200  # partial charges per bond that even_plan() follows
 
 
@@ -131,8 +131,6 @@ def even_plan(sites, qns):
         _, at, st = layer[at]
         plan.append(st)
     return plan[::-1]
-
-
 
 
 def active(MBO):

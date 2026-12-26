@@ -2,52 +2,35 @@
 # the same site codes as sites.jl's dense one, the in-sector random start,
 # and the exact promotion of a QN state back to the dense site set.
 #
-# Only the quantum numbers the caller asked for are conserved: an Electron
-# site with conserve_nf alone leaves Sz free. ITensors uses the same units
-# as dmrgpy's set_conserved_sector, Sz in 2*Sz (QN("Sz",+1) for "Up" on
-# S=1/2), Nf and Number as counts. The basis states are in the same order
-# on the QN and the dense index of every site type below (S=1/2 Up,Dn;
-# S=1 Up,Z0,Dn; Fermion Emp,Occ; Electron Emp,Up,Dn,UpDn; Boson 0..d-1),
-# which is what makes the promotion a relabelling and nothing else.
+# The charge of every basis state comes from pyitensor's site types
+# (sector.py), so every charge "python" offers is one here: Sz in 2*Sz
+# units, Nf and Nb as counts, Sz=+1 or -1 on a Fermion site that holds an up
+# or a down electron, and the charges modulo n (Pf, Pb, T), as a QN of
+# modulus n. Only the quantum numbers the caller asked for are conserved: an
+# Electron site with Nf alone leaves Sz free. The basis states are in the
+# same order on the QN and the dense index, one block per state (equal
+# neighbors joined), which is what makes the promotion a relabelling and
+# nothing else.
 
-#
-# spins[i] is +1 or -1 on a Fermion site that holds an up or a down
-# electron, whose occupied state then carries Sz=+1 or -1 too, and 0
-# otherwise. ITensors gives such a site Sz only next to Nf or the parity, so
-# the parity stays when Nf is free.
-
-function get_sites_qn(ls::Vector{String}, conserve_nf::Bool,
-        conserve_sz::Bool, conserve_nb::Bool, spins::Vector{Int})
-  n = parse(Int,ls[1]) # number of sites
+# charges: the charge of every basis state of every site, one after the
+# other, length(names) numbers per state; moduli[k] is 0 for an additive one
+function get_sites_qn(ls::Vector{String}, names::Vector{String},
+        moduli::Vector{Int}, charges::Vector{Int})
   sites = Any[]
-  for i=1:n
-    ni = parse(Int,ls[i+1]) # site code
-    if ni==0 && conserve_sz && spins[i]!=0
-      site = siteind("Fermion",i; conserve_nf=conserve_nf,
-                     conserve_nfparity=!conserve_nf,
-                     conserve_sz=(spins[i]>0 ? "Up" : "Dn"))
-    elseif ni==0
-      site = siteind("Fermion",i; conserve_nf=conserve_nf,
-                     conserve_nfparity=false)
-    elseif ni==1
-      site = siteind("Electron",i; conserve_nf=conserve_nf,
-                     conserve_sz=conserve_sz, conserve_nfparity=false)
-    elseif ni==2
-      site = siteind("S=1/2",i; conserve_sz=conserve_sz)
-    elseif ni==3
-      site = siteind("S=1",i; conserve_sz=conserve_sz)
-    elseif ni in (4,5,6) # sites_custom.jl's space(...; conserve_sz)
-      site = siteind(("S=3/2","S=2","S=5/2")[ni-3],i; conserve_sz=conserve_sz)
-    elseif 100 < ni < 200
-      site = siteind("Boson",i; dim=ni-100, conserve_number=conserve_nb,
-                     qnname_number="Nb")
-    else
-      error("conserved-sector mode on julia_live has no QN site for site code $ni")
+  nq = length(names)
+  at = 0
+  for s in get_sites(ls)
+    space = Pair{QN,Int}[]
+    for _ in 1:dim(s)
+      q = QN(((names[k], charges[at + k], max(moduli[k], 1)) for k in 1:nq)...)
+      at += nq
+      if !isempty(space) && first(space[end]) == q
+        space[end] = q => last(space[end]) + 1
+      else
+        push!(space, q => 1)
+      end
     end
-    if !hasqns(site)
-      error("site $i (code $ni) conserves none of the requested quantum numbers")
-    end
-    push!(sites,site)
+    push!(sites, Index(space, tags(s)))
   end
   # concretely typed, Vector{Index{Vector{Pair{QN,Int}}}}, unlike the
   # dense Vector{Index} of sites.jl: the method of applyoperator below is
