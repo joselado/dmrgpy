@@ -112,17 +112,28 @@ function implicit_evolve(psi, H, betas, keep, shift, maxdim, cutoff, tol,
 			tol, krylov, maxiter)
 		order = reverse(order)
 		if k > length(betas) - keep
-			push!(out, MPS(copy(T); ortho_lims = first(order):first(order)))
+			push!(out, uniform_links(MPS(copy(T);
+				ortho_lims = first(order):first(order))))
 		end
 	end
 	return out
 end
 
 
+# psi with every link index made in one sweep to site 1. In a conserved
+# sector a link carries an arrow, that of the sweep that made it, and a
+# direct sum takes only links with equal arrows: a half-sweep to the right
+# leaves the opposite ones of a half-sweep to the left. Dense links have none.
+function uniform_links(psi)
+	hasqns(psi[1]) || return psi
+	return orthogonalize(orthogonalize(psi, length(psi)), 1)
+end
+
+
 # sum_k c_k psi_k as one direct sum, with nothing cut before the SVD sweep
 # that brings it to maxdim and cutoff
 function sum_weighted(psis, cs, maxdim, cutoff)
-	terms = [cs[k] * implicit_clean(psis[k]) for k in eachindex(cs)]
+	terms = [cs[k] * uniform_links(implicit_clean(psis[k])) for k in eachindex(cs)]
 	total = length(terms) == 1 ? terms[1] : add(terms...; alg = "directsum")
 	return truncate(total; maxdim = maxdim, cutoff = cutoff)
 end
