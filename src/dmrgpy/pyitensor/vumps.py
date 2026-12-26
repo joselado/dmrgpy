@@ -1139,6 +1139,12 @@ def _rung_attempts(D_cur, final, nrestarts):
     return (nrestarts if final else min(nrestarts, 3)), True
 
 
+# Random starts tried on the last rung when every start asked for failed: the
+# warm start has directions of zero weight when maxm is above the bond
+# dimension of the state, and with nrestarts=1 it is the only one.
+_RESCUE_STARTS = 5
+
+
 def _rung_settled(attempts, unit):
     """True when no further attempt of a rung is needed: two converged
     attempts share the lowest energy of the rung. `attempts` holds one
@@ -1795,8 +1801,9 @@ def vumps_ground_state(site_types, h_intra_op, h_inter_op, n_uc, D,
             n_here, stops = _rung_attempts(D_cur, final, nrestarts)
             tol_here, maxiter_here = _rung_settings(final, tol, maxiter)
             local_best, done = None, []
-            for attempt_i in range(n_here):
-                if stops and _rung_settled(done, hunit):
+            for attempt_i in range(n_here + final * _RESCUE_STARTS):
+                if stops and _rung_settled(done, hunit) or (
+                        attempt_i >= n_here and done):
                     break
                 init = (warm_start(prev, D_cur)
                         if attempt_i == 0 and prev is not None else None)

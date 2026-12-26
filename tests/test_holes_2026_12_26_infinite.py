@@ -137,6 +137,26 @@ def test_cluster_ising_chain(version, method, n_uc):
 
 
 @pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("reach", [1, 2])
+def test_one_start_at_a_bond_dimension_above_that_of_the_state(version, reach):
+    """A nearly full band with a weak pairing needs few bond states, and the
+    only start asked for has directions of zero weight at maxm = 8. The
+    second-neighbor hopping 0.2i is odd in k and leaves the energy."""
+    terms = [(-3.0, [("N", 0)]), (0.5, [("Cdag", 0), ("C", 1)]),
+             (0.5, [("Cdag", 1), ("C", 0)]), (0.3, [("Cdag", 0), ("Cdag", 1)]),
+             (0.3, [("C", 1), ("C", 0)])]
+    if reach == 2:
+        terms += [(0.2j, [("Cdag", 0), ("C", 2)]),
+                  (-0.2j, [("Cdag", 2), ("C", 0)])]
+    ic = _chain([0], terms, version, 8)
+    ic.vumps_nrestarts = 1
+    k = 2 * np.pi * np.arange(400) / 400
+    band = np.cos(k) - 3
+    assert ic.gs_energy() == pytest.approx(
+        np.mean(band - np.hypot(band, 0.6 * np.sin(k))) / 2, abs=1e-8)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize("method", ["vumps", "idmrg"])
 def test_three_site_terms_in_real_time(version, method):
     """The ground state and the time evolution under a density-assisted

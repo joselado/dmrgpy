@@ -693,3 +693,8 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   that are equal to rounding at low T, and any mixture of the two gave <Sx> =
   0.5 for 0
   (`test_audit_2026_12_25_infinite.py::test_no_order_at_finite_temperature`).
+- When every start of the last rung of `"python"` failed, up to
+  `vumps._RESCUE_STARTS` random ones follow. The warm start has directions of
+  zero weight when `maxm` is above the bond dimension of the state, and with
+  `vumps_nrestarts=1` it was the only one
+  (`test_holes_2026_12_26_infinite.py::test_one_start_at_a_bond_dimension_above_that_of_the_state`).

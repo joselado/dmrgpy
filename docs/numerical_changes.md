@@ -7506,6 +7506,9 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `td_dynamical_correlator` on v3 with `gs_method="idmrg"` raises `n_window`,
   with a warning, when `x_values` reach outside the window. It raised
   RuntimeError.
+- On `"python"`, VUMPS with `vumps_nrestarts=1` and a `maxm` above the bond
+  dimension that the state needs goes on with random starts. It could
+  raise RuntimeError in every run, where v3 gave the energy.
 
 No number that was returned before changes
 (`tests/test_holes_2026_12_26_infinite.py`).
