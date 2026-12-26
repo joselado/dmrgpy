@@ -15,19 +15,24 @@ def check_iorb(iorb,norb):
         raise ValueError("iorb must be in [0,%d), got %d"%(norb,iorb))
 
 
-def resolve_submode(fc,mode,submode):
-    """The submode of the correlators of an IETS call. With submode=None
-    the exact Lehmann sum (submode="ED") is taken when the call runs on
-    ED, and a call that runs on DMRG must name one, since the DMRG
-    dispatcher has no "ED" submode and used to refuse the old default
-    deep in the loop, after the first vev."""
+def resolve_submode(fc,mode,submode,kwargs):
+    """The mode, the submode and the keywords of the correlators of an IETS
+    call. With submode=None a call that runs on ED takes the exact Lehmann
+    sum (submode="ED"), and one that runs on DMRG takes "TASK", or "CVM" on
+    a backend without it. Both then average over the ground level, as the
+    Lehmann sum does (manifold=True, unless manifold= or a state wf0= is
+    given)."""
     mode = fc.get_mode(mode=mode) # the solver the call actually runs on
-    if submode is not None: return mode,submode
-    if mode=="ED": return mode,"ED"
-    raise ValueError("IETS with mode='DMRG' needs an explicit submode=, "
-                     "for instance submode='CVM' or submode='KPM' (the "
-                     "default submode='ED' is the exact Lehmann sum and "
-                     "exists only on mode='ED')")
+    if submode is not None: return mode,submode,kwargs
+    if mode=="ED": return mode,"ED",kwargs
+    if kwargs.get("T",0.)>0.:
+        raise ValueError("IETS with mode='DMRG' at T>0 needs an explicit "
+                         "submode=, one that get_dynamical_correlator takes "
+                         "at T>0, or mode='ED'")
+    from .. import taskdmrg
+    if kwargs.get("wf0") is None: kwargs = dict(dict(manifold=True),**kwargs)
+    task = fc.itensor_version in taskdmrg.BACKENDS
+    return mode,"TASK" if task else "CVM",kwargs
 
 
 def check_energies(es):
@@ -93,9 +98,10 @@ def get_orbital_cotunneling(fc,es=[0.],mode="ED",
 
     Each operator is shifted by its average over the initial states of
     the correlator (elastic_average), so the spectrum is the connected
-    one. submode=None is "ED" on mode="ED" and must be given on DMRG."""
+    one. submode=None is "ED" on mode="ED" and "TASK" averaged over the
+    ground level on DMRG (resolve_submode)."""
     es = check_energies(es) # only positive energies
-    mode,submode = resolve_submode(fc,mode,submode)
+    mode,submode,kwargs = resolve_submode(fc,mode,submode,kwargs)
 
     Cdagup, Cup, Cdagdn, Cdn = fc.Cdagup, fc.Cup, fc.Cdagdn, fc.Cdn
 
@@ -139,9 +145,10 @@ def get_spinflip(fc,es=[0.],mode="ED",submode=None,delta=1e-3,
     """Get the spin flip excitations, the connected correlator of the
     spin of orbital iorb: each S_a is shifted by its average over the
     initial states of the correlator (elastic_average). submode=None is
-    "ED" on mode="ED" and must be given on DMRG."""
+    "ED" on mode="ED" and "TASK" averaged over the ground level on DMRG
+    (resolve_submode)."""
     es = check_energies(es) # only positive energies
-    mode,submode = resolve_submode(fc,mode,submode)
+    mode,submode,kwargs = resolve_submode(fc,mode,submode,kwargs)
     ne=len(es) # number of energies
  
     check_iorb(iorb,len(fc.Sx)) # sanity check on the requested orbital

@@ -7823,3 +7823,6 @@ the spin does not reach.
   reach. When one is occupied, the call sums over the occupied eigenstates
   and warns; `julia_live` raises. It kept the ground state alone, silently:
   5e-2 of the peak off ED for a spin with an Ising coupling to its neighbour.
+- `atom.get_spinflip` and `atom.get_orbital_cotunneling` with `mode="DMRG"` and
+  no `submode` run TASK averaged over the ground level, the quantity of the ED
+  default. They raised a `ValueError`, and still do at `T>0`.

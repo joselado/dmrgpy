@@ -169,6 +169,9 @@ x, y = atom.get_spinflip(hc_atom, es=es, iorb=2, delta=1e-3)
 x, y = atom.get_orbital_cotunneling(hc_atom, es=es, iorb=2, delta=1e-3)
 ```
 
+With `mode="DMRG"` both run at zero temperature, averaged over a degenerate
+ground state as on ED.
+
 See `examples/kondo/atom_iets_orbital_resolved`.
 
 ## Bosons, clocks and mixed chains
