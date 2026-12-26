@@ -539,7 +539,9 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
       certificate_tol()'s default.
     - After a certified pair the problem is solved again from a cold start at
       its lambda, until no lower real part comes out (not on julia_live).
-      So a call takes at least two solves, also with ntries=1.
+      So a call takes at least two solves, also with ntries=1. Where A does
+      not commute with H a lower level is looked for by imaginary time too
+      (nhpencil.py, not on julia_live).
     - lam0: starting lambda estimate passed through unchanged to every
       attempt of the first pair (defaults to a data-driven guess seeded from each attempt's
       own fresh random state -- see pyitensor/nhdmrg.py's own default).
@@ -676,6 +678,23 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
                 "lower lambda than %s was not settled in %d more solves; "
                 "raise ntries, nsweeps or maxm" % (best[1],draws),
                 RuntimeWarning,stacklevel=2)
+    if self.itensor_version!="julia_live":
+        # Where A does not commute with H the pair can be a higher one of the
+        # same charge, which no solve at its lambda leaves (nhpencil.py)
+        from . import nhpencil
+        if not nhpencil.commutes(self,H,A):
+            a_mean = abs(_residual_scale(terms_a)[1])
+            if not a_mean>1e-6*a_scale: a_mean = a_scale
+            def size(l): return rscale+abs(l-shift)*a_scale
+            # any level is better than a pair that is none
+            below = (best[1].real-tol*(rscale/a_scale
+                     +min(abs(best[1]-shift),abs(best[1])))
+                     if best[0]<tol else float("inf"))
+            low = nhpencil.lower_pair(self,H,A,below,size,
+                    _max_abs_coef(H.to_terms()),a_mean)
+            if low is not None:
+                resid = certificate(*low)
+                if resid<tol: best = (resid,)+tuple(low)
     truncated,lam,psil,psir = best
     resid = _generalized_exact(self,Hc,Hcd,A,lam*up,psil,psir)/(
             up*(rscale+abs(lam-shift)*a_scale))

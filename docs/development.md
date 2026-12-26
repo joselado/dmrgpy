@@ -5015,6 +5015,13 @@ faster than pyitensor here — NH-DMRG's per-bond cost already pays for
 narrowing the compiled-vs-pure-Python gap relative to plain ground-state
 DMRG's single local diagonalization per bond.
 
+An A that does not commute with H lets the iteration over $\lambda$ rest at a
+higher pair, whatever the start is. For such an A (`nhpencil.commutes`) the
+certified pair is compared with the imaginary time of $K=A^{-1}H$
+(`nhpencil.lower_pair`): Cayley steps, each one linear solve with $A+b(H-sA)$, a
+Rayleigh-Ritz step of the pencil, and resolvents at its lowest values. A lower
+pair is taken when its certificate is below the tolerance.
+
 What the chain stores after either generalized solve is decided above
 the backends, in `groundstate.gs_energy_generalized` and
 `nhdmrg.gs_energy_generalized_nhdmrg`, and is the same on every backend:

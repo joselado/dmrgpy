@@ -7901,3 +7901,11 @@ the spin does not reach.
 - `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
   excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
   It raised an error for an unknown charge.
+
+## Non-Hermitian and open chains, 2026-12-27
+
+- `gs_energy_generalized(A)` of a non-Hermitian $H$ with an $A$ that does not
+  commute with it could return the second level without a warning, in 2 of 20
+  random chains of 4 fermions (-0.7810 for -0.7833). It looks for a lower level
+  by imaginary time now, and none of 25 was missed. The call is about 1.4
+  times slower.

@@ -26,6 +26,8 @@ paths:
   - "tests/test_audit_2026_12_25_review_imp.py"
   - "tests/test_holes_2026_12_25_infnh.py"
   - "tests/test_audit_2026_12_25_burst.py"
+  - "src/dmrgpy/nhpencil.py"
+  - "tests/test_holes_2026_12_27_nonherm.py"
 ---
 
 # Non-Hermitian Hamiltonians
@@ -63,6 +65,11 @@ below.
   has a residual of zero. Do NOT drop this solve, and do NOT read it as a proof
   where A does not commute with H
   (`test_audit_2026_12_23_keys21.py::test_lowest_generalized_eigenvalue_of_a_lossy_chain`).
+- Where A does not commute with H a higher pair of the pencil can hold the
+  iteration over lambda. `nhpencil.lower_pair` then looks for a lower level by
+  the imaginary time of A^-1 H, one linear solve for each Cayley step. Do NOT take
+  more starts at a fixed lambda in its place: they rest at the same pair
+  (`test_holes_2026_12_27_nonherm.py::test_lowest_level_with_a_metric_that_does_not_commute`).
 - Every second one of these starts has 90 percent of its weight on the lowest
   product state of one block (`nhdmrg._free_charge`, `plans=` of the session),
   since one random start missed a polarized block in 4 (v3) and 7 (`"python"`)
