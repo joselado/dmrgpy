@@ -403,8 +403,8 @@ def rotated_chain(eps, t, Delta, D=1.0):
 
 
 def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators, pair=0.0,
-               mod=None, project=None, spin=False):
-    """The start shell of spin_cluster_shell with the exchange
+               mod=None, project=None, spin=False, S=None, Dz=0.0):
+    """The start shell of spin_cluster_shell (S and Dz are its own) with the exchange
     Jz S^z s^z_0 + JK (S^x s^x_0 + S^y s^y_0) of the spin under the tip
     (Jz = JK is the isotropic one, JK = 0 the Ising one). Route B passes
     pair, the pairing pair (f^dag_up f^dag_dn + h.c.) on the Wilson site,
@@ -413,7 +413,7 @@ def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators, pair=0.0,
     S^+ of the shell (start.Sp), for the route on multiplets."""
     ns = int(ns)
     site = ns - 1 if site is None else int(site)
-    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+    Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B, S=S, Dz=Dz)
     Szs, Sps = Sz[site], Sp[site]
     if project is not None:
         Hc, Szs, Sps, s2 = nrgspectral._project_cluster(Hc, Szs, Sps, s2,
@@ -441,7 +441,7 @@ def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators, pair=0.0,
     labels = [_shifted((0, int(s2[k])), (_NLOC[a], _S2LOC[a]), mod)
               for k in range(m) for a in range(4)]
     info = dict(ns=ns, site=site, Js=Js, JK=JK, Jz=Jz, B=B, U=U, eps0=eps0,
-                operators=operators)
+                operators=operators, S=S, Dz=Dz)
     if mod is not None:
         info.update(pair=pair, project=project)
     shift = {"up": (1, 1), "dn": (1, -1)}
@@ -458,7 +458,7 @@ def _xxz_shell(ns, site, Js, JK, Jz, B, U, eps0, omega, operators, pair=0.0,
 
 def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
                   omega=1.0, operators="tip", project=None, Jz=None,
-                  spin=False):
+                  spin=False, S=None, Dz=0.0):
     """An internal building block of pairing_poles, which is the entry
     point: this shell does not see the chain, so the check of eps in
     rotated_chain does not apply to it.
@@ -475,7 +475,8 @@ def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     builds the same shell with nrgsu2.spin_cluster_shell, which also
     holds the total S^+ (start.Sp) for the route on multiplets; E, F and
     the operators are those of nrgspectral to the bit."""
-    if Jz is None and spin and project is None:
+    if Jz is None and spin and project is None and \
+            not nrgspectral._anisotropic(int(ns), S, Dz):
         # nrgsu2.spin_cluster_shell, through the function behind the
         # decorator of its row (this route has a row of its own)
         ns = int(ns)
@@ -487,23 +488,23 @@ def pairing_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
             raise ValueError("site must be one of the spins 0..%d, got %r"
                              % (ns - 1, site))
         site = int(site)
-        Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+        Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B, S=S)
         eps0 = 0.0 - float(Delta)
         start = nrgsu2.cluster_shell.__wrapped__(
             Hc, s2, Sz[site], Sp[site], sum(Sp), JK=JK, U=U, eps0=eps0,
             omega=omega, operators=operators,
             info=dict(ns=ns, site=site, Js=Js, JK=JK, B=B, U=U, eps0=eps0,
-                      operators=operators, project=None))
+                      operators=operators, project=None, S=S))
     elif Jz is None:
         start = nrgspectral.spin_cluster_shell(
             ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
             eps0=0.0 - float(Delta), omega=omega, operators=operators,
-            project=project)
+            project=project, S=S, Dz=Dz)
     else:
         if project is not None:
             raise ValueError("project is not taken with Jz")
         start = _xxz_shell(ns, site, Js, JK, float(Jz), B, U,
-                           0.0 - float(Delta), omega, operators)
+                           0.0 - float(Delta), omega, operators, S=S, Dz=Dz)
     start.info.update(Delta=float(Delta), route="A")
     if operators != "tip":
         return start
@@ -616,9 +617,12 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                   Lambda=4.0, D=1.0, B=0.0, z=0.0, mesh="mean", wilson=None,
                   U=0.0, keep=400, T=0.0, operators="tip", project=None,
                   Jz=None, bins_per_decade=None, gap_bins=GAP_BINS,
-                  stop_gap=None, check=True, su2="auto", **kwargs):
+                  stop_gap=None, check=True, su2="auto", S=None, Dz=0.0,
+                  **kwargs):
     """Poles of the STM spectrum of ns spins on the Wilson chain of a
-    flat BCS band with the gap Delta, by Route A (module docstring). The
+    flat BCS band with the gap Delta, by Route A (module docstring). S
+    (1/2 by default) and the anisotropy Dz (S^z)^2 are one value, or one
+    per spin. The
     keywords are those of nrgspectral.chain_poles, with Delta added: the
     chain is wilsonchain.wilson_chain(n, Lambda, (-D, D), z, mesh), or
     wilson=(eps, t), and extra keywords go to nrgspectral.spectral_poles.
@@ -731,7 +735,7 @@ def pairing_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     omega = np.sqrt(Lambda)*abs(t[0]) if n > 1 and t[0] != 0 else D
     start = pairing_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                           omega=omega, operators=operators, project=project,
-                          Jz=Jz, spin=su2 is not False)
+                          Jz=Jz, spin=su2 is not False, S=S, Dz=Dz)
     # the environment of the full density matrix (module docstring); at a
     # zero gap it is ln 4 per site, today's count, and nothing is passed
     env = ec[1:] if gap != 0.0 else None
@@ -1317,8 +1321,9 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                      stop_gap=STOP_GAP, bins_per_decade=1000,
                      gap_bins=GAP_BINS, continuum_norm=True, operators="tip",
                      Jz=None, keep_check=True, info=False, z=0.0,
-                     route="auto", dos=None, potential=0.0, **kwargs):
-    """The STM spectrum of ns spins on a BCS band with the gap Delta by
+                     route="auto", dos=None, potential=0.0, S=None, Dz=0.0,
+                     **kwargs):
+    """The STM spectrum of ns spins (S and Dz as in pairing_poles) on a BCS band with the gap Delta by
     Route A, averaged over nz twisted meshes (z + k/nz mod 1, z = 0 by
     default): for each mesh
     pairing_poles on the chain that stops at stop_gap*Delta (at T > 0 at
@@ -1427,7 +1432,7 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     def run(zk, k):
         return poles(ns=ns, n=n, site=site, Js=Js, JK=JK, Delta=Delta,
                      Lambda=Lambda, D=D, B=B, z=zk, mesh=mesh, U=U, keep=k,
-                     T=T, operators=operators, Jz=Jz,
+                     T=T, operators=operators, Jz=Jz, S=S, Dz=Dz,
                      bins_per_decade=bins_per_decade, gap_bins=gap_bins,
                      stop_gap=stop_gap, check=False, **rb, **kwargs)[2]
     A, out = _twist_average(
@@ -2009,7 +2014,7 @@ def site_log_partition(eps, Delta):
 
 def routeb_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
                  eps0=0.0, omega=1.0, operators="tip", project=None,
-                 Jz=None, spin=False):
+                 Jz=None, spin=False, S=None, Dz=0.0):
     """The start shell of Route B: ns spins and the first Wilson site,
     with its physical onsite energy eps0 (the eps_0 of the band plus any
     potential scattering) and the pairing Delta (f^dag_up f^dag_dn + h.c.)
@@ -2031,24 +2036,25 @@ def routeb_shell(Delta, ns=1, site=None, Js=0.5, JK=0.2, B=0.0, U=0.0,
     if operators not in ("tip", "ldos"):
         raise ValueError("operators must be \"tip\" or \"ldos\", got %r"
                          % (operators,))
-    spin = bool(spin) and Jz is None and project is None
+    spin = (bool(spin) and Jz is None and project is None
+            and not nrgspectral._anisotropic(ns, S, Dz))
     if Delta == 0.0 and Jz is None and spin:
         s0 = ns - 1 if site is None else int(site)
-        Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B)
+        Hc, Sz, Sp, s2 = nrgspectral._heisenberg_cluster(ns, Js, B, S=S)
         start = nrgsu2.cluster_shell.__wrapped__(
             Hc, s2, Sz[s0], Sp[s0], sum(Sp), JK=JK, U=U, eps0=eps0,
             omega=omega, operators=operators,
             info=dict(ns=ns, site=s0, Js=Js, JK=JK, B=B, U=U, eps0=eps0,
-                      operators=operators, project=None))
+                      operators=operators, project=None, S=S))
     elif Delta == 0.0 and Jz is None:
         start = nrgspectral.spin_cluster_shell(
             ns=ns, site=site, Js=Js, JK=JK, B=B, U=U, eps0=eps0, omega=omega,
-            operators=operators, project=project)
+            operators=operators, project=project, S=S, Dz=Dz)
     else:
         start = _xxz_shell(ns, site, Js, JK, JK if Jz is None else float(Jz),
                            B, U, eps0, omega, operators, pair=float(Delta),
                            mod=None if Delta == 0.0 else 2, project=project,
-                           spin=spin)
+                           spin=spin, S=S, Dz=Dz)
     start.info.update(Delta=float(Delta), route="B")
     return start
 
@@ -2149,7 +2155,7 @@ def routeb_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
                  U=0.0, keep=400, T=0.0, operators="tip", project=None,
                  Jz=None, bins_per_decade=None, gap_bins=GAP_BINS,
                  stop_gap=None, check=True, dos=None, potential=0.0,
-                 su2="auto", **kwargs):
+                 su2="auto", S=None, Dz=0.0, **kwargs):
     """Poles of the STM spectrum of ns spins on the Wilson chain of a BCS
     band with the gap Delta by Route B (docs/nrg_pairing_plan.md): the
     physical chain, with the labels (Q mod 2, 2Sz), for a band that is not
@@ -2176,7 +2182,8 @@ def routeb_poles(ns=1, n=20, site=None, Js=0.5, JK=0.2, Delta=0.1,
     eps0 = eps[0] if potential == 0.0 else eps[0] + potential
     start = routeb_shell(Delta, ns=ns, site=site, Js=Js, JK=JK, B=B, U=U,
                          eps0=eps0, omega=omega, operators=operators,
-                         project=project, Jz=Jz, spin=su2 is not False)
+                         project=project, Jz=Jz, spin=su2 is not False,
+                         S=S, Dz=Dz)
     r, stop_omega = _routeb_run(start, eps[1:], t, Delta, keep, T, stop_gap,
                                 bins_per_decade, gap_bins, "routeb_poles",
                                 kwargs, su2=su2)

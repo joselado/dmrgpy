@@ -9721,7 +9721,10 @@ adds the later sites with `delta=` per site and
 `env_logz=site_log_partition(eps, delta)`, on the interleaved step for
 K = 2. This serves a spin S > 1/2 with `Dz`, an Anderson level
 (`anderson_spin_chain(Delta=)`), two leads with a gap each, and two spins on
-one superconductor (`shared=F` with `Delta`). `chain_model` returns the
+one superconductor (`shared=F` with `Delta`). Several spins S > 1/2 in a
+chain on one superconductor have no builder in `ysr`; `pairing_spectrum`,
+`pairing_poles` and `routeb_poles` take `S` and `Dz` for them, through
+`nrgspectral._heisenberg_cluster`. `chain_model` returns the
 `Metal` for these and the keywords of `pairing_spectrum` for spins 1/2 on
 one lead, which stay on Route A. An s-wave pairing sum_r c^dag_{r up}
 c^dag_{r dn} keeps its form in any real basis of orbitals, so the even and

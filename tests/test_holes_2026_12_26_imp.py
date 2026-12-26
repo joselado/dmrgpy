@@ -378,3 +378,30 @@ def test_the_spin_spectrum_on_a_superconductor():
     assert info["static"]["zz"] == pytest.approx(-r.means["Sz"]/B, rel=0.02)
     assert info["E_parity"][0] > 0.0 and info["background"] < 1e-4
     assert np.all(c["zz"][es < info["edge"][0]] == 0.0)
+
+
+@pytest.mark.parametrize("S,kw,T", [
+    ((1, "1/2"), dict(site=0, Dz=(0.13, 0.0), B=0.07), 0.0),
+    ((1, "3/2"), dict(site=1), 0.06)]) # on multiplets
+def test_the_stm_spectrum_of_larger_spins_on_a_superconductor(S, kw, T):
+    """The tip over one of two coupled spins of different S, by the frame of
+    Route A and by the physical chain of Route B, against the dense
+    Hamiltonian with the pairing (at most 2e-13)."""
+    eps, t = wilsonchain.wilson_chain(2, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
+    fc = mixedchain.Mixed_Spin_Fermion_Chain(
+        [str(x) for x in S] + ["F", "F"], itensor_version="python")
+    p, D = kw["site"], np.broadcast_to(kw.get("Dz", 0.0), (2,))
+    h = 0.3*_dot(fc, 0, 1) + 0.7*_dot(fc, p, 2) + t[0]*_hop(fc, 2, 3)
+    for i in (0, 1):
+        h = h + D[i]*fc.Sz[i]*fc.Sz[i] + kw.get("B", 0.0)*fc.Sz[i]
+        h = h + 0.2*(fc.Cdagup[2 + i]*fc.Cdagdn[2 + i]
+                     + fc.Cdn[2 + i]*fc.Cup[2 + i])
+    fc.set_hamiltonian(h)
+    fc.penalized, fc.channels = [], [[2, 3]]
+    ref = dense_resolvent(fc, p, T, U=0.3)
+    for poles in (nrgpairing.pairing_poles, nrgpairing.routeb_poles):
+        info = poles(ns=2, n=2, Js=0.3, JK=0.7, Delta=0.2, U=0.3, S=S, T=T,
+                     wilson=(eps, t), keep=None, check=False, **kw)[2]
+        assert info["su2"] == ("Dz" not in kw)
+        r = sum(resolvent(*info["by_spin"][a]) for a in ("up", "dn"))
+        assert np.max(np.abs(r - ref)) < 1e-10*np.max(np.abs(ref))

@@ -7530,3 +7530,5 @@ ran before has changed.
   $T=0$. It was offered on a normal metal only.
 - `ysrtk.surrogate.sector_energies(nstates=)` above 1 runs on
   `itensor_version="python"`. It raised `NotImplementedError`.
+- `nrgpairing.pairing_spectrum`, `pairing_poles` and `routeb_poles` take `S`
+  and `Dz`, one value or one per spin. They held spins 1/2 only.
