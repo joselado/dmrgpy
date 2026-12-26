@@ -372,8 +372,9 @@ no `set_conserved_sector`.
 `get_magnetization` and `get_density` run iTEBD on dense arrays, for both
 backends and both `gs_method`s, since `_itebd_state` reads the stored ground
 state as arrays. `Blocks` cuts the chain into blocks of w sites, with w the
-reach of the couplings in sites, so that H is a sum of matrices on two
-neighboring blocks (`Couplings`), and a block of more than 64 states is
+smallest number for which every coupling lies on two neighboring blocks
+(`blocks_fit`), at most its reach in sites. H is then a sum of matrices on
+such pairs (`Couplings`), and a block of more than 64 states is
 refused. The size of the unit cell does not enter. `State` is a period of an
 even number of blocks that holds whole cells, in right-canonical form with
 Schmidt values, updated as Hastings does. A step is the

@@ -136,18 +136,43 @@ class Blocks:
         return [_kron(d[k * self.w:(k + 1) * self.w]) for k in range(self.n)]
 
 
+def _reaches(terms, n_uc):
+    """(first, last) site of every term, the first one in the cell 0."""
+    out = []
+    for term, _ in anchored_terms(terms, n_uc):
+        sites = [f[1] for f in term[1:]] or [0]
+        out.append((min(sites), max(sites)))
+    return sorted(set(out))
+
+
+def blocks_fit(terms, n_uc, w):
+    """Whether every term, moved to any cell, lies on at most two
+    neighboring blocks of w sites."""
+    cells = range(math.lcm(n_uc, w) // n_uc)
+    return all(b - a <= w or all((b + c * n_uc) // w - (a + c * n_uc) // w <= 1
+                                 for c in cells)
+               for a, b in _reaches(terms, n_uc))
+
+
 class Couplings:
     """H = sum over the cells of its terms, as one matrix `gate_h[k]` on the
     blocks k and k+1 of the period: the terms that cross between the two and
     half of those inside each of them. A term can touch any number of sites.
-    `w` is the smallest number of sites of a block to take."""
+    The blocks have `w` sites, by default the smallest number that fits the
+    terms and those of `also`: the reach of the longest coupling at most, and
+    less when the terms start at few sites of the cell (a coupling 0-7 in a
+    cell of 4 sites fits on two cells)."""
 
-    def __init__(self, terms, sites_uc, n_uc, w=1):
-        terms = [t for t, _ in anchored_terms(terms, n_uc)]
-        for term in terms:
-            sites = [f[1] for f in term[1:]] or [0]
-            w = max(w, max(sites) - min(sites))
+    def __init__(self, terms, sites_uc, n_uc, w=None, also=()):
         d = max(sites_uc.dim(p + 1) for p in range(n_uc))
+        if w is None:
+            both, w = list(terms) + list(also), 1
+            while w * math.log(d) < 50 and not blocks_fit(both, n_uc, w):
+                w += 1
+        elif not blocks_fit(terms, n_uc, w):
+            raise ValueError("a coupling does not fit on two blocks of {} "
+                             "sites".format(w))
+        terms = [t for t, _ in anchored_terms(terms, n_uc)]
         self.blocks = blocks = None
         if w * math.log(d) < 50:       # far above MAX_BLOCK_DIM beyond it
             self.blocks = blocks = Blocks(sites_uc, n_uc, w)
@@ -155,7 +180,7 @@ class Couplings:
             raise NotImplementedError(
                 "the evolution of an infinite chain groups the sites that a "
                 "coupling spans into one block of at most {} states, and "
-                "this H spans blocks of {} sites: take a shorter range"
+                "this H needs blocks of {} sites or more: take a shorter range"
                 .format(MAX_BLOCK_DIM, w))
         dims, n = blocks.dims, blocks.n
         self.gate_h = h = [np.zeros((dims[k] * dims[(k + 1) % n],) * 2,

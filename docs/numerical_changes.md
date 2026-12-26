@@ -7684,8 +7684,8 @@ NotImplementedError, as on `"python"`, and no longer an error of Julia
   raise RuntimeError in every run, where v3 gave the energy.
 - `overlap` of two infinite chains takes chains of different backends and of
   different `gs_method`, which raised ValueError.
-- The thermal averages and the quench of an infinite chain work on blocks as
-  long as the couplings, and not on whole cells. A cell of more than 64 states
+- The thermal averages and the quench of an infinite chain work on the smallest
+  blocks that hold every coupling on two neighbours, and not on whole cells. A cell of more than 64 states
   raised NotImplementedError. The value of an operator is the mean over all the
   cells of the period, and `info["entropy"]` is that of the cut between two
   cells, as before. Numbers move by about the dropped weight.

@@ -1392,18 +1392,16 @@ class Infinite_Many_Body_Chain:
         if cutoff is None:
             cutoff = self.cutoff
         sites_uc, n_uc = self._pyitensor_sites(), self.n_uc
-        couplings = itebd.Couplings(terms, sites_uc, n_uc)
         if T < 0:
             raise ValueError("evolve_and_measure: T must be >= 0")
         thermal = 0.0           # the weight dropped on the way down to T
         if T == 0:
+            couplings = itebd.Couplings(terms, sites_uc, n_uc)
             state = self._itebd_state(couplings.blocks)
         else:
-            w = couplings.blocks.w
-            state = self._itebd_thermal(T, maxdim, cutoff, w=w).copy()
-            if state.blocks.w != w:     # the couplings before reach further
-                couplings = itebd.Couplings(terms, sites_uc, n_uc,
-                                            w=state.blocks.w)
+            state = self._itebd_thermal(T, maxdim, cutoff, terms).copy()
+            couplings = itebd.Couplings(terms, sites_uc, n_uc,
+                                        w=state.blocks.w)
             thermal = self._thermal_state[1].discarded
         start = state.copy()
         blocks = state.blocks
@@ -1470,21 +1468,22 @@ class Infinite_Many_Body_Chain:
         AR, C = np.asarray(state.AR), np.asarray(state.C)
         return itebd.State.from_mixed_gauge(AR, C, blocks)
 
-    def _itebd_thermal(self, T, maxdim, cutoff, w=1):
+    def _itebd_thermal(self, T, maxdim, cutoff, terms=()):
         """The thermal state of the chain's own Hamiltonian at T > 0 as an
-        itebd.State with blocks of at least w sites: the purified identity,
+        itebd.State, with blocks that fit `terms` too: the purified identity,
         each block with its copy as ancilla, evolved to beta/2 in imaginary
         time. The state of the last call is kept."""
         from .pyitensor import itebd
         key = (self.itensor_version, getattr(self, "_h_token", 0), float(T),
                maxdim, cutoff)
         kept = self._thermal_state
-        if kept and kept[0] == key and kept[1].blocks.w >= w:
-            state = self._thermal_state[1]
+        if (kept and kept[0] == key
+                and itebd.blocks_fit(terms, self.n_uc, kept[1].blocks.w)):
+            state = kept[1]
         else:
             couplings = itebd.Couplings(
                 multioperator.obj2MO(self.hamiltonian).op,
-                self._pyitensor_sites(), self.n_uc, w=w)
+                self._pyitensor_sites(), self.n_uc, also=terms)
             if not couplings.hermitian:
                 raise ValueError("a thermal state of an infinite chain needs "
                                  "a Hermitian Hamiltonian")

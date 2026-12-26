@@ -427,3 +427,41 @@ def test_thermal_state_and_quench_of_a_large_cell():
         h=_cell(ic, terms(change)))
     assert np.abs(n[:, 1] - _band_density(bloch(0), T, bloch(change), 0.3)
                   ).max() < 1e-4
+
+
+def test_a_long_coupling_from_one_site_of_the_cell():
+    """A hopping from the first site of a cell of four to the last one of the
+    next cell fits on two cells: blocks of 4 sites, and not of the 7 that it
+    spans, whose 128 states are refused. The quench has another reach than H
+    and starts from the thermal state that vev() kept. Free fermions."""
+    T, onsite = 2.0, np.array([0.5, -0.8, 0.2, -0.3])
+
+    def bloch(shift, long):
+        def matrix(k):
+            h = np.diag(onsite + shift).astype(complex)
+            bonds = [(i, i + 1, 1.0) for i in range(4)]
+            for i, j, t in bonds + [(0, 7, long), (0, 3, 0.5 - long)]:
+                phase = t * np.exp(1j * k * (j // 4))
+                h[i, j % 4] += phase
+                h[j % 4, i] += np.conj(phase)
+            return h
+        return matrix
+
+    def terms(shift, long):
+        out = [((onsite + shift)[i], [("N", i)]) for i in range(4)]
+        bonds = [(i, i + 1, 1.0) for i in range(4)]
+        for i, j, t in bonds + [(0, 7, long), (0, 3, 0.5 - long)]:
+            out += [(t, [("Cdag", i), ("C", j)]), (t, [("Cdag", j), ("C", i)])]
+        return out
+    change = np.array([0.0, 1.0, 0.0, -1.0])
+    n = None
+    for before, after in ((0.5, 0.0), (0.0, 0.5)):
+        ic = _chain([0] * 4, terms(0, before), "python", 14)
+        h0, h1 = bloch(0, before), bloch(change, after)
+        assert ic.vev("N", 0, T=T).real == pytest.approx(
+            _band_density(h0, T)[0], abs=1e-4)
+        _, n = ic.evolve_and_measure(
+            [ic.get_operator("N", i) for i in range(4)], T=T, nt=2, dt=0.3,
+            h=_cell(ic, terms(change, after)))
+        assert np.abs(n[:, 1] - _band_density(h0, T, h1, 0.3)).max() < 1e-4
+        assert ic._thermal_state[1].blocks.w == 4

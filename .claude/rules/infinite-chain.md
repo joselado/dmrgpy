@@ -712,10 +712,13 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   warning by a rule that keeps the products: it removes the false order without
   a field, and it loses the true polarization in a small one (6e-6 for 3.4e-3)
   (`::test_order_parameter_at_low_temperature`).
-- The blocks of `itebd.py` have the length of the longest coupling, not that of
-  the cell (`itebd.Blocks`), and a period is any even number of them. Do NOT
-  group whole cells: a gate costs the third power of the block dimension
-  (`::test_thermal_state_and_quench_of_a_large_cell`).
+- The blocks of `itebd.py` are the smallest ones that hold every coupling on two
+  neighboring blocks (`itebd.blocks_fit`), and a period is any even number of
+  them. Do NOT group whole cells: a gate costs the third power of the block
+  dimension (`::test_thermal_state_and_quench_of_a_large_cell`). Do NOT take the
+  reach of the coupling either: a coupling 0-7 in a cell of 4 fits on blocks of
+  4 sites, and was refused with 7
+  (`::test_a_long_coupling_from_one_site_of_the_cell`).
 - Two blocks after a gate stay as three factors (`itebd._TwoBlocks`). Their
   product has the fourth power of the block dimension in entries, so do NOT
   form it for a block of several sites. It is cut with a sampled range (`itebd._leading_svd`),
