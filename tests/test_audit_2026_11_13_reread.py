@@ -56,10 +56,10 @@ def test_a_truncated_doublet_is_averaged_below_its_split(version):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # the split of the truncated doublet
         _, tk = sc.get_kondo_spectrum(eV, mode="DMRG", nkry=60, n_gs=2, **kw)
-        # one member alone is still not the thermal state
-        with pytest.raises(ValueError):
-            sc.get_kondo_spectrum(eV, mode="DMRG", nkry=60, **kw)
+        # one member alone is not the thermal state, so both are summed
+        _, one = sc.get_kondo_spectrum(eV, mode="DMRG", nkry=60, **kw)
     assert np.max(np.abs(tk - ed)) < 1e-3*np.max(np.abs(ed))
+    assert np.max(np.abs(one - ed)) < 1e-3*np.max(np.abs(ed))
 
 
 def test_mem_gb_reaches_the_leading_log_flow(monkeypatch):

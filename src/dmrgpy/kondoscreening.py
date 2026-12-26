@@ -35,6 +35,13 @@ anderson_chain(basis="gaussian")), the impurity must be a fixed orbital of
 the basis, and Sz_n of the original bath orbitals goes through the
 rotation, so every number is the one of the site basis.
 
+On a Mixed_Spin_Fermion_Chain the impurity can be a local moment, a spin
+site of any S. M_imp = 4<Sz_imp^2> and M_n = 4<Sz_imp Sz_n> are the same
+correlators (M_imp = 1 for a spin 1/2, and 4 S(S+1)/3 for a free spin S),
+and with no charge to project out the Schmidt coefficients are those of the
+state itself, from the reduced density matrix of the spin: 2S+1 equal values
+for a fully screened spin, one value 1 for a polarized one.
+
 All of them are expectation values, so they work on every backend and
 with mode="ED" for a cross-check. On DMRG, a bond dimension that is too
 small gives a state that breaks spin symmetry; in zero field this shows up
@@ -80,6 +87,47 @@ def original_orbitals(self, imps, name):
     return basis.rotate
 
 
+def local_moments(self, imps, name):
+    """Whether the impurity sites imps are the spin locations of a
+    Mixed_Spin_Fermion_Chain. False for orbitals; spins and orbitals
+    together raise."""
+    kind = getattr(self, "kind", None)
+    spins = [kind is not None and kind[i] == "spin" for i in imps]
+    if any(spins) and not all(spins):
+        raise ValueError("%s: the impurity %s holds spin sites and orbitals; "
+                         "give one kind only" % (name, list(imps)))
+    return all(spins)
+
+
+def default_impurity(self):
+    """The impurity sites that the builder of the chain stored, else the
+    spin locations of a Mixed_Spin_Fermion_Chain, else orbital 0"""
+    imps = getattr(self, "impurity", None)
+    if imps is None:
+        kind = getattr(self, "kind", None) or []
+        imps = [i for i in range(len(kind)) if kind[i] == "spin"] or [0]
+    return imps
+
+
+def _moment_screening(self, imps, sites, mode):
+    """M_imp, M_n and rho of each of the local moments imps of a mixed
+    chain, rho in the order Sz = S, ..., -S"""
+    from .correlator import sweep_vevs
+    ops = [self.Sz[i]*self.Sz[j] for i in imps for j in [i] + sites]
+    m = sweep_vevs(self, ops, mode=mode)
+    if m is None:
+        m = [self.vev(op, mode=mode) for op in ops]
+    m = 4.0*np.real(m).reshape(len(imps), len(sites) + 1)
+    rhos = [self.get_rdm(i=self.phys_index[i], mode=mode) for i in imps]
+    return list(m[:, 0]), list(m[:, 1:]), rhos
+
+
+def _schmidt(rho):
+    """The square roots of the eigenvalues of rho, descending"""
+    lam = np.linalg.eigvalsh(0.5*(rho + rho.conj().T))[::-1]
+    return np.sqrt(np.clip(lam, 0.0, None))
+
+
 def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     """Return a dict with M_imp, M_env, M_n, schmidt (descending) and rho
     (the normalized single-occupancy block, modes ordered level by level,
@@ -91,9 +139,14 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     fc.channels), and otherwise to orbital 0 and all the other orbitals.
     For a single orbital M_imp and M_env are numbers and M_n an array over
     the bath; for a list, M_imp[l], M_n[l] and M_env[l] (M_env[l][k] per
-    channel k when bath is a list of channels)."""
+    channel k when bath is a list of channels).
+
+    On a Mixed_Spin_Fermion_Chain imp can be a spin location or a list of
+    them (by default every one of them), and the bath every other location.
+    rho is then the density matrix of the spin, and for a list schmidt[l]
+    and rho[l] are those of each spin."""
     if imp is None:
-        imp = getattr(self, "impurity", [0])
+        imp = default_impurity(self)
         imp = imp[0] if len(imp) == 1 else imp
     single = np.ndim(imp) == 0
     # -1 is the last orbital, which the default bath has to leave out
@@ -104,13 +157,14 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
         bath = bath[0] if len(bath) == 1 else bath
     channels = bath if np.ndim(bath[0]) > 0 else None
     sites = [i for c in bath for i in c] if channels is not None else list(bath)
+    moments = local_moments(self, imps, "get_kondo_screening")
     vev = lambda op: self.vev(op, mode=mode)
     rotate = original_orbitals(self, imps, "get_kondo_screening")
     # In the site basis P^up - P^dn = 2 Sz_imp gives M_n = 4<Sz_imp Sz_n>,
     # terms on two sites, so one sweep of the state gives every M_n. None
     # where the sweep does not serve (ED, v2, julia_live)
     swept = None
-    if rotate is None:
+    if rotate is None and not moments:
         from .correlator import sweep_vevs
         swept = sweep_vevs(self, [self.Sz[i]*self.Sz[j] for i in imps
                                   for j in sites], mode=mode)
@@ -120,7 +174,9 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     else:
         swept = 4.0*np.real(swept).reshape(len(imps), len(sites))
     mimp, mn = [], []
-    for l, i in enumerate(imps):
+    if moments:
+        mimp, mn, rho = _moment_screening(self, imps, sites, mode)
+    for l, i in enumerate([] if moments else imps):
         pup = self.Nup[i] - self.Nup[i]*self.Ndn[i] # P^up
         pdn = self.Ndn[i] - self.Nup[i]*self.Ndn[i] # P^dn
         mimp.append(np.real(vev(pup) + vev(pdn)))
@@ -132,6 +188,13 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
         cut = np.cumsum([0] + [len(c) for c in channels])
         menv = [np.array([np.sum(m[cut[k]:cut[k+1]])
                 for k in range(len(channels))]) for m in mn]
+    if moments:
+        schmidt = [_schmidt(r) for r in rho]
+        if single:
+            mimp, menv, mn = mimp[0], menv[0], mn[0]
+            schmidt, rho = schmidt[0], rho[0]
+        return {"M_imp": mimp, "M_env": menv, "M_n": mn,
+                "schmidt": schmidt, "rho": rho}
     rho = single_occupancy_block(self, imps, mode=mode)
     w = np.real(np.trace(rho))
     n = _impurity_charge_frozen(self, imps, mode)
@@ -144,8 +207,7 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
         schmidt = np.zeros(len(rho))
     elif w > 0.0:
         rho = rho/w
-        lam = np.linalg.eigvalsh(0.5*(rho + rho.conj().T))[::-1]
-        schmidt = np.sqrt(np.clip(lam, 0.0, None))
+        schmidt = _schmidt(rho)
     else: # no single occupancy, nothing to decompose
         schmidt = np.zeros(len(rho))
     if single:
@@ -217,7 +279,8 @@ def single_occupancy_block(self, imps, mode="DMRG"):
 
 
 class KondoScreeningMixin():
-    """get_kondo_screening for a chain with spinful orbitals"""
+    """get_kondo_screening for a chain with spinful orbitals, and for the
+    local moments of a mixed chain"""
     def get_kondo_screening(self, imp=None, bath=None, mode="DMRG"):
         """Screening diagnostics of the impurity orbital imp in the ground
         state: M_imp, M_env, M_n, Schmidt coefficients. See

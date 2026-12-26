@@ -128,15 +128,16 @@ def test_thermal_electrodes_average_a_degenerate_manifold_like_ed():
 
 
 @pytest.mark.parametrize("version", ["python"])
-def test_a_warm_sample_is_refused(version):
-    """With the lowest excitation occupied, mode="ED" sums over it and the
-    DMRG route cannot: it raises and names the route that can."""
+def test_a_warm_sample_is_summed_over_its_occupied_states(version):
+    """With the lowest excitation occupied, one tangent space is not the
+    thermal state: the call sums over the occupied eigenstates and says so."""
     sc = impurity_chain(version=version)
     warm = dict(KW, T=_cold(sc, factor=2.))
-    with pytest.raises(ValueError, match='use mode="ED"'):
-        sc.get_kondo_spectrum(EV, mode="DMRG", submode="TASK", nkry=50, **warm)
-    _, ed = sc.get_kondo_spectrum(EV, mode="ED", **warm)  # which does run
-    assert np.all(np.isfinite(ed))
+    with pytest.warns(RuntimeWarning, match="excited states"):
+        _, tk = sc.get_kondo_spectrum(EV, mode="DMRG", submode="TASK",
+                                      nkry=50, p_cut=1e-7, **warm)
+    _, ed = sc.get_kondo_spectrum(EV, mode="ED", **warm)
+    assert np.max(np.abs(tk - ed)) < 1e-6 * np.max(np.abs(ed))
 
 
 def test_the_bound_is_the_boltzmann_factor_of_the_lowest_pole():
@@ -188,10 +189,11 @@ def test_a_truncated_manifold_is_still_averaged_at_finite_temperature(version):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # the split of the truncated doublet
         _, tk = sc.get_kondo_spectrum(eV, mode="DMRG", nkry=60, n_gs=2, **kw)
-        # one state of a doublet is not the thermal state, and it says so
-        with pytest.raises(ValueError, match="Pass n_gs=2"):
-            sc.get_kondo_spectrum(eV, mode="DMRG", nkry=60, **kw)
+        # one state of a doublet is not the thermal state: without n_gs
+        # the call sums over the occupied states
+        _, one = sc.get_kondo_spectrum(eV, mode="DMRG", nkry=60, **kw)
     assert np.max(np.abs(tk - ed)) < 1e-3 * np.max(np.abs(ed))
+    assert np.max(np.abs(one - ed)) < 1e-3 * np.max(np.abs(ed))
 
 
 def test_a_lowest_pole_that_is_not_converged_cannot_pass_the_bound():

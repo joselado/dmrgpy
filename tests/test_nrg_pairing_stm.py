@@ -42,31 +42,22 @@ def test_the_public_route_is_route_a_on_the_record_of_the_chain(chain):
     assert 0.0 < info["E_sub_mean"] < Delta
 
 
-@pytest.mark.parametrize("case", ["spin 1", "two leads", "dmrg head",
-                                  "complex Delta"])
+@pytest.mark.parametrize("case", ["dmrg head", "complex Delta"])
 def test_a_chain_without_the_record_of_route_a_raises(case):
     """A chain with a gap that the NRG cannot take from what its builder
-    recorded raises, one case per mechanism: a spin above 1/2, two
-    superconducting leads, a DMRG head, which is not built with a gap,
-    and a complex Delta, which kondo_chain refuses (it would build a
-    pairing term that is not Hermitian). A band given by hand is served
+    recorded raises, one case per mechanism: a DMRG head, which is not
+    built with a gap, and a complex Delta, which kondo_chain refuses (it
+    would build a pairing term that is not Hermitian). A band given by hand is served
     by Route B (test_a_lead_given_by_hand_is_route_b_and_ed)."""
     kw = dict(Delta=0.02, Lambda=4.0, itensor_version="python")
-    head = None
     if case == "complex Delta": # the builder itself refuses it
         with pytest.raises(ValueError):
             ysr.kondo_chain(4, J=0.3, **dict(
                 kw, Delta=np.complex128(0.05 + 0.02j)))
         return
-    if case == "spin 1":
-        fc = ysr.kondo_chain(4, J=0.3, S="1", **kw)
-    elif case == "two leads":
-        fc = ysr.spin_chain_on_metal(3, 3, site=[0, 2], JK=0.3, **kw)
-    else:
-        fc = ysr.kondo_chain(4, J=0.3, **kw)
-        head = "dmrg"
+    fc = ysr.kondo_chain(4, J=0.3, **kw)
     with pytest.raises(ValueError):
-        ysr.get_stm_spectrum(fc, np.zeros(1), submode="NRG", head=head,
+        ysr.get_stm_spectrum(fc, np.zeros(1), submode="NRG", head="dmrg",
                              nz=1, keep=40)
 
 

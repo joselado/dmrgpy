@@ -59,6 +59,13 @@ in between.
   $J$, with $\rho = 1/(2D)$ and $D$ the half-width of the band.
 - `Lambda`, `n`: the [Wilson chain](wilson-chains.md#the-wilson-chain);
   $\Lambda = 4$ needs a shorter chain than $\Lambda = 2$ at the same `maxm`.
+- `ysr.anderson_spin_chain(1, n, ed=..., U=..., tD=..., Delta=...)` in the
+  place of `kondo_chain` is an Anderson level on the superconductor.
+- `ysr.spin_chain_on_metal(ns, n, site=[k], Delta=...)` is a chain of spins
+  with one of them on a superconductor, and
+  `ysr.anderson_spin_chain(ns, n, site=k, Delta=...)` has an Anderson level
+  there. `r["E_ysr"]` is then the difference between the lowest energies with
+  an even and an odd number of electrons in the superconductor.
 - `nrestart`: in `subgap_energies`, the number of DMRG solves per sector,
   of which the lowest is kept; a warning names it when
   $|E_{\text{odd}} - E_{\text{even}}|$ is above the quasiparticle gap.
@@ -215,10 +222,20 @@ continuum, as the ED route of `get_stm_spectrum` does.
 - `nz`, `b`: the number of twisted meshes (4) and the broadening in $\xi$ (0.4).
 - `T`: the temperature; at $T>0$ the result is $dI/dV$ with a normal tip.
 
-This needs a `kondo_chain` with a spin 1/2, or a `spin_chain_on_metal` with
-one spin on the superconductor. A lead given by hand (`wilson=(eps, t)`, its
+The same call takes a spin $S>1/2$ with its anisotropy
+(`kondo_chain(S=1, Dz=...)`), an Anderson level on the superconductor
+(`anderson_spin_chain(Delta=...)`), and a chain of spins with two of them on
+the metal, each on a superconductor of its own (`Delta` is a number or one
+value per lead) or both on one (`shared=`). With two spins on the metal `imp`
+picks the one under the tip, 2000 states are kept by default, and the run is
+slower. When only one of the two leads is a superconductor
+(`Delta=[0.02, 0]`), the spectrum has no gap, and the keywords are those of a
+normal metal. A lead given by hand (`wilson=(eps, t)`, its
 onsite energies and hoppings) may have an asymmetric band and runs once, on
-one mesh. For other models, ED of a short chain is the reference.
+one mesh. A chain of larger spins with its end spin on the superconductor is
+`nrgpairing.pairing_spectrum(es, ns=2, S=1, Dz=0.0, Js=0.05, JK=0.4, Delta=0.01)`,
+with `S` and `Dz` one value or one per spin. For other models, ED of a short
+chain is the reference.
 
 ## A ground state of definite parity
 

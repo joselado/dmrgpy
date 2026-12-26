@@ -67,7 +67,8 @@ BLOCK_TOL = 1e-4 # the block Hamiltonian couples two labels by at most this
 
 
 def _layout(fc):
-    """ns (the spin sites) and the sites of the Wilson chain of fc."""
+    """ns (the spin sites, the 2S sites of a kondo_chain of spin S) and the
+    sites of the Wilson chain of fc."""
     imp = list(getattr(fc, "impurity", []))
     wil = getattr(fc, "wilson", None)
     if wil is None:
@@ -80,13 +81,15 @@ def _layout(fc):
     wil = list(wil)
     if wil != list(range(len(imp), len(imp) + len(wil))):
         raise ValueError("nrgmps needs the Wilson chain right after the spins")
-    if len(imp) != 1 and getattr(fc, "spin", None) is not None and \
-            not hasattr(fc, "tip_spin"):
-        raise ValueError("nrgmps needs spins 1/2 on single sites "
-                         "(ysr.spin_chain_on_metal or a spin-1/2 kondo_chain); "
-                         "get_stm_spectrum(submode=\"NRG\") takes a higher "
-                         "spin with head=\"exact\"")
     return len(imp), wil
+
+
+def _anisotropic(fc):
+    """Whether the impurity of fc has a uniaxial anisotropy that breaks the
+    spin rotations (kondo_chain with Dz and S > 1/2; a constant for spin
+    1/2). The flip of all spins stays a symmetry."""
+    return (getattr(fc, "Dz", 0.0) != 0.0
+            and getattr(fc, "spin", None) is not None and fc.spin > 0.5)
 
 
 def head_state(fc, Nf=None, Sz=None):
@@ -97,7 +100,8 @@ def head_state(fc, Nf=None, Sz=None):
     the smallest |2S^z|, which holds a member of the ground multiplet at
     B = 0. Sz="auto" solves every 2S^z from -(ns+1) to ns+1 of the parity
     of Nf and keeps the lowest (the default when the spins are in a
-    field, fc.B_imp != 0). The solve starts from the warm solve of
+    field, fc.B_imp != 0, and for a spin S > 1/2 with an anisotropy, where
+    only 2S^z >= 0 is solved at B = 0). The solve starts from the warm solve of
     ysr._seed_impurity_charge, on both backends, since no term moves
     charge onto a spin site and a sector solve keeps the site charges of
     its start; every solved state is checked to hold one electron
@@ -128,13 +132,15 @@ def head_state(fc, Nf=None, Sz=None):
                 best = (c, e)
         return best
     if Sz is None:
-        Sz = "auto" if getattr(fc, "B_imp", 0.0) != 0.0 else Nf % 2
+        Sz = ("auto" if getattr(fc, "B_imp", 0.0) != 0.0 or _anisotropic(fc)
+              else Nf % 2)
     if isinstance(Sz, str):
         if Sz != "auto":
             raise ValueError("Sz must be an integer (2S^z) or \"auto\", got %r"
                              % (Sz,))
         best = None
-        for s2 in range(-(ns + 1), ns + 2):
+        lowest = -(ns + 1) if getattr(fc, "B_imp", 0.0) != 0.0 else 0
+        for s2 in range(lowest, ns + 2):
             if (Nf - s2) % 2:
                 continue
             c, e = head_state(fc, Nf=Nf, Sz=s2)
@@ -1015,7 +1021,7 @@ def handover_shell(fc, k0, U=0.0, imp=None, export=None, pad_bonds=None,
             flips.append((hb, 1.0))
         if dH is not None: # invariant under the flip at any field
             flips.append((dH, 1.0))
-        if su2 is not False:
+        if su2 is not False and not _anisotropic(fc): # no multiplets there
             exports, su2_info = _head_members(fc, ex, export, pad_bonds)
         if su2_info is not None and su2_info["members"]:
             # the union of the head, its members and their flip images,
@@ -1607,9 +1613,10 @@ def twin_chain(fc, z):
     ysr.spin_chain_on_metal with fc's spins, Js, J_chain, B_imp, tip_spin,
     Wilson length and mesh (fc.wilson_params), and fc's backend, maxm,
     nsweeps, cutoff and noise. A spin-1/2 kondo_chain becomes the
-    spin_chain_on_metal of one spin, the same Hamiltonian, and an
+    spin_chain_on_metal of one spin, the same Hamiltonian, a kondo_chain of
+    a higher spin the kondo_chain with fc's S, Dz, Upen and JH, and an
     anderson_spin_chain the anderson_spin_chain with fc's ed, U and tD."""
-    from .ysr import (spin_chain_on_metal, anderson_spin_chain,
+    from .ysr import (spin_chain_on_metal, anderson_spin_chain, kondo_chain,
                       check_built_hamiltonian)
     check_built_hamiltonian(fc, "submode=\"NRG\" on twisted meshes "
                             "(twin_chain)")
@@ -1625,6 +1632,10 @@ def twin_chain(fc, z):
         c = anderson_spin_chain(ns, len(wil), site=fc.contacts[0],
                                 ed=fc.ed[0], U=fc.U_d[0], tD=fc.tD[0],
                                 Upen=fc.Upen, **common)
+    elif ns > 1 and not hasattr(fc, "tip_spin"): # one spin S on 2S sites
+        del common["Js"]
+        c = kondo_chain(len(wil), J=fc.J_chain, S=fc.spin, Dz=fc.Dz,
+                        Upen=fc.Upen, JH=fc.JH, **common)
     else:
         c = spin_chain_on_metal(ns, len(wil),
                                 site=getattr(fc, "tip_spin", ns - 1),
@@ -1722,13 +1733,21 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
         b_min = nrgspectral.B_MIN
     if adaptive == "auto" and head == "dmrg":
         adaptive = False # not measured at production sizes, see above
-    if adaptive == "auto" and len(set(np.ravel(getattr(
-            fc, "lead_Lambda", 0.0)))) > 1:
+    # one normal lead and one superconducting one: the exact head only
+    leads = [abs(x) for x in getattr(fc, "lead_Delta", ())]
+    hybrid = bool(leads) and min(leads) == 0.0 and max(leads) > 0.0
+    if adaptive == "auto" and (hybrid or len(set(np.ravel(getattr(
+            fc, "lead_Lambda", 0.0)))) > 1):
         adaptive = False # x = z ln(Lambda) is not one variable there
     adaptive = nrgspectral.adaptive_route(adaptive, nz, {},
                                           "get_stm_spectrum")
-    if getattr(fc, "Delta_sc", 0.0) != 0.0:
+    if getattr(fc, "Delta_sc", 0.0) != 0.0 and not (
+            hybrid and head == "exact"):
         raise ValueError("submode=\"NRG\": a normal metal only (Delta = 0)")
+    if hybrid and adaptive:
+        raise ValueError("adaptive=True does not carry the slopes of a "
+                         "pairing; leave it out on a chain with a "
+                         "superconducting lead")
     if q != 0.0 and not getattr(fc, "anderson", None):
         raise ValueError("q= is the direct tunneling of a tip on an Anderson "
                          "level; on a Kondo spin the direct path is U=")

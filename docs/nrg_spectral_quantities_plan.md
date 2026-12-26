@@ -26,9 +26,12 @@ Built, in that order, with the author's picks of the public form:
 
 The guide has a page of its own for these spectra, `nrg-spectra.md`,
 split from `nrg.md` (the pick "New page"). Not built: the even operators
-on the hand-over shell of `nrgmps` (item 2, second step) and the
-superconductor (item 6); both need a design read first, as section 8
-said. Section 9 holds the decisions on the open defaults.
+on the hand-over shell of `nrgmps` (item 2, second step), which needs a
+design read first, as section 8 said. Of the superconductor (item 6), the
+spin spectra of a spin cluster at T = 0 were built on 2026-12-26
+(`spin_spectrum(Delta=)`, `spin_correlations(Delta=)`,
+`docs/development.md`); the pair spectra, fermionic clusters and T > 0 are
+not, and nobody but its author has read that design. Section 9 holds the decisions on the open defaults.
 
 ## 1. What exists
 

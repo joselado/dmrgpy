@@ -7766,3 +7766,52 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   is too short for the sweeps goes to ED by itself.
 - `metts_vev` and `metts_dynamical_correlator` take `njobs>1` on v3, and
   `metts_dynamical_correlator` takes `tdvp_cutoff=` and `tdvp_maxdim=` there.
+
+### Kondo, impurities and STM
+
+These calls raised, or did not exist, and now run. No number of a call that
+ran before has changed.
+
+- `ysr.get_stm_spectrum(submode="NRG")` with a gap takes a spin
+  $S > 1/2$ with its anisotropy, an Anderson level, two superconducting
+  leads, one superconducting and one normal lead, and two spins on one
+  superconductor. It raised for all of them.
+- `ysr.anderson_spin_chain` takes `Delta`, and
+  `ysr.spin_chain_on_metal(shared=)` a nonzero `Delta`. With one level on
+  one superconductor `ysr.subgap_energies`, `parity_ground_state` and the
+  STM spectrum by TASK run as for a Kondo spin.
+- `ysr.get_stm_spectrum` on DMRG with several spins on superconducting leads
+  runs with `expand_bonds=8, expand_rounds="auto"` in the sides order. It
+  raised, and still does for the other orders and submodes.
+- `get_kondo_spectrum(mode="DMRG", submode="TASK")` at a temperature where
+  excited states of the sample are occupied, or on a degenerate ground level
+  without `n_gs` at $T>0$, raised a `ValueError`. On v3 and `"python"` it now
+  sums over the occupied eigenstates, at second and third order, and warns.
+  `julia_live` raises as before.
+- `get_esr_spectrum(mode="DMRG", submode="KRYLOV")` takes a drive with terms
+  on more than one MPS site, such as the spin of a
+  `Spinful_Fermionic_Chain`. It raised `NotImplementedError`.
+- `ysr.get_stm_spectrum(submode="NRG")` with the DMRG head, the default,
+  takes a `kondo_chain` of spin $S > 1/2$. It raised and asked for
+  `head="exact"`.
+- `nrgspectral.stm_spectrum(Lambda=1)` raised `ZeroDivisionError`. It raises
+  a `ValueError`, as `wilsonchain.star_levels` does.
+- `get_kondo_screening` and `get_kondo_cloud` exist on a
+  `Mixed_Spin_Fermion_Chain`, with a spin site of any $S$ as the impurity.
+- `nrgspectral.chain_poles`, `stm_spectrum`, `spin_spectrum` and
+  `spin_correlations` take `S` and `Dz`, one value or one per spin. They held
+  spins 1/2 only.
+- `nrgthermo.kondo_nrg` takes `S` and `Dz`, for the entropy and the moment of
+  a larger spin. It held a spin 1/2 only.
+- `nrgspectral.spin_spectrum` takes `Delta`, the gap of a superconductor, at
+  $T=0$. It was offered on a normal metal only.
+- `ysrtk.surrogate.sector_energies(nstates=)` above 1 runs on
+  `itensor_version="python"`. It raised `NotImplementedError`.
+- `ysr.subgap_energies` and `paritystate.parity_ground_state` take several
+  spins on one superconductor, `spin_chain_on_metal` with one spin on it.
+  They raised a `ValueError`, and still do for `shared=`.
+- `nrgpairing.pairing_spectrum`, `pairing_poles` and `routeb_poles` take `S`
+  and `Dz`, one value or one per spin. They held spins 1/2 only.
+- `ysr.get_stm_spectrum(submode="TASK")` takes a chain of spins with a single
+  superconducting lead, in both orders, and the sector tools take one Anderson
+  level in such a chain. Both raised a `ValueError`.

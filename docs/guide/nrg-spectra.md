@@ -62,6 +62,14 @@ spin obeys it only as $\rho J\to0$: the ratio is 0.90 at $\rho J=0.1$.
 - `ns`, `Js`, `JK`, `B`: the spins, their exchange, their coupling to
   the metal and a field $B\sum_iS^z_i$, as in
   [A chain of spins](nrg.md#a-chain-of-spins).
+- `S`, `Dz`: spins larger than 1/2 and their anisotropy $D_z(S^z)^2$, one
+  value or one per spin.
+- `Delta`: the gap of a superconductor in place of the metal, at $T=0$. The
+  spin keeps the fermion parity, so its spectrum begins at
+  $E_{\text{sub}}+\Delta$, with $E_{\text{sub}}$ the subgap level of the tip
+  (`info["E_sub"]`), and not at $\Delta$. When the metal screens the spin,
+  `info["static"]` is finite, and a free spin keeps its moment in
+  `info["curie"]`.
 - `n`, `Lambda`, `nz`, `keep`: the Wilson chain, the meshes and the states
   kept per site, 400 by default, enough for one spin. Without `n` the
   chain is long enough for the temperature; a chain whose last hopping is
@@ -239,8 +247,8 @@ print(np.max(S["zz"][0])/np.max(S["zz"][1])) # 0.017, q = 0 is weak
 print(info["static"][(0, 1)]["zz"]) # -10.8, the two spins anticorrelated
 ```
 
-- `ns`, `Js`, `JK`, `B`: the spins and their couplings, as in
-  [The spin spectral function](#the-spin-spectral-function); `site`
+- `ns`, `Js`, `JK`, `B`, `S`, `Dz`, `Delta`: the spins and their couplings,
+  as in [The spin spectral function](#the-spin-spectral-function); `site`
   is the spin on the metal, the last one by default.
 - `cur[(i, j)]`, $i\le j$: the components of a spin for the pair, with
   $\chi''_{ji}=\chi''_{ij}$; `cur[(i, i)]` is the spectrum of spin $i$.

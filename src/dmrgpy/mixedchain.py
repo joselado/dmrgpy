@@ -1,6 +1,7 @@
 from .manybodychain import Many_Body_Chain
 from .spinchain import label2site
 from .kondospectrumtk.kondomethod import KondoSpectrumMixin
+from .kondoscreening import KondoScreeningMixin
 from .esrstm import ESRSpectrumMixin
 
 _fermion_labels = ("F", "f", "fermion", "Fermion")
@@ -19,8 +20,8 @@ def get_site_label(label):
     else: raise ValueError("Unrecognized mixed-chain site label "+str(label))
 
 
-class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,ESRSpectrumMixin,
-        Many_Body_Chain):
+class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
+        ESRSpectrumMixin,Many_Body_Chain):
     """
     Chain mixing genuine spin sites and spinful-fermion locations in the
     same chain (e.g. for Kondo-lattice-like models coupling a literal

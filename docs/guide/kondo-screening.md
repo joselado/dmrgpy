@@ -81,7 +81,10 @@ $M_{\text{env}}$ turns positive.
 - `mode="ED"`: the diagnostics are expectation values, so ED gives the
   exact values on a short chain.
 - `imp=`, `bath=` (in `get_kondo_screening`): the impurity and the bath
-  sites, so the call works on any spinful chain.
+  sites, so the call works on any spinful chain. On a
+  `Mixed_Spin_Fermion_Chain` the impurity can be a local moment, a spin site
+  of any $S$, and by default every one of them. A fully screened spin has
+  $2S+1$ equal Schmidt coefficients. `get_kondo_cloud` takes such a spin too.
 
 See `examples/kondo/kondo_screening_field`.
 

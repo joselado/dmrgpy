@@ -257,9 +257,23 @@ that screen the spin on one end only.
   is averaged with equal weights, the limit $T\to 0$
   ([Degenerate ground states](correlator-methods.md#degenerate-ground-states)).
 
-With a superconducting lead the STM spectrum is computed with
-`mode="ED", submode="CVM"`, the correction vector of
-[The methods](correlator-methods.md#the-methods), so only on short
-chains.
+The STM spectrum under one of the end spins is that of
+[Several spins on the metal](spin-chains-metal.md#several-spins-on-the-metal).
+With a superconducting lead the exact NRG gives it
+([The spectrum by NRG](superconductors.md#the-spectrum-by-nrg)), for up to
+two leads and down to energies far below the gap:
+
+```python
+es = np.linspace(-1.5, 1.5, 201)
+es, A = ysr.get_stm_spectrum(hc3, es, submode="NRG", imp=p)
+```
+
+The call warns while the curve still moves with `keep`, the states kept per
+site. Here half of the default moves it by 8% of its peak.
+
+DMRG gives the spectrum of the finite chain with
+`expand_bonds=8, expand_rounds="auto"`, which enlarge the tangent space until
+the spectrum stops changing. This is slow, many minutes on this chain. On a
+short chain `mode="ED", submode="CVM"` is the reference.
 
 The example is `examples/kondo/spin_chain_between_metal_and_superconductor`.

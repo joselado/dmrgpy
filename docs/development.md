@@ -8124,7 +8124,14 @@ $T=0$, and there must be at most `n_gs`-1 of them: at a truncated `maxm`
 the partner of a member is not at zero (1.5e-9 eV on 9 sites at
 `maxm=10`, where the first version refused the average), and one state of
 a doublet with `n_gs=1` is refused. And a pole the spin reaches below the
-state handed over raises, where $T=0$ warns. Below the bound
+state handed over raises, where $T=0$ warns. Since 2026-12-26
+`get_kondo_spectrum` catches the refusal of a warm sample (`WarmSample`) on
+v3 and `"python"` and runs `thermaltask.thermal_task_dIdV`: the lowest
+eigenstates by `get_excited_states` down to the Boltzmann factor `p_cut`,
+one `TaskKondoSpectrum(excited=True)` on each, and the sums of
+`conductance.py` with weights $e^{-e/k_BT}/Z$. The Ritz states of the ground
+state are never populated, since its tangent space does not hold the
+excitations of an excited state. Below the bound
 the route agrees with `mode="ED"` to about that factor (2e-8 on the 3-site
 chain of the guide at 0.5 K and 10 T, 1.7e-4 at a Boltzmann factor of
 1.3e-4, and 1e-9 at saturation with a factor of $e^{-45}$). A chain too
@@ -9087,7 +9094,9 @@ uniform lead (the paper's eq. 2, coupling sqrt(Gamma t), L sites in
 total) on `Spinful_Fermionic_Chain_Native` by default, since at L=40 and
 equal maxm on `"python"` it gave a lower energy and a sum-rule error 16
 times smaller than the interleaved class, at about twice the time.
-`get_kondo_cloud` (on `KondoScreeningMixin`, so on both spinful chains)
+`get_kondo_cloud` (on `KondoScreeningMixin`, so on both spinful chains and on
+the mixed one, where a spin site can be the impurity: `local_moments`, whose
+density matrix is `get_rdm` of that site)
 returns <S_d.S_i>, Sigma(x) (eq. 3), xi_a(L) (eq. 5), the moment and
 <n_d>; `kondo_temperature`/`kondo_length` are eq. 4. S_d.S_i is built as
 Sz Sz + (S+ S- + S- S+)/2, with real coefficients, so the MPO stays real.
@@ -9825,6 +9834,33 @@ on abelian labels at keep 1000; the lean shells of Route B are about
 poles the memory is the pole lists, several GB at keep 1000. The MPS head with a gap
 is phase 7 of the plan (`tests/test_nrg_pairing*.py`).
 
+The other chains of `ysr` on superconducting leads (2026-12-26) take Route
+B on the start shell of `ysrtk/metalnrg.py`: `Metal.delta` holds the real
+pairing of each of the K chains, `start_shell` puts it on the first site of
+each and labels the shell by (Q mod 2, 2Sz), and `nrgpairing._metal_poles`
+adds the later sites with `delta=` per site and
+`env_logz=site_log_partition(eps, delta)`, on the interleaved step for
+K = 2. This serves a spin S > 1/2 with `Dz`, an Anderson level
+(`anderson_spin_chain(Delta=)`), two leads with a gap each, and two spins on
+one superconductor (`shared=F` with `Delta`). Several spins S > 1/2 in a
+chain on one superconductor have no builder in `ysr`; `pairing_spectrum`,
+`pairing_poles` and `routeb_poles` take `S` and `Dz` for them, through
+`nrgspectral._heisenberg_cluster`. `chain_model` returns the
+`Metal` for these and the keywords of `pairing_spectrum` for spins 1/2 on
+one lead, which stay on Route A. An s-wave pairing sum_r c^dag_{r up}
+c^dag_{r dn} keeps its form in any real basis of orbitals, so the even and
+the odd channel of one metal carry the same Delta. The phase of each pairing
+is a gauge also with a level, since a level and its own lead exchange no
+charge with the rest. The mesh, the subgap peaks and the broadening of the
+continuum read the smallest gap. One normal lead next to a superconducting
+one has no gap, so `ysr.get_stm_spectrum` sends it to the route of a metal
+(`metalnrg.exact_poles`, logarithmic broadening), where the sites of the
+second lead carry their pairing and its chain ends at `GAP_STOP` = 0.02 of
+its gap. The bound states below that gap are found by
+the total parity: with different gaps a level between the two gaps is part
+of the continuum. The average over twists is `_twist_average`, shared with
+`pairing_spectrum` (`tests/test_holes_2026_12_26_imp.py`).
+
 A Josephson junction (2026-12-20, the author's request: "different parts
 of a cluster coupled to different superconductors") is Route B with a
 complex pairing and two or three baths: `nrgpairing.junction_poles`,
@@ -9974,7 +10010,7 @@ At fixed rho J the surrogate's E_odd-E_even/Delta goes to a constant as Delta/D 
 
 Arguments. `surrogate_kondo_chain(N, J, Delta, L=None, D, t_b, J12, B, V, wc, fit=)`: L = None means 2 without a fit and the fit's own L with one. A fit passed in must match Delta, D, and L and wc when they are given, or ValueError is raised; before this check a fit at another gap was taken silently (`test_a_fit_made_elsewhere_is_refused`). `sector_energies(fc, sectors=None)` solves (0, 1) at B = 0, and every 2Sz from -(N+1) to N+1 at B != 0. That is 2N+3 warm-started solves on DMRG. With (0, 1) alone a field put E_odd 0.18 Delta off, since the lowest member of the doublet is at 2Sz = -1 (`test_field_solves_both_signs_of_sz`). `Sz_ground` is the smallest |2Sz| within 1e-10 max(1, |E0|) of E0, the rule of `ysr.subgap_energies`. Exact equality picked 2Sz = 2 on a ferromagnetic triplet whose 2Sz = 0 member was 6e-15 higher (`test_degenerate_multiplet_takes_the_smallest_sz`).
 
-Sector solves. Every spin is a native spinful site with the penalty Upen (N-1)^2, so with N spins 2Sz = N + N_bath mod 2. H conserves the charge of each spin site, and a DMRG solve keeps the charges of its start. The v3 sector start (`sector_mps`, a sum of at most 16 random in-sector product states) had no component with all spins singly occupied at four spins. Both sectors stopped at E = +4.40 (L = 1) and +4.52 (L = 2), and at L = 3 the even sector stopped at +4.21 instead of -1.97. `_warm_sector_solve` first solves with a hopping 0.1 Upen between each spin site and its first bath site, then sweeps the true H from that state. `sector_energies` raises if sum_i <(N_i-1)^2> exceeds 1e-6. With a quarter of the sweeps in the warm stage, the odd sector of four spins at L=1 on v3 ended 1.2e-3 above ED instead of 4.7e-4, so the warm stage gets the full nsweeps. That case also converges slowly on v3 for another reason: it needs 80 sweeps for 3e-13 (maxm 256 at 20 sweeps did not help), while `"python"` reaches 1e-8 at 20. At L=3 the same sector is converged at 20 sweeps (N=4: 4e-13 to 80 sweeps; N=6: 2.9e-10). `"python"` excited states inside a sector are refused. They ended Upen and 2 Upen above ED, with one or two spin sites at the wrong charge, since only the first sweep of a fresh ground-state solve mixes noise in.
+Sector solves. Every spin is a native spinful site with the penalty Upen (N-1)^2, so with N spins 2Sz = N + N_bath mod 2. H conserves the charge of each spin site, and a DMRG solve keeps the charges of its start. The v3 sector start (`sector_mps`, a sum of at most 16 random in-sector product states) had no component with all spins singly occupied at four spins. Both sectors stopped at E = +4.40 (L = 1) and +4.52 (L = 2), and at L = 3 the even sector stopped at +4.21 instead of -1.97. `_warm_sector_solve` first solves with a hopping 0.1 Upen between each spin site and its first bath site, then sweeps the true H from that state. `sector_energies` raises if sum_i <(N_i-1)^2> exceeds 1e-6. With a quarter of the sweeps in the warm stage, the odd sector of four spins at L=1 on v3 ended 1.2e-3 above ED instead of 4.7e-4, so the warm stage gets the full nsweeps. That case also converges slowly on v3 for another reason: it needs 80 sweeps for 3e-13 (maxm 256 at 20 sweeps did not help), while `"python"` reaches 1e-8 at 20. At L=3 the same sector is converged at 20 sweeps (N=4: 4e-13 to 80 sweeps; N=6: 2.9e-10). `"python"` excited states inside a sector (`nstates > 1`) were refused until 2026-12-26, since they ended Upen and 2 Upen above ED, with one or two spin sites at the wrong charge. The excited solves of `"python"` now mix noise into their first sweep and look for the levels of another conserved charge, and the levels agree with ED.
 
 With no hopping between the baths (t_b = 0) each block [spin i, bath i] also keeps its fermion parity, and with J12 = 0 its 2Sz_i, and a DMRG solve keeps the block charges of its first sweeps. The hopping stage of `_warm_sector_solve` binds each spin into a singlet with its bath, so it put every block at 2Sz_i = 0. On the free-spin side of the uncoupled dimer (L = 3, Delta = 0.1, J = 0.6 and 0.65) the even ground state has halves 2Sz_i = +-1, and sector 2Sz = 0 came out 2.6e-2 and 5.3e-3 above ED in 18 and 19 of 20 draws on "python" and 10 of 12 on v3, with the parity of the ground state wrong and no warning. Since 2026-12-18 `_sector_solve` reads the block charges off the terms of H (`_block_coupling`: "none" with no term between blocks, "parity" with terms that move no single electron between them, "charge" otherwise) and chooses them before the solve. On "none" the energy of a sector is the least sum over splits of the 2Sz sector energies of the blocks alone, which ED gives exactly for a block of up to `BLOCK_ED_DIM` states (`_block_energies`, `_best_split`, a min-plus sum over the blocks), and the split is pinned by Upen sum_i (2Sz_i - q_i)^2 in the hopping stage and checked after the solve. On "parity" each assignment of block parities the sector allows is pinned in turn by Upen sum_i (1 - p_i P_i)/2 over all blocks but the last, with P_i the product of (1 - 2 n) over the modes of block i, and the lowest solve is kept. A split is not pinned there, since J12 mixes (1, -1) and (-1, 1). The checks on d22 are in `.claude/rules/kondo.md`; a cold sector solve of such a chain is not covered.
 
@@ -11078,6 +11114,24 @@ with <S^z_i><S^z_j> in place of <S^z>^2 in the Curie weight.
 factor 2 of (j, i). `impurity_spin_spectrum(cross=True)` does the same for
 the spins of a fermionic cluster, in `info["cross"]`.
 
+With a gap (2026-12-26). `spin_spectrum(Delta=)` and
+`spin_correlations(Delta=)` go to `nrgpairing.gapped_spin_spectrum`, at
+T = 0 on the symmetric band. The rotation of Route A mixes only the bath
+orbitals and commutes with the spin of each of them, so S^z and S^+ of a
+spin of the cluster are the same operators in the rotated frame, and the
+spectrum is that of the normal rotated chain, with no mirror. A spin keeps
+the fermion parity, so its continuum begins at E_sub + Delta, the lowest
+state of the other parity plus one quasiparticle, and not at Delta. The edge
+is known only after the run, so the poles are binned on a fine mesh in |w|
+(`SPIN_BINS`), and `_gapped_spin_curves` broadens them in
+xi = sqrt((w - E_sub)^2 - Delta^2), the energy of that quasiparticle on the
+Wilson mesh. Below the edge only lines between bound states of one parity
+are left (a Zeeman or an anisotropy splitting, two spins); weight there on
+no level of the last shell is an error and warns. The checks are the dense
+Hamiltonian with the pairing on a short chain, and on a truncated one the
+static susceptibility of the poles against -d<S^z>/dB
+(`tests/test_holes_2026_12_26_imp.py`).
+
 What was checked (`tests/test_nrg_spin_correlations.py`). The
 commutator and both halves of every pair of two and three spins on a
 metal, in a field and at T > 0, against dense ED. A decoupled tail
@@ -11179,8 +11233,8 @@ contact gets `wilson_chain(n, Lambda[k], (-D[k], D[k]), z, mesh)`, one
 chain per distinct metal, and `Delta[k]` is the uniform onsite pairing of
 `kondo_chain` on every site of chain k (real only, and a complex one
 raises: exchange moves no charge in or out of a lead, so the phase of a
-pairing is a gauge, f -> exp(i phi/2) f on that lead). `anderson_spin_chain` passes no
-`Delta`. The int `site` path is untouched and raises on a nonzero `Delta`
+pairing is a gauge, f -> exp(i phi/2) f on that lead), and
+`anderson_spin_chain` takes the same `Delta`. The int `site` path is untouched and raises on a nonzero `Delta`
 or a per-lead `D`/`Lambda`. Per-lead values are stored as `fc.lead_Delta`,
 `fc.lead_D`, `fc.lead_Lambda`, `fc.lead_chains` and `fc.lead_qp_gap`. The
 scalars the other tools read keep their type: `fc.Delta_sc` is the
@@ -11191,21 +11245,27 @@ when they share Lambda (it depends on Lambda and the mesh only), and
 the same metal; otherwise None (of the tools that take these chains, only
 the NRG route reads them, and it takes one chain with no pairing). `subgap_energies` and
 `paritystate.parity_ground_state` assume one impurity on the first
-sites, `ni = 2*fc.spin` of them, and seed and check the charge there;
-on a chain of `_chain_on_metal` those sites are the left lead in the
-sides order, and a 2Sz sector does not fix the parity of each lead, so
-both raise on `ysr.on_metal_leads(fc)`, as does
+sites, `ni = 2*fc.spin` of them, and seed and check the charge there.
+Since 2026-12-26 they also take a chain of spins on one superconductor
+(`ysr.one_superconductor`: one lead under one spin or one level), where the
+total parity is the only one. There they seed and check the charge on `fc.penalized`, and
+the hopping of the seed goes to `fc.bath_sites[0][0]`. Two spins with
+`shared=` are refused: the sector solve on their two channels stops in a
+local minimum that depends on the start, 3e-3 apart on 14 sites.
+With several leads a 2Sz sector does not fix the parity of each lead, so
+both raise, as does on every chain of `ysr.on_metal_leads(fc)`
 `surrogate.sector_energies`, which reads any chain with `fc.impurities` as
-a surrogate one. `on_metal_leads` is true for every such chain except one Kondo spin
-with one chain after it, `spin_chain_on_metal(1, n, site=[0])`, which is
-`kondo_chain` term for term; there `subgap_energies`,
+a surrogate one. `on_metal_leads` is true for every such chain except one
+impurity with one chain after it: `spin_chain_on_metal(1, n, site=[0])`, which
+is `kondo_chain` term for term, and `anderson_spin_chain(1, n)`, a level whose
+charge is free, so that only the 2Sz sector is fixed and the charge is not
+checked. There `subgap_energies`,
 `parity_ground_state` and the TASK STM spectrum agree with ED on v3 and
-`"python"` with pairing (1e-7, 1e-7 and 1e-4 of the peak). Several spins
-on one paired lead are not measured and stay refused, as the int `site`
+`"python"` with pairing (1e-7, 1e-7 and 1e-4 of the peak). The int `site`
 path refuses Delta. Energies resolved by the parity of each lead are not
 implemented. `ysr.refuse_dmrg_on_paired_leads` raises for
 `fc.Delta_sc != 0` on such a chain unless the call resolves to ED
-(`fc.get_mode(mode=mode)`); `ysr.get_stm_spectrum`, `zaverage.stm_poles`
+(`fc.get_mode(mode=mode)`) or is the TASK route of 2026-12-26 below; `ysr.get_stm_spectrum`, `zaverage.stm_poles`
 and `surrogate.get_stm_spectrum` call it before any solve, since
 `stm_poles` reaches TASK without `get_stm_spectrum` (found by the
 read-only review of 2026-11-20). The measurement: on 2 spins with 3 Wilson sites per lead at maxm 256, TASK with
@@ -11213,7 +11273,21 @@ read-only review of 2026-11-20). The measurement: on 2 spins with 3 Wilson sites
 the sides order on both backends (1e-8 at Delta = 0), and plain TASK with
 the tip first in the linear order 1.6e-3 on `"python"` and 0.89 on v3,
 with the ground state exact to 8e-13 and an elastic weight of 1e-25, so
-the cause is in the TASK space and not in the state. Not diagnosed.
+the cause is in the TASK space and not in the state. On 2026-12-26 the v3
+number did not come back, and on another set of couplings the linear order
+stopped in an excited state, 0.036 above the ground state, in 9 of 12 solves
+on both backends (maxm 64 and 256), while the sides order was exact in all
+12. So `get_stm_spectrum` runs TASK on paired leads in the sides order only,
+and only with `expand_rounds="auto"`, whose rounds go on until the curve
+stops moving: below 7e-5 of the peak off ED, where 3 rounds left up to 7e-3.
+It checks the missing weight, and an elastic weight above
+`paritystate.MIXTURE_TOL` warns, since it means a mixture of two parities.
+`stm_poles` and the surrogate route have no curve to stop on and still raise.
+With a single lead (`ysr.one_superconductor`) `get_stm_spectrum` runs TASK in
+both orders, also without `expand_bonds`, where it enlarges a tangent space in
+doubt by itself (`_remedy`). `stm_poles` does not, and raises there too: in a
+field its one-site space misses the final states where a spin away from the
+lead changes, 5e-3 of the peak on 2 spins, with the whole sum rule there.
 The same review found five older defects, fixed the same day. (1)
 `zaverage.stm_poles` skipped the several-bath TASK rules of
 `get_stm_spectrum` also at Delta = 0; both now call
@@ -11289,8 +11363,11 @@ local densities of states at both points, and is exact for any JK_i, Js
 and B. With Js = 0 the correlation
 <S_1.S_2> through a 1D metal (JK = 0.4, 8 sites per channel, maxm 64) is
 +0.20, -0.53, +0.22 and -0.54 at kF R = 1, 2, 3 and 4, converged in maxm to
-3e-3. Not in it: a superconducting shared metal, three or more contacts, and
-spin-orbit coupling in the bath (the matrix Wilson chain of
+3e-3. Since 2026-12-26 `Delta` makes the metal a superconductor: every site
+of both channels carries the same Delta, checked against the lattice with
+the pairing written on its sites
+(`tests/test_holes_2026_12_26_imp.py`), and the exact NRG runs on it. Not in
+it: three or more contacts, and spin-orbit coupling in the bath (the matrix Wilson chain of
 `docs/nrg_ljubljana_methods_plan.md`).
 
 ### 4.8l ESR-STM spectra (`esrstm.py`, `esrtk/`)
@@ -11504,7 +11581,10 @@ The pieces:
   reports the measured errors of every state (`sigma_measured`). On ED the
   Ritz states above `emax` whose residual reaches below it are tested and
   kept as well. A drive with terms
-  on two MPS sites is refused here (P V|m> would be a projection). On 14
+  on two MPS sites (the spin of a spinful fermion on two spin-orbital
+  sites) starts from P V|m>, which can miss a part of V|m>, so the tangent
+  space is then checked and enlarged as for the Kondo spectrum
+  (`_drive_space`), and the call raises when a part stays outside. On 14
   spins at J = 30 GHz, T = 0.05 K it agrees with ED to 1.6e-7 of the peak;
   the speed against the eigenstate route is in the plan's Krylov
   section. There is no closing stage on DMRG: seeding the tangent-space

@@ -27,6 +27,7 @@ import warnings
 import numpy as np
 
 from .. import nrgspectral, nrgsu2, wilsonchain
+from ..nrgthermo import _shifted
 
 MAX_DIM = 2048 # states of the start shell, which is dense
 MAX_CHANNELS = 2 # three chains run in nrgspectral, but on three uncoupled
@@ -41,6 +42,10 @@ KEEP = 2000 # the default states kept of ysr.get_stm_spectrum for K > 1: on
 KEEP_TOL = 0.05 # the change of the curve at keep/2 that warns, K > 1
 
 
+GAP_STOP = 0.02 # next to a normal lead the chain of a superconducting one
+# ends at this fraction of its gap
+
+
 def needed(fc):
     """Whether the exact head of fc is built here: True for every chain
     but spins 1/2 with one Wilson chain after them, whose parameters
@@ -49,6 +54,8 @@ def needed(fc):
     if (getattr(fc, "anderson", None) or getattr(fc, "wilson_params", None)
             is None or getattr(fc, "shared_metal", None) is not None):
         return True
+    if not hasattr(fc, "tip_spin") and getattr(fc, "spin", 0.5) > 0.5:
+        return True # one spin S on 2S sites
     try:
         _layout(fc)
     except ValueError:
@@ -62,7 +69,8 @@ class Metal(object):
     metal; J, one exchange per contact, or levels, one (ed, U, tD) per
     contact; Js, B, Dz; a[c, k], the metal orbital under contact c;
     and chains(n, z) of the K channels. hand holds the chains when they were
-    given by hand (wilson=)."""
+    given by hand (wilson=). delta holds the pairing of each chain, all zero
+    on a normal metal."""
 
     def __init__(self, fc):
         ch = getattr(fc, "channels", None)
@@ -76,6 +84,9 @@ class Metal(object):
                 "ysr.anderson_spin_chain")
         self.Js = float(getattr(fc, "Js", 0.0))
         self.B, self.Dz = float(fc.B_imp), float(getattr(fc, "Dz", 0.0))
+        # the real pairing on every site of each of the K chains
+        self.delta = [float(x) for x in getattr(
+            fc, "lead_Delta", [getattr(fc, "Delta_sc", 0.0)])]
         self.levels, self.J = None, None
         self.K = len(ch)
         self.sites = None # the site of fc of each contact
@@ -136,6 +147,17 @@ class Metal(object):
             raise ValueError("the exact start shell of the NRG would hold %d "
                              "states, above %d; use submode=\"TASK\""
                              % (dim, MAX_DIM))
+
+    @property
+    def gap(self):
+        """The smallest gap of the K chains, 0 when one of them is normal."""
+        return min(abs(x) for x in self.delta)
+
+    @property
+    def coupled(self):
+        """Whether a spin or a level is coupled to its metal."""
+        return any(x != 0.0 for x in (
+            self.J if self.levels is None else [t for _, _, t in self.levels]))
 
     @property
     def symmetric(self):
@@ -215,8 +237,11 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
     contact tip (default model.tip), with U on a spin and q on a level.
     The Jordan-Wigner order is the spins and the levels by label, then
     the Wilson sites; a spin holds no charge. The total S^+ goes with the
-    shell when H keeps the total spin."""
+    shell when H keeps the total spin. With a gap (model.delta) the pairing
+    Delta_k (f^dag_up f^dag_dn + h.c.) is on the first site of every chain k
+    and the labels are (Q mod 2, 2Sz), those of Route B of nrgpairing."""
     tip = model.tip if tip is None else tip
+    mod = 2 if any(x != 0.0 for x in model.delta) else None
     cl = nrgspectral._local_site()
     P4 = np.diag([1.0, -1.0, -1.0, 1.0])
     # (dimension, parity, [(Q, 2Sz)]) of every site
@@ -276,6 +301,9 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
             H = H + tD*(h + h.T)
     for k in range(model.K):
         H = H + eps0[k]*number(f[k])
+        if model.delta[k] != 0.0:
+            pair = f[k][1].T @ f[k][-1].T
+            H = H + model.delta[k]*(pair + pair.T)
     i, w = model.contacts[tip], psi[tip]
     if model.levels is None:
         Sz, Sp = S[i]
@@ -287,9 +315,9 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
     shift = {"up": (1, 1), "dn": (1, -1)}
     labels = [(0, 0)]
     for _, _, loc in sites:
-        labels = [(a + x, b + y) for a, b in labels for x, y in loc]
+        labels = [_shifted(a, x, mod) for a in labels for x in loc]
     info = dict(B=model.B, channels=model.K, U=U, q=q)
-    extra = dict(c2=f[1] if model.K > 1 else None)
+    extra = dict(c2=f[1] if model.K > 1 else None, mod=mod)
     if not model.symmetric:
         return nrgspectral._shell_from_dense(H, labels, f[0], ops, shift,
                                              omega, info=info, **extra)
@@ -306,12 +334,33 @@ def exact_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=800, T=0.0,
     by hand), an NRGSpectrum of nrgspectral.spectral_poles, with chains
     and dz_checks. With one chain the pass ends at the fixed point
     (stop_tol, stop_extra), with several at the end of the chains; at
-    T > 0 at T/100."""
+    T > 0 at T/100.
+
+    Next to a normal lead a second one can be superconducting. Its sites
+    after the first one carry the pairing too (Route B of nrgpairing), and
+    its chain ends where its hopping falls below GAP_STOP of its gap: a
+    site there is a pair of levels at the gap, which nothing couples to the
+    scales below."""
     chains, eps, t, chan, dz, checks = model.chains(n, z, slopes=adaptive)
+    paired = {}
+    if any(x != 0.0 for x in model.delta):
+        from ..nrgpairing import site_log_partition
+        delta = np.asarray(model.delta)[[0]*len(eps) if chan is None
+                                        else chan]
+        keep_site = np.ones(len(eps), dtype=bool)
+        for k in range(model.K):
+            j = np.flatnonzero((np.asarray(chan) == k) & (np.abs(t)
+                               < GAP_STOP*np.abs(delta)))
+            if len(j):
+                keep_site[j[0]:] &= np.asarray(chan)[j[0]:] != k
+        eps, t, delta = eps[keep_site], t[keep_site], delta[keep_site]
+        chan = [c for c, x in zip(chan, keep_site) if x]
+        chains = nrgspectral._used(chains, chan)
+        paired = dict(delta=delta, env_logz=site_log_partition(eps, delta))
     start = start_shell(model, [e[0] for e, _ in chains],
                         omega=model.omega(chains), tip=tip, U=U, q=q)
     kw = dict(keep=keep, T=T, bins_per_decade=bins_per_decade,
-              stop_omega=T/100.0 if T > 0.0 else None)
+              stop_omega=T/100.0 if T > 0.0 else None, **paired)
     if model.K > 1:
         kw.update(step="interleaved", channels=chan)
     elif T == 0.0 and model.hand is None:

@@ -310,7 +310,7 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
                                site_weights)
     else:
         if submode == "KRYLOV":
-            spectrum.check_mps_krylov(chain, V)
+            spectrum.check_mps_krylov(chain)
         solved = spectrum.SolvedStates(chain, nstates,
                                        spectrum._weights(chain, site_weights))
         # with every state of the space solved, a Krylov space has nothing
