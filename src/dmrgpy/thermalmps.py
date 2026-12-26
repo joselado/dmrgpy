@@ -39,6 +39,12 @@ CUT_TOL = 1e-7
 # The error of the average of a non-Hermitian H above which it is warned: the
 # amplitude cut from |L> or |R> over their overlap.
 PAIR_TOL = 1e-3
+# The weight that a cutoff leaves out of |L> and |R>, in units of the cutoff.
+# Measured on 5 and 6 sites with a hopping 8 to 20 times larger to one side:
+# the amplitude lost was 1.6 to 5.5 times the square root of the cutoff
+PAIR_CUTOFFS = 40.0
+# The lowest cutoff that the pair is evolved again with
+PAIR_CUTOFF_MIN = 1e-16
 # Taylor applications per implicit solve above which the implicit grid is
 # taken (thermal.anneal_counts), by backend.
 IMPLICIT_RATIO = {3: 4.0, "python": 8.0}
@@ -213,10 +219,19 @@ def thermal_pair(self, T):
                                   erange=(-width/2, width/2), center=center,
                                   step=1.0, project=project,
                                   every=2*PROJECT_EVERY, verbose=False)
-        L = evolved(h.get_dagger(), np.conj(center))
-        R = evolved(h, center)
-        lost = max(cut_weight(doubled._session.mps_site_arrays(x.cpp_handle),
-                              self.maxm) for x in (L, R))
+        while True:
+            L = evolved(h.get_dagger(), np.conj(center))
+            R = evolved(h, center)
+            cut = max(cut_weight(doubled._session.mps_site_arrays(
+                x.cpp_handle), self.maxm) for x in (L, R))
+            # the cutoff is relative to the states, and the averages to their
+            # overlap; where maxm cuts more, a lower one does not help
+            goal = (PAIR_TOL*abs(L.dot(R)))**2
+            if cut > goal or doubled.cutoff <= max(goal/PAIR_CUTOFFS,
+                                                   PAIR_CUTOFF_MIN):
+                break
+            doubled.cutoff = max(goal/(100*PAIR_CUTOFFS), PAIR_CUTOFF_MIN)
+        lost = cut + PAIR_CUTOFFS*doubled.cutoff
     overlap = abs(L.dot(R))
     if not np.sqrt(lost) <= PAIR_TOL*overlap or not overlap > 1e-6:
         warnings.warn(

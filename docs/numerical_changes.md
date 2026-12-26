@@ -7542,6 +7542,14 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   `T>0` take a non-Hermitian H on v3 and `"python"`, as on ED. They raised
   NotImplementedError. `get_highorder_correlation_matrix(T=T)` takes one on ED
   too.
+  At a small overlap of the left and the right state the pair is evolved again
+  with a lower cutoff. The first version did not, and gave 7.45 for 7.58 without
+  a warning on 5 fermions with a hopping 20 times larger to one side.
+- `Lindblad_Chain.get_spectrum` on DMRG warns when the conserved sector leaves
+  another conserved charge free, as Sz in a sector of Nf. The steady state is
+  the one of the start there. ED warned already.
+- `T=` of a `Lindblad_Chain` whose chain has a non-Hermitian Hamiltonian raises
+  NotImplementedError on ED too. It took the Hermitian part.
 - The thermal averages on DMRG in a conserved sector warn when `maxm` is too
   small, as they do without a sector. The estimate read the empty states that
   the projection on the sector leaves, so it never warned: on 10 fermions at

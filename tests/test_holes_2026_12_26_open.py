@@ -484,3 +484,18 @@ def test_thermal_start_of_a_non_hermitian_chain_is_refused():
     for mode in ("ED", "DMRG"):
         with pytest.raises(NotImplementedError):
             lc.evolve_and_measure(c.Sz[0], nt=2, T=1.0, mode=mode)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_thermal_average_of_a_strongly_non_reciprocal_chain(version):
+    """The left and the right state are nearly orthogonal, with an overlap of
+    4e-3, which amplifies what the cutoff leaves out of them"""
+    n, T = 4, 0.5
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c.set_hamiltonian(sum(
+        8*np.exp(0.3j)*c.Cdag[i]*c.C[i+1] + 0.4*c.Cdag[i+1]*c.C[i]
+        + 0.6*c.N[i]*c.N[i+1] for i in range(n - 1)) + 0.3j*c.N[1])
+    rho = sla.expm(-_dense(c, c.hamiltonian)/T)
+    O = c.N[1] + c.Cdag[1]*c.C[0]
+    exact = np.trace(rho @ _dense(c, O))/np.trace(rho)
+    assert c.vev(O, T=T) == pytest.approx(exact, abs=1e-3)
