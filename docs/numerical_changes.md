@@ -7921,3 +7921,6 @@ the spin does not reach.
   random chains of 4 fermions (-0.7810 for -0.7833). It looks for a lower level
   by imaginary time now, and none of 25 was missed. The call is about 1.4
   times slower.
+- `nh_gs_method="filter"` compares its level with the lowest product state, and
+  asks the imaginary-time route when that is lower. It could return the second
+  level of a chain whose ground state is the vacuum, without a warning.

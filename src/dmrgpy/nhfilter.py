@@ -1245,6 +1245,29 @@ def _resolve_lower(self, kwargs, tol, E, resid, den, info, t0, scales):
     return out
 
 
+def _below_product(self, kwargs, tol, E, den, info, t0, scales):
+    """A certified pair above the lowest product state p of the chain, in
+    Re <p|H|p>: the imaginary-time route is asked, and its pair is returned
+    when it is certified and lower, otherwise None. The random starts of the
+    filter hold a level in a block of few states, as the vacuum of a chain of
+    fermions, with a weight of about one over the dimension, and a level a
+    few hundredths above it converged first with no Ritz value left below
+    (silent in 3 of 24 runs in the record of 2026-12-25). On a non-normal H a
+    product state can lie below every level, and then both routes give the
+    same one."""
+    from .groundstate import _sector_product_bound
+    bound = _sector_product_bound(self)
+    if bound is None or not bound[0] < E.real - max(bound[2], 1e-6 * den):
+        return None
+    info["product_bound"] = bound[0]
+    o = _other_route(self, kwargs, *scales)
+    if (o["exc"] is None and o["truncated"] < tol
+            and o["E"].real < E.real - 1e-6 * den):
+        return _keep_other(self, o, tol, info, t0,
+                           "a lower level than the one of the filter", scales)
+    return None
+
+
 def gs_energy_filter(self, **kwargs):
     """gs_energy() for a non-Hermitian Hamiltonian by the filter
     (nh_gs_method="filter"): ground_pair(), nhdmrg()'s two-sided
@@ -1327,6 +1350,11 @@ def gs_energy_filter(self, **kwargs):
         if info.get("unresolved") is not None:
             out = _resolve_lower(self, kwargs, tol, E, resid,
                                  rscale + abs(E - e_id), info, t0, scales)
+            if out is not None:
+                return out
+        else:
+            out = _below_product(self, kwargs, tol, E, rscale + abs(E - e_id),
+                                 info, t0, scales)
             if out is not None:
                 return out
         if not (resid < tol):

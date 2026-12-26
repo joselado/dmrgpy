@@ -4309,6 +4309,11 @@ returned is a `RuntimeWarning`. The cases, in order:
   than 10 times its residual: its state may mix with that level (on the
   6-site PT chain in a field 5e-5, <Sz_total> = -0.91 to -0.998 for -1 at
   certificates of 2e-5 to 9e-5).
+- The pair is certified and no Ritz value lies below it, but the lowest
+  product state does (`_sector_product_bound`): the random starts can miss a
+  level that lives in a few states, as the vacuum of fermions. The
+  imaginary-time route is asked, and its pair is kept when it is certified and
+  lower.
 - The pair misses the certificate with both runs stalled on one level and
   `maxm` truncating: the pair is kept, and the warning says that `maxm`
   truncates the states and that raising it may lower the residual.

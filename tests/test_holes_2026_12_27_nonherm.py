@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import scipy.linalg as sla
 
-from dmrgpy import fermionchain, spinchain, timedependent
+from dmrgpy import fermionchain, nhfilter, spinchain, timedependent
 from dmrgpy.algebra import kpm
 
 SOLVERS = [("ED", "python"), ("DMRG", "python"), ("DMRG", 3)]
@@ -171,3 +171,26 @@ def test_thermal_density_matrix_of_a_site(mode, version):
     d = sc.get_rdm(i=1, T=0.7, mode=mode)
     assert d[1, 0] == pytest.approx(np.trace(rho @ (x + 1j*y)), abs=1e-6)
     assert d[0, 1] == pytest.approx(np.trace(rho @ (x - 1j*y)), abs=1e-6)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_filter_that_misses_the_vacuum(version, monkeypatch):
+    """The vacuum is the lowest level, at 0, and the filter runs on an H that
+    lifts it by 5, as random starts with no weight on it do"""
+    n = 5
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    t = np.diag(np.ones(n-1), 1) + np.diag(0.8*np.ones(n-1), -1) + 0j
+    t += np.diag(-0.1j*np.arange(n))
+    t -= np.eye(n)*(np.min(np.linalg.eigvals(t).real) - 0.05)
+    h = sum(complex(t[i, j])*c.Cdag[i]*c.C[j]
+            for i in range(n) for j in range(n) if t[i, j] != 0)
+    lift = 5
+    for i in range(n):
+        lift = lift*(1 - c.N[i])
+    run = nhfilter.ground_pair
+    monkeypatch.setattr(nhfilter, "ground_pair",
+                        lambda self, H, **kw: run(self, H + lift, **kw))
+    c.set_hamiltonian(h)
+    c.maxm, c.nh_gs_method = 30, "filter"
+    assert complex(c.gs_energy()) == pytest.approx(0, abs=1e-5)
+    assert c.vev(sum(c.N)).real == pytest.approx(0, abs=1e-4)
