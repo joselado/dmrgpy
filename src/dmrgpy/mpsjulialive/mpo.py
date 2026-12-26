@@ -1,4 +1,5 @@
 from ..multioperator import MO2list
+from ..multioperatortk.staticoperator import StaticOperator
 
 
 def text_mpo(MO):
@@ -53,95 +54,37 @@ def operator_text(MO):
 def get_MPO(MO,MBO,allow_charge=None):
     """Transform a multioperator into a matrix product operator; in a
     sector, allow_charge asks for an operator of that charge
-    (sector.prepare_operator)"""
+    (sector.prepare_operator). An operator of toMPO() is used as it is, on
+    the sites of this chain."""
+    if isinstance(MO,StaticOperator): return MO.on_chain(MBO).cpp_handle
     from . import sector
     MO = sector.prepare_operator(MO,MBO,allow_charge=allow_charge)
     ls = operator_text(MO)
     from .juliasession import Main, to_julia_strvec
-    MPO = Main.toMPO(to_julia_strvec(ls),MBO.jlsites)
-    return MPO
-
-import numpy as np
+    return Main.toMPO(to_julia_strvec(ls),MBO.jlsites)
 
 
-class MPO():
-    """Class for a Julia matrix product operator"""
+class MPO(StaticOperator):
+    """A Julia matrix product operator: the StaticOperator of a julia_live
+    chain, whose handle is the Julia MPO and whose operations are those of
+    session.py. The product is cut at the operator bond dimension mpomaxm,
+    as on v3 and "python", and only the sum at the maxm of the chain."""
     def __init__(self,MO,MBO=None,allow_charge=None):
-        """Initialize, transforming a multioperator into a matrix
-        product operator (of charge allow_charge in a sector, see
-        sector.prepare_operator)"""
-        self.jlmpo = get_MPO(MO,MBO,allow_charge=allow_charge) # store
-        self.MBO = MBO # store
-        self.jlsites = MBO.jlsites # store the sites
-    @classmethod
-    def _from_jlmpo(cls,jlmpo,MBO):
-        """An MPO object around an already-built Julia MPO"""
-        out = cls.__new__(cls)
-        out.jlmpo = jlmpo
-        out.MBO = MBO
-        out.jlsites = MBO.jlsites
-        return out
-    def __mul__(self,v):
-        from ..multioperator import MultiOperator, isnumber
-        from .mps import MPS
-        from ..mps import MPS as SessionMPS
-        from .juliasession import Main
-        if type(v)==MPS or isinstance(v,SessionMPS): # input is an MPS
-            # on this chain's current sites first: a state of another
-            # backend, or of this chain before set_conserved_sector(), met
-            # the MPO with other site indices (mpsinterop.py)
-            from .. import mpsinterop
-            v = mpsinterop.native(self.MBO,v)
-            jlmps = Main.applyoperator(self.jlsites,self.jlmpo,
-                    v.jlmps,self.MBO.maxm,self.MBO.cutoff)
-            return MPS(jlmps,MBO=self.MBO)
-        elif type(v)==MPO: # operator product, v acts first
-            # cut at the operator bond dimension mpomaxm, as v3 and
-            # python do; only the sum uses the wavefunction maxm
-            jlmpo = Main.mult_mpo(self.jlmpo,v.jlmpo,self.MBO.mpomaxm,
-                    self.MBO.cutoff)
-            return MPO._from_jlmpo(jlmpo,self.MBO)
-        elif type(v)==MultiOperator: # input is a multioperator
-            return self*MPO(v,MBO=self.MBO)
-        elif isnumber(v): # scalar rescale, no contraction
-            return MPO._from_jlmpo(Main.scale_mpo(self.jlmpo,complex(v)),
-                    self.MBO)
+        """MO is a MultiOperator, or an operator of toMPO(), which is then
+        taken over with its recipe. allow_charge is get_MPO's."""
+        if isinstance(MO,StaticOperator):
+            self.__dict__.update(MO.on_chain(MBO).__dict__)
+        elif allow_charge is None:
+            StaticOperator.__init__(self,MO,MBO)
         else:
-            raise TypeError("Unrecognized type in __mul__ %s" % (type(v),))
-    def __rmul__(self,v):
-        from ..multioperator import MultiOperator, isnumber
-        if type(v)==MultiOperator: # input is a multioperator
-            return MPO(v,MBO=self.MBO)*self
-        elif isnumber(v): return self*v
-        else: raise TypeError("Unrecognized type in __rmul__ %s" % (type(v),))
-    def __truediv__(self,v): return self*(1./v)
-    def __neg__(self): return (-1)*self
-    def __radd__(self,v): return self + v
-    def __add__(self,v):
-        """Sum of two already-built MPOs, compressed at the chain's maxm
-        and cutoff"""
-        if type(v)!=MPO:
-            if type(v) in (int,float,complex) and v==0: return self # sum([...])
-            raise TypeError("Can only add an MPO to another MPO (got "
-                    +str(type(v))+")")
-        from .juliasession import Main
-        jlmpo = Main.sum_mpo(self.jlmpo,v.jlmpo,self.MBO.maxm,self.MBO.cutoff)
-        return MPO._from_jlmpo(jlmpo,self.MBO)
-    def __sub__(self,v): return self + (-1)*v
-    def get_dagger(self):
-        from .juliasession import Main
-        return MPO._from_jlmpo(Main.dagger_mpo(self.jlmpo),self.MBO)
-    def copy(self):
-        # shallow, as StaticOperator.copy(): no method changes jlmpo in
-        # place, and the chain must stay shared rather than deepcopied
-        from copy import copy as shallow_copy
-        return shallow_copy(self)
-    def __deepcopy__(self,memo): return self.copy()
-    def trace(self):
-        """Full trace of the operator over the Hilbert space"""
-        from .juliasession import Main
-        return complex(Main.trace_mpo(self.jlmpo))
-    def aMb(self,wf1,wf2):
-        """<wf1|M|wf2>, exact, without truncating M|wf2>"""
-        from .juliasession import Main
-        return complex(Main.aMb_mpo(wf1.jlmps,self.jlmpo,wf2.jlmps))
+            from ..groundstate import coefficient_scale
+            from ..multioperatortk.staticoperator import _site_stamp
+            self.MBO = MBO
+            self._handle = get_MPO(MO,MBO,allow_charge=allow_charge)
+            self._stamp = _site_stamp(MBO)
+            self._recipe = None # used at once, never built again
+            self.coefficient_scale,self.constant = coefficient_scale(MO)
+    @property
+    def jlmpo(self):
+        """The Julia MPO, on the current sites of the chain"""
+        return self.cpp_handle

@@ -173,6 +173,14 @@ def random_mps(self):
     return MPS(jlmps,MBO=self)
 
 
+def random_link_mps(self,linkdims):
+    """A normalized random MPS of link dimension `linkdims` on dense sites, a
+    random circuit of ITensorMPS. Its law does not change under an orthogonal
+    rotation of one site, so the average of |psi><psi| is the identity over
+    the dimension of the chain (manybodydos.py)."""
+    return MPS(Mainjl.dmrg_start_state(self.jlsites,int(linkdims)),MBO=self)
+
+
 def start_linkdims(self):
     """Link dimension of a fresh solve's start: min(maxm, bond_ramp_start),
     the first maxdim the "python" and v3 backends build their own random

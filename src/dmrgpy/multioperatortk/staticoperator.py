@@ -1,11 +1,13 @@
 # library for immutable operators: they can act over a wavefunction,
 # and (see __add__/__sub__/__neg__/__mul__/__truediv__ below) support
-# direct-sum/scalar algebra with each other on itensor_version 2, 3
-# and "python" (julia_live has its own MPO class, mpsjulialive/mpo.py).
+# direct-sum/scalar algebra with each other on every MPS backend
+# (julia_live through the subclass of mpsjulialive/mpo.py, whose session
+# is mpsjulialive/session.py).
 # A product of two of them is the operator product, self*v with v acting
 # first, as for MultiOperators.
 
 from ..mps import MPS
+from ..mpsalgebra import handle_of,session_of,state_of
 from copy import copy as _shallow_copy
 
 
@@ -29,7 +31,10 @@ def _walk(recipe,step):
 
 def _site_stamp(chain):
     """What an MPO handle is tied to: the session, and the site set it had
-    (Many_Body_Chain._site_epoch, a conserved sector has its own)"""
+    (Many_Body_Chain._site_epoch, a conserved sector has its own). On
+    julia_live, which has no session, the site set itself."""
+    if chain.itensor_version=="julia_live":
+        return (chain.jlsites,0)
     return (chain._session,getattr(chain,"_site_epoch",0))
 
 
@@ -46,11 +51,11 @@ def _build(recipe,chain):
     truncated as it was when the operator was made, and not at the present
     maxm: an operator first read in a solve at a small maxm would keep the
     truncation of that solve."""
-    from ..mpsalgebra import push_sweep_params
-    s = chain._session
+    from ..mpsalgebra import push_sweep_params,session_of
+    s = session_of(chain)
     if s is None:
         raise ValueError("an operator built with toMPO() needs a chain that "
-                "runs on itensor_version 2, 3 or \"python\", and this chain "
+                "runs on an MPS backend, and this chain "
                 "has no such session now (itensor_version=%r); build the "
                 "operator again with toMPO()" % (chain.itensor_version,))
     def step(node,handles):
@@ -59,7 +64,7 @@ def _build(recipe,chain):
             m,cut,mpom = node[-3:]
             s.set_sweep_params(m,chain.nsweeps,cut,chain.noise)
             s.set_mpomaxm(mpom)
-        if kind=="terms": return s.build_operator(node[1].to_terms())
+        if kind=="terms": return _build_terms(chain,s,node[1])
         if kind=="product": return s.multiply_operators(*handles)
         if kind=="sum": return s.sum_operators(*handles)
         if kind=="scale": return s.scale_operator(handles[0],node[2])
@@ -67,6 +72,13 @@ def _build(recipe,chain):
         raise RuntimeError("unknown step %r of an operator" % (kind,))
     try: return _walk(recipe,step)
     finally: push_sweep_params(chain) # the chain's own values again
+
+
+def _build_terms(chain,session,MO):
+    """The MPO of a MultiOperator, which julia_live builds from the names
+    and the other backends from the terms with their strings"""
+    if chain.itensor_version=="julia_live": return session.build_operator(MO)
+    return session.build_operator(MO.to_terms())
 
 
 def _sector_trace(chain,arrays):
@@ -120,7 +132,7 @@ class StaticOperator():
         """Init, takes as input a multioperator and the MBO"""
         from ..groundstate import coefficient_scale
         self.MBO = MBO # store the many-body object
-        self._handle = MBO._session.build_operator(MO.to_terms())
+        self._handle = _build_terms(MBO,session_of(MBO),MO)
         self._stamp = _site_stamp(MBO)
         self._recipe = ("terms",MO)+_truncation(MBO)
         self.coefficient_scale,self.constant = coefficient_scale(MO)
@@ -208,16 +220,16 @@ class StaticOperator():
         # the session truncates at the values it was last sent, so send
         # the chain's first (mpsalgebra.push_sweep_params)
         from ..mpsalgebra import push_sweep_params
-        if type(v)==MPS: # input is an MPS
+        if type(v)==MPS or hasattr(v,"jlmps"): # input is an MPS
             # a state of another backend, session or storage becomes one of
             # the chain the operator was built on (mpsinterop.native)
             from .. import mpsinterop
             A = self.cpp_handle # refuses a chain with no session
             v = mpsinterop.native(self.MBO,v)
             push_sweep_params(self.MBO)
-            handle = self.MBO._session.apply_pure_operator(A,v.cpp_handle)
-            return MPS(self.MBO,cpp_handle=handle).copy()
-        elif type(v)==StaticOperator: # input is an MPO
+            handle = session_of(self.MBO).apply_pure_operator(A,handle_of(v))
+            return state_of(self.MBO,handle).copy()
+        elif isinstance(v,StaticOperator): # input is an MPO
             v = v.on_chain(self.MBO)
             A,B = self.cpp_handle,v.cpp_handle
             # (A1+c1)(A2+c2): the non-constant part is A1A2+c2A1+c1A2
@@ -225,17 +237,17 @@ class StaticOperator():
             s2,c2 = v.coefficient_scale,v.constant
             known = None not in (s1,c1,s2,c2)
             push_sweep_params(self.MBO) # the product truncates at mpomaxm
-            return self._with(self.MBO._session.multiply_operators(A,B),
+            return self._with(session_of(self.MBO).multiply_operators(A,B),
                     s1*s2+abs(c1)*s2+abs(c2)*s1 if known else None,
                     c1*c2 if known else None,
                     ("product",self._recipe,v._recipe)
                     +_truncation(self.MBO))
         elif type(v)==MultiOperator: # input is a multioperator
-            return self*StaticOperator(v,self.MBO)
+            return self*type(self)(v,self.MBO)
         elif isnumber(v): # scalar rescale, no contraction/bond growth
             s,c = self.coefficient_scale,self.constant
             A = self.cpp_handle
-            return self._with(self.MBO._session.scale_operator(A,complex(v)),
+            return self._with(session_of(self.MBO).scale_operator(A,complex(v)),
                     None if s is None else abs(complex(v))*s,
                     None if c is None else complex(v)*c,
                     ("scale",self._recipe,complex(v)))
@@ -244,7 +256,7 @@ class StaticOperator():
     def __rmul__(self,v):
         from ..multioperator import MultiOperator, isnumber
         if type(v)==MultiOperator: # input is a multioperator
-            return StaticOperator(v,self.MBO)*self
+            return type(self)(v,self.MBO)*self
         elif isnumber(v): return self*v
         else: raise TypeError("Unrecognized type in __rmul__ %s" % (type(v),))
     def __truediv__(self,v): return self*(1./v)
@@ -267,23 +279,22 @@ class StaticOperator():
             # built from all the terms, which is exact: the sum of two MPOs
             # is truncated relative to its norm, and next to a large
             # constant that norm hides the other terms
-            return StaticOperator(self.multioperator()+v,self.MBO)
-        if type(v)!=StaticOperator:
+            return type(self)(self.multioperator()+v,self.MBO)
+        if not isinstance(v,StaticOperator):
             raise TypeError("Can only add a StaticOperator, a MultiOperator "
                     "or a number to a StaticOperator (got "+str(type(v))+")")
         v = v.on_chain(self.MBO)
         A,B = self.cpp_handle,v.cpp_handle
-        if not hasattr(self.MBO._session,"sum_operators"):
+        if not hasattr(session_of(self.MBO),"sum_operators"):
             raise NotImplementedError("MPO sum is not implemented for "
-                    "this backend yet (itensor_version 2, 3 and "
-                    "'python' support it, 'julia_live' doesn't)")
+                    "this backend yet")
         s1,c1 = self.coefficient_scale,self.constant
         s2,c2 = v.coefficient_scale,v.constant
         known = None not in (s1,c1,s2,c2)
         # the MPO sum truncates at the session's maxm and cutoff
         from ..mpsalgebra import push_sweep_params
         push_sweep_params(self.MBO)
-        return self._with(self.MBO._session.sum_operators(A,B),
+        return self._with(session_of(self.MBO).sum_operators(A,B),
                 s1+s2 if known else None,c1+c2 if known else None,
                 ("sum",self._recipe,v._recipe)+_truncation(self.MBO))
     def __sub__(self,v): return self + (-1)*v
@@ -291,7 +302,7 @@ class StaticOperator():
     def get_dagger(self):
         c = self.constant
         A = self.cpp_handle
-        return self._with(self.MBO._session.hermitian_operator(A),
+        return self._with(session_of(self.MBO).hermitian_operator(A),
                 self.coefficient_scale,
                 None if c is None else complex(c).conjugate(),
                 ("dagger",self._recipe))
@@ -316,7 +327,7 @@ class StaticOperator():
         """The trace over the space of the chain: the sector alone when the
         chain has one, as on ED"""
         A = self.cpp_handle
-        session = self.MBO._session
+        session = session_of(self.MBO)
         if getattr(self.MBO,"conserved_sector",None):
             if self.MBO.itensor_version=="python":
                 from ..pyitensor.task import mpo_arrays
@@ -328,5 +339,5 @@ class StaticOperator():
         A = self.cpp_handle
         wf1 = mpsinterop.native(self.MBO,wf1)
         wf2 = mpsinterop.native(self.MBO,wf2)
-        return self.MBO._session.overlap_aMb_operator(
-                wf1.cpp_handle,A,wf2.cpp_handle)
+        return session_of(self.MBO).overlap_aMb_operator(
+                handle_of(wf1),A,handle_of(wf2))

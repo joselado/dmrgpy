@@ -49,10 +49,36 @@ def _julia_mps(self,jlmps):
     return JMPS(jlmps,MBO=self)
 
 
+def session_of(self):
+    """The session of the chain, or the object that stands for it on
+    julia_live, which has none (mpsjulialive/session.py)"""
+    if self.itensor_version=="julia_live":
+        from .mpsjulialive.session import Session
+        return Session(self)
+    return self._session
+
+
+def handle_of(wf):
+    """The backend's own MPS inside a state of a chain"""
+    return wf.jlmps if _is_julia(wf) else wf.cpp_handle
+
+
+def state_of(self,handle):
+    """The state of this chain around an MPS of its backend"""
+    if self.itensor_version=="julia_live": return _julia_mps(self,handle)
+    return mps.MPS(self,cpp_handle=handle)
+
+
+def terms_of(self,MO):
+    """A MultiOperator as session_of(self) takes it: its terms with their
+    strings, and the MultiOperator itself on julia_live"""
+    return MO if self.itensor_version=="julia_live" else MO.to_terms()
+
+
 def _julia_mpo(self,A):
     """The Julia MPO of an operator: a julia_live MPO object is used as it
     is, anything else is converted to a MultiOperator and built"""
-    if hasattr(A,"jlmpo"): return A.jlmpo
+    if hasattr(A,"jlmpo"): return A.on_chain(self).jlmpo
     from .multioperator import obj2MO
     from .mpsjulialive.mpo import get_MPO
     return get_MPO(obj2MO(A),self)
@@ -220,10 +246,7 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     lower bound.
 
     On itensor_version=3 and "python" an imaginary dt, without nt and nt0,
-    takes the Chebyshev expansion instead (mpsalgebratk/chebexp.py).
-
-    On julia_live the steps are second-order Taylor ones, nt0 of them, or
-    nt (1000 by default) per unit of bandwidth."""
+    takes the Chebyshev expansion instead (mpsalgebratk/chebexp.py)."""
     if not self.is_hermitian(h):
         raise ValueError("exponential_dmrg needs a Hermitian operator "
                 "(the sub-step count is set from its bandwidth, which is "
@@ -237,16 +260,6 @@ def exponential_dmrg(self,h,wfa,dt=1.0,nt=None,nt0=None,erange=None):
     if nt0 is not None and int(nt0)<1:
         raise ValueError("nt0 must be >= 1, got "+repr(nt0))
     tau = complex(dt) # exp(tau*h)|wfa>, the sign of dt included
-    if _is_julia(wfa): # mpsjulialive/mpsalgebra.jl's exponential
-        from .mpsjulialive.juliasession import Main
-        if nt0 is None:
-            nt = 1000 if nt is None else nt
-            nt0 = int(h.get_bandwidth(self)*nt)
-            if nt0<1: nt0 = nt # a degenerate solve of the band
-        jlmps = Main.exponential(_julia_mpo(self,h),wfa.jlmps,tau,int(nt0),
-                int(self.maxm),int(max(self.maxm,self.mpomaxm)),
-                float(self.cutoff),self.jlsites)
-        return _julia_mps(self,jlmps)
     if tau==0.: return wfa.copy()
     from .groundstate import coefficient_scale
     from .multioperatortk.staticoperator import symbolic
@@ -339,13 +352,11 @@ def overlap_aMb_dmrg(self,wf1,A,wf2):
     # the states on this chain first, whatever its backend: a julia_live
     # state on a v3 chain went to the Julia branch below and raised; a
     # StaticOperator converts them to its own chain in A.aMb
-    if type(A)!=StaticOperator:
-        wf1,wf2 = mpsinterop.native(self,wf1),mpsinterop.native(self,wf2)
+    if isinstance(A,StaticOperator): return A.aMb(wf1,wf2)
+    wf1,wf2 = mpsinterop.native(self,wf1),mpsinterop.native(self,wf2)
     if _is_julia(wf1): # exact <wf1|A|wf2>, mpsjulialive/mpsalgebra.jl's aMb
         from .mpsjulialive.juliasession import Main
         return Main.aMb(wf1.jlmps,_julia_mpo(self,A),wf2.jlmps)
-    if type(A)==StaticOperator:
-        return A.aMb(wf1,wf2) # converts to the chain of the operator
 #        return wf1.dot(A*wf2) # workaround
     else: # the operator is built on this chain's current sites
         return overlap_aMb_dmrg_MO(self,wf1,A,wf2)
@@ -469,6 +480,7 @@ def push_sweep_params(self):
     at maxm=8 on a chain set back to 64 (<wf|H^2|wf> 72% off on v3 and
     50% on "python", 12 sites; 2026-12-10 hole hunt). Every entry that
     truncates calls this first."""
+    if self.itensor_version=="julia_live": return # it takes them per call
     m,cut = arithmetic_params(self)
     s = self._session
     s.set_sweep_params(m,self.nsweeps,cut,self.noise)
@@ -479,7 +491,8 @@ def push_sweep_params(self):
 class truncation_override():
     """Inside the block the MPS arithmetic of the chain (MPS sums,
     StaticOperator*MPS, MPO sums and products) truncates at maxm and
-    cutoff instead of the chain's, on the session backends; on exit the
+    cutoff instead of the chain's, on the session backends (julia_live
+    reads it in mpsjulialive/session.py only); on exit the
     previous values are in force and sent to the session again. For the
     routes that need another bond dimension for a while: the correction
     vector at cvm_maxm, the block Davidson product with the cap lifted.

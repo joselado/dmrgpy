@@ -19,7 +19,8 @@
 # ddmrg.jl, and not through ProjMPO or ITensorMPS's alternating_update,
 # whose internals change between versions. x carries link indices of its
 # own (sim), so an environment between x and psi contracts only the site
-# indices. Dense sites only: the Python side refuses a conserved sector.
+# indices. In a conserved sector the same contractions run on block sparse
+# tensors.
 
 using ITensors
 using ITensorMPS
@@ -94,8 +95,9 @@ end
 # One two-site sweep of x, a right and a left half sweep, in place (see
 # the header). x has its orthogonality centre on site 1 on entry and on
 # exit. The mixed environments are built only when d0 is not zero.
+# discarded, a Ref, is increased by the discarded weights of the splits.
 function implicit_sweep!(x, psi, H, a0, c0, b0, d0, maxdim, cutoff, tol,
-		krylov, maxiter)
+		krylov, maxiter; discarded = nothing)
 	n = length(x)
 	mixed = d0 != 0
 	one_ = ITensor(1.0)
@@ -126,8 +128,9 @@ function implicit_sweep!(x, psi, H, a0, c0, b0, d0, maxdim, cutoff, tol,
 		end
 		theta = implicit_local_solve(heff, rhs, x[i] * x[i + 1], a0, c0, tol,
 			krylov, maxiter)
-		replacebond!(x, i, theta; maxdim = maxdim, cutoff = cutoff,
+		spec = replacebond!(x, i, theta; maxdim = maxdim, cutoff = cutoff,
 			ortho = ortho, which_decomp = "svd")
+		discarded === nothing || (discarded[] += truncerror(spec))
 	end
 	for i in n:-1:3
 		extend!(RH, RM, RO, i + 1, i)

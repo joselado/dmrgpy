@@ -82,13 +82,19 @@ def initialize():
     files += ["clik.jl"] # CLIK-MPS seeded starts and expansion; uses only ITensors/ITensorMPS
     files += ["implicit.jl"] # implicit imaginary-time steps and sweep
                               # linear solves; uses only ITensors/ITensorMPS
+    files += ["resolvent.jl"] # the resolvent sweeps of CVM_explicit, on
+                              # implicit.jl's sweep
+    files += ["evolver.jl"] # the same steps by half-sweeps with carried
+                             # environments, for nhlevels.py; uses
+                             # implicit.jl's local solve
     # ITensorNHDMRG.jl is a copy in this folder (ITensorNHDMRG/UPSTREAM.md),
     # since its compat entry refuses ITensorMPS 0.4. It is included as a
     # file, so that its own include() calls resolve next to it, and before
     # get_gs.jl and nhdmrg.jl, which load it with using .ITensorNHDMRG.
     Main.include(os.path.join(path,"ITensorNHDMRG","ITensorNHDMRG.jl"))
     for name in files: # loop over files
-        Main.seval(open(path+"/"+name).read()) # execute this file
+        with open(os.path.join(path,name)) as f: source = f.read()
+        Main.seval(source) # execute this file
 
 
 initialize() # initialize all the functions

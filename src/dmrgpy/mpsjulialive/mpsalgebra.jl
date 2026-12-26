@@ -7,12 +7,12 @@ function aMb(a,M,b)
 end
 
 
-# The complex conjugate of every site tensor. With dense indices dag is
-# conj; with QN indices it also flips the arrows, which is what a bra
-# needs. inner(conj_mps(x),y) is then the bilinear sum_i x_i y_i, the
-# product pyitensor's and mpscpp3's BiCGSTAB use.
+# The complex conjugate as a state: the elements conjugated and the arrows of
+# the QN indices as they are, where dag flips them. inner(conj_mps(x),y) is
+# then the bilinear sum_i x_i y_i, the product pyitensor's and mpscpp3's
+# BiCGSTAB use.
 function conj_mps(psi)
-	return dag(psi)
+	return MPS([conj(psi[i]) for i in eachindex(psi)])
 end
 
 function applyoperator(sites,A,psi0,maxdim,cutoff; alg = "densitymatrix")
@@ -83,32 +83,6 @@ function summps(psi1,psi2,maxdim,cutoff)
 	# (bicgstab.jl) is the same sum, for the same reason.
 	return truncate(add(psi1,psi2;alg="directsum");maxdim=maxdim,cutoff=cutoff)
 end
-
-
-
-# exp(tau*H)|psi>, as nt0 steps of the second-order Taylor operator
-# E = 1 + z H + z^2/2 H^2 with z = tau/nt0. The same construction as
-# pyitensor/chain.py::_custom_exp and mpscpp3's custom_exp, so that the
-# three backends agree at equal nt0. E is built exactly (direct sums) and
-# then compressed at a relative cutoff of 1e-28, which drops only
-# roundoff: the identity dominates the weight of E, and at the chain's
-# own cutoff the z^2/2 H^2 term, about z^2 of it, is discarded once nt0
-# is large (measured on 8 sites at nt0=4000 and cutoff 1e-16: <H> drifted
-# by 1.9e-4 over t=1). Every MPS application is truncated at maxdim and
-# the chain's cutoff.
-function exponential(H,psi,tau,nt0,maxdim,mpomaxdim,cutoff,sites)
-	z = tau/nt0 # small step
-	iden = identity_mpo(sites) # identity operator
-	H2 = apply(H,H;maxdim=mpomaxdim,cutoff=1e-28) # H^2
-	E = add(iden,z*H,(0.5*z*z)*H2;alg="directsum")
-	E = truncate(E;maxdim=mpomaxdim,cutoff=1e-28)
-	for i=1:nt0
-		psi = apply_op(E,psi,maxdim,cutoff)
-	end
-	return psi
-end
-
-
 
 
 function overlap(wf1,wf2)
