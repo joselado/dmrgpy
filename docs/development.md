@@ -8973,7 +8973,9 @@ uniform lead (the paper's eq. 2, coupling sqrt(Gamma t), L sites in
 total) on `Spinful_Fermionic_Chain_Native` by default, since at L=40 and
 equal maxm on `"python"` it gave a lower energy and a sum-rule error 16
 times smaller than the interleaved class, at about twice the time.
-`get_kondo_cloud` (on `KondoScreeningMixin`, so on both spinful chains)
+`get_kondo_cloud` (on `KondoScreeningMixin`, so on both spinful chains and on
+the mixed one, where a spin site can be the impurity: `local_moments`, whose
+density matrix is `get_rdm` of that site)
 returns <S_d.S_i>, Sigma(x) (eq. 3), xi_a(L) (eq. 5), the moment and
 <n_d>; `kondo_temperature`/`kondo_length` are eq. 4. S_d.S_i is built as
 Sz Sz + (S+ S- + S- S+)/2, with real coefficients, so the MPO stays real.

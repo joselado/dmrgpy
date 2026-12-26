@@ -7516,3 +7516,5 @@ ran before has changed.
   `Spinful_Fermionic_Chain`. It raised `NotImplementedError`.
 - `nrgspectral.stm_spectrum(Lambda=1)` raised `ZeroDivisionError`. It raises
   a `ValueError`, as `wilsonchain.star_levels` does.
+- `get_kondo_screening` and `get_kondo_cloud` exist on a
+  `Mixed_Spin_Fermion_Chain`, with a spin site of any $S$ as the impurity.

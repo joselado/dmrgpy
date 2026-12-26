@@ -143,10 +143,15 @@ def _dot(self, i, j):
     are sites or lists of sites, whose spins are summed"""
     sp = lambda k: self.Cdagup[k]*self.Cdn[k]
     sm = lambda k: self.Cdagdn[k]*self.Cup[k]
+    kind = getattr(self, "kind", None) # of a Mixed_Spin_Fermion_Chain
     out = None
     for a in np.atleast_1d(i):
         for b in np.atleast_1d(j):
             a, b = int(a), int(b)
+            if kind is not None and "spin" in (kind[a], kind[b]):
+                t = self.SS(a, b)
+                out = t if out is None else out + t
+                continue
             t = self.Sz[a]*self.Sz[b] + 0.5*(sp(a)*sm(b) + sm(a)*sp(b))
             out = t if out is None else out + t
     return out
@@ -182,7 +187,8 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
     layout the chain stores: imp to every site of fc.impurity (to its
     first one when fc.channels has several, one per level, as the
     two-level anderson_chain), and lead to fc.channels[0] (else every
-    other orbital) without the impurity sites.
+    other orbital) without the impurity sites. On a Mixed_Spin_Fermion_Chain
+    imp can be spin locations, by default every one of them.
     On a chain in a Gaussian basis (set_gaussian_basis), lead lists
     original orbitals, measured through the rotation, and imp must be
     fixed orbitals, so the numbers are those of the site basis. a is a
@@ -205,7 +211,8 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
       nd     <n_d>, summed over the impurity sites"""
     ch = getattr(self, "channels", None)
     if imp is None:
-        imps = [int(i) for i in getattr(self, "impurity", [0])]
+        from .kondoscreening import default_impurity
+        imps = [int(i) for i in default_impurity(self)]
         if ch is not None and len(ch) > 1:
             imps = imps[:1] # one level per channel: the level of channel 0
     else:

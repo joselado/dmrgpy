@@ -211,3 +211,66 @@ def test_esr_krylov_with_a_drive_on_two_sites():
     b = chain().get_esr_spectrum(f, mode="DMRG", submode="KRYLOV",
                                  nstates=8, **kw)[1]
     assert np.max(np.abs(a - b)) < 1e-4*np.max(np.abs(a))
+
+
+def _moments(labels, version, J=0.8, phase=0.4, B=0.0):
+    """Spins and electrons in a row: SU(2) symmetric exchange between
+    neighbours of different kind, hopping between electrons, across a spin
+    too, and a tilted field on the last location."""
+    c = mixedchain.Mixed_Spin_Fermion_Chain(labels, itensor_version=version)
+    n, h = len(labels), 0
+    el = [i for i in range(n) if labels[i] == "F"]
+    for i, j in zip(el[:-1], el[1:]):
+        t = np.exp(1j*phase)*(c.Cdagup[i]*c.Cup[j] + c.Cdagdn[i]*c.Cdn[j])
+        h = h - t - t.get_dagger()
+    for i in range(n - 1):
+        if labels[i] != labels[i+1]:
+            h = h + J*c.SS(i, i+1)
+    for i in el:
+        h = h + 2.0*c.Nup[i]*c.Ndn[i] - 1.0*c.Ntot[i]
+    h = h + B*(c.Sx[n-1] + 0.5*c.Sy[n-1] + 0.3*c.Sz[n-1])
+    c.set_hamiltonian(h)
+    c.maxm, c.nsweeps, c.cutoff = 64, 20, 1e-14
+    return c
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_the_screening_of_two_local_moments(version):
+    """A spin 1/2 and a spin 1 next to electrons in a tilted field: rho of
+    each gives every moment <S_a> and <S_a S_b> of its spin, M_n is
+    4<Sz Sz_n> and the default impurity is both spins."""
+    c = _moments(["F", "1/2", "F", "1"], version, B=0.4)
+    r = c.get_kondo_screening()
+    vev = lambda op: complex(c.vev(op, mode="ED"))
+    for l, (i, S) in enumerate([(1, 0.5), (3, 1.0)]):
+        m = np.arange(S, -S - 1, -1)
+        sp = np.diag(np.sqrt(S*(S + 1) - m[1:]*(m[1:] + 1)), 1)
+        mats = [(sp + sp.T)/2, (sp - sp.T)/2j, np.diag(m)]
+        ops = [c.Sx[i], c.Sy[i], c.Sz[i]]
+        for a in range(3):
+            assert abs(np.trace(r["rho"][l] @ mats[a]) - vev(ops[a])) < 1e-6
+            for b in range(3):
+                x = np.trace(r["rho"][l] @ mats[a] @ mats[b])
+                assert abs(x - vev(ops[a]*ops[b])) < 1e-6
+        assert np.sum(r["schmidt"][l]**2) == pytest.approx(1.0, abs=1e-9)
+        assert r["M_imp"][l] == pytest.approx(4*vev(ops[2]*ops[2]).real,
+                                              abs=1e-6)
+        ref = [4*vev(ops[2]*c.Sz[j]).real for j in (0, 2)]
+        assert r["M_n"][l] == pytest.approx(ref, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_the_cloud_of_a_local_moment(version):
+    """A spin 1/2 at the end of a lead of three electrons is a singlet: the
+    cloud closes its sum rule, every correlation is that of ED, and the
+    Schmidt coefficients are two equal values."""
+    c = _moments(["1/2", "F", "F", "F"], version)
+    r = c.get_kondo_cloud()
+    ref = [complex(c.vev(c.SS(0, i), mode="ED")).real for i in (1, 2, 3)]
+    assert r["SdSi"] == pytest.approx(ref, abs=1e-6)
+    assert r["SdSd"] == pytest.approx(0.75, abs=1e-9)
+    assert r["sum_rule"] == pytest.approx(0.0, abs=1e-6)
+    s = c.get_kondo_screening()
+    assert s["M_imp"] == pytest.approx(1.0, abs=1e-9)
+    assert s["M_env"] == pytest.approx(-1.0, abs=1e-6)
+    assert s["schmidt"] == pytest.approx([0.5**0.5]*2, abs=1e-6)
