@@ -380,6 +380,34 @@ def test_the_import_at_cutoff_zero_keeps_the_bond():
         assert s.vev(s.hamiltonian, wf=p).real == pytest.approx(e, abs=1e-5)
 
 
+@needs_v3
+def test_a_bond_state_of_no_weight_does_not_stop_the_import():
+    """|up up down down> with one more bond state of zero weight, whose
+    charge the bond left of it does not reach once the sweep back has
+    dropped its own partner of rounding weight. About one dense v3 ground
+    state in 25 of the test above has one."""
+    sc = spinchain.Spin_Chain([2]*4, itensor_version=3)
+    sc.set_hamiltonian(sum(sc.Sz[i]*sc.Sz[i+1] for i in range(3)))
+    sc.set_conserved_sector(Sz=0)
+    from dmrgpy.pyitensor.grading import Grading
+    from dmrgpy.pyitensor.sites import SiteX
+    g = Grading(SiteX(list(sc.sites)), [("Sz", 0)])
+    # the bonds carry the charge of the sites on their left; the second state
+    # of the middle bond, charge -2, has no partner left of it
+    up, dn = 0, 1
+    arrs = [np.zeros(s) for s in ((1, 2, 1), (1, 2, 2), (2, 2, 1), (1, 2, 1))]
+    arrs[0][0, up, 0] = arrs[1][0, up, 0] = arrs[2][0, dn, 0] = 1.0
+    arrs[3][0, dn, 0] = 1.0
+    labels = [np.array([[1]]), np.array([[2], [-2]]), np.array([[1]])]
+    mpsinterop._drop_unreached(g, arrs, labels, g.site_q)
+    assert [len(x) for x in labels] == [1, 1, 1]
+    wit = mpsinterop._witnesses(g, labels, g.site_q, 4)
+    p = mpsinterop._wrap(sc, sc._session.mps_from_graded_arrays(
+        [a.astype(complex) for a in arrs], wit))
+    assert [sc.vev(sc.Sz[i], wf=p).real for i in range(4)] == pytest.approx(
+        [0.5, 0.5, -0.5, -0.5], abs=1e-12)
+
+
 def test_v2_states_stay_in_their_session():
     if not cppext.available(2):
         pytest.skip("needs the compiled mpscpp2 extension")

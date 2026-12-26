@@ -1947,7 +1947,10 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     # weight, and a TASK space that lost a tenth of the sum rule raises
     check = on_task and bath_task_guard(fc, imp, plain, "get_stm_spectrum")
     check = check or paired
+    # with neither pad_bonds nor expand_bonds TASK enlarges its space itself,
+    # and warns when the weight is still missing
     if (on_task and nbath <= 1
+            and not (plain and kwargs.get("pad_bonds") is None)
             and Jc is not None and np.all(np.asarray(Jc) == 0)
             and not (kwargs.get("expand_bonds") is not None
                      and _two_rounds_or_more(kwargs.get("expand_rounds", 1)))):

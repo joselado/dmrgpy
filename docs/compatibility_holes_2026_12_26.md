@@ -60,6 +60,11 @@ These calls gave a number before, with no warning, and the number was wrong.
   too, depended on the random start on DMRG (0, 0.57 or 1 for the density of one
   spin). It warns now, as on ED.
 
+One change of the night was itself a wrong number, found by the tests that were
+there before. The new parity sectors took the noise floor of v3 away on a Kondo
+chain at fixed Nf, and 12 sites ended 3.6e-4 too high. It is repaired and has
+its own test.
+
 ## Left open
 
 - **Electron on an empty chain.** The default TDVP on an interleaved chain of

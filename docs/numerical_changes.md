@@ -7847,3 +7847,13 @@ the spin does not reach.
 - `atom.get_spinflip` and `atom.get_orbital_cotunneling` with `mode="DMRG"` and
   no `submode` run TASK averaged over the ground level, the quantity of the ED
   default. They raised a `ValueError`, and still do at `T>0`.
+- `ysr.get_stm_spectrum(submode="TASK")` with its default keywords at $J=0$
+  gives the ED spectrum (since 2026-12-25) and no longer warns that it is
+  incomplete. The warning stays for one round of `expand_bonds` or an integer
+  `pad_bonds`.
+
+### States between backends
+
+- `import_mps(wf, project=True)` of a dense ground state into a sector of v3 or
+  `julia_live` raised a `RuntimeError` for about one state in 25 at `cutoff=0`
+  (24 spins, `maxm=16`). The state has the same overlap as on `"python"` now.

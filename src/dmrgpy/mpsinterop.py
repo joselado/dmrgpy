@@ -344,7 +344,25 @@ def _graded_arrays(chain, arrays, project):
         arrs.append(arr)
         if i < n:
             labels.append(g._labels(right))
-    return _host(arrs), _witnesses(g, labels, g.site_q, n)
+    arrs = [np.asarray(a) for a in _host(arrs)]
+    _drop_unreached(g, arrs, labels, g.site_q)
+    return arrs, _witnesses(g, labels, g.site_q, n)
+
+
+def _drop_unreached(g, arrs, labels, site_q):
+    """Take out, in place, the bond states whose charge no state left of
+    them reaches. Their column is zero, so the state does not change. The
+    backward sweep of the grading leaves some when the only state left of
+    them had a weight at rounding (a dense v3 state at cutoff 0)."""
+    prev = np.zeros_like(g.target)
+    for j in range(len(labels)):
+        key = g.wrap_key(g._key(prev)[:, None] + g._key(site_q[j])[None, :])
+        keep = np.isin(g._key(labels[j]), key)
+        if not keep.all():
+            arrs[j] = arrs[j][:, :, keep]
+            arrs[j + 1] = arrs[j + 1][keep]
+            labels[j] = labels[j][keep]
+        prev = labels[j]
 
 
 def _sector_from_arrays(chain, arrays, project):

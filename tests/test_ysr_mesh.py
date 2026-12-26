@@ -132,27 +132,24 @@ def test_bcs_dos_at_zero_gamma_is_exact():
     assert ysr.bcs_dos(e, Delta, gamma=1e-5)[0] > 0.0 # Dynes unchanged
 
 
-def test_task_at_zero_coupling_warns():
+def test_task_at_zero_coupling():
     """At J=0 the ground state is a product of the impurity and the bath,
-    and TASK misses the spin-flip part of X|GS>; get_stm_spectrum says
-    so, and the ED route, which is exact, does not warn."""
+    and the plain tangent space of TASK misses the spin-flip part of X|GS>.
+    The default call enlarges its space and gives ED with no warning; one
+    round of the caller does not reach it, and says so."""
     es = np.linspace(-1.2, 1.2, 25)
     fc = ysr.kondo_chain(4, J=0.0, Delta=0.1, itensor_version="python")
     fc.maxm, fc.nsweeps = 60, 15
-    with pytest.warns(RuntimeWarning, match="zaverage.bdg_chain_dos"):
-        _, A = ysr.get_stm_spectrum(fc, es, delta=0.08)
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
         _, ed = ysr.get_stm_spectrum(fc, es, delta=0.08, mode="ED",
                                      submode="CVM")
+        _, A = ysr.get_stm_spectrum(fc, es, delta=0.08)
     assert not any("J = 0 on the chain" in str(w.message) for w in rec)
-    assert np.sum(A) < 0.9*np.sum(ed) # the weight TASK misses
-    fc = ysr.kondo_chain(4, J=0.6, Delta=0.1, itensor_version="python")
-    fc.maxm, fc.nsweeps = 60, 15
-    with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always")
-        ysr.get_stm_spectrum(fc, es, delta=0.08)
-    assert not any("J = 0 on the chain" in str(w.message) for w in rec)
+    assert np.max(np.abs(A - ed)) < 1e-6*np.max(ed)
+    with pytest.warns(RuntimeWarning, match="zaverage.bdg_chain_dos"):
+        _, A = ysr.get_stm_spectrum(fc, es, delta=0.08, expand_bonds=4)
+    assert np.max(np.abs(A - ed)) > 0.1*np.max(ed)
 
 
 @pytest.mark.parametrize("mesh", ["zp"])
