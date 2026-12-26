@@ -271,7 +271,7 @@ def test_julia_warm_ramp_keeps_the_start(version):
     assert int(warm_dims[0]) >= floor # the warm one does not
     def two_sweeps(warm):
         e, _ = Main.get_gs_dmrg(H, Main.copy(psi0), nsweeps=2, cutoff=1e-12,
-                                maxm=64, ishermitian=True, noise=0.0,
+                                maxm=64, noise=0.0,
                                 ramp=True, ramp_start=10, ramp_fraction=0.5,
                                 ramp_decay=0.1, warm=warm)
         return float(np.real(e))

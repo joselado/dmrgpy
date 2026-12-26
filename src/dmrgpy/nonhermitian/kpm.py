@@ -68,7 +68,7 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
                 "\"julia_live\" so far, got "+str(self.itensor_version))
     from .. import multioperator
     # routes to NH-DMRG and sets self.wf0/self.nh_left_wf, or returns the
-    # stored pair; on julia_live through mpsjulialive/groundstate.py
+    # stored pair
     e0 = self.gs_energy()
     psir = self.wf0
     psil = getattr(self,"nh_left_wf",None)
@@ -85,10 +85,7 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
                 "and this chain has none: its state was set with set_gs(), "
                 "set_initial_wf() or gs_energy(wf0=...), which give a right "
                 "state only. Solve the biorthogonal pair with NH-DMRG "
-                "instead, restart() and then gs_energy(). On julia_live a "
-                "solve whose left and right vectors came for two "
-                "eigenvalues tied in the real part keeps no left one "
-                "either; break the tie in H")
+                "instead, restart() and then gs_energy()")
     # gs_energy_nhdmrg() renormalizes wf0=psir.normalize() to unit norm but
     # leaves nh_left_wf at nhdmrg()'s own <psil|psir>=1 scale, so the two
     # no longer satisfy <psil|psir>=1 together - restore that biorthogonal

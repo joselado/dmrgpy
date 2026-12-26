@@ -25,8 +25,7 @@ needs the transposed one (2026-11-15 audit, finding 3).
 The optimization targets the eigenvalue with the smallest real part --
 the same "ground state" convention used by the pre-existing MPS Arnoldi
 route for non-Hermitian Hamiltonians (mpsalgebra's mode="GS"), which is
-now only a fallback for backends without a session (julia_live keeps its
-own path in groundstate.py).
+now only a fallback for backends without NH-DMRG.
 """
 
 import math

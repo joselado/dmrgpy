@@ -5,19 +5,20 @@
 # turn mirrors mpscpp3/chain_session.h's Chain::excited_states().
 
 function excited_state_dmrg(H,wfs,psi0,weight,nsweeps,cutoff,maxm;
-		noise=0.0)
+		noise=0.0,krylovdim=12)
 	# make_sweeps/run_quiet are defined in get_gs.jl, loaded earlier by
 	# juliasession.py's initialize() -- shared rather than a third
 	# copy-pasted Sweeps-construction+stdout-silencing block.
 	sweeps = make_sweeps(nsweeps,maxm,cutoff; noise=noise)
 	run_quiet() do
-		dmrg(H,wfs,psi0,sweeps;weight=weight)
+		dmrg(H,wfs,psi0,sweeps;weight=weight,
+			eigsolve_krylovdim=krylovdim)
 	end
 end
 
 
 function excited_states_dmrg(H,psi0_gs,n,weight,sites,nsweeps,cutoff,maxm,
-		linkdims; noise=0.0, states=nothing)
+		linkdims; noise=0.0, states=nothing, krylovdim=12)
 	# whole n-state loop runs in one Julia call, same design as
 	# kpm.jl/tdvp.jl -- one new random-start warm state per additional
 	# excited state, deflated against every wavefunction found so far
@@ -33,7 +34,7 @@ function excited_states_dmrg(H,psi0_gs,n,weight,sites,nsweeps,cutoff,maxm,
 		psi0 = states === nothing ? dmrg_start_state(sites,linkdims) :
 			sector_start_state(sites,states,linkdims)
 		e1,psi1 = excited_state_dmrg(H,wfs,psi0,weight,nsweeps,cutoff,maxm;
-			noise=noise)
+			noise=noise,krylovdim=krylovdim)
 		push!(wfs,psi1)
 	end
 	# re-evaluate exact <wf|H|wf> for every state (including the ground

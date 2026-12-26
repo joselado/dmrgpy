@@ -22,7 +22,7 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     Hop = MPO(H,MBO=self)
     from .juliasession import Main as Mainjl
     from .mps import start_linkdims
-    from . import sector
+    from . import groundstate, sector
     # inside a conserved sector every start is a random MPS in the sector,
     # around sector.py's in-sector product state, since ITensors builds no
     # random QN MPS without one; dmrg() then keeps each state there
@@ -33,7 +33,9 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     # file-backend keyword excited.py's docstring describes)
     energies_jl,wfs_jl = Mainjl.excited_states_dmrg(Hop.jlmpo,wf0.jlmps,
             int(n),weight,self.jlsites,self.nsweeps,self.cutoff,self.maxm,
-            int(start_linkdims(self)),noise=sector.fresh_noise(self)[0],states=plan)
+            int(start_linkdims(self)),noise=sector.fresh_noise(self)[0],
+            states=plan,
+            krylovdim=groundstate.KRYLOVDIM_EXCITED)
     from .mps import MPS
     wfs = [MPS(w,MBO=self) for w in wfs_jl]
     if self.excited_gram_schmidt:

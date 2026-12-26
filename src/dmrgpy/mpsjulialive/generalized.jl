@@ -104,7 +104,7 @@ function get_gs_generalized(H, A, psi0; nsweeps = 10, cutoff = 1e-8,
 		sweeps = make_sweeps(1, maxm, cutoff; noise = noise_i, taper = false)
 		Heff = shifted_mpo(H, A, lam)
 		_e, psi = run_quiet() do
-			dmrg(Heff, psi, sweeps)
+			dmrg(Heff, psi, sweeps; eigsolve_krylovdim = 5) # as get_gs_dmrg
 		end
 		a_psi = real(inner(psi', A, psi))
 		check_metric_norm(a_psi, "get_gs_generalized")
