@@ -56,6 +56,9 @@ These calls gave a number before, with no warning, and the number was wrong.
   finite one, for example 0.228 sites for an Ising chain in a field at T = 20.
 - `gs_energy_generalized()` with a non-Hermitian H on 2 sites of v3 left the
   averages of the ground state of H, 0.401 for 0.581.
+- The steady state of a Lindblad chain in a sector of Nf, when Sz is conserved
+  too, depended on the random start on DMRG (0, 0.57 or 1 for the density of one
+  spin). It warns now, as on ED.
 
 ## Left open
 
