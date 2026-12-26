@@ -86,9 +86,9 @@ def test_overlap_matches_python(D):
     assert f[3] == pytest.approx(f["python"], abs=1e-6)
 
 
-def test_overlap_across_backends_raises():
-    with pytest.raises(ValueError):
-        _tfim(1.5, 1, 3).overlap(_tfim(1.5, 1, "python"))
+def test_overlap_across_backends():
+    assert _tfim(1.5, 1, 3).overlap(_tfim(1.5, 1, "python")) == (
+        pytest.approx(1.0, abs=1e-8))
 
 
 def _scaled(ic, factor):

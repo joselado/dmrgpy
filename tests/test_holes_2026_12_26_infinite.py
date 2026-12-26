@@ -136,6 +136,40 @@ def test_cluster_ising_chain(version, method, n_uc):
                 _cluster_band(g, q), abs=1e-3)
 
 
+@pytest.mark.parametrize("sites", [[2], [0, 0]])
+def test_fidelity_of_states_of_different_solvers(sites):
+    """Two Ising chains and two dimerized chains of fermions, solved by any
+    backend and solver: the fidelity per site is the product of the cosines of
+    half the angle between the two pseudospins at every k."""
+    k = 2 * np.pi * (np.arange(2000) + 0.5) / 2000
+    n = len(sites)
+
+    def terms(x):
+        if n == 1:
+            return [(-4.0, [("Sx", 0), ("Sx", 1)]), (-2 * x, [("Sz", 0)])]
+        return [(t, [("Cdag", a), ("C", b)]) for t, i in ((1.0, 0), (x, 1))
+                for a, b in ((i, i + 1), (i + 1, i))]
+
+    def angle(x):
+        return np.angle(x - np.exp(1j * k) if n == 1
+                        else 1 + x * np.exp(1j * k))
+    exact = np.exp(np.mean(np.log(np.abs(
+        np.cos((angle(1.5) - angle(2.5)) / 2)))) / 2)
+    chains = []
+    for version, method in (("python", "vumps"), ("python", "idmrg"),
+                            (3, "vumps"), (3, "idmrg")):
+        if version in VERSIONS:
+            ic = _chain(sites, terms(1.5), version, 24)
+            ic.gs_method = method
+            chains.append(ic)
+    other = _chain(sites, terms(2.5), "python", 24)
+    # an error of the state is quadratic in the first line, linear in the others
+    for ic in chains:
+        assert ic.overlap(chains[0]) == pytest.approx(1.0, abs=1e-7)
+        assert ic.overlap(other) == pytest.approx(exact, abs=1e-6)
+        assert other.overlap(ic) == pytest.approx(exact, abs=1e-6)
+
+
 @pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize("reach", [1, 2])
 def test_one_start_at_a_bond_dimension_above_that_of_the_state(version, reach):

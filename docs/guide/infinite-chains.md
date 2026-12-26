@@ -387,7 +387,7 @@ f = ict.overlap(flipped)                     # fidelity per site, 0 to 1
 - `overlap(other)`: the fidelity per site, 1 for the same state, the
   infinite-chain version of [Fidelity susceptibility](fidelity.md). On a
   fermionic chain two states that differ by the total fermion parity count
-  as the same state.
+  as the same state. The two chains may use different solvers and backends.
 - `summps(other)`: the direct sum. It is refused for two normalized states,
   which every solved chain has, since a cat state has no uniform MPS.
 

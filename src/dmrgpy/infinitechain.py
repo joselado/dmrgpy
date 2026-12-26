@@ -77,6 +77,7 @@ The readers and the excitations follow along on both backends:
   even though the per-site reader could answer it.
 """
 
+import math
 import warnings
 
 import numpy as np
@@ -2110,18 +2111,21 @@ class Infinite_Many_Body_Chain:
 
     def _compatible_state(self, other, caller):
         """`other`'s stored pyitensor state, after checking it can be
-        combined with this chain's: same backend, same gs_method (the two
-        store different tensor shapes), same unit cell."""
+        combined with this chain's: same unit cell and, except for overlap,
+        same backend and same gs_method (the two store different tensor
+        shapes)."""
         if not isinstance(other, Infinite_Many_Body_Chain):
             raise TypeError(
                 "Infinite_Many_Body_Chain.{}: other must be an "
                 "Infinite_Many_Body_Chain, got {!r}".format(caller, type(other)))
-        if other.itensor_version != self.itensor_version:
+        other._refuse_julia_live(caller)
+        same = caller != "overlap"
+        if same and other.itensor_version != self.itensor_version:
             raise ValueError(
                 "Infinite_Many_Body_Chain.{}: the two chains use different "
                 "backends ({!r} and {!r})".format(
                     caller, self.itensor_version, other.itensor_version))
-        if other.gs_method != self.gs_method:
+        if same and other.gs_method != self.gs_method:
             raise ValueError(
                 "Infinite_Many_Body_Chain.{}: the two chains use different "
                 "gs_method ({!r} and {!r}); their states are stored in "
@@ -2140,8 +2144,8 @@ class Infinite_Many_Body_Chain:
         return SiteX(list(self.site_types))
 
     def _cell_parities(self, n_cell):
-        """The diagonals of the fermion parity on the tensors that overlap
-        compares, or None on a chain without fermionic sites: of the whole
+        """The diagonals of the fermion parity on the tensors of a
+        cell, or None on a chain without fermionic sites: of the whole
         grouped cell under gs_method="vumps", of each of the n_cell sites
         under gs_method="idmrg"."""
         from .pyitensor.idmrg_excitations import cell_parity
@@ -2151,6 +2155,23 @@ class Infinite_Many_Body_Chain:
         if self.gs_method == "vumps": return [whole]
         return [np.real(np.diag(sites_uc.site_type(k % self.n_uc + 1)
                                 .matrix("F"))) for k in range(n_cell)]
+
+    def _overlap_cell(self, state):
+        """The tensors (left, physical, right) of `state`, one per unit cell
+        with its sites grouped, the first site slowest."""
+        if self.gs_method == "vumps":
+            return [state.AL]
+        from .pyitensor import idmrg
+        cell, n = idmrg._correlator_cell(state)
+        out = []
+        for k in range(0, n, self.n_uc):
+            A = idmrg._as_lpr(cell[k])
+            for B in cell[k + 1:k + self.n_uc]:
+                B = idmrg._as_lpr(B)
+                A = np.tensordot(A, B, axes=([2], [0])).reshape(
+                    A.shape[0], -1, B.shape[2])
+            out.append(A)
+        return out
 
     def overlap(self, other):
         """The fidelity per site of two infinite chains on the same unit
@@ -2176,51 +2197,34 @@ class Infinite_Many_Body_Chain:
         the parity exchanges, with the same averages of every operator
         that conserves it, so they are one state of the fermions.
 
-        itensor_version="python" and 3, both gs_method. Under
-        gs_method="idmrg" the two
-        gauge-consistent cells are compared; under gs_method="vumps" the
-        two grouped left-canonical tensors AL (of the grouped cell, see
-        apply_operator). Both chains must have the same gs_method and the
-        same unit cell (ValueError otherwise). Works on the chains
-        apply_operator/summps return too."""
+        itensor_version="python" and 3, both gs_method, and the two chains
+        may differ in both: a state is compared as the tensors of its grouped
+        unit cells. Both chains must have the same unit cell (ValueError
+        otherwise). Works on the chains apply_operator/summps return too."""
         self._refuse_julia_live("overlap")
         state_a = self._python_state("overlap")
         state_b = self._compatible_state(other, "overlap")
         from .pyitensor import idmrg
-        if self.gs_method == "idmrg":
-            cell_a, n_a = idmrg._correlator_cell(state_a)
-            cell_b, n_b = idmrg._correlator_cell(state_b)
-            if n_a != n_b:
-                raise ValueError(
-                    "Infinite_Many_Body_Chain.overlap: the two states tile "
-                    "cells of different lengths ({} and {})".format(n_a, n_b))
-            n_sites = n_a   # one physical site per cell tensor
-        else:
-            # VUMPS: the grouped supersite tensor AL is a one-site periodic
-            # cell of n_uc physical sites
-            cell_a, cell_b = [state_a.AL], [state_b.AL]
-            if state_a.AL.shape[1] != state_b.AL.shape[1]:
-                raise ValueError(
-                    "Infinite_Many_Body_Chain.overlap: grouped physical "
-                    "dimension mismatch ({} and {})".format(
-                        state_a.AL.shape[1], state_b.AL.shape[1]))
-            n_a, n_sites = 1, self.n_uc
-        parity = self._cell_parities(n_a)
+        from .pyitensor.idmrg_excitations import cell_parity
+        cell_a, cell_b = self._overlap_cell(state_a), other._overlap_cell(state_b)
+        n = math.lcm(len(cell_a), len(cell_b))  # iDMRG at n_uc=1 has two cells
+        cell_a = cell_a * (n // len(cell_a))
+        cell_b = cell_b * (n // len(cell_b))
+        parity = cell_parity(self._pyitensor_sites(), self.n_uc)
         # The spectral radius for the two self-overlaps as well: the
         # fixed-point solvers refuse a tied dominant eigenvalue, which the
         # iDMRG state of a symmetry-broken phase (a cat of the two ordered
         # states) has, while the fidelity itself is well defined there.
         rad_ab = _transfer_spectral_radius(
-            idmrg._transfer_chain(cell_a, n_a, bra_list=cell_b))
-        rad_aa = _transfer_spectral_radius(idmrg._transfer_chain(cell_a, n_a))
-        rad_bb = _transfer_spectral_radius(idmrg._transfer_chain(cell_b, n_a))
+            idmrg._transfer_chain(cell_a, n, bra_list=cell_b))
+        rad_aa = _transfer_spectral_radius(idmrg._transfer_chain(cell_a, n))
+        rad_bb = _transfer_spectral_radius(idmrg._transfer_chain(cell_b, n))
         if parity is not None:
-            flipped = [idmrg._as_lpr(B)*parity[k][None, :, None]
-                       for k, B in enumerate(cell_b)]
+            flipped = [B * parity[None, :, None] for B in cell_b]
             rad_ab = max(rad_ab, _transfer_spectral_radius(
-                idmrg._transfer_chain(cell_a, n_a, bra_list=flipped)))
+                idmrg._transfer_chain(cell_a, n, bra_list=flipped)))
         f = rad_ab/np.sqrt(rad_aa*rad_bb)
-        return float(f**(1.0/n_sites))
+        return float(f**(1.0/(n * self.n_uc)))
 
     def summps(self, other, cutoff=None, maxdim=None):
         """The direct sum |self> + |other> of two infinite chains on the

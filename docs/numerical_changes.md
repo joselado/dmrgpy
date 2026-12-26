@@ -7511,6 +7511,8 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - On `"python"`, VUMPS with `vumps_nrestarts=1` and a `maxm` above the bond
   dimension that the state needs goes on with random starts. It could
   raise RuntimeError in every run, where v3 gave the energy.
+- `overlap` of two infinite chains takes chains of different backends and of
+  different `gs_method`, which raised ValueError.
 - The thermal averages and the quench of an infinite chain work on blocks as
   long as the couplings, and not on whole cells. A cell of more than 64 states
   raised NotImplementedError. The value of an operator is the mean over all the
