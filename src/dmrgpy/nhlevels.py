@@ -536,6 +536,7 @@ LOW_TOL = 0.1
 LOW_MAX = 3     # such values, the lowest ones
 LOW_DTS = (2., 2., 5., 5., 12., 12., 25., 25.)  # resolvent steps, times u
 LOW_NSNAP = 6   # states of them in the Rayleigh-Ritz
+LOWER_STARTS = 2  # new starts when NH-DMRG ends above the imaginary-time value
 
 
 def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
@@ -569,13 +570,24 @@ def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
     missed, found = [], (snaps, pick)
     for p in cands:
         state = _combine(self, ritz_states, p[2])
-        for _ in range(2):
+        rounds, switched = 2, False
+        while rounds > 0:
+            rounds -= 1
             states = _implicit_steps(self, Hop, handle_of(state), betas,
                                      LOW_NSNAP, shift=complex(p[0]))
             if states is None: return snaps, pick, low
             pairs = _rayleigh_ritz(states, H)
             p = min(pairs, key=rel)
-            if rel(p) < 0.1 * cert_tol: break
+            # A value below the pick can show up only here, next to the
+            # better converged level above the pick that was followed. It is
+            # the one that matters, and it gets two rounds of its own,
+            # once.
+            new = [q for q in pairs if cert_tol <= rel(q) < REFINE_TOL
+                   and below(q)] if not switched and not below(p) else []
+            if new:
+                p = min(new, key=rel)
+                rounds, switched = 2, True
+            elif rel(p) < 0.1 * cert_tol: break
             state = _combine(self, states, p[2])
         good = [q for q in pairs if rel(q) < cert_tol and below(q)]
         if good:
@@ -726,6 +738,29 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     return complex(E), psil, psir
 
 
+def _lower_pair(self, H, tol, E, pair, certificate):
+    """The pair (E2, psil, psir) of NH-DMRG, which meets the tolerance, or a
+    lower one. NH-DMRG converges to an excited level at times, with a residual
+    of zero. When the imaginary-time value E, whose own pair missed the
+    tolerance, lies below E2, the route runs again from new starts, and the
+    first pair that meets the tolerance below E2 is taken. Without one the
+    pair of NH-DMRG is returned with a warning that names E."""
+    rscale, e_id = _scale(H)
+    def lower(x): return x.real < pair[0].real - tol * (rscale + abs(x - e_id))
+    if not lower(E): return pair
+    for _ in range(LOWER_STARTS):
+        try: new = ground_pair(self, H, cert_tol=tol)
+        except (RuntimeError, np.linalg.LinAlgError): continue
+        if lower(new[0]) and certificate(*new) < tol: return new
+    import warnings
+    warnings.warn("gs_energy: the level returned, %s, meets the tolerance %g, "
+                  "but the imaginary-time route found %s below it, which does "
+                  "not; it may be the lowest level; consider raising maxm "
+                  "(now %d)" % (complex(pair[0]), tol, complex(E), self.maxm),
+                  RuntimeWarning, stacklevel=4)
+    return pair
+
+
 def gs_energy_imaginary_time(self, **kwargs):
     """gs_energy() for a non-Hermitian Hamiltonian by the imaginary-time
     route (nh_gs_method="imaginary_time"): ground_pair(), nhdmrg()'s
@@ -780,7 +815,9 @@ def gs_energy_imaginary_time(self, **kwargs):
         truncated2 = self._nh_last_truncated
         if truncated2 is None: truncated2 = resid2
         if truncated2 < tol:  # NH-DMRG's pair passes, the route's test
-            return fnh.store_nh_pair(self, E2, psil2, psir2)
+            return fnh.store_nh_pair(self, *_lower_pair(
+                self, H, tol, E, (E2, psil2, psir2),
+                lambda *x: fnh._certificate(Hc, Hcd, up, rscale, e_id, *x)))
         # Both miss: the pair of smaller backward error is kept, the
         # residual per unit norm of each state (fnh.backward_error). The
         # certificate carries a factor sqrt(kappa), so on an ill-conditioned

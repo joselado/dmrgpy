@@ -89,6 +89,12 @@ below.
   told apart, and a higher one passes the certificate
   (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
   `::test_level_of_a_chain_with_strong_loss`).
+- `_resolve_low` follows also a value below the pick that shows up only while
+  another level is refined, once, and a certified pair of NH-DMRG that lies above
+  the imaginary-time value is not taken before that route ran again from new
+  starts (`nhlevels._lower_pair`). A residual of zero does not say that the level
+  is the lowest: 1 run in 150 of the chain above gave a higher one, silently
+  (`test_implicit_evolver.py::test_level_of_nh_dmrg_above_the_imaginary_time_one`).
 - In a conserved sector `gs_energy()` takes the same route, with the states
   kept in the sector by the charge labels of their bonds on `"python"`
   (`implicitevol.Evolver(grading=)`) and by the QN blocks on v3. Do NOT take it

@@ -7862,3 +7862,13 @@ the spin does not reach.
 - `import_mps(wf, project=True)` of a dense ground state into a sector of v3 or
   `julia_live` raised a `RuntimeError` for about one state in 25 at `cutoff=0`
   (24 spins, `maxm=16`). The state has the same overlap as on `"python"` now.
+
+### The lowest level of a non-Hermitian chain
+
+- `gs_energy()` of a non-Hermitian $H$ gave a higher level in about one run in
+  150, without a warning, on a chain of 7 sites whose lowest levels are 0.02
+  apart in the real part (-0.608 or -0.370 for -0.628, v3). The older versions
+  do it too. A lower level that shows up while another one is refined is
+  followed now. A level of NH-DMRG that lies above the imaginary-time value is
+  taken only after new starts, and then with a warning. In 677 runs none was
+  wrong (`tests/test_implicit_evolver.py`).

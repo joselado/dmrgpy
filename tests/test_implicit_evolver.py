@@ -265,6 +265,31 @@ def test_real_chain_with_hoppings_of_opposite_sign(version):
     assert c.gs_energy().real == pytest.approx(ev.real.min(), abs=1e-4)
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+def test_level_of_nh_dmrg_above_the_imaginary_time_one(version):
+    """NH-DMRG ended on an excited level with a residual of zero, above the
+    value of an imaginary-time pair that had missed the tolerance, and that
+    level came back without a warning."""
+    from dmrgpy import nhdmrg
+    from dmrgpy.multioperatortk.staticoperator import symbolic
+    c = _random_chain(6, version, 30, 2.0)
+    ev = _ed(c)
+    ev = ev[np.argsort(ev.real)]
+    H = symbolic(c.hamiltonian)
+    Hc, Hcd, up, rscale, e_id = nhdmrg.certificate_scales(H)
+
+    def certificate(*x):
+        return nhdmrg._certificate(Hc, Hcd, up, rscale, e_id, *x)
+    excited = (complex(ev[-1]), None, None)
+    E, psil, psir = nhlevels._lower_pair(self=c, H=H, tol=1e-4, E=ev[0],
+                                         pair=excited, certificate=certificate)
+    assert E.real == pytest.approx(ev[0].real, abs=1e-4)
+    assert certificate(E, psil, psir) < 1e-4
+    lowest = (complex(ev[0]), None, None)
+    assert nhlevels._lower_pair(c, H, 1e-4, ev[0], lowest, certificate) \
+        is lowest
+
+
 def test_get_nh_levels_follows_a_lower_ritz_value(monkeypatch):
     """get_nh_levels() from states that hold little of the lowest level: its
     Ritz value has not converged, and the level is followed as in
