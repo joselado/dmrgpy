@@ -707,6 +707,11 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   rescaled before the eigensolver: at high T the second eigenvalue of a long
   period is below the rounding of the first, and xi came out as 0
   (`::test_correlation_length_at_high_temperature`).
+- Where the eigensolver of `_fixed_point` finds two eigenvalues closer than
+  `UNRESOLVED_GAP`, the thermal state warns (`State.gap`). Do NOT replace the
+  warning by a rule that keeps the products: it removes the false order without
+  a field, and it loses the true polarization in a small one (6e-6 for 3.4e-3)
+  (`::test_order_parameter_at_low_temperature`).
 - The blocks of `itebd.py` have the length of the longest coupling, not that of
   the cell (`itebd.Blocks`), and a period is any even number of them. Do NOT
   group whole cells: a gate costs the third power of the block dimension

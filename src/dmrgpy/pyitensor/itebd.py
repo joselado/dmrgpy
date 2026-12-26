@@ -299,12 +299,16 @@ def _leading_svd(M, k, gram):
 
 def _fixed_point(action, x0):
     """(eigenvalue, eigenvector) of largest modulus of a completely positive
-    map on D x D matrices, from the guess x0, made Hermitian with trace D."""
+    map on D x D matrices, from the guess x0, made Hermitian with trace D,
+    and the relative distance of the second eigenvalue where the eigensolver
+    ran (1 where the products settled). An eigenvector is known to about the
+    rounding over this distance."""
     D = len(x0)
     # Products from the guess first, at every D. A chain that orders at T = 0
     # has two leading eigenvalues equal to rounding at low T. The products
     # keep the symmetry of the thermal state, an eigensolver returns any
     # mixture of the two eigenvectors.
+    gap = 1.0
     x = x0 / np.linalg.norm(x0)
     for _ in range(100):
         y = action(x)
@@ -317,19 +321,19 @@ def _fixed_point(action, x0):
             M = np.stack([action(e.reshape(D, D)).ravel()
                           for e in np.eye(D * D, dtype=complex)], axis=1)
             w, V = np.linalg.eig(M)
-            k = int(np.argmax(np.abs(w)))
-            w, x = w[k], V[:, k].reshape(D, D)
         else:
             op = spla.LinearOperator(
                 (D * D, D * D), dtype=complex,
                 matvec=lambda v: action(v.reshape(D, D)).ravel())
-            w, V = spla.eigs(op, k=1, which="LM", v0=x.ravel(), tol=1e-13)
-            w, x = w[0], V[:, 0].reshape(D, D)
+            w, V = spla.eigs(op, k=2, which="LM", v0=x.ravel(), tol=1e-13)
+        k, second = np.argsort(-np.abs(w))[:2]
+        gap = float(1 - np.abs(w[second] / w[k]))
+        w, x = w[k], V[:, k].reshape(D, D)
     x = x * np.exp(-1j * np.angle(np.trace(x)))
     if np.isrealobj(x0):          # a real map has a real leading vector
         x = x.real
     x = (x + x.conj().T) / 2
-    return float(np.real(w)), x * (D / np.trace(x).real)
+    return float(np.real(w)), x * (D / np.trace(x).real), gap
 
 
 def _push_right(l, B, bra=None, M=None):
@@ -443,6 +447,7 @@ class State:
         self.B, self.s, self.blocks = list(B), list(s), blocks
         self.log_norm = 0.0
         self.discarded = 0.0
+        self.gap = 1.0
 
     @classmethod
     def from_sites(cls, tensors, blocks, s=None):
@@ -537,7 +542,7 @@ class State:
             for x in B:
                 l = _push_right(l, x)
             return l
-        lam, r = _fixed_point(push_left, np.eye(D, dtype=np.result_type(*B)))
+        lam, r, gap_r = _fixed_point(push_left, np.eye(D, dtype=np.result_type(*B)))
         roots = [_root(r)]               # of the bonds 0, n-1, ..., 1
         for x in B[:0:-1]:
             r = _push_left(r, x)
@@ -550,7 +555,7 @@ class State:
         # l[ket, bra] = sum_k conj(..): the squared Schmidt values
         X = roots[0][0]
         l = X.T @ np.diag(self.s[0]**2) @ X.conj()
-        _, l = _fixed_point(push_right, l * (D / np.trace(l).real))
+        _, l, gap_l = _fixed_point(push_right, l * (D / np.trace(l).real))
         bonds = []
         for x in B:
             bonds.append(_schmidt(l))
@@ -559,6 +564,7 @@ class State:
                   for k, x in enumerate(B)]
         self.s = [s for _V, s in bonds]
         self.log_norm += np.log(lam)
+        self.gap = min(self.gap, gap_r, gap_l)
 
     def step(self, gates, n, cutoff, maxdim, unitary):
         """n steps of the splitting."""

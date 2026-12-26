@@ -125,6 +125,12 @@ def _warn_if_growth_missed_local_ground_state(e0_fresh, e0_stored):
 # The dropped weight of a quench above which evolve_and_measure warns
 QUENCH_DISCARDED = 1e-5
 
+# The relative distance between the two leading eigenvalues of the transfer
+# matrix of a thermal state below which its averages are not certified: an
+# eigenvector is known to about 1e-13 over this distance per cooling step, and
+# an order grows from there on
+UNRESOLVED_GAP = 1e-7
+
 
 def _wrap_terms(op_terms, name):
     out = MultiOperator.__new__(MultiOperator)
@@ -1493,6 +1499,13 @@ class Infinite_Many_Body_Chain:
                 "dropped a weight of {:.2g} on the way from infinite "
                 "temperature: raise maxm".format(T, maxdim, state.discarded),
                 RuntimeWarning, stacklevel=3)
+        if state.gap < UNRESOLVED_GAP:
+            warnings.warn(
+                "the correlation length of the thermal state at T = {:.3g} is "
+                "beyond what rounding resolves, so the average of an order "
+                "parameter, zero without a field, can come out as in the "
+                "ordered state: read the order from a correlator, or raise T"
+                .format(T), RuntimeWarning, stacklevel=3)
         return state
 
     def _average(self, op, T=0.):

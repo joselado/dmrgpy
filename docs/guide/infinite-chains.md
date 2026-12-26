@@ -204,7 +204,9 @@ $e^{-H/T}$ written as a pure state with one ancilla per site, as in
 So there is no edge and no level spacing, and the specific heat
 $de/dT$ is that of the bulk. The correlation length grows as $T$ goes down,
 and with it the bond dimension that is needed. When `maxm` is too small a
-warning says so. The state of the last temperature is kept, so several
+warning says so. Far below the gap of an ordered chain a second warning can
+appear: there $\langle S^x\rangle$ without a field is not reliable, and the
+order is read from a correlator. The state of the last temperature is kept, so several
 operators at one `T` cost one calculation.
 
 ## Excitations
