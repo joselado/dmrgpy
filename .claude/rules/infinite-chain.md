@@ -696,6 +696,11 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   For the same reason the window takes the fixed points that a state in mixed
   gauge names (`MixedGaugeState.fixed_points`, `idmrg._known_fixed_point`)
   (`test_holes_2026_12_26_infinite.py::test_window_of_a_chain_that_orders_at_zero_temperature`).
+- The correlation length at T > 0 has two sectors on a fermionic chain: even
+  matrices without a string, and odd ones with F on the physical sites only
+  (`itebd.correlation_radius`). Do NOT read it off the whole spectrum, as at
+  T = 0: there the string is a gauge transformation, at T > 0 it is not
+  (`::test_thermal_correlation_length`).
 - The blocks of `itebd.py` have the length of the longest coupling, not that of
   the cell (`itebd.Blocks`), and a period is any even number of them. Do NOT
   group whole cells: a gate costs the fourth power of the block dimension

@@ -1642,7 +1642,7 @@ class Infinite_Many_Body_Chain:
                 "spectrum twice, at half its value, and an entropy larger by "
                 "log(2).".format(caller), RuntimeWarning, stacklevel=3)
 
-    def get_correlation_length(self):
+    def get_correlation_length(self, T=0.):
         """The longest correlation length of the state, in sites: every
         connected correlator of local operators, the fermionic ones
         included, decays at least as fast as exp(-r/xi). It is
@@ -1657,8 +1657,20 @@ class Infinite_Many_Body_Chain:
         At a finite `maxm` a critical chain has a finite xi, which grows as
         a power of `maxm`. In a gapped phase xi converges slowly and from
         below, more slowly than the energy. Both `gs_method`, on "python"
-        and v3."""
+        and v3.
+
+        `T > 0` gives the correlation length of the thermal state, finite in
+        one dimension, from its purification at the bond dimension `maxm`."""
         self._refuse_julia_live("get_correlation_length")
+        if T < 0:
+            raise ValueError("get_correlation_length: T must be >= 0")
+        if T > 0:
+            from .pyitensor import itebd
+            state = self._itebd_thermal(T, self.maxm, self.cutoff)
+            ratio = itebd.correlation_radius(
+                state, self._block_parities(state.blocks))
+            return (0.0 if ratio <= 1e-14 else float("inf") if ratio >= 1.0
+                    else float(-state.blocks.n_sites / np.log(ratio)))
         cell, n_sites = self._transfer_cell("get_correlation_length")
         if self.gs_method == "vumps":
             self._warn_unconverged_vumps_state("get_correlation_length")

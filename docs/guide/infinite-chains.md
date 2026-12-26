@@ -195,7 +195,9 @@ e = ic.vev(ic.hamiltonian, T=0.5)             # energy per cell at T=0.5
 czz = ic.correlator("Sz", 0, "Sz", 1, T=0.5)  # <Sz_0 Sz_1>
 ```
 
-`get_magnetization` and `get_density` take `T` too. The average is grand
+`get_magnetization` and `get_density` take `T` too, and
+`get_correlation_length(T=0.5)` gives the correlation length of the thermal
+state. The average is grand
 canonical, with the chemical potential that is in $H$. The state is
 $e^{-H/T}$ written as a pure state with one ancilla per site, as in
 [Purification](purification.md), here directly in the thermodynamic limit.

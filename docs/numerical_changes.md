@@ -7507,6 +7507,7 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   with a warning, when `x_values` reach outside the window. It raised
   RuntimeError.
 
+- `get_correlation_length` of an infinite chain takes `T`.
 - On `"python"`, VUMPS with `vumps_nrestarts=1` and a `maxm` above the bond
   dimension that the state needs goes on with random starts. It could
   raise RuntimeError in every run, where v3 gave the energy.

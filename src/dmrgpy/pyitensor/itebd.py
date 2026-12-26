@@ -277,6 +277,72 @@ def _push_left(r, B):
     return np.tensordot(x, B.conj(), axes=([1, 2, 3], [1, 2, 3]))
 
 
+def _largest_modulus(action, D, start):
+    """The largest modulus of the eigenvalues of a linear map on D x D
+    matrices, on the invariant subspace that holds `start`."""
+    x = start / max(np.linalg.norm(start), 1e-300)
+    for _ in range(3):
+        x = action(x)
+    if np.linalg.norm(x) < 1e-30:
+        return 0.0
+    if D <= 16:
+        M = np.stack([action(e.reshape(D, D)).ravel()
+                      for e in np.eye(D * D, dtype=complex)], axis=1)
+        return float(np.abs(np.linalg.eigvals(M)).max())
+    op = spla.LinearOperator((D * D, D * D), dtype=complex,
+                             matvec=lambda v: action(v.reshape(D, D)).ravel())
+    w = spla.eigs(op, k=3, which="LM", v0=x.ravel(), ncv=40, tol=1e-10,
+                  return_eigenvectors=False)
+    return float(np.abs(w).max())
+
+
+def correlation_radius(state, parity=None):
+    """The factor by which the slowest connected correlator of the physical
+    sites decays over the period of `state`: the largest eigenvalue below
+    the leading one of the transfer matrix.
+
+    `parity` is the diagonal of the fermion parity F of every block. The even
+    operators then see the matrices X that commute with the parity P of the
+    bond states, and the odd ones the matrices that anticommute with it, with
+    F on every site between them. P is the fixed point of the transfer with F
+    on the block and on its copy, reached from the identity, which is even."""
+    D = len(state.s[0])
+    rng = np.random.default_rng(0)
+    X0 = rng.normal(size=(D, D)) + 1j * rng.normal(size=(D, D))
+    weight = state.s[0]**2
+
+    def transfer(X, kets=state.B):
+        for K, B in zip(kets[::-1], state.B[::-1]):
+            X = np.tensordot(np.tensordot(K, X, axes=([3], [0])), B.conj(),
+                             axes=([1, 2, 3], [1, 2, 3]))
+        return X
+
+    def connected(X):
+        return transfer(X) - np.sum(weight * np.diag(X)) * np.eye(D)
+    if parity is None:
+        return _largest_modulus(connected, D, X0)
+    physical = [f[None, :, None, None] * B for f, B in zip(parity, state.B)]
+    both = [f[None, None, :, None] * K for f, K in zip(parity, physical)]
+    P = np.eye(D, dtype=complex)
+    for _ in range(10000):
+        Q = transfer(P, both)
+        Q = Q * np.sqrt(D) / np.linalg.norm(Q)
+        done = np.linalg.norm(Q - P) < 1e-12 * np.sqrt(D)
+        P = Q
+        if done:
+            break
+    w, V = np.linalg.eigh((P + P.conj().T) / 2)
+    P = (V * np.where(w < 0, -1.0, 1.0)) @ V.conj().T
+
+    def part(X, sign):
+        return (X + sign * P @ X @ P) / 2
+    return max(
+        _largest_modulus(lambda X: part(connected(part(X, 1)), 1), D,
+                         part(X0, 1)),
+        _largest_modulus(lambda X: part(transfer(part(X, -1), physical), -1),
+                         D, part(X0, -1)))
+
+
 class State:
     """The periodic uniform state on the blocks `blocks` (`Blocks`): B[k] and
     the Schmidt values s[k] of the bond on its left. `log_norm` is the

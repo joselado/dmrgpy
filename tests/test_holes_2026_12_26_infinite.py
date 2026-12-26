@@ -286,6 +286,25 @@ def test_thermal_average_with_a_long_coupling():
                       abs=1e-4))
 
 
+def test_thermal_correlation_length():
+    """Free fermions: the poles of the Fermi function, cos k = (mu + i pi T)/2t
+    for the band 2t cos k - mu, set the decay of <c^dag c>. Ising chain in its
+    ordered phase: 1/xi is minus the average of log tanh(e_k/2T)."""
+    T, mu = 0.5, 0.4
+    hop = [(1.0, [("Cdag", 0), ("C", 1)]), (1.0, [("Cdag", 1), ("C", 0)]),
+           (-mu, [("N", 0)])]
+    exact = 1 / abs(np.arccos((mu + 1j * np.pi * T) / 2).imag)
+    assert _chain([0], hop, "python", 40).get_correlation_length(
+        T=T) == pytest.approx(exact, rel=1e-3)
+    T, g = 0.8, 0.6
+    e = 2 * np.abs(1 - g * np.exp(1j * np.pi * (np.arange(4000) + 0.5) / 4000))
+    ising = [t for i in range(2) for t in (
+        (-4.0, [("Sx", i), ("Sx", i + 1)]), (-2 * g, [("Sz", i)]))]
+    assert _chain([2, 2], ising, "python", 30).get_correlation_length(
+        T=T) == pytest.approx(-1 / np.log(np.tanh(e / 2 / T)).mean(),
+                              rel=1e-3)
+
+
 def _band_density(cell, T, quench=None, t=0.0, nk=400):
     """<n_i> of free fermions with the Bloch matrix cell(k), at the time t
     after a change of it to quench(k)."""
