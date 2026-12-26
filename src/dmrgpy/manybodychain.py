@@ -1263,12 +1263,17 @@ class Many_Body_Chain():
               **kwargs)
   def bandwidth(self,h,**kwargs):
       """Compute the bandwidth of an Hermitian operator"""
+      from .edtk.edchain import EDOperator
+      if isinstance(h,EDOperator):
+          return -h.lowest_eigenvalue()-(-h).lowest_eigenvalue()
       mbc = self.clone() # clone the object
       mbc.set_hamiltonian(h) ; e0 = mbc.gs_energy(**kwargs)
       mbc.set_hamiltonian(-h) ; e1 = mbc.gs_energy(**kwargs)
       return -e0 -e1
   def lowest_eigenvalue(self,X,**kwargs):
       """Given an operator X, return its smallest eigenvalue"""
+      from .edtk.edchain import EDOperator
+      if isinstance(X,EDOperator): return X.lowest_eigenvalue()
       mbc = self.clone() # clone the object
       mbc.set_hamiltonian(X) 
       return mbc.gs_energy(**kwargs)
@@ -1330,6 +1335,8 @@ class Many_Body_Chain():
           # mpsalgebra (2026-09-25b hole hunt, finding 6)
           groundstate.require_hamiltonian(self)
           raise TypeError("is_hermitian() needs an operator, got None")
+      from .edtk.edchain import EDOperator
+      if isinstance(H,EDOperator): return H.is_hermitian()
       from .multioperatortk.staticoperator import StaticOperator
       if isinstance(H,StaticOperator) and H is self.hamiltonian:
           H = groundstate.own_hamiltonian(self)
@@ -1494,6 +1501,8 @@ class Many_Body_Chain():
       from .multioperatortk.staticoperator import symbolic
       if multioperator.isnumber(op): return bool(op==0)
       op = symbolic(op) # the terms of an MPO
+      from .edtk.edchain import EDOperator
+      if isinstance(op,EDOperator): return op.is_zero()
       if not isinstance(op,MultiOperator): # e.g. an already built operator
           return self.operator_norm(op,**kwargs)<1e-4 # legacy, no terms to scale by
       cmax = max([abs(t[0]) for t in op.op]+[0.])

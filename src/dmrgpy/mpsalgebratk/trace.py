@@ -4,6 +4,8 @@ from ..algebra import algebra
 
 def trace(self,A,**kwargs):
     """Return the full trace of an operator"""
+    from ..edtk.edchain import EDOperator
+    if isinstance(A,EDOperator): return A.trace()
     return self.toMPO(A,**kwargs).trace() # compute the trace
 
 

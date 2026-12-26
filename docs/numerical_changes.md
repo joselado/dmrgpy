@@ -7592,6 +7592,10 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   all the terms. The factor alone still raises ValueError, when it is applied
   to a state and not when it is built
   (`tests/test_holes_2026_12_26_mpo.py`).
+- `vev()` at T=0 takes an operator of `toMPO()` on DMRG, as it does at T>0. On
+  ED, `bandwidth`, `lowest_eigenvalue`, `is_hermitian`, `is_zero_operator`,
+  `trace` and `gs_energy_generalized` take one of `toMPO(mode="ED")`. They
+  raised TypeError or AttributeError.
 
 ### Sectors of the fermion parity and of the clock charge
 

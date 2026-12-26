@@ -1005,6 +1005,17 @@ class EDOperator():
     def trace(self):
         from ..algebra.algebra import trace
         return trace(self.SO)
+    def is_hermitian(self):
+        from ..algebra.algebra import is_hermitian
+        return is_hermitian(self.SO)
+    def is_zero(self,tol=1e-12):
+        """Whether no matrix element is above tol"""
+        return bool(np.max(np.abs(sparse.csr_matrix(self.SO).data),
+                           initial=0.)<=tol)
+    def lowest_eigenvalue(self):
+        """The lowest eigenvalue, for a Hermitian operator"""
+        from ..algebra.algebra import lowest_eigenvalues
+        return float(np.real(lowest_eigenvalues(self.SO,n=1)[0]))
     def get_dagger(self):
         out = self.copy()
         from ..algebra.algebra import dagger

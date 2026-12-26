@@ -2297,11 +2297,17 @@ def _generalized_ed(self,A):
     becomes the state of the ED object, as after set_gs()."""
     import scipy.linalg as sla
     from .algebra import algebra
-    from .edtk.edchain import State
+    from .edtk.edchain import State,EDOperator,edoperator_matrix
     from .multioperator import obj2MO
     ed = self.get_ED_obj()
+    if isinstance(A,EDOperator):
+        aop = edoperator_matrix(ed,A)
+        ascale = float(abs(aop).max())
+    else:
+        aop = ed.MO2matrix(obj2MO(A))
+        ascale = coefficient_scale(obj2MO(A))[0]
     h = np.asarray(algebra.todense(ed.get_hamiltonian()))
-    a = np.asarray(algebra.todense(ed.MO2matrix(obj2MO(A))))
+    a = np.asarray(algebra.todense(aop))
     w = sla.eigvalsh(a)
     if not w[0]>1e-13*np.max(np.abs(w)):
         raise RuntimeError("gs_energy_generalized: the lowest eigenvalue of "
@@ -2318,7 +2324,7 @@ def _generalized_ed(self,A):
         v = v/np.linalg.norm(v)
         res = float(np.linalg.norm(h@v - lam*(a@v)))
         tol = GENERALIZED_TOL*(energy_scale(self,lam)
-                +abs(lam)*coefficient_scale(obj2MO(A))[0])
+                +abs(lam)*ascale)
         set_gs(self,State(v.astype(np.complex128),ed))
         self.lam_generalized = lam
         self.generalized_certificate = dict(residual=res,tol=tol,
@@ -2328,7 +2334,7 @@ def _generalized_ed(self,A):
     lam = float(lam[0])
     mu = float(sla.eigvalsh(h-lam*a,subset_by_index=[0,0])[0])
     tol = GENERALIZED_TOL*(energy_scale(self,lam)
-            +abs(lam)*coefficient_scale(obj2MO(A))[0])
+            +abs(lam)*ascale)
     set_gs(self,State(v[:,0].astype(np.complex128),ed))
     self.lam_generalized = lam
     self.generalized_certificate = dict(mu=mu,tol=tol,
@@ -2435,6 +2441,10 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
              and (self.ns<2 or (self._session is None
                                 and self.itensor_version!="julia_live"))))
     if to_ed: return _generalized_ed(self,A)
+    from .edtk.edchain import EDOperator
+    if isinstance(A,EDOperator):
+        raise TypeError("gs_energy_generalized: A was built with "
+                "toMPO(mode=\"ED\"), which only mode=\"ED\" takes")
     if not hermitian:
         # Non-Hermitian H: dispatch to the NH-DMRG generalized solver
         # (nhdmrg.py's nhdmrg_generalized()/gs_energy_generalized_nhdmrg())

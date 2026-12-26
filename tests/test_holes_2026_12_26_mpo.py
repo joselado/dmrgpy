@@ -49,3 +49,27 @@ def test_a_factor_alone_is_refused_in_a_sector(version):
         A*wf
     n = A*fc.toMPO(fc.C[0])  # the density, which keeps the charge
     assert wf.aMb(n, wf).real == pytest.approx(fc.vev(fc.N[0]).real, abs=1e-9)
+    assert fc.vev(n).real == pytest.approx(fc.vev(fc.N[0]).real, abs=1e-9)
+
+
+@pytest.mark.parametrize("sector", [None, 2])
+def test_readers_of_an_operator_built_on_ed(sector):
+    """Terms and toMPO(mode="ED") are one operator for the methods that take
+    an operator and no state."""
+    fc = fermionchain.Fermionic_Chain(4)
+    hop = sum(fc.Cdag[i]*fc.C[i+1] for i in range(3))
+    fc.set_hamiltonian(hop + hop.get_dagger() + 0.8*fc.N[1]*fc.N[2]
+                       + 0.3*fc.N[0])
+    if sector is not None:
+        fc.set_conserved_sector(Nf=sector)
+    A = hop + hop.get_dagger() + 0.4*fc.N[0]
+    a = fc.toMPO(A, mode="ED")
+    assert fc.is_hermitian(a) and not fc.is_hermitian(fc.toMPO(hop, mode="ED"))
+    assert fc.is_zero_operator(a - a) and not fc.is_zero_operator(a)
+    assert fc.bandwidth(a) == pytest.approx(fc.bandwidth(A, mode="ED"),
+                                            abs=1e-9)
+    assert fc.trace(a) == pytest.approx(fc.trace(A, mode="ED"), abs=1e-9)
+    metric = 1. + 0.2*fc.N[0]
+    lam = fc.gs_energy_generalized(metric, mode="ED")
+    assert fc.gs_energy_generalized(fc.toMPO(metric, mode="ED"), mode="ED") \
+        == pytest.approx(lam, abs=1e-10)
