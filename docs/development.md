@@ -2909,8 +2909,8 @@ compiled-extension precondition at all; it does fall back below two
 sites, its two-site DMRG having no update to make on a one-site chain.
 `"julia_live"` takes the same fallback below two sites, since
 ITensorMPS's `dmrg()` refuses a one-site chain with a `JuliaError`
-(`mode.resolve_mode`), `gs_energy_generalized` included; for a
-non-Hermitian $H$ that one has no ED route and raises a `RuntimeError`.
+(`mode.resolve_mode`), `gs_energy_generalized` included, also for a
+non-Hermitian $H$ since 2026-12-26.
 Most public `Many_Body_Chain` methods accept `mode="DMRG"|"ED"` so
 results can be cross-validated between the two solver families.
 

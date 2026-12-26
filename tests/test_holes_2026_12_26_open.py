@@ -1,5 +1,7 @@
 """Open systems, quenches and generalized eigenvalues on routes that used to
 raise: against free fermions, dense matrices and ED."""
+import warnings
+
 import numpy as np
 import pytest
 import scipy.linalg as sla
@@ -507,3 +509,48 @@ def test_operators_of_tompo_read_as_the_sums_they_come_from(version):
                                        T=0.5, mode=mode)[1][-1]]
     assert np.array(values(c.toMPO, "DMRG")) == pytest.approx(
         np.array(values(lambda x: x, "ED")), abs=1e-5)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_steady_state_of_a_sector_with_another_conserved_charge(version):
+    """The electrons of a sector of Nf keep Sz too, one steady state for each
+    value. The one returned depends on the start, which has to be said, on
+    DMRG as on ED, and not when Sz is fixed as well."""
+    c = fermionchain.Spinful_Fermionic_Chain_Native(2, itensor_version=version)
+    h = c.Cdagup[0]*c.Cup[1] + c.Cdagdn[0]*c.Cdn[1]
+    c.set_hamiltonian(h + h.get_dagger()
+                      + 1.3*sum(c.Nup[i]*c.Ndn[i] for i in range(2)))
+    lc = Lindblad_Chain(c, [0.8*x for x in c.Nup + c.Ndn]
+                        + [0.7*c.Cdagup[0]*c.Cup[1] + 0.5*c.Cdagdn[0]*c.Cdn[1]])
+    for sector, several in (({"Nf": 2}, True), ({"Nf": 2, "Sz": 0}, False)):
+        c.set_conserved_sector(**sector)
+        for mode in ("ED", "DMRG"):
+            with warnings.catch_warnings(record=True) as log:
+                warnings.simplefilter("always")
+                lc.get_spectrum(nk=12, mode=mode)
+            assert any(w.category is RuntimeWarning for w in log) == several
+
+
+def test_thermal_start_of_a_non_hermitian_chain_is_refused():
+    c, jumps = _spins("python")
+    h = c.hamiltonian
+    c.set_hamiltonian(h + 0.5j*c.Sz[1])
+    lc = Lindblad_Chain(c, jumps, H=h)
+    for mode in ("ED", "DMRG"):
+        with pytest.raises(NotImplementedError):
+            lc.evolve_and_measure(c.Sz[0], nt=2, T=1.0, mode=mode)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_thermal_average_of_a_strongly_non_reciprocal_chain(version):
+    """The left and the right state are nearly orthogonal, with an overlap of
+    4e-3, which amplifies what the cutoff leaves out of them"""
+    n, T = 4, 0.5
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c.set_hamiltonian(sum(
+        8*np.exp(0.3j)*c.Cdag[i]*c.C[i+1] + 0.4*c.Cdag[i+1]*c.C[i]
+        + 0.6*c.N[i]*c.N[i+1] for i in range(n - 1)) + 0.3j*c.N[1])
+    rho = sla.expm(-_dense(c, c.hamiltonian)/T)
+    O = c.N[1] + c.Cdag[1]*c.C[0]
+    exact = np.trace(rho @ _dense(c, O))/np.trace(rho)
+    assert c.vev(O, T=T) == pytest.approx(exact, abs=1e-3)

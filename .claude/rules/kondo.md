@@ -9,6 +9,7 @@ paths:
   - "src/dmrgpy/kondoscreening.py"
   - "src/dmrgpy/kondocloud.py"
   - "tests/test_atom_iets.py"
+  - "tests/test_holes_2026_12_26_imp.py"
   - "examples/kondo/**"
   - "src/dmrgpy/esrstm.py"
   - "src/dmrgpy/esrtk/**"
@@ -444,6 +445,29 @@ below.
   measurement: with states cut the zero bias value of three uncoupled spins was
   2.53 for 1.62. A new builder of `ysr` records `lead_mesh` (z, mesh), or None
   for a chain given by hand (`test_holes_2026_12_25_imp.py`).
+- A warm sample on TASK is the sum over the occupied DMRG eigenstates, each
+  with a tangent space of its own (`kondospectrumtk/thermaltask.py`), which
+  `get_kondo_spectrum` takes when `taskkondo.WarmSample` is raised. Do NOT
+  populate the Ritz states of the ground state instead, and do NOT cut a
+  multiplet at `p_cut`
+  (`test_holes_2026_12_26_imp.py::test_a_warm_sample_against_ed`).
+- The same start shell with a pairing on the first site of each chain
+  (`Metal.delta`) is Route B for every gapped chain of `ysr` beyond spins 1/2
+  on one lead (`nrgpairing._metal_poles`). `metalnrg.exact_poles` takes a pairing only
+  next to a normal lead. Even and odd channels of one metal carry the same Delta, sign
+  included
+  (`test_holes_2026_12_26_imp.py::test_two_spins_on_one_superconducting_lattice`).
+- A chain of `spin_chain_on_metal` with one superconducting lead passes the
+  sector tools and TASK of `get_stm_spectrum` in both orders
+  (`ysr.one_superconductor`, spins or one level). `stm_poles` still raises
+  there, since it does not enlarge its tangent space: 5e-3 of the peak off in a
+  field, with the whole sum rule there. With several leads TASK runs in `order="sides"` with
+  `expand_rounds="auto"` only: the linear order stopped in an excited state in
+  9 of 12 solves. Do NOT let two spins with `shared=` into the sector tools:
+  the solve stops in a local minimum that depends on the start, 3e-3 apart on
+  14 sites (`::test_the_parities_of_spins_on_one_superconductor`,
+  `::test_task_on_a_chain_of_spins_on_one_superconductor`,
+  `::test_two_spins_between_superconductors_on_task`).
 
 ## The notes in full
 
@@ -1295,18 +1319,15 @@ the phase of a pairing is a gauge, since exchange moves no charge in or
 out of a lead (tested by its sign; a complex Delta raises), so do not add
 a complex Delta to get a Josephson effect; that needs a charge path
 through the chain. `subgap_energies` and `parity_ground_state` raise on these
-chains (`ysr.on_metal_leads`), since they seed and check the charge on
-sites 0..2S-1, which here are the left lead, and so does
-`surrogate.sector_energies`; only one spin on one lead, `site=[0]` with
-ns = 1, passes `on_metal_leads` (kondo_chain term for term, its sector
-tools and TASK checked against ED with pairing). Do NOT widen the pass to
-several spins on one lead without that measurement. With a nonzero
-Delta, `refuse_dmrg_on_paired_leads` raises unless the call resolves to
-ED, in `get_stm_spectrum`, `zaverage.stm_poles` and
-`surrogate.get_stm_spectrum` alike (stm_poles reaches TASK directly): TASK was 3e-4 to 6e-4 of
-the peak off ED with `expand_bonds` (1e-8 at Delta = 0) and 0.89 on v3
-in the linear tip-first order, with an exact ground state of definite
-parity (8 sites, 2026-11-20, not diagnosed). Do NOT lift the raise
+chains with several leads and with `shared=`, and `surrogate.sector_energies` on all of them
+(`ysr.on_metal_leads`). With one lead under one spin
+(`ysr.one_superconductor`) they seed and check the charge on `fc.penalized`
+since 2026-12-26, since the sites 0..2S-1 can be Wilson sites there. With a
+nonzero Delta on several leads, `refuse_dmrg_on_paired_leads` raises unless the
+call resolves to ED or is TASK in the sides order with
+`expand_rounds="auto"`, in `get_stm_spectrum`, `zaverage.stm_poles` and
+`surrogate.get_stm_spectrum` alike (stm_poles reaches TASK directly, and has
+no curve to stop on, so it raises there). Do NOT lift the raise
 without a TASK or CVM route that agrees with ED there. (9) The review of
 2026-11-20: `zaverage.stm_poles` takes the several-bath TASK rules
 through `ysr.bath_task_guard` and `check_missing_weight`, shared with
@@ -2054,8 +2075,11 @@ transition (46 to 61% off). Its energy errors count only for lines read
 in the window (`lineshape.READ_MARGIN`, give or take the error): above
 the margin the basis does not span every eigenstate and its eigenstates
 are mixtures (0.1 to 2 GHz of error on 12 spins, not noise: the same at
-cutoff 1e-14 and at any overlap cut). A drive on two MPS sites is
-refused on that route. Its basis also holds the converged Ritz states
+cutoff 1e-14 and at any overlap cut). A drive on two MPS sites takes
+the checked and enlarged tangent space (`_drive_space`), since the plain one
+holds only a projection of V|m>
+(`test_holes_2026_12_26_imp.py::test_esr_krylov_with_a_drive_on_two_sites`).
+Its basis also holds the converged Ritz states
 between the window bottom and emax as partners: do NOT drop them for
 speed, without them a chain with no tip field in H (V never reaches its
 singlets and quintets) was 4.3e-5 off instead of 1.1e-6. Only the copies
