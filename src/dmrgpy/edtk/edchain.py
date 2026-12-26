@@ -138,6 +138,7 @@ class EDchain():
         self.conserved_sector = None # dict {name: target}, or None
         self._sector_cols = None # sorted full-space indices of the sector
         self._sector_charge = None # dict {name: (kind, charge table)}
+        self._sector_moduli = dict() # {name: n} of the charges modulo n
     ##########################################
     # the product basis, digit by digit      #
     ##########################################
@@ -201,14 +202,16 @@ class EDchain():
     ##########################################
     # conserved-sector (quantum number) mode #
     ##########################################
-    def set_conserved_sector(self,qns,charges=None):
+    def set_conserved_sector(self,qns,charges=None,moduli=None):
         """Confine this ED chain to one quantum-number sector.
 
         `qns` is a dict {name: target} (or None/{} to switch the sector
         off) and `charges` a dict {name: MultiOperator} giving the
         many-body operator each conserved quantity is measured by -- both
         supplied by the Many_Body_Chain this object was built for (see
-        Many_Body_Chain.get_sector_charge_operators).
+        Many_Body_Chain.get_sector_charge_operators). `moduli` is
+        {name: n} for the charges that are fixed modulo n only (the
+        fermion parity, the clock charge of the parafermions).
 
         A conserved charge is diagonal in the ED product basis, so a
         sector is a set of basis states, kept as their sorted full-space
@@ -235,6 +238,7 @@ class EDchain():
         self.conserved_sector = None # cleared first: the charge operators
         self._sector_cols = None     # below must be assembled unrestricted
         self._sector_charge = None
+        self._sector_moduli = dict(moduli or {})
         if not qns: return # sector targeting off, nothing else to do
         charges = charges or dict()
         if not charges:
@@ -255,7 +259,8 @@ class EDchain():
                 tables[k] = ("local",t)
         if tables is not None: # site by site, nothing on the full space
             cols = sectorbuild.sector_states(self,qns,
-                    {k:tables[k][1] for k in tables},maxdim=self._maxdim)
+                    {k:tables[k][1] for k in tables},maxdim=self._maxdim,
+                    moduli=self._sector_moduli)
         else: # the charges read on the full space
             self.check_full_space()
             sel = None
@@ -264,7 +269,11 @@ class EDchain():
                 Q = multioperator.MO2matrix(charges[k],self) # full space
                 q = _diagonal_of(Q,k) # values on the basis states
                 tables[k] = ("full",q)
-                si = np.abs(q-float(qns[k]))<1e-6
+                d = q-float(qns[k])
+                if k in self._sector_moduli:
+                    d = d-self._sector_moduli[k]*np.rint(
+                            d/self._sector_moduli[k])
+                si = np.abs(d)<1e-6
                 sel = si if sel is None else (sel & si)
             cols = np.flatnonzero(sel).astype(np.int64)
         if len(cols)==0:
@@ -275,12 +284,15 @@ class EDchain():
         self._sector_cols = cols
         self.conserved_sector = {k:qns[k] for k in qns}
     def sector_charge_of(self,k,idx):
-        """The conserved quantity k on the full-space basis states idx"""
+        """The conserved quantity k on the full-space basis states idx, a
+        charge modulo n as 0,...,n-1"""
         from . import sectorbuild
         kind,t = self._sector_charge[k]
         idx = np.asarray(idx,dtype=np.int64)
-        if kind=="full": return t[idx]
-        return sectorbuild.charge_values(t,self.digit_strides(),idx)
+        if kind=="full": q = t[idx]
+        else: q = sectorbuild.charge_values(t,self.digit_strides(),idx)
+        n = self._sector_moduli.get(k)
+        return q if n is None else np.rint(q)%n
     def sector_dimension(self):
         """Dimension of the space this chain actually works in -- the size
         of the conserved sector if one is set, the full Hilbert space

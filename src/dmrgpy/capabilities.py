@@ -244,6 +244,17 @@ _ROWS_BEFORE_GATE = (
 # The rows added after 2026-12-01. Each one is experimental=True, or it
 # names the tests of its validation gate in gate=.
 _ROWS_SINCE_GATE = (
+    # 1. A sector of a charge that is conserved modulo n only: the fermion
+    # parity Pf of a chain with pairing, the clock charge T of the
+    # parafermions (2026-12-26).
+    Capability("sector.modular", 1, _NO_JULIA,
+               ("get_modular_charge_operators",),
+               gate=("tests/test_holes_2026_12_26_sector.py::"
+                     "test_parity_sectors_of_a_paired_chain",
+                     "tests/test_holes_2026_12_26_sector.py::"
+                     "test_clock_sectors",
+                     "tests/test_holes_2026_12_26_sector.py::"
+                     "test_both_parities_of_a_long_chain")),
     # 1. The readers of an infinite chain: magnetization, density,
     # entanglement of a cut, correlation length (2026-12-24).
     Capability("infinite.entanglement", 1, _NO_JULIA,

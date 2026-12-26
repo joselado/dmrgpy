@@ -44,11 +44,30 @@ def _site_class(type_code):
 def site_qn_names(type_code):
     """The conserved quantities a site-type code can carry -- the
     pyitensor counterpart of mpscpp3/get_sites.h's site_qn_names(), reading
-    the per-site-type charge tables instead of duplicating them. An empty
-    tuple means no conserved-sector support for that site type (the Z3/Z4
-    parafermion sites: they do carry a Z_n charge, but nothing in dmrgpy's
-    Python layer can name a target for it)."""
+    the per-site-type charge tables instead of duplicating them. Only the
+    additive ones: the charges modulo n are in modular_qn_names(), and the
+    parafermion sites have no other."""
     return _site_class(type_code).qn_names()
+
+
+def modular_qn_names(site_types):
+    """{name: n} of the charges modulo n that the sites carry: Pf (n=2) on
+    fermion sites, T on the clock sites. A name whose modulus is not the
+    same on all of them is no charge of the chain."""
+    found = {}
+    for t in set(site_types):
+        t = _site_class(t)
+        for name in t.modular_names():
+            found.setdefault(name, set()).add(t.modulus(name))
+    return {k: v.pop() for k, v in sorted(found.items()) if len(v) == 1}
+
+
+def wrap(charge, moduli):
+    """A charge tuple with its entries of modulus n reduced to 0..n-1;
+    a modulus 0 leaves an additive entry as it is"""
+    if not any(moduli):
+        return charge
+    return tuple(c % m if m else c for c, m in zip(charge, moduli))
 
 
 def offered_qn_names(site_types, spins=None):
@@ -99,12 +118,15 @@ class SiteX:
         self._codes = tuple(site_types)
         self._spins = _checked_spins(self._codes, spins)
         self._own = offered_qn_names(self._codes, self._spins)
+        self._modular = modular_qn_names(self._codes)
         for name in conserved or ():
-            if not any(name in own for own in self._own):
+            if name not in self._modular and \
+                    not any(name in own for own in self._own):
                 raise ValueError(
                     "set_conserved_sector: no site in this chain carries the "
                     "quantum number %s (this chain offers %s)"
-                    % (name, ", ".join(sorted(set(sum(self._own, ()))))
+                    % (name, ", ".join(sorted(set(sum(self._own, ()))
+                                              | set(self._modular)))
                        or "none at all"))
         self._conserved = None if not conserved else tuple(sorted(conserved))
         self._indices = [Index(t.dim, tags="Site,n={}".format(i + 1),
@@ -118,7 +140,7 @@ class SiteX:
         offers, or None outside sector mode."""
         if self._conserved is None:
             return None
-        own = self._own[i - 1]
+        own = self._own[i - 1] + self._types[i - 1].modular_names()
         names = tuple(n for n in self._conserved if n in own)
         code = self._codes[i - 1]
         if not names and (2 <= code <= 6 or 100 < code < 200):
@@ -169,8 +191,15 @@ class SiteX:
         state_charge()."""
         t, s = self._types[i - 1], self._spins[i - 1]
         return tuple(s*(st - 1) if s and n == "Sz"  # Emp, Occ
-                      else int(t.charges(n)[st - 1]) if n in t._QN else 0
+                      else int(t.charges(n)[st - 1])
+                      if n in t._QN or n in t._MODQN else 0
                       for n in names)
+
+    def moduli(self, names):
+        """One entry per name: n for a charge defined modulo n, 0 for an
+        additive one. The charges of several sites add up modulo it
+        (wrap)."""
+        return tuple(self._modular.get(n, 0) for n in names)
 
     def length(self):
         return len(self._types)

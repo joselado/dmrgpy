@@ -37,9 +37,14 @@ class SiteType:
     # headers exactly ("Nf" particle number, "Sz" in integer 2*Sz units so
     # a spin-1/2 carries +-1, "Nb" boson occupation), since dmrgpy's Python
     # API spells a sector target the same way on both backends. A site type
-    # with no entry here has no sector support at all -- the parafermion
-    # sites, whose Z_n charge nothing in dmrgpy can name.
+    # with no entry here has no additive charge -- the parafermion sites.
     _QN = {}
+    # The charges defined modulo n: name -> (n, one integer in 0..n-1 per
+    # basis state), named as in ITensor's site headers ("Pf" the parity of
+    # the number of fermions, "T" the clock charge of the Z_n sites). They
+    # are kept apart from _QN, since every reader of qn_names() adds charges
+    # as integers and Nf fixes Pf; a sector asks for them by name.
+    _MODQN = {}
 
     @classmethod
     def qn_names(cls):
@@ -52,7 +57,20 @@ class SiteType:
     def charges(cls, name):
         """Per-basis-state charges under quantum number `name`, as a tuple
         of dim integers (0-based state order)."""
+        if name in cls._MODQN:
+            return cls._MODQN[name][1]
         return cls._QN[name]
+
+    @classmethod
+    def modular_names(cls):
+        """The charges modulo n this site type can carry, sorted"""
+        return tuple(sorted(cls._MODQN))
+
+    @classmethod
+    def modulus(cls, name):
+        """n for a charge defined modulo n, 0 for an additive one or one
+        that this site type does not carry"""
+        return cls._MODQN[name][0] if name in cls._MODQN else 0
 
     @classmethod
     def state(cls, name):

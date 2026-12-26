@@ -73,14 +73,17 @@ def _left_gauge(arrays):
 
 def _site_charges(self, doubled=True):
     """The charges of the sector on the sites of the chain, or of the doubled
-    chain with zero on the ancillas, as one integer per state, and the
-    target"""
-    from .multioperatortk.charge import chain_sites
+    chain with zero on the ancillas, as one integer per state, the target
+    and the modulus of the integers, 0 when every charge is additive"""
+    from .multioperatortk.charge import chain_sites, moduli
     from .pyitensor.blocks import packed
     sites = chain_sites(self)
     n = len(self.sites)
-    tables, target, stride = [], 0, 1
-    for name, value in sorted(self.conserved_sector.items()):
+    tables, target, stride, mod = [], 0, 1, 0
+    # a charge modulo m last, so that the packed integers add modulo its
+    # stride times m
+    for m, name, value in sorted((moduli(self, (k,))[0], k, v) for k, v in
+                                 self.conserved_sector.items()):
         t = []
         for i in range(1, n + 1):
             d = sites.dim(i)
@@ -90,8 +93,9 @@ def _site_charges(self, doubled=True):
                 t.append(np.zeros(d, dtype=np.int64))
         tables.append(t)
         target += stride*int(value)
+        mod = stride*m
         stride *= 4*int(sum(np.max(np.abs(q)) for q in t)) + 3 # as packed()
-    return packed(tables), target
+    return packed(tables), target % mod if mod else target, mod
 
 
 def _projector(self, doubled):
@@ -100,15 +104,16 @@ def _projector(self, doubled):
     return sector_projector(doubled, *_site_charges(self))
 
 
-def sector_projector(doubled, keys, target):
+def sector_projector(doubled, keys, target, mod=0):
     """The projection of a state of the chain `doubled` on the charge
-    `target`, by one sweep of singular values inside the charges `keys`"""
+    `target`, by one sweep of singular values inside the charges `keys`,
+    which add modulo mod when it is not 0"""
     from .pyitensor.blocks import _forward
     from . import mpsinterop
 
     def project(wf):
         a = _left_gauge(doubled._session.mps_site_arrays(wf.cpp_handle))
-        sites, _, X, q = _forward(a[0], a[1:], keys)
+        sites, _, X, q = _forward(a[0], a[1:], keys, mod=mod)
         sites.append(np.where((q == target).reshape(X.shape[:-1] + (1,)),
                               X, 0))
         return mpsinterop.from_arrays(doubled, sites)

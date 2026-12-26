@@ -507,25 +507,44 @@ def _reduced_keys(tables,target):
     return [k//g for k in keys],tk//g,g
 
 
-def sector_states(obj,qns,tables,maxdim=None):
+def _lifts(table,q,n):
+    """The values of an additive charge of local tables (constant, tables)
+    that are q modulo n, over the range the sites reach"""
+    const,tabs = table
+    lo = const+sum(float(np.min(t)) for t in tabs)
+    hi = const+sum(float(np.max(t)) for t in tabs)
+    first = q+n*int(np.ceil((lo-q)/n-1e-9))
+    return [first+n*j for j in range(int(np.floor((hi-first)/n+1e-9))+1)]
+
+
+def sector_states(obj,qns,tables,maxdim=None,moduli=None):
     """Sorted full-space indices of the states whose charges equal qns,
     from the local tables of each charge; raises ValueError when the
-    sector holds more than maxdim states, before they are listed"""
+    sector holds more than maxdim states, before they are listed. moduli
+    is {name: n} for the charges that are fixed modulo n only: their
+    sector is the union of those of the additive charge they are read
+    from (the fermion parity from the particle number)."""
+    moduli = moduli or dict()
     names = sorted(qns)
     strides = obj.digit_strides()
     dims = list(obj.localdim)
     ns = len(dims)
     lin = [np.zeros(d,dtype=np.int64) for d in dims] # code per digit
-    target = 0
+    targets = np.zeros(1,dtype=np.int64)
     mult = 1
     for k in names:
         const,tabs = tables[k]
-        red = _reduced_keys(tabs,float(qns[k])-const)
-        if red is None: return np.zeros(0,dtype=np.int64)
-        keys,tk,g = red
-        bound = sum(int(np.max(np.abs(x),initial=0)) for x in keys)+abs(tk)
+        values = _lifts(tables[k],qns[k],moduli[k]) if k in moduli \
+                else [float(qns[k])]
+        reds = [_reduced_keys(tabs,x-const) for x in values]
+        reds = [r for r in reds if r is not None]
+        if not reds: return np.zeros(0,dtype=np.int64)
+        keys = reds[0][0] # the keys do not depend on the target
+        tks = np.array([r[1] for r in reds],dtype=np.int64)
+        bound = sum(int(np.max(np.abs(x),initial=0)) for x in keys) \
+                +int(np.max(np.abs(tks)))
         for s in range(ns): lin[s] = lin[s] + keys[s]*mult
-        target += tk*mult
+        targets = (targets[:,None]+tks[None,:]*mult).ravel()
         mult *= 2*bound+1
         if mult>2**60: raise ValueError("the conserved quantities span "
                 "too many values to enumerate the sector")
@@ -542,14 +561,23 @@ def sector_states(obj,qns,tables,maxdim=None):
         np.add.at(cnt,inv.ravel(),allc)
         suff[s] = (u,cnt)
     u,cnt = suff[0]
-    j = np.searchsorted(u,target)
-    dim = int(cnt[j]) if j<len(u) and u[j]==target else 0
+    dim = 0
+    for t in targets:
+        j = np.searchsorted(u,t)
+        if j<len(u) and u[j]==t: dim += int(cnt[j])
     if maxdim is not None and dim>maxdim:
         raise ValueError("the conserved sector %s has dimension %d, above "
                 "the maximum allowed for ED (%d); use DMRG instead"
                 % (dict(qns),dim,maxdim))
     if dim==0: return np.zeros(0,dtype=np.int64)
+    out = [_states_of(target,suff,lin,strides,dims) for target in targets]
+    return np.sort(np.concatenate(out))
+
+
+def _states_of(target,suff,lin,strides,dims):
+    """The full-space indices of the states of one packed charge"""
     # forward: keep a partial state when the rest can still be reached
+    ns = len(dims)
     idx = np.zeros(1,dtype=np.int64)
     part = np.zeros(1,dtype=np.int64)
     for s in range(ns):
@@ -565,4 +593,4 @@ def sector_states(obj,qns,tables,maxdim=None):
             npart.append(p[ok])
         idx = np.concatenate(ni)
         part = np.concatenate(npart)
-    return np.sort(idx)
+    return idx

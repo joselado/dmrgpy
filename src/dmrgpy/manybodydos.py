@@ -237,10 +237,12 @@ def _pairs(self):
     """The site arrays of the normalized |I> on the doubled chain, site and
     ancilla in turn, projected on the conserved sector of the physical
     sites when one is set"""
-    from .multioperatortk.charge import chain_sites
+    from .multioperatortk.charge import chain_sites, moduli
+    from .pyitensor.sites.siteset import wrap
     sector = sorted((self.conserved_sector or {}).items())
     names = tuple(k for k, _ in sector)
     target = tuple(int(q) for _, q in sector)
+    mod = moduli(self, names)
     sites = chain_sites(self)
     n = len(self.sites)
     dims = [sites.dim(i+1) for i in range(n)]
@@ -248,7 +250,7 @@ def _pairs(self):
           for i, d in enumerate(dims)]
 
     def add(a, b, sign=1):
-        return tuple(x + sign*y for x, y in zip(a, b))
+        return wrap(tuple(x + sign*y for x, y in zip(a, b)), mod)
     # counts[i][q]: the number of states of the sites i.. of charge q
     counts = [None]*n + [{(0,)*len(names): 1}]
     for i in range(n-1, -1, -1):

@@ -7559,3 +7559,13 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   an unknown keyword, which it ignored on ED.
 - `toMPO(A, mode="ED")` on a fermion chain with no Hamiltonian gives the
   operator. It raised AttributeError.
+
+### Sectors of the fermion parity and of the clock charge
+
+- `set_conserved_sector(Pf=0)` or `(Pf=1)` fixes the fermion parity of a chain
+  with pairing, alone or with `Sz`, and `set_conserved_sector(T=q)` the clock
+  charge of a parafermion chain, on v3, `"python"` and ED. Both raised
+  ValueError. v2 and `julia_live` raise NotImplementedError
+  (`tests/test_holes_2026_12_26_sector.py`).
+- `submode="SECTOR"` on a chain whose H conserves no other charge takes these
+  sectors by itself. It raised ValueError.

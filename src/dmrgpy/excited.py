@@ -322,14 +322,16 @@ def sector_dimension(self):
     sector = dict(getattr(self,"conserved_sector",None) or {})
     if not sector: return None
     from .multioperatortk.charge import chain_sites
+    from .pyitensor.sites.siteset import wrap
     names = sorted(sector)
     target = tuple(int(sector[k]) for k in names)
     try: sites = chain_sites(self)
     except (ValueError,TypeError,KeyError): return None
     # a quantity that no site carries is not counted, rather than counted
     # as 0
-    if any(not any(k in own for own in sites.offered()) for k in names):
-        return None
+    mod = sites.moduli(names)
+    if any(not m and not any(k in own for own in sites.offered())
+           for k,m in zip(names,mod)): return None
     counts = {tuple(0 for _ in names):1}
     for i in range(1,sites.length()+1):
         local = [sites.state_charge(i,st,names)
@@ -337,7 +339,7 @@ def sector_dimension(self):
         new = {}
         for q,c in counts.items():
             for l in local:
-                p = tuple(a+b for a,b in zip(q,l))
+                p = wrap(tuple(a+b for a,b in zip(q,l)),mod)
                 new[p] = new.get(p,0)+c
         counts = new
     return counts.get(target,0)
@@ -525,7 +527,7 @@ def search_space_dimension(self):
 
 def _sector_constraint(self):
     """sum_k (Q_k - q_k)^2 of the chain's conserved sector on "python",
-    None otherwise: the constraint of the diagonalization in the span
+    with 1 minus the projector for a charge modulo n, None otherwise: the constraint of the diagonalization in the span
     (arpacktk.rayleigh_ritz). The dense SVDs of "python" leak about 1e-16
     of amplitude into the other sectors, and a search for the lowest
     levels amplifies it as a sweep does, toward lower levels of other
@@ -542,9 +544,15 @@ def _sector_constraint(self):
     if not sector or self.itensor_version!="python" or \
             arnolditk.arnoldimode!="DMRG":
         return None
-    ops = self.get_sector_charge_operators()
+    from .multioperatortk.charge import modular_projector
+    try: ops = self.get_sector_charge_operators()
+    except NotImplementedError: ops = dict()
+    modular = self.get_modular_charge_operators()
     out = 0
     for name,target in dict(sector).items():
+        if name in modular: # 1-P, P the projector on the charge
+            out = out + 1 - modular_projector(self,name,target)
+            continue
         q = ops[name]-target
         out = out + q*q
     return out

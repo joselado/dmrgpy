@@ -3011,8 +3011,9 @@ Three pieces:
   `{"Sz": 2*sum(self.Sz)}` for spin chains (the factor of two is what
   puts `Sz` in ITensor's integer $2S^z$ units, the same units every other
   backend takes), `Nf`/`Sz` for both spinful chains, `{"Nb": sum(self.N)}`
-  for bosons, and nothing at all for parafermions, which is what makes
-  `set_conserved_sector` refuse them. Deriving the charges from the
+  for bosons, and it raises for parafermions, which have no charge that adds
+  up as an integer. The charges that are conserved modulo n only come from
+  `get_modular_charge_operators()`, see below. Deriving the charges from the
   chain's own operators rather than from a per-ED-class hook is what keeps
   the two spinful chains — with quite different mode layouts — from each
   needing a special case.
@@ -3072,6 +3073,40 @@ Three pieces:
   or one-magnon sector exactly. The module switch
   `edchain.direct_sector_build` sends everything back to the full-space
   route for a test to compare.
+
+**A charge modulo n.** With pairing H conserves the parity of the fermions
+only, and a parafermion chain only its clock charge modulo Z.
+`get_modular_charge_operators()` returns `{"Pf": (2, Nf)}` for every chain
+with a fermion number and `{"T": (Z, sum(N))}` for the parafermions, and
+stays apart from the additive list so that a reader of the latter never adds
+such a charge as an integer. A sector holds at most one of them, alone or
+next to additive ones, with a target in 0,...,n-1. `Pf` next to `Nf` is
+dropped when they agree and refused when they do not. The three
+implementations:
+
+- On ED the charge table is the additive one, and `sector_states` lists the
+  union of the additive sectors q, q+n, q+2n, ...
+- On `"python"` the site types hold the table `_MODQN` beside `_QN`, and
+  every sum of charges goes through `siteset.wrap`. In `Grading` the charge
+  modulo n is the last digit of the packed integer key, so that keys add
+  modulo `Grading.key_mod`, and the block route (`qndmrg.py`) takes that
+  number as the `mod` of its layouts. The penalty is lambda (1-P), P the
+  projector (1/n) sum_j exp(2 pi i j (Q-q)/n), an MPO of bond n. A state in
+  another sector costs lambda, as one unit away of an additive charge does.
+  `extra_charge` compares the lattice of the moves of H with the kernel of
+  the charge modulo n, so an H that conserves Nf inside a `Pf` sector is
+  known to hold a further charge.
+- On v3 the site indices carry `QN({"Pf",q,-2})`, the label and the
+  fermionic flag of ITensor's own fermion and electron sites, and
+  `QN({"T",q,n})`. ITensor reduces the sums itself. Only the choice of the
+  start states (`sector_state_plan`, `sector_uniform_arrangements`) adds
+  charges as integers, and takes them modulo n.
+
+`multioperatortk/charge.py` reduces the charges of operators the same way, so
+C and Cdag carry the same charge 1 of `Pf`. A new reader adds charges with
+`charge.shifted` or `siteset.wrap`, or refuses with `charge.refuse_modular`.
+v2 and `julia_live` raise NotImplementedError. Pinned by
+`tests/test_holes_2026_12_26_sector.py`.
 
 The direct build *refuses* an operator that does not commute with the
 charge. The check is not term by term: `Sx[i]*Sx[j]` alone changes Sz and
@@ -11986,7 +12021,7 @@ switch. A method graduates by one edit of the table (`experimental=False`
 and its `gate=`), and the decorator stays where it is and becomes silent.
 `reset_experimental_warnings()` makes every row warn again, for a test.
 
-Two rows were added after the gate, both stable with their gate tests:
+The first rows added after the gate, both stable with their gate tests, are
 `algebra.mps_sum` (`mps_sum`, `tests/test_mpssum.py`) and `gap.charge`
 (`get_charge_gap`, which was in `UNLISTED` until 2026-12-06). The gate
 of `gap.charge` is the charge gap against ED restricted to the sectors on

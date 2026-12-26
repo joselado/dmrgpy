@@ -176,26 +176,55 @@ class Grading:
     block left of a bond. Internally a label is one integer key (its
     quantities in mixed radix, wide enough that sums and differences of
     labels stay distinct), so that grouping is a comparison of
-    integers."""
+    integers. A quantity defined modulo n (the parity Pf) is reduced to
+    0..n-1 in every label and key; it is the last digit of the key, so
+    that keys add up modulo key_mod (qndmrg.py), 0 with no such
+    quantity."""
 
     def __init__(self, sites, sector):
         self.names = tuple(k for k, _ in sector)
         nq = len(self.names)
         self.n = sites.length()
-        self.target = np.array([v for _, v in sector],
-                               dtype=np.int64).reshape(1, nq)
+        self.moduli = sites.moduli(self.names)
+        self.target = self.reduced(np.array(
+            [v for _, v in sector], dtype=np.int64).reshape(1, nq))
         self.site_q = [np.array([sites.state_charge(i, st, self.names)
                                  for st in range(1, sites.dim(i) + 1)],
                                 dtype=np.int64).reshape(-1, nq)
                        for i in range(1, self.n + 1)]
         qmax = int(sum(np.max(np.abs(q)) for q in self.site_q)
                    + np.max(np.abs(self.target), initial=0))
-        self._strides = (4*qmax + 3)**np.arange(nq, dtype=np.int64)
+        cyclic = [k for k in range(nq) if self.moduli[k]]
+        if len(cyclic) > 1:
+            raise NotImplementedError("a sector of two charges modulo n: %s"
+                                      % ", ".join(self.names))
+        order = [k for k in range(nq) if not self.moduli[k]] + cyclic
+        self._strides = np.zeros(nq, dtype=np.int64)
+        self._order, self._base = order, 4*qmax + 3
+        self._strides[order] = self._base**np.arange(nq, dtype=np.int64)
+        self.key_mod = (int(self._strides[cyclic[0]])*self.moduli[cyclic[0]]
+                        if cyclic else 0)
         # the weight the last grade() removed, or would have (it refused)
         self.last_loss = 0.0
 
+    def reduced(self, labels):
+        """Labels with the charges modulo n in 0..n-1"""
+        if not any(self.moduli):
+            return labels
+        labels = np.array(labels, dtype=np.int64)
+        for k, m in enumerate(self.moduli):
+            if m:
+                labels[..., k] %= m
+        return labels
+
     def _key(self, labels):
-        return np.asarray(labels, dtype=np.int64) @ self._strides
+        return self.wrap_key(self.reduced(np.asarray(labels, dtype=np.int64))
+                             @ self._strides)
+
+    def wrap_key(self, key):
+        """A sum of keys, or an array of them, as the key of the sum of the
+        charges"""
+        return key % self.key_mod if self.key_mod else key
 
     def _labels(self, link):
         """The labels of a link index as an integer array (dim, nq), or
@@ -207,7 +236,7 @@ class Grading:
 
     def _link(self, labels, tags):
         return Index(len(labels), tags=tags, qnnames=self.names,
-                     qn=np.asarray(labels).tolist())
+                     qn=self.reduced(np.asarray(labels)).tolist())
 
     def _edges(self, left, right):
         """Labels of the left and right link of a block of sites; an open
@@ -220,8 +249,8 @@ class Grading:
     def _allowed(self, ql, i, qr):
         """Boolean (a, d, b): the entries of the tensor of the 1-based
         site i that conserve the charge, q_l + q_s = q_r."""
-        kl, ks, kr = self._key(ql), self._key(self.site_q[i - 1]), self._key(qr)
-        return (kl[:, None, None] + ks[None, :, None]) == kr[None, None, :]
+        kls = self._key(ql[:, None, :] + self.site_q[i - 1][None, :, :])
+        return kls[:, :, None] == self._key(qr)[None, None, :]
 
     def is_graded(self, psi):
         """True when every link of psi carries labels of this sector and
@@ -251,7 +280,8 @@ class Grading:
         if ql is None:
             return None
         a, s, _ = np.nonzero(bk.to_host(arr))
-        q = np.unique(ql[a] + self.site_q[self.n - 1][s], axis=0)
+        q = np.unique(self.reduced(ql[a] + self.site_q[self.n - 1][s]),
+                      axis=0)
         if len(q) != 1:
             return None
         return [(k, int(v)) for k, v in zip(self.names, q[0])]
@@ -360,7 +390,8 @@ class Grading:
         dropped = 0.0
         for j in range(n - 1):
             a, d, r = X.shape
-            rlab = (ql[:, None, :] + self.site_q[j][None, :, :]).reshape(-1, nq)
+            rlab = self.reduced(ql[:, None, :] + self.site_q[j][None, :, :]
+                                ).reshape(-1, nq)
             if uncapped:
                 cap = None if maxdim is None else max(1, int(maxdim))
             else:

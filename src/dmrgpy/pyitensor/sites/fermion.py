@@ -20,6 +20,7 @@ class FermionSite(SiteType):
     dim = 2
     _states = {"Emp": 1, "0": 1, "Occ": 2, "1": 2}
     _QN = {"Nf": (0, 1)}
+    _MODQN = {"Pf": (2, (0, 1))}
     _OPS = {
         "N": build_matrix(2, [(2, 2, 1)]),
         "n": build_matrix(2, [(2, 2, 1)]),
@@ -53,6 +54,7 @@ class ElectronSite(SiteType):
     # Emp, Up, Dn, UpDn -- particle number and 2*Sz, independently
     # selectable, exactly as electron.h's ConserveNf/ConserveSz are.
     _QN = {"Nf": (0, 1, 1, 2), "Sz": (0, 1, -1, 0)}
+    _MODQN = {"Pf": (2, (0, 1, 1, 0))}
     _OPS = {
         "Nup": build_matrix(4, [(2, 2, 1), (4, 4, 1)]),
         "Ndn": build_matrix(4, [(3, 3, 1), (4, 4, 1)]),

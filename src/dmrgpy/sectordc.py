@@ -181,13 +181,13 @@ def _quantum_numbers(self, sector, conserve, state_charges=False):
     state has no sector interpretation at all, and rounding one would
     invent an answer; that case warns loudly instead.
     """
-    offered = chargetk.offered_qn_names(self)
+    offered = chargetk.offered_qn_names(self) + tuple(
+        sorted(self.get_modular_charge_operators()))
     if not offered:
         raise ValueError(
             "get_dynamical_correlator(submode=\"SECTOR\"): no site of this "
             "chain carries a conserved quantum number, so there are no "
-            "sectors to resolve (parafermion chains are the case). Use "
-            "another submode.")
+            "sectors to resolve. Use another submode.")
     if sector is not None:
         sector = {str(k): int(v) for k, v in dict(sector).items()}
     from . import groundstate
@@ -203,7 +203,13 @@ def _quantum_numbers(self, sector, conserve, state_charges=False):
     elif chain_sector:
         names = tuple(chain_sector.keys())
     else:
-        names = chargetk.conserved_qn_names(self, self.hamiltonian, offered)
+        candidates = offered
+        if self.itensor_version == "julia_live" and not _on_ed(self):
+            candidates = chargetk.offered_qn_names(self) # additive only
+        names = chargetk.conserved_qn_names(self, self.hamiltonian,
+                                            candidates)
+        if "Nf" in names: # which fixes the parity
+            names = tuple(n for n in names if n != "Pf")
         if not names:
             raise ValueError(
                 "get_dynamical_correlator(submode=\"SECTOR\"): this "
@@ -616,7 +622,7 @@ def _poles_for_pair(self, clone, names, reference, A, B, dqB, nex,
     """One charge-homogeneous contribution: the poles of <0|A|n><n|B|0>
     over the states of the single sector B|gs> lands in."""
     from .groundstate import coefficient_scale, energy_scale
-    target = {n: reference[n] + d for n, d in zip(names, dqB)}
+    target = chargetk.shifted(self, reference, names, dqB)
     try:
         nex = _cap_nex(self, nex, target, quiet=quiet)
     except EmptyTargetSector as e:

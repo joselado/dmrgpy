@@ -239,26 +239,30 @@ def site_array(chain, i, mpo):
                        + (1 if right is None else right.dim,)), s
 
 
-def _forward(X, rest, keys, cutoff=0.0):
+def _forward(X, rest, keys, cutoff=0.0, mod=0):
     """The left-to-right split of a chain with its centre on the first
     site: each centre tensor, its rows labelled by the charge of the block
     to their left, is split inside its charge blocks, with nothing cut
     beyond cutoff, the weight per bond relative to that of the chain.
     rest are the arrays of the other sites, keys the charges of the
-    physical legs flattened. Returns (sites, labels, last tensor, labels
+    physical legs flattened, summed modulo mod when it is not 0. Returns (sites, labels, last tensor, labels
     of its rows and physical leg)."""
     ql = np.zeros(1, dtype=np.int64)
     sites, labels = [], [ql]
+
+    def add(k):
+        q = ql[:, None] + k[None, :]
+        return q % mod if mod else q
     for k, B in enumerate(rest):
         a, r = X.shape[0], X.shape[-1]
-        rq = (ql[:, None] + keys[k][None, :]).reshape(-1)
+        rq = add(keys[k]).reshape(-1)
         U, Vh, s, keep, _, rep = block_svd(X.reshape(-1, r), rq, None,
                                            cutoff=cutoff, floor=_ZERO)
         sites.append(U.reshape((a,) + X.shape[1:-1] + (keep,)))
         ql = rq[rep]
         labels.append(ql)
         X = np.tensordot(np.asarray(s[:keep])[:, None]*Vh, B, axes=(1, 0))
-    return sites, labels, X, (ql[:, None] + keys[-1][None, :])
+    return sites, labels, X, add(keys[-1])
 
 
 def block_operator(H, keys):

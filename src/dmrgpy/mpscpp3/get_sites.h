@@ -71,10 +71,8 @@
 // the way ITensor's own site headers name them (see
 // ITensor/itensor/mps/sites/{spinhalf,spinone,spintwo,fermion,electron}.h and
 // extra/{spinthreehalf,spinfivehalf,bosonfour}.h). An empty list means the
-// site type has no sector support here at all: the parafermion sites (Z3/Z4)
-// do carry a Z_n QN of their own upstream, but nothing in dmrgpy's Python
-// layer can express a target for it, so sector mode rejects them rather than
-// silently conserving something the caller never asked about.
+// site type carries no additive charge: the parafermion sites (Z2/Z3/Z4) have
+// the clock charge of site_modular_name() below only.
 std::vector<std::string> inline
 site_qn_names(int type_code)
     {
@@ -83,6 +81,35 @@ site_qn_names(int type_code)
     if(type_code>=2 && type_code<=6) return {"Sz"}; // spin-1/2 .. spin-5/2
     if(type_code>100 && type_code<200) return {"Nb"}; // boson, dim=code-100
     return {}; // Z2/Z3/Z4
+    }
+
+
+// The charge a site-type code carries that is defined modulo n, or "": the
+// fermion parity "Pf" (0 even, 1 odd) of a fermion site, and the clock charge
+// "T" of a parafermion site, with ITensor's own names.
+std::string inline
+site_modular_name(int type_code)
+    {
+    if(type_code==0 || type_code==1) return "Pf";
+    if(type_code<=-1 && type_code>=-3) return "T";
+    return "";
+    }
+
+
+// Its modulus, and its value in basis state `st` (from 1).
+int inline
+site_modulus(int type_code)
+    {
+    if(type_code==0 || type_code==1) return 2;
+    if(type_code<=-1 && type_code>=-3) return 1-type_code; // Z2/Z3/Z4
+    return 0;
+    }
+
+int inline
+site_modular_charge(int type_code, int st)
+    {
+    if(type_code==1) return (st==2 || st==3) ? 1 : 0; // Emp, Up, Dn, UpDn
+    return site_modulus(type_code)>0 ? st-1 : 0;
     }
 
 
@@ -98,9 +125,9 @@ site_qn_names(int type_code, int spin)
     }
 
 
-// A spinless fermion mode with a spin label, conserving those of Nf and Sz
-// that appear in `conserved`: the occupied state has Nf=1 and Sz=spin, in
-// 2*Sz units. Basis order and operators are those of FermionSite, whose own
+// A spinless fermion mode with a spin label, conserving those of Nf, Pf and
+// Sz that appear in `conserved` (Pf is not set next to Nf, which fixes it):
+// the occupied state has Nf=1, Pf=1 and Sz=spin, in 2*Sz units. Basis order and operators are those of FermionSite, whose own
 // "OddEvenUpDown" flag is not used, since it always conserves both and reads
 // the spin off the parity of the site number, which a chain that also holds
 // spin sites does not follow.
@@ -109,10 +136,14 @@ labelled_fermion_site(int i, int spin, std::set<std::string> const& conserved)
     {
     bool nf = conserved.count("Nf")>0;
     bool sz = conserved.count("Sz")>0;
+    bool pf = conserved.count("Pf")>0;
     auto ts = TagSet("Site,Fermion");
     ts.addTags("n="+str(i));
     if(nf && sz) return SpinlessSite(Index(QN({"Sz",0},{"Nf",0,-1}),1,
                                            QN({"Sz",spin},{"Nf",1,-1}),1,Out,ts));
+    if(pf && sz) return SpinlessSite(Index(QN({"Sz",0},{"Pf",0,-2}),1,
+                                           QN({"Sz",spin},{"Pf",1,-2}),1,Out,ts));
+    if(pf) return SpinlessSite(Index(QN({"Pf",0,-2}),1,QN({"Pf",1,-2}),1,Out,ts));
     if(sz) return SpinlessSite(Index(QN({"Sz",0}),1,QN({"Sz",spin}),1,Out,ts));
     if(nf) return SpinlessSite(Index(QN({"Nf",0,-1}),1,QN({"Nf",1,-1}),1,Out,ts));
     return SpinlessSite(Index(2,ts));
@@ -142,6 +173,7 @@ neutral_index(int i, int type_code, std::set<std::string> const& conserved)
     ts.addTags("n="+str(i));
     auto q = QN();
     if(conserved.count("Nf")) q = QN({"Nf",0,-1});
+    else if(conserved.count("Pf")) q = QN({"Pf",0,-2});
     else if(conserved.count("Nb")) q = QN({"Nb",0});
     else q = QN({"Sz",0});
     return Index(q,d,Out,ts);
@@ -153,7 +185,8 @@ neutral_index(int i, int type_code, std::set<std::string> const& conserved)
 // `conserved` that shares no name with site_qn_names(type_code) yields a
 // dense (ConserveQNs=false) site -- a SiteSet mixing dense and QN indices is
 // not something ITensor supports, so Chain::set_conserved_sector() rejects
-// that combination up front and this is only a backstop.
+// that combination up front and this is only a backstop. The stock fermion
+// site conserves the parity "Pf" alone with ConserveNf=false.
 //
 // The one non-obvious case is the Hubbard site with ConserveNf=false (i.e.
 // "Sz" requested alone): electron.h then keeps a fermion-parity QN ("Pf")
@@ -167,8 +200,10 @@ site_qn_args(int type_code, std::set<std::string> const& conserved)
     bool nf = conserved.count("Nf")>0;
     bool sz = conserved.count("Sz")>0;
     bool nb = conserved.count("Nb")>0;
-    if(type_code==0) return Args("ConserveQNs",nf,"ConserveNf",nf);
-    if(type_code==1) return Args("ConserveQNs",nf||sz,"ConserveNf",nf,"ConserveSz",sz);
+    bool pf = conserved.count("Pf")>0;
+    if(type_code==0) return Args("ConserveQNs",nf||pf,"ConserveNf",nf);
+    if(type_code==1) return Args("ConserveQNs",nf||sz||pf,"ConserveNf",nf,"ConserveSz",sz);
+    if(type_code<0) return Args("ConserveQNs",conserved.count("T")>0);
     if(type_code>=2 && type_code<=6) return Args("ConserveQNs",sz,"ConserveSz",sz);
     if(type_code>100 && type_code<200) return Args("ConserveQNs",nb,"MaxOcc",type_code-101);
     return Args("ConserveQNs",false);
@@ -189,8 +224,8 @@ class SpinX : public SiteSet
     SpinX(std::vector<int> const& site_types);
 
     // Same, but with quantum-number conservation turned on for the named
-    // quantities ("Nf", "Sz", "Nb" -- see site_qn_names() below for which
-    // site type offers which). Sector mode only; every other constructor
+    // quantities ("Nf", "Sz", "Nb", "Pf", "T" -- see site_qn_names() and
+    // site_modular_name() for which site type offers which). Sector mode only; every other constructor
     // builds dense (ConserveQNs=false) sites exactly as before.
     // `spins` is empty, or one label per site (labelled_fermion_site()).
     SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved,
@@ -337,6 +372,9 @@ SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved
       else if (nm==5) sites.set(i,SpinTwoSite(args)); // spin=2
       else if (nm==6) sites.set(i,SpinFiveHalfSite(i,args)); // spin=5/2
       else if (nm>100 && nm<200) sites.set(i,BosonFourSite(i,args)); // Boson, dim=nm-100
+      else if (nm==(-2)) sites.set(i,Z3Site(args)); // Z3
+      else if (nm==(-3)) sites.set(i,Z4Site(i,args)); // Z4
+      else if (nm==(-1)) sites.set(i,Z2Site(i,args)); // Z2
       else throw std::invalid_argument(tinyformat::format("SpinX: site type %d has no conserved-sector "
                                     "support (see site_qn_names())",nm));
     } ;

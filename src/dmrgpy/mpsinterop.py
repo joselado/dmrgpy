@@ -313,7 +313,7 @@ def _witnesses(g, labels, site_q, n):
     prev = np.zeros_like(g.target)
     for j in range(n):
         lab = labels[j] if j < n - 1 else g.target
-        key = g._key(prev)[:, None] + g._key(site_q[j])[None, :]
+        key = g.wrap_key(g._key(prev)[:, None] + g._key(site_q[j])[None, :])
         first = {}
         for a in range(key.shape[0]):
             for b in range(key.shape[1]):
