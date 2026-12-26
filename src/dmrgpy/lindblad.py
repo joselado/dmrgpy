@@ -1326,7 +1326,7 @@ class Lindblad_Chain():
         lam, res, C = ks.eigenvalues, _res(ks), ks.coefficients
         kept = np.arange(len(lam))
         if sector and ks.sector_deflation:
-            keep = self._in_sector(ks, sector) <= 0.5
+            keep = self._outside_sector(ks, sector) <= 0.5
             lam, res, C = lam[keep], res[keep], C[:, keep]
             kept = kept[keep]
         inner = self._algebra()[0]
@@ -1465,40 +1465,38 @@ class Lindblad_Chain():
         from .pyitensor.vectorize import identity_mps
         return identity_mps(dc._session.sites)
 
+    def _sector_projectors(self, sector):
+        """The projections of a state of the doubled chain on the charges of
+        a sector on the ket and on the bra side"""
+        from .thermalmps import _site_charges, sector_projector
+        ket, *target = _site_charges(self.chain, sector=sector)
+        # the ket is on the even sites, the ancillas hold zeros
+        bra = [q for i in range(0, len(ket), 2) for q in (ket[i+1], ket[i])]
+        return [sector_projector(self.doubled, keys, *target)
+                for keys in (ket, bra)]
+
     def _sector_identity(self, sector):
         """|1_q>>, the identity of a sector on the doubled chain"""
         from .mps import MPS
-        from .thermalmps import _site_charges, sector_projector
-        project = sector_projector(self.doubled, *_site_charges(
-            self.chain, sector=sector))
+        project = self._sector_projectors(sector)[0]
         return project(MPS(self.doubled,
                            cpp_handle=self._identity())).cpp_handle
 
-    def _in_sector(self, ks, sector):
-        """<sum (Q_ket - q)^2 + (Q_bra - q)^2> over the charges of the sector
-        in every Ritz vector of ks, from matrix elements between the stored
-        snapshots. A mode of another sector has at least 1, since the charges
-        are integers; a mode of the sector only the leak of the snapshots."""
-        Q, charges = 0, self.chain.get_sector_charge_operators()
-        for name, q in sorted(sector.items()):
-            O = charges[name]
-            for side in (_ket, _bra):
-                d = side(self.chain, O) - q
-                Q = Q + d * d
-        if self.doubled.itensor_version == 3:
-            _, sandwich, mpo = self._algebra()
-            Qmpo = mpo(Q)
-            Qm = np.array([[sandwich(a, Qmpo, b) for b in ks.states]
-                           for a in ks.states])
-        else:
-            from .pyitensor.mpsalgebra import BatchedBras, mpo_arrays_device
-            W = mpo_arrays_device(self.doubled._session._mpo(Q.to_terms()))
-            bb = BatchedBras(ks.states)
-            Qm = np.array([bb.sandwiches(W, rho) for rho in ks.states]).T
+    def _outside_sector(self, ks, sector):
+        """The weight of every Ritz vector of ks outside the sector, on the
+        ket or on the bra side, from the overlaps of the stored snapshots
+        with their projections. It is one for a mode of another sector, and
+        the leak of the snapshots for a mode of the sector."""
+        from .mps import MPS
+        ket, bra = self._sector_projectors(sector)
+        inside = [bra(ket(MPS(self.doubled, cpp_handle=x))).cpp_handle
+                  for x in ks.states]
+        inner = self._algebra()[0]
+        P = np.array([[inner(a, b) for b in inside] for a in ks.states])
         C = ks.coefficients
-        num = np.einsum("ik,ij,jk->k", C.conj(), Qm, C)
+        num = np.einsum("ik,ij,jk->k", C.conj(), P, C)
         den = np.einsum("ik,ij,jk->k", C.conj(), ks.M, C)
-        return (num / den).real
+        return 1 - (num / den).real
 
     def _sector_fraction(self, sector):
         """The share of the basis states of the chain in the sector"""
