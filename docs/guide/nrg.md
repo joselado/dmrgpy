@@ -152,8 +152,8 @@ See `examples/kondo/spin_chain_nrg_head_tail`.
 
 ### A higher spin, and two spins on the metal
 
-With `head="exact"` the impurity can also be a spin $S>1/2$ with an
-anisotropy $D_z (S^z)^2$. One channel of the metal screens a spin 1 only to
+The impurity can also be a spin $S>1/2$ with an anisotropy
+$D_z (S^z)^2$, with both heads. One channel of the metal screens a spin 1 only to
 a spin 1/2. The resonance still reaches the unitary value, but only
 logarithmically in the energy. An easy-plane anisotropy, $D_z>0$, leaves
 the state $S^z=0$ alone, and the resonance disappears.

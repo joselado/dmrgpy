@@ -213,6 +213,23 @@ def test_esr_krylov_with_a_drive_on_two_sites():
     assert np.max(np.abs(a - b)) < 1e-4*np.max(np.abs(a))
 
 
+@pytest.mark.filterwarnings("ignore:head_tail_poles")
+@pytest.mark.parametrize("version,Dz", [("python", 0.0), (3, 0.05)])
+def test_a_dmrg_head_of_a_spin_one(version, Dz):
+    """The DMRG head with its NRG tail against the exact start shell, for an
+    isotropic and an anisotropic spin 1, below the scale of the hand-over,
+    where the curve is the tail of the DMRG basis."""
+    es = np.logspace(-6, -2, 12)
+    es = np.concatenate([-es[::-1], es])
+    fc = ysr.kondo_chain(7, J=0.6, S=1, Dz=Dz, Lambda=4.0, mesh="zp",
+                         itensor_version=version)
+    fc.maxm, fc.nsweeps = 64, 12
+    kw = dict(submode="NRG", nz=1, keep=500)
+    a = ysr.get_stm_spectrum(fc, es, head="exact", **kw)[1]
+    b = ysr.get_stm_spectrum(fc, es, head="dmrg", m=3, nkry=10, **kw)[1]
+    assert np.max(np.abs(a - b)) < 0.01*np.max(a)
+
+
 def _moments(labels, version, J=0.8, phase=0.4, B=0.0):
     """Spins and electrons in a row: SU(2) symmetric exchange between
     neighbours of different kind, hopping between electrons, across a spin

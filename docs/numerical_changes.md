@@ -7514,6 +7514,9 @@ ran before has changed.
 - `get_esr_spectrum(mode="DMRG", submode="KRYLOV")` takes a drive with terms
   on more than one MPS site, such as the spin of a
   `Spinful_Fermionic_Chain`. It raised `NotImplementedError`.
+- `ysr.get_stm_spectrum(submode="NRG")` with the DMRG head, the default,
+  takes a `kondo_chain` of spin $S > 1/2$. It raised and asked for
+  `head="exact"`.
 - `nrgspectral.stm_spectrum(Lambda=1)` raised `ZeroDivisionError`. It raises
   a `ValueError`, as `wilsonchain.star_levels` does.
 - `get_kondo_screening` and `get_kondo_cloud` exist on a
