@@ -312,6 +312,10 @@ below.
   or start the caller gave
   (`test_audit_2026_12_23_blocks15.py::test_one_particle_in_two_unconnected_groups`,
   `::test_bandwidth_of_one_particle_in_two_unconnected_groups`).
+- A second solve that does not end lower is dropped, and the record of the first
+  one goes back with its state (`groundstate._keep_first_solve`), so that
+  `gs_certificate` speaks of the state returned
+  (`test_holes_2026_12_27_core.py::test_the_certificate_is_that_of_the_state_returned`).
 - `Spinon_Chain` solves P H P, written as a spin Hamiltonian with a penalty
   on empty and double sites, and hands the state over next to H; do NOT
   sweep H itself, and do NOT leave the penalty in `chain.hamiltonian`,

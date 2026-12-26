@@ -459,10 +459,14 @@ def check_fluctuation(self,de,maxde,maxm):
 
 def _session_record(self):
     """The sweep record of the last ground-state solve of the session, or of
-    the chain on julia_live, empty when there is none."""
+    the chain on julia_live, empty when there is none. A state that went
+    back to the session after a second solve that did not end lower
+    (_keep_first_solve) has the record of its own solve."""
     session = getattr(self,"_session",None)
     if session is None and self.itensor_version=="julia_live":
         return list(getattr(self,"_gs_sweep_record",()))
+    kept = getattr(self,"_gs_record_kept",None)
+    if kept is not None and kept[0] is self.wf0: return list(kept[1])
     return (list(session.gs_sweep_record())
             if session is not None and hasattr(session,"gs_sweep_record")
             else [])
@@ -676,6 +680,15 @@ def _expanded_product(self,state,e):
     return wf
 
 
+def _keep_first_solve(self,old,record):
+    """Put the state old of a first solve back on the session, after a second
+    one that did not end lower. The sweep record of the session is that of the
+    second solve, or gone, so the record of the first one is kept with its
+    state: the certificate and the warnings speak of the state returned."""
+    self._session.set_wavefunction(detached_copy(old).cpp_handle)
+    self._gs_record_kept = (old,record)
+
+
 def check_product_bound(self,out):
     """Check a v3 solve in a conserved sector against the lowest product
     state found in the sector, a variational bound (_sector_product_bound).
@@ -702,7 +715,7 @@ def check_product_bound(self,out):
         a = np.zeros((1,sites.dim(i+1),1),dtype=complex)
         a[0,x,0] = 1.0
         arrays.append(a)
-    old = self.wf0
+    old,record = self.wf0,_session_record(self)
     start = mpsinterop.from_arrays(self,arrays)
     msg = ("gs_energy: the solve in the sector ended at %.10g, above the "
         "product state of the sector at %.10g: " % (out0,e))
@@ -726,7 +739,7 @@ def check_product_bound(self,out):
             msg += (", still above the product state, so it is not the "
                     "ground state of the sector")
     else: # the state of the first solve goes back
-        self._session.set_wavefunction(detached_copy(old).cpp_handle)
+        _keep_first_solve(self,old,record)
         msg += ("A second solve from that product state did not end lower, "
             "and the first one is returned: it is not the ground state of "
             "the sector; raise nsweeps or maxm")
@@ -855,7 +868,7 @@ def check_sector_blocks(self,out):
         return out
     if best is None or not best[0]<out0-tol: return out
     from . import mpsinterop
-    old = self.wf0
+    old,record = self.wf0,_session_record(self)
     inside = bool(getattr(self,"conserved_sector",None))
     msg = ("gs_energy: the solve%s ended at %.10g, and a short "
         "solve at maxm %d from the lowest product state of one of the "
@@ -882,7 +895,7 @@ def check_sector_blocks(self,out):
             if inside else "to stay in the block of the state before, set it "
             "with set_conserved_sector")
     else: # the state of the first solve goes back
-        self._session.set_wavefunction(detached_copy(old).cpp_handle)
+        _keep_first_solve(self,old,record)
         msg += ("The solve from that state with the settings of the chain "
             "did not end lower, and the first one is returned: it is not "
             "the ground state; raise nsweeps or maxm")

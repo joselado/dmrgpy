@@ -568,6 +568,7 @@ class Many_Body_Chain():
       self.gs_certificate = None
       self.generalized_certificate = None
       self._gs_sweeps_unconverged = None
+      self._gs_record_kept = None # see groundstate._keep_first_solve()
       self._n_gs_manifold = None
   def set_conserved_sector(self,**qns):
       """Confine every calculation on this chain to one quantum-number sector.

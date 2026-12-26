@@ -84,3 +84,24 @@ def bosons(levels, g, version):
         h, H = h + t + t.get_dagger(), H + g*(a[0].T@a[1] + a[1].T@a[0])
     c.set_hamiltonian(h)
     return c, H
+
+
+@pytest.mark.parametrize("version", ["python", V3])
+def test_the_certificate_is_that_of_the_state_returned(version, monkeypatch):
+    """A second solve that does not end lower is dropped, and the certificate
+    of the first one stays with its state."""
+    c = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=version)
+    c.set_hamiltonian(sum(c.Sz[i]*c.Sz[i+1] + .6*(c.Sx[i]*c.Sx[i+1]
+                          + c.Sy[i]*c.Sy[i+1]) for i in range(5)))
+    c.set_conserved_sector(Sz=0)
+    probe = groundstate._probe_blocks
+    monkeypatch.setattr(groundstate, "_sector_block_starts",
+                        lambda self: [groundstate._sector_product_bound(self)[:2]])
+    monkeypatch.setattr(groundstate, "_probe_blocks", lambda self, starts:
+                        (-100., probe(self, starts)[1]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        e = c.gs_energy()
+    assert e == pytest.approx(c.gs_energy(mode="ED"), abs=1e-8)
+    assert c.gs_certificate["energy"] == pytest.approx(e, abs=1e-8)
+    assert c.gs_certificate["converged"]

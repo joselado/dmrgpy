@@ -275,8 +275,7 @@ Left open on 2026-12-23, by part of the code:
   no warning, and only a smaller `cutoff` shows it; a weak dissipation on 6
   spins costs a failed sparse search before the dense matrix.
 - **Sectors.** The comparison of the blocks sees 6 blocks at maxm 12, no plain
-  solve, no excited state and no start of the caller; after a repair that does
-  not win, the certificate describes the solve that was dropped; the cost of
+  solve, no excited state and no start of the caller; the cost of
   the probes has two cuts that were not taken (an early stop, one probe for an
   SU(2) symmetric H); a session in a sector refuses a term with more than four
   factors Sx or Sy.
