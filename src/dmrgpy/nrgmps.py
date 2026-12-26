@@ -1722,13 +1722,21 @@ def get_stm_spectrum(fc, es, U=0.0, head="dmrg", nz=1, b=None, omega0=None,
         b_min = nrgspectral.B_MIN
     if adaptive == "auto" and head == "dmrg":
         adaptive = False # not measured at production sizes, see above
-    if adaptive == "auto" and len(set(np.ravel(getattr(
-            fc, "lead_Lambda", 0.0)))) > 1:
+    # one normal lead and one superconducting one: the exact head only
+    leads = [abs(x) for x in getattr(fc, "lead_Delta", ())]
+    hybrid = bool(leads) and min(leads) == 0.0 and max(leads) > 0.0
+    if adaptive == "auto" and (hybrid or len(set(np.ravel(getattr(
+            fc, "lead_Lambda", 0.0)))) > 1):
         adaptive = False # x = z ln(Lambda) is not one variable there
     adaptive = nrgspectral.adaptive_route(adaptive, nz, {},
                                           "get_stm_spectrum")
-    if getattr(fc, "Delta_sc", 0.0) != 0.0:
+    if getattr(fc, "Delta_sc", 0.0) != 0.0 and not (
+            hybrid and head == "exact"):
         raise ValueError("submode=\"NRG\": a normal metal only (Delta = 0)")
+    if hybrid and adaptive:
+        raise ValueError("adaptive=True does not carry the slopes of a "
+                         "pairing; leave it out on a chain with a "
+                         "superconducting lead")
     if q != 0.0 and not getattr(fc, "anderson", None):
         raise ValueError("q= is the direct tunneling of a tip on an Anderson "
                          "level; on a Kondo spin the direct path is U=")

@@ -42,6 +42,126 @@ GAPPED = {
 }
 
 
+@pytest.mark.parametrize("case", GAPPED)
+def test_a_gapped_start_shell_against_dense_ed(case):
+    """With every state kept, the NRG on the superconducting leads of fc is
+    the exact spectrum of fc, whose pairing is written out (at most 2e-13)."""
+    build, tip, T, vertex = GAPPED[case]
+    fc = build()
+    info = poles_of_chain(fc, tip, T=T, **vertex)
+    w, W = (np.concatenate([info["by_spin"][a][k] for a in ("up", "dn")])
+            for k in (0, 1))
+    imp = fc.impurities[tip] if hasattr(fc, "impurities") else None
+    ref = dense_resolvent(fc, imp, T, **vertex)
+    assert np.max(np.abs(resolvent(w, W) - ref)) < 1e-10*np.max(np.abs(ref))
+
+
+def test_two_spins_on_one_superconducting_lattice():
+    """Two spins on the sites 1 and 2 of an open lattice of 4 sites with an
+    s-wave pairing on every site, written on the lattice, and through the
+    even and odd channels of the builder, whose chains are the exact Lanczos
+    chains of the lattice: the lowest energies of both parities agree, so
+    both channels pair with the Delta of the lattice, with its sign."""
+    eps, r1, r2 = np.array([0.1, -0.2, -0.2, 0.1]), 1, 2
+    J, Js, B, Upen, Delta = [0.7, 0.4], 0.3, 0.05, 10.0, 0.3
+    hmat = np.diag(eps) - np.eye(4, k=1) - np.eye(4, k=-1)
+    lat = fermionchain.Spinful_Fermionic_Chain_Native(6)
+    h = Js*_dot(lat, 0, 1) + J[0]*_dot(lat, 0, 2 + r1) \
+        + J[1]*_dot(lat, 1, 2 + r2)
+    for j in range(4):
+        h = h + eps[j]*(lat.Nup[2 + j] + lat.Ndn[2 + j])
+        h = h + Delta*(lat.Cdagup[2 + j]*lat.Cdagdn[2 + j]
+                       + lat.Cdn[2 + j]*lat.Cup[2 + j])
+        if j < 3:
+            h = h - _hop(lat, 2 + j, 3 + j)
+    for p in (0, 1):
+        q = lat.Nup[p] + lat.Ndn[p] - 1
+        h = h + B*lat.Sz[p] + Upen*q*q
+    lat.set_hamiltonian(h)
+    fc = ysr.spin_chain_on_metal(
+        2, 2, site=[0, 1], Js=Js, JK=J, B=B, Upen=Upen, Delta=Delta,
+        shared=0.0, wilson=_channel_chains(hmat, r1, r2))
+    for sz in (-1, 0, 1, 2):
+        e = []
+        for x in (fc, lat):
+            x.set_conserved_sector(Sz=sz)
+            e.append(x.gs_energy(mode="ED"))
+        assert e[0] == pytest.approx(e[1], abs=1e-10)
+
+
+def test_two_leads_with_no_exchange_between_their_spins():
+    """Two spins with Js = 0, each on its own superconductor, with states cut:
+    the YSR line of the tip spin and the continuum above it are those of the
+    spin alone on the chain of its lead, whose twist is z + 1/4."""
+    kw = dict(Lambda=4.0, mesh="zp", itensor_version="python", Delta=0.02)
+    es = np.linspace(-0.08, 0.08, 81)
+    run = dict(submode="NRG", U=0.1, nz=1, keep_check=False)
+    one = ysr.get_stm_spectrum(ysr.spin_chain_on_metal(
+        1, 4, site=[0], JK=0.4, z=0.25, **kw), es, **run)[1]
+    fc = ysr.spin_chain_on_metal(2, 4, site=[0, 1], JK=[0.2, 0.4], Js=0.0,
+                                 **kw)
+    two = ysr.get_stm_spectrum(fc, es, imp=fc.impurities[1], **run)[1]
+    # 0.41, 0.10 and 0.024 of the peak at keep = 500, 1000 and 2000
+    assert np.max(np.abs(two - one)) < 0.04*np.max(one)
+
+
+def test_a_normal_lead_next_to_a_superconducting_one():
+    """With every state kept and the whole chains, the route of a metal is
+    the exact spectrum of a chain between a normal and a superconducting
+    lead."""
+    fc = ysr.spin_chain_on_metal(2, 2, site=[0, 1], JK=[0.6, 0.9], Js=0.2,
+                                 B=0.02, Delta=[0.0, 0.2], **PY)
+    model = metalnrg.Metal(fc)
+    model.hand = fc.lead_chains
+    for T in (0.0, 0.06):
+        r = metalnrg.exact_poles(model, 0.0, tip=0, keep=None, T=T, U=0.2,
+                                 bins_per_decade=None)
+        ref = dense_resolvent(fc, fc.impurities[0], T, U=0.2)
+        w, W = r.omega, r.weight
+        assert np.max(np.abs(resolvent(w, W) - ref)) \
+            < 1e-10*np.max(np.abs(ref))
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_a_level_on_a_superconductor_on_dmrg(version):
+    """subgap_energies and the TASK spectrum of one Anderson level away from
+    half filling against ED."""
+    kw = dict(ed=-0.2, U=0.6, tD=0.3, Delta=0.15, Lambda=2.5)
+    ref = ysr.anderson_spin_chain(1, 4, **kw)
+    fc = ysr.anderson_spin_chain(1, 4, itensor_version=version, **kw)
+    fc.maxm, fc.nsweeps = 64, 16
+    e, d = ysr.subgap_energies(ref, mode="ED"), ysr.subgap_energies(fc)
+    assert d["E_ysr"] == pytest.approx(e["E_ysr"], abs=1e-7)
+    es = np.linspace(-1.2, 1.2, 81)
+    a = ysr.get_stm_spectrum(ref, es, delta=0.05, q=0.3, mode="ED",
+                             submode="CVM")[1]
+    b = ysr.get_stm_spectrum(fc, es, delta=0.05, q=0.3)[1]
+    assert np.max(np.abs(a - b)) < 1e-3*np.max(a)
+
+
+@pytest.mark.parametrize("version,site,Delta", [
+    ("python", [0, 1], [0.15, 0.3]), (3, [0, 1], [0.15, 0.3]),
+    (3, [1], 0.2)])
+def test_two_spins_between_superconductors_on_task(version, site, Delta):
+    """TASK with its space expanded to convergence against ED, under every
+    spin on a lead: two leads with two gaps, and one lead under the second
+    spin."""
+    def chain(v):
+        fc = ysr.spin_chain_on_metal(2, 2, site=site, JK=0.8, Js=0.2, B=0.02,
+                                     Delta=Delta, Lambda=2.5, Upen=6.0,
+                                     order="sides", itensor_version=v)
+        fc.maxm, fc.nsweeps = 64, 16
+        return fc
+    ref, fc = chain("python"), chain(version)
+    es = np.linspace(-1.2, 1.2, 61)
+    for i in ref.impurities:
+        a = ysr.get_stm_spectrum(ref, es, delta=0.06, U=0.2, imp=i, mode="ED",
+                                 submode="CVM")[1]
+        b = ysr.get_stm_spectrum(fc, es, delta=0.06, U=0.2, imp=i, nkry=200,
+                                 expand_bonds=8, expand_rounds="auto")[1]
+        assert np.max(np.abs(a - b)) < 1e-3*np.max(a)
+
+
 @pytest.mark.parametrize("version,case", [("python", "field"),
                                           (3, "doublet")])
 def test_a_warm_sample_against_ed(version, case):

@@ -1268,6 +1268,48 @@ def _sub_checks(cert, out, mean, half, gap):
     cert["parity_change"] = sum(a*b < 0 for a, b in zip(here, side(half)))
 
 
+def _twist_average(es, run, zs, gap, T, b, omega0, delta_sub, keep,
+                   keep_check, norm, where, stopped):
+    """The curve and the info of pairing_spectrum from run(z, keep), the
+    info of the poles of one mesh: the average over the twists zs, the
+    subgap level with its spread, the worst certificate and the same
+    average at keep/2 (keep_check). where is the entry point the warnings
+    name, stopped whether the chains had a stop."""
+    def average(k):
+        out = dict(z=list(zs), A_z=[], subgap=[], E_sub=[], E_parity=[],
+                   weights=[], sum_rule=[], total=[], omega0=[], poles=[],
+                   dos_factor=norm)
+        A = np.zeros(len(es))
+        for z in zs:
+            inf = run(z, k)
+            Az, w0 = pairing_curve(es, inf, T=T, b=b, omega0=omega0,
+                                   delta_sub=delta_sub)
+            A = A + Az*norm
+            out["A_z"].append(Az*norm)
+            for key in ("subgap", "E_sub", "E_parity", "weights", "sum_rule",
+                        "total"):
+                out[key].append(inf[key])
+            out["omega0"].append(w0)
+            out["poles"].append(inf)
+        return A/len(out["z"]), out
+    A, out = average(keep)
+    mean, half = _sub_average(out), None
+    cert = _worst_certificate([p["certificate"] for p in out["poles"]])
+    cert["keep_change"] = None
+    if keep_check and keep is not None:
+        # the same run at keep/2 (module docstring, the keep window)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            A2, half = average(max(1, keep//2))
+        peak = float(np.max(np.abs(A), initial=0.0))
+        if peak > 0.0:
+            cert["keep_change"] = float(np.max(np.abs(A - A2)))/peak
+    _sub_checks(cert, out, mean, half, gap)
+    out["certificate"] = cert
+    out["converged"] = not _warn(cert, T, where, stopped, stacklevel=5)
+    return A, out
+
+
 @capabilities.experimental("stm.nrg_pairing")
 def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
                      Lambda=4.0, D=1.0, B=0.0, mesh="mean", U=0.0, keep=1000,
@@ -1381,51 +1423,18 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
         n = nrgspectral._chain_length(so, Lambda, D)
     norm = (lambda_factor(Lambda) if (continuum_norm and mesh == "mean")
             else 1.0)
-    out = dict(z=[(z + dz) % 1.0 for dz in twists(nz)], A_z=[], subgap=[],
-               E_sub=[], E_parity=[],
-               weights=[], sum_rule=[], total=[], omega0=[], poles=[],
-               dos_factor=norm, route=route)
-    A = np.zeros(len(es))
-    for zk in out["z"]:
-        _, _, inf = poles(ns=ns, n=n, site=site, Js=Js, JK=JK,
-                          Delta=Delta, Lambda=Lambda, D=D, B=B, z=zk,
-                          mesh=mesh, U=U, keep=keep, T=T,
-                          operators=operators, Jz=Jz,
-                          bins_per_decade=bins_per_decade,
-                          gap_bins=gap_bins, stop_gap=stop_gap,
-                          check=False, **rb, **kwargs)
-        Az, w0 = pairing_curve(es, inf, T=T, b=b, omega0=omega0,
-                               delta_sub=delta_sub)
-        A = A + Az*norm
-        out["A_z"].append(Az*norm)
-        for key in ("subgap", "E_sub", "E_parity", "weights", "sum_rule",
-                    "total"):
-            out[key].append(inf[key])
-        out["omega0"].append(w0)
-        out["poles"].append(inf)
-    mean, half = _sub_average(out), None
-    cert = _worst_certificate([p["certificate"] for p in out["poles"]])
-    A = A/len(out["z"])
-    cert["keep_change"] = None
-    if keep_check and keep is not None:
-        # the same run at keep/2 (module docstring, the keep window)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            _, A2, half = pairing_spectrum(
-                es, ns=ns, n=n, site=site, Js=Js, JK=JK, Delta=Delta,
-                Lambda=Lambda, D=D, B=B, mesh=mesh, U=U, keep=max(1, keep//2),
-                T=T, nz=nz, b=b, omega0=omega0, delta_sub=delta_sub,
-                stop_gap=stop_gap, bins_per_decade=bins_per_decade,
-                gap_bins=gap_bins, continuum_norm=continuum_norm,
-                operators=operators, Jz=Jz, keep_check=False, info=True,
-                z=z, route=route, **rb, **kwargs)
-        peak = float(np.max(np.abs(A), initial=0.0))
-        if peak > 0.0:
-            cert["keep_change"] = float(np.max(np.abs(A - A2)))/peak
-    _sub_checks(cert, out, mean, half, gap)
-    out["certificate"] = cert
-    out["converged"] = not _warn(cert, T, "pairing_spectrum",
-                                 stop_gap is not None)
+
+    def run(zk, k):
+        return poles(ns=ns, n=n, site=site, Js=Js, JK=JK, Delta=Delta,
+                     Lambda=Lambda, D=D, B=B, z=zk, mesh=mesh, U=U, keep=k,
+                     T=T, operators=operators, Jz=Jz,
+                     bins_per_decade=bins_per_decade, gap_bins=gap_bins,
+                     stop_gap=stop_gap, check=False, **rb, **kwargs)[2]
+    A, out = _twist_average(
+        es, run, [(z + dz) % 1.0 for dz in twists(nz)], gap, T, b, omega0,
+        delta_sub, keep, keep_check, norm, "pairing_spectrum",
+        stop_gap is not None)
+    out["route"] = route
     if info:
         return es, A, out
     return es, A
@@ -1562,10 +1571,13 @@ def chain_model(fc):
     spin on one lead (site=[k]), in any order of the sites. These take
     Route A. A lead given by hand (spin_chain_on_metal(wilson=(eps, t)))
     records no symmetric band and takes Route B on its own sites, whatever
-    its eps_n. Any other chain (a spin above 1/2, several leads, an
-    island, a surrogate bath) raises a ValueError that names what it
-    lacks; use mode="ED" there. The Hamiltonian of fc must be the one its
-    builder set (ysr.check_built_hamiltonian), and Delta must be real."""
+    its eps_n. The other chains of ysr on superconducting leads (a spin
+    above 1/2, an Anderson level, two leads, two spins on one metal) have
+    the exact start shell of ysrtk.metalnrg on Route B, and the model
+    returned is then its Metal with the twist z. An island and a surrogate bath raise a ValueError
+    that names what they lack; use mode="ED" there. The Hamiltonian of fc
+    must be the one its builder set (ysr.check_built_hamiltonian), and
+    Delta must be real."""
     if getattr(fc, "Delta_sc", 0.0) == 0.0:
         raise ValueError("Route A is the route with a gap; this chain has "
                          "Delta = 0")
@@ -1580,25 +1592,30 @@ def chain_model(fc):
                "Wilson chain")
     elif getattr(fc, "surrogate", None) is not None:
         why = "its bath is a surrogate fit and not a Wilson chain"
-    elif leads is not None and len(leads) != 1:
-        why = ("it has %d superconducting leads, and Route A runs one spin "
-               "on one lead" % len(leads))
-    elif getattr(fc, "anderson", None):
-        why = "its impurity is an Anderson level, which ysr does not build " \
-              "with a gap"
     elif getattr(fc, "wilson_params", None) is None and leads is None:
         why = "its Wilson chain has no record of the band"
-    elif getattr(fc, "spin", None) != 0.5 and leads is None:
-        why = ("its spin is S = %s, and the start shell holds spins 1/2"
-               % (getattr(fc, "spin", None),))
     if why is not None:
-        raise ValueError("submode=\"NRG\" with a gap runs spins 1/2 "
-                         "coupled by exchange to one Wilson chain with the "
+        raise ValueError("submode=\"NRG\" with a gap runs spins and "
+                         "Anderson levels on Wilson chains with the "
                          "pairing on every site; this chain does not have "
                          "that record: %s. Use mode=\"ED\" on a short chain"
                          % why)
     from .ysr import check_built_hamiltonian
     check_built_hamiltonian(fc, "submode=\"NRG\" with a gap")
+    if ((leads is not None and len(leads) != 1)
+            or getattr(fc, "anderson", None)
+            or getattr(fc, "shared_metal", None) is not None
+            or (leads is None and getattr(fc, "spin", None) != 0.5)):
+        from .ysrtk import metalnrg
+        model = metalnrg.Metal(fc)
+        if model.gap == 0.0:
+            raise ValueError("submode=\"NRG\" with a gap needs a gap on "
+                             "every lead, and one lead of this chain is a "
+                             "normal metal (Delta = %s): its continuum has no "
+                             "gap to broaden the curve from. "
+                             "ysr.get_stm_spectrum(submode=\"NRG\") takes it "
+                             "on the route of a metal" % (model.delta,))
+        return model, None if model.hand is not None else model.z
     wp = fc.wilson_params
     if leads is None: # kondo_chain
         model = dict(ns=1, site=0, Js=0.0, JK=float(fc.J_chain),
@@ -1619,11 +1636,52 @@ def chain_model(fc):
     return model, float(wp["z"])
 
 
+def _metal_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=1000, T=0.0,
+                 su2="auto", stop_gap=None, bins_per_decade=None,
+                 gap_bins=GAP_BINS, check=True):
+    """The info of the poles (pairing_poles) of a chain of ysr on
+    superconducting leads beyond spins 1/2 on one lead, by Route B: model
+    is its ysrtk.metalnrg.Metal, whose start shell holds the spins, the
+    levels and the first site of each of the K leads with its pairing. n
+    sites per chain at the twist z (those of fc on leads given by hand);
+    two leads run on the interleaved step, with every site that follows
+    pairing with the gap of its own lead, as in junction_poles. The gap of
+    the subgap peaks and of the mesh is the smallest one."""
+    from .ysrtk import metalnrg
+    chains, eps, t, chan, _, _ = model.chains(n, z)
+    start = metalnrg.start_shell(model, [e[0] for e, _ in chains],
+                                 omega=model.omega(chains), tip=tip, U=U, q=q)
+    gap = model.gap
+    delta = np.asarray(model.delta)[[0]*len(eps) if chan is None else chan]
+    stop_omega = _stop_omega({}, stop_gap, gap, T)
+    r = _engine(start, eps, t, su2, "get_stm_spectrum", gap, keep=keep, T=T,
+                bins_per_decade=bins_per_decade, gap_bins=gap_bins,
+                step_kw=None if chan is None else dict(step="interleaved",
+                                                       channels=chan),
+                stop_omega=stop_omega, delta=delta,
+                env_logz=site_log_partition(eps, delta))
+    info = _assemble(r, ROUTE_B_PAIRS, gap, T, np.zeros(r.nshells),
+                     stop_omega, stop_gap is not None, check,
+                     "get_stm_spectrum", coupled=model.coupled, route="B",
+                     qmod=2)[2]
+    info.update(eps=eps, t=t, chains=chains, site_channels=chan)
+    return info
+
+
+def _metal_sites(model, stop_gap, T):
+    """Enough sites per lead for every chain of model to reach the stop."""
+    so = model.gap*(stop_gap if stop_gap is not None else STOP_GAP)
+    if T > 0.0:
+        so = min(so, T/100.0)
+    return max(nrgspectral._chain_length(so, L, D) for D, L, _ in model.bands)
+
+
 @capabilities.experimental("stm.nrg_pairing")
 def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=None, b=0.4,
-                       omega0=None, T=0.0, keep=1000, stop_gap=STOP_GAP,
-                       delta_sub=None, su2="auto", keep_check=True,
-                       return_poles=False, **kwargs):
+                       omega0=None, T=0.0, keep="default",
+                       stop_gap=STOP_GAP, delta_sub=None, su2="auto",
+                       keep_check=True, return_poles=False, imp=None,
+                       **kwargs):
     """ysr.get_stm_spectrum(fc, es, submode="NRG") on a chain with a gap:
     pairing_spectrum on the model that the builder of fc recorded
     (chain_model), in the units of the other routes of get_stm_spectrum
@@ -1634,7 +1692,11 @@ def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=None, b=0.4,
     stop_gap*Delta, and not the sites of fc. A lead given by hand has no
     mesh to twist: Route B runs once on its own sites (nz None or 1, and
     a larger nz raises), down to stop_gap*Delta or to its last site.
-    keep, T, b, omega0,
+    A spin S > 1/2 with its anisotropy, an Anderson level and two leads,
+    one per spin or level, take Route B on the start shell of
+    ysrtk.metalnrg (_metal_poles), with the same twists; imp is then the
+    site of the spin or level under the tip (default fc.tip_spin).
+    keep (1000 by default, metalnrg.KEEP on two leads), T, b, omega0,
     stop_gap, su2 and keep_check are those of pairing_spectrum; b = 0.4
     at every nz, the rule of ysrtk.zaverage for the continuum of a gapped
     bath. delta_sub is the half width of the Lorentzian of a subgap line
@@ -1657,9 +1719,13 @@ def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=None, b=0.4,
     if kwargs:
         raise TypeError("get_stm_spectrum(submode=\"NRG\") with a gap got an "
                         "unexpected keyword argument %r" % sorted(kwargs)[0])
-    if q != 0.0:
+    if q != 0.0 and not getattr(fc, "anderson", None):
         raise ValueError("q= is the direct tunneling of a tip on an Anderson "
                          "level; on a Kondo spin the direct path is U=")
+    if U != 0.0 and getattr(fc, "anderson", None):
+        raise ValueError("U is the potential scattering of the exchange "
+                         "vertex of a Kondo spin; a tip on an Anderson level "
+                         "takes q=")
     model, z = chain_model(fc)
     if z is None: # a lead given by hand
         if nz not in (None, 1):
@@ -1673,6 +1739,30 @@ def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=None, b=0.4,
     if delta_sub is None and len(es): # the default of the ED route
         width = 0.02*(float(np.max(es)) - float(np.min(es)))
         delta_sub = width if width > 0.0 else None
+    if not isinstance(model, dict): # a metalnrg.Metal on Route B
+        from .ysrtk import metalnrg
+        from .ysrtk.zaverage import twists
+        tip = metalnrg.tip_contact(fc, model, imp)
+        n = None if model.hand is not None else _metal_sites(model, stop_gap,
+                                                             T)
+        if keep == "default":
+            keep = 1000 if model.K == 1 else metalnrg.KEEP
+
+        def run(zk, k):
+            return _metal_poles(model, zk, n=n, tip=tip, U=U, q=q, keep=k,
+                                T=T, su2=su2, stop_gap=stop_gap,
+                                bins_per_decade=1000, check=False)
+        A, info = _twist_average(
+            es, run, [(z + dz) % 1.0 for dz in twists(nz)], model.gap, T, b,
+            omega0, delta_sub, keep, keep_check, 1.0, "get_stm_spectrum",
+            stop_gap is not None)
+        info["route"] = "B"
+        return (es, A, info) if return_poles else (es, A)
+    if imp is not None:
+        raise ValueError("submode=\"NRG\" puts the tip on fc.tip_spin, so imp "
+                         "must be None on a chain with one Wilson chain")
+    if keep == "default":
+        keep = 1000
     out = pairing_spectrum(
         es, U=U, keep=keep, T=T, nz=nz, b=b, omega0=omega0,
         delta_sub=delta_sub, stop_gap=stop_gap, continuum_norm=False,

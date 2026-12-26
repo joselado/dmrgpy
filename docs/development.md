@@ -9711,6 +9711,30 @@ on abelian labels at keep 1000; the lean shells of Route B are about
 poles the memory is the pole lists, several GB at keep 1000. The MPS head with a gap
 is phase 7 of the plan (`tests/test_nrg_pairing*.py`).
 
+The other chains of `ysr` on superconducting leads (2026-12-26) take Route
+B on the start shell of `ysrtk/metalnrg.py`: `Metal.delta` holds the real
+pairing of each of the K chains, `start_shell` puts it on the first site of
+each and labels the shell by (Q mod 2, 2Sz), and `nrgpairing._metal_poles`
+adds the later sites with `delta=` per site and
+`env_logz=site_log_partition(eps, delta)`, on the interleaved step for
+K = 2. This serves a spin S > 1/2 with `Dz`, an Anderson level
+(`anderson_spin_chain(Delta=)`), two leads with a gap each, and two spins on
+one superconductor (`shared=F` with `Delta`). `chain_model` returns the
+`Metal` for these and the keywords of `pairing_spectrum` for spins 1/2 on
+one lead, which stay on Route A. An s-wave pairing sum_r c^dag_{r up}
+c^dag_{r dn} keeps its form in any real basis of orbitals, so the even and
+the odd channel of one metal carry the same Delta. The phase of each pairing
+is a gauge also with a level, since a level and its own lead exchange no
+charge with the rest. The mesh, the subgap peaks and the broadening of the
+continuum read the smallest gap. One normal lead next to a superconducting
+one has no gap, so `ysr.get_stm_spectrum` sends it to the route of a metal
+(`metalnrg.exact_poles`, logarithmic broadening), where the sites of the
+second lead carry their pairing and its chain ends at `GAP_STOP` = 0.02 of
+its gap. The bound states below that gap are found by
+the total parity: with different gaps a level between the two gaps is part
+of the continuum. The average over twists is `_twist_average`, shared with
+`pairing_spectrum` (`tests/test_holes_2026_12_26_imp.py`).
+
 A Josephson junction (2026-12-20, the author's request: "different parts
 of a cluster coupled to different superconductors") is Route B with a
 complex pairing and two or three baths: `nrgpairing.junction_poles`,
@@ -11065,8 +11089,8 @@ contact gets `wilson_chain(n, Lambda[k], (-D[k], D[k]), z, mesh)`, one
 chain per distinct metal, and `Delta[k]` is the uniform onsite pairing of
 `kondo_chain` on every site of chain k (real only, and a complex one
 raises: exchange moves no charge in or out of a lead, so the phase of a
-pairing is a gauge, f -> exp(i phi/2) f on that lead). `anderson_spin_chain` passes no
-`Delta`. The int `site` path is untouched and raises on a nonzero `Delta`
+pairing is a gauge, f -> exp(i phi/2) f on that lead), and
+`anderson_spin_chain` takes the same `Delta`. The int `site` path is untouched and raises on a nonzero `Delta`
 or a per-lead `D`/`Lambda`. Per-lead values are stored as `fc.lead_Delta`,
 `fc.lead_D`, `fc.lead_Lambda`, `fc.lead_chains` and `fc.lead_qp_gap`. The
 scalars the other tools read keep their type: `fc.Delta_sc` is the
@@ -11082,16 +11106,17 @@ on a chain of `_chain_on_metal` those sites are the left lead in the
 sides order, and a 2Sz sector does not fix the parity of each lead, so
 both raise on `ysr.on_metal_leads(fc)`, as does
 `surrogate.sector_energies`, which reads any chain with `fc.impurities` as
-a surrogate one. `on_metal_leads` is true for every such chain except one Kondo spin
-with one chain after it, `spin_chain_on_metal(1, n, site=[0])`, which is
-`kondo_chain` term for term; there `subgap_energies`,
+a surrogate one. `on_metal_leads` is true for every such chain except one
+impurity with one chain after it: `spin_chain_on_metal(1, n, site=[0])`, which
+is `kondo_chain` term for term, and `anderson_spin_chain(1, n)`, a level whose
+charge is free, so that only the 2Sz sector is fixed and the charge is not
+checked. There `subgap_energies`,
 `parity_ground_state` and the TASK STM spectrum agree with ED on v3 and
-`"python"` with pairing (1e-7, 1e-7 and 1e-4 of the peak). Several spins
-on one paired lead are not measured and stay refused, as the int `site`
+`"python"` with pairing (1e-7, 1e-7 and 1e-4 of the peak). The int `site`
 path refuses Delta. Energies resolved by the parity of each lead are not
 implemented. `ysr.refuse_dmrg_on_paired_leads` raises for
 `fc.Delta_sc != 0` on such a chain unless the call resolves to ED
-(`fc.get_mode(mode=mode)`); `ysr.get_stm_spectrum`, `zaverage.stm_poles`
+(`fc.get_mode(mode=mode)`) or is the TASK route of 2026-12-26 below; `ysr.get_stm_spectrum`, `zaverage.stm_poles`
 and `surrogate.get_stm_spectrum` call it before any solve, since
 `stm_poles` reaches TASK without `get_stm_spectrum` (found by the
 read-only review of 2026-11-20). The measurement: on 2 spins with 3 Wilson sites per lead at maxm 256, TASK with
@@ -11099,7 +11124,16 @@ read-only review of 2026-11-20). The measurement: on 2 spins with 3 Wilson sites
 the sides order on both backends (1e-8 at Delta = 0), and plain TASK with
 the tip first in the linear order 1.6e-3 on `"python"` and 0.89 on v3,
 with the ground state exact to 8e-13 and an elastic weight of 1e-25, so
-the cause is in the TASK space and not in the state. Not diagnosed.
+the cause is in the TASK space and not in the state. On 2026-12-26 the v3
+number did not come back, and on another set of couplings the linear order
+stopped in an excited state, 0.036 above the ground state, in 9 of 12 solves
+on both backends (maxm 64 and 256), while the sides order was exact in all
+12. So `get_stm_spectrum` runs TASK on paired leads in the sides order only,
+and only with `expand_rounds="auto"`, whose rounds go on until the curve
+stops moving: below 7e-5 of the peak off ED, where 3 rounds left up to 7e-3.
+It checks the missing weight, and an elastic weight above
+`paritystate.MIXTURE_TOL` warns, since it means a mixture of two parities.
+`stm_poles` and the surrogate route have no curve to stop on and still raise.
 The same review found five older defects, fixed the same day. (1)
 `zaverage.stm_poles` skipped the several-bath TASK rules of
 `get_stm_spectrum` also at Delta = 0; both now call
@@ -11175,8 +11209,11 @@ local densities of states at both points, and is exact for any JK_i, Js
 and B. With Js = 0 the correlation
 <S_1.S_2> through a 1D metal (JK = 0.4, 8 sites per channel, maxm 64) is
 +0.20, -0.53, +0.22 and -0.54 at kF R = 1, 2, 3 and 4, converged in maxm to
-3e-3. Not in it: a superconducting shared metal, three or more contacts, and
-spin-orbit coupling in the bath (the matrix Wilson chain of
+3e-3. Since 2026-12-26 `Delta` makes the metal a superconductor: every site
+of both channels carries the same Delta, checked against the lattice with
+the pairing written on its sites
+(`tests/test_holes_2026_12_26_imp.py`), and the exact NRG runs on it. Not in
+it: three or more contacts, and spin-orbit coupling in the bath (the matrix Wilson chain of
 `docs/nrg_ljubljana_methods_plan.md`).
 
 ### 4.8l ESR-STM spectra (`esrstm.py`, `esrtk/`)

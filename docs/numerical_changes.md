@@ -7495,6 +7495,17 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 These calls raised, or did not exist, and now run. No number of a call that
 ran before has changed.
 
+- `ysr.get_stm_spectrum(submode="NRG")` with a gap takes a spin
+  $S > 1/2$ with its anisotropy, an Anderson level, two superconducting
+  leads, one superconducting and one normal lead, and two spins on one
+  superconductor. It raised for all of them.
+- `ysr.anderson_spin_chain` takes `Delta`, and
+  `ysr.spin_chain_on_metal(shared=)` a nonzero `Delta`. With one level on
+  one superconductor `ysr.subgap_energies`, `parity_ground_state` and the
+  STM spectrum by TASK run as for a Kondo spin.
+- `ysr.get_stm_spectrum` on DMRG with several spins on superconducting leads
+  runs with `expand_bonds=8, expand_rounds="auto"` in the sides order. It
+  raised, and still does for the other orders and submodes.
 - `get_kondo_spectrum(mode="DMRG", submode="TASK")` at a temperature where
   excited states of the sample are occupied, or on a degenerate ground level
   without `n_gs` at $T>0$, raised a `ValueError`. On v3 and `"python"` it now
@@ -7503,3 +7514,5 @@ ran before has changed.
 - `get_esr_spectrum(mode="DMRG", submode="KRYLOV")` takes a drive with terms
   on more than one MPS site, such as the spin of a
   `Spinful_Fermionic_Chain`. It raised `NotImplementedError`.
+- `nrgspectral.stm_spectrum(Lambda=1)` raised `ZeroDivisionError`. It raises
+  a `ValueError`, as `wilsonchain.star_levels` does.

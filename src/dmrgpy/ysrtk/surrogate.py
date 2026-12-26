@@ -767,7 +767,7 @@ def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
     charge, raises too; on itensor_version="python" they are refused."""
     import copy
     from .. import ysr
-    if ysr.on_metal_leads(fc):
+    if ysr.on_metal_leads(fc) or getattr(fc, "anderson", None):
         raise ValueError("sector_energies is for a surrogate chain, whose "
             "baths are one metal: on a chain of spin_chain_on_metal each "
             "lead keeps its own fermion parity, so a 2Sz sector alone does "

@@ -117,6 +117,8 @@ def lambda_factor(Lambda):
     states is rho itself, and the continuum J goes on the chain bare
     (kondo_chain stores the factor that applies as fc.dos_factor)."""
     L = float(Lambda)
+    if not L > 1.0:
+        raise ValueError("Lambda must be larger than 1, got %r" % (Lambda,))
     return 0.5*(1.0 + 1.0/L)/(1.0 - 1.0/L)*np.log(L)
 
 
@@ -234,6 +236,7 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     fc.wilson_params = dict(Lambda=Lambda, D=D, z=z, mesh=mesh)
     fc.band_scale = _band_scale(D)
     fc.Dz = Dz
+    fc.Upen, fc.JH = Upen, JH # read by nrgmps.twin_chain
     fc.B_imp = B
     fc.qp_gap = bath_quasiparticle_gap(eps, t, Delta)
     fc.reaches_gap = n > 1 and Delta != 0 and t[-1] < 0.1*abs(Delta)
@@ -302,6 +305,10 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
                     observables=None):
     """Lowest energies of the two parity sectors of a kondo_chain, from
     Sz-sector solves on copies of fc (the chain itself is left untouched).
+    anderson_spin_chain(1, n, Delta=...), one Anderson level on the
+    superconductor, is taken too, with E_free the doublet of the level and
+    E_screened its singlet, in whichever way it forms (Kondo, or the BCS
+    mixture of the empty and the doubly occupied level).
 
     For S=1/2 these are E_even (Sz=0, the screened singlet) and E_odd (Sz=1
     in 2*Sz units, the free doublet). For any S, E_even and E_odd are the
@@ -779,7 +786,7 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     fc.anderson = []. get_stm_spectrum(fc, es, imp=fc.impurities[k])
     puts the tip on spin fc.contacts[k] and takes the electron at the
     first site of its own chain; a tip on a spin with no chain raises.
-    submode="NRG" takes one chain only. A list of one spin with
+    submode="NRG" takes one or two chains. A list of one spin with
     order="linear" is the chain above, up to the order of the terms.
 
     Leads that differ, and superconducting leads. With site a list, D,
@@ -806,16 +813,18 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     the same metal (None otherwise). With several leads the sector tools
     (subgap_energies, ysrtk.paritystate.parity_ground_state,
     ysrtk.surrogate.sector_energies) raise (see on_metal_leads), and with
-    a nonzero Delta the STM spectrum takes get_stm_spectrum(mode="ED",
-    submode="CVM") only: the DMRG routes raise, also through
+    a nonzero Delta the STM spectrum takes submode="NRG",
+    get_stm_spectrum(mode="ED", submode="CVM") on a short chain, or
+    submode="TASK" with expand_bonds=8, expand_rounds="auto" on a chain of
+    order="sides"; the other DMRG routes raise, also through
     zaverage.stm_poles and surrogate.get_stm_spectrum (see
-    refuse_dmrg_on_paired_leads for the measurement). One spin with one
-    lead, spin_chain_on_metal(1, n, site=[0]), is kondo_chain term for
+    refuse_dmrg_on_paired_leads for the measurement). One spin with
+    one lead, spin_chain_on_metal(1, n, site=[0]), is kondo_chain term for
     term and is not refused. D, Lambda and Delta per lead need
     site as a list, and wilson= by hand takes D and Lambda as numbers.
 
     Two spins on one metal. With site a list of two spins and shared=F,
-    both spins sit on ONE normal metal, at r1 (the first of site) and r2,
+    both spins sit on ONE metal, at r1 (the first of site) and r2,
     and F is the nonlocal ratio of the two points, the average of
     e^{ik.R} over the shell e_k = w (a number for a constant k, or a
     function of w, as sharedbath.nonlocal_ratio gives it; F = 0 is two
@@ -840,8 +849,11 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     maxm 32 and 2e-3 at maxm 128, where sides is converged to 2e-4 at
     maxm 32, since every cut of an interleaved chain carries both
     channels; docs/development.md 4.8k). A channel of
-    weight below SHARED_WEIGHT_TOL does not couple and is left out. One
-    normal metal only: D and Lambda are numbers and Delta = 0. The chain
+    weight below SHARED_WEIGHT_TOL does not couple and is left out. The
+    metal is one, so D, Lambda and Delta are numbers. With Delta it is a
+    superconductor: an s-wave pairing Delta sum_r c^dag_{r up} c^dag_{r dn}
+    keeps its form in any real basis of orbitals, so it is the same onsite
+    Delta on every site of both chains. The chain
     stores what a chain of several spins stores, with fc.bath_sites the
     chains of the live channels, fc.metal_orbitals ({site: coefficient}
     of the orbital under each spin of site, in order, which
@@ -937,7 +949,8 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
 
 def anderson_spin_chain(ns, n, site=None, Js=0.5, ed=None, U=1.0, tD=0.2,
                         Lambda=2.0, D=1.0, B=0.0, z=0.0, Upen=None,
-                        mesh="mean", wilson=None, order=None, **kwargs):
+                        mesh="mean", wilson=None, order=None, Delta=0.0,
+                        **kwargs):
     """A Heisenberg chain of ns spins 1/2 on a normal metal in which the
     spin site (default the end spin ns-1) is an Anderson level: an
     orbital d with energy ed, repulsion U and hopping tD onto the first
@@ -962,8 +975,13 @@ def anderson_spin_chain(ns, n, site=None, Js=0.5, ed=None, U=1.0, tD=0.2,
     site may be a list: every spin of it is then an Anderson level with
     its own Wilson chain, and ed, U and tD are numbers or one value per
     spin of the list, and so are D and Lambda, the bandwidth and the mesh
-    of each chain, as in spin_chain_on_metal (no pairing here); order is
-    as in spin_chain_on_metal. The STM vertex
+    of each chain, as in spin_chain_on_metal; order is
+    as in spin_chain_on_metal. Delta, a number or one value per spin of the
+    list, is the uniform onsite pairing Delta sum_m (f^dag_{m up}
+    f^dag_{m dn} + h.c.) of spin_chain_on_metal on every site of a chain:
+    an Anderson level on a superconductor. It is real, since a level and
+    its own lead exchange no charge with the rest of the chain, so the
+    phase of its pairing is a gauge. The STM vertex
     of a tip on an Anderson site is d^dag_s (plus q f^dag_{0 s} for the
     direct path into the metal, get_stm_spectrum(q=)), so dI/dV is the
     spectral function of the level summed over spin, the ideal STM limit
@@ -979,7 +997,7 @@ def anderson_spin_chain(ns, n, site=None, Js=0.5, ed=None, U=1.0, tD=0.2,
     return _chain_on_metal(ns, n, ns - 1 if site is None else site, order,
                            Js=Js, B=B, Lambda=Lambda, D=D, z=z, Upen=Upen,
                            mesh=mesh, wilson=wilson, kwargs=kwargs,
-                           anderson=dict(ed=ed, U=U, tD=tD))
+                           anderson=dict(ed=ed, U=U, tD=tD), Delta=Delta)
 
 
 METAL_ORDERS = ("comb", "linear", "sides")
@@ -1088,8 +1106,8 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     Dl = _per_contact("D", D, nc)
     Ll = _per_contact("Lambda", Lambda, nc)
     if np.iscomplexobj(Delta):
-        raise ValueError("Delta must be real: with exchange coupling only, "
-            "no term moves charge in or out of a lead, so the phase of its "
+        raise ValueError("Delta must be real: no term moves charge from one "
+            "lead with its spin or level to another, so the phase of each "
             "pairing is a gauge")
     Pl = _per_contact("Delta", Delta, nc)
     if wilson is None:
@@ -1252,7 +1270,7 @@ def _shared_layout(ns, n, live, order):
 def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
                         wilson, kwargs, JK, Delta, shared):
     """The builder behind spin_chain_on_metal(site=[a, b], shared=F): two
-    spins on one normal metal through its even and odd channels
+    spins on one metal, normal or superconducting, through its even and odd channels
     (docstring of spin_chain_on_metal; sharedbath for the split)."""
     from . import sharedbath
     ns, n = int(ns), int(n)
@@ -1263,11 +1281,13 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     if len(contacts) != 2:
         raise ValueError("shared= puts two spins on one metal, so site must "
                          "list two spins, got %r" % (list(site),))
-    if np.any(np.asarray(Delta) != 0.0):
-        raise ValueError("shared= is one normal metal: a superconducting "
-                         "shared metal is not built, so Delta must be 0")
-    if np.ndim(D) > 0 or np.ndim(Lambda) > 0:
-        raise ValueError("shared= is one metal, so D and Lambda are numbers")
+    if np.ndim(D) > 0 or np.ndim(Lambda) > 0 or np.ndim(Delta) > 0:
+        raise ValueError("shared= is one metal, so D, Lambda and Delta are "
+                         "numbers")
+    if np.iscomplexobj(Delta):
+        raise ValueError("Delta must be real: the metal is one, so the phase "
+                         "of its pairing is a gauge")
+    Delta = float(Delta)
     order = SHARED_ORDERS[0] if order is None else order
     if order not in SHARED_ORDERS:
         raise ValueError("order of one metal must be one of %s, got %r"
@@ -1337,6 +1357,9 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
                 h = h + eps[m]*(fc.Nup[w[m]] + fc.Ndn[w[m]])
             if m < n - 1:
                 h = h + t[m]*_hop(fc, w[m], w[m+1])
+            if Delta != 0.0: # an s-wave pairing is the same in both channels
+                h = h + Delta*(fc.Cdagup[w[m]]*fc.Cdagdn[w[m]]
+                               + fc.Cdn[w[m]]*fc.Cup[w[m]])
     fc.set_hamiltonian(h)
     fc._built_hamiltonian = h # the H of the record (check_built_hamiltonian)
     fc.impurity = list(spins)
@@ -1354,15 +1377,15 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     fc.spin = fractions.Fraction(ns, 2)
     fc.tip_spin = level[0]
     kept = [chains[k] for k in live] # fc.lead_* hold one entry per live channel
-    fc.lead_Delta = np.zeros(len(live))
+    fc.lead_Delta = np.full(len(live), Delta)
     fc.lead_D = np.full(len(live), D)
     fc.lead_Lambda = np.full(len(live), Lambda)
     fc.lead_chains = [(np.array(e), np.array(x)) for e, x in kept]
     fc.lead_mesh = None if wilson is not None else dict(z=z, mesh=mesh)
     fc.band_scale = _band_scale(D, None if wilson is None else kept)
-    fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, 0.0)
+    fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, Delta)
                                for e, x in kept])
-    fc.Delta_sc = 0.0
+    fc.Delta_sc = abs(Delta)
     fc.Dz = 0.0
     fc.B_imp = B
     fc.J_chain = Jc
@@ -1380,7 +1403,8 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
         fc.wilson_chain = fc.wilson_params = None
     fc.t_last = float(min(abs(x[-1]) if n > 1 else D for e, x in kept))
     fc.qp_gap = float(np.min(fc.lead_qp_gap))
-    fc.reaches_gap = False
+    fc.reaches_gap = bool(Delta != 0.0 and n > 1
+                          and fc.t_last < 0.1*abs(Delta))
     return fc
 
 
@@ -1388,40 +1412,51 @@ def on_metal_leads(fc):
     """True for a chain of _chain_on_metal (spin_chain_on_metal with a
     list of spins, anderson_spin_chain) other than one Kondo spin with one
     Wilson chain after it, spin_chain_on_metal(1, n, site=[0]), which is
-    kondo_chain term for term. The sector tools of one impurity seed and
-    check the charge of the sites 0..2S-1 and solve a total 2Sz sector,
-    which takes the wrong sites when a chain sits before or between the
-    spins and does not fix the parity of each lead when there are
-    several. One spin with one lead is measured against ED with pairing
-    (subgap_energies, parity_ground_state and the TASK STM spectrum on v3
-    and "python"); several spins on one paired lead are not, and are
-    refused as the int site path refuses Delta."""
+    kondo_chain term for term, and one Anderson level with one Wilson
+    chain after it, anderson_spin_chain(1, n). The sector tools of one
+    impurity seed and check the charge of the sites 0..2S-1 and solve a
+    total 2Sz sector, which takes the wrong sites when a chain sits before
+    or between the spins and does not fix the parity of each lead when
+    there are several. One spin and one level with one lead are measured
+    against ED with pairing (subgap_energies, parity_ground_state and the
+    TASK STM spectrum on v3 and "python"). On the others only the STM
+    spectrum is, in the form that refuse_dmrg_on_paired_leads lets
+    through."""
     if getattr(fc, "shared_metal", None) is not None:
         return True
     if getattr(fc, "order", None) not in METAL_ORDERS:
         return False
     return not (len(getattr(fc, "bath_sites", None) or ()) == 1
-                and not getattr(fc, "anderson", None)
                 and list(getattr(fc, "spin_sites", None) or ()) == [0])
 
 
-def refuse_dmrg_on_paired_leads(fc, mode="DMRG", where="get_stm_spectrum"):
+def refuse_dmrg_on_paired_leads(fc, mode="DMRG", where="get_stm_spectrum",
+                                expanded=False):
     """Raise when the STM spectrum of a chain of spin_chain_on_metal with
     pairing (on_metal_leads and a nonzero fc.Delta_sc) is asked of a DMRG
-    route. Measured on 2 spins with 3 Wilson sites per lead at
-    saturation: sides with expand_bonds 3e-4 to 6e-4 of the peak off ED
-    (1e-8 at Delta = 0), linear tip-first plain TASK 1.6e-3 on "python"
-    and 0.89 on v3, with the ground state exact and of definite parity.
-    Called before any solve by ysr.get_stm_spectrum, zaverage.stm_poles
-    and surrogate.get_stm_spectrum."""
-    if (on_metal_leads(fc) and getattr(fc, "Delta_sc", 0.0) != 0.0
+    route that was not found right there. The one that was is TASK in
+    order="sides" with its tangent space expanded until it converges
+    (expanded, what get_stm_spectrum passes for expand_bonds= with
+    expand_rounds="auto"). Measured on 2 spins with 3 Wilson sites per
+    lead: the linear order stops at an excited state 0.036 above the ground
+    state in 9 of 12 solves on "python" and v3 (0.77 of the peak off ED),
+    sides in none. Returns True on such a chain, where the caller checks
+    the poles. Called before any solve by ysr.get_stm_spectrum,
+    zaverage.stm_poles and surrogate.get_stm_spectrum."""
+    if not (on_metal_leads(fc) and getattr(fc, "Delta_sc", 0.0) != 0.0
             and fc.get_mode(mode=mode) != "ED"):
-        raise ValueError("%s: the DMRG routes are not verified on a chain "
-            "of spin_chain_on_metal with pairing other than one spin on one "
-            "lead (TASK "
-            "was measured 0.89 of the peak off ED on v3 on 8 sites, with "
-            "an exact ground state); use ysr.get_stm_spectrum with "
-            "mode=\"ED\", submode=\"CVM\" on a short chain" % where)
+        return False
+    if expanded and getattr(fc, "order", None) == "sides":
+        return True
+    raise ValueError("%s: the DMRG routes are not verified on a chain of "
+        "spin_chain_on_metal with pairing, other than one spin or one level "
+        "on one lead, except ysr.get_stm_spectrum with order=\"sides\" in "
+        "the builder and submode=\"TASK\", expand_bonds=8, "
+        "expand_rounds=\"auto\" (the "
+        "linear order stops in an excited state, and the plain tangent "
+        "space misses a part of the spectrum); submode=\"NRG\", or "
+        "mode=\"ED\" with submode=\"CVM\" on a short chain, are the other "
+        "routes" % where)
 
 
 def _tip_position(fc, imp):
@@ -1709,8 +1744,8 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     anderson_spin_chain at Delta = 0) is the numerical renormalization
     group of nrgmps instead,
     on the mesh of fc: a DMRG head and an NRG tail (head="dmrg", the
-    default on one Wilson chain; spins 1/2, or one level, in the linear
-    order), or the exact start shell of the spins and the first Wilson
+    default on one Wilson chain; spins 1/2, one spin S, or one level, in
+    the linear order), or the exact start shell of the spins and the first Wilson
     site (head="exact", up to nrgspectral.MAX_START_SPINS spins), with
     the poles broadened on a logarithmic mesh rather than by delta; T > 0
     is allowed there. The exact head also takes a spin S > 1/2 with its
@@ -1722,16 +1757,18 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     two spins are on the metal. See nrgmps.get_stm_spectrum,
     which also describes the keywords symmetric, su2 and join of the
     DMRG head that this submode passes on, and adaptive broadening, its
-    default for nz >= 2. On a chain with a gap
-    (kondo_chain of a spin 1/2, or spin_chain_on_metal with one spin on
-    one lead) submode="NRG" is the exact start shell with the pairing
+    default for nz >= 2. On a chain with a gap submode="NRG" is the exact start shell with the pairing
     (nrgpairing.chain_stm_spectrum, with the keywords nz, b, omega0, T,
-    keep, stop_gap, su2, keep_check and return_poles): Route A of
-    nrgpairing, the rotated frame at particle-hole symmetry, on the flat
+    keep, stop_gap, su2, keep_check and return_poles): for spins 1/2 on one
+    lead Route A of nrgpairing, the rotated frame at particle-hole symmetry, on the flat
     band the builder recorded, averaged over nz twists, and Route B, the
     physical chain with the labels (Q mod 2, 2Sz), on a lead given by
     hand (wilson=), which records no symmetric band, run once on its own
-    sites. The subgap peaks come as a list or, at T = 0, as Lorentzians
+    sites. A spin S > 1/2, an Anderson level, two leads and two spins on one
+    superconductor take Route B on the start shell of ysrtk.metalnrg. With
+    one normal and one superconducting lead the spectrum has no gap, and the
+    keywords are those of head="exact" on a metal. The
+    subgap peaks come as a list or, at T = 0, as Lorentzians
     of half width delta (or delta_sub), with the default of the ED route,
     and the continuum broadened in xi = sqrt(w^2 - Delta^2). Another
     chain with a gap, or a chain whose Hamiltonian is no longer the one
@@ -1768,8 +1805,10 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
         # experimental while its row of the capability table says so; a
         # chain with a gap takes Route A of nrgpairing, a row of its own
         from . import capabilities
-        gapped = getattr(fc, "Delta_sc", 0.0) != 0.0
-        if gapped:
+        paired = getattr(fc, "Delta_sc", 0.0) != 0.0
+        # next to a normal lead the spectrum has no gap: the route of a metal
+        gapped = paired and min(np.abs(getattr(fc, "lead_Delta", [1.0]))) > 0
+        if paired:
             capabilities.warn_experimental(
                 "stm.nrg_pairing",
                 what="get_stm_spectrum(submode=\"NRG\") with a gap")
@@ -1778,11 +1817,11 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                 "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
         nchains = len(getattr(fc, "bath_sites", None) or ())
         several = nchains > 1 or getattr(fc, "shared_metal", None) is not None
-        if site is not None or (imp is not None and (gapped or not several)):
+        if site is not None or (imp is not None and not several):
             raise ValueError("get_stm_spectrum: submode=\"NRG\" puts the tip "
                              "on fc.tip_spin and the first Wilson site; imp "
                              "and site must be None (imp picks the spin on a "
-                             "chain with several spins on a normal metal)")
+                             "chain with several spins on the metal)")
         if mode != "DMRG":
             raise ValueError("get_stm_spectrum: submode=\"NRG\" takes no "
                              "mode=; use head=\"exact\" for the exact start "
@@ -1802,7 +1841,8 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                              "ground_level=")
         if gapped: # Route A or B, from what the builder of fc recorded
             from . import nrgpairing
-            return nrgpairing.chain_stm_spectrum(fc, es, U=U, q=q, **kwargs)
+            return nrgpairing.chain_stm_spectrum(fc, es, U=U, q=q, imp=imp,
+                                                 **kwargs)
         if several: # the exact start shell is the only head there
             from .ysrtk import metalnrg
             kwargs.setdefault("head", "exact")
@@ -1817,7 +1857,10 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
             kwargs["imp"] = imp
         from . import nrgmps
         return nrgmps.get_stm_spectrum(fc, es, U=U, q=q, **kwargs)
-    refuse_dmrg_on_paired_leads(fc, mode=mode)
+    from .pyitensor.task import auto_rounds
+    paired = refuse_dmrg_on_paired_leads(fc, mode=mode, expanded=(
+        submode == "TASK" and kwargs.get("expand_bonds") is not None
+        and auto_rounds(kwargs.get("expand_rounds", 1))))
     ed = fc.get_mode(mode=mode) == "ED"
     if ground_level not in (None, True, False):
         raise ValueError("ground_level must be None, True or False, got %r"
@@ -1863,6 +1906,7 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     # with several Kondo baths the poles come back with their missing
     # weight, and a TASK space that lost a tenth of the sum rule raises
     check = on_task and bath_task_guard(fc, imp, plain, "get_stm_spectrum")
+    check = check or paired
     if (on_task and nbath <= 1
             and Jc is not None and np.all(np.asarray(Jc) == 0)
             and not (kwargs.get("expand_bonds") is not None
@@ -1879,9 +1923,8 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
             RuntimeWarning)
     # the checked poles only: the pole check of every correlator reads them
     extra = dict(return_poles=True, variance="relevant") if check else {}
-    out, lost, rule = np.zeros(len(es)), 0.0, 0.0
+    out, lost, rule, elastic = np.zeros(len(es)), 0.0, 0.0, 0.0
     from . import taskdmrg
-    from .pyitensor.task import auto_rounds
     loose, rounds = [], []
     ops = tunneling_operators(fc, imp=imp, site=site, U=U, q=q)
     # the correlators that are copies of one another by a symmetry of H and
@@ -1925,10 +1968,21 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                 info = r[2]
                 m = abs(info["missing_weight"])
                 lost += m
+                elastic += abs(info["elastic"])
                 rule += abs(info["missing_weight"] + info["elastic"]
                             + complex(np.sum(info["weight"])))
     if check:
         check_missing_weight(lost, rule, "get_stm_spectrum")
+    if paired:
+        from .ysrtk.paritystate import is_mixture
+        if is_mixture(elastic, rule):
+            import warnings
+            warnings.warn("get_stm_spectrum: %.2g of the sum rule of the tip "
+                "is elastic, so the DMRG ground state mixes two states of "
+                "opposite fermion parity that lie close in energy, and the "
+                "subgap lines are those of the mixture; raise fc.nsweeps, or "
+                "take submode=\"NRG\"" % (elastic/rule), RuntimeWarning,
+                stacklevel=2)
     # a line counts against the summed curve, not against its own
     # correlator, where a weak channel would make it look large
     top = float(np.max(np.abs(out))) if len(out) else 0.0

@@ -485,9 +485,10 @@ def test_one_spin_on_one_paired_lead_is_not_refused(version):
     assert np.max(np.abs(x - y)) < 1e-4*np.max(x)
 
 
-def test_stm_on_superconducting_leads_takes_ed_only():
-    """TASK with pairing on these chains was 0.89 of the peak off ED on v3
-    (8 sites, exact ground state), so the DMRG routes raise; ED runs."""
+def test_stm_on_superconducting_leads_refuses_a_fixed_expansion():
+    """TASK with pairing on these chains was up to 7e-3 of the peak off ED
+    with 3 rounds, so the DMRG routes raise unless the rounds go on until the
+    curve converges (test_holes_2026_12_26_imp.py); ED runs."""
     from dmrgpy.ysrtk import surrogate, zaverage
     fc = _leads()
     with pytest.raises(ValueError, match="not verified"):

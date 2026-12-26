@@ -521,6 +521,9 @@ _ROWS_SINCE_GATE = (
     # the physical model, against Route A on the flat band and against
     # its abelian labels; the public entry of ysr takes it for a lead
     # given by hand (spin_chain_on_metal(wilson=)), checked against ED.
+    # Since 2026-12-26 the other chains of ysr take Route B too, on the
+    # start shell of ysrtk/metalnrg.py: a spin above 1/2 with Dz, an
+    # Anderson level, two leads, and two spins on one superconductor.
     Capability("stm.nrg_pairing", 4, (_A, _A, _A),
                functions=("nrgpairing:pairing_poles",
                           "nrgpairing:pairing_spectrum",
@@ -558,7 +561,14 @@ _ROWS_SINCE_GATE = (
                      "tests/test_nrg_pairing_routeb.py::"
                      "test_route_b_on_multiplets_is_the_abelian_route_b",
                      "tests/test_nrg_pairing_stm.py::"
-                     "test_a_lead_given_by_hand_is_route_b_and_ed")),
+                     "test_a_lead_given_by_hand_is_route_b_and_ed",
+                     "tests/test_holes_2026_12_26_imp.py::"
+                     "test_a_gapped_start_shell_against_dense_ed",
+                     "tests/test_holes_2026_12_26_imp.py::"
+                     "test_two_spins_on_one_superconducting_lattice",
+                     "tests/test_holes_2026_12_26_imp.py::"
+                     "test_two_leads_with_no_exchange_between_their_"
+                     "spins")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs

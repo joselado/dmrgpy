@@ -192,7 +192,9 @@ def auto_parity_state(fc, operators, mode="DMRG"):
 
 
 def _is_surrogate(fc):
-    return hasattr(fc, "impurities")
+    # an Anderson level on a superconductor lists its site there too, but
+    # its charge is free
+    return hasattr(fc, "impurities") and not getattr(fc, "anderson", None)
 
 
 def _is_island(fc):
@@ -242,8 +244,9 @@ def _solve_sector(fc, sz, mode):
     # every impurity site holds one electron, also for one spin: a
     # "python" sector solve of kondo_chain(5, J=0.6, Delta=0.1) at 2Sz=0
     # stopped with the impurity empty, +3.27 above ED and no warning, in 8
-    # of 400 draws under the bond-dimension ramp (2026-12-11)
-    ysr._check_impurity_charge(c, ni, mode)
+    # of 400 draws under the bond-dimension ramp (2026-12-11). An Anderson
+    # level has no such constraint and is not in fc.penalized
+    ysr._check_impurity_charge(c, getattr(fc, "penalized", ni), mode)
     return c, float(np.real(e0)), dmrg
 
 
@@ -253,7 +256,9 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
     so that a correlator of a charge-changing operator (the tunneling
     vertex) starts from it. fc itself is left untouched.
 
-    fc is a ysr.kondo_chain or a surrogate.surrogate_kondo_chain.
+    fc is a ysr.kondo_chain, one Anderson level on a superconductor
+    (ysr.anderson_spin_chain(1, n, Delta=...)) or a
+    surrogate.surrogate_kondo_chain.
     sectors are the 2Sz values solved (default_sectors: [0, 1] at Dz = B =
     0, otherwise every 2Sz that can hold the lowest state of a parity).
     Each sector is solved on its own copy, the lowest is kept (on a
