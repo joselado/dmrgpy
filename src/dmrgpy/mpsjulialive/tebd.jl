@@ -172,8 +172,12 @@ end
 # One-site (onsite) terms are split half-and-half onto each of a site's
 # neighboring bonds (full weight at a chain boundary) -- same convention as
 # pyitensor/tebd.py's bond_hamiltonians(); a term spanning 3+ sites raises,
-# since TEBD only supports strictly nearest-neighbor Hamiltonians.
-function bond_hamiltonians(sites, terms)
+# since TEBD only supports strictly nearest-neighbor Hamiltonians. In a
+# conserved sector the terms are summed on the same indices without quantum
+# numbers, since one term alone (Sx Sx) may change the charge, and every sum
+# is put on blocks at the end.
+function bond_hamiltonians(qnsites, terms)
+	sites = [removeqns(s) for s in qnsites]
 	n = length(sites)
 	if n < 2
 		error("bond_hamiltonians: TEBD needs at least 2 sites")
@@ -219,7 +223,14 @@ function bond_hamiltonians(sites, terms)
 			H[lo] += c * (tA * tB)
 		end
 	end
-	return H
+	hasqns(qnsites[1]) || return H
+	return Dict(b => on_blocks(h, qnsites[b], qnsites[b+1]) for (b, h) in H)
+end
+
+function on_blocks(h, s1, s2)
+	A = Array(h, removeqns(s1)', removeqns(s1), removeqns(s2)', removeqns(s2))
+	return ITensor(A, (s1', dag(s1), s2', dag(s2));
+		tol = 1e-12 * maximum(abs, A; init = 0.0))
 end
 
 

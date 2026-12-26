@@ -101,6 +101,59 @@ function start_expansion_steps(psi,maxdim,gse_steps,gse_order)
 end
 
 
+# Which steps of a loop from psi are preceded by an expansion: the rule of
+# timedependent.StartExpansion. The first gse_steps ones, when some bond of
+# the start is below full, and later ones, looked at every gse_every steps,
+# while a bond of gse_bonds (b between the sites b and b+1, those that a
+# skipping term crosses) is closed, with fewer than gse_open states where it
+# can hold more, and, for a start with a closed bond, up to the step
+# gse_early while a bond is below full. An expansion reaches two applications
+# of H, so with the first ones alone the evolution stops there.
+mutable struct StartRule
+	last::Int        # the leading steps with an expansion
+	bonds::Vector{Int}
+	open::Int
+	every::Int
+	early::Int
+	maxdim::Int
+	low::Bool        # whether the start has a closed bond
+	next::Int        # the step of the next look, 0 for none
+end
+
+function start_rule(psi,maxdim;gse_steps=0,gse_order=0,gse_bonds=Int[],
+		gse_open=0,gse_every=1,gse_early=0)
+	n = start_expansion_steps(psi,maxdim,gse_steps,gse_order)
+	rule = StartRule(n,collect(Int,gse_bonds),min(gse_open,maxdim),gse_every,
+	                 gse_early,maxdim,false,n > 0 ? 1 : 0)
+	rule.low = n > 0 && start_closed(rule,psi)
+	return rule
+end
+
+function start_closed(rule::StartRule,psi)
+	isempty(rule.bonds) && return false
+	ds = [dim(siteind(psi,i)) for i in 1:length(psi)]
+	full(side) = foldl((p,d) -> min(p*d,rule.open),side;init=1)
+	return any(rule.bonds) do b
+		l = commonind(psi[b],psi[b+1])
+		k = l === nothing ? 1 : dim(l)
+		k < min(full(ds[1:b]),full(ds[(b+1):end]))
+	end
+end
+
+# Whether the step it = 1, 2, ... takes an expansion
+function start_due!(rule::StartRule,it,psi)
+	(rule.next == 0 || it < rule.next) && return false
+	if it <= rule.last
+		rule.next = it + 1
+		return true
+	end
+	due = start_closed(rule,psi) || (rule.low && it <= rule.early &&
+		some_bond_below_full(psi,rule.maxdim))
+	rule.next = due ? it + rule.every : 0
+	return due
+end
+
+
 # psi, the same state, with the directions of the MPS in refs added to its
 # right bases. The sweep is that of ITensorMPS's expand(psi, refs;
 # alg="orthogonalize") with a cap inside: a bond keeps the states psi has
@@ -182,7 +235,7 @@ end
 
 
 function evolve_and_measure_tdvp(Hmpo,Aop,wf,nt,dt,cutoff,maxdim;herm=nothing,
-		gse_steps=0,gse_order=0,gse_cutoff=1e-8)
+		gse_order=0,gse_cutoff=1e-8,start...)
 	# tdvp_step()'s internal normalize=false is deliberate and must stay
 	# false at that shared level: advance_complex_time_step() (tdz.jl's
 	# TDZ caller, see tdvp_step's own docstring) reuses tdvp_step for
@@ -205,7 +258,7 @@ function evolve_and_measure_tdvp(Hmpo,Aop,wf,nt,dt,cutoff,maxdim;herm=nothing,
 	# behavior for this same function).
 	norm0 = sqrt(abs(inner(wf,wf)))
 	psi = wf
-	nexpand = start_expansion_steps(psi,maxdim,gse_steps,gse_order)
+	rule = start_rule(psi,maxdim;gse_order=gse_order,start...)
 	correlator = ComplexF64[]
 	for it=1:nt
 		# Measure before evolving, so correlator[k] is C((k-1)*dt) and
@@ -213,7 +266,7 @@ function evolve_and_measure_tdvp(Hmpo,Aop,wf,nt,dt,cutoff,maxdim;herm=nothing,
 		# see evolution_dmrg_DC()'s own comment there. Kept in lockstep with
 		# the C++/pyitensor/ED copies of this loop.
 		push!(correlator,inner(psi',Aop,psi))
-		if it <= nexpand
+		if start_due!(rule,it,psi)
 			psi = start_expand(Hmpo,psi,gse_order,gse_cutoff,maxdim)
 		end
 		psi = tdvp_step(Hmpo,psi,dt,cutoff,maxdim;herm=herm)
@@ -251,11 +304,11 @@ function apply_clean(A,psi0,maxdim,cutoff;alg="densitymatrix")
 end
 
 function quench_tdvp(Hshiftmpo,A1mpo,A2mpo,wf0,nt,dt,cutoff,maxdim;herm=nothing,
-		gse_steps=0,gse_order=0,gse_cutoff=1e-8)
+		gse_order=0,gse_cutoff=1e-8,start...)
 	psi1 = apply_clean(A1mpo,wf0,maxdim,cutoff)
 	psi2 = apply_clean(A2mpo,wf0,maxdim,cutoff)
 	norm0 = sqrt(abs(inner(psi1,psi1)))
-	nexpand = start_expansion_steps(psi1,maxdim,gse_steps,gse_order)
+	rule = start_rule(psi1,maxdim;gse_order=gse_order,start...)
 	correlator = ComplexF64[]
 	for it=1:nt
 		# Measure before evolving, so correlator[k] is C((k-1)*dt) and
@@ -263,7 +316,7 @@ function quench_tdvp(Hshiftmpo,A1mpo,A2mpo,wf0,nt,dt,cutoff,maxdim;herm=nothing,
 		# see evolution_dmrg_DC()'s own comment there. Kept in lockstep with
 		# the C++/pyitensor/ED copies of this loop.
 		push!(correlator,inner(psi2,psi1))
-		if it <= nexpand
+		if start_due!(rule,it,psi1)
 			psi1 = start_expand(Hshiftmpo,psi1,gse_order,gse_cutoff,maxdim)
 		end
 		psi1 = tdvp_step(Hshiftmpo,psi1,dt,cutoff,maxdim;herm=herm)

@@ -460,11 +460,6 @@ def _check_dmrg(self):
                 "itensor_version='python' or mode='ED'")
     if self.itensor_version == "julia_live":
         # no session: the steps are mpsjulialive/implicit.jl's
-        if getattr(self, "conserved_sector", None):
-            raise NotImplementedError("evolve_imaginary_time in a conserved "
-                    "sector (%s) needs itensor_version=3 or 'python'; or "
-                    "clear the sector with set_conserved_sector()"
-                    % (self.conserved_sector,))
         if self.ns < 2:
             raise NotImplementedError("evolve_imaginary_time with "
                     "itensor_version='julia_live' needs at least 2 sites; "
@@ -740,7 +735,7 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                                                  warn_refused_expansions)
         from .vevtk.mettsvev import GSE_ORDER
         auto = start_below_full(self, wf)
-        rule = td.StartExpansion(self, self.hamiltonian, None,
+        rule = td.StartExpansion(self, _symbolic(self), None,
                                  "evolve_imaginary_time")
         rule.low = bool(Main.some_bond_below_full(
             wf.jlmps, int(min(td.START_OPEN_STATES, self.maxm))))

@@ -361,7 +361,6 @@ def test_tebd_rejects_non_nearest_neighbor_hamiltonian():
     on julia_live at all yet (an independent, pre-existing ITensorMPS.jl
     gap), and mixing that failure mode in here would make this test pass
     for the wrong reason."""
-    from juliacall import JuliaError
     n = 4
     fc = fermionchain.Fermionic_Chain(n)
     fc.setup_julia()
@@ -378,7 +377,7 @@ def test_tebd_rejects_non_nearest_neighbor_hamiltonian():
     h_long = h_long + h_long.get_dagger()
     fc.set_hamiltonian(h_long)
 
-    with pytest.raises(JuliaError):
+    with pytest.raises(NotImplementedError):
         timedependent.evolve_and_measure(fc, operator=fc.N[0], nt=5, dt=0.05, wf=wf)
 
 
