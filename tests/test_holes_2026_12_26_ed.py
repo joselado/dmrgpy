@@ -294,3 +294,17 @@ def test_maxent_of_a_state_above_the_ground_state(sector, sign):
                                    name=(B.get_dagger(), B))[1]
     got = np.array([np.trapezoid(y, es), np.trapezoid(y*es, es)])
     assert got == pytest.approx(ref, abs=0.02)
+
+
+def test_levels_below_dex_of_spinons():
+    """The spinons give the average of the spins that they represent"""
+    from dmrgpy import fermionchain, spinchain
+    out = []
+    for c in (spinchain.Spin_Chain(["S=1/2"]*3, itensor_version="python"),
+              fermionchain.Spinon_Chain(3, itensor_version="python")):
+        c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                    + c.Sz[i]*c.Sz[i+1] for i in range(2)) + 0.05*sum(c.Sz))
+        pair = (c.Sx[0] + 1j*c.Sy[0], c.Sx[1] - 1j*c.Sy[1])
+        out.append(c.get_dynamical_correlator(mode="ED", submode="INV",
+                        name=pair, delta=DELTA, es=ES, dex=0.1)[1])
+    assert out[1] == pytest.approx(out[0], abs=1e-9)

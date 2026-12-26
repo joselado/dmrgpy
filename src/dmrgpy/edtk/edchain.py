@@ -449,6 +449,9 @@ class EDchain():
           self.computed_gs = True
           self._injected_state = False # a solve replaces a set_gs() state
           return self.wf0
+    def state_given(self):
+        """Whether the state that is measured was given with set_gs()"""
+        return getattr(self,"_injected_state",False)
     def level_blocks(self):
         """The BlockEigen that holds the ground level submode="ED" averages
         over at T=0, for a Hermitian H; None when a state was given with

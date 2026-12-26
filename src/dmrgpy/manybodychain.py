@@ -1727,13 +1727,13 @@ class Many_Body_Chain():
               "get_dynamical_correlator: manifold=True averages over the "
               "ground level and dex= over the states below it; give one")
           return groundlevel.dynamical_correlator(self,mode=mode,**kwargs)
+      if kwargs.get("dex") is None: kwargs.pop("dex",None)
       # submode="ED" of ED reads dex= itself, off the full spectrum
       if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED"):
           dex = kwargs.pop("dex",None)
           # a state given by hand is the one measured, as submode="ED" does
           given = kwargs.get("wf0") is not None or (
-                  getattr(self._ed_reader(),"_injected_state",False)
-                  if mode=="ED"
+                  self._ed_reader().state_given() if mode=="ED"
                   else groundstate.state_supplied(self))
           if dex is not None and not given:
               from .dynamicstk import groundlevel

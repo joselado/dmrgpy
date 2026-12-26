@@ -7551,3 +7551,5 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
 - `submode="maxent"` on ED counts the energies from the state it measures, also
   one given with `set_gs()` and the one of a sector above the lowest level, and
   its default interval then goes below zero.
+- `get_dynamical_correlator(dex=)` of a `Spinon_Chain` averages over its levels
+  on every submode of ED.
