@@ -228,6 +228,7 @@ class _KrylovSpace():
         self.Q = np.empty((dim, self.size), dtype=dtype, order="F")
         self.Hk = np.zeros((self.size, self.size), dtype=dtype)
         self.n = self.k = 0 # columns of the space and of its last block
+        self.first = None # the starts in the first block of the space
 
     def scale(self):
         """The largest column norm of the block to orthogonalize"""
@@ -265,6 +266,8 @@ class _KrylovSpace():
         n, k = self.n, self.B.shape[1]
         if n: # coupling of the new block to the previous one
             self.Hk[n:n+k, n-self.k:n] = self.W[self.keep]
+        else:
+            self.first = self.W[self.keep]
         self.Q[:, n:n+k] = self.B
         self.n, self.k = n + k, k
         self.V = self.H @ self.B
@@ -279,12 +282,28 @@ class _KrylovSpace():
         return theta, y, np.linalg.norm(self.W @ y[n-self.k:], axis=0)
 
 
-def _grow_spaces(spaces, cap, tol=None, top=None):
+def _log_sum(spaces, out, logs):
+    """sum_m |<m|S|i>|^2 ln|x - theta_m| at the energies x of logs = (x,
+    width, tol), over the Ritz states of all the spaces (out holds
+    their ritz()): the Kondo logs that the intermediate states m of the third
+    order feed, with the width of F0 as the cut of the log"""
+    xs, width, _ = logs
+    total = np.zeros(len(xs))
+    for s, (theta, y, _) in zip(spaces, out):
+        if s.first is None: continue
+        w = np.sum(np.abs(y[:s.first.shape[0]].conj().T @ s.first)**2, axis=1)
+        total += 0.5*np.log((xs[:, None] - theta)**2 + width**2) @ w
+    return total
+
+
+def _grow_spaces(spaces, cap, tol=None, top=None, logs=None):
     """Grow Krylov spaces that are orthogonal to each other side by side, a
     block of each at a time, up to cap states in all, and return ritz() of
     each. They stop together, by the rule of block_krylov on the states of
     all of them, and the DROP_TOL cut reads the largest column of all: this
-    is the recursion of one block that holds every start."""
+    is the recursion of one block that holds every start. With logs = (x,
+    width, tol) they also wait until _log_sum changes by less than tol of
+    itself between two checks."""
     def orth(group):
         scale = max(s.scale() for s in group)
         for s in group: s.orth(scale)
@@ -298,6 +317,7 @@ def _grow_spaces(spaces, cap, tol=None, top=None):
     orth(spaces)
     nblocks, check = 0, CHECK_EVERY # blocks so far, and the count at the next check
     group = ready()
+    last = None # the logs at the check before
     while group:
         for s in group: s.take()
         orth(group)
@@ -312,14 +332,20 @@ def _grow_spaces(spaces, cap, tol=None, top=None):
             # state of the window under it, and the stop waits for it
             win = r if top is None else r[theta - r <= top]
             converged = 1. if win.size == 0 else float(np.mean(win < tol))
-            if converged == 1.:
+            settled = True
+            if logs is not None:
+                new, old = _log_sum(spaces, out, logs), last
+                settled = old is not None and bool(
+                    np.max(np.abs(new - old)) <= logs[2]*np.max(np.abs(new)))
+                last = new
+            if converged == 1. and settled:
                 return out
             growth = CHECK_GROWTH if converged >= 0.5 else 2.
             check = max(nblocks + CHECK_EVERY, int(np.ceil(growth*nblocks)))
     return [s.ritz() for s in spaces]
 
 
-def block_krylov(H, starts, psi, nkry, tol=None, top=None):
+def block_krylov(H, starts, psi, nkry, tol=None, top=None, logs=None):
     """(theta, y, Q, residual): the Ritz values of H in the block Krylov
     space started from the columns of starts, orthogonal to psi, of
     dimension at most 3*nkry, and the Ritz vectors as Q @ y, with Q the
@@ -347,9 +373,10 @@ def block_krylov(H, starts, psi, nkry, tol=None, top=None):
     top, nothing is waited for and the check stops. Hk[:n, :n] is complete
     once the coefficients of the last block are in, so a check is one eigh
     of the matrix a stop returns, and the result is then the one of a fixed
-    size equal to the size it stopped at."""
+    size equal to the size it stopped at. logs: see _grow_spaces."""
     space = _KrylovSpace(H, starts, psi, 3*nkry)
-    (theta, y, residual), = _grow_spaces([space], 3*nkry, tol=tol, top=top)
+    (theta, y, residual), = _grow_spaces([space], 3*nkry, tol=tol, top=top,
+                                         logs=logs)
     return theta, y, space.Q[:, :space.n], residual
 
 
@@ -519,10 +546,11 @@ class KrylovKondoSpectrum():
     3*nkry states once every Ritz state that can still be an open final
     state (its energy minus its residual in the window of open final
     states) has a residual below tol*onenorm(H) (see CHECK_EVERY and
-    block_krylov); the window needs max|eV|, which spectra() and
-    state_spectrum() take as emax (None: every Ritz state counts). On the
-    8-spin chain of the tests tol=1e-8 moved dI/dV by 1e-11 of the peak
-    where it fired."""
+    block_krylov), and at order=3 once the logs of the intermediate states
+    are settled to tol as well (_log_sum); the window needs max|eV|, which
+    spectra() and state_spectrum() take as emax (None: every Ritz state
+    counts). On the 8-spin chain of the tests tol=1e-8 moved dI/dV by
+    1e-11 of the peak where it fired."""
     def __init__(self, chain, site, T, kB=8.617333262e-5, nkry=100, p_cut=P_CUT,
                  su2=None, degeneracy_tol=1e-9, tol=None):
         if T < 0.:
@@ -666,13 +694,23 @@ class KrylovKondoSpectrum():
             cols.append(w)
         return p, np.stack(cols, axis=1)
 
-    def state_spectrum(self, n, emax=None):
+    def _logs(self, emax, Ei, width):
+        """The logs that a stop of _grow_spaces waits for: those of the
+        biases up to emax for a state of energy Ei; None for width None
+        (the second order, which has no intermediate states)"""
+        if self.tol is None or width is None or emax is None: return None
+        return (Ei + float(emax)*np.linspace(-1., 1., 5),
+                max(width, self.kB*self.T, self.tol_degenerate), self.tol)
+
+    def state_spectrum(self, n, emax=None, width=None):
         """The StateSpectrum of the initial state n. emax (max|eV|) sets
         the window of the residual stop when tol is set; None counts every
-        Ritz state."""
+        Ritz state. width is the Gamma0 of the third order, whose
+        intermediate states lie at any energy: the stop then waits for the
+        logs they feed as well."""
         psi = self.V[:, n]
         psi = psi/np.linalg.norm(psi)
-        sectors = self._sector_spectrum(psi, emax)
+        sectors = self._sector_spectrum(psi, emax, width)
         if sectors is not None:
             return sectors
         psi, starts = self._start_block(psi)
@@ -680,7 +718,8 @@ class KrylovKondoSpectrum():
         tol = None if self.tol is None else self.tol*self.scale
         w = self.window(emax)
         theta, y, Q, residual = block_krylov(self.H, starts, psi, self.nkry, tol=tol,
-                                             top=None if w is None else Ei + w)
+                                             top=None if w is None else Ei + w,
+                                             logs=self._logs(emax, Ei, width))
         if self.real:
             # S- is the transpose of S+ in a real basis, so its matrix is
             # the transpose of that of S+ and is not built
@@ -699,7 +738,7 @@ class KrylovKondoSpectrum():
         res0 = float(np.linalg.norm(self.H @ psi - Ei*psi))
         return StateSpectrum(e, mats, self.T, self.kB, np.concatenate([[res0], residual]))
 
-    def _sector_spectrum(self, psi, emax):
+    def _sector_spectrum(self, psi, emax, width=None):
         """state_spectrum of a state psi of definite S^z_tot = m (up to
         SECTOR_LEAK), from one Krylov space in each of the sectors m-1, m and
         m+1; None for any other state. S-|i>, Sz|i> and S+|i> span what the
@@ -722,7 +761,8 @@ class KrylovKondoSpectrum():
                                psi if x == t else None, cap) for x in labels]
         tol = None if self.tol is None else self.tol*self.scale
         w = self.window(emax)
-        ritz = _grow_spaces(spaces, cap, tol=tol, top=None if w is None else Ei + w)
+        ritz = _grow_spaces(spaces, cap, tol=tol, top=None if w is None else Ei + w,
+                            logs=self._logs(emax, Ei, width))
         # the states of each sector in its own basis, |i> first in sector m
         F = {x: s.Q[:, :s.n] @ y for x, s, (_, y, _) in zip(labels, spaces, ritz)}
         F[t] = np.column_stack([psi, F[t]])
@@ -752,9 +792,9 @@ class KrylovKondoSpectrum():
         return StateSpectrum(e, ((Ap + Am)/2., (Ap - Am)/2j, Az.astype(complex)),
                              self.T, self.kB, np.concatenate([[res0], residual]))
 
-    def spectra(self, emax=None):
+    def spectra(self, emax=None, width=None):
         for n, w in enumerate(self.weights):
-            yield w, self.state_spectrum(n, emax)
+            yield w, self.state_spectrum(n, emax, width)
 
 
 def krylov_kondo_dIdV(kks, eV, Jrho_s, U=0.0, T0=1.0, omega0=20e-3, Gamma0=5e-6,
@@ -769,7 +809,7 @@ def krylov_kondo_dIdV(kks, eV, Jrho_s, U=0.0, T0=1.0, omega0=20e-3, Gamma0=5e-6,
         Fb = cached_fbuilder(kks.T, omega0=omega0, Gamma0=Gamma0, kB=kks.kB)
     total = np.zeros(len(eV))
     emax = float(np.max(np.abs(eV))) if eV.size else 0.
-    for w, ks in kks.spectra(emax):
+    for w, ks in kks.spectra(emax, Gamma0 if order == 3 else None):
         # n_f is close to dim on a Krylov space, so the exchange table of
         # -eV is read off the one at +eV (plan item 2)
         total += w*conductance.folded_dIdV(

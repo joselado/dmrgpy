@@ -7901,3 +7901,11 @@ the spin does not reach.
 - `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
   excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
   It raised an error for an unknown charge.
+
+## Impurity methods, the night of 2026-12-27
+
+- `get_kondo_spectrum(submode="KRYLOV", tol=...)` at `order=3` waits also until
+  the Kondo logarithms of the intermediate states settle. It stopped on the
+  states below the largest bias: up to 1.4e-5 of the curve off at `tol=1e-4` and
+  1.7e-7 at `tol=1e-8`, without a warning. `order=2` and the calls without
+  `tol=` are the same.
