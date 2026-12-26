@@ -324,7 +324,8 @@ def _expand_real_time(psi, H, dt, order, maxdim):
 
 
 def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
-                          hermitian=None, implicit=None, gse_order=0):
+                          hermitian=None, implicit=None, gse_order=0,
+                          grading=None):
     """Evolve psi by e^{-dbeta_half*H}, via nsteps of imaginary-time TDVP
     (dt=-1j*(dbeta_half/nsteps) passed to tdvp_step's own -i*dt real-time
     convention -- see this module's docstring for why that gives genuine
@@ -353,7 +354,11 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     on v3 the expansion at the chain's cutoff of 1e-12 kept directions
     of rounding size at the ends of the chain, where the bond already
     holds the whole space, and changed the state (fidelity 0.95 on the
-    spin-1 star). v3's Chain::metts_imaginary_evolve does the same."""
+    spin-1 star). v3's Chain::metts_imaginary_evolve does the same.
+
+    grading is that of a conserved sector: the state is projected on the
+    sector after each step, since e^{-tau H} multiplies the weight that
+    rounding puts outside by e^{2 tau (E_sector - E_0)}."""
     if dbeta_half == 0: return psi
     def expand(psi):
         return _expand(psi, H, dbeta_half / nsteps, gse_order, maxdim)
@@ -371,6 +376,7 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
                                 krylov=implicit["krylov"],
                                 maxiter=implicit["maxiter"],
                                 shift_energy=implicit["shift_energy"])
+            if grading is not None: psi = grading.project(psi)
         return psi
     if hermitian is None:
         hermitian = mpo_is_hermitian(H)
@@ -387,6 +393,8 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
                         hermitian=hermitian, env_cache=envs,
                         shift=e if abs(dt * e) > 1.0 else 0.0)
         psi.set_A(1, psi.A(1) * (1.0 / _norm_at_site_one(psi)))
+        if grading is not None:
+            psi, envs = grading.project(psi), {}
     return psi
 
 

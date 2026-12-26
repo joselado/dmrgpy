@@ -3949,12 +3949,12 @@ class Chain
     // One METTS sample: wf evolved by exp(-H/(2T)) and normalized, as the
     // loops below evolve each collapsed product state. The audit tests
     // build the METTS Markov chain from it with no sampling noise
-    // (tests/test_audit_2026_12_10_metts.py).
+    // (tests/test_audit_2026_12_10_metts.py), and vevtk/mettssector.py the
+    // Markov chain of a conserved sector, whose collapse is made there.
     MPS
     metts_evolve(MPS const& wf, double T, double dbeta_half_step, int niter,
                  ImplicitPlan const& plan, int gse_order) const
         {
-        reject_sector("metts_evolve");
         if (!have_H_) throw std::runtime_error("Chain::metts_evolve called before set_hamiltonian");
         if (!(T>0)) throw std::invalid_argument("Chain::metts_evolve: T must be > 0");
         if (!(dbeta_half_step>0)) throw std::invalid_argument("Chain::metts_evolve: dbeta_half_step must be > 0");

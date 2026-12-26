@@ -273,18 +273,14 @@ def test_switching_to_the_python_backend_keeps_the_sector():
 
 
 def test_dense_only_algorithms_refuse_instead_of_aborting():
-    """METTS and TEBD assemble tensors by hand (dense links, bond gates
-    summed before their fluxes agree). Under QN indices ITensor does not
-    fail cleanly there -- it calls abort() -- so these paths must refuse
-    up front. TDVP, the default time-evolution method, does work."""
+    """TEBD assembles tensors by hand (bond gates summed before their
+    fluxes agree). Under QN indices ITensor does not fail cleanly there --
+    it calls abort() -- so it must refuse up front. TDVP, the default time-evolution method, does work."""
     n = 6
     sc, h, _ = heisenberg_chain(n)
     sc.set_hamiltonian(h)
     sc.set_conserved_sector(Sz=0)
     sc.gs_energy()
-
-    with pytest.raises(ValueError, match="conserved-sector mode"):
-        sc.metts_vev(sc.Sz[0], T=1.0, nsamples=1, nwarmup=1)
 
     sc.tevol_method = "TEBD"
     with pytest.raises(ValueError, match="conserved-sector mode"):

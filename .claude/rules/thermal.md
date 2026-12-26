@@ -193,6 +193,13 @@ below.
   the lines at negative frequencies grow on the contour, and CVMimag runs
   `CVM_explicit`; do NOT let the continuation run there, it was 0.9 to 1.2 of
   the peak off (`test_holes_2026_12_27_thermal.py::test_the_submodes_of_a_thermal_state`).
+- METTS in a sector collapses on blocks of sites in random bases of definite
+  charge (`vevtk/mettssector.py`), of the length that `block_length` finds
+  ergodic. Do NOT shorten it: with electrons between two spins a block of two
+  sites leaves states out of reach, with no sign of it in the error bar. The
+  samples are correlated at high T, since a charge moves one block per collapse;
+  the error bar counts it (`errors_of`), it was 3 times too small on 5 sites
+  (`test_holes_2026_12_27_thermal.py::test_metts_in_a_sector`).
 - The KPM of two different operators at T > 0 reads its truncation on the
   doubling identity of the vector that the recursion applies H to
   (`pyitensor.chain.PairGap`), and warns naming `kpmmaxm`

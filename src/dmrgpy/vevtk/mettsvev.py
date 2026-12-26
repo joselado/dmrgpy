@@ -1147,7 +1147,7 @@ def long_enough(MB, caller):
 
 
 def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
-              basis_ops=("Sz", "Sx"), seed=None, niter=30, njobs=1,
+              basis_ops=None, seed=None, niter=30, njobs=1,
               itime=None, itime_options=None):
     """Thermal <Op> at temperature T via METTS sampling.
 
@@ -1190,20 +1190,22 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         whichever needs fewer steps at the accuracy of the TDVP default,
         see imaginarytime.metts_plan: TDVP at high T, the implicit steps
         below T of about 0.12 in units of the largest coupling.
+    basis_ops: the names of the one-site operators whose eigenstates the
+        collapse alternates between (default ("Sz", "Sx")). In a conserved
+        sector the average is the canonical one and the collapse draws its
+        own bases (mettssector.py), so basis_ops= is refused there; it runs
+        on "python" and v3, for spins, fermions and bosons.
     Returns (mean, stderr) for a single Op, or a list of (mean, stderr)
     pairs -- one per operator, same order as given -- for a list/tuple of
     Ops. See pyitensor.metts.metts_thermal_average's own docstring for
-    the stderr's (Markov-correlated, so optimistic) meaning.
+    the stderr's (Markov-correlated, so optimistic) meaning; in a conserved
+    sector it counts the correlation of the samples (mettssector.errors_of).
     """
-    if getattr(MB, "conserved_sector", None):
-        # the collapse draws product states from every sector at once, as
-        # pyitensor's Chain._reject_sector says; refused here, ahead of the
-        # basis check, which on v3 did not return in 3 minutes in a sector
-        # (2026-10-23 guide check)
-        raise ValueError(
-            "conserved-sector mode (%s): metts_vev is not available inside a "
-            "sector, since the METTS collapse changes the charge; clear it "
-            "with set_conserved_sector()" % (MB.conserved_sector,))
+    sector = bool(getattr(MB, "conserved_sector", None))
+    if sector:
+        from . import mettssector
+        mettssector.check(MB, basis_ops, "metts_vev")
+    if basis_ops is None: basis_ops = ("Sz", "Sx")
     if MB.itensor_version not in ("python", 3, "julia_live"):
         raise NotImplementedError(
             "metts_vev is only implemented for itensor_version='python', "
@@ -1232,7 +1234,7 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         raise NotImplementedError(
             "metts_vev: njobs>1 (parallel independent Markov chains) runs on "
             "itensor_version='python' and 3, not on 'julia_live'")
-    _check_basis(MB, basis_ops)
+    if not sector: _check_basis(MB, basis_ops)
     single = not isinstance(Op, (list, tuple))
     ops = [Op] if single else list(Op)
     if not ops:
@@ -1245,8 +1247,20 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
     seed_arg = seed if seed is not None else random.getrandbits(63)
     from ..imaginarytime import (metts_plan, metts_step,
                                  session_plan_kwargs)
+    from ..multioperator import obj2MO
     dbeta_half_step = metts_step(MB, dbeta_half_step)
     plan = metts_plan(MB, T, itime, itime_options, dbeta_half_step)
+    if sector:
+        from .. import sectorpair
+        ops = [symbolic(obj2MO(op)) for op in ops]
+        # as at T=0 and on ED
+        sectorpair.require_conserved(MB, ops, "metts_vev: the operator")
+        means, stderrs = mettssector.sample(
+            MB, "static", ([op.to_terms() for op in ops],), T, nsamples,
+            nwarmup, dbeta_half_step, niter, plan, seed_arg, njobs)
+        if single:
+            return means[0], stderrs[0]
+        return list(zip(means, stderrs))
     if MB.itensor_version == "julia_live":
         # This backend has no MB._session at all (its state lives in the
         # live Julia session instead, via MB.hamiltonian/MB.jlsites) --

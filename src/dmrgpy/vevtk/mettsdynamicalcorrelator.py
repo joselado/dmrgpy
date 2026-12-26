@@ -33,7 +33,7 @@ from .. import operatornames
 
 def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
                                 nwarmup=20, dbeta_half_step=None,
-                                basis_ops=("Sz", "Sx"), seed=None, niter=30,
+                                basis_ops=None, seed=None, niter=30,
                                 tdvp_cutoff=None, tdvp_maxdim=None,
                                 tdvp_niter=50, njobs=1, itime=None,
                                 itime_options=None):
@@ -61,7 +61,8 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     nsamples, nwarmup, dbeta_half_step, basis_ops, seed, niter, itime,
         itime_options: as in MB.metts_vev() -- control the shared METTS
         Markov chain (imaginary-time sampling) each retained sample is
-        measured from.
+        measured from. In a conserved sector the average is the canonical
+        one (mettssector.py), and A and B may leave the sector.
     tdvp_cutoff, tdvp_maxdim: truncation controls for the *real-time*
         evolution of |v_i(t)>/|w_i(t)> specifically, separate from this
         chain's own cutoff/maxm (used for the imaginary-time METTS
@@ -87,15 +88,11 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     see MB.metts_vev()'s own docstring for the same Markov-correlation
     caveat on what that stderr does and doesn't capture.
     """
-    if getattr(MB, "conserved_sector", None):
-        # the collapse draws product states from every sector at once, as
-        # pyitensor's Chain._reject_sector says; refused here, ahead of the
-        # basis check, which on v3 did not return in 3 minutes in a sector
-        # (2026-10-23 guide check)
-        raise ValueError(
-            "conserved-sector mode (%s): metts_dynamical_correlator is not available inside a "
-            "sector, since the METTS collapse changes the charge; clear it "
-            "with set_conserved_sector()" % (MB.conserved_sector,))
+    sector = bool(getattr(MB, "conserved_sector", None))
+    if sector:
+        from . import mettssector
+        mettssector.check(MB, basis_ops, "metts_dynamical_correlator")
+    if basis_ops is None: basis_ops = ("Sz", "Sx")
     if MB.itensor_version not in ("python", 3, "julia_live"):
         raise NotImplementedError(
             "metts_dynamical_correlator is only implemented for "
@@ -122,7 +119,8 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     # the collapse basis guard of metts_vev, since the same Markov chain
     # freezes the same way here; before str2MO, which builds operators
     from .mettsvev import _check_basis
-    _check_basis(MB, basis_ops, caller="metts_dynamical_correlator")
+    if not sector:
+        _check_basis(MB, basis_ops, caller="metts_dynamical_correlator")
 
     resolved = operatornames.str2MO(MB, name,
             require_symbolic_for="the METTS dynamical correlator")
@@ -137,6 +135,12 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
                                  session_plan_kwargs)
     dbeta_half_step = metts_step(MB, dbeta_half_step)
     plan = metts_plan(MB, T, itime, itime_options, dbeta_half_step)
+    if sector: # A and B can leave it, the samples do not
+        means, stderrs = mettssector.sample(
+            MB, "dynamical", (A.to_terms(), B.to_terms(), nt, dt, tdvp_cutoff,
+                              tdvp_maxdim, tdvp_niter), T, nsamples, nwarmup,
+            dbeta_half_step, niter, plan, seed_arg, njobs)
+        return dt*np.arange(nt), means, stderrs
     if MB.itensor_version == "julia_live":
         # This backend has no MB._session at all (its state lives in the
         # live Julia session instead, via MB.hamiltonian/MB.jlsites) --

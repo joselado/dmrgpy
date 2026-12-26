@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy import cppext, fermionchain, spinchain, timedependent
 
 BACKENDS = ["python", 3]
 ES = np.linspace(-4, 4, 41)
@@ -84,3 +84,70 @@ def test_the_spectral_functions_have_lorentzian_lines():
     kw = dict(i=1, es=ES, delta=0.4, T=0.7)
     for call in (f.get_spectral_function, s.get_spin_spectral_function):
         assert _off(call(**kw)[1], call(mode="ED", **kw)[1]) < 3e-2
+
+
+@pytest.mark.parametrize("version,T", [("python", 2.), (3, 0.8)])
+def test_metts_in_a_sector(version, T):
+    """Canonical averages, within the error of the sampling"""
+    if version == 3:
+        c = _spins(version, 5)
+        c.set_conserved_sector(Sz=1)
+        ops = [c.Sz[0], c.Sz[1]*c.Sz[3], c.Sx[0]*c.Sy[1] - c.Sy[0]*c.Sx[1]]
+    else:
+        c = _fermions(version, 7)
+        c.set_conserved_sector(Nf=3)
+        current = c.Cdag[0]*c.C[1]
+        current = 1j*current + (1j*current).get_dagger()
+        ops = [c.N[0], c.N[1]*c.N[3], current]
+    ref = np.array([c.vev(o, T=T, mode="ED").real for o in ops])
+    mean, err = np.real(np.array(c.metts_vev(ops, T=T, nsamples=30,
+                                             nwarmup=5))).T
+    assert np.all(np.abs(mean - ref) < 5*err)
+    assert np.all(err < 0.15)
+
+
+def test_the_error_bar_of_correlated_samples():
+    """An autoregressive chain x_k = a x_{k-1} + noise: the variance of its
+    mean is (1+a)/(1-a) times the one of independent samples"""
+    from dmrgpy.vevtk.mettssector import errors_of
+    rng, a = np.random.default_rng(), 0.7
+    x = rng.normal(size=(20000, 4))
+    for k in range(1, len(x)): x[k] = a*x[k - 1] + np.sqrt(1 - a**2)*x[k]
+    naive = np.std(x, axis=0)/np.sqrt(len(x))
+    assert np.mean(errors_of([x])/naive) == pytest.approx(
+        np.sqrt((1 + a)/(1 - a)), rel=0.1)
+    assert np.mean(errors_of(np.split(x, 10))/naive) == pytest.approx(
+        np.sqrt((1 + a)/(1 - a)), rel=0.1)
+
+
+def test_metts_with_electrons_between_two_spins():
+    """Sz goes from one spin to the other over the electrons, and the blocks
+    of the collapse are long enough for that"""
+    from dmrgpy.mixedchain import Mixed_Spin_Fermion_Chain
+    c = Mixed_Spin_Fermion_Chain(["S=1/2", "fermion", "S=1/2"],
+                                 itensor_version="python")
+    n = c.Nup[1] + c.Ndn[1]
+    c.set_hamiltonian(0.7*sum(S[0]*S[1] + 0.6*S[1]*S[2]
+                              for S in (c.Sx, c.Sy, c.Sz)) - 0.3*n
+                      + 0.4*c.Sz[0])
+    c.set_conserved_sector(Nf=1, Sz=1)
+    ops = [c.Sz[0], c.Sz[1], c.Sz[2]]
+    ref = np.array([c.vev(o, T=0.8, mode="ED").real for o in ops])
+    mean, err = np.real(np.array(c.metts_vev(ops, T=0.8, nsamples=60,
+                                             nwarmup=5))).T
+    assert np.all(np.abs(mean - ref) < 5*err)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_dynamical_metts_in_a_sector(version):
+    """A pair that leaves the sector, a fermion added and removed later"""
+    c = _fermions(version, 5)
+    c.set_conserved_sector(Nf=2)
+    kw = dict(T=0.8, nt=5, dt=0.3)
+    pair = (c.C[0], c.Cdag[1])
+    ref = np.conj(timedependent.evolution_DC(
+        c, name=(c.C[1], c.Cdag[0]), mode="ED", **kw)[1])
+    y, err = c.metts_dynamical_correlator(pair, nsamples=25, nwarmup=5,
+                                          **kw)[1:]
+    assert np.all(np.abs(y - ref) < 5*np.abs(err) + 1e-6)
+    assert np.max(np.abs(err)) < 0.15

@@ -7915,3 +7915,5 @@ the spin does not reach.
   Lorentzian lines of width `delta`, as at T=0 and on ED. The default was the
   Jackson kernel of the KPM, 0.38 of the peak away on a chain of 5 sites.
   `submode="KPM"` gives the old numbers.
+- `metts_vev` and `metts_dynamical_correlator` work in a conserved sector on v3
+  and `"python"`, also for fermion chains. They raised `ValueError`.

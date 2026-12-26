@@ -1203,12 +1203,11 @@ class Chain:
 
     def _reject_sector(self, where):
         """Refuse a calculation that a sector cannot mean anything for.
-        METTS is the case: it averages over a thermal ensemble sampled from
-        *product* states drawn across every sector at once, so confining
-        the chain to one sector would not restrict the ensemble, it would
-        just make the sampled states inconsistent with the site set they
-        are built on. mpscpp3 refuses the same call for a harder reason
-        (its by-hand dense tensor assembly aborts under QN indices)."""
+        The METTS chain of the session is the case: its collapse on single
+        sites samples states of every sector. The canonical average takes
+        the collapse of vevtk/mettssector.py, which calls metts_evolve for
+        each sample. mpscpp3 refuses the same call (its by-hand dense tensor
+        assembly aborts under QN indices)."""
         if self.sector:
             raise ValueError(
                 "conserved-sector mode (%s): %s is not available inside a "
@@ -3895,19 +3894,20 @@ class Chain:
     def metts_evolve(self, wf, T, dbeta_half_step=0.05, niter=30,
                      implicit=None, gse_order=3):
         """One METTS sample: wf (a product state) evolved by
-        exp(-H/(2T)) and normalized, exactly as metts_vev evolves each
+        exp(-H/(2T)) and normalized, in a sector projected on it after each
+        step (vevtk/mettssector.py), exactly as metts_vev evolves each
         collapsed state (the optional expansion of order gse_order, then
         the TDVP steps of dbeta_half_step or the implicit plan). The
         audit tests build the METTS Markov chain from it with no
         sampling noise (tests/test_audit_2026_12_10_metts.py)."""
         if not self.have_H:
             raise RuntimeError("Chain.metts_evolve called before set_hamiltonian")
-        self._reject_sector("metts_evolve")
         beta_half = 0.5 / T
         nsteps = max(1, int(np.ceil(beta_half / dbeta_half_step)))
         return _metts_imaginary_time_evolve(
             wf.copy(), self.H, beta_half, nsteps, self.cutoff, self.maxm,
-            niter=niter, implicit=implicit, gse_order=gse_order)
+            niter=niter, implicit=implicit, gse_order=gse_order,
+            grading=self._grading() if self.sector else None)
 
     def metts_dynamical_correlator(self, terms_a, terms_b, T, nt, dt, nsamples,
                                     nwarmup=20, dbeta_half_step=0.05,
