@@ -7916,6 +7916,14 @@ the spin does not reach.
   from `dt` and `maxm`, warns when it is large, and returns it with `info=True`.
   It costs six to ten time steps. `evolution_DC` gives the same warnings at zero
   temperature. The values do not change.
+- `get_dynamical_correlator` takes a list of pairs, and a `delta` with one value
+  per frequency. Both raised an error. With `submode="TD"` the pairs with one
+  operator $B$ share one evolution.
+- `submode="TD"` on v3 and `"python"` warns when `maxm` cuts the evolved states
+  too much for the broadening. On random chains of 8 and 10 sites against ED
+  the curves with the warning were off by 0.007 to 0.4 of the peak, and those
+  without it by 0.01 or less in all cases but one (0.027). The values do not
+  change.
 - A default TASK call that ends with a bound of the error above 0.03 of the peak,
   because no more rounds fit in its work, warns. It was silent up to 0.1. On one
   magnon in 39 random chains the largest error without a warning goes from 0.15

@@ -1532,6 +1532,7 @@ class _SplitState(object):
         self.psi,self.norm0,self.sign,self.start = psi,norm0,sign,start
         self.k = 0
         self.thin = False # whether its steps are one-site ones now
+        self.mark,self.seen = None,None # the step whose state is kept, and it
         self.bras = bras
         self.envs = {"bras":bras}
 
@@ -1625,6 +1626,7 @@ def _split_stepper(self,Hop,dt,h):
         return s.global_subspace_expand(Hop,psi,order,cutoff,maxdim,**kw)
     def advance(st):
         psi = st.psi
+        if st.k==st.mark: st.seen = psi
         d = st.sign*dt
         gse = method=="TDVP_GSE"
         if st.start is not None and not gse:
@@ -1694,9 +1696,9 @@ def _quench_expanding(self,A,B,nt,dt):
     for k in range(nt):
         out[k] = s.overlap(bra,st.psi)
         if k + 1 < nt: advance(st)
+    self._quench_ends = (psi,st.psi)
     from .pyitensor.gse import warn_session_rejections
     warn_session_rejections(s,self.tevol_method)
-    self._quench_ends = (psi,st.psi)
     return out
 
 
@@ -1757,7 +1759,9 @@ def split_series(self,pair,nt,dt,need_adjoint,delta=None):
     nt = int(nt)
     ts = np.array([dt*k for k in range(nt)])
     with sketch_stream(self):
-        S,Sa = _split_loop(self,pair,nt,dt,need_adjoint,canonical)
+        S,Sa = _split_loop(self,pair,nt,dt,need_adjoint,canonical,
+                None if delta is None else int(0.5/(abs(delta*dt))))
+    if delta is not None: _warn_series_truncation(self)
     # v3 counts the expansions its certificate refused; "python" warns
     # inside the expansion
     warn_session_rejections(s,"TDVP" if self.tevol_method=="AUTO"
@@ -1767,7 +1771,7 @@ def split_series(self,pair,nt,dt,need_adjoint,delta=None):
     return out
 
 
-def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
+def _split_loop(self,pair,nt,dt,need_adjoint,canonical,mark=None):
     """(S, S_adj) of split_series, the second zero when not need_adjoint"""
     s = self._session
     h = self.hamiltonian
@@ -1797,12 +1801,20 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
     def state(psi,norm0,sign):
         start = _quench_expansion(self,h,dt) if (takes and
                 _below_full_bonds(self,psi)) else None
-        return _SplitState(psi,norm0,sign,start,[y0,x0])
+        st = _SplitState(psi,norm0,sign,start,[y0,x0])
+        if mark is not None: st.mark = max(1,min(mark,K//2-1))
+        states.append(st)
+        return st
     py = px = None
     if canonical.conjugation_sign(h)==1:
         py = _conjugation_phase(s,y0)
         px = py if x0 is y0 else _conjugation_phase(s,x0)
     K = nt - 1 # the last index
+    states = []
+    def done():
+        if mark is not None:
+            self._series_truncation = _marked_truncation(self,states,dt)
+        return S,Sa
     fwd = state(y0,ny,+1)
     if py is not None and px is not None and not need_adjoint:
         # one state: S(t_a + t_b) = e^{-2ia} y_a^T y_b
@@ -1813,7 +1825,7 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
             if 2*m + 1 <= K:
                 advance(fwd)
                 S[2*m+1] = c*s.overlap(ky,fwd.psi)
-        return S,Sa
+        return done()
     bwd = state(x0,nx,-1)
     if py is not None and px is not None:
         # two states; the adjoint pair from their conjugates
@@ -1827,7 +1839,7 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
                 advance(bwd)
                 S[2*m+1] = s.overlap(x,fwd.psi)
                 Sa[2*m+1] = p*s.overlap(bwd.psi,y)
-        return S,Sa
+        return done()
     # two states for the pair, and two more for the adjoint pair
     legs = [(fwd,bwd,S)]
     if need_adjoint:
@@ -1840,10 +1852,10 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
                 advance(f)
                 T[2*m+1] = s.overlap(b.psi,f.psi)
                 if 2*m + 2 <= K: advance(b)
-    return S,Sa
+    return done()
 
 
-def _split_series_for(self,name,i,j,nt,dt,kwargs):
+def _split_series_for(self,name,i,j,nt,dt,kwargs,delta=None):
     """split_series for the name= of dynamical_correlator, resolved as
     lehmann_density_from_one_sided resolves it, with evolution_dmrg_DC's
     checks: a misspelled keyword raises TypeError in str2MO, and so does a
@@ -1855,7 +1867,7 @@ def _split_series_for(self,name,i,j,nt,dt,kwargs):
     pair = operatornames.str2MO(self,name,i=i,j=j)
     pair = operatornames.str2MO(self,pair,
             require_symbolic_for="submode='TD'",**kw)
-    return split_series(self,pair,nt,dt,not _pair_is_self_adjoint(pair))
+    return split_series(self,pair,nt,dt,not _pair_is_self_adjoint(pair),delta)
 
 
 # The time step of submode="TD" and "TDZ" when the caller gives none: the
@@ -2052,11 +2064,12 @@ def time_step(self,name,i,j,dt,submode,delta=None,integrator="TDVP",
     return dt,reach
 
 
+@without_cbe_in_a_sector
 def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
         nt=None,factor=1,delta=5e-2,damping_periods=6,damping="exp",
         predict=True,lp_order=None,lp_extend_factor=10,
         lp_fit_start_fraction=0.5,lp_max_pole_radius=1.0,split=None,
-        **kwargs):
+        _series=None,**kwargs):
     """
     Compute a dynamical correlator from real-time evolution + Fourier
     transform (submode="TD", TDVP-backed for itensor_version=3).
@@ -2145,6 +2158,9 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     Hubbard chain at small maxm (maxm 8 on 6 orbitals, 16 on 12) and in
     one cell where linear prediction amplifies its late-time error the
     one-run route was closer, and there split=False is the better choice.
+
+    _series, of dynamical_correlators(), is the list of the series of the
+    pair and of its adjoint pair on the grid of dt and nt, already evolved.
     """
     self.get_gs() # get the ground state
     name = kwargs.pop("name","XX")
@@ -2164,8 +2180,9 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     # the state of mode="ED", which edtk/dynamics.py hands over; the adjoint
     # run and the split share the one dt and nt fixed here
     state = {k:kwargs[k] for k in ("wf0","e0") if mode=="ED" and k in kwargs}
-    use_split = split_applies(self,split,mode)
-    dt,_reach = time_step(self,name,i,j,dt,"TD",delta=delta,mode=mode,
+    use_split = _series is None and split_applies(self,split,mode)
+    if _series is None:
+        dt,_reach = time_step(self,name,i,j,dt,"TD",delta=delta,mode=mode,
             integrator=step_integrator(self,"TD",use_split,mode),
             periods=damping_periods,**state)
     if nt is None: nt=int(damping_periods/delta/dt)
@@ -2182,12 +2199,15 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
         errors.append(short_series_error(ts,cs,out[1],delta,damping,predict,
                                          lambda t,c: curve(t,c)[1]))
         return out
-    if use_split:
+    if _series is not None:
+        def transform(pair):
+            return fourier(*_series.pop(0))
+    elif use_split:
         # the series of the pair, and of the adjoint pair when the pair is
         # not provably its own adjoint, from one split evolution (see
         # split_series); lehmann_density_from_one_sided asks for them in
         # that order, with the same test of self-adjointness
-        series = _split_series_for(self,name,i,j,nt,dt,kwargs)
+        series = _split_series_for(self,name,i,j,nt,dt,kwargs,delta)
         def transform(pair):
             return fourier(*series.pop(0))
     else:
@@ -2201,6 +2221,102 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     out = lehmann_density_from_one_sided(self,name,transform,i=i,j=j)
     warn_short_series("submode='TD'",max(errors,default=0.0),nt,dt,delta,stacklevel=4)
     return out
+
+
+def one_evolution_applies(self,pairs):
+    """Whether dynamical_correlators() takes these pairs: the state of a
+    Hermitian H on v3 or "python", by the steps of the split evolution"""
+    from . import sectorpair
+    return (self.itensor_version in (3,"python") and split_applies(self)
+            and all(isinstance(symbolic(x),multioperator.MultiOperator)
+                    for p in pairs for x in p)
+            and not any(sectorpair.changes_charge(self,p) for p in pairs))
+
+
+@without_cbe_in_a_sector
+def dynamical_correlators(self,pairs,delta=5e-2,dt=None,nt=None,
+        damping_periods=6,**kwargs):
+    """The curves of dynamical_correlator() for a list of pairs. The pairs
+    (A_1,B), (A_2,B), ... with one operator B are read along one evolution
+    of B|GS>, <GS|A_k e^{i(H-E0)t} B|GS>, and along one backwards in time,
+    which a real H and real states do not need. A profile or S(q,w) over the
+    sites of a chain then takes one or two runs for all of them."""
+    self.get_gs()
+    pairs = [[symbolic(x) for x in p] for p in pairs]
+    groups = [] # (B, the pairs with it)
+    for k,(A,B) in enumerate(pairs):
+        for g in groups:
+            if g[0] is B or (g[0]-B).is_zero():
+                g[1].append(k)
+                break
+        else: groups.append((B,[k]))
+    out = [None]*len(pairs)
+    for B,ks in groups:
+        if len(ks)==1:
+            out[ks[0]] = dynamical_correlator(self,name=pairs[ks[0]],
+                    delta=delta,dt=dt,nt=nt,damping_periods=damping_periods,
+                    **kwargs)
+            continue
+        step,_reach = time_step(self,[B.get_dagger(),B],0,0,dt,"TD",
+                delta=delta,integrator="TDVP",periods=damping_periods)
+        n = int(damping_periods/delta/step) if nt is None else int(nt)
+        series = _one_state_series(self,[pairs[k][0] for k in ks],B,n,step,
+                max(1,min(n-2,int(1./(delta*step)))))
+        for k,x in zip(ks,series):
+            out[k] = dynamical_correlator(self,name=pairs[k],delta=delta,
+                    dt=step,nt=n,damping_periods=damping_periods,
+                    _series=x,**kwargs)
+    return out
+
+
+def _one_state_series(self,As,B,nt,dt,mark):
+    """[[(ts,C_k),(ts,D_k)] for A_k in As], C_k(t) = <GS|A_k e^{i(H-E0)t}
+    B|GS> and D_k that of the adjoint pair (B^dagger,A_k^dagger), which is
+    conj(C_k(-t)). mark is the step where the truncation is checked"""
+    from .groundstate import ground_state_on_session
+    from .multioperatortk import canonical
+    from .pyitensor.gse import warn_session_rejections
+    ground_state_on_session(self)
+    s,h = self._session,self.hamiltonian
+    s.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+    s.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    gs = self.wf0.cpp_handle
+    e0 = (s.overlap_aMb(gs,h.to_terms(),gs)/s.overlap(gs,gs)).real
+    Hop = s.build_operator((h - e0).to_terms())
+    x0 = s.apply_operator(B.to_terms(),gs)
+    bras = [s.apply_operator(A.get_dagger().to_terms(),gs) for A in As]
+    if (self.itensor_version=="python"
+            and self.tevol_method in ("TDVP_CBE","TDVP_GSE")):
+        from .pyitensor.chain import _strip_bond_padding
+        x0 = _strip_bond_padding(x0.copy())
+    ts,norm0 = dt*np.arange(nt),_mps_norm(s,x0)
+    C = np.zeros((2,len(As),nt),dtype=np.complex128)
+    live = [k for k,b in enumerate(bras) if norm0 > 0. and _mps_norm(s,b)>0.]
+    advance = _split_stepper(self,Hop,dt,h)
+    phases = None # of the real states of a real H
+    states = []
+    if canonical.conjugation_sign(h)==1:
+        px = _conjugation_phase(s,x0) if live else None
+        phases = [_conjugation_phase(s,bras[k]) for k in live]
+        if px is None or any(p is None for p in phases): phases = None
+    for run,sign in enumerate((-1,) if phases is not None else (-1,+1)):
+        if not live: break
+        start = _quench_expansion(self,h,dt) if (
+                _takes_start_expansion(self,h)
+                and _below_full_bonds(self,x0)) else None
+        st = _SplitState(x0,norm0,sign,start,[bras[k] for k in live])
+        st.mark = mark
+        states.append(st)
+        for m in range(nt):
+            for k in live: C[run,k,m] = s.overlap(bras[k],st.psi)
+            if m+1<nt: advance(st)
+    if phases is not None:
+        for k,p in zip(live,phases): C[1,k] = np.conjugate(px/p)*C[0,k]
+    else: C[1] = np.conjugate(C[1])
+    self._series_truncation = _marked_truncation(self,states,dt)
+    _warn_series_truncation(self)
+    warn_session_rejections(s,self.tevol_method)
+    return [[(ts,C[0,k]),(ts,C[1,k])] for k in range(len(As))]
 
 
 def _damping_window(ts,delta,damping="exp"):

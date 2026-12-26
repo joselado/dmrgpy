@@ -3984,6 +3984,10 @@ Notable, deliberate implementation details (not bugs to "fix"):
   time that the damping leaves (`_marked_truncation`), and warns above
   `SERIES_TRUNCATION_TOL`. TDZ takes no check, and
   `evolution_DC` that of `evolve_and_measure`, off (`_check=False`) under TD.
+- `dynamics.several_correlators` serves a list of pairs and an array `delta`.
+  With `submode="TD"` the pairs with one B go to
+  `timedependent._one_state_series`, which evolves B|GS> and overlaps it with
+  every A^dagger|GS>, so nothing is split between the bra and the ket.
 - All three session backends implement a real non-Hermitian DMRG
   (`Chain::nhdmrg`, driven by `nhdmrg.py`, exposed as
   `Many_Body_Chain.nhdmrg()`): a port of ITensorNHDMRG.jl's

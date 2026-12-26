@@ -191,6 +191,36 @@ def _dm_chain(version, n=4):
 
 
 @pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("submode", ["TD", "KPM", "CVM"])
+def test_a_list_of_pairs_and_one_broadening_per_frequency(version, submode):
+    sc = _dm_chain(version)
+    pairs = [(sc.Sz[i], sc.Sz[0]) for i in range(3)]
+    pairs += [(sc.Sx[1], sc.Sy[0])]
+    es = np.linspace(0., 3., 9)
+    x, y = sc.get_dynamical_correlator(name=pairs, es=es, delta=1.,
+                                       submode=submode)
+    one = [sc.get_dynamical_correlator(name=p, es=es, delta=1.,
+                                       submode=submode)[1] for p in pairs]
+    assert y.shape == (len(es), len(pairs)) and np.allclose(x, es)
+    x, y1 = sc.get_dynamical_correlator(name=pairs[0], es=1.5, delta=1.,
+                                        submode=submode) # one frequency
+    assert abs(y1[0] - y[4, 0]) < 2e-3*np.max(np.abs(y))
+    top = np.max(np.abs(one))
+    assert np.max(np.abs(np.imag(one))) > 1e-2*top
+    assert np.max(np.abs(y - np.array(one).T)) < 2e-3*top
+    if submode == "TD":
+        ed = sc.get_dynamical_correlator(name=pairs, es=es, delta=1.,
+                                         mode="ED", submode="ED")[1]
+        assert np.max(np.abs(y - ed)) < 1e-2*top
+    delta = np.where(es < 1.5, 1., 1.5)
+    y = sc.get_dynamical_correlator(name=pairs[1], es=es, delta=delta,
+                                    submode=submode)[1]
+    wide = sc.get_dynamical_correlator(name=pairs[1], es=es, delta=1.5,
+                                       submode=submode)[1]
+    assert np.max(np.abs(y - np.where(es < 1.5, one[1], wide))) < 2e-3*top
+
+
+@pytest.mark.parametrize("version", VERSIONS)
 def test_the_errors_of_the_last_state_are_estimated(version):
     """A quench of the Neel state against ED: the estimates are above the
     error of the magnetizations, each one follows its own cause, and a good
@@ -223,3 +253,25 @@ def test_the_errors_of_the_last_state_are_estimated(version):
     error, info = run(5, .02, 100)
     assert not info["converged"] and error > 1e-2
     assert info["truncation_error"] > info["step_error"]
+
+
+def test_a_correlator_cut_by_the_bond_dimension_warns():
+    """TD on a Hubbard chain against ED: no curve is more than 5 percent off
+    without a warning, and a good one gives none"""
+    n, es = 4, np.linspace(0, 6, 61)
+    fc = fermionchain.Spinful_Fermionic_Chain(n)
+    h = sum(-1.*fc.Cdagup[i]*fc.Cup[i+1] - .8*fc.Cdagdn[i]*fc.Cdn[i+1]
+            for i in range(n-1))
+    h = h + h.get_dagger() + .1*fc.Sz[0]
+    h = h + 3*sum(fc.Nup[i]*fc.Ndn[i] - .5*fc.Ntot[i] for i in range(n))
+    kw = dict(name=(fc.Cup[1], fc.Cdagup[1]), es=es, delta=.3)
+    for maxm, good in ((30, True), (6, False)):
+        fc.maxm = maxm
+        fc.set_hamiltonian(h)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            y = fc.get_dynamical_correlator(submode="TD", **kw)[1]
+        ed = fc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+        error = np.max(np.abs(y - ed))/np.max(np.abs(ed))
+        cut = [x for x in w if "submode='TD'" in str(x.message)]
+        assert (error < 1e-2 and not cut) if good else (error > .05 and cut)

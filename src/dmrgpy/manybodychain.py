@@ -1715,6 +1715,10 @@ class Many_Body_Chain():
                                **kwargs):
       """Return a dynamical correlator, dispatching between DMRG and ED.
 
+      name may also be a list of pairs [(A,B),(C,D),...] or of strings: the
+      correlators then have the shape (number of frequencies, number of
+      pairs). delta may be an array with one broadening per frequency of es.
+
       name is either a string ("ZZ", "cdc", ...), for which i and j are
       the two sites (both 0 when not given), or an explicit operator pair
       (A,B), which already names its sites; i= or j= next to a pair
@@ -1756,6 +1760,11 @@ class Many_Body_Chain():
       below dex, with equal weights, each measured from its own energy, on
       the same submodes. The default is the state of the chain, and 1e-5 on
       mode="ED", submode="ED". It has no effect on a state given by hand."""
+      if kwargs.get("es") is not None and np.ndim(kwargs["es"])==0:
+          kwargs["es"] = np.array([kwargs["es"]]) # one frequency
+      if dynamics.is_list_of_pairs(name) or np.ndim(kwargs.get("delta"))>0:
+          return dynamics.several_correlators(self,name,mode=mode,i=i,j=j,
+                                              **kwargs)
       from . import kpmwindow
       kpmwindow.clear_certificate(self) # never the one of an older call
       mode = self.get_mode(mode=mode) # overwrite mode
