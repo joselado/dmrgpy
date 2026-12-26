@@ -220,7 +220,15 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
   $E_0$ instead.
 - `timedependent.evolve_and_measure` ([Real-time evolution](real-time.md)):
   the normalized no-jump trajectory, as in
-  [Real-time evolution](#real-time-evolution) above.
+  [Real-time evolution](#real-time-evolution) above. With `T=` it starts from
+  the thermal state of the Hermitian Hamiltonian of the chain, and `h=` is the
+  non-Hermitian one of the evolution.
+- `timedependent.evolution_DC(sc, name=(A,B))`: the correlator
+  $\langle\psi_R|A\,e^{i(H-E_0)t}B|\psi_R\rangle$ in time, with the right
+  ground state. It grows with $t$ when a level has
+  $\mathrm{Im}\,E_n<\mathrm{Im}\,E_0$.
+- `evolve_imaginary_time` ([Imaginary-time evolution](metts.md)): it goes to
+  the level with the smallest real part.
 - `get_dynamical_correlator` ([Dynamical correlators](dynamical-correlators.md)):
   with the submodes of [Dynamical correlators](#dynamical-correlators) above.
 - `vev(O, mode="ED", T=T)` and `get_correlation_matrix(T=T)`

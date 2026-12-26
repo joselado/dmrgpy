@@ -115,13 +115,20 @@ def _real_step(dt):
     return np.real(dt)
 
 
-def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,**kwargs):
+def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,**kwargs):
     """(ts, C): C(t) = <GS|A e^{i(H-E0)t} B|GS> for name=(A,B), or a string
     name with its sites i and j. In a conserved sector the pair may change the
-    charge, as in evolution_ABA."""
+    charge, as in evolution_ABA.
+
+    T>0 gives <A e^{iHt} B e^{-iHt}> in the thermal state of the chain
+    (thermalmps.evolution_DC), what metts_dynamical_correlator() samples with
+    the opposite sign of t."""
     mode = _solver(self,mode)
     if "dt" in kwargs: kwargs["dt"] = _real_step(kwargs["dt"])
     name = operatornames.str2MO(self,name,i=i,j=j)
+    if T!=0.:
+        from . import thermalmps
+        return thermalmps.evolution_DC(self,name,T,mode=mode,**kwargs)
     from . import sectorpair
     if sectorpair.changes_charge(self,name):
         self = sectorpair.without_sector(self,mode)
@@ -341,7 +348,8 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     T>0 starts from the thermal state of the chain's Hamiltonian instead of
     wf (its ground state by default) and returns Tr[rho(0) O(t)]. The quench
     is then h=, since a chain in the thermal state of its own Hamiltonian
-    does not evolve (thermalmps.evolve_and_measure).
+    does not evolve (thermalmps.evolve_and_measure). For a non-Hermitian h
+    the trace of the density matrix is kept at its first value.
 
     nt, dt and h are named here and forwarded to both modes, so one call
     gives the same time grid and the same Hamiltonian on DMRG and on ED:

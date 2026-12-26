@@ -128,5 +128,7 @@ one of the purified state in [Thermal averages](thermal-averages.md). The
 keywords `nt` and `dt` are the number of time steps and the time step.
 The entanglement grows with time, and `tdvp_maxdim` and `tdvp_cutoff` set the
 truncation of the evolution in real time apart from that of the samples.
-The exact reference on a small chain is the ED correlator of
-[Thermal averages](thermal-averages.md).
+The purified state gives the same series without sampling, as the complex
+conjugate of
+`timedependent.evolution_DC(sc, name=(B.get_dagger(), A.get_dagger()), T=T, nt=nt, dt=dt)`.
+With `mode="ED"` this is the exact reference on a small chain.

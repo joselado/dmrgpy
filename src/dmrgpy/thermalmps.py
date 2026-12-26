@@ -380,7 +380,9 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
 
     with H the Hamiltonian of the chain and h that of the evolution. On DMRG
     the purified state evolves under h on the physical sites
-    (timedependent.evolve_and_measure_dmrg). In a conserved sector rho(0) is
+    (timedependent.evolve_and_measure_dmrg). For a non-Hermitian h the trace
+    of rho(t) = e^{-iht} rho(0) e^{ih^dagger t} is kept at its first value, as
+    the norm of a state at T=0. In a conserved sector rho(0) is
     the canonical one, and h and O have to conserve it.
 
     start=A applies an operator to the thermal state first, rho(0) ->
@@ -407,9 +409,10 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     ops = [multioperator.obj2MO(x) for x in ops]
     A = None if start is None else ops.pop()
     H, h, *Os = ops
-    if not (self.is_hermitian(H) and self.is_hermitian(h)):
-        raise capabilities.REFUSAL("evolve_and_measure: T>0 needs a "
-                                   "Hermitian Hamiltonian")
+    if not self.is_hermitian(H):
+        raise capabilities.REFUSAL("evolve_and_measure: T>0 needs a chain "
+                                   "with a Hermitian Hamiltonian; the one of "
+                                   "the evolution, h=, can be non-Hermitian")
     # the doubled chain has no sector, so nothing refuses these there
     sectorpair.require_conserved(self, [h] + Os if A is None else [h],
                                  "evolve_and_measure: h= and operator="
@@ -432,6 +435,43 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     Os = [doubled_operator(O) for O in Os]
     return timedependent.evolve_and_measure_dmrg(
         chain, operator=Os if many else Os[0], h=X, wf=wf, nt=nt, dt=dt)
+
+
+def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
+    """(ts, C): C(t) = Tr[rho A e^{iHt} B e^{-iHt}], rho = e^{-H/T}/Z, the
+    series that timedependent.evolution_DC gives in the ground state. On DMRG
+    it is that series of the purified state under H - H^T
+    (difference_chain). In a conserved sector rho is the canonical one, and A
+    and B can leave the sector."""
+    from . import groundstate, sectorpair, timedependent
+    from .multioperatortk.staticoperator import symbolic
+    T = float(T)
+    if not T > 0.0:
+        raise ValueError("evolution_DC: T must be >= 0, got T=%r" % T)
+    grid = {k: x for k, x in (("nt", nt), ("dt", dt)) if x is not None}
+    if mode == "ED":
+        if kwargs:
+            raise TypeError("evolution_DC: T>0 on ED does not take %s"
+                            % ", ".join(sorted(kwargs)))
+        groundstate.require_hamiltonian(self)
+        if not self.is_hermitian(self.hamiltonian):
+            raise capabilities.REFUSAL("evolution_DC: T>0 needs a Hermitian "
+                                       "Hamiltonian")
+        from .edtk.timedependent import thermal_evolution_DC
+        full = None
+        if sectorpair.changes_charge(self, name):
+            full = self.clone()
+            full.set_conserved_sector()
+            full = full.get_ED_obj()
+        return thermal_evolution_DC(self.get_ED_obj(), name, T, full=full,
+                                    **grid)
+    A, B = (symbolic(x) for x in name)
+    if A is None or B is None:
+        raise capabilities.REFUSAL("evolution_DC: T>0 on DMRG takes sums of "
+                                   "operators, not an MPO")
+    return timedependent.evolution_dmrg_DC(
+        difference_chain(self, T),
+        name=(doubled_operator(A), doubled_operator(B)), **grid, **kwargs)
 
 
 def spectral_sum(self, parts, T, es, delta, mode, **kwargs):

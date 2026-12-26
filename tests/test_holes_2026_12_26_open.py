@@ -346,3 +346,54 @@ def test_steady_state_of_electrons_in_a_sector(version):
     for O, dense in zip(ops, Os):
         assert lc.steady_state_vev(O) == pytest.approx(
             np.trace(dense @ rho), abs=1e-4)
+
+
+@pytest.mark.parametrize("mode, version", [("ED", "python"), ("DMRG", "python"),
+    pytest.param("DMRG", 3, marks=BACKENDS[1].marks)])
+def test_quench_of_a_thermal_state_with_losses(mode, version):
+    """rho(t) = K rho(0) K^dagger/Tr, K = e^{-iht} of a non-Hermitian h, from
+    the thermal state of interacting fermions with a flux"""
+    c, T = fermionchain.Fermionic_Chain(4, itensor_version=version), 0.7
+    hop = sum(np.exp(0.4j)*c.Cdag[i]*c.C[i+1] for i in range(3))
+    H = hop + hop.get_dagger() + 0.8*c.N[1]*c.N[2] + 0.3*c.N[0]
+    c.set_hamiltonian(H)
+    h = H + 0.5*c.Cdag[0]*c.C[1] - 0.6j*c.N[2]
+    A, O = c.Cdag[1], c.Cdag[0]*c.C[2] + c.N[0]
+    dense = {k: _dense(c, x) for k, x in dict(H=H, h=h, A=A, O=O).items()}
+    rho = sla.expm(-dense["H"]/T)
+    rho = rho/np.trace(rho)
+    for start in (None, A):
+        r = rho if start is None else dense["A"] @ rho @ dense["A"].conj().T
+        ref = []
+        for t in 0.3*np.arange(4):
+            K = sla.expm(-1j*t*dense["h"])
+            x = K @ r @ K.conj().T
+            ref.append(np.trace(dense["O"] @ x)*np.trace(r)/np.trace(x))
+        kw = dict(mode=mode, nt=4, dt=0.3, h=h, T=T)
+        y = (timedependent.evolve_and_measure(c, operator=O, **kw)
+             if start is None else
+             timedependent.evolution_ABA(c, A=A, B=O, **kw))[1]
+        assert y == pytest.approx(np.array(ref), abs=1e-5)
+
+
+@pytest.mark.parametrize("sector", [None, 2])
+@pytest.mark.parametrize("mode, version", [("ED", "python"), ("DMRG", "python"),
+    pytest.param("DMRG", 3, marks=BACKENDS[1].marks)])
+def test_correlator_in_time_of_a_thermal_state(mode, version, sector):
+    """Tr[rho A e^{iHt} B e^{-iHt}] of interacting fermions with a flux, also
+    for the hole that leaves the canonical ensemble of a sector"""
+    c, T = fermionchain.Fermionic_Chain(4, itensor_version=version), 0.7
+    hop = sum(np.exp(0.4j)*c.Cdag[i]*c.C[i+1] for i in range(3))
+    c.set_hamiltonian(hop + hop.get_dagger() + 0.8*c.N[1]*c.N[2] + 0.3*c.N[0])
+    H, A, B = (_dense(c, x) for x in (c.hamiltonian, c.Cdag[0], c.C[2]))
+    rho = sla.expm(-H/T)
+    if sector is not None:
+        n = np.diag(_dense(c, sum(c.N))).real
+        rho = rho*np.isclose(n, sector)
+        c.set_conserved_sector(Nf=sector)
+    rho = rho/np.trace(rho)
+    ts, y = timedependent.evolution_DC(c, mode=mode, name=(c.Cdag[0], c.C[2]),
+                                       nt=4, dt=0.4, T=T)
+    ref = [np.trace(rho @ A @ sla.expm(1j*t*H) @ B @ sla.expm(-1j*t*H))
+           for t in ts]
+    assert y == pytest.approx(np.array(ref), abs=1e-5)

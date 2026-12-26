@@ -7527,6 +7527,11 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   of all the sectors, with a warning. When a jump leaves the sector, ED takes
   the full space too; it raised. `start=` works for electrons, and keeps every
   conserved charge that its two states share, not the sum of the state indices.
+- `evolve_and_measure` and `evolution_ABA` with `T>0` take a non-Hermitian
+  `h=`, with the trace of the density matrix kept at its first value, as the
+  norm of the state at T=0. They raised.
+- `timedependent.evolution_DC` takes `T=`, on ED, v3 and `"python"`. It raised
+  TypeError.
 - `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
   ED by itself on one site or without a compiled extension.
 - `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that
