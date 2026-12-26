@@ -22,6 +22,7 @@ import pytest
 
 from dmrgpy import cppext, fermionchain, spinchain
 from dmrgpy.esrtk import lineshape, spectrum
+from _helpers import julia_live_param
 
 H = 4.135667696e-6 # eV/GHz
 KB = 8.617333262e-5 # eV/K
@@ -224,7 +225,7 @@ BACKENDS = ["python"] + ([3] if cppext.available(3) else [])
 
 @pytest.mark.parametrize("n,nstates", [pytest.param(4, 16, id="small"),
                                        pytest.param(6, 24, id="full")])
-@pytest.mark.parametrize("iv", BACKENDS)
+@pytest.mark.parametrize("iv", BACKENDS + [julia_live_param()])
 def test_mps_route_matches_ed(iv, n, nstates):
     """The nstates lowest DMRG states of an n-site chain against ED: every
     state of 4 sites, and the 24 lowest of 6 sites in the full suite"""
