@@ -1660,13 +1660,15 @@ class Infinite_Many_Body_Chain:
         and v3.
 
         `T > 0` gives the correlation length of the thermal state, finite in
-        one dimension, from its purification at the bond dimension `maxm`."""
+        one dimension, from its purification at the bond dimension `maxm`. The
+        directions of small weight carry it, so this state is truncated at
+        a hundredth of `cutoff`."""
         self._refuse_julia_live("get_correlation_length")
         if T < 0:
             raise ValueError("get_correlation_length: T must be >= 0")
         if T > 0:
             from .pyitensor import itebd
-            state = self._itebd_thermal(T, self.maxm, self.cutoff)
+            state = self._itebd_thermal(T, self.maxm, 1e-2 * self.cutoff)
             ratio = itebd.correlation_radius(
                 state, self._block_parities(state.blocks))
             return (0.0 if ratio <= 1e-14 else float("inf") if ratio >= 1.0
