@@ -697,8 +697,7 @@ class Lindblad_Chain():
         out = (dt*np.arange(int(nt)), values[0] if single else values)
         return out + (log,) if info else out
 
-    @staticmethod
-    def _check_start(wf, rho0, T):
+    def _check_start(self, wf, rho0, T):
         """rho0 as a MultiOperator or None, after a check that at most one of
         the three starts is given"""
         if (wf is not None) + (rho0 is not None) + bool(T) > 1:
@@ -706,6 +705,10 @@ class Lindblad_Chain():
                              "other")
         if not float(T or 0.0) >= 0.0:
             raise ValueError("Lindblad_Chain: T must be >= 0, not %r" % (T,))
+        if T and not self.chain.is_hermitian(self.chain.hamiltonian):
+            from .capabilities import REFUSAL
+            raise REFUSAL("Lindblad_Chain: T= needs a Hermitian Hamiltonian "
+                          "of the chain, whose e^{-H/T} is the density matrix")
         return None if rho0 is None else multioperator.obj2MO(rho0)
 
     def _initial_mps(self, wf, rho0, T=0.0):

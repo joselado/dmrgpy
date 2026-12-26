@@ -476,3 +476,14 @@ def test_thermal_average_of_an_operator_that_leaves_the_sector(mode):
     c.set_conserved_sector(Nf=1)
     with pytest.raises(ValueError):
         c.vev(c.N[0] + c.C[1], T=0.5, mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_open_evolution_from_no_thermal_state(mode):
+    """e^{-H/T} of a non-Hermitian H is not a density matrix; ED took the
+    Hermitian part of H"""
+    c = spinchain.Spin_Chain([2]*3, itensor_version="python")
+    c.set_hamiltonian(sum(c.Sz[i]*c.Sz[i+1] for i in range(2)) + 0.3j*c.Sz[0])
+    lc = Lindblad_Chain(c, [c.Sz[1]], H=c.Sx[0])
+    with pytest.raises(NotImplementedError):
+        lc.evolve_and_measure(c.Sz[0], nt=2, dt=0.1, T=0.5, mode=mode)
