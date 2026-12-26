@@ -129,6 +129,30 @@ def test_a_long_chain_in_a_sector_converges_in_a_few_sweeps(backend):
     assert c.vev(sum(c.N)) == pytest.approx(nf, abs=1e-8)
 
 
+# -- bond expansion in a sector ----------------------------------------------
+
+@JL
+def test_bond_expansion_in_a_sector(backend):
+    """One-site DMRG and one-site TDVP with bond expansion at a fixed charge,
+    against ED"""
+    n = 6
+    def chain(b):
+        c = hopping_chain(n, b, phase=0.4)
+        h = c.hamiltonian + sum(0.7*c.N[i]*c.N[i+1] for i in range(n-1))
+        c.set_hamiltonian(h + sum(0.2*i*c.N[i] for i in range(n)))
+        c.maxm = 30
+        c.set_conserved_sector(Nf=2)
+        return c
+    c, ed = chain(backend), chain("python")
+    ed.mode = "ED"
+    c.dmrg_method, c.tevol_method = "CBE", "TDVP_CBE"
+    assert c.gs_energy() == pytest.approx(ed.gs_energy(), abs=1e-8)
+    h1 = ed.hamiltonian + 1.5*ed.N[1]
+    kw = dict(operator=ed.N[1], h=h1, nt=12, dt=0.05)
+    assert timedependent.evolve_and_measure(c, **kw)[1] == pytest.approx(
+        timedependent.evolve_and_measure(ed, **kw)[1], abs=1e-4)
+
+
 # -- one sweep for many correlators ------------------------------------------
 
 @JL

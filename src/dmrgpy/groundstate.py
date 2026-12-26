@@ -89,7 +89,7 @@ def check_dmrg_method(self):
     "CBE" (one-site DMRG with controlled bond expansion) exists on
     itensor_version="python" (pyitensor/cbe.py), 3 (mpscpp3/cbe.h,
     dense indices only, so not in a conserved sector) and julia_live
-    (mpsjulialive/cbe.jl, dense indices too). v2 has no such solver, and quietly running their two-site DMRG, or the
+    (mpsjulialive/cbe.jl). v2 has no such solver, and quietly running their two-site DMRG, or the
     ED fallback of a missing extension, would answer a different question
     than the one asked (docs/development.md 4.10), so the request raises
     there. Called by Many_Body_Chain.gs_energy()/

@@ -3864,7 +3864,7 @@ Notable, deliberate implementation details (not bugs to "fix"):
 - `tevol_method="TDVP_CBE"` (`itensor_version="python"` and 3) runs
   one-site TDVP with controlled bond expansion before every local forward
   step (`pyitensor/cbe.py` and `mpscpp3/cbe.h`, see "Controlled bond
-  expansion" in section 4.5). v2 and `julia_live` raise
+  expansion" in section 4.5), and so does `julia_live` (`cbe.jl`). v2 raises
   `NotImplementedError` naming `"python"`, from
   `timedependent.check_tevol_method()`, which all three
   dispatch sites (`evolution_dmrg_DC`, `evolve_and_measure_dmrg`,
@@ -5498,8 +5498,10 @@ is reused unchanged: noise on the first sweep of a fresh start only.
 Dispatch: `groundstate.check_dmrg_method` runs in `gs_energy`/`get_gs`
 before `get_mode`, so the ED fallback of a missing extension cannot answer
 a CBE request; it raises `ValueError` for an unknown name or a bad
-`cbe_delta` and `NotImplementedError` naming `"python"` on v2 and
-`julia_live`. On v3 `require_cbe_session` raises too when the extension is
+`cbe_delta` and `NotImplementedError` naming `"python"` on v2. In a
+conserved sector `mpsjulialive/cbe.jl` runs the same kernel on dense blocks,
+and `_cbe_graded` splits the new directions of a bond by their charge before
+they become states of its QN index; v3 raises there. On v3 `require_cbe_session` raises too when the extension is
 missing or was built before `cbe.h` (no `set_dmrg_method`); the setter
 call in `_session_parameters` is `hasattr`-guarded like `set_bond_ramp`,
 so `"TWO_SITE"` still runs on such a build. The excited-state search and both non-Hermitian routes call

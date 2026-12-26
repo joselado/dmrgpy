@@ -14,8 +14,8 @@
 #   L_i = L_{i-1} * psi[i] * H[i] * dag(prime(psi[i])),
 # kept by hand rather than through ProjMPO, since the expansion rewrites
 # psi[i+1] behind any cache. The expansion itself is dense linear algebra
-# on Julia arrays, so it needs dense (non-QN) indices, which is what every
-# julia_live chain has.
+# on Julia arrays. In a conserved sector the new directions are split by their
+# charge (_cbe_graded), and the new bond is a QN index again.
 #
 # KrylovKit is not a direct dependency of the julia_live project, only of
 # ITensorMPS, so it is reached through that module.
@@ -36,7 +36,7 @@ _cbe_prime(x) = x === nothing ? nothing : prime(x)
 # reshaped to dims, which counts a skipped index as 1.
 function _cbe_array(T, inds, dims)
   present = [ix for ix in inds if ix !== nothing]
-  arr = array(T, present...)
+  arr = array(hasqns(T) ? dense(T) : T, present...)
   return reshape(arr, dims...)
 end
 
@@ -129,6 +129,28 @@ function _cbe_outer_link(psi, j, o)
   return commonind(psi[j], psi[q])
 end
 
+# The charge of every state of ix as it enters a tensor.
+_cbe_charges(ix) = ix === nothing ? [QN()] : [dir(ix)*q for (q, d) in space(ix) for _ in 1:d]
+
+# The new columns At of psi[p] in a sector: one orthonormal set per charge of
+# the rows (op, sp), and the blocks they add to the link. Directions of equal
+# weight can come out of an SVD with their charges mixed.
+function _cbe_graded(At, T, op, sp, lk)
+  rows = [a + b for b in _cbe_charges(sp) for a in _cbe_charges(op)]
+  cols, blocks = zeros(eltype(At), size(At, 1), 0), Pair{QN,Int}[]
+  for q in unique(rows)
+    at = findall(==(q), rows)
+    F = LinearAlgebra.svd(At[at, :])
+    r = _cbe_count(F.S, 1.0, 1e-8, nothing)
+    r == 0 && continue
+    new = zeros(eltype(At), size(At, 1), r)
+    new[at, :] = F.U[:, 1:r]
+    cols = hcat(cols, new)
+    push!(blocks, dir(lk)*(flux(T) - q) => r)
+  end
+  return cols, Index(vcat(space(lk), blocks); tags=tags(lk), dir=dir(lk))
+end
+
 # Expand the bond between site p (an isometry, the side that grows) and
 # site c (the orthogonality center), its neighbour. Ep is the environment
 # beyond p, Ec the one beyond c. Rewrites psi[p] and psi[c] with a larger
@@ -157,11 +179,16 @@ function _cbe_expand_bond!(psi, H, p, c, Ep, Ec, maxdim, delta, eps_pre, eps_fin
   At = _cbe_kernel(X3, Y3, Am, Cm, dtilde, dpre, eps_pre, eps_final)
   nt = size(At, 2)
   nt == 0 && return 0
-  new = Index(k + nt; tags=tags(lk))
+  if hasqns(lk)
+    At, new = _cbe_graded(At, psi[p], op, sp, lk)
+    nt = size(At, 2)
+  else
+    new = Index(k + nt; tags=tags(lk))
+  end
   Pex = hcat(Am, At)
   Cex = vcat(Cm, zeros(eltype(Cm), nt, nr))
   psi[p] = _cbe_itensor(Pex, [op, sp, new])
-  psi[c] = _cbe_itensor(Cex, [new, sc, oc])
+  psi[c] = _cbe_itensor(Cex, [dag(new), sc, oc])
   return nt
 end
 
@@ -172,7 +199,8 @@ _cbe_extend(E, psi, H, i) = E*psi[i]*H[i]*dag(prime(psi[i]))
 # _noisy_start), by KrylovKit's Lanczos.
 function _cbe_local_solve(L, Ri, H, x0, i, noise, rng)
   if noise > 0
-    r = ITensor(randn(rng, Tuple(dim(ix) for ix in inds(x0))...), inds(x0)...)
+    r = hasqns(x0) ? random_itensor(rng, flux(x0), inds(x0)) :
+        ITensor(randn(rng, Tuple(dim(ix) for ix in inds(x0))...), inds(x0)...)
     x0 = x0 + (noise*norm(x0)/norm(r))*r
   end
   x0 = x0/norm(x0)
