@@ -7540,7 +7540,7 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   TypeError.
 - `vev`, `get_density`, `get_magnetization` and `get_correlation_matrix` with
   `T>0` take a non-Hermitian H on v3 and `"python"`, as on ED. They raised
-  NotImplementedError. `get_highorder_correlation_matrix(T=T)` takes one on ED
+  NotImplementedError. `get_two_particle_density_matrix(T=T)` takes one on ED
   too.
 - The thermal averages on DMRG in a conserved sector warn when `maxm` is too
   small, as they do without a sector. The estimate read the empty states that
@@ -7549,6 +7549,8 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 - After `gs_energy_generalized(A)` of a non-Hermitian H on 2 sites of v3, the
   averages are those of the generalized state, as on the other backends. They
   were those of the ground state. The solve goes to ED there.
+- `vev(O, T=T)` on DMRG raises ValueError in a conserved sector for an O that
+  leaves it, as on ED and at T=0. It gave the average of the part that stays.
 - `metts_vev` and `metts_dynamical_correlator` raise ValueError on v3 too when
   the sites have no operator of `basis_ops`, as the default ones on a fermion
   chain. It was RuntimeError.

@@ -452,3 +452,27 @@ def test_metts_basis_that_the_sites_do_not_have(version):
                           for i in range(2)))
     with pytest.raises(ValueError):
         c.metts_vev(c.N[0], T=1.0, nsamples=2, basis_ops=("Sz", "Sx"))
+
+
+def test_thermal_average_in_a_sector_warns_when_maxm_is_too_small():
+    """The estimate of the truncation is as large as the error, about 1e-2
+    here; the empty states that the projection leaves hid it"""
+    from dmrgpy.thermalmps import ThermalTruncationWarning
+    n = 8
+    c = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    hop = sum(c.Cdag[i]*c.C[i+1] for i in range(n - 1))
+    c.set_hamiltonian(hop + hop.get_dagger())
+    c.set_conserved_sector(Nf=4)
+    c.maxm = 10
+    with pytest.warns(ThermalTruncationWarning):
+        c.vev(c.N[0], T=0.5)
+
+
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_thermal_average_of_an_operator_that_leaves_the_sector(mode):
+    c = fermionchain.Fermionic_Chain(3, itensor_version="python")
+    c.set_hamiltonian(sum(c.Cdag[i]*c.C[i+1] + c.Cdag[i+1]*c.C[i]
+                          for i in range(2)))
+    c.set_conserved_sector(Nf=1)
+    with pytest.raises(ValueError):
+        c.vev(c.N[0] + c.C[1], T=0.5, mode=mode)

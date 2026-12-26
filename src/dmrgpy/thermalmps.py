@@ -283,7 +283,9 @@ def thermal_vev(self, O, T, npow=1):
     T = float(T)
     if not T > 0.0:
         raise ValueError("vev: T must be positive, got T=%r" % T)
-    from . import vev
+    from . import sectorpair, vev
+    # as at T=0 and on ED
+    sectorpair.require_conserved(self, (O,), "vev: the operator")
     doubled, L, R = thermal_pair(self, T)
     X = doubled_operator(O)
     if L is R:
