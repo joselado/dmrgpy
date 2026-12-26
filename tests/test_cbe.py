@@ -274,8 +274,8 @@ def _quench(method, n=10, maxm=32, nt=40, dt=0.1):
 def test_cbe_tdvp_quench_from_a_product_state_matches_ed():
     """Bond dimension 1 at t=0: one-site TDVP alone would never leave the
     product manifold. CBE-TDVP reaches the two-site TDVP accuracy, about
-    1e-5 here, set by the time step; TDVP_GSE stops expanding after
-    tdvp_gse_sweeps=3 steps and is two orders of magnitude worse."""
+    1e-5 here, set by the time step, and TDVP_GSE too, which goes on
+    expanding while a bond is closed."""
     z_cbe, zed = _quench("TDVP_CBE", n=8)
     z_2s, _ = _quench("TDVP", n=8)
     z_gse, _ = _quench("TDVP_GSE", n=8)
@@ -284,7 +284,7 @@ def test_cbe_tdvp_quench_from_a_product_state_matches_ed():
     err_gse = np.max(np.abs(z_gse - zed))
     assert err_cbe < 5e-5
     assert err_cbe < 2 * err_2s + 1e-6
-    assert err_cbe < err_gse / 10
+    assert err_gse < 5e-5
 
 
 def test_cbe_tdvp_complex_time_step_matches_exact():

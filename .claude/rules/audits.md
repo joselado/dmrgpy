@@ -217,9 +217,10 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   the half bandwidth is left at J = 0.15, and one mesh is 25 percent off at F =
   0.1. `impurity_didv` on two baths was far from free fermions at `keep=150`,
   not settled.
-- **Starts of a time evolution.** METTS, `TDVP_CBE` in `evolve_and_measure` and
-  `julia_live` expand the start twice only, which was wrong for an electron on
-  an empty chain in TD.
+- **Starts of a time evolution.** METTS expands the start twice only. An
+  electron on an empty interleaved chain is 1 to 2 percent off with the default
+  `TDVP` and with `TDVP_CBE` at dt = 0.1, linear in dt and with no warning;
+  `TDVP_GSE` is 1e-4 off at up to 10 times the cost.
 - **Two very anharmonic boson sites** on `"python"` end in a wrong particle
   number, silently, and `nh_gs_method="filter"` returned the second level in 3
   of 24 runs.
