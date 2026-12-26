@@ -158,6 +158,38 @@ def nhkpm_curve(self,e0,psil,psir,name,delta,es,E_max,n,kernel):
     return out
 
 
+def charged_correlator(self,mode,name,delta=1e-1,es=np.linspace(0.,5.0,300),
+        E_max=None,n=200,kernel="jackson"):
+    """The NH-KPM density in a conserved sector for a pair that changes the
+    charge: the pair of left and right states of the sector, with H and the
+    two operators on the space without it (sectorpair.py)."""
+    require_e_max(E_max)
+    es = np.asarray(es)
+    if mode=="ED":
+        ed = self._ed_reader()
+        if getattr(ed,"_injected_state",False): raise RuntimeError(NO_LEFT)
+        out = self.clone()
+        out.set_conserved_sector()
+        full = out._ed_reader()
+        e0,vr,vl = algebra.biorthogonal_ground_state(ed.get_hamiltonian())
+        pair = np.zeros((full.sector_dimension(),2),dtype=np.complex128)
+        for k,v in enumerate((vr,vl)):
+            pair[ed._sector_cols,k] = np.asarray(v).reshape(-1)
+        return dynamical_correlator_nhkpm_ed(full,name=name,delta=delta,es=es,
+                E_max=E_max,n=n,kernel=kernel,state=(e0,pair[:,0],pair[:,1]))
+    e0 = self.gs_energy()
+    psir,psil = self.wf0,getattr(self,"nh_left_wf",None)
+    if psil is None or getattr(self,"_nh_left_for",None) is not psir:
+        raise RuntimeError(NO_LEFT)
+    from ..mpsalgebra import push_sweep_params
+    from ..sectorpair import without_sector
+    out = without_sector(self,"DMRG")
+    psir,psil = out.import_mps(psir),out.import_mps(psil)
+    psil = (1.0/np.conjugate(psil.dot(psir)))*psil
+    push_sweep_params(out)
+    return es,nhkpm_curve(out,e0,psil,psir,name,delta,es,E_max,n,kernel)
+
+
 def dynamical_correlator_nhkpm_ed(self,name=None,delta=1e-1,
         es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson",
         state=None):

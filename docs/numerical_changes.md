@@ -7912,6 +7912,8 @@ the spin does not reach.
   $T\to0$ has the left ground state as bra.
 - `evolve_and_measure(T=)` and `evolution_ABA(T=)` start from the thermal state
   of a non-Hermitian $H$ too. They raised.
+- `submode="KPM"` with a non-Hermitian $H$ in a conserved sector takes a pair
+  that changes the charge, and so does `submode="EX"`. Both raised.
 - `gs_energy_generalized(A)` of a non-Hermitian $H$ with an $A$ that does not
   commute with it could return the second level without a warning, in 2 of 20
   random chains of 4 fermions (-0.7810 for -0.7833). It looks for a lower level

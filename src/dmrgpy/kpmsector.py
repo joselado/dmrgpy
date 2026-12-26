@@ -137,17 +137,19 @@ def check_call(self, mode, delta, kwargs):
     return n_scale
 
 
-def dynamical_correlator(self, mode, name, chans, delta=1e-1,
-                         es=np.linspace(-1., 10, 500), kernel="jackson",
+def dynamical_correlator(self, mode, name, chans, delta=1e-1, es=None,
+                         kernel="jackson",
                          hodc_order=6, hodc_eta=None, **kwargs):
     """submode="KPM" in a sector for a pair that needs channels: the sum
     over channels of the KPM curve of each, measured from the energy of
-    the state of the chain's own sector."""
+    the state of the chain's own sector. A non-Hermitian H has no window per
+    channel, and takes the non-Hermitian KPM outside of the sector."""
     if not self.is_hermitian(self.hamiltonian):
-        raise NotImplementedError(
-            "get_dynamical_correlator(submode=\"KPM\"): a pair that changes "
-            "the conserved charge in a sector needs a Hermitian "
-            "Hamiltonian")
+        from .nonhermitian.kpm import charged_correlator
+        if es is not None: kwargs["es"] = es
+        return charged_correlator(self, mode, name, delta=delta,
+                                  kernel=kernel, **kwargs)
+    if es is None: es = np.linspace(-1., 10, 500)
     n_scale = check_call(self, mode, delta, kwargs)
     names, pairs = chans
     es = np.asarray(es, dtype=float)
@@ -187,8 +189,9 @@ def moments(self, mode, chans, delta=1e-1, **kwargs):
             "get_dynamical_correlator, which adds their curves")
     if not self.is_hermitian(self.hamiltonian):
         raise NotImplementedError(
-            "get_dynamical_correlator_moments: a pair that changes the "
-            "conserved charge needs a Hermitian Hamiltonian")
+            "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: "
+            "the moments of the non-Hermitian KPM are different at every "
+            "frequency")
     n_scale = check_call(self, mode, delta, kwargs)
     A, B, dq = pairs[0]
     e0, state = _reference_state(self, mode)

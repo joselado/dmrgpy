@@ -104,6 +104,34 @@ def test_quench_from_the_thermal_state(mode, version):
     assert y == pytest.approx(path(a @ rho @ a.conj().T), abs=2e-5)
 
 
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_pair_that_changes_the_charge_in_a_sector(mode, version):
+    c, h = fermions(4, version, seed=3)
+    A, B, scale = c.C[0], c.Cdag[2], 14.0
+    H, a, b = dense(c, h, A, B)
+    idx = np.flatnonzero(np.isclose(np.diag(dense(c, sum(c.N))[0]).real, 2))
+    e, R = np.linalg.eig(H[np.ix_(idx, idx)])
+    k = np.argmin(e.real)
+    r, l = np.zeros(len(H), complex), np.zeros(len(H), complex)
+    r[idx], l[idx] = R[:, k], np.linalg.inv(R)[k].conj()
+    ref = [kpm.get_spec_kpm_nh(H, e[k] + w + 1j*DELTA, b @ r,
+                               a.conj().T @ l, scale, n=60) for w in ES]
+    c.set_conserved_sector(Nf=2)
+    _, y = c.get_dynamical_correlator(name=(A, B), submode="KPM", es=ES, n=60,
+                                      delta=DELTA, E_max=scale, mode=mode)
+    assert y == pytest.approx(np.array(ref), abs=2e-4)
+    # the sum over the levels of Nf=3, with the conjugate of |R> as bra
+    r = r/np.linalg.norm(r)
+
+    def G(z):
+        return r.conj() @ a @ np.linalg.solve(z*np.eye(len(H)) - H, b @ r)
+    ref = [0.5j/np.pi*(G(e[k] + w + 1j*DELTA) - G(e[k] + w - 1j*DELTA))
+           for w in ES]
+    _, y = c.get_dynamical_correlator(name=(A, B), submode="EX", es=ES,
+                                      delta=DELTA, mode=mode)
+    assert y == pytest.approx(np.array(ref), abs=2e-4)
+
+
 @pytest.mark.parametrize("version", ["python", 3])
 def test_lowest_level_with_a_metric_that_does_not_commute(version):
     """The iteration over lambda rests at the second level, 4e-4 higher"""
