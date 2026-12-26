@@ -7538,3 +7538,6 @@ ran before has changed.
 - `ysr.get_stm_spectrum(submode="TASK")` takes a chain of spins with a single
   superconducting lead, in both orders, and the sector tools take one Anderson
   level in such a chain. Both raised a `ValueError`.
+- `atom.get_spinflip` and `atom.get_orbital_cotunneling` with `mode="DMRG"` and
+  no `submode` run TASK averaged over the ground level, the quantity of the ED
+  default. They raised a `ValueError`, and still do at `T>0`.

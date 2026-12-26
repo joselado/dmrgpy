@@ -8,7 +8,7 @@ Krylov route with a drive on two MPS sites."""
 import numpy as np
 import pytest
 
-from dmrgpy import (fermionchain, mixedchain, nrgpairing, nrgspectral,
+from dmrgpy import (atom, fermionchain, mixedchain, nrgpairing, nrgspectral,
                     nrgthermo, spinchain, wilsonchain, ysr)
 from dmrgpy.ysrtk import metalnrg
 from test_holes_2026_12_25_imp import dense_resolvent, resolvent
@@ -471,3 +471,22 @@ def test_the_parities_of_a_chain_with_a_level_on_a_superconductor(version):
     assert info["E0"] == pytest.approx(e0, abs=1e-8)
     assert np.real(c.vev(c.hamiltonian)) == pytest.approx(e0, abs=1e-8)
     assert r["ground_state"] == "odd"
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_iets_of_a_doublet_on_dmrg(version):
+    """Three electrons on three orbitals with a spin-orbit coupling: the
+    spin flips and the cotunneling of the default DMRG call against the
+    exact Lehmann sum over the doublet."""
+    fc = fermionchain.Spinful_Fermionic_Chain(3, itensor_version=version)
+    hop = _hop(fc, 0, 1) + 1.2*_hop(fc, 1, 2)
+    soc = 1j*(fc.Cdagup[0]*fc.Cup[2] - fc.Cdagdn[0]*fc.Cdn[2])
+    fc.set_hamiltonian(0.3*(soc + soc.get_dagger()) - hop + sum(
+        3.0*fc.Nup[i]*fc.Ndn[i] - (1.5 - 0.1*i)*(fc.Nup[i] + fc.Ndn[i])
+        for i in range(3)))
+    fc.maxm, fc.nsweeps = 40, 16
+    kw = dict(es=np.linspace(0.02, 3.0, 40), delta=0.05, iorb=0)
+    for call in (atom.get_spinflip, atom.get_orbital_cotunneling):
+        ref = call(fc, mode="ED", **kw)[1]
+        c = call(fc, mode="DMRG", **kw)[1]
+        assert np.max(np.abs(c - ref)) < 1e-3*np.max(np.abs(ref))
