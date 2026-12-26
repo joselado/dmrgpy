@@ -158,6 +158,11 @@ below.
   sum over the right eigenvectors of a non-Hermitian H
   (`test_audit_2026_12_23_ed.py::test_thermal_average_of_a_non_hermitian_hamiltonian`,
   `::test_thermal_average_above_the_dense_cap`).
+- `submode="KPM"`, `"TD"` and `"ROOTN"` with `nkry=` of ED at T > 0 run on the
+  doubled space under H - H^T, as the DMRG ones do (`edtk/thermaldynamics.py`);
+  the resolvents are the exact Lehmann sum there. Do NOT build one as an average
+  of T = 0 curves over the levels, whose window and time step would follow each
+  level (`test_holes_2026_12_26_ed.py::test_ed_submodes_at_finite_temperature`).
 - The solves of a purification that do not depend on T are kept per
   Hamiltonian and solver settings, and an MPS start is handed out as a copy
   (`test_audit_2026_12_23_ed.py::test_temperature_sweep_of_one_purified_chain`).

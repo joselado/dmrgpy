@@ -99,6 +99,10 @@ below.
   the accelerated recursion warns naming `kpmmaxm` when the doubling
   identity of its moments fails above 1e-3; do NOT loosen it to quiet a
   test, and do NOT put a floor back (`test_audit_2026_12_06_size.py`).
+- The `emin` that comes with the moments of a correlator carries the energy
+  that the axis is counted from (`BandEdge.origin`), which is not the band edge
+  at T > 0 or for a level above the ground state. Do NOT turn it into a bare
+  float (`test_holes_2026_12_26_ed.py::test_kpm_moments_of_ed`).
 - KPM broadening is calibrated: every KPM route goes through
   `algebra/kpm.py::polynomials_for_broadening`, so `delta` is the
   broadening it is everywhere else; `get_distribution()` is deliberately
