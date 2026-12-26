@@ -189,9 +189,6 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   state in 2 of 4. The upper band edge keeps the old solver, since a better one
   moves the KPM windows. Excited states of long chains cost up to twice as
   much.
-- **Raw sums in C++.** `metts_expand` and `cvm_dynamical_correlator` of v3
-  still shift H with ITensor's `sum()`, which loses the couplings next to a
-  large constant of H. By reading only.
 - **Kondo.** TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
   warning, since the work limit stops the rounds before the flip reaches the
   ends of the chain. `submode="KRYLOV"` with `tol=` stops on the states below

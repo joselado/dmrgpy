@@ -3900,7 +3900,9 @@ class Chain
         double E = innerC(x,H_,x).real()/innerC(x,x).real();
         if (!(std::abs(dt)*std::abs(E)>1.0))
             return global_subspace_expand(H_,x,gse_order,gse_cutoff,maxdim);
-        MPO HmE = sum(H_,(-E)*MPO(sites_),{"Cutoff",0.0});
+        // not ITensor's sum(), which loses the couplings next to a large
+        // constant of H (see sum_mpo)
+        MPO HmE = sum_mpo(H_,(-E)*MPO(sites_));
         return global_subspace_expand(HmE,x,gse_order,gse_cutoff,maxdim);
         }
 
@@ -4316,7 +4318,8 @@ class Chain
         auto ampo = AutoMPO(sites_);
         ampo += z,"Id",1;
         auto zId = to_mpo_unit(ampo); // svdMPO skips |z| below 1E-14, see mo_terms.h
-        auto A = sum(zId,(-1.0)*H_,args);
+        // not ITensor's sum(): omega+energy cancels a constant of H (see sum_mpo)
+        auto A = sum_mpo((-1.0)*H_,zId);
         auto b = apply_mpo(S2,wf0_,args);
         auto x = bicstab(A,b,tol,max_it,args);
         Cplx G = innerC(wf0_,S1,x);

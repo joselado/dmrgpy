@@ -1,0 +1,86 @@
+"""Ground states, excited levels and averages that came out wrong with no
+warning (2026-12-27). The reference is a dense matrix built here, or ED."""
+import warnings
+
+import numpy as np
+import pytest
+
+from dmrgpy import bosonchain, cppext, groundstate, mixedchain, spinchain
+
+V3 = pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="needs the v3 extension"))
+S = {"x": np.array([[0, .5], [.5, 0]]), "y": np.array([[0, -.5j], [.5j, 0]]),
+     "z": np.diag([.5, -.5])}
+
+
+def at(o, j, dims):
+    """The matrix o on site j of a chain with these local dimensions"""
+    left, right = np.prod(dims[:j], dtype=int), np.prod(dims[j+1:], dtype=int)
+    return np.kron(np.kron(np.eye(left), o), np.eye(right))
+
+
+def spins(n):
+    return [[at(S[a], j, [2]*n) for j in range(n)] for a in "xyz"]
+
+
+def penalized(seed, n, P):
+    """A random chain with couplings of order 1 plus P (Sz_tot - m)^2, as a
+    function of its operators, the product and the identity"""
+    rng = np.random.default_rng(seed)
+    J, hz = rng.normal(size=(n-1, 2)), rng.normal(size=n)/2
+    m = int(rng.integers(-1, 2))
+
+    def h(x, y, z, mul, one):
+        q = sum(z[j] for j in range(n)) - m*one
+        return (sum(J[i, 0]*(mul(x[i], x[i+1]) + mul(y[i], y[i+1]))
+                    + J[i, 1]*mul(z[i], z[i+1]) for i in range(n-1))
+                + sum(hz[j]*z[j] for j in range(n)) + P*mul(q, q))
+    return h
+
+
+def spin_chain(h, n, version):
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    c.set_hamiltonian(h(c.Sx, c.Sy, c.Sz, lambda a, b: a*b, 1))
+    return c
+
+
+@pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
+def test_conjugate_gradient_next_to_a_large_constant():
+    """omega + E0 - H holds the couplings next to a constant of 1e7 in H. The
+    curve was off by its own peak."""
+    n, eta, C = 5, .3, 1e7
+    x, y, z = spins(n)
+
+    def h(x, y, z, mul):
+        return (sum(mul(x[i], x[i+1]) + mul(y[i], y[i+1])
+                    + .7*mul(z[i], z[i+1]) for i in range(n-1))
+                + .3*z[0] - .2*z[3])
+    H = h(x, y, z, np.matmul)
+    e, v = np.linalg.eigh(H)
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=3)
+    c.set_hamiltonian(h(c.Sx, c.Sy, c.Sz, lambda a, b: a*b) + C)
+    e0 = c.gs_energy()
+    for w in (.4, 1.1):
+        r = np.linalg.solve((w + 1j*eta + e[0])*np.eye(2**n) - H, z[2]@v[:, 0])
+        exact = -np.vdot(z[2]@v[:, 0], r).imag/np.pi
+        got = c._session.cvm_dynamical_correlator(
+            c.Sz[2].to_terms(), c.Sz[2].to_terms(), w, eta, e0, 1e-8, 1000)
+        assert got == pytest.approx(exact, abs=1e-4)
+
+
+def bosons(levels, g, version):
+    """H = sum_i (N_i^4 - N_i^3) and a hopping g: (chain, dense matrix)"""
+    n = len(levels)
+    c = bosonchain.Bosonic_Chain(n, maxnb=levels, itensor_version=version)
+    h, H = 0, 0
+    for i, d in enumerate(levels):
+        N, k = c.N[i], np.arange(d)
+        h = h + N*N*N*N - N*N*N
+        H = H + at(np.diag(k**4. - k**3), i, levels)
+    for i in range(n-1):
+        t = g*c.Adag[i]*c.A[i+1]
+        a = [at(np.diag(np.sqrt(np.arange(1, levels[j])), 1), j, levels)
+             for j in (i, i+1)]
+        h, H = h + t + t.get_dagger(), H + g*(a[0].T@a[1] + a[1].T@a[0])
+    c.set_hamiltonian(h)
+    return c, H

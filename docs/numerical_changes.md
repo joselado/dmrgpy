@@ -7901,3 +7901,9 @@ the spin does not reach.
 - `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
   excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
   It raised an error for an unknown charge.
+
+## Ground states and levels with a large diagonal term, the night of 2026-12-27
+
+- `cvm_dynamical_correlator` of v3 (`cvm_solver="cg"`) next to a large constant $C$
+  in $H$: the error grew to 0.14 at $C=10^7$, which is the peak of the curve. The
+  curve does not depend on $C$ now, up to $10^8$.

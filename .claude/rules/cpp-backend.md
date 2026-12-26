@@ -579,9 +579,10 @@ of the target are the same set of files, so add a new header folder to both
   both operands is put on site 1. Do NOT go back to ITensor's `sum()`, whose
   squared weights lose the difference of two close operators
   (`.claude/rules/mps-algebra.md`). The shift of the scaled H of KPM and
-  H - lambda*A of the generalized solvers go through it too, since they can
-  cancel a constant of H
-  (`test_audit_2026_12_25_cppdelta.py::test_kpm_moments_next_to_a_constant`). In a conserved sector the direct sum is
+  H - lambda*A of the generalized solvers go through it too, and so do omega + E0 - H
+  of the CVM and H - E of `metts_expand`, since they can cancel a constant of H
+  (`test_audit_2026_12_25_cppdelta.py::test_kpm_moments_next_to_a_constant`,
+  `test_holes_2026_12_27_core.py::test_conjugate_gradient_next_to_a_large_constant`). In a conserved sector the direct sum is
   `sector_direct_sum`, and `sum()` stays only when the links of the two
   operands run in different directions.
   Both are cut at the larger of `maxm_` and `mpomaxm_`, never at `maxm_`
