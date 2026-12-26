@@ -1568,7 +1568,11 @@ class Many_Body_Chain():
       nsweeps, tol, krylov, maxiter: sweeps per linear solve, and the
           local GMRES tolerance, restart length and matrix-vector cap.
       mode: "DMRG" (itensor_version=3, "python" or "julia_live") or
-          "ED"."""
+          "ED".
+
+      For a non-Hermitian H on DMRG (3 and "python") the steps are those of
+      exponential(), so only nsteps and tau0, which set the grid, are used,
+      and the cost grows as tau."""
       from . import imaginarytime
       return imaginarytime.evolve(self,wf,tau,**kwargs)[2]
   def evolve_imaginary_time_and_measure(self,operators,wf,tau,**kwargs):

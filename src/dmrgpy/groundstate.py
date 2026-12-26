@@ -2292,7 +2292,8 @@ def _generalized_message(cert):
 
 def _generalized_ed(self,A):
     """gs_energy_generalized() on ED: the lowest eigenpair of the dense
-    matrices, in the conserved sector when there is one. The eigenvector
+    matrices, in the conserved sector when there is one, for a non-Hermitian
+    H the one of smallest real part (algebra.eigen_order). The eigenvector
     becomes the state of the ED object, as after set_gs()."""
     import scipy.linalg as sla
     from .algebra import algebra
@@ -2305,6 +2306,24 @@ def _generalized_ed(self,A):
     if not w[0]>1e-13*np.max(np.abs(w)):
         raise RuntimeError("gs_energy_generalized: the lowest eigenvalue of "
                 "A is %g, so A is not positive definite"%w[0])
+    if not algebra.is_hermitian(h):
+        # A = L L^dag, and y = L^dag v solves the plain problem of
+        # L^-1 H L^-dag
+        L = sla.cholesky(a,lower=True)
+        m = sla.solve_triangular(L,h,lower=True)
+        m = sla.solve_triangular(L,m.conj().T,lower=True).conj().T
+        lam,y = sla.eig(m)
+        k = algebra.eigen_order(lam)[0]
+        lam,v = complex(lam[k]),sla.solve_triangular(L.conj().T,y[:,k])
+        v = v/np.linalg.norm(v)
+        res = float(np.linalg.norm(h@v - lam*(a@v)))
+        tol = GENERALIZED_TOL*(energy_scale(self,lam)
+                +abs(lam)*coefficient_scale(obj2MO(A))[0])
+        set_gs(self,State(v.astype(np.complex128),ed))
+        self.lam_generalized = lam
+        self.generalized_certificate = dict(residual=res,tol=tol,
+                converged=res<=tol,solves=1,restarts=0)
+        return lam
     lam,v = sla.eigh(h,a,subset_by_index=[0,0])
     lam = float(lam[0])
     mu = float(sla.eigvalsh(h-lam*a,subset_by_index=[0,0])[0])
@@ -2336,11 +2355,11 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
     doesn't have this session method yet.
 
     On ED (mode="ED", or the fallbacks of mode.py, such as v3 below three
-    sites) a Hermitian H takes a dense generalized solve of the matrices
+    sites) H takes a dense generalized solve of the matrices
     (_generalized_ed), where lam0 is not needed. The eigenvector is then the
     state of the ED object, which every ED reader measures, while
     gs_energy(mode="ED") stays the lowest eigenvalue of H, as after
-    set_gs(). A non-Hermitian H has no ED route here.
+    set_gs().
 
     Non-Hermitian self.hamiltonian is dispatched to a separate solver,
     nhdmrg.py's nhdmrg_generalized() (the non-Hermitian, complex-lambda,
@@ -2405,42 +2424,15 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
         raise ValueError("gs_energy_generalized needs a Hermitian positive "
                 "definite metric A, and this A is not Hermitian")
     hermitian = self.is_hermitian(self.hamiltonian)
-    if hermitian and self.get_mode(mode=mode)=="ED":
-        return _generalized_ed(self,A)
-    if not hermitian and ed:
-        raise NotImplementedError("gs_energy_generalized has no ED "
-                "implementation for a non-Hermitian Hamiltonian -- use "
-                "mode=\"DMRG\"")
-    if self._session is None and self.itensor_version!="julia_live":
-        # itensor_version==3 but no compiled extension for it (sites.py's
-        # initialize() leaves self._session as None in that case, the
-        # same "extension not compiled" state mode.py's own get_mode()
-        # falls back to ED for) -- a non-Hermitian H has no ED route
-        # here, so fail with an actionable message instead of an
-        # AttributeError on the calls below.
-        raise RuntimeError(
-            "gs_energy_generalized needs a compiled ITensor v3 extension "
-            "(itensor_version=3) but none is available for this chain -- "
-            "run `python install.py --itensor-version=3`, or call "
-            "chain.setup_python() to use the pure-Python backend instead")
-    if self.itensor_version=="python" and self.ns<2:
-        # pyitensor's sweeps are two-site as well, so a one-site chain has
-        # no update to make and the state never moves off its random start
-        # -- while the outer self-consistent iteration still returns a
-        # lambda (the Rayleigh quotient of that untouched state), a silently
-        # wrong number: a 1-site chain returned -0.3049 for an exact -0.5.
-        # A Hermitian H went to ED above; the sweep of NH-DMRG is two-site
-        # too (checked, same wrong-number symptom).
-        raise RuntimeError(
-            "gs_energy_generalized: pyitensor's two-site DMRG can't handle "
-            "a chain this short (n=%d < 2 sites) -- use mode=\"ED\" for the "
-            "plain ground state, or a longer chain"%self.ns)
-    if self.itensor_version=="julia_live" and self.ns<2:
-        # the same on julia_live, whose Hermitian solve went to ED above
-        raise RuntimeError(
-            "gs_energy_generalized: itensor_version='julia_live' can't "
-            "handle a chain this short (n=%d < 2 sites) -- use mode=\"ED\" "
-            "for the plain ground state, or a longer chain"%self.ns)
+    # where get_mode() falls back to ED, such as 2 sites on v3, so do the
+    # readers of the state, which would not see one left as an MPS. NH-DMRG
+    # is two-site: on one site nothing moves the state off its random start,
+    # and lambda was the Rayleigh quotient of that state, -0.3049 for an
+    # exact -0.5.
+    to_ed = (self.get_mode(mode=mode)=="ED" or (not hermitian
+             and (self.ns<2 or (self._session is None
+                                and self.itensor_version!="julia_live"))))
+    if to_ed: return _generalized_ed(self,A)
     if not hermitian:
         # Non-Hermitian H: dispatch to the NH-DMRG generalized solver
         # (nhdmrg.py's nhdmrg_generalized()/gs_energy_generalized_nhdmrg())
@@ -2449,10 +2441,6 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
         # would silently Hermitize its effective-Hamiltonian matrix before
         # diagonalizing, producing a well-defined but physically
         # meaningless "eigenvalue" with no warning at all.
-        #
-        # A chain of 2 sites on v3 runs here too: this sweep never calls
-        # ITensor's dmrg(), which aborts the process below 3 sites and is
-        # why mode.py sends the Hermitian solve of such a chain to ED.
         from .nhdmrg import gs_energy_generalized_nhdmrg
         self.generalized_certificate = None # the Hermitian route's
         return gs_energy_generalized_nhdmrg(self,A,lam0=lam0)

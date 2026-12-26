@@ -7692,3 +7692,77 @@ NotImplementedError, as on `"python"`, and no longer an error of Julia
 
 Nothing else that was returned before changes
 (`tests/test_holes_2026_12_26_infinite.py`).
+
+### Open systems and non-Hermitian chains
+
+These calls raised an error, or did not exist, and give a result now. The
+checks are in `tests/test_holes_2026_12_26_open.py`.
+
+- `Lindblad_Chain.two_time_correlator` and
+  `Lindblad_Chain.get_dynamical_correlator` are new, and
+  `Lindblad_Chain.evolve_and_measure` takes `T=`.
+- `timedependent.evolution_DC` on DMRG takes a non-Hermitian H, on v3 and
+  `"python"`. It gives the series of `mode="ED"`, with the conjugate of the
+  right ground state as the bra and the complex E0. In a conserved sector the
+  pair may change the charge, as (C, Cdag) does, on ED and on DMRG. After
+  `set_gs()` the energy E0 of `mode="ED"` is that of the state, as on DMRG; it
+  was the one of the ground state, a phase of the whole series.
+- `evolve_and_measure`, `evolution_ABA` and `evolution_DC` of `timedependent`
+  raise ValueError for a complex `dt`. ED gave the state without a
+  normalization, `"python"` another number, and v3 raised TypeError.
+- `submode="KPM"`, `"TD"`, `"TDZ"`, `"SECTOR"` and `"TASK"`,
+  `metts_dynamical_correlator` and `evolution_DC` take the operators of
+  `toMPO()` on v3 and `"python"`, through the terms that they keep
+  (`tests/test_tompo_correlator_operators.py`). They raised TypeError.
+  `submode="CVM"` takes its default solver for them, or
+  `cvm_solver="variational"`; it went to the conjugate gradient with a warning,
+  or raised.
+- `metts_vev(T=np.inf)` answers on `"python"`. It raised.
+- A `Lindblad_Chain` of fermions with `H=` runs on ED also when the chain has no
+  Hamiltonian. It raised AttributeError.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` take a
+  non-Hermitian H on v3 and `"python"`, by the steps of `exponential()`. They
+  raised ValueError. With `mode="ED"` a start without weight on the lowest
+  level was continued with the eigenvectors of a Hermitian matrix, also for a
+  non-Hermitian H, so its values at long times were wrong (by 0.08 in <Sz> at
+  tau=40 on 5 spins).
+- `metts_vev` and `metts_dynamical_correlator` of a chain of 2 sites on v3 run
+  on `"python"`, with a warning. They raised NotImplementedError.
+- `Lindblad_Chain.get_spectrum` and `steady_state_vev` on DMRG follow the
+  conserved sector of the chain, as `mode="ED"` does, when H and every jump
+  keep it. They ignored it, and returned one combination of the steady states
+  of all the sectors, with a warning. When a jump leaves the sector, ED takes
+  the full space too; it raised. `start=` works for electrons, and keeps every
+  conserved charge that its two states share, not the sum of the state indices.
+  On ED the averages of `get_spectrum` in a sector take an operator that leaves
+  it, as on DMRG.
+- `evolve_and_measure` and `evolution_ABA` with `T>0` take a non-Hermitian
+  `h=`, with the trace of the density matrix kept at its first value, as the
+  norm of the state at T=0. They raised.
+- `timedependent.evolution_DC` takes `T=`, on ED, v3 and `"python"`. It raised
+  TypeError.
+- `vev`, `get_density`, `get_magnetization` and `get_correlation_matrix` with
+  `T>0` take a non-Hermitian H on v3 and `"python"`, as on ED. They raised
+  NotImplementedError. `get_two_particle_density_matrix(T=T)` takes one on ED
+  too.
+- The thermal averages on DMRG in a conserved sector warn when `maxm` is too
+  small, as they do without a sector. The estimate read the empty states that
+  the projection on the sector leaves, so it never warned: on 10 fermions at
+  half filling with T=0.5 t and `maxm=20` the averages are off by 3e-3.
+- After `gs_energy_generalized(A)` of a non-Hermitian H on 2 sites of v3, the
+  averages are those of the generalized state, as on the other backends. They
+  were those of the ground state. The solve goes to ED there.
+- `vev(O, T=T)` on DMRG raises ValueError in a conserved sector for an O that
+  leaves it, as on ED and at T=0. It gave the average of the part that stays.
+- `timedependent.evolution_DC` without `nt=` and `dt=` takes the grid of
+  `evolve_and_measure`, 1000 steps of 0.01, on ED and DMRG. It took 100 of 0.01
+  on ED and 10000 of 0.1 on DMRG. An unknown keyword raises TypeError on ED too.
+- `metts_vev` and `metts_dynamical_correlator` raise ValueError on v3 too when
+  the sites have no operator of `basis_ops`, as the default ones on a fermion
+  chain. It was RuntimeError.
+- `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
+  ED by itself on one site or without a compiled extension.
+- `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that
+  is too short for the sweeps goes to ED by itself.
+- `metts_vev` and `metts_dynamical_correlator` take `njobs>1` on v3, and
+  `metts_dynamical_correlator` takes `tdvp_cutoff=` and `tdvp_maxdim=` there.

@@ -414,16 +414,17 @@ def _pairs_thermal(self,T,operators=None,mode="DMRG"):
     from ..edtk.eigenblocks import full_trace
     ed = self._ed_reader()
     rho = full_trace(ed,T)
-    if rho is None or not is_hermitian(ed.get_hamiltonian()):
+    if rho is None:
         raise NotImplementedError("get_highorder_correlation_matrix: T>0 on "
-                "ED takes a Hermitian H that can be diagonalized whole")
+                "ED takes an H that can be diagonalized whole")
+    herm = is_hermitian(ed.get_hamiltonian()) # else neither is the matrix
     cm = np.zeros((len(pairs),)*2,dtype=np.complex128)
     for a in range(len(pairs)):
-        for b in range(a,len(pairs)):
+        for b in range(a if herm else 0,len(pairs)):
             X = conserving_part(self,right[a].get_dagger()*right[b])
             if X is None: continue
             cm[a,b] = rho.trace(ed.obj2matrix(X))
-            cm[b,a] = np.conjugate(cm[a,b])
+            if herm: cm[b,a] = np.conjugate(cm[a,b])
     return cm
 
 

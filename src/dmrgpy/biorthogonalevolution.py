@@ -160,10 +160,7 @@ def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
 
 
 def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
-    from .timedependent import (check_tevol_method, _skips_a_site,
-                                _below_full_bonds, StartExpansion,
-                                expansion_operator)
-    from . import mps as mpsmod
+    from .timedependent import check_tevol_method
     if self.itensor_version not in (3, "python"):
         raise REFUSAL("evolve_and_measure_biorthogonal runs on "
                       "itensor_version=3 and \"python\" only (got %r); "
@@ -181,74 +178,85 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
                       stacklevel=4)
     from .groundstate import send_hamiltonian
     send_hamiltonian(self)
-    self._session.set_sweep_params(self.maxm, self.nsweeps, self.cutoff,
-                                   self.noise)
-    self._session.set_mpomaxm(max(self.maxm, self.mpomaxm))
     Hop = self.toMPO(h)
     Hd = None if hermitian else self.toMPO(h.get_dagger())
     Aop = self.toMPO(O)
     n0 = complex(wf.dot(wf))
-    # a two-site step from a product state does not see a term that skips a
-    # site, so each of the two states takes the expansion of its start, with
-    # its own operator (timedependent.StartExpansion)
-    expands = _skips_a_site(h) and _below_full_bonds(self, wf.cpp_handle)
-
-    def hints():
-        """What the charge blocks of "python" ask for (blocks.blind): both
-        states come from wf, under operators that conserve the same charges,
-        and O is measured between them"""
-        return {"bras": [wf.cpp_handle], "observable": Aop.cpp_handle}
+    route = "evolve_and_measure_biorthogonal"
 
     def make_step(op, hop):
-        cache = hints()  # one per state, kept from step to step
-        plain = make_plain_step(op, cache)
-        if not expands: return plain
-        K = expansion_operator(self, hop, wf.cpp_handle)
-        start = StartExpansion(self, h, dt, "evolve_and_measure_biorthogonal")
-        at = [0, 0]  # the step, and that of the next look (None: no more)
-
-        def step(psi):
-            k, look = at
-            if look is not None and k >= look:
-                n = start.stride(k, psi.cpp_handle)
-                at[1] = None if n is None else k + n
-                if n is not None:
-                    handle = start.expand(K, psi.cpp_handle,
-                                          stacklevel=8)
-                    psi = mpsmod.MPS(self, cpp_handle=handle)
-                    cache.clear()  # its environments are of the old state
-                    cache.update(hints())
-            at[0] = k + 1
-            return plain(psi)
-        return step
-
-    def make_plain_step(op, cache):
-        # v3 has its Arnoldi local steps in a method of their own, which
-        # keeps the norm change; "python" picks them inside
-        # tdvp_step. The Lanczos ones need more iterations the larger the
-        # loss of the state, and stop unconverged at their cap
-        s = self._session
-        if (self.itensor_version == 3 and not hermitian
-                and not s.mpo_is_hermitian(op.cpp_handle)):
-            def arnoldi_step(psi):
-                handle = s.tdvp_arnoldi_step(op.cpp_handle, psi.cpp_handle,
-                                             dt, 50)
-                return mpsmod.MPS(self, cpp_handle=handle).copy()
-            return arnoldi_step
-
-        # normalize=0: under a non-Hermitian H the norm change at real dt
-        # is physics, and the certificate needs it (v3 normalizes after a
-        # real dt by default)
-        kwargs = {} if self.itensor_version == 3 else {"env_cache": cache}
-
-        def step(psi):
-            handle = self._session.tdvp_step(op.cpp_handle, psi.cpp_handle,
-                                             dt, 2, 50, 0, **kwargs)
-            return mpsmod.MPS(self, cpp_handle=handle).copy()
-        return step
+        return mps_stepper(self, op, hop, dt, wf, bras=[wf], observable=Aop,
+                           route=route, hermitian=hermitian)
     return _loop(nt, lambda l, r: complex(l.dot(r)),
                  lambda l, r: complex(Aop.aMb(l, r)),
                  make_step(Hop, h),
                  None if hermitian else make_step(Hd, h.get_dagger()),
                  lambda psi: float(psi.norm()),
                  lambda psi, c: psi*c, wf.copy(), n0, hermitian)
+
+
+def mps_stepper(self, op, h, dt, wf, bras, observable=None, route="evolution",
+                hermitian=False):
+    """step(psi) = e^{-i dt h}|psi> by one step of two-site TDVP, the change
+    of the norm kept, for the MultiOperator h and its MPO op, from the state
+    wf on. bras are the states that the evolved one is contracted with, and
+    observable the MPO between them (None for overlaps)."""
+    from .timedependent import (_skips_a_site, _below_full_bonds,
+                                StartExpansion, expansion_operator)
+    from . import mps as mpsmod
+    self._session.set_sweep_params(self.maxm, self.nsweeps, self.cutoff,
+                                   self.noise)
+    self._session.set_mpomaxm(max(self.maxm, self.mpomaxm))
+    # a two-site step from a product state does not see a term that skips a
+    # site, so the start takes an expansion with the operator of its own
+    # evolution (timedependent.StartExpansion)
+    expands = _skips_a_site(h) and _below_full_bonds(self, wf.cpp_handle)
+
+    def hints():
+        """What the charge blocks of "python" ask for (blocks.blind): the
+        bras, and the observable between them and the state"""
+        out = {"bras": [b.cpp_handle for b in bras]}
+        if observable is not None:
+            out["observable"] = observable.cpp_handle
+        return out
+
+    cache = hints()  # kept from step to step
+    # v3 has its Arnoldi local steps in a method of their own, which
+    # keeps the norm change; "python" picks them inside
+    # tdvp_step. The Lanczos ones need more iterations the larger the
+    # loss of the state, and stop unconverged at their cap
+    s = self._session
+    if (self.itensor_version == 3 and not hermitian
+            and not s.mpo_is_hermitian(op.cpp_handle)):
+        def plain(psi):
+            handle = s.tdvp_arnoldi_step(op.cpp_handle, psi.cpp_handle,
+                                         dt, 50)
+            return mpsmod.MPS(self, cpp_handle=handle).copy()
+    else:
+        # normalize=0: under a non-Hermitian H the norm change at real dt
+        # is physics, and the certificate needs it (v3 normalizes after a
+        # real dt by default)
+        kwargs = {} if self.itensor_version == 3 else {"env_cache": cache}
+
+        def plain(psi):
+            handle = self._session.tdvp_step(op.cpp_handle, psi.cpp_handle,
+                                             dt, 2, 50, 0, **kwargs)
+            return mpsmod.MPS(self, cpp_handle=handle).copy()
+    if not expands: return plain
+    K = expansion_operator(self, h, wf.cpp_handle)
+    start = StartExpansion(self, h, dt, route)
+    at = [0, 0]  # the step, and that of the next look (None: no more)
+
+    def step(psi):
+        k, look = at
+        if look is not None and k >= look:
+            n = start.stride(k, psi.cpp_handle)
+            at[1] = None if n is None else k + n
+            if n is not None:
+                handle = start.expand(K, psi.cpp_handle, stacklevel=8)
+                psi = mpsmod.MPS(self, cpp_handle=handle)
+                cache.clear()  # its environments are of the old state
+                cache.update(hints())
+        at[0] = k + 1
+        return plain(psi)
+    return step

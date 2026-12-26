@@ -115,10 +115,10 @@ def require_symbolic(op,context):
     For the correlator submodes that do not consume an operator by
     applying it, but rebuild it inside the backend from its symbolic
     term list (`MultiOperator.to_terms()`): KPM, TD, TDZ, TASK, SECTOR,
-    METTS and the variational (DDMRG) CVM solver. An MPO of v2, v3 and
-    "python" is written out from its recipe
-    (StaticOperator.multioperator); an EDOperator and the MPO of
-    julia_live have no symbolic form left, and are refused."""
+    METTS and the variational (DDMRG) CVM solver. The MPO of toMPO() is
+    written out from its recipe (StaticOperator.multioperator). An operator
+    of toMPO(mode="ED") has no symbolic form left -- so say that, instead
+    of dying several frames deep on a missing `to_terms`."""
     from . import multioperator
     from .multioperatortk.staticoperator import symbolic
     op = symbolic(op)

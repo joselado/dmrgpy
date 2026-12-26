@@ -469,10 +469,12 @@ def _check_dmrg(self):
                 "itensor_version=%r session, which is not available here "
                 "(is the extension compiled?); use itensor_version='python' "
                 "or mode='ED'" % (self.itensor_version,))
-    if not self.is_hermitian(self.hamiltonian):
+    if self.itensor_version == "julia_live" \
+            and not self.is_hermitian(self.hamiltonian):
         raise ValueError("evolve_imaginary_time needs a Hermitian "
-                "Hamiltonian: A-stability of the implicit steps rests on a "
-                "real spectrum bounded below")
+                "Hamiltonian on julia_live: A-stability of the implicit "
+                "steps rests on a real spectrum bounded below. "
+                "itensor_version=3 and 'python' take a non-Hermitian one")
 
 
 def _ground_energy(self):
@@ -517,16 +519,23 @@ def _ed_levels(Hm, v, taus, growth):
     growth is the exponent of the level at zero, the ground state."""
     from .algebra import algebra
     from .edtk.eigenblocks import find_blocks
-    from scipy.sparse.linalg import eigsh
+    from scipy.sparse.linalg import eigsh, eigs
+    hermitian = algebra.ishermitian(Hm)
+    def lowest(b): # the smallest real part of the levels of a block
+        h = Hm[b][:, b]
+        if len(b) > algebra.maxsize:
+            if hermitian:
+                return eigsh(h, k=1, which="SA",
+                             return_eigenvectors=False)[0]
+            return np.min(eigs(h, k=1, which="SR",
+                               return_eigenvectors=False).real)
+        if hermitian: return np.linalg.eigvalsh(h.toarray())[0]
+        return np.min(np.linalg.eigvals(h.toarray()).real)
     blocks = [b for b in (find_blocks(Hm) or [np.arange(len(v))])
               if np.any(v[b])]
     if max(len(b) for b in blocks) > algebra.maxsize:
         # the entries of the other blocks are exact zeros, and stay so
-        low = min(eigsh(Hm[b][:, b], k=1, which="SA",
-                        return_eigenvectors=False)[0]
-                  if len(b) > algebra.maxsize else
-                  np.linalg.eigvalsh(Hm[b][:, b].toarray())[0]
-                  for b in blocks)
+        low = min(lowest(b) for b in blocks)
         growth = growth - float(taus[-1])*float(low)
         if growth > ED_GROWTH:
             import warnings
@@ -541,11 +550,22 @@ def _ed_levels(Hm, v, taus, growth):
     for b in blocks:
         h = Hm[b][:, b].toarray()
         if not np.any(np.imag(h)): h = np.real(h)
-        e, U = np.linalg.eigh(h)
-        c = U.conj().T@v[b]
+        if hermitian:
+            e, U = np.linalg.eigh(h)
+            c = U.conj().T@v[b]
+        else:
+            e, U = np.linalg.eig(h)
+            if np.linalg.cond(U) > 1e8: # close to an exceptional point
+                import warnings
+                warnings.warn("evolve_imaginary_time(mode='ED'): H has no "
+                        "complete set of eigenvectors, so the states at the "
+                        "longest times keep the rounding, which grew by "
+                        "e^%.0f" % growth, RuntimeWarning, stacklevel=5)
+                return None
+            c = np.linalg.solve(U, v[b])
         keep = np.abs(c) > ED_ZERO
         if np.any(keep): parts.append((b, e[keep], U[:, keep]*c[keep]))
-    e0 = min(e[0] for _, e, _ in parts)
+    e0 = min(np.min(e.real) for _, e, _ in parts)
     out = []
     for tau in taus:
         x = np.zeros(len(v), dtype=complex)
@@ -573,8 +593,9 @@ def _ed(self, wf, steps, operators):
     # refuses a state of another conserved sector
     v = np.array(ed.state_vector(wf, "evolve_imaginary_time"), dtype=complex)
     Hm = sparse.csr_matrix(ed.MO2matrix(self.hamiltonian))
-    Hm = Hm - float(self.gs_energy(mode="ED"))*sparse.identity(Hm.shape[0],
-                                                               format="csr")
+    # for a non-Hermitian H the lowest real part
+    e0 = float(np.real(self.gs_energy(mode="ED")))
+    Hm = Hm - e0*sparse.identity(Hm.shape[0], format="csr")
     Om = [ed.MO2matrix(op) for op in operators]
     def measure(x): return [np.vdot(x, A@x) for A in Om]
     v = v/np.linalg.norm(v)
@@ -596,6 +617,39 @@ def _ed(self, wf, steps, operators):
             v = states[-1]
             vals = vals[:1] + [measure(x) for x in states]
     return State(v, ed), np.array(vals)
+
+
+def _evolve_general(self, wf, steps, taus, operators):
+    """evolve() for a non-Hermitian H on DMRG. The implicit steps need a real
+    spectrum bounded below, so each interval of the grid is taken by the
+    order-8 polynomial of the exponential, in the number of factors that its
+    length and the norm of H ask for (mpsalgebra.exponential_general). The
+    cost grows as tau and not as log(tau)."""
+    from .mpsalgebra import exponential_general, general_band
+    H = _symbolic(self)
+    width, mid = general_band(self, H)
+    norm = wf.norm()
+    if not norm > 0.:
+        raise ValueError("evolve_imaginary_time: the initial state is zero")
+    psi = wf*(1./norm)
+    def measure(): return [psi.aMb(op, psi) for op in operators]
+    vals = [measure()]
+    watch = _SectorWatch(self, psi)
+    for dt in steps:
+        # a norm between e^{-GENERAL_GROWTH} and e^{GENERAL_GROWTH} in each
+        parts = max(1, int(np.ceil(dt*width/GENERAL_GROWTH)))
+        for _ in range(parts):
+            psi = exponential_general(self, H - complex(mid), psi,
+                                      dt=-dt/parts, band=(width, 0.))
+            psi = psi*(1./psi.norm())
+        vals.append(measure())
+    watch.finish(psi, stacklevel=5)
+    vals = np.array(vals) if operators else np.zeros((len(taus), 0))
+    return taus, vals, psi
+
+
+# the largest exponent of the norm in one call of the polynomial steps
+GENERAL_GROWTH = 200.
 
 
 def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
@@ -642,6 +696,8 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
     _check_dmrg(self)
     from . import mpsinterop
     wf = mpsinterop.native(self, wf)  # a state of this chain first
+    if not self.is_hermitian(self.hamiltonian):
+        return _evolve_general(self, wf, steps, taus, operators)
     value, from_energy = _shift(self, shift)
     auto = False
     if gse_order is None:
@@ -867,6 +923,7 @@ def metts_plan(self, T, itime=None, itime_options=None, dbeta_half_step=None):
         _check_dmrg(self)
     order = opts.get("order", 2)
     beta_half = 1./(2.*T)
+    if beta_half == 0.: return None # T=inf: one step of length zero
     steps = _plan(self, beta_half, opts.get("tau0"), opts.get("nsteps", 8),
                   order)
     if itime is None:

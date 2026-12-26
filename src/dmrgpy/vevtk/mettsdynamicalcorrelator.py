@@ -29,7 +29,6 @@ import random
 import numpy as np
 
 from .. import operatornames
-from ..multioperatortk.staticoperator import symbolic
 
 
 def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
@@ -69,14 +68,7 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
         sampling step) -- default None, meaning "same as this chain's own
         cutoff/maxm" (see pyitensor.metts.metts_dynamical_correlator's own
         docstring on why real-time evolution generally wants a looser
-        cutoff/larger bond dimension). itensor_version in ("python",
-        "julia_live") only -- v3's Chain::metts_dynamical_correlator has
-        no such knob (always uses this chain's own cutoff/maxm for both
-        imaginary- and real-time evolution, like every other v3 TDVP
-        method); passing either on itensor_version=3 raises rather than
-        silently ignoring it. Julia's tdvp_step (mpsjulialive/tdvp.jl)
-        takes cutoff/maxdim per call like pyitensor's does, so this is
-        wired through there too rather than restricted the way v3 is.
+        cutoff/larger bond dimension).
     tdvp_niter: Krylov-iteration bound for the *real-time* TDVP evolution
         of |v_i(t)>/|w_i(t)> specifically (separate from `niter`, which
         only controls the imaginary-time sampling step) -- see
@@ -87,8 +79,7 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
         tdvp() manages its own internal Krylov dimension with no exposed
         per-step iteration-count knob.
     njobs: run njobs independent METTS Markov chains in parallel worker
-        processes and pool their statistics -- itensor_version="python"
-        only, same mechanism/caveats as MB.metts_vev(njobs=...).
+        processes and pool their statistics, as in MB.metts_vev(njobs=...).
 
     Returns (ts, means, stderrs): ts is the array of nt measurement
     times, means[k] the sample-averaged C_AB(ts[k]) (complex), stderrs[k]
@@ -110,18 +101,8 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
             "metts_dynamical_correlator is only implemented for "
             "itensor_version='python', 3 or 'julia_live' so far (got "
             "itensor_version=%r)" % (MB.itensor_version,))
-    if MB.itensor_version == 3 and MB.ns < 3:
-        # Same underlying vendored-ITensor limitation as metts_vev's own
-        # guard (see vevtk/mettsvev.py) -- two-site TDVP SIGABRTs for
-        # chains this short, confirmed directly, and there's no ED-based
-        # dynamical METTS to fall back to.
-        raise NotImplementedError(
-            "metts_dynamical_correlator with itensor_version=3 can't "
-            "handle a chain this short (n=%d < 3 sites): ITensor v3's "
-            "two-site TDVP aborts the whole process for chains below 3 "
-            "sites (the same vendored-ITensor limitation as its two-site "
-            "dmrg(), see CLAUDE.md). Use itensor_version='python' instead "
-            "for small chains." % (MB.ns,))
+    from .mettsvev import long_enough
+    MB = long_enough(MB, "metts_dynamical_correlator")
     if T <= 0:
         raise ValueError("metts_dynamical_correlator: T must be > 0, got %r" % (T,))
     if not basis_ops:
@@ -132,22 +113,12 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
         raise ValueError("metts_dynamical_correlator: nt must be >= 1, got %r" % (nt,))
     if njobs < 1:
         raise ValueError("metts_dynamical_correlator: njobs must be >= 1, got %r" % (njobs,))
-    if njobs > 1 and MB.itensor_version != "python":
-        # Same reason as metts_vev's own njobs>1 guard: mpscpp3's Chain is
-        # a single live in-process C++ session with no per-worker copy a
-        # multiprocessing pool could hand out.
+    if njobs > 1 and MB.itensor_version == "julia_live":
+        # as in metts_vev
         raise NotImplementedError(
-            "metts_dynamical_correlator: njobs>1 (parallel independent "
-            "Markov chains) is only implemented for itensor_version="
-            "'python' so far (got itensor_version=%r)" % (MB.itensor_version,))
-    if MB.itensor_version not in ("python", "julia_live") and (tdvp_cutoff is not None or tdvp_maxdim is not None):
-        # v3's Chain::metts_dynamical_correlator has no separate real-time
-        # cutoff/maxdim knob at all -- raise rather than silently ignoring
-        # a value the caller explicitly asked for.
-        raise NotImplementedError(
-            "metts_dynamical_correlator: tdvp_cutoff/tdvp_maxdim are only "
-            "implemented for itensor_version='python' or 'julia_live' so "
-            "far (got itensor_version=%r)" % (MB.itensor_version,))
+            "metts_dynamical_correlator: njobs>1 (parallel independent Markov "
+            "chains) runs on itensor_version='python' and 3, not on "
+            "'julia_live'")
     # the collapse basis guard of metts_vev, since the same Markov chain
     # freezes the same way here; before str2MO, which builds operators
     from .mettsvev import _check_basis
@@ -177,26 +148,17 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
         ts = np.array([dt * k for k in range(nt)])
         return ts, np.array(means), np.array(stderrs)
 
-    MB._session.set_sweep_params(MB.maxm, MB.nsweeps, MB.cutoff, MB.noise)
-    MB._session.set_verbose(MB.verbose)
-    MB._session.set_mpomaxm(max(MB.maxm, MB.mpomaxm))
-    MB._session.set_hamiltonian(symbolic(MB.hamiltonian).to_terms())
-    terms_a, terms_b = A.to_terms(), B.to_terms()
+    from . import mettsjobs
     from .mettsvev import expansion_order
-    gse_order = expansion_order(MB)
+    kwargs = dict(gse_order=expansion_order(MB), tdvp_niter=tdvp_niter,
+                  **session_plan_kwargs(MB, plan))
+    if tdvp_cutoff is not None: kwargs["tdvp_cutoff"] = float(tdvp_cutoff)
+    if tdvp_maxdim is not None: kwargs["tdvp_maxdim"] = int(tdvp_maxdim)
+    args = (A.to_terms(), B.to_terms(), T, nt, dt, None, nwarmup,
+            dbeta_half_step, list(basis_ops), None, niter)
     if MB.itensor_version == "python":
-        means, stderrs = MB._session.metts_dynamical_correlator(
-            terms_a, terms_b, T, nt, dt, nsamples, nwarmup, dbeta_half_step,
-            list(basis_ops), seed_arg, niter, tdvp_cutoff=tdvp_cutoff,
-            tdvp_maxdim=tdvp_maxdim, tdvp_niter=tdvp_niter, njobs=njobs,
-            gse_order=gse_order, **session_plan_kwargs(MB, plan))
-    else:
-        means, stderrs = MB._session.metts_dynamical_correlator(
-            terms_a, terms_b, T, nt, dt, nsamples, nwarmup, dbeta_half_step,
-            list(basis_ops), seed_arg, niter, tdvp_niter,
-            gse_order=gse_order, **session_plan_kwargs(MB, plan))
-        # v3 counts the expansions its certificate refused
-        from ..pyitensor.gse import warn_session_rejections
-        warn_session_rejections(MB._session, "METTS")
+        kwargs["njobs"], njobs = njobs, 1   # its session has the processes
+    means, stderrs = mettsjobs.run(MB, "metts_dynamical_correlator", nsamples,
+                                   seed_arg, args, kwargs, njobs)
     ts = np.array([dt * k for k in range(nt)])
     return ts, np.array(means), np.array(stderrs)

@@ -354,6 +354,7 @@ def imaginary_time_evolve(psi, H, dbeta_half, nsteps, cutoff, maxdim, niter=30,
     of rounding size at the ends of the chain, where the bond already
     holds the whole space, and changed the state (fidelity 0.95 on the
     spin-1 star). v3's Chain::metts_imaginary_evolve does the same."""
+    if dbeta_half == 0: return psi
     def expand(psi):
         return _expand(psi, H, dbeta_half / nsteps, gse_order, maxdim)
     nexpand = GSE_STEPS if gse_order > 1 else 0
@@ -707,8 +708,8 @@ def metts_thermal_average(H, sites, ops, beta, nsamples, nwarmup=20,
     the true error unless dbeta_half_step/nwarmup are generous enough
     that consecutive samples actually decorrelate (paper, Sec. 3.3).
     """
-    if beta <= 0:
-        raise ValueError("metts_thermal_average: beta (1/T) must be > 0, got %r" % (beta,))
+    if beta < 0: # zero is T=inf, the average over product states
+        raise ValueError("metts_thermal_average: beta (1/T) must be >= 0, got %r" % (beta,))
     if not basis_ops:
         raise ValueError("metts_thermal_average: basis_ops must be non-empty")
     if nsamples < 1:
@@ -933,8 +934,8 @@ def metts_dynamical_correlator(H, sites, A, B, beta, nt, dt, nsamples,
     Markov-correlation caveat (likely optimistic unless dbeta_half_step/
     nwarmup are generous enough for samples to decorrelate).
     """
-    if beta <= 0:
-        raise ValueError("metts_dynamical_correlator: beta (1/T) must be > 0, got %r" % (beta,))
+    if beta < 0:
+        raise ValueError("metts_dynamical_correlator: beta (1/T) must be >= 0, got %r" % (beta,))
     if not basis_ops:
         raise ValueError("metts_dynamical_correlator: basis_ops must be non-empty")
     if nsamples < 1:

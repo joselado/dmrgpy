@@ -985,7 +985,16 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
         if m is None or any(M is None for M in m):
             # not in the tables: the backend's own probe, which raises on
             # a name the backend does not know either
-            if not MB.is_hermitian(obj2MO([[name, 0]])):
+            try:
+                X = obj2MO([[name, 0]])
+                MB.toMPO(X) # is_hermitian() can answer from the name alone
+                hermitian = MB.is_hermitian(X)
+            except Exception as e:
+                # each backend has its own type (RuntimeError on v3)
+                raise ValueError("%s: the sites of this chain have no "
+                        "operator %r for the collapse; name others with "
+                        "basis_ops=" % (caller, name)) from e
+            if not hermitian:
                 raise ValueError("%s: basis operator %r is not Hermitian, "
                         "the collapse needs a Hermitian one" % (caller, name))
             mats = None
@@ -1122,6 +1131,21 @@ def _check_fermion_parity(H, types, frozen_by, caller):
                 "mode=\"ED\"." % (caller,))
 
 
+def long_enough(MB, caller):
+    """MB, or its copy on "python" when it has fewer than the 3 sites that
+    the two-site TDVP of ITensor v3 needs: below them it aborts the process
+    ("LocalOp is default constructed"), as dmrg() does."""
+    if MB.itensor_version != 3 or MB.ns > 2:
+        return MB
+    import warnings
+    warnings.warn("%s: itensor_version=3 needs at least 3 sites, so this "
+                  "chain of %d runs on \"python\"" % (caller, MB.ns),
+                  RuntimeWarning, stacklevel=4)
+    out = MB.clone()
+    out.setup_python()
+    return out
+
+
 def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
               basis_ops=("Sz", "Sx"), seed=None, niter=30, njobs=1,
               itime=None, itime_options=None):
@@ -1139,29 +1163,23 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         v3 a list of one- and two-site operators (a profile, all pairs) is
         read off one sweep over each sample.
     njobs: run njobs independent METTS Markov chains in parallel worker
-        processes and pool their statistics -- itensor_version="python"
-        only (see pyitensor.metts.metts_thermal_average's own docstring
-        for why, and for the exact pooling this uses). Measured directly
+        processes and pool their statistics (see
+        pyitensor.metts.metts_thermal_average's docstring for the pooling),
+        on itensor_version="python" and 3 (mettsjobs.py); "julia_live"
+        raises. Measured directly on "python"
         (6-site Heisenberg+field chain, nsamples=200, nwarmup=20): wall
         time went 34s/21s/17s/14s for njobs=1/2/4/8 -- real but sublinear
         speedup (diminishing returns, not a bug), since each additional
         chain repeats the *full* nwarmup rather than sharing it, and each
-        spawned worker pays its own fresh-interpreter startup cost (see
-        below on why 'spawn' rather than fork). Worth it whenever
-        nsamples/njobs stays comfortably above nwarmup. Unlike
-        itensor_version=3 or "julia_live", each a single, live in-process
-        session with no multiprocessing story (no per-worker copy to hand
-        out), and unlike naively raising nsamples in a single chain,
-        which buys no parallelism at all. There is no equivalent knob for
-        itensor_version=3/"julia_live" here; see CLAUDE.md/kernels.py's own findings
-        on why the numba/JAX contraction-kernel route (the other lever
-        available for this pure-Python engine) makes METTS *slower*, not
-        faster: every sample restarts from a fresh bond-dimension-1
+        spawned worker pays its own fresh-interpreter startup cost. Worth it
+        whenever nsamples/njobs stays comfortably above nwarmup. The
+        samples of a seed depend on njobs. The workers are spawned, so a
+        script needs its calls under if __name__=="__main__".
+        The numba/JAX contraction kernels are no alternative for "python":
+        every sample restarts from a fresh bond-dimension-1
         product state, so a run exercises many distinct contraction
-        shapes rather than the same one repeatedly, and the fixed
-        per-shape compile tax never gets amortized within a realistic
-        sample count -- confirmed directly, ~4x-24x slower with
-        kernels.USE_NUMBA=True depending on chain length, not faster.
+        shapes, and with kernels.USE_NUMBA=True it was
+        ~4x-24x slower depending on chain length.
     itime: how each sample is evolved to beta/2. "tdvp" takes steps of
         dbeta_half_step (default 0.05 over the largest coefficient of H)
         by two-site TDVP; "implicit" takes the implicit
@@ -1190,22 +1208,7 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         raise NotImplementedError(
             "metts_vev is only implemented for itensor_version='python', "
             "3, or 'julia_live' so far (got itensor_version=%r)" % (MB.itensor_version,))
-    if MB.itensor_version == 3 and MB.ns < 3:
-        # Same underlying vendored-ITensor limitation CLAUDE.md documents
-        # for v3's two-site dmrg() (mode.py's get_mode() falls back to ED
-        # for it there): two-site TDVP hits the identical "LocalOp is
-        # default constructed" SIGABRT for chains this short, confirmed
-        # directly. metts_vev() doesn't go through get_mode() (it isn't a
-        # DMRG-vs-ED choice), so it needs its own guard here rather than
-        # silently inheriting that fallback -- and unlike gs_energy/vev,
-        # there's no ED-based METTS to fall back to, so this raises
-        # instead of substituting a different method.
-        raise NotImplementedError(
-            "metts_vev with itensor_version=3 can't handle a chain this "
-            "short (n=%d < 3 sites): ITensor v3's two-site TDVP aborts the "
-            "whole process for chains below 3 sites (the same vendored-"
-            "ITensor limitation as its two-site dmrg(), see CLAUDE.md). "
-            "Use itensor_version='python' instead for small chains." % (MB.ns,))
+    MB = long_enough(MB, "metts_vev")
     # Validate here rather than relying on either backend's own checks:
     # mpscpp3/chain_session.h's Chain::metts_vev does validate T/basis_ops/
     # nsamples too, but via ITensor's Error(), which -- unlike a normal C++
@@ -1223,21 +1226,12 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         raise ValueError("metts_vev: nsamples must be >= 1, got %r" % (nsamples,))
     if njobs < 1:
         raise ValueError("metts_vev: njobs must be >= 1, got %r" % (njobs,))
-    if njobs > 1 and MB.itensor_version != "python":
-        # mpscpp3's Chain and mpsjulialive's live Julia session are each a
-        # single live in-process session (see CLAUDE.md's cpp_handle
-        # section for the C++ side; the Julia side has no per-worker copy
-        # either, same reasoning) -- there's no per-worker copy a
-        # multiprocessing pool could hand out the way pyitensor's Chain.H/
-        # sites (plain Python/numpy objects, confirmed picklable) allow.
-        # Rebuilding a whole separate v3/Julia session per worker process
-        # is a bigger undertaking than this parameter is meant to cover,
-        # so this raises rather than silently ignoring njobs or silently
-        # falling back to a single sequential chain.
+    if njobs > 1 and MB.itensor_version == "julia_live":
+        # one live Julia session per process, and starting another one costs
+        # more than most runs
         raise NotImplementedError(
-            "metts_vev: njobs>1 (parallel independent Markov chains) is "
-            "only implemented for itensor_version='python' so far (got "
-            "itensor_version=%r)" % (MB.itensor_version,))
+            "metts_vev: njobs>1 (parallel independent Markov chains) runs on "
+            "itensor_version='python' and 3, not on 'julia_live'")
     _check_basis(MB, basis_ops)
     single = not isinstance(Op, (list, tuple))
     ops = [Op] if single else list(Op)
@@ -1263,25 +1257,16 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         if single:
             return means[0], stderrs[0]
         return list(zip(means, stderrs))
-    MB._session.set_sweep_params(MB.maxm, MB.nsweeps, MB.cutoff, MB.noise)
-    MB._session.set_verbose(MB.verbose)
-    MB._session.set_mpomaxm(max(MB.maxm, MB.mpomaxm))
-    MB._session.set_hamiltonian(symbolic(MB.hamiltonian).to_terms())
     terms_ops = [symbolic(op).to_terms() for op in ops]
-    gse_order = expansion_order(MB)
+    kwargs = dict(gse_order=expansion_order(MB),
+                  **session_plan_kwargs(MB, plan))
+    from . import mettsjobs
+    args = (terms_ops, T, None, nwarmup, dbeta_half_step, list(basis_ops),
+            None, niter)
     if MB.itensor_version == "python":
-        means, stderrs = MB._session.metts_vev(
-            terms_ops, T, nsamples, nwarmup,
-            dbeta_half_step, list(basis_ops), seed_arg, niter, njobs=njobs,
-            gse_order=gse_order, **session_plan_kwargs(MB, plan))
-    else:
-        means, stderrs = MB._session.metts_vev(
-            terms_ops, T, nsamples, nwarmup,
-            dbeta_half_step, list(basis_ops), seed_arg, niter,
-            gse_order=gse_order, **session_plan_kwargs(MB, plan))
-        # v3 counts the expansions its certificate refused
-        from ..pyitensor.gse import warn_session_rejections
-        warn_session_rejections(MB._session, "METTS")
+        kwargs["njobs"], njobs = njobs, 1   # its session has the processes
+    means, stderrs = mettsjobs.run(MB, "metts_vev", nsamples, seed_arg, args,
+                                   kwargs, njobs)
     if single:
         return means[0], stderrs[0]
     return list(zip(means, stderrs))

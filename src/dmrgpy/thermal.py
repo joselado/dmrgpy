@@ -293,7 +293,7 @@ def taylor_exp_roots(order):
 
 
 def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None,project=None,
-           every=4,verbose=True):
+           every=4,verbose=True,center=None):
     """Return e^{-H/(2T)}|wf>, normalized, by imaginary-time steps.
 
     Purification convention: |Psi(beta)> = e^{-beta*H/2}|Psi(0)>, so that
@@ -337,7 +337,11 @@ def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None,project=None,
 
     project, when given, is a function applied to the state after every
     `every` steps and after the last one (thermalmps.py keeps a sector with
-    it). verbose=False prints nothing."""
+    it). verbose=False prints nothing.
+
+    center, when given, is E_ref, and only the width of erange counts then:
+    for a non-Hermitian H, the complex e and the W of
+    mpsalgebra.general_band."""
     T = float(T)
     if not T>0.: raise ValueError("anneal: T must be > 0, got "+repr(T))
     beta_half = 1./(2.*T) # half-beta part
@@ -358,7 +362,8 @@ def anneal(sc,h,wf,T,dbeta=None,step=2.0,order=8,erange=None,project=None,
     # that integer, so that a rescaled Hamiltonian takes the same steps
     nst = max(1,int(np.ceil(x-1e-9)))
     dtau = beta_half/nst # the step actually taken
-    eref = 0.5*(emin+emax) # middle of the spectrum, see above
+    # middle of the spectrum, see above
+    eref = 0.5*(emin+emax) if center is None else complex(center)
     coefs = [dtau/r for r in taylor_exp_roots(order)]
     # (1 - a*(H-eref)) as one operator per root, assembled once, into a
     # matrix on ED and into an MPO on DMRG, rather than on every application

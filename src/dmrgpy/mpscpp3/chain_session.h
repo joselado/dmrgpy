@@ -4059,6 +4059,20 @@ class Chain
         return {means,stderrs};
         }
 
+    // cutoff_ and maxm_ at other values until the end of the scope
+    struct TruncationScope
+        {
+        Chain& chain;
+        double cutoff;
+        int maxm;
+        TruncationScope(Chain& c, double cut, int m)
+          : chain(c), cutoff(c.cutoff_), maxm(c.maxm_)
+            { c.cutoff_ = cut; c.maxm_ = m; }
+        ~TruncationScope() { chain.cutoff_ = cutoff; chain.maxm_ = maxm; }
+        TruncationScope(TruncationScope const&) = delete;
+        TruncationScope& operator=(TruncationScope const&) = delete;
+        };
+
     // Dynamical METTS (real-time finite-T correlators), arXiv:2405.18484
     // (Wang, McClarty, Dankova, Honecker & Wietek, "Spectroscopy and
     // complex-time correlations using minimally entangled typical thermal
@@ -4096,7 +4110,8 @@ class Chain
               int nwarmup, double dbeta_half_step,
               std::vector<std::string> const& basis_ops,
               unsigned long seed, int niter=30, int tdvp_niter=50,
-              ImplicitPlan const& plan=ImplicitPlan(), int gse_order=3) const
+              ImplicitPlan const& plan=ImplicitPlan(), int gse_order=3,
+              double tdvp_cutoff=-1.0, int tdvp_maxdim=0)
         {
         reject_sector("metts_dynamical_correlator");
         if (!have_H_) throw std::runtime_error("Chain::metts_dynamical_correlator called before set_hamiltonian");
@@ -4116,7 +4131,10 @@ class Chain
         int nbasis = (int)basis_ops.size();
         auto eigcache = metts_build_eigcache(basis_ops);
         MPS cps = random_cps(basis_ops[0],rng,eigcache);
-        auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
+        // the truncation of the real-time leg, that of the chain unless given
+        double rt_cutoff = tdvp_cutoff<0.0 ? cutoff_ : tdvp_cutoff;
+        int rt_maxm = tdvp_maxdim<1 ? maxm_ : tdvp_maxdim;
+        auto args = Args("Cutoff",rt_cutoff,"MaxDim",rt_maxm);
 
         double bnorm2 = cbe::mpo_frobenius2(B); // Tr(B^dagger B)/Tr(1)
         for (int j=1; j<=length(B); ++j) bnorm2 /= double(dim(sites_.si(j)));
@@ -4140,6 +4158,7 @@ class Chain
                 }
             else if (it>=nwarmup)
                 {
+                TruncationScope scope(*this,rt_cutoff,rt_maxm);
                 MPS v = apply_mpo(B,phi,args);
                 // |v(t)> has the constant norm ||B phi||, generically not 1
                 // (the paper's text after its Eq. auxstatewi), and

@@ -144,9 +144,10 @@ def evolve_and_measure(self,h,operator=None,**kwargs):
 
 def thermal_evolve_and_measure(self,h,operator,T,nt,dt,A=None,full=None):
     """Tr[rho(0) e^{iht} O e^{-iht}] on the times of evolve_and_measure, with
-    rho(0) = e^{-H/T}/Z for H the Hamiltonian of this object and h Hermitian.
-    Everything is written in the eigenbasis of h, where the evolution is one
-    phase per matrix element, so there is no error in dt.
+    rho(0) = e^{-H/T}/Z for H the Hamiltonian of this object. For a Hermitian
+    h everything is written in its eigenbasis, where the evolution is one
+    phase per matrix element, so there is no error in dt. For any other h the
+    trace of e^{-iht} rho(0) e^{ih^dagger t} is kept at its first value.
 
     With an operator A, rho(0) is A e^{-H/T}/Z A^dagger. When A or O leaves
     the sector of this object, full is the ED object of the whole space,
@@ -162,11 +163,25 @@ def thermal_evolve_and_measure(self,h,operator,T,nt,dt,A=None,full=None):
         v[self._sector_cols] = vs
         self,vs = full,v
     if A is not None: vs = np.asarray(self.MO2matrix(A)@vs)
-    (e,w) = algebra.eigh(self.MO2matrix(h))
+    ts = dt*np.arange(int(nt))
+    hm = self.MO2matrix(h)
+    if not algebra.ishermitian(hm):
+        step = algebra.expm(-1j*dt*hm)
+        psi = vs*np.sqrt(p) # one column per level of H
+        n0 = np.linalg.norm(psi)
+        many = isinstance(operator,(list,tuple))
+        Os = [self.MO2matrix(x) for x in (operator if many else [operator])]
+        out = np.zeros((len(ts),len(Os)),dtype=np.complex128)
+        for k in range(len(ts)):
+            out[k] = [np.vdot(psi,np.asarray(O@psi)) for O in Os]
+            psi = np.asarray(step@psi)
+            n = np.linalg.norm(psi)
+            if n>0.: psi = psi*(n0/n)
+        return ts,(out if many else out[:,0])
+    (e,w) = algebra.eigh(hm)
     w = np.asarray(w)
     r = np.conjugate(w.T)@vs
     rho = (r*p)@np.conjugate(r.T)
-    ts = dt*np.arange(int(nt))
     F = np.exp(-1j*np.outer(ts,e))
     def series(x):
         O = np.conjugate(w.T)@(self.MO2matrix(x)@w)
@@ -174,6 +189,32 @@ def thermal_evolve_and_measure(self,h,operator,T,nt,dt,A=None,full=None):
     if isinstance(operator,(list,tuple)):
         return ts,np.array([series(x) for x in operator]).T
     return ts,series(operator)
+
+
+def thermal_evolution_DC(self,name,T,nt=100,dt=0.01,full=None):
+    """Tr[rho A e^{iHt} B e^{-iHt}], rho = e^{-H/T}/Z, on the times of
+    evolution_DC, as the sum over the levels n of rho and m of H,
+
+        sum_nm p_n <n|A|m><m|B|n> e^{i(E_m-E_n)t}.
+
+    When A and B leave the sector of this object, full is the ED object of
+    the whole space, with the levels m."""
+    (es,vs) = self.get_diagonalized_hamiltonian()
+    es,vs = np.asarray(es),np.asarray(vs)
+    p = np.exp(-(es-np.min(es))/T) # Boltzmann weights
+    p = p/np.sum(p)
+    (e,w) = (es,vs)
+    if full is not None:
+        (e,w) = full.get_diagonalized_hamiltonian()
+        e,w = np.asarray(e),np.asarray(w)
+        v = np.zeros((full.sector_dimension(),vs.shape[1]),dtype=vs.dtype)
+        v[self._sector_cols] = vs
+        self,vs = full,v
+    a = np.conjugate(vs.T)@np.asarray(self.MO2matrix(name[0])@w)
+    b = np.conjugate(w.T)@np.asarray(self.MO2matrix(name[1])@vs)
+    ts = dt*np.arange(int(nt))
+    F = np.exp(-1j*np.outer(ts,es))@((p*a.T).T*b.T)
+    return ts,np.sum(F*np.exp(1j*np.outer(ts,e)),axis=1)
 
 
 def evolution_ABA(self,h=None,A=None,B=None,**kwargs):

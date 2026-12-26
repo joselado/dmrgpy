@@ -588,8 +588,12 @@ class _Lifted:
 def _seeded_mps(self, rng, m):
     """A random normalized MPS of bond dimension m from the seeded
     generator rng: pyitensor's randomMPS with rng= on "python", the
-    std::mt19937_64 starts of clik_random_starts on v3."""
+    std::mt19937_64 starts of clik_random_starts on v3. In a conserved
+    sector it is the random state of the chain there, without the seed."""
     from ..mps import MPS
+    if getattr(self, "conserved_sector", None):
+        v = self.random_mps()
+        return v * (1. / np.sqrt(abs(v.dot(v))))
     if self.itensor_version == "python":
         from ..pyitensor.mpsalgebra import randomMPS
         h = randomMPS(self._session.sites, int(m), rng=rng)
@@ -668,8 +672,8 @@ def _match_record(records, e, ra, win, used):
 def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
         seed=0, direction="product", hz_maxm=None, verbose=0, targets=None,
         target_residuals=None):
-    """block_davidson on MPS ("python", v3 outside a conserved sector), as
-    Phase 3 of docs/nh_eigensolver_plan.md describes it. Not wired into
+    """block_davidson on MPS ("python" and v3, in the conserved sector when
+    the chain has one), as Phase 3 of docs/nh_eigensolver_plan.md describes it. Not wired into
     get_excited_states: that is the first of the author's choices of the
     plan, after Phase 5.
 
@@ -713,9 +717,13 @@ def block_davidson_mps(self, H, nwant, mmax=40, tol=None, maxmv=None,
     if self.itensor_version not in ("python", 3):
         raise NotImplementedError("block_davidson_mps: itensor_version="
                 "\"python\" or 3 only")
-    if getattr(self, "conserved_sector", None):
-        raise NotImplementedError("block_davidson_mps: a conserved sector "
-                "is not supported yet")
+    sector = getattr(self, "conserved_sector", None)
+    if sector:
+        from ..multioperatortk.charge import multioperator_charge
+        q = multioperator_charge(self, H, tuple(sorted(sector)))
+        if q is None or any(q):
+            raise ValueError("block_davidson_mps: H does not conserve %s, so "
+                    "it has no levels in the sector" % ", ".join(sector))
     if direction not in ("product", "sum"):
         raise ValueError("block_davidson_mps: direction must be \"product\" "
                 "or \"sum\", not %r" % (direction,))

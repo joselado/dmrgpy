@@ -368,17 +368,15 @@ def test_krylov_and_sector_spectra_of_a_hamiltonian_as_an_mpo(version):
 
 
 @pytest.mark.parametrize("version", BACKENDS)
-def test_quench_correlator_refuses_a_non_hermitian_chain(version):
+def test_quench_correlator_of_a_non_hermitian_chain(version):
     """The sessions evolve their own Hermitian ground state, so the answer
     was a number of another state"""
     sc, h, A, B = _spins(version, n=4)
-    sc.set_hamiltonian(h + 0.2j*(sc.Sz[0] - sc.Sz[1]))
-    with pytest.raises(NotImplementedError):
-        timedependent.evolution_DC(sc, name=(A, B), nt=3, dt=0.1)
-    sc.set_hamiltonian(h)
-    y = [timedependent.evolution_DC(sc, name=(A, B), nt=5, dt=0.1, mode=m)[1]
-         for m in ("ED", "DMRG")]
-    assert np.abs(y[0] - y[1]).max() < 1e-5
+    for H in (h + 0.2j*(sc.Sz[0] - sc.Sz[1]), h):
+        sc.set_hamiltonian(H)
+        y = [timedependent.evolution_DC(sc, name=(A, B), nt=5, dt=0.1,
+                                        mode=m)[1] for m in ("ED", "DMRG")]
+        assert np.abs(y[0] - y[1]).max() < 1e-5
 
 
 @pytest.mark.parametrize("case", ["terms", "mpo", "sector"])

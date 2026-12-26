@@ -5397,7 +5397,32 @@ neighbors on the doubled chain, which two-site TDVP does not reach from a
 product state, so a global subspace expansion comes before every TDVP step.
 The trace does not see that error, so the number of steps is chosen by
 comparing the states of n and 2n steps at times that double, and by the change
-of the trace in every `dt`.
+of the trace in every `dt`. The thermal start (`T=`) is
+`thermalmps.purified_state` at T/2, whose vector on the doubled chain is
+e^{-H/T} on the identity.
+
+The sector of a spectrum is that of the chain when H and every jump keep it
+(`_sector`), or that of the charges that the two states of `start=` share. On
+ED L is then built in the sector. On DMRG the two branches start from product
+states of the sector, the second one is kept orthogonal to the identity of the
+sector (`thermalmps.sector_projector` on |1>>), and the Ritz vectors of other
+sectors are dropped.
+
+`Lindblad_Chain.two_time_correlator` evolves B rho by the same loop
+(`_propagate`). Three things differ from a density matrix. The steady state is
+one MPS, the sum of the snapshots with the coefficients of the mode at
+lambda = 0. B is taken without its average there, so that the state decays and
+the constant `<A><B>` is exact. And an operator with an odd number of fermions
+evolves under another generator, with -J X J^dag for an odd jump J: the mode of
+the environment that J exchanges an electron with anticommutes with X. With
+the other sign the loss of an electron on one site damps the operators of all
+the others. The trace of B rho is zero when B changes a charge, so it
+certifies nothing. Where a bond is full the evolution runs again at 2/3 of
+`maxm`, with the same steps, and the difference is the certificate.
+`get_dynamical_correlator` transforms `<A(t)B>` and the conjugate of
+`<B^dag(t)A^dag>`, and stops where the state has decayed to 1e-6. On ED it
+solves with L + iw - delta at every frequency, on the blocks of L that B rho
+enters.
 
 Measured on one P-core, BLAS at one thread, nk=20, wall time of the whole
 call (v3 / `"python"`): Heisenberg spin 1/2, maxm=32, dt=0.5, n=12 5.5 s /
@@ -5523,8 +5548,10 @@ it. Per step, on one P-core with BLAS at one thread (v3 / `"python"`): the
 Neel quench of a Heisenberg chain, L=30, maxm=64, dt=0.1, 0.065 s / 0.107 s
 on the Lanczos route; the driven XXZ Lindbladian above on the Arnoldi
 route, maxm=64, dt=0.1, 0.0137 s / 0.0152 s on 4 physical sites and
-0.155 s / 0.121 s on 8. So v3 wins on the Lanczos route and loses by about
-1.3x on the Arnoldi one, which is built on ITensor objects, as for CLIK. Both backends approach exp(tL) linearly in dt, 0.075 at
+0.155 s / 0.121 s on 8. So v3 won on the Lanczos route and lost by about
+1.3x on the Arnoldi one, which was built on ITensor objects then
+(`ArnoldiBasis` came later, and made a Lindbladian steady state of native
+electrons 2.1 times faster). Both backends approach exp(tL) linearly in dt, 0.075 at
 dt=0.5, 0.012 at dt=0.1 and 0.0023 at dt=0.02 on the worst `<Sz_i>`.
 The two-site Arnoldi TDVP (`tdvp_arnoldi_step`) gives the same three
 numbers from the same start, at a bond dimension that truncates nothing,
@@ -8295,8 +8322,11 @@ chain loops decide once before stepping. Pinned by
 `evolve_and_measure_tdvp` and the biorthogonal evolution decide before
 their first step, and take `cbe.h`'s `tdvp_arnoldi_step` for a non-Hermitian H. Its
 Lanczos steps are right at a weak loss and stop unconverged at a strong one
-(`tests/test_audit_2026_12_23_cpp10.py`). In a conserved sector, and with
-`TDVP_GSE`, v3 still takes Lanczos steps.
+(`tests/test_audit_2026_12_23_cpp10.py`). `TDVP_GSE` and a conserved sector
+take Arnoldi steps too. The local products are those of `fastlocal.h`, and the
+Krylov vectors of a dense tensor are the columns of one array
+(`cbe::ArnoldiBasis`), so a Gram-Schmidt pass is two matrix-vector products.
+Tensors with quantum numbers keep the sums of ITensors.
 
 **Truncation via the smaller Gram matrix (`pyitensor/svd.py`).** Every
 truncation in the pure-Python engine is "reshape across an index partition,
@@ -12643,8 +12673,8 @@ arXiv:2609.15099: each state is evolved by the chain's two-site TDVP step
 with its own truncation. The coupled cross-Gram scheme is not built.
 
 - One Python loop serves v3 and `"python"`. It calls
-  `self._session.tdvp_step(H, psi, dt, 2, 50, 0)`, or on v3 outside a
-  sector `tdvp_arnoldi_step(H, psi, dt, 50)` when H is not Hermitian, with
+  `self._session.tdvp_step(H, psi, dt, 2, 50, 0)`, or on v3
+  `tdvp_arnoldi_step(H, psi, dt, 50)` when H is not Hermitian, with
   two MPOs, H and H^dagger, built once from the MultiOperator
   (`get_dagger()`). The left ket is evolved forward. This is not the transposed left state of
   NH-DMRG.
@@ -13275,12 +13305,25 @@ $e^{(E_{sector}-E_0)/T}$. `_projector` reads the charge of the physical sites
 by the sweep of `blocks._forward` and keeps the part of the sector, every
 `PROJECT_EVERY` Taylor steps.
 
-The certificate is `cut_weight`: at a bond that is full, the smallest Schmidt
-weight kept times the number of states, as an estimate of what was left out.
+The certificate is `cut_weight`: at a bond that is full, the `maxm`-th Schmidt
+weight times `maxm`, as an estimate of what was left out. The last weight does
+not serve, since the projection on a sector splits the states of a bond by
+charge and leaves more than `maxm` of them, the last ones empty.
 Above `CUT_TOL` the call warns naming `maxm`. The last state of a chain is
 kept in a weak dictionary, so a copy or a pickle does not carry it. Measured
 on six kinds of chain, the averages agree with the exact trace to 1e-5 or
 better at `maxm=80`.
+
+**A non-Hermitian H** (`thermal_pair`). Here
+$\mathrm{Tr}[e^{-H/T}O]=\langle L|O|R\rangle$ with $|R\rangle=e^{-H/2T}|I\rangle$
+and $|L\rangle=e^{-H^\dagger/2T}|I\rangle$, two evolutions. The steps are those of
+`anneal` with the band of `mpsalgebra.general_band`, which bounds the norm of H
+minus its center. The state $e^{-H/T}|I\rangle$ against $|I\rangle$ needs one
+evolution, but that overlap falls exponentially with the size. The certificate
+is the amplitude cut from the two states over their overlap: the errors are of
+first order here, where a Hermitian H gives second order. Spectra, the density
+matrix of a site and quenches still need the thermal state itself
+(`purified_state`), and refuse.
 
 **Spectra at T>0** (`thermal_correlator`). The purified state is a zero mode
 of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on

@@ -15,7 +15,8 @@ neither of which reached `str2MO` before) started rejecting it with a
 What is pinned here: the compiled operators pass through and give the
 same numbers as the MultiOperators they were built from, also on the
 submodes that rebuild the operator inside the backend from
-`MultiOperator.to_terms()`.
+`MultiOperator.to_terms()`, which read the terms of the MPO back. An ED
+operator has none, and these say so with a `TypeError`.
 """
 import numpy as np
 import pytest
@@ -56,40 +57,47 @@ def test_ed_accepts_tompo_operators(submode):
         0.0, abs=1e-10)
 
 
-@pytest.mark.parametrize("submode", ["CVM"])
-def test_dmrg_accepts_tompo_operators(submode):
-    """The DMRG submodes that consume an operator by *applying* it accept
-    a StaticOperator. itensor_version="python" so this needs no compiled
-    extension."""
+@pytest.mark.parametrize("submode, solver", [("CVM", "direct"),
+                                             ("CVM", "variational")])
+def test_dmrg_accepts_tompo_operators(submode, solver):
+    """CVM reads the terms of a StaticOperator, by the direct sweeps and by
+    the variational solver. itensor_version="python" so this needs no
+    compiled extension."""
     # a coarse grid: the pass-through does not depend on the number of
     # frequencies
     es = np.linspace(-1.0, 4.0, 8)
     sc = _heisenberg()
     sc.setup_python()
+    sc.cvm_solver = solver
     ref = _correlator(sc, sc.Sz[0], sc.Sz[0], es=es, submode=submode)
     sc = _heisenberg()
     sc.setup_python()
+    sc.cvm_solver = solver
     B = sc.toMPO(sc.Sz[0])
     out = _correlator(sc, B, B, es=es, submode=submode)
-    # a "same spectrum", not a "same bits", comparison
-    assert np.max(np.abs(np.array(out) - np.array(ref))) < 0.1
+    assert np.array(out) == pytest.approx(np.array(ref), abs=1e-6)
 
 
-@pytest.mark.parametrize("submode", ["TDZ"])
-def test_submodes_that_need_the_terms_read_them_off_the_mpo(submode):
+@pytest.mark.parametrize("submode", ["KPM", "TD", "TDZ"])
+def test_symbolic_submodes_read_the_terms_of_an_mpo(submode):
     """KPM/TD/TDZ rebuild their operators inside the backend from
-    to_terms(), which a StaticOperator has in its recipe. The operator of
-    toMPO(mode="ED") has none, and TypeError says so."""
-    sc = _heisenberg()
+    to_terms(), which an MPO keeps, also through its algebra."""
+    sc = _heisenberg(4)
     sc.setup_python()
-    kw = dict(submode=submode, es=np.linspace(-1.0, 4.0, 8))
-    ref = _correlator(sc, sc.Sz[0], sc.Sz[0], **kw)
-    B = sc.toMPO(sc.Sz[0])
-    out = _correlator(sc, B, B, **kw)
-    assert np.max(np.abs(np.array(out) - np.array(ref))) < 1e-6
+    A = sc.Sz[0]*sc.Sz[1] + 0.5*sc.Sz[2]
+    ref = _correlator(sc, A, sc.Sz[2], submode=submode)
+    Sz = [sc.toMPO(x) for x in sc.Sz]
+    out = _correlator(sc, Sz[0]*Sz[1] + 0.5*Sz[2], Sz[2], submode=submode)
+    assert np.max(np.abs(ref)) > 1e-2
+    assert np.array(out) == pytest.approx(np.array(ref), abs=1e-6)
+
+
+def test_symbolic_submodes_refuse_an_ed_operator():
+    sc = _heisenberg(4)
+    sc.setup_python()
     B = sc.toMPO(sc.Sz[0], mode="ED")
     with pytest.raises(TypeError):
-        _correlator(sc, B, B, submode=submode)
+        _correlator(sc, B, B, submode="TDZ")
 
 
 def test_product_of_tompo_operators():

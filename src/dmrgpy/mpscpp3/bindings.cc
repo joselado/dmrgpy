@@ -6,6 +6,7 @@
 #include <pybind11/stl.h>
 #include <pybind11/complex.h>
 #include <pybind11/numpy.h>
+#include <optional>
 #include <limits> // std::numeric_limits<double>::quiet_NaN() (gs_energy_generalized's lam0 default)
 #include "itensor_error.h" // ITensor's errors throw instead of abort(); first
 #include "itensor/all.h"
@@ -1258,14 +1259,17 @@ PYBIND11_MODULE(_dmrgcpp, m)
                std::vector<std::vector<Cplx>> const& itime_steps,
                double itime_shift, bool itime_shift_energy,
                int itime_nsweeps, double itime_tol,
-               int itime_krylov, int itime_maxiter, int gse_order) {
+               int itime_krylov, int itime_maxiter, int gse_order,
+               std::optional<double> tdvp_cutoff,
+               std::optional<int> tdvp_maxdim) {
                 ImplicitPlan plan{itime_steps,itime_shift,
                     itime_shift_energy,itime_nsweeps,itime_tol,itime_krylov,
                     itime_maxiter};
                 return self.metts_dynamical_correlator(
                     terms_from_python(terms_a),terms_from_python(terms_b),
                     T,nt,dt,nsamples,nwarmup,dbeta_half_step,basis_ops,
-                    seed,niter,tdvp_niter,plan,gse_order);
+                    seed,niter,tdvp_niter,plan,gse_order,
+                    tdvp_cutoff.value_or(-1.0),tdvp_maxdim.value_or(0));
             }, py::arg("terms_a"),py::arg("terms_b"),py::arg("T"),
                py::arg("nt")=200,py::arg("dt")=0.1,py::arg("nsamples")=100,
                py::arg("nwarmup")=20,py::arg("dbeta_half_step")=0.05,
@@ -1275,7 +1279,8 @@ PYBIND11_MODULE(_dmrgcpp, m)
                py::arg("itime_shift")=0.0,py::arg("itime_shift_energy")=false,
                py::arg("itime_nsweeps")=1,py::arg("itime_tol")=1E-10,
                py::arg("itime_krylov")=10,py::arg("itime_maxiter")=100,
-               py::arg("gse_order")=3,
+               py::arg("gse_order")=3,py::arg("tdvp_cutoff")=py::none(),
+               py::arg("tdvp_maxdim")=py::none(),
                "Real-time finite-temperature correlator C_AB(t)=<A(t)B>_T "
                "via dynamical METTS sampling (Wang, McClarty, Dankova, "
                "Honecker & Wietek, arXiv:2405.18484, Sec. II -- see "

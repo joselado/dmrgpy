@@ -2481,7 +2481,9 @@ class Chain:
             deflate = identity_mps(self.sites)
             if sector_charge is not None:
                 from .vectorize import sector_identity_mps
-                d = sector_identity_mps(self.sites, sector_charge)
+                # an integer, or the identity of the sector itself
+                d = (sector_identity_mps(self.sites, sector_charge)
+                     if np.isscalar(sector_charge) else sector_charge)
                 if _is_left_zero_mode(G, d):
                     deflate = d
                     sector = True
@@ -3829,9 +3831,8 @@ class Chain:
         the full algorithm). Reuses self.H (already built by
         set_hamiltonian) and this chain's own cutoff/maxm as the TDVP
         truncation controls, same convention as every other method here.
-        njobs is a keyword-only *addition*, python-only -- vevtk/
-        mettsvev.py never forwards it to the compiled v3 session, see that
-        module's own njobs guard.
+        njobs is a keyword-only addition of this session; the compiled v3
+        one gets its worker processes from vevtk/mettsjobs.py.
 
         terms_ops: a list of MultiOperator.to_terms() outputs, one per
         observable. All operators are measured on the *same* sampled

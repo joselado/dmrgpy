@@ -385,8 +385,23 @@ def _right_states(self, H, tau, nsteps, nsnap):
                    _grid(self, H, tau, nsteps), nsnap)
 
 
+def _levels_ed(self, H, vectors):
+    """levels() of mode="ED": every level, from the dense matrix"""
+    from .algebra import algebra
+    from .edtk.edchain import State
+    ed = self.get_ED_obj()
+    m = np.asarray(algebra.todense(ed.get_operator(H)), dtype=complex)
+    es, V = np.linalg.eig(m)
+    order = algebra.eigen_order(es)
+    es, V = es[order], V[:, order]
+    rscale, e_id = _scale(H)
+    rs = np.linalg.norm(m @ V - V * es, axis=0) / (rscale + abs(es - e_id))
+    if not vectors: return es, rs
+    return es, rs, [State(v, ed) for v in V.T]
+
+
 def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
-           vectors=False):
+           vectors=False, mode="DMRG"):
     """(energies, residuals) of the levels of smallest real part of H
     (default self.hamiltonian), and their right eigenvectors with
     vectors=True: the Ritz pairs of the imaginary-time route (module
@@ -394,9 +409,11 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     scale of nhdmrg()'s certificate, sorted by real part. The residuals
     are relative in the same way. From one random start, so a level
     that start does not reach (a symmetry sector it has no weight in) is
-    missing."""
+    missing. mode="ED" gives every level of a small chain, and is also taken
+    on a chain too short for the sweeps (mode.py)."""
     H = symbolic(self.hamiltonian if H is None else H)
     if H is None: raise ValueError("set a Hamiltonian first")
+    if self.get_mode(mode=mode) == "ED": return _levels_ed(self, H, vectors)
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
     ritz = _rayleigh_ritz(snaps, H)
     acc = [(snaps, p) for p in _accepted(ritz, H, float(tol))]
