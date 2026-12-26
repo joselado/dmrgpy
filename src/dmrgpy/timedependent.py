@@ -1706,6 +1706,12 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     # misspelled one raise TypeError instead of being ignored.
     i,j = kwargs.pop("i",0),kwargs.pop("j",0)
     mode = kwargs.get("mode","DMRG")
+    if mode=="DMRG":
+        # the terms of a toMPO() pair: _split_series_for and
+        # lehmann_density_from_one_sided have to agree on whether the pair is
+        # its own adjoint, which the MPOs alone do not show
+        name = operatornames.str2MO(self,name,i=i,j=j,
+                                    require_symbolic_for="submode='TD'")
     # the state of mode="ED", which edtk/dynamics.py hands over; the adjoint
     # run and the split share the one dt and nt fixed here
     state = {k:kwargs[k] for k in ("wf0","e0") if mode=="ED" and k in kwargs}

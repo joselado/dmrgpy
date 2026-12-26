@@ -57,26 +57,28 @@ def test_ed_accepts_tompo_operators(submode):
         0.0, abs=1e-10)
 
 
-@pytest.mark.parametrize("submode", ["CVM"])
-def test_dmrg_accepts_tompo_operators(submode):
-    """The DMRG submodes that consume an operator by *applying* it accept
-    a StaticOperator. itensor_version="python" so this needs no compiled
-    extension."""
+@pytest.mark.parametrize("submode, solver", [("CVM", "direct"),
+                                             ("CVM", "variational")])
+def test_dmrg_accepts_tompo_operators(submode, solver):
+    """CVM reads the terms of a StaticOperator, by the direct sweeps and by
+    the variational solver. itensor_version="python" so this needs no
+    compiled extension."""
     # a coarse grid: the pass-through does not depend on the number of
     # frequencies
     es = np.linspace(-1.0, 4.0, 8)
     sc = _heisenberg()
     sc.setup_python()
+    sc.cvm_solver = solver
     ref = _correlator(sc, sc.Sz[0], sc.Sz[0], es=es, submode=submode)
     sc = _heisenberg()
     sc.setup_python()
+    sc.cvm_solver = solver
     B = sc.toMPO(sc.Sz[0])
     out = _correlator(sc, B, B, es=es, submode=submode)
-    # a "same spectrum", not a "same bits", comparison
-    assert np.max(np.abs(np.array(out) - np.array(ref))) < 0.1
+    assert np.array(out) == pytest.approx(np.array(ref), abs=1e-6)
 
 
-@pytest.mark.parametrize("submode", ["KPM", "TDZ"])
+@pytest.mark.parametrize("submode", ["KPM", "TD", "TDZ"])
 def test_symbolic_submodes_read_the_terms_of_an_mpo(submode):
     """KPM/TD/TDZ rebuild their operators inside the backend from
     to_terms(), which an MPO keeps, also through its algebra."""

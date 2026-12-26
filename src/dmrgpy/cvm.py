@@ -46,7 +46,7 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
     check_delta(delta)
     correction_vector_maxm(self) # cvm_maxm is checked before any work
     AB = operatornames.str2MO(self,name,i=i,j=j) # resolve operators once
-    A,B = AB[0],AB[1]
+    A,B = symbolic(AB[0]),symbolic(AB[1]) # the terms of toMPO() operators
     if _use_ddmrg(self,A,B): # variational solver (python, v3, julia_live)
         return dynamical_correlator_ddmrg(self,A,B,es=es,delta=delta,
                                           info=info)
@@ -1006,7 +1006,7 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     check_delta(delta)
     es = check_continuation_grid(es)
     tol = cvmexplicit.weight_tolerance(self)
-    pair = operatornames.str2MO(self,name,i=i,j=j)
+    pair = [symbolic(x) for x in operatornames.str2MO(self,name,i=i,j=j)]
     wf = self.get_gs() # the chain's state
     e0 = self.gs_energy()
     xr = np.linspace(np.min(es),np.max(es),CONTINUATION_POINTS)
