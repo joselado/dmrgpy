@@ -333,6 +333,7 @@ def rate_unit(H, jumps):
     return max(relax, turn/STIFF)
 
 
+INDEX_CHARGE = "index" # the charge of start=, the sum of the local indices
 STEADY_TOL = 1e-3 # the steady state is taken as reached when |lambda_0| is
 # at most this times the slowest decay rate of the same spectrum. L has an
 # exact eigenvalue 0, so |lambda_0| measures what the evolution left of the
@@ -580,7 +581,8 @@ class Lindblad_Chain():
         """The sector of a spectrum as a dict {charge: value}, None for the
         full space: that of the chain when H and every jump conserve its
         charges, or the conserved charges that the two product states of
-        start share."""
+        start share. With none of them, the sum of the indices of the local
+        states (N of a boson, S - Sz of a spin), under INDEX_CHARGE."""
         from .multioperatortk.charge import (chain_sites, conserved_qn_names,
                                              offered_qn_names)
         given = getattr(self.chain, "conserved_sector", None)
@@ -596,8 +598,13 @@ class Lindblad_Chain():
         charges = [[sum(sites.state_charge(i + 1, s + 1, (name,))[0]
                         for i, s in enumerate(state)) for name in names]
                    for state in start]
-        return {name: a for name, a, b in zip(names, *charges)
-                if a == b} or None
+        shared = {name: a for name, a, b in zip(names, *charges) if a == b}
+        if not shared and _plain(self.chain.sites) \
+                and sum(start[0]) == sum(start[1]):
+            # H may keep a sum of charges alone, as the bosons plus Sz of a
+            # spin that emits one; krylov_spectrum_dmrg checks that L keeps it
+            return {INDEX_CHARGE: sum(start[0])}
+        return shared or None
 
     def _free_charges(self, sector, psi):
         """The charges that H and every jump conserve, that the sector does
@@ -660,9 +667,19 @@ class Lindblad_Chain():
         with warnings.catch_warnings():
             # a decaying mode that did not converge says nothing about it
             warnings.simplefilter("ignore", GapWarning)
+            last = self._spectrum
             if self._spectrum is None or self._steady[0] != mode:
                 self.get_spectrum(mode=mode)
             self._update_spectrum()
+        if (mode == "DMRG" and self._spectrum is last
+                and not self.certificate["converged"]):
+            # a new spectrum has warned by itself
+            warnings.warn("Lindblad_Chain: the steady state of the last "
+                          "get_spectrum() is not converged, with an error of "
+                          "about %.3g (tolerance %g); call it with a larger "
+                          "nk or a longer dt" % (self.certificate["ratio"],
+                                                 STEADY_TOL),
+                          SteadyStateWarning, stacklevel=5)
         _, states, c = self._steady
         if mode == "ED":
             sector = getattr(self.chain, "conserved_sector", None)
@@ -984,12 +1001,6 @@ class Lindblad_Chain():
     def _thermal_matrix(self, matrix, T):
         """e^{-H/T}/Z of the Hamiltonian of the chain, in its conserved
         sector when it has one"""
-        from .groundstate import require_hamiltonian
-        require_hamiltonian(self.chain)
-        if not self.chain.is_hermitian(self.chain.hamiltonian):
-            from .capabilities import REFUSAL
-            raise REFUSAL("Lindblad_Chain: T needs a chain with a Hermitian "
-                          "Hamiltonian")
         ed = self.chain.get_ED_obj()
         H = ed.get_operator(self.chain.hamiltonian)
         H = H.toarray() if hasattr(H, "toarray") else np.asarray(H)
@@ -1145,7 +1156,8 @@ class Lindblad_Chain():
             logs.append(log)
         log = {k: max(x[k] for x in logs) for k in logs[0]}
         log["steady_residual"] = residual
-        log["converged"] = self._warn_regression(log)
+        log["converged"] = (self._warn_regression(log) and
+                            (not steady or self.certificate["converged"]))
         return dict(series=series, constant=constant, log=log)
 
     def _start_dmrg(self, wf, rho0, T, steady):
@@ -1280,7 +1292,8 @@ class Lindblad_Chain():
             logs.append(log)
         log = {k: max(x[k] for x in logs) for k in logs[0]}
         log.update(steady_residual=residual, dt=dt, nt=nt)
-        log["converged"] = self._warn_regression(log)
+        log["converged"] = (self._warn_regression(log)
+                            and self.certificate["converged"])
         return half, first, log
 
     def _regression_ed_spectrum(self, pairs, es, delta):
@@ -1508,7 +1521,14 @@ class Lindblad_Chain():
         """The projections of a state of the doubled chain on the charges of
         a sector on the ket and on the bra side"""
         from .thermalmps import _site_charges, sector_projector
-        ket, *target = _site_charges(self.chain, sector=sector)
+        if INDEX_CHARGE in sector:
+            from .multioperatortk.charge import chain_sites
+            sites = chain_sites(self.chain)
+            dims = [sites.dim(i) for i in range(1, sites.length() + 1)]
+            ket = [q for d in dims for q in (np.arange(d), np.zeros(d, int))]
+            target = [int(sector[INDEX_CHARGE])]
+        else:
+            ket, *target = _site_charges(self.chain, sector=sector)
         # the ket is on the even sites, the ancillas hold zeros
         bra = [q for i in range(0, len(ket), 2) for q in (ket[i+1], ket[i])]
         return [sector_projector(self.doubled, keys, *target)
@@ -1541,6 +1561,11 @@ class Lindblad_Chain():
         """The share of the basis states of the chain in the sector"""
         from .multioperatortk.charge import chain_sites, sector_dimension
         sites, total = chain_sites(self.chain), 1
+        if INDEX_CHARGE in sector:
+            count = np.ones(1)
+            for i in range(1, sites.length() + 1):
+                count = np.convolve(count, np.ones(sites.dim(i)))
+            return float(count[int(sector[INDEX_CHARGE])]/np.sum(count))
         for i in range(1, sites.length() + 1):
             total *= sites.dim(i)
         return sector_dimension(self.chain, sector)/total

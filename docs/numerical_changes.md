@@ -7764,6 +7764,8 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   the one of the start there. ED warned already.
 - `T=` of a `Lindblad_Chain` whose chain has a non-Hermitian Hamiltonian raises
   NotImplementedError on ED too. It took the Hermitian part.
+- A correlator from a steady state that get_spectrum did not reach warns on every
+  call, and its `info` has converged=False. It had converged=True.
 - The thermal averages on DMRG in a conserved sector warn when `maxm` is too
   small, as they do without a sector. The estimate read the empty states that
   the projection on the sector leaves, so it never warned: on 10 fermions at
