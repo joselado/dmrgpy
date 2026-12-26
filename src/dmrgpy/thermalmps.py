@@ -601,6 +601,8 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     -1: the thermal correlators that a spectral function is made of"""
     if self.get_mode(mode=mode) == "ED":
         kwargs.setdefault("submode", "ED")
+    elif "submode" not in kwargs and "kernel" not in kwargs:
+        kwargs.update(kernel="hodc", hodc_order=1)
     es, out = np.asarray(es, dtype=float), []
     for A, B, s in parts:
         x = es if s > 0 else -es[::-1]

@@ -99,6 +99,9 @@ w, A = fc.get_spectral_function(i=0, T=0.5, delta=0.2, es=np.linspace(-4, 4, 201
 ```
 
 At $T>0$ the frequency $\omega=0$ is the chemical potential that is in $H$.
+The lines of the two spectral functions are Lorentzians of half width `delta`,
+as at $T=0$. On DMRG the KPM gives them to about one per cent of the peak, and
+closer with `sc.kpm_n_scale=2`.
 On a chain of electrons with spin, `i` and `j` of `get_gr` count the modes,
 $2k$ for the up and $2k+1$ for the down electron of site $k$.
 

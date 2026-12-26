@@ -76,3 +76,11 @@ def test_the_submodes_of_a_thermal_state(version):
             assert _off(y, ref) < (1e-2 if submode == "TDZ" else 1e-8)
         assert _off(c.get_dynamical_correlator(submode="TDZ", **kw)[1],
                     ref) < 1e-2
+
+
+def test_the_spectral_functions_have_lorentzian_lines():
+    """The default of DMRG and the one of ED have the same line shape"""
+    f, s = _fermions(3, 5), _spins("python", 4)
+    kw = dict(i=1, es=ES, delta=0.4, T=0.7)
+    for call in (f.get_spectral_function, s.get_spin_spectral_function):
+        assert _off(call(**kw)[1], call(mode="ED", **kw)[1]) < 3e-2

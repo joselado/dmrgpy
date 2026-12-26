@@ -7911,3 +7911,7 @@ the spin does not reach.
   `"TDZ"`, `"TASK"` and `"CVMimag"` on ED, at T=0 too. They raised
   `NotImplementedError`. `"CVMimag"` with `T=` on DMRG runs `"CVM_explicit"` and
   warns.
+- `get_spectral_function` and `get_spin_spectral_function` with `T=` on DMRG give
+  Lorentzian lines of width `delta`, as at T=0 and on ED. The default was the
+  Jackson kernel of the KPM, 0.38 of the peak away on a chain of 5 sites.
+  `submode="KPM"` gives the old numbers.
