@@ -160,10 +160,78 @@ def normal_terms(sites, terms):
     return combine_terms(expand_xy_terms(sites, terms))
 
 
+def moduli(chain, names):
+    """One entry per name: n for a charge defined modulo n (the parity Pf,
+    the clock charge T), 0 for one that adds up as an integer"""
+    return chain_sites(chain).moduli(tuple(names))
+
+
+def modular_names(chain, sector):
+    """The quantities of a sector (a dict, or None) that are fixed modulo n
+    only"""
+    names = tuple(sorted(sector or {}))
+    return tuple(k for k, n in zip(names, moduli(chain, names)) if n)
+
+
+def refuse_modular(chain, what, sector=None):
+    """NotImplementedError when the sector of the chain (or the given one)
+    fixes a charge modulo n, for a method that adds charges as integers"""
+    if sector is None:
+        sector = getattr(chain, "conserved_sector", None)
+    if not sector:
+        return
+    names = modular_names(chain, sector)
+    if names:
+        raise NotImplementedError(
+            "%s is not available in the sector %s, whose charge %s is "
+            "defined modulo n only; clear it with set_conserved_sector(), or "
+            "leave it with promote_to_dense(), which keeps the state"
+            % (what, dict(sector), ", ".join(names)))
+
+
+def modular_string(chain, name, j=1):
+    """exp(2 pi i j Q/n) of a charge Q defined modulo n, as a MultiOperator:
+    the product of the parities F of the fermions for Pf, of Tau^j for the
+    clock charge T"""
+    from ..multioperator import obj2MO
+    out = obj2MO([["Id", 0]])
+    if name == "Pf":
+        from ..fermionicparity import parity_strings
+        ops = parity_strings(chain) if j % 2 else []
+    elif name == "T":
+        ops = [op for op in chain.Tau for _ in range(j % chain.Z)]
+    else:
+        raise ValueError("no string operator for the charge %r" % (name,))
+    for op in ops:
+        out = out*op
+    return out
+
+
+def modular_projector(chain, name, q):
+    """(1/n) sum_j exp(2 pi i j (Q-q)/n), the projector on the charge q of a
+    quantity Q defined modulo n, as a MultiOperator"""
+    n = moduli(chain, (name,))[0]
+    out = 0
+    for j in range(n):
+        c = complex(np.round(np.exp(-2j*np.pi*j*q/n), 15))/n # real for n=2
+        out = out + c*modular_string(chain, name, j)
+    return out
+
+
+def shifted(chain, sector, names, dq, sign=1):
+    """The sector (a dict) that an operator of charge dq on names reaches
+    from a sector, a charge modulo n in 0..n-1"""
+    from ..pyitensor.sites.siteset import wrap
+    names = tuple(names)
+    q = wrap(tuple(sector[k] + sign*x for k, x in zip(names, dq)),
+             moduli(chain, names))
+    return dict(zip(names, (int(x) for x in q)))
+
+
 def offered_qn_names(chain):
     """Every conserved quantity some site of this chain can carry, in a
-    stable order. Empty for a chain with no sector support at all (the
-    parafermion sites)."""
+    stable order, without the ones defined modulo n. Empty for the
+    parafermion sites."""
     from ..pyitensor.sites import offered_qn_names as site_names
     out = []
     for own in site_names(list(chain.sites), chain._site_spins()):
@@ -189,8 +257,10 @@ def terms_charge(sites, terms, names):
     it, whatever the order its products are written in.
     """
     from ..pyitensor.sector import op_charge
+    from ..pyitensor.sites.siteset import wrap
     names = tuple(names)
     zero = tuple(0 for _ in names)
+    mod = sites.moduli(names)
     found = None
     for _, factors in normal_terms(sites, terms):
         total = zero
@@ -200,7 +270,7 @@ def terms_charge(sites, terms, names):
             q = op_charge(sites, opname, site, names)
             if q is None:  # e.g. a surviving Sx: raises and lowers at once
                 return None
-            total = tuple(a + b for a, b in zip(total, q))
+            total = wrap(tuple(a + b for a, b in zip(total, q)), mod)
         if found is None:
             found = total
         elif total != found:
@@ -261,14 +331,17 @@ def sector_dimension(chain, sector):
     target = tuple(int(v) for _, v in items)
     if not names:
         return None  # no sector: the full Hilbert space, not counted here
+    from ..pyitensor.sites.siteset import wrap
     sites = chain_sites(chain)
+    mod = sites.moduli(names)
+    target = wrap(target, mod)
     counts = {tuple(0 for _ in names): 1}
     for i in range(1, sites.length() + 1):
         new = {}
         for partial, c in counts.items():
             for st in range(1, sites.dim(i) + 1):
                 q = sites.state_charge(i, st, names)
-                key = tuple(a + b for a, b in zip(partial, q))
+                key = wrap(tuple(a + b for a, b in zip(partial, q)), mod)
                 new[key] = new.get(key, 0) + c
         counts = new
     return counts.get(target, 0)
@@ -295,6 +368,9 @@ def charge_operator(chain, name):
         if ops is not None and len(ops) > 0:
             return 2 * sum(ops)
         return None
+    if name in chain.get_modular_charge_operators():
+        n = moduli(chain, (name,))[0]
+        return sum(q*modular_projector(chain, name, q) for q in range(1, n))
     return None
 
 
@@ -331,10 +407,11 @@ def _spin_pieces(sites, site, ops, names):
     since the ED of a spin chain knows no S+ and S-"""
     from itertools import product
     from ..pyitensor.sector import op_charge
+    from ..pyitensor.sites.siteset import wrap
     out = []
     for c, m, k in _spin_strings(sites.site_type(site), ops):
         q = op_charge(sites, "S+" if m > 0 else "S-", site, names)
-        q = tuple(abs(m)*x for x in q)
+        q = wrap(tuple(abs(m)*x for x in q), sites.moduli(names))
         phase = 1j if m > 0 else -1j
         for word in product(("Sx", "Sy"), repeat=abs(m)):
             out.append((c*phase**word.count("Sy"), q, word + ("Sz",)*k))
@@ -346,7 +423,9 @@ def _crowded_components(sites, term, names):
     {(charge, factors): coefficient}, or None. The factors of a spin site
     are first one matrix; they commute with those of every other site."""
     from ..pyitensor.sector import op_charge
+    from ..pyitensor.sites.siteset import wrap
     spin, rest, total = {}, (), tuple(0 for _ in names)
+    mod = sites.moduli(names)
     for (name, i) in term[1:]:
         if name == "Id":
             continue
@@ -357,7 +436,7 @@ def _crowded_components(sites, term, names):
         if q is None:
             return None
         rest += ((name, i),)
-        total = tuple(a + b for a, b in zip(total, q))
+        total = wrap(tuple(a + b for a, b in zip(total, q)), mod)
     partial = {(total, rest): complex(term[0])}
     for i in sorted(spin):
         pieces = _spin_pieces(sites, i + 1, spin[i], names)
@@ -366,7 +445,7 @@ def _crowded_components(sites, term, names):
         grown = {}
         for (charge, factors), coef in partial.items():
             for c, q, word in pieces:
-                key = (tuple(a + b for a, b in zip(charge, q)),
+                key = (wrap(tuple(a + b for a, b in zip(charge, q)), mod),
                        factors + tuple((name, i) for name in word))
                 grown[key] = grown.get(key, 0.) + coef*c
         partial = grown
@@ -391,9 +470,11 @@ def charge_components(chain, MO, names):
     """
     from ..multioperator import obj2MO
     from ..pyitensor.sector import _site_has_ladder_ops, op_charge
+    from ..pyitensor.sites.siteset import wrap
     MO = obj2MO(MO)
     sites = chain_sites(chain)
     names = tuple(names)
+    mod = sites.moduli(names)
     zero = tuple(0 for _ in names)
     groups = {}
     for term in MO.op:
@@ -431,7 +512,8 @@ def charge_components(chain, MO, names):
                 for q, pieces in options:
                     for c, native in pieces:
                         grown.append((coef * c, factors + [(native, i)],
-                                      tuple(a + b for a, b in zip(charge, q))))
+                                      wrap(tuple(a + b for a, b in
+                                                 zip(charge, q)), mod)))
             partial = grown
         for coef, factors, charge in partial:
             if coef == 0:
@@ -501,10 +583,12 @@ def homogeneous_pairs(self, A, B, names, caller):
     Sz+2 and an Sz-2 contribution, which is also the physically right
     decomposition.
     """
+    from ..pyitensor.sites.siteset import wrap
+    mod = moduli(self, names)
     dqA = multioperator_charge(self, A, names)
     dqB = multioperator_charge(self, B, names)
     if dqA is not None and dqB is not None:
-        if any(a + b != 0 for a, b in zip(dqA, dqB)):
+        if any(wrap(tuple(a + b for a, b in zip(dqA, dqB)), mod)):
             raise ValueError(
                 "get_dynamical_correlator(%s): the two "
                 "operators change the conserved quantum numbers by %s and "
@@ -522,7 +606,7 @@ def homogeneous_pairs(self, A, B, names, caller):
         raise _indefinite_charge_error("second", names, caller)
     pairs = []
     for q in sorted(parts_B):
-        opposite = tuple(-x for x in q)
+        opposite = wrap(tuple(-x for x in q), mod)
         if opposite in parts_A:
             pairs.append((parts_A[opposite], parts_B[q], q))
     if not pairs:
@@ -546,7 +630,9 @@ def charged_terms(sites, names, terms, dq):
     charge `dq` on the quantum numbers `names`. Raises ValueError naming
     the first term that does not, or a factor with no definite charge."""
     from ..pyitensor.sector import op_charge
-    dq = tuple(int(x) for x in dq)
+    from ..pyitensor.sites.siteset import wrap
+    mod = sites.moduli(names)
+    dq = wrap(tuple(int(x) for x in dq), mod)
     out = normal_terms(sites, terms)
     for coef, factors in out:
         total = tuple(0 for _ in names)
@@ -558,7 +644,7 @@ def charged_terms(sites, names, terms, dq):
                 raise ValueError(
                     "operator \"%s\" at site %d carries no definite %s "
                     "charge" % (name, site, "/".join(names)))
-            total = tuple(a + b for a, b in zip(total, q))
+            total = wrap(tuple(a + b for a, b in zip(total, q)), mod)
         if total != dq:
             raise ValueError(
                 "the term %s changes %s by %s, and the operator it belongs "

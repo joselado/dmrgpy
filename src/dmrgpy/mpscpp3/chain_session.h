@@ -1281,9 +1281,10 @@ class Chain
         std::set<std::string> names;
         for (auto const& q : qns)
             {
-            if (q.first!="Nf" && q.first!="Sz" && q.first!="Nb")
+            if (q.first!="Nf" && q.first!="Sz" && q.first!="Nb"
+                && q.first!="Pf" && q.first!="T")
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: unknown quantum "
-                      "number \"%s\" (known: Nf, Sz, Nb)",q.first));
+                      "number \"%s\" (known: Nf, Sz, Nb, Pf, T)",q.first));
             if (!names.insert(q.first).second)
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: quantum number "
                       "\"%s\" given twice",q.first));
@@ -1301,6 +1302,9 @@ class Chain
             forget_everything_built_on_sites();
             return;
             }
+        if (names.count("Pf") && names.count("Nf"))
+            throw std::invalid_argument("Chain::set_conserved_sector: Nf fixes the "
+                  "fermion parity Pf, so give Nf alone");
         // Every site must conserve something: ITensor has no SiteSet
         // mixing QN-carrying and dense indices, so a request that would
         // leave some site dense is rejected here rather than failing deep
@@ -1311,6 +1315,8 @@ class Chain
         for (size_t k=0;k<site_types_.size();++k)
             {
             auto own = site_qn_names(site_types_.at(k),spins.empty() ? 0 : spins[k]);
+            auto mod = site_modular_name(site_types_.at(k));
+            if (!mod.empty()) own.push_back(mod);
             bool any = false;
             for (auto const& nm : own) if (names.count(nm)) { any = true; offered.insert(nm); }
             if (!any && !can_be_neutral(site_types_.at(k)))
@@ -1324,6 +1330,14 @@ class Chain
             if (!offered.count(nm))
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: no site in this "
                       "chain carries a quantum number named \"%s\"",nm));
+        for (auto const& q : qns)
+            {
+            int m = modulus_of(q.first);
+            if (m>0 && (q.second<0 || q.second>=m))
+                throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: %s "
+                      "is defined modulo %d, so its value is 0 to %d, got %d",
+                      q.first,m,m-1,q.second));
+            }
         // Switch, then check the target is actually reachable -- and roll
         // back if it is not, so a rejected request leaves the chain exactly
         // as it was rather than half-switched into a sector whose every
@@ -8727,8 +8741,18 @@ class Chain
     int
     site_spin(int k) const { return sector_spins_.empty() ? 0 : sector_spins_.at(k); }
 
+    // The modulus of a conserved quantity that is defined modulo n, as the
+    // fermion parity Pf or the clock charge T, and 0 for an additive one
+    int
+    modulus_of(std::string const& name) const
+        {
+        for (int t : site_types_) if (site_modular_name(t)==name) return site_modulus(t);
+        return 0;
+        }
+
     // The charge basis state `st` of site `i` carries, as a plain integer
-    // per conserved quantity (same order as sector_).
+    // per conserved quantity (same order as sector_), 0 to n-1 for one that
+    // is defined modulo n.
     std::vector<int>
     state_charge(int i, int st) const
         {
@@ -8778,9 +8802,13 @@ class Chain
                 smax[i][k] = hi[k] + smax[i+1][k];
                 }
             }
-        std::vector<int> target;
+        std::vector<int> target, mod;
         target.reserve(nq);
-        for (auto const& sq : sector_) target.push_back(sq.second);
+        for (auto const& sq : sector_)
+            {
+            target.push_back(sq.second);
+            mod.push_back(modulus_of(sq.first));
+            }
 
         struct Node { std::vector<int> charge; int prev; int state; };
         std::vector<std::vector<Node>> layers(N+1);
@@ -8799,6 +8827,12 @@ class Chain
                     for (int k=0;k<nq;k++)
                         {
                         partial[k] = node.charge.at(k) + c.at(k);
+                        if (mod[k]>0) // no range to prune with before the end
+                            {
+                            partial[k] %= mod[k];
+                            if (i==N && partial[k]!=target[k]) { ok = false; break; }
+                            continue;
+                            }
                         // can the remaining sites still close the gap?
                         if (partial[k]+smin[i+1][k] > target[k]) { ok = false; break; }
                         if (partial[k]+smax[i+1][k] < target[k]) { ok = false; break; }
@@ -8867,8 +8901,13 @@ class Chain
         {
         int N = sites_.length();
         std::vector<std::string> names;
-        std::vector<int> target;
-        for (auto const& sq : sector_) { names.push_back(sq.first); target.push_back(sq.second); }
+        std::vector<int> target, mod;
+        for (auto const& sq : sector_)
+            {
+            names.push_back(sq.first);
+            target.push_back(sq.second);
+            mod.push_back(modulus_of(sq.first));
+            }
         std::set<std::string> all;
         for (int i=0;i<N;i++)
             for (auto const& nm : site_qn_names(site_types_.at(i),site_spin(i)))
@@ -8876,20 +8915,26 @@ class Chain
         for (auto const& nm : all)
             if (std::find(names.begin(),names.end(),nm)==names.end()) names.push_back(nm);
         int nq = int(names.size());
-        auto full = SpinX(site_types_,all,sector_spins_);
+        mod.resize(nq,0);
+        // the additive charges are read off a site set that conserves all of
+        // them, and one defined modulo n, which may not stand next to them
+        // there, off the site type; parafermion sites have only the latter
+        auto full = all.empty() ? dense_sites_ : SpinX(site_types_,all,sector_spins_);
         std::vector<std::vector<std::vector<int>>> charges(N+1);
         for (int i=1;i<=N;i++)
             for (int st=1;st<=int(dim(full(i)));++st)
                 {
-                auto q = qn(full(i)(st));
+                auto q = all.empty() ? QN() : qn(full(i)(st));
                 std::vector<int> c;
-                for (auto const& nm : names) c.push_back(q.val(nm));
+                for (int k=0;k<nq;k++)
+                    c.push_back(mod[k]>0 ? site_modular_charge(site_types_.at(i-1),st)
+                                         : q.val(names[k]));
                 charges[i].push_back(c);
                 }
-        auto add = [nq](std::vector<int> const& a, std::vector<int> const& b)
+        auto add = [nq,&mod](std::vector<int> const& a, std::vector<int> const& b)
             {
             std::vector<int> c(nq);
-            for (int q=0;q<nq;q++) c[q] = a[q]+b[q];
+            for (int q=0;q<nq;q++) c[q] = mod[q]>0 ? (a[q]+b[q])%mod[q] : a[q]+b[q];
             return c;
             };
         std::vector<std::set<std::vector<int>>> left(N+2);

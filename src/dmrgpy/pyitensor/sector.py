@@ -51,6 +51,12 @@ it, and they cover different failure modes:
     energy cost that self-damps. It also makes the solve well-posed from
     any start state, in-sector or not.
 
+A charge defined modulo n only, as the fermion parity Pf of a chain with
+pairing or the clock charge T of a parafermion chain, adds modulo n
+everywhere (siteset.wrap, Grading.key_mod), and its penalty is
+lambda*(1-P) with P the projector on the charge q, an MPO of bond n
+(_modular_penalty_mpo).
+
 The penalty holds the state, not the bases of its bonds: the dense SVD
 rotates every group of equal singular values across charge blocks, and the
 truncation cuts through the group. So every variational solve ends with
@@ -87,6 +93,7 @@ from .autompo import HTerm
 from .grading import Grading, block_svd
 from .index import Index
 from .mpscontainer import MPO, MPS
+from .sites.siteset import wrap
 from .tensor import ITensor
 
 # Relative tolerance for "this coefficient cancelled exactly", mirroring
@@ -200,18 +207,21 @@ def op_charge(sites, name, site, names):
     so it shifts the charge by q(b)-q(a), and the operator has a definite
     charge only if every nonzero element shifts it the same way. `Sx` on
     Sz-graded spin sites is the standing counterexample -- its nonzero
-    elements raise *and* lower. An identically-zero operator carries no
+    elements raise *and* lower. A charge modulo n (the parity Pf) is
+    compared and returned modulo n, in 0..n-1. An identically-zero operator carries no
     charge at all, exactly as in chain_session.h's op_charge().
     """
     mat = sites.site_type(site).matrix(name)
+    mod = sites.moduli(names)
     found = None
     d = sites.dim(site)
     for a in range(1, d + 1):
         for b in range(1, d + 1):
             if abs(mat[a - 1, b - 1]) < _ELEMENT_TOL:
                 continue
-            delta = tuple(x - y for x, y in zip(sites.state_charge(site, b, names),
-                                                sites.state_charge(site, a, names)))
+            delta = wrap(tuple(x - y for x, y in zip(
+                sites.state_charge(site, b, names),
+                sites.state_charge(site, a, names))), mod)
             if found is None:
                 found = delta
             elif delta != found:
@@ -267,6 +277,7 @@ def sector_terms(sites, sector, terms):
     `sector` is a sorted list of (name, target) pairs.
     """
     names = tuple(k for k, _ in sector)
+    mod = sites.moduli(names)
     out = [t for t in combine_terms(expand_xy_terms(sites, terms))
            if not _vanishes(sites, t[1])]
     for coef, factors in out:
@@ -280,7 +291,7 @@ def sector_terms(sites, sector, terms):
                     "can be built while a sector is set. Write the model with "
                     "S+/S- (or Cdag/C) instead, or clear the sector."
                     % (_sector_string(sector), name, site))
-            total = tuple(a + b for a, b in zip(total, q))
+            total = wrap(tuple(a + b for a, b in zip(total, q)), mod)
         if any(total):
             raise ValueError(
                 "conserved-sector mode (%s): the term %s changes the conserved "
@@ -311,11 +322,13 @@ def sector_state_plan(sites, sector):
     assignments. Transcribed from chain_session.h's sector_state_plan().
     """
     names = tuple(k for k, _ in sector)
-    target = tuple(v for _, v in sector)
+    mod = sites.moduli(names)
+    target = wrap(tuple(v for _, v in sector), mod)
     n, nq = sites.length(), len(names)
 
     # per-suffix reachable charge range, to prune partial sums that can no
-    # longer close the gap
+    # longer close the gap; a charge modulo n has none, and is compared with
+    # its target on the last site
     smin = [[0] * nq for _ in range(n + 2)]
     smax = [[0] * nq for _ in range(n + 2)]
     for i in range(n, 0, -1):
@@ -332,8 +345,9 @@ def sector_state_plan(sites, sector):
         for pi, (charge, _, _) in enumerate(layers[i - 1]):
             for st in range(1, sites.dim(i) + 1):
                 c = sites.state_charge(i, st, names)
-                partial = tuple(a + b for a, b in zip(charge, c))
-                if any(partial[k] + smin[i + 1][k] > target[k]
+                partial = wrap(tuple(a + b for a, b in zip(charge, c)), mod)
+                if any((i == n and partial[k] != target[k]) if mod[k]
+                        else partial[k] + smin[i + 1][k] > target[k]
                         or partial[k] + smax[i + 1][k] < target[k]
                         for k in range(nq)):
                     continue
@@ -362,22 +376,24 @@ def _completion_weights(sites, names, target):
     divided by its largest value (only ratios inside a layer are used), and
     restricted to the partial charges that sites 1..i-1 can reach."""
     n = sites.length()
+    mod = sites.moduli(names)
     charges = [None] + [[sites.state_charge(i, st, names)
                          for st in range(1, sites.dim(i) + 1)]
                         for i in range(1, n + 1)]
     left = [None, {tuple([0]*len(target))}]
     for i in range(1, n + 1):
-        left.append({tuple(a + b for a, b in zip(p, c))
+        left.append({wrap(tuple(a + b for a, b in zip(p, c)), mod)
                      for p in left[i] for c in charges[i]})
     weights = [None]*(n + 2)
-    weights[n + 1] = {tuple(target): 1.0}
+    weights[n + 1] = {wrap(tuple(target), mod): 1.0}
     for i in range(n, 0, -1):
         layer = {}
         nxt = weights[i + 1]
         for p in left[i]:
             w = 0.0
             for c in charges[i]:
-                w += nxt.get(tuple(a + b for a, b in zip(p, c)), 0.0)
+                w += nxt.get(wrap(tuple(a + b for a, b in zip(p, c)), mod),
+                             0.0)
             if w > 0:
                 layer[p] = w
         top = max(layer.values()) if layer else 1.0
@@ -439,6 +455,7 @@ def _uniform_arrangements(sites, sector, k, seed=0):
     out = [list(base)]  # the deterministic plan is always one of them
     if k <= 1:
         return out
+    mod = sites.moduli(names)
     charges, weights = _completion_weights(sites, names, target)
     rng = np.random.RandomState(1234 + int(seed))
     n = sites.length()
@@ -447,7 +464,8 @@ def _uniform_arrangements(sites, sector, k, seed=0):
         plan = []
         for i in range(1, n + 1):
             nxt = weights[i + 1]
-            options = [tuple(a + b for a, b in zip(p, c)) for c in charges[i]]
+            options = [wrap(tuple(a + b for a, b in zip(p, c)), mod)
+                       for c in charges[i]]
             w = np.array([nxt.get(o, 0.0) for o in options])
             st = int(rng.choice(len(w), p=w/w.sum()))
             plan.append(st + 1)
@@ -486,7 +504,8 @@ def _lowest_field_state(sites, sector, field):
     than FIELD_STATE_MAX partial charges in all (long chains with several
     conserved quantities)."""
     names = tuple(k for k, _ in sector)
-    target = tuple(v for _, v in sector)
+    mod = sites.moduli(names)
+    target = wrap(tuple(v for _, v in sector), mod)
     n, nq = sites.length(), len(names)
     q = [[sites.state_charge(i, st, names)
           for st in range(1, sites.dim(i) + 1)] for i in range(1, n + 1)]
@@ -500,9 +519,9 @@ def _lowest_field_state(sites, sector, field):
         layer = {}
         for part, (e, _, _) in layers[-1].items():
             for st, c in enumerate(q[i]):
-                new = tuple(a + b for a, b in zip(part, c))
-                if any(new[k] + lo[i + 1][k] > target[k]
-                       or new[k] + hi[i + 1][k] < target[k]
+                new = wrap(tuple(a + b for a, b in zip(part, c)), mod)
+                if any(not mod[k] and (new[k] + lo[i + 1][k] > target[k]
+                                       or new[k] + hi[i + 1][k] < target[k])
                        for k in range(nq)):
                     continue
                 en = e + float(field[i][st])
@@ -545,7 +564,8 @@ def _lowest_diagonal_state(sites, sector, terms, resolved, spans):
     of products of site functions as well: the Neel state and not a domain."""
     n = sites.length()
     names = tuple(k for k, _ in sector)
-    target = np.array([v for _, v in sector], dtype=np.int64)
+    mod = sites.moduli(names)
+    target = np.array(wrap(tuple(v for _, v in sector), mod), dtype=np.int64)
     q = [np.array([sites.state_charge(i, st, names)
                    for st in range(1, sites.dim(i) + 1)],
                   dtype=np.int64).reshape(sites.dim(i), len(names))
@@ -580,7 +600,7 @@ def _lowest_diagonal_state(sites, sector, terms, resolved, spans):
                 [np.sum(np.abs(m)**2, axis=0).astype(complex) for m in ms],
                 first)
     run = lambda tie: _sweep_diagonal(sites, q, target, lo, hi, ends, tie,
-                                      SWEEP_TIE*scale)
+                                      SWEEP_TIE*scale, mod)
     plan, exact, e = run(ties)
     if not exact and any(ties): # the moves keep more sites open
         bare, exact, low = run([[] for _ in range(n)])
@@ -590,13 +610,15 @@ def _lowest_diagonal_state(sites, sector, terms, resolved, spans):
     return plan, exact
 
 
-def _sweep_diagonal(sites, q, target, lo, hi, ends, ties, step):
+def _sweep_diagonal(sites, q, target, lo, hi, ends, ties, step, mod):
     """The sweep of _lowest_diagonal_state(): q[i] the charges of the states
     of site i, target those of the sector, lo and hi the range that the
     sites from i on can add, ends[i] and ties[i] the terms (c, [(j, f_j)])
     that end at site i, of the energy and of the choice between energies
-    equal to step. Returns the plan, whether it is exact, and its energy."""
+    equal to step, mod the moduli of the charges. Returns the plan, whether it is exact, and its energy."""
     n, names = len(q), range(q[0].shape[1])
+    cyclic = [k for k in names if mod[k]]
+    fixed = [k for k in names if not mod[k]] # the ones with a range
     until = np.arange(n) # the last site that reads the state of a site
     for i in range(n):
         for _, fs in ends[i] + ties[i]:
@@ -618,9 +640,13 @@ def _sweep_diagonal(sites, q, target, lo, hi, ends, ties, step):
         plans = np.concatenate([np.repeat(plans, d, axis=0),
                                 new[:, None].astype(np.int16)], axis=1)
         charge = np.repeat(charge, d, axis=0) + q[i][new]
+        for k in cyclic:
+            charge[:, k] %= mod[k]
         e, tie = np.repeat(e, d), np.repeat(tie, d)
-        ok = np.all((charge + lo[i + 1] <= target)
-                    & (charge + hi[i + 1] >= target), axis=1)
+        ok = np.all(((charge + lo[i + 1] <= target)
+                     & (charge + hi[i + 1] >= target))[:, fixed], axis=1)
+        if i == n - 1:
+            ok &= np.all((charge == target)[:, cyclic], axis=1)
         plans, charge, e, tie = plans[ok], charge[ok], e[ok], tie[ok]
         if len(plans) == 0:
             return None, exact, np.inf
@@ -1030,7 +1056,7 @@ def _compress_product_states(sites, sector, states, coefs, m, cutoff, real):
         code, number = np.unique(number*d + states[:, j], return_inverse=True)
         number = number.reshape(-1)
         parts[j] = (code % d, code // d)
-        charge[j] = g.site_q[j][code % d] + charge[j + 1][code // d]
+        charge[j] = g.reduced(g.site_q[j][code % d] + charge[j + 1][code // d])
     C = np.zeros((1, len(states)), dtype=coefs.dtype)
     C[0, number] = coefs
     arrays, labels, ql = [], [], np.zeros_like(g.target)
@@ -1043,7 +1069,8 @@ def _compress_product_states(sites, sector, states, coefs, m, cutoff, real):
             if j == n - 1:
                 arrays.append(T/np.linalg.norm(T))
                 break
-            rows = (ql[:, None, :] + g.site_q[j][None, :, :]).reshape(a*d, -1)
+            rows = g.reduced(ql[:, None, :] + g.site_q[j][None, :, :]
+                             ).reshape(a*d, -1)
             U, Vh, s, keep, _, rep = block_svd(
                 T.reshape(a*d, r), g._key(rows),
                 g._key(g.target - charge[j + 1]), cutoff=cutoff, maxdim=m,
@@ -1059,7 +1086,9 @@ def _compress_product_states(sites, sector, states, coefs, m, cutoff, real):
 
 def charge_penalty_mpo(sites, sector, lam):
     """lambda * sum_k (Q_k - q_k)^2 as an MPO, where Q_k is the total charge
-    operator of conserved quantity k and q_k its requested target.
+    operator of conserved quantity k and q_k its requested target. A quantity
+    defined modulo n enters as lambda*(1-P_q), P_q the projector on its
+    target (_modular_penalty_mpo).
 
     Exactly zero on the target sector, so it changes nothing about the
     answer there; positive everywhere else, so it costs any amplitude that
@@ -1075,7 +1104,10 @@ def charge_penalty_mpo(sites, sector, lam):
     names = tuple(k for k, _ in sector)
     parts = []
     for k, (name, target) in enumerate(sector):
-        parts.append(_single_charge_penalty_mpo(sites, names, k, target, lam))
+        m = sites.moduli((name,))[0]
+        parts.append(_modular_penalty_mpo(sites, name, m, target, lam) if m
+                     else _single_charge_penalty_mpo(sites, names, k, target,
+                                                     lam))
     if len(parts) == 1:
         return parts[0]
     return sum_many(parts, cutoff=0.0)
@@ -1117,6 +1149,45 @@ def _single_charge_penalty_mpo(sites, names, k, target, lam):
         else:
             arr, inds = W, (links[i - 2], s, s.prime(1), links[i - 1])
         tensors.append(ITensor(inds, arr))
+    mpo = MPO(tensors)
+    mpo.center = 1
+    return mpo
+
+
+def _modular_penalty_mpo(sites, name, m, target, lam):
+    """lambda*(1 - P_q) as an MPO, P_q the projector on the charge q of a
+    quantity Q defined modulo m,
+
+        P_q = (1/m) sum_{j=0}^{m-1} exp(2 pi i j (Q-q)/m),
+
+    so a state of any other charge costs lambda. A quadratic penalty
+    (Q-q)^2 is not periodic: it would lift the states of charge q+m too. Each
+    term of the sum is a product of one diagonal matrix per site (the parity
+    string for m=2), which gives a bond of dimension m. For m=2 the MPO is
+    real, so a real H stays real."""
+    n = sites.length()
+    w = np.exp(2j*np.pi*np.arange(m)/m)
+    w = np.array([complex(round(x.real, 15), round(x.imag, 15)) for x in w])
+    links = [Index(m, tags="Link,l={}".format(i + 1)) for i in range(n - 1)]
+    tensors = []
+    for i in range(1, n + 1):
+        s = sites.si(i)
+        q = np.array([sites.state_charge(i, st, (name,))[0]
+                      for st in range(1, s.dim + 1)])
+        W = np.zeros((m, s.dim, s.dim, m), dtype=complex)
+        for j in range(m):
+            W[j, :, :, j] = np.diag(w[(j*q) % m])
+        if i == 1: # the coefficients, on the first site
+            for j in range(m):
+                W[j] *= -lam/m*w[(-j*target) % m]
+            W[0, :, :, 0] += lam*np.eye(s.dim)
+            W = np.sum(W, axis=0, keepdims=True)
+        if i == n:
+            W = np.sum(W, axis=3, keepdims=True)
+        inds = ([links[i - 2]] if i > 1 else []) + [s, s.prime(1)] \
+            + ([links[i - 1]] if i < n else [])
+        tensors.append(ITensor(tuple(inds),
+                               W.reshape(tuple(ind.dim for ind in inds))))
     mpo = MPO(tensors)
     mpo.center = 1
     return mpo

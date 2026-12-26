@@ -398,7 +398,7 @@ def _block_charges(chain, w):
         N = charge.charge_operator(chain, name)
         if N is not None:
             out.append((name, N, N*N))
-    if "Nf" in names and "Nf" not in fixed and \
+    if "Nf" in names and "Nf" not in fixed and "Pf" not in fixed and \
             not any(name == "Nf" for name, _, _ in out) and \
             all(_conserves(chain, op, PARITY) for op in ops):
         sites = charge.chain_sites(chain)

@@ -159,6 +159,10 @@ below.
   the whole solve it chose, left state and certificate included
   (`test_audit_2026_12_23_hunt5a.py::test_non_hermitian_ground_state_refuses_an_unread_keyword`,
   `::test_best_of_n_non_hermitian_solves`).
+- A charge of a sector may be defined modulo n only (`Pf`, `T`): add charges
+  with `charge.shifted` or `siteset.wrap`, never as plain integers, and keep
+  such a name out of `get_sector_charge_operators`
+  (`test_holes_2026_12_26_sector.py::test_parity_sectors_of_a_paired_chain`).
 - Whatever changes the conserved sector or H drops the ED object
   (`_drop_ED_obj` or `restart()`), since it carries both
   (`test_audit_2026_12_23_gslayer.py::test_ed_leaves_the_sector_with_promote_to_dense`).

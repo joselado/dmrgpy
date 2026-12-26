@@ -14,6 +14,7 @@ class Z2Site(SiteType):
     shift, Tau the clock diag(1,-1), both their own adjoints."""
     dim = 2
     _states = {"0": 1, "1": 2}
+    _MODQN = {"T": (2, (0, 1))}
     _OPS = {
         "N": build_matrix(2, [(2, 2, 1)]),
         "Sig": build_matrix(2, [(1, 2, 1), (2, 1, 1)]),
@@ -28,6 +29,7 @@ class Z2Site(SiteType):
 class Z3Site(SiteType):
     dim = 3
     _states = {"0": 1, "1": 2, "2": 3}
+    _MODQN = {"T": (3, (0, 1, 2))}
     _OPS = {
         "N": build_matrix(3, [(2, 2, 1), (3, 3, 2)]),
         "Sig": build_matrix(3, [(1, 3, 1), (2, 1, 1), (3, 2, 1)]),
@@ -51,6 +53,7 @@ class Z3Site(SiteType):
 class Z4Site(SiteType):
     dim = 4
     _states = {"0": 1, "1": 2, "2": 3, "3": 4}
+    _MODQN = {"T": (4, (0, 1, 2, 3))}
     _OPS = {
         "N": build_matrix(4, [(2, 2, 1), (3, 3, 2), (4, 4, 3)]),
         "Sig": build_matrix(4, [(1, 4, 1), (2, 1, 1), (3, 2, 1), (4, 3, 1)]),

@@ -60,8 +60,7 @@ def channels(self, name):
 
 
 def _target(self, names, dq):
-    sector = dict(self.conserved_sector)
-    return {k: int(sector[k]) + int(d) for k, d in zip(names, dq)}
+    return chargetk.shifted(self, self.conserved_sector, names, dq)
 
 
 def _window_key(self, target, mode):

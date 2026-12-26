@@ -35,6 +35,10 @@ class Parafermionic_Chain(Many_Body_Chain):
             self.Dis.append(t)
         self.Psid = [o.get_dagger() for o in self.Psi]
         self.Chid = [o.get_dagger() for o in self.Chi]
+    def get_modular_charge_operators(self):
+        """The clock charge sum_i N_i modulo Z, that of the symmetry
+        prod_i Tau_i"""
+        return {"T":(self.Z,sum(self.N))}
     def get_ED_obj(self):
         """Return the associated ED object"""
         # Same has_ED_obj/ED_obj caching protocol every other chain class
@@ -47,9 +51,7 @@ class Parafermionic_Chain(Many_Body_Chain):
             return self.ED_obj # return the stored object
         from .pyparafermion import parafermion
         obj = parafermion.Parafermion_Chain(self)
-        self._apply_sector_to_ed(obj) # conserved sector, if any (there is
-            # none for parafermions -- get_sector_charge_operators raises
-            # -- so this is a no-op kept for consistency with the others)
+        self._apply_sector_to_ed(obj) # conserved sector, if any
         self.ED_obj = obj # store the object
         self.has_ED_obj = True # set to True
         return self.ED_obj

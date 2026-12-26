@@ -13,7 +13,8 @@ The form of the tensors
 -----------------------
 Charges are the integer keys of grading.Grading (several conserved
 quantities packed in one integer, linear, so a sum of charges is a sum of
-keys). A bond j carries a dict {Q: dim}: the dimension of the block of
+keys, modulo grading.key_mod when a quantity is defined modulo n, as the
+parity Pf: the argument mod of the functions here, 0 for none). A bond j carries a dict {Q: dim}: the dimension of the block of
 left charge Q. A site tensor is stored per local basis state s,
 
     A[(qa, s)] = matrix (dim of qa on the left bond, dim of qa+q_s on the
@@ -103,6 +104,8 @@ of H|psi> mixed in, as the noise term of ITensor's dmrg() does
 (_mixed_split, MIX_WEIGHT). A chain with no such term does not take it.
 """
 
+from math import gcd, prod
+
 import numpy as np
 
 from . import backend as bk
@@ -184,9 +187,10 @@ class BlockMPO:
     sites[i-1]: {(qa, qb): (w, ts)} for site i, where w[a, b, t, s] is the
     operator <t|op_ab|s> (t out, s in) that takes channel a of the group qa
     of bond i-1 to channel b of the group qb of bond i, and ts the (t, s)
-    pairs where it is not zero."""
+    pairs where it is not zero. mod is the modulus of the charges."""
 
-    def __init__(self, groups, sites, real=False):
+    def __init__(self, groups, sites, real=False, mod=0):
+        self.mod = mod
         self.groups = groups
         self.sites = sites
         self.n = len(sites)
@@ -236,7 +240,12 @@ def _machine_arrays(ampo):
     return Ws
 
 
-def _read_charges(Ws, site_keys):
+def _wrap(key, mod):
+    """A sum of charge keys modulo mod, as it is for mod=0"""
+    return key % mod if mod else key
+
+
+def _read_charges(Ws, site_keys, mod=0):
     """The charge of every channel, read off the nonzero entries, with the
     channels that carry nothing removed (Ws is changed in place). Returns
     charges[k] for the bonds k = 0..n. Raises NotBlockable when a channel
@@ -247,7 +256,7 @@ def _read_charges(Ws, site_keys):
     for i in range(n):
         W, qa, qs = Ws[i], charges[-1], site_keys[i]
         a_i, s_i, t_i, b_i = np.nonzero(W != 0) # W[a, in, out, b]
-        q = qa[a_i] + qs[t_i] - qs[s_i]
+        q = _wrap(qa[a_i] + qs[t_i] - qs[s_i], mod)
         nb = W.shape[3]
         qb = np.zeros(nb, dtype=np.int64)
         alive = np.zeros(nb, dtype=bool)
@@ -268,7 +277,7 @@ def _read_charges(Ws, site_keys):
     return charges
 
 
-def _compress(Ws, charges, site_keys, cutoff, maxdim, real=False):
+def _compress(Ws, charges, site_keys, cutoff, maxdim, real=False, mod=0):
     """to_mpo's two sweeps, block by block: an exact left-canonicalizing
     sweep, then a return sweep that cuts each bond by svd._truncate with
     cutoff and maxdim. Every factorization is grading.block_svd inside the
@@ -285,8 +294,8 @@ def _compress(Ws, charges, site_keys, cutoff, maxdim, real=False):
     for k in range(n - 1):
         A, d, _, B = Ws[k].shape
         qs = site_keys[k]
-        rq = (charges[k][:, None, None] - qs[None, :, None]
-              + qs[None, None, :]).reshape(-1)
+        rq = _wrap(charges[k][:, None, None] - qs[None, :, None]
+                   + qs[None, None, :], mod).reshape(-1)
         U, Vh, s, keep, _, rep = block_svd(Ws[k].reshape(A*d*d, B), rq,
                                            charges[k + 1])
         U, Vh = cast(U), cast(Vh)
@@ -297,8 +306,8 @@ def _compress(Ws, charges, site_keys, cutoff, maxdim, real=False):
     for k in range(n - 1, 0, -1):
         A, d, _, B = Ws[k].shape
         qs = site_keys[k]
-        cq = (qs[:, None, None] - qs[None, :, None]
-              + charges[k + 1][None, None, :]).reshape(-1)
+        cq = _wrap(qs[:, None, None] - qs[None, :, None]
+                   + charges[k + 1][None, None, :], mod).reshape(-1)
         U, Vh, s, keep, lost, rep = block_svd(Ws[k].reshape(A, d*d*B),
                                               charges[k], cq, cutoff=cutoff,
                                               maxdim=maxdim)
@@ -337,14 +346,15 @@ def block_mpo(ampo, grading, cutoff=0.0, maxdim=None):
         ampo = scaled
     site_keys = [grading._key(q) for q in grading.site_q]
     Ws = _machine_arrays(ampo)
-    charges = _read_charges(Ws, site_keys)
+    mod = grading.key_mod
+    charges = _read_charges(Ws, site_keys, mod)
     if len(Ws) > 1 and (cutoff > 0.0 or maxdim):
         f = _bond_cutoff_factor(ampo)
         if f < 1.0 and cutoff > 0.0:
             cutoff = min(cutoff, max(cutoff*f, MPO_CUTOFF_FLOOR))
         real = not any(np.any(W.imag != 0) for W in Ws)
-        _compress(Ws, charges, site_keys, cutoff, maxdim, real)
-        charges = _read_charges(Ws, site_keys) # the same, and a check
+        _compress(Ws, charges, site_keys, cutoff, maxdim, real, mod)
+        charges = _read_charges(Ws, site_keys, mod) # the same, and a check
     if up != 1.0:
         Ws[0] = Ws[0]*(1.0/up)
     real = not any(np.any(W.imag != 0) for W in Ws)
@@ -368,35 +378,37 @@ def block_mpo(ampo, grading, cutoff=0.0, maxdim=None):
                                                dtype=dt), ts)
         sites.append(blocks)
     groups = [{q: len(ix) for q, ix in g.items()} for g in idx]
-    return BlockMPO(groups, sites, real)
+    return BlockMPO(groups, sites, real, mod)
 
 # -- layouts of the fused views ---------------------------------------------
 
-def _left_layout(bond, qs):
+def _left_layout(bond, qs, mod=0):
     """{Q: (pos, total)} for the left-fused view of a site with left bond
     `bond` ({q: dim}) and site charges qs: pos[(qa, s)] = (offset, dim)."""
     lay = {}
     for qa in sorted(bond):
         da = bond[qa]
         for s, q in enumerate(qs):
-            ent = lay.get(qa + q)
+            Q = _wrap(qa + q, mod)
+            ent = lay.get(Q)
             if ent is None:
-                ent = lay[qa + q] = [{}, 0]
+                ent = lay[Q] = [{}, 0]
             ent[0][(qa, s)] = (ent[1], da)
             ent[1] += da
     return lay
 
 
-def _right_layout(bond, qs):
+def _right_layout(bond, qs, mod=0):
     """{Q: (pos, total)} for the right-fused view of a site with right bond
     `bond`: pos[(s, qb)] = (offset, dim), Q = qb - q_s."""
     lay = {}
     for s, q in enumerate(qs):
         for qb in sorted(bond):
             db = bond[qb]
-            ent = lay.get(qb - q)
+            Q = _wrap(qb - q, mod)
+            ent = lay.get(Q)
             if ent is None:
-                ent = lay[qb - q] = [{}, 0]
+                ent = lay[Q] = [{}, 0]
             ent[0][(s, qb)] = (ent[1], db)
             ent[1] += db
     return lay
@@ -406,9 +418,11 @@ def _right_layout(bond, qs):
 
 class _BlockState:
     """An MPS in block form: bonds[j] = {Q: dim} for j = 0..n, and
-    A[i] = {(qa, s): matrix} for i = 1..n (A[0] unused)."""
+    A[i] = {(qa, s): matrix} for i = 1..n (A[0] unused). mod is the
+    modulus of the charges."""
 
-    def __init__(self, n, qs, bonds, A, dtype):
+    def __init__(self, n, qs, bonds, A, dtype, mod=0):
+        self.mod = mod
         self.n, self.qs, self.bonds, self.A = n, qs, bonds, A
         self.dtype = dtype
 
@@ -604,9 +618,11 @@ class _Sweeper:
         # right can make, for _mixed_split
         left, right = [{0}], [{tq}]
         for i in range(1, n + 1):
-            left.append({Q + q for Q in left[-1] for q in st.qs[i]})
+            left.append({_wrap(Q + q, st.mod)
+                         for Q in left[-1] for q in st.qs[i]})
         for i in range(n, 0, -1):
-            right.append({Q - q for Q in right[-1] for q in st.qs[i]})
+            right.append({_wrap(Q - q, st.mod)
+                          for Q in right[-1] for q in st.qs[i]})
         self.allowed = [a & b for a, b in zip(left, right[::-1])]
 
     def operators(self, i, layL, layR):
@@ -638,16 +654,16 @@ class _Sweeper:
 
     def _lw(self, i, layL):
         """sum_a L[a] x W_i[a, b] on the left-fused rows of site i."""
-        qs = self.st.qs[i]
+        qs, mod = self.st.qs[i], self.st.mod
         return self._fused(self.L[i - 1], self.H.terms("L", i), layL,
-                           lambda q, s: (q + qs[s], (q, s)),
+                           lambda q, s: (_wrap(q + qs[s], mod), (q, s)),
                            lambda q, t: (q, t))
 
     def _rw(self, j, layR):
         """sum_c W_j[b, c] x R[c] on the right-fused columns of site j."""
-        qs = self.st.qs[j]
+        qs, mod = self.st.qs[j], self.st.mod
         return self._fused(self.R[j], self.H.terms("R", j), layR,
-                           lambda q, s: (q - qs[s], (s, q)),
+                           lambda q, s: (_wrap(q - qs[s], mod), (s, q)),
                            lambda q, t: (t, q))
 
     def _fused(self, env, terms, lay, ket, bra):
@@ -657,7 +673,7 @@ class _Sweeper:
         next to the block q, bra(q, t) the place of t."""
         xp = bk.xp()
         host = not bk.is_device()
-        dt = self._dtype()
+        dt, mod = self._dtype(), self.st.mod
         out = {}
         for (qe, q), E in env.items():
             flat = None
@@ -665,10 +681,11 @@ class _Sweeper:
                 C = None
                 for k, (t, s) in enumerate(ts):
                     Q, key = ket(q, s)
-                    entK, entB = lay.get(Q), lay.get(Q + qb)
+                    entK, entB = lay.get(Q), lay.get(_wrap(Q + qb, mod))
                     if entK is None or entB is None:
                         continue
-                    pk, pb = entK[0].get(key), entB[0].get(bra(q + qe, t))
+                    pk = entK[0].get(key)
+                    pb = entB[0].get(bra(_wrap(q + qe, mod), t))
                     if pk is None or pb is None:
                         continue
                     if C is None:
@@ -690,34 +707,32 @@ class _Sweeper:
     def extend_right(self, j):
         """R[j-1] from R[j] and the right-orthonormal site j."""
         st = self.st
-        layR = _right_layout(st.bonds[j], st.qs[j])
+        layR = _right_layout(st.bonds[j], st.qs[j], st.mod)
         RW = self._rw(j, layR)
         V = {Q: st.right_fused(j, Q, layR) for Q in st.bonds[j - 1]
              if Q in layR}
         self.R[j - 1] = self._project_right(RW, V)
 
-    @staticmethod
-    def _project_right(RW, V):
+    def _project_right(self, RW, V):
         out = {}
         for (qb, Q), M in RW.items():
-            Vk, Vb = V.get(Q), V.get(Q + qb)
+            Vk, Vb = V.get(Q), V.get(_wrap(Q + qb, self.st.mod))
             if Vk is None or Vb is None:
                 continue
             out[(qb, Q)] = (Vb.conj() @ M) @ Vk.T
         return out
 
-    @staticmethod
-    def _project_left(LW, U):
+    def _project_left(self, LW, U):
         out = {}
         for (qb, Q), M in LW.items():
-            Uk, Ub = U.get(Q), U.get(Q + qb)
+            Uk, Ub = U.get(Q), U.get(_wrap(Q + qb, self.st.mod))
             if Uk is None or Ub is None:
                 continue
             out[(qb, Q)] = (Ub.conj().T @ M) @ Uk
         return out
 
     @staticmethod
-    def _heff_views(LW, RW, space):
+    def _heff_views(LW, RW, space, mod=0):
         """_heff without copies of the environments and without writes in
         place, so also for a device array."""
         xp = bk.xp()
@@ -730,7 +745,7 @@ class _Sweeper:
         terms = []
         for (qb, Q), lw in LW.items():
             rw = RW.get((qb, Q))
-            Qp = Q + qb
+            Qp = _wrap(Q + qb, mod)
             if rw is None or Q not in offs or Qp not in offs:
                 continue
             nb, rB, rK = lw.shape
@@ -762,17 +777,17 @@ class _Sweeper:
         dmrg._local_ground_state_penalized."""
         xp = bk.xp()
         st = self.st
-        layL = _left_layout(st.bonds[i - 1], st.qs[i])
-        layR = _right_layout(st.bonds[i + 1], st.qs[i + 1])
+        layL = _left_layout(st.bonds[i - 1], st.qs[i], st.mod)
+        layR = _right_layout(st.bonds[i + 1], st.qs[i + 1], st.mod)
         space = [(Q, layL[Q][1], layR[Q][1]) for Q in sorted(layL)
                  if Q in layR]
         LW, RW = self.operators(i, layL, layR)
         # a plain solve takes two or three products, too few to pay for the
         # contiguous copies of _heff
         if penalty is None or bk.is_device():
-            matvec, offs, dim = self._heff_views(LW, RW, space)
+            matvec, offs, dim = self._heff_views(LW, RW, space, st.mod)
         else:
-            matvec, offs, dim = _heff(LW, RW, space, st.dtype)
+            matvec, offs, dim = _heff(LW, RW, space, st.dtype, st.mod)
 
         def unflatten(x):
             return {Q: x[o:o + r*c].reshape(r, c)
@@ -860,7 +875,7 @@ class _Sweeper:
                 X = xp.transpose(w @ M, (1, 0, 2)).reshape(w.shape[1], -1)
             else:
                 X = (M @ xp.transpose(w, (0, 2, 1))).reshape(-1, w.shape[1])
-            out.setdefault(qb, {})[Q + qb] = X
+            out.setdefault(qb, {})[_wrap(Q + qb, self.st.mod)] = X
         return list(out.values())
 
     def update(self, i, mats, layL, layR, LW, RW, cutoff, maxdim, direction,
@@ -901,7 +916,7 @@ class _Sweeper:
         return truncerr
 
 
-def _heff(left, right, space, dtype=complex):
+def _heff(left, right, space, dtype=complex, mod=0):
     """(matvec, {Q: (offset, rows, cols)}, dim) of
     (H M)[Q + qb] = sum_b left[(qb, Q)][b] M[Q] right[(qb, Q)][b]^T
     on the blocks [(Q, rows, cols)] of space, flattened one after the
@@ -913,11 +928,12 @@ def _heff(left, right, space, dtype=complex):
     terms = []
     for (qb, Q), lw in left.items():
         rw = right.get((qb, Q))
-        if rw is None or Q not in offs or Q + qb not in offs:
+        Qp = _wrap(Q + qb, mod)
+        if rw is None or Q not in offs or Qp not in offs:
             continue
         nb, rB, rK = lw.shape
         cB, cK = rw.shape[1:]
-        o, op = offs[Q][0], offs[Q + qb][0]
+        o, op = offs[Q][0], offs[Qp][0]
         terms.append((slice(o, o + rK*cK), slice(op, op + rB*cB),
                       (rK, cK), (rK*nb, cB), (rB, cB),
                       lw.transpose(1, 2, 0).reshape(rB, rK*nb),
@@ -953,7 +969,7 @@ class _Overlap:
             b, E = self.psi.A[i].get((qa, s)), self.L[i - 1].get(qa)
             if b is None or E is None:
                 continue
-            Q = qa + self.psi.qs[i][s]
+            Q = _wrap(qa + self.psi.qs[i][s], self.psi.mod)
             y = a.conj().T @ (E @ b)
             out[Q] = y if Q not in out else out[Q] + y
         self.L[i] = out
@@ -962,7 +978,7 @@ class _Overlap:
         out = {}
         for (qa, s), a in self.phi.A[j].items():
             b = self.psi.A[j].get((qa, s))
-            E = self.R[j].get(qa + self.psi.qs[j][s])
+            E = self.R[j].get(_wrap(qa + self.psi.qs[j][s], self.psi.mod))
             if b is None or E is None:
                 continue
             y = a.conj() @ (E @ b.T)
@@ -1010,17 +1026,14 @@ class _Overlap:
 
 def _decode(grading, key):
     """The label tuple of a charge key (grading._key inverted)."""
-    nq = len(grading.names)
-    if nq == 1:
-        return (int(key),)
-    base = int(grading._strides[1])
-    h = base//2
-    key = int(key)
-    out = []
-    for _ in range(nq):
-        d = ((key + h) % base) - h
-        out.append(d)
-        key = (key - d)//base
+    base, h = grading._base, grading._base//2
+    key, out = int(key), [0]*len(grading.names)
+    for k in grading._order: # the last digit is that of a charge modulo n
+        if grading.moduli[k]:
+            out[k] = key % grading.moduli[k]
+            break
+        out[k] = ((key + h) % base) - h
+        key = (key - out[k])//base
     return tuple(out)
 
 
@@ -1053,13 +1066,13 @@ def from_dense(psi, grading, dtype):
         blocks = {}
         for qa, ia in groups[i - 1].items():
             for s, q in enumerate(qs[i]):
-                ib = groups[i].get(qa + q)
+                ib = groups[i].get(grading.wrap_key(qa + q))
                 if ib is None:
                     continue
                 blk = arr[ia[:, None], s, ib[None, :]]
                 blocks[(qa, s)] = xp.asarray(blk, dtype=dtype)
         A.append(blocks)
-    return _BlockState(n, qs, bonds, A, dtype), phys
+    return _BlockState(n, qs, bonds, A, dtype, grading.key_mod), phys
 
 
 def to_dense(st, phys, grading):
@@ -1090,7 +1103,7 @@ def to_dense(st, phys, grading):
                 blk = st.A[i].get((Q, s))
                 if blk is None:
                     continue
-                ob, db = offR[Q + q]
+                ob, db = offR[_wrap(Q + q, st.mod)]
                 arr = bk.setblock(arr, (slice(o, o + d), s, slice(ob, ob + db)),
                                   blk)
         inds = ([links[i - 1]] if i > 1 else []) + [phys[i]] \
@@ -1107,7 +1120,7 @@ def _right_canonicalize(st):
     site 1, dropping directions of zero weight (exact, no truncation)."""
     xp = bk.xp()
     for j in range(st.n, 1, -1):
-        layR = _right_layout(st.bonds[j], st.qs[j])
+        layR = _right_layout(st.bonds[j], st.qs[j], st.mod)
         mats = {Q: st.right_fused(j, Q, layR) for Q in st.bonds[j - 1]
                 if Q in layR}
         U, S, Vh, keep, _ = _block_split(mats, 0.0, None)
@@ -1115,7 +1128,7 @@ def _right_canonicalize(st):
         US = {Q: U[Q]*S[Q][None, :] for Q in U}
         A = {}
         for (qa, s), blk in st.A[j - 1].items():
-            X = US.get(qa + st.qs[j - 1][s])
+            X = US.get(_wrap(qa + st.qs[j - 1][s], st.mod))
             if X is not None:
                 A[(qa, s)] = blk @ X
         st.A[j - 1] = A
@@ -1361,10 +1374,10 @@ def _is_move(parts, dims):
 
 
 def _image_preimages(gens):
-    """A Z-basis of the lattice the integer vectors of gens span, as the
-    preimages of its vectors: gens is [(vector, preimage)] with preimage a
-    sparse integer vector (a dict), and the vectors of the returned
-    preimages are linearly independent and span what gens span. Integer
+    """A Z-basis of the lattice the integer vectors of gens span, as
+    [(vector, preimage)] in echelon form: gens is [(vector, preimage)] with
+    preimage a sparse integer vector (a dict), and the returned vectors are
+    linearly independent and span what gens span. Integer
     row reduction with the moves of _Lattice.add."""
     from ..vevtk.mettsvev import _comb, _egcd
     rows = {}
@@ -1390,7 +1403,7 @@ def _image_preimages(gens):
                          _comb(x, rp, y, p))
             v = [(b//g)*s - (a//g)*t for s, t in zip(rv, v)]
             p = _comb(b//g, rp, -(a//g), p)
-    return [p for _, p in rows.values()]
+    return list(rows.values())
 
 
 def extra_charge(sites, sector, ampo):
@@ -1418,10 +1431,20 @@ def extra_charge(sites, sector, ampo):
     elements do not cancel (_is_move). A symmetry that mixes basis states
     of equal sector charge on a site is not of this form and is not seen;
     such a symmetry is not diagonal in the product states the start sums,
-    so each of them has weight in every one of its sectors."""
+    so each of them has weight in every one of its sectors.
+
+    A charge Q_m of the sector that is defined modulo m has no preimage to
+    add, since m times it is in the kernel. With V the preimages of the
+    additive charges alone, Z^dim/(kernel + V) is the image of the kernel of
+    the additive charges in Z_m, of some order r, and L is the kernel exactly
+    when L + V has the index r in Z^dim: with pairing and Pf fixed there is
+    nothing left, and an H that conserves Nf leaves its U(1)."""
     from ..vevtk.mettsvev import _Lattice
     from .mpobuilder import _resolve_terms
-    names = tuple(k for k, _ in sector)
+    # the additive charges first, and one charge modulo m last
+    names = [k for k, _ in sector]
+    names.sort(key=lambda k: sites.moduli((k,))[0] > 0)
+    m = sites.moduli(names[-1:])[0] if names else 0
     n = sites.length()
     dims = [sites.dim(k) for k in range(1, n + 1)]
     index, dim = [], 0
@@ -1458,9 +1481,20 @@ def extra_charge(sites, sector, ampo):
             q = sites.state_charge(k + 1, c + 1, names)
             gens.append((tuple(x - y for x, y in zip(q, q0)),
                          {index[k][c]: 1}))
-    for u in _image_preimages(gens):
-        L.add(u)
-    return L.character()
+    order, last = 1, None
+    for vec, u in _image_preimages(gens):
+        if m and not any(vec[:-1]): # only the charge modulo m
+            order, last = m//gcd(m, vec[-1]), u
+        else:
+            L.add(u)
+    if order == 1:
+        return L.character()
+    index = prod(r[p] for p, r in L.rows.items())
+    if len(L.rows) == dim and index == order:
+        return None
+    left = L.character()
+    L.add(last)
+    return L.character() or left
 
 
 def _no_extra_charge(chain):

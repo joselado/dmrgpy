@@ -7489,3 +7489,13 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   `"python"`. It raised NotImplementedError. The curve is within 4e-3 of the
   peak of the exact one on its windows at `kpm_scale` 0.7 and 0.8 on 8 sites
   (`tests/test_kpm_sector_charged.py`). ED still raises.
+
+## Sectors of a charge modulo n, 2026-12-26
+
+- `set_conserved_sector(Pf=0)` or `(Pf=1)` fixes the fermion parity of a chain
+  with pairing, alone or with `Sz`, and `set_conserved_sector(T=q)` the clock
+  charge of a parafermion chain, on v3, `"python"` and ED. Both raised
+  ValueError. v2 and `julia_live` raise NotImplementedError
+  (`tests/test_holes_2026_12_26_sector.py`).
+- `submode="SECTOR"` on a chain whose H conserves no other charge takes these
+  sectors by itself. It raised ValueError.

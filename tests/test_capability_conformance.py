@@ -96,6 +96,17 @@ def p_sector(b):
     return np.array([sc.gs_energy(), sc.vev(sztot)])
 
 
+def p_sector_modular(b):
+    fc = _fermion(b)
+    pair = sum((fc.C[i]*fc.C[i+1] for i in range(N-1)), 0)
+    fc.set_hamiltonian(fc.hamiltonian + 0.4*(pair + pair.get_dagger()))
+    out = []
+    for parity in (0, 1):
+        fc.set_conserved_sector(Pf=parity)
+        out += [fc.gs_energy(), fc.vev(fc.N[0]*fc.N[1])]
+    return np.array(out)
+
+
 def p_charge_gap(b):
     fc = _fermion(b)
     out = [fc.get_charge_gap()]
@@ -665,6 +676,7 @@ PROBES = {
     "gs.cbe": Probe(p_gs_cbe),
     "excited.penalty": Probe(p_excited, tol=1e-5),
     "sector": Probe(p_sector),
+    "sector.modular": Probe(p_sector_modular),
     "gap.charge": Probe(p_charge_gap),
     "gs.bond_ramp": Probe(p_bond_ramp),
     "algebra.applyinverse": Probe(p_applyinverse, tol=1e-5),

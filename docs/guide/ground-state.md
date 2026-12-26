@@ -199,7 +199,25 @@ fc.set_conserved_sector()              # back to the full Hilbert space
 The available charges are `Nf` for spinless fermions, `Sz` for spins, both
 for spinful fermions, and `Nb` for bosons. A chain of spins and bosons takes
 `Nb`, and a chain of spins and fermions `Nf`, each alone or together with
-`Sz`. Alone it serves a Kondo chain in a transverse field, for example. Parafermion chains have none.
+`Sz`. Alone it serves a Kondo chain in a transverse field, for example.
+
+Two charges are conserved only modulo a number. With pairing the number of
+fermions is not conserved, but its parity is. It is `Pf`, 0 for an even and 1
+for an odd number, and it can go together with `Sz`. On a parafermion chain
+the charge is `T`, the sum of the clock variables modulo $N$, from 0 to $N-1$.
+For a Kitaev chain the difference between the two parities is the energy of
+the lowest state inside the gap:
+
+```python
+kc = fermionchain.Fermionic_Chain(n)
+h = sum(-kc.Cdag[i]*kc.C[i+1] + 0.5*kc.C[i]*kc.C[i+1] for i in range(n-1))
+kc.set_hamiltonian(h + h.get_dagger() + 0.5*sum(kc.N))
+e = []
+for parity in (0, 1):
+    kc.set_conserved_sector(Pf=parity)
+    e.append(kc.gs_energy())
+print(e[1] - e[0])                     # close to 0: two Majorana end modes
+```
 
 With sectors we compute the addition spectrum $E_0(N)$, the
 [charge gap](excited-states.md#gap-to-another-particle-number), and the

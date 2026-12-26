@@ -74,9 +74,11 @@ def _sector_trace(chain,arrays):
     of the chain, from its site arrays (left link, bra, ket, right link):
     one left environment per charge of the sites passed so far"""
     import numpy as np
-    from .charge import chain_sites
+    from .charge import chain_sites,moduli
+    from ..pyitensor.sites.siteset import wrap
     items = sorted(chain.conserved_sector.items())
     names = tuple(name for name,_ in items)
+    mod = moduli(chain,names)
     sites = chain_sites(chain)
     envs = {(0,)*len(names):np.ones((1,),dtype=np.complex128)}
     for i,W in enumerate(arrays,1):
@@ -84,7 +86,7 @@ def _sector_trace(chain,arrays):
         for s in range(W.shape[1]):
             dq = sites.state_charge(i,s+1,names)
             for q,v in envs.items():
-                k = tuple(a+b for a,b in zip(q,dq))
+                k = wrap(tuple(a+b for a,b in zip(q,dq)),mod)
                 x = v@W[:,s,s,:]
                 new[k] = new[k]+x if k in new else x
         envs = new

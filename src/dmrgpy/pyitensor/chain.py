@@ -1278,7 +1278,8 @@ class Chain:
                       maxdim=self.mpomaxm if maxdim is None else maxdim)
 
     def _penalty_mpo(self, lam=None):
-        """lambda*sum_k (Q_k-q_k)^2 for the current sector, cached. The
+        """lambda*sum_k (Q_k-q_k)^2 for the current sector, with 1 minus
+        the projector for a charge modulo n, cached. The
         default strength, with no set_sector_penalty(), is terms_scale of
         the Hamiltonian the session holds; set_hamiltonian() drops the
         cached MPO when that scale changes, so the strength is the one of
@@ -1319,8 +1320,9 @@ class Chain:
         return self._solve_H_cache
 
     def _sector_deviation(self, wf):
-        """<(Q-q)^2> for a normalized state: 0 in the sector, positive
-        outside it."""
+        """<(Q-q)^2> for a normalized state, and the weight outside the
+        sector for a charge modulo n: 0 in the sector, positive outside
+        it."""
         if self._probe is None:
             self._probe = self._penalty_mpo(lam=1.0)
         psi = wf.copy()
@@ -3793,8 +3795,8 @@ class Chain:
         grading = self._grading_for(sector)
         self._check_wf_sites(wf, "apply_charged_terms")
         names = grading.names
-        dq = tuple(int(t) - int(q) for t, (_, q) in
-                   zip(grading.target[0], self.sector))
+        dq = tuple(grading.reduced(
+            grading.target - [[int(q) for _, q in self.sector]])[0].tolist())
         for coef, factors in terms:
             total = [0]*len(names)
             for name, site in factors:
@@ -3805,6 +3807,7 @@ class Chain:
                         "carries no definite charge; split it into parts of "
                         "definite charge first" % (name, site))
                 total = [a + b for a, b in zip(total, q)]
+            total = grading.reduced(np.array([total]))[0].tolist()
             if tuple(total) != dq:
                 raise ValueError(
                     "apply_charged_terms: the term %s changes the charge by "

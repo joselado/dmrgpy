@@ -584,7 +584,12 @@ class Many_Body_Chain():
       (particle number) for spinless and spinful fermions, `Sz` (total spin
       projection, in ITensor's integer 2*Sz units -- Sz=1 is one spin-1/2's
       worth) for every spin chain and for spinful fermions, `Nb` (boson
-      number) for boson chains. Parafermion chains have no sector support.
+      number) for boson chains.
+      Two charges are defined modulo n only. `Pf` is the parity of the
+      number of fermions, 0 (even) or 1 (odd), on every fermionic chain. It
+      is what a Hamiltonian with pairing conserves, and it can be fixed with
+      Sz too, on the chains that carry Sz. `T` is the clock charge of a
+      parafermion chain, sum_i N_i modulo Z, from 0 to Z-1.
       Asking for only some of what a site type offers is allowed and means
       exactly what it says: a Hubbard chain with Nf alone conserves particle
       number while leaving Sz free, so Sz-breaking terms remain legal.
@@ -628,12 +633,14 @@ class Many_Body_Chain():
               if not isinstance(v,(int,np.integer)):
                   raise ValueError("set_conserved_sector: %s must be an integer "
                                    "(Sz is in 2*Sz units), got %s"%(k,repr(v)))
-          self.conserved_sector = {k:int(v) for k,v in qns.items()}
+          self.conserved_sector = self._checked_sector(
+                  {k:int(v) for k,v in qns.items()})
       if qns and self.itensor_version not in (3,"python","julia_live"):
           # DMRG on this backend cannot do it, but ED can -- as long as
           # this chain type defines the requested quantum numbers at all
           try: charges = self.get_sector_charge_operators()
           except NotImplementedError: charges = dict()
+          charges = {**charges,**self.get_modular_charge_operators()}
           unknown = sorted(k for k in qns if k not in charges)
           if len(charges)==0 or len(unknown)>0:
               self.conserved_sector = previous
@@ -676,12 +683,37 @@ class Many_Body_Chain():
       the site set instead -- but the names and units are deliberately the
       same on both sides.
 
-      Chain types that conserve nothing (parafermions) leave this raising,
-      which is what makes set_conserved_sector refuse them.
+      The parafermion chains conserve no such charge and leave this raising;
+      theirs is modulo Z (get_modular_charge_operators).
       """
       raise NotImplementedError(
           "%s defines no conserved quantities for set_conserved_sector"
           %type(self).__name__)
+  def get_modular_charge_operators(self):
+      """The conserved quantities that are defined modulo n only, as
+      {name: (n, MultiOperator)}: the charge is the operator modulo n. Every
+      chain that counts electrons offers their parity `Pf`, n=2. They are
+      kept apart from get_sector_charge_operators(), whose charges add up
+      as integers."""
+      try: charges = self.get_sector_charge_operators()
+      except NotImplementedError: return dict()
+      return {"Pf":(2,charges["Nf"])} if "Nf" in charges else dict()
+  def _checked_sector(self,sector):
+      """The sector of set_conserved_sector with the charges modulo n in
+      0,...,n-1, or ValueError. Nf fixes the parity Pf, so next to it Pf is
+      left out when they agree, and the sector is empty when they do not."""
+      for k,(n,_) in self.get_modular_charge_operators().items():
+          if k in sector and not 0<=sector[k]<n:
+              raise ValueError("set_conserved_sector: %s is a charge modulo "
+                      "%d, one of %s, got %d"
+                      %(k,n,list(range(n)),sector[k]))
+      if "Nf" in sector and "Pf" in sector:
+          if (sector["Nf"]-sector["Pf"])%2:
+              raise ValueError("set_conserved_sector: no state of this chain "
+                      "has Nf=%d and the parity Pf=%d"
+                      %(sector["Nf"],sector["Pf"]))
+          sector = {k:v for k,v in sector.items() if k!="Pf"}
+      return sector
   def _ed_only_quantum_numbers(self):
       """Quantum numbers this chain's ED backend can target but its DMRG
       site set cannot, so that set_conserved_sector knows not to try
@@ -712,7 +744,12 @@ class Many_Body_Chain():
       edobj.site_codes = tuple(int(s) for s in self.sites)
       sector = getattr(self,"conserved_sector",None)
       if not sector: return edobj
-      edobj.set_conserved_sector(sector,self.get_sector_charge_operators())
+      try: charges = dict(self.get_sector_charge_operators())
+      except NotImplementedError: charges = dict()
+      modular = self.get_modular_charge_operators()
+      charges.update({k:op for k,(n,op) in modular.items()})
+      edobj.set_conserved_sector(sector,charges,
+                                 {k:n for k,(n,op) in modular.items()})
       return edobj
   def _drop_ED_obj(self):
       """Forget the ED objects, which carry the sector and the Hamiltonian
@@ -737,7 +774,8 @@ class Many_Body_Chain():
           # (a chain pinned to mode="ED" never builds them)
           if self.conserved_sector and ed_only_ok \
                   and len(set(self.conserved_sector)
-                          & self._ed_only_quantum_numbers())>0:
+                          & (self._ed_only_quantum_numbers()
+                             | set(self.get_modular_charge_operators())))>0:
               self.jlsites = self.jlsites_dense # see the session case below
               self._jl_sector_plan = None
               return
@@ -796,7 +834,8 @@ class Many_Body_Chain():
       knob). `None` restores the default, derived from the Hamiltonian's
       own coefficient scale.
 
-      The penalty is lambda*sum_k (Q_k-q_k)^2, identically zero on the
+      The penalty is lambda*sum_k (Q_k-q_k)^2, with lambda times 1 minus
+      the projector for a charge modulo n, identically zero on the
       target sector, so this changes no converged number -- only how
       strongly an excursion out of the sector is suppressed on the way
       there. It exists because dense storage lets a truncating SVD leak

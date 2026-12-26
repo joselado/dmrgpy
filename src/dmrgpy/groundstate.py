@@ -1320,9 +1320,11 @@ NEUTRAL_NOISE = 1e-5
 def _has_neutral_sites(self):
     """Whether some site carries none of the charges of the sector"""
     if not self.conserved_sector: return False
-    from .pyitensor.sites import offered_qn_names
-    return any(not set(own)&set(self.conserved_sector) for own in
-               offered_qn_names(list(self.sites),self._site_spins()))
+    from .pyitensor.sites.siteset import offered_qn_names,modular_qn_names
+    types = list(self.sites)
+    return any(not (set(own)|set(mod))&set(self.conserved_sector)
+               for own,mod in zip(offered_qn_names(types,self._site_spins()),
+                                  modular_qn_names(types)))
 
 
 def sweep_noise(self):

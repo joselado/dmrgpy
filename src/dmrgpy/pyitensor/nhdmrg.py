@@ -277,8 +277,9 @@ def _sector_bond(grading, order_in, b):
     qr = _edge_labels(grading, right, grading.target)
     q1, q2 = grading.site_q[b - 1], grading.site_q[b]
     k = grading._key
-    allowed = ((k(ql)[:, None, None, None] + k(q1)[None, :, None, None]
-                + k(q2)[None, None, :, None]) == k(qr)[None, None, None, :])
+    allowed = (grading.wrap_key(
+        k(ql)[:, None, None, None] + k(q1)[None, :, None, None]
+        + k(q2)[None, None, :, None]) == k(qr)[None, None, None, :])
     rows_right = (ql[:, None, :] + q1[None, :, :]).reshape(-1, nq)
     rows_left = (qr[None, :, :] - q2[:, None, :]).reshape(-1, nq)
     return allowed.reshape(-1), rows_right, rows_left

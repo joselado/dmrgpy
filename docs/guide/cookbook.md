@@ -129,11 +129,10 @@ h = h - mu*sum(fc.N)
 For $|\mu|<2t$ the open chain has Majorana end modes and its two lowest
 states, of opposite fermion parity, are split only by $e^{-n/\xi}$. DMRG
 then returns a superposition of the two, and the
-[parity](topology.md#fermion-parity) of the state is not $\pm1$. Take
-the two lowest states from `get_excited_states(n=2)`, form the $2\times2$
-matrix of the parity between them and diagonalize it. Its eigenvectors are
-the two states of definite parity. On a short chain, `mode="ED"` resolves
-the splitting directly.
+[parity](topology.md#fermion-parity) of the state is not $\pm1$. Solve
+each parity on its own instead, with `fc.set_conserved_sector(Pf=0)` and
+`Pf=1` ([one sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)).
+The difference of the two energies is the splitting.
 
 ### SSH chain
 
