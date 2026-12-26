@@ -369,3 +369,34 @@ def test_reference_of_a_superposition_of_clock_charges(version):
             submode="SECTOR", return_poles=True)[2]
         assert info["reference_sector"]["T"] in (1, 3)
         assert info["e0"] == pytest.approx(e[1], abs=1e-6)
+
+
+@pytest.mark.parametrize("version", ["ED"] + BACKENDS)
+def test_spectral_function_with_pairing_in_a_field(version):
+    """A(w) of each spin with singlet pairing in a Zeeman field, against the
+    Lehmann sum over every state. No particle number is fixed, so w=0 is the
+    chemical potential in H, also where the sector fixes Sz"""
+    def h(C, Cd):
+        out = 0
+        for i in range(2):
+            out = out - mul(Cd[i], C[i+2])
+        for i in range(2):
+            out = out + 0.5*mul(C[2*i], C[2*i+1])
+        out = out + dag(out)
+        for k, mu in enumerate((0.7, 0.1, 0.8, 0.2)):
+            out = out + mu*mul(Cd[k], C[k])
+        return out
+    c, _ = dense_modes(4)
+    H = h(c, [x.T for x in c])
+    e, v = np.linalg.eigh(H)
+    fc, C, Cd = native("python" if version == "ED" else version, 4)
+    settings(fc).set_hamiltonian(h(C, Cd))
+    mode = "ED" if version == "ED" else "DMRG"
+    for sector in ({}, dict(Pf=0), dict(Sz=0)):
+        fc.set_conserved_sector(**sector)
+        for k, spin in enumerate(("up", "dn")):
+            ref = lehmann(H, v[:, 0], e[0], c[k], c[k].T) \
+                + lehmann(H, v[:, 0], e[0], c[k].T, c[k], -ES)
+            y = fc.get_spectral_function(i=0, spin=spin, es=ES, delta=DELTA,
+                                         nex=8, mode=mode, quiet=True)[1]
+            assert y == pytest.approx(ref, abs=2e-4)

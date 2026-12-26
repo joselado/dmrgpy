@@ -1016,7 +1016,9 @@ def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
     Hamiltonian carrying an explicit chemical-potential term or attractive
     interactions, and reading such a plot as "particle above, hole below"
     would be wrong. `shift=None` returns the unshifted axis; either way
-    `mu` and the raw pole energies come back in the info dict.
+    `mu` and the raw pole energies come back in the info dict. In a sector
+    that does not fix the particle number mu is 0, since the chemical
+    potential is then a term of H.
 
     On an empty or a full band one of the two terms is zero, since no
     state has N-1 or N+1 particles. mu is then not defined: `shift="mu"`
@@ -1050,6 +1052,12 @@ def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
     # property of the spectrum, not of the operator being probed.
     e_plus = _charge_sector_energy(self, part_info)
     e_minus = _charge_sector_energy(self, hole_info)
+    if "Nf" not in part_info["target_sector"]:
+        # no particle number is fixed (a pairing term): c and c^dag reach the
+        # same parity, and w=0 is the chemical potential in H. The two
+        # targets can still differ in Sz, by the Zeeman energy.
+        found = [e for e in (e_plus, e_minus) if e is not None]
+        e_plus = e_minus = min(found, default=None)
     # e0 of a channel that has poles; both read the same reference state
     e0 = part_info["e0"] if part_info["e0"] is not None else hole_info["e0"]
     if e_plus is None or e_minus is None:

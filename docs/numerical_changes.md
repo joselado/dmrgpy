@@ -7503,3 +7503,7 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   clock charges, starts from the charge of largest weight. It rounded the mean
   of the charges. For a Z4 ground level with T=1 and T=3 the mean can round to
   T=2, whose lowest state was 1.24 above the ground state in one case.
+- `get_spectral_function()` on a chain with no fixed particle number (a
+  pairing term) has mu=0, the chemical potential in H. With `Sz` conserved mu
+  was half the Zeeman splitting, with opposite signs for the two spins, so the
+  curve of each spin was shifted (0.3 at a splitting of 0.6).
