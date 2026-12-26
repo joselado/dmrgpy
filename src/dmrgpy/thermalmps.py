@@ -298,7 +298,11 @@ def thermal_vev(self, O, T, npow=1):
     T = float(T)
     if not T > 0.0:
         raise ValueError("vev: T must be positive, got T=%r" % T)
-    from . import vev
+    from . import sectorpair, vev
+    from .multioperatortk.staticoperator import symbolic
+    O = multioperator.obj2MO(symbolic(O))
+    # as at T=0 and on ED
+    sectorpair.require_conserved(self, (O,), "vev: the operator")
     doubled, L, R = thermal_pair(self, T)
     X = doubled_operator(O)
     if L is R:
@@ -508,7 +512,9 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     if any(x is None for x in ops):
         raise capabilities.REFUSAL("evolve_and_measure: T>0 takes sums of "
                                    "operators, not an MPO")
-    ops = [multioperator.obj2MO(x) for x in ops]
+    from .edtk.edchain import EDOperator
+    ops = [x if mode == "ED" and isinstance(x, EDOperator)
+           else multioperator.obj2MO(x) for x in ops]
     A = None if start is None else ops.pop()
     H, h, *Os = ops
     if not self.is_hermitian(H):

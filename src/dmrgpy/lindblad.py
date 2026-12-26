@@ -48,6 +48,13 @@ _SYMMETRIC = {"Id", "Sx", "Sz", "Sx2", "Sy2", "Sz2", "S2", "N", "Nb",
 _PROJECTOR = re.compile(r"^N\d+$")
 
 
+def _terms(O):
+    """O as a MultiOperator, also when it is an MPO of toMPO(), which keeps
+    its terms"""
+    from .multioperatortk.staticoperator import symbolic
+    return multioperator.obj2MO(symbolic(O))
+
+
 def _transpose_name(name):
     if name in _TRANSPOSE:
         return _TRANSPOSE[name]
@@ -456,12 +463,12 @@ class Lindblad_Chain():
         if H is None:
             H = chain.hamiltonian
         self.chain = chain          # the physical chain
-        self.H = H
-        self.jumps = list(jumps)
+        self.H = H if H is None or np.isscalar(H) else _terms(H)
+        self.jumps = [_terms(J) for J in jumps]
         if not self.jumps:
             raise ValueError("Lindblad_Chain: give at least one jump "
                              "operator; without them use the chain itself")
-        self.L = _lindbladian(chain, H, self.jumps)
+        self.L = _lindbladian(chain, self.H, self.jumps)
         self.doubled = _doubled_chain(chain)
         self.doubled.maxm = chain.maxm
         self.doubled.cutoff = chain.cutoff
@@ -595,7 +602,7 @@ class Lindblad_Chain():
         if not shared and _plain(self.chain.sites) \
                 and sum(start[0]) == sum(start[1]):
             # H may keep a sum of charges alone, as the bosons plus Sz of a
-            # spin that emits one; krylov_spectrum checks that L keeps it
+            # spin that emits one; krylov_spectrum_dmrg checks that L keeps it
             return {INDEX_CHARGE: sum(start[0])}
         return shared or None
 
@@ -642,7 +649,7 @@ class Lindblad_Chain():
         (SteadyStateWarning) when its evolution did not reach the steady
         state, and self.certificate holds the check."""
         self._update_spectrum(**kwargs)
-        return self._spectrum[2](O, 0)
+        return self._spectrum[2](_terms(O), 0)
 
     def _update_spectrum(self, **kwargs):
         """The spectrum again, if it is not there, with new keywords, or when
@@ -728,7 +735,7 @@ class Lindblad_Chain():
                              "operator")
         rho0 = self._check_start(wf, rho0, T)
         single = not isinstance(operator, (list, tuple))
-        operators = [multioperator.obj2MO(o)
+        operators = [_terms(o)
                      for o in ([operator] if single else operator)]
         evolve = (self._evolve_ed if self._mode(mode) == "ED" else
                   self._evolve_dmrg)
@@ -736,8 +743,7 @@ class Lindblad_Chain():
         out = (dt*np.arange(int(nt)), values[0] if single else values)
         return out + (log,) if info else out
 
-    @staticmethod
-    def _check_start(wf, rho0, T):
+    def _check_start(self, wf, rho0, T):
         """rho0 as a MultiOperator or None, after a check that at most one of
         the three starts is given"""
         if (wf is not None) + (rho0 is not None) + bool(T) > 1:
@@ -745,7 +751,11 @@ class Lindblad_Chain():
                              "other")
         if not float(T or 0.0) >= 0.0:
             raise ValueError("Lindblad_Chain: T must be >= 0, not %r" % (T,))
-        return None if rho0 is None else multioperator.obj2MO(rho0)
+        if T and not self.chain.is_hermitian(self.chain.hamiltonian):
+            from .capabilities import REFUSAL
+            raise REFUSAL("Lindblad_Chain: T= needs a Hermitian Hamiltonian "
+                          "of the chain, whose e^{-H/T} is the density matrix")
+        return None if rho0 is None else _terms(rho0)
 
     def _initial_mps(self, wf, rho0, T=0.0):
         """|rho(0)>> on the session of the doubled chain."""
@@ -991,12 +1001,6 @@ class Lindblad_Chain():
     def _thermal_matrix(self, matrix, T):
         """e^{-H/T}/Z of the Hamiltonian of the chain, in its conserved
         sector when it has one"""
-        from .groundstate import require_hamiltonian
-        require_hamiltonian(self.chain)
-        if not self.chain.is_hermitian(self.chain.hamiltonian):
-            from .capabilities import REFUSAL
-            raise REFUSAL("Lindblad_Chain: T needs a chain with a Hermitian "
-                          "Hamiltonian")
         ed = self.chain.get_ED_obj()
         H = ed.get_operator(self.chain.hamiltonian)
         H = H.toarray() if hasattr(H, "toarray") else np.asarray(H)
@@ -1055,7 +1059,7 @@ class Lindblad_Chain():
         "truncation", "trace_error", "step_error", "start_error", which is
         the distance of C(0) from <A B>, "steady_residual", ||L rho||/||rho||,
         and "converged"."""
-        A, B = (multioperator.obj2MO(o) for o in name)
+        A, B = (_terms(o) for o in name)
         rho0 = self._check_start(wf, rho0, T)
         steady = wf is None and rho0 is None and not T
         out = self._regression([(A, B)], int(nt), dt, wf, rho0, T, steady,
@@ -1087,7 +1091,7 @@ class Lindblad_Chain():
         if name is None:
             raise ValueError("Lindblad_Chain.get_dynamical_correlator: name "
                              "(the two-operator tuple) must be given")
-        A, B = (multioperator.obj2MO(o) for o in name)
+        A, B = (_terms(o) for o in name)
         es = np.linspace(-1.0, 10.0, 800) if es is None else np.asarray(es)
         pairs = [(A, B)]
         from .multioperatortk import canonical
@@ -1363,7 +1367,7 @@ class Lindblad_Chain():
         lam, res, C = ks.eigenvalues, _res(ks), ks.coefficients
         kept = np.arange(len(lam))
         if sector and ks.sector_deflation:
-            keep = self._in_sector(ks, sector) <= 0.5
+            keep = self._outside_sector(ks, sector) <= 0.5
             lam, res, C = lam[keep], res[keep], C[:, keep]
             kept = kept[keep]
         inner = self._algebra()[0]
@@ -1461,7 +1465,7 @@ class Lindblad_Chain():
         self._steady = ("DMRG", ks.states, C[:, 0]/(C[:, 0] @ traces))
 
         def obs(O, k):
-            Om = mpo(_ket(self.chain, O))
+            Om = mpo(_ket(self.chain, _terms(O)))
             t = np.array([sandwich(one, Om, rho) for rho in ks.states])
             c = C[:, k]
             value = c @ t
@@ -1513,57 +1517,45 @@ class Lindblad_Chain():
         from .pyitensor.vectorize import identity_mps
         return identity_mps(dc._session.sites)
 
+    def _sector_projectors(self, sector):
+        """The projections of a state of the doubled chain on the charges of
+        a sector on the ket and on the bra side"""
+        from .thermalmps import _site_charges, sector_projector
+        if INDEX_CHARGE in sector:
+            from .multioperatortk.charge import chain_sites
+            sites = chain_sites(self.chain)
+            dims = [sites.dim(i) for i in range(1, sites.length() + 1)]
+            ket = [q for d in dims for q in (np.arange(d), np.zeros(d, int))]
+            target = [int(sector[INDEX_CHARGE])]
+        else:
+            ket, *target = _site_charges(self.chain, sector=sector)
+        # the ket is on the even sites, the ancillas hold zeros
+        bra = [q for i in range(0, len(ket), 2) for q in (ket[i+1], ket[i])]
+        return [sector_projector(self.doubled, keys, *target)
+                for keys in (ket, bra)]
+
     def _sector_identity(self, sector):
         """|1_q>>, the identity of a sector on the doubled chain"""
-        if INDEX_CHARGE in sector:
-            return int(sector[INDEX_CHARGE])   # krylov_spectrum builds it
         from .mps import MPS
-        from .thermalmps import _site_charges, sector_projector
-        project = sector_projector(self.doubled, *_site_charges(
-            self.chain, sector=sector))
+        project = self._sector_projectors(sector)[0]
         return project(MPS(self.doubled,
                            cpp_handle=self._identity())).cpp_handle
 
-    def _index_charge(self):
-        """The sum of the indices of the local states, on the chain"""
-        out = 0
-        for i, s in enumerate(self.chain.sites):
-            if s > 100:   # a boson is 100 + levels
-                out = out + multioperator.obj2MO([["N", i]])
-            else:
-                out = out + ((s - 1)/2.0*self.chain.Id
-                             - multioperator.obj2MO([["Sz", i]]))
-        return out
-
-    def _in_sector(self, ks, sector):
-        """<sum (Q_ket - q)^2 + (Q_bra - q)^2> over the charges of the sector
-        in every Ritz vector of ks, from matrix elements between the stored
-        snapshots. A mode of another sector has at least 1, since the charges
-        are integers; a mode of the sector only the leak of the snapshots."""
-        if INDEX_CHARGE in sector:
-            charges = {INDEX_CHARGE: self._index_charge()}
-        else:
-            charges = self.chain.get_sector_charge_operators()
-        Q = 0
-        for name, q in sorted(sector.items()):
-            O = charges[name]
-            for side in (_ket, _bra):
-                d = side(self.chain, O) - q
-                Q = Q + d * d
-        if self.doubled.itensor_version == 3:
-            _, sandwich, mpo = self._algebra()
-            Qmpo = mpo(Q)
-            Qm = np.array([[sandwich(a, Qmpo, b) for b in ks.states]
-                           for a in ks.states])
-        else:
-            from .pyitensor.mpsalgebra import BatchedBras, mpo_arrays_device
-            W = mpo_arrays_device(self.doubled._session._mpo(Q.to_terms()))
-            bb = BatchedBras(ks.states)
-            Qm = np.array([bb.sandwiches(W, rho) for rho in ks.states]).T
+    def _outside_sector(self, ks, sector):
+        """The weight of every Ritz vector of ks outside the sector, on the
+        ket or on the bra side, from the overlaps of the stored snapshots
+        with their projections. It is one for a mode of another sector, and
+        the leak of the snapshots for a mode of the sector."""
+        from .mps import MPS
+        ket, bra = self._sector_projectors(sector)
+        inside = [bra(ket(MPS(self.doubled, cpp_handle=x))).cpp_handle
+                  for x in ks.states]
+        inner = self._algebra()[0]
+        P = np.array([[inner(a, b) for b in inside] for a in ks.states])
         C = ks.coefficients
-        num = np.einsum("ik,ij,jk->k", C.conj(), Qm, C)
+        num = np.einsum("ik,ij,jk->k", C.conj(), P, C)
         den = np.einsum("ik,ij,jk->k", C.conj(), ks.M, C)
-        return (num / den).real
+        return 1 - (num / den).real
 
     def _sector_fraction(self, sector):
         """The share of the basis states of the chain in the sector"""
@@ -1631,7 +1623,7 @@ class Lindblad_Chain():
 
         def obs(O, k):
             R = V[:, k].reshape(D, D)
-            value = np.sum((element(O) @ R).diagonal())
+            value = np.sum((element(_terms(O)) @ R).diagonal())
             return value / np.trace(R) if k == 0 else value
         return lam, res, obs
 

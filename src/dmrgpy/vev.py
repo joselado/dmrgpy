@@ -41,7 +41,7 @@ def multi_vev(self,MO,wf=None,npow=1,T=0.):
         if wf is not None:
             raise ValueError("vev: wf= and T>0 exclude each other")
         from .thermalmps import thermal_vev
-        return thermal_vev(self,multioperator.obj2MO(MO),T,npow=npow)
+        return thermal_vev(self,MO,T,npow=npow)
     MO = multioperator.obj2MO(MO,name="vev_multioperator")
     if MO.name!="vev_multioperator": raise RuntimeError("multi_vev: operator name was not set by obj2MO, got %r" % MO.name)
     if npow==0: return 1.0

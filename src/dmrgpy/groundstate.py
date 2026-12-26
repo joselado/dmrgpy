@@ -2418,6 +2418,8 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
     if not ed: require_two_site(self,"gs_energy_generalized()")
     if self.hamiltonian is None:
         raise RuntimeError("gs_energy_generalized called before set_hamiltonian")
+    from .multioperatortk.staticoperator import symbolic
+    A = symbolic(A) # the terms of an MPO of toMPO()
     if not self.is_hermitian(A):
         # the solvers assume a Hermitian metric and returned a number that
         # is no generalized eigenvalue for A=1+1j*Sz_0 (-1.86 on v3, -1.37

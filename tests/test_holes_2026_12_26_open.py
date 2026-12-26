@@ -476,16 +476,6 @@ def test_steady_state_of_a_sector_with_another_conserved_charge(version):
             assert any(w.category is RuntimeWarning for w in log) == several
 
 
-def test_thermal_start_of_a_non_hermitian_chain_is_refused():
-    c, jumps = _spins("python")
-    h = c.hamiltonian
-    c.set_hamiltonian(h + 0.5j*c.Sz[1])
-    lc = Lindblad_Chain(c, jumps, H=h)
-    for mode in ("ED", "DMRG"):
-        with pytest.raises(NotImplementedError):
-            lc.evolve_and_measure(c.Sz[0], nt=2, T=1.0, mode=mode)
-
-
 @pytest.mark.parametrize("version", BACKENDS)
 def test_thermal_average_of_a_strongly_non_reciprocal_chain(version):
     """The left and the right state are nearly orthogonal, with an overlap of
@@ -512,3 +502,58 @@ def test_correlator_of_a_steady_state_that_was_not_reached():
             info = lc.two_time_correlator((c.Sz[0], c.Sz[0]), nt=2,
                                           info=True)[2]
         assert not info["converged"]
+
+
+def test_thermal_average_in_a_sector_warns_when_maxm_is_too_small():
+    """The estimate of the truncation is as large as the error, about 1e-2
+    here; the empty states that the projection leaves hid it"""
+    from dmrgpy.thermalmps import ThermalTruncationWarning
+    n = 8
+    c = fermionchain.Fermionic_Chain(n, itensor_version="python")
+    hop = sum(c.Cdag[i]*c.C[i+1] for i in range(n - 1))
+    c.set_hamiltonian(hop + hop.get_dagger())
+    c.set_conserved_sector(Nf=4)
+    c.maxm = 10
+    with pytest.warns(ThermalTruncationWarning):
+        c.vev(c.N[0], T=0.5)
+
+
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_thermal_average_of_an_operator_that_leaves_the_sector(mode):
+    c = fermionchain.Fermionic_Chain(3, itensor_version="python")
+    c.set_hamiltonian(sum(c.Cdag[i]*c.C[i+1] + c.Cdag[i+1]*c.C[i]
+                          for i in range(2)))
+    c.set_conserved_sector(Nf=1)
+    with pytest.raises(ValueError):
+        c.vev(c.N[0] + c.C[1], T=0.5, mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_open_evolution_from_no_thermal_state(mode):
+    """e^{-H/T} of a non-Hermitian H is not a density matrix; ED took the
+    Hermitian part of H"""
+    c = spinchain.Spin_Chain([2]*3, itensor_version="python")
+    c.set_hamiltonian(sum(c.Sz[i]*c.Sz[i+1] for i in range(2)) + 0.3j*c.Sz[0])
+    lc = Lindblad_Chain(c, [c.Sz[1]], H=c.Sx[0])
+    with pytest.raises(NotImplementedError):
+        lc.evolve_and_measure(c.Sz[0], nt=2, dt=0.1, T=0.5, mode=mode)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_operators_of_tompo_read_as_the_sums_they_come_from(version):
+    c = fermionchain.Fermionic_Chain(4, itensor_version=version)
+    hop = sum(np.exp(0.3j)*c.Cdag[i]*c.C[i+1] for i in range(3))
+    c.set_hamiltonian(hop + hop.get_dagger() + 0.5*c.N[0]*c.N[1])
+    O, A = c.Cdag[0]*c.C[1], 1.0 + 0.2*c.N[0]
+    jumps = [0.5*c.C[0], 0.4*c.Cdag[3]]
+
+    def values(f, mode):
+        lc = Lindblad_Chain(c, [f(J) for J in jumps])
+        return [c.vev(f(O), T=0.6, mode=mode),
+                c.gs_energy_generalized(f(A), mode=mode),
+                lc.evolve_and_measure(f(O), nt=3, dt=0.2, T=0.5,
+                                      mode=mode)[1][-1],
+                lc.two_time_correlator((f(c.Cdag[0]), f(c.C[1])), nt=3, dt=0.2,
+                                       T=0.5, mode=mode)[1][-1]]
+    assert np.array(values(c.toMPO, "DMRG")) == pytest.approx(
+        np.array(values(lambda x: x, "ED")), abs=1e-5)

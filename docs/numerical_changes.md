@@ -7540,7 +7540,7 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   TypeError.
 - `vev`, `get_density`, `get_magnetization` and `get_correlation_matrix` with
   `T>0` take a non-Hermitian H on v3 and `"python"`, as on ED. They raised
-  NotImplementedError. `get_highorder_correlation_matrix(T=T)` takes one on ED
+  NotImplementedError. `get_two_particle_density_matrix(T=T)` takes one on ED
   too.
   At a small overlap of the left and the right state the pair is evolved again
   with a lower cutoff. The first version did not, and gave 7.45 for 7.58 without
@@ -7559,6 +7559,13 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 - After `gs_energy_generalized(A)` of a non-Hermitian H on 2 sites of v3, the
   averages are those of the generalized state, as on the other backends. They
   were those of the ground state. The solve goes to ED there.
+- `vev(O, T=T)` on DMRG raises ValueError in a conserved sector for an O that
+  leaves it, as on ED and at T=0. It gave the average of the part that stays.
+- `vev(O, T=T)`, `gs_energy_generalized(A)` and `Lindblad_Chain` take operators
+  of `toMPO()` on DMRG. They raised TypeError or AttributeError.
+- `timedependent.evolution_DC` without `nt=` and `dt=` takes the grid of
+  `evolve_and_measure`, 1000 steps of 0.01, on ED and DMRG. It took 100 of 0.01
+  on ED and 10000 of 0.1 on DMRG. An unknown keyword raises TypeError on ED too.
 - `metts_vev` and `metts_dynamical_correlator` raise ValueError on v3 too when
   the sites have no operator of `basis_ops`, as the default ones on a fermion
   chain. It was RuntimeError.
