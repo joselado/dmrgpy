@@ -730,6 +730,10 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   no weight the norm counts them, and every average came out twice too large. For
   the same reason `branches.cut` also cuts the bonds inside the period
   (`::test_superposition_of_ordered_states`).
+- A non-Hermitian H is solved by imaginary time (`itebd.lowest_state`), under both
+  `gs_method`s. Do NOT send it to VUMPS or iDMRG, whose local solves assume a
+  Hermitian operator and return a real energy
+  (`::test_non_hermitian_ising_chain`).
 - The vacuum branch of the window of the Python kernels stops after two steps when
   they show that its amplitude is a power of that of one step within `VACUUM_TOL`
   until the last time (`idmrg_window.dynamical_correlator_td`). Do NOT drop the two

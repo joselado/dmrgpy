@@ -700,6 +700,18 @@ def r_infinite_filling():
     return [brentq(lambda mu: np.mean(1 / (1 + np.exp(e - mu))) - 0.3, -5, 5)]
 
 
+def p_infinite_non_hermitian(backend):
+    """The energy of the Ising chain in a complex field."""
+    ic, _ = _infinite_ising(backend, 1.6 + 0.7j)
+    ic.maxm = 12
+    return [ic.gs_energy()]
+
+
+def r_infinite_non_hermitian():
+    g, k = 1.6 + 0.7j, np.pi * (np.arange(1000) + 0.5) / 1000
+    return [-np.mean(np.sqrt(1 + g * g - 2 * g * np.cos(k)))]
+
+
 def p_infinite_cat_state(backend):
     """The order of sqrt(1/4)|up> + sqrt(3/4)|down>, over that of |up>."""
     states = []
@@ -763,6 +775,8 @@ PROBES = {
                                 tol=1e-6),
     "infinite.filling": Probe(p_infinite_filling, r_infinite_filling,
                               tol=1e-3),
+    "infinite.non_hermitian": Probe(p_infinite_non_hermitian,
+                                    r_infinite_non_hermitian, tol=1e-6),
     "evolution.infinite": Probe(p_infinite_quench, r_infinite_quench,
                                 tol=1e-5),
     "evolution.lindblad": Probe(p_lindblad_evolution, tol=1e-4),

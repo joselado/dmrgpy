@@ -393,6 +393,13 @@ its copy as an ancilla index that no gate touches, so the Jordan-Wigner
 strings stay on the physical index alone. The checks of a run are the dropped
 weight, which warns above `QUENCH_DISCARDED`, and the energy drift.
 
+**Non-Hermitian Hamiltonians.** VUMPS and iDMRG solve Hermitian local
+problems, so `set_hamiltonian` tests the Hermiticity of the sum over all the
+cells with random product states (`itebd.is_hermitian`), and `gs_energy` of a
+non-Hermitian H evolves a random state in imaginary time instead
+(`itebd.lowest_state`). The result is an `itebd.State` (`_evolved_state`), which
+the static readers take through the code of the thermal state.
+
 **Superpositions of ordered states (`pyitensor/branches.py`).** iDMRG in an
 ordered phase converges to a superposition of the ordered states. Its transfer
 matrix has one eigenvalue equal to 1 per state, up to 1e-9 or less, so an

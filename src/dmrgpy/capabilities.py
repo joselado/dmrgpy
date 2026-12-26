@@ -275,6 +275,13 @@ _ROWS_SINCE_GATE = (
     Capability("infinite.filling", 1, _NO_JULIA,
                gate=("tests/test_holes_2026_12_27_infinite.py::"
                      "test_filling_of_a_chain",)),
+    # 1. The right state of lowest real part of a non-Hermitian infinite
+    # chain by imaginary time, and its static readers (2026-12-27).
+    Capability("infinite.non_hermitian", 1, _NO_JULIA,
+               gate=("tests/test_holes_2026_12_27_infinite.py::"
+                     "test_non_hermitian_ising_chain",
+                     "tests/test_holes_2026_12_27_infinite.py::"
+                     "test_non_hermitian_fermions_are_those_of_a_ring")),
     # 1. Thermal averages of an infinite chain: vev(T=), correlator(T=), by
     # a purified state cooled with the gates of pyitensor/itebd.py
     # (2026-12-25).

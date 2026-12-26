@@ -7921,6 +7921,12 @@ the spin does not reach.
   another route, much faster and with a larger truncation at the same `maxm`: the
   density of free fermions with random hoppings to the fifth neighbor is 3e-4 off
   at `maxm=40` and T=2. It warns.
+- `gs_energy` and the static readers of a non-Hermitian Hamiltonian give the right
+  state of lowest real part of the energy per site, a complex number. VUMPS and
+  iDMRG took the Hamiltonian as a Hermitian one: the Ising chain in the complex
+  field 1.6+0.7i gave -1.630 (`"python"`) and -1.628 (v3) with a warning about the
+  convergence, and the energy is -1.732-0.640i. The excitations, the window
+  correlators and the algebra of such a chain raise NotImplementedError.
 - `td_dynamical_correlator` under `gs_method="idmrg"` runs in the topological phase of
   a superconductor. It raised RuntimeError.
 - A thermal state whose two leading eigenvalues are equal to rounding keeps the

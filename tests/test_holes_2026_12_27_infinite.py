@@ -291,6 +291,61 @@ def test_counting_statistics_of_free_fermions(version, T):
             np.linalg.det(np.eye(6) + (np.exp(1j * a) - 1) * G), abs=1e-5)
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("n_uc", [1, 2])
+def test_non_hermitian_ising_chain(version, n_uc):
+    """A complex transverse field: every pair of modes k, -k is in the right
+    eigenvector of its 2x2 matrix with the lowest real part."""
+    g = 1.6 + 0.7j
+    ic = _ising(g, n_uc, version, "vumps", 24)
+    e, mz = [], []
+    for k in np.pi * (np.arange(400) + 0.5) / 400:
+        h = -2 * np.array([[g - np.cos(k), np.sin(k)],
+                           [np.sin(k), np.cos(k) - g]])
+        w, V = np.linalg.eig(h)
+        r = V[:, np.argmin(w.real)]
+        e.append(w[np.argmin(w.real)] / 2)
+        mz.append(np.vdot(r, [r[0], -r[1]]).real / np.vdot(r, r).real)
+    assert ic.gs_energy() == pytest.approx(np.mean(e), abs=1e-6)
+    assert 2 * ic.vev("Sz", 0) == pytest.approx(np.mean(mz), abs=1e-6)
+
+
+def test_non_hermitian_fermions_are_those_of_a_ring():
+    """Interacting fermions with unequal hoppings to the left and to the
+    right and a complex potential, against a ring of 8 sites."""
+    terms = []
+    for i in range(2):
+        terms += [(-0.7, [("Cdag", i), ("C", i + 1)]),
+                  (-0.3, [("Cdag", i + 1), ("C", i)]),
+                  (0.8, [("N", i), ("N", i + 1)]),
+                  ((-1)**i * 2.5 - 0.8 - 0.3j * i, [("N", i)])]
+    ic = _chain([0, 0], terms, "python", 24)
+    N = 8
+    c, F = np.array([[0., 1.], [0., 0.]]), np.diag([1., -1.])
+    C = [np.kron(np.kron(_power(F, i), c), np.eye(2**(N - i - 1)))
+         for i in range(N)]
+    ops = {"C": C, "Cdag": [x.T for x in C], "N": [x.T @ x for x in C]}
+    H = 0
+    for a, factors in terms:
+        for cell in range(N // 2):
+            x = np.eye(2**N)
+            for name, i in factors:
+                x = x @ ops[name][(i + 2 * cell) % N]
+            # an even number of particles needs a sign to close the shell
+            around = max(i for _, i in factors) + 2 * cell >= N
+            H = H + (-a if around and factors[0][0] != "N" else a) * x
+    w, V = np.linalg.eig(H)
+    n = np.argmin(w.real)
+    r = V[:, n] / np.linalg.norm(V[:, n])
+    assert round(np.vdot(r, sum(ops["N"]) @ r).real) == N // 2
+    assert ic.gs_energy() == pytest.approx(w[n] / N, abs=1e-4)
+    for i in (0, 1):
+        assert ic.vev("N", i) == pytest.approx(
+            np.vdot(r, ops["N"][i] @ r), abs=1e-4)
+        assert ic.correlator("Cdag", i, "C", 1) == pytest.approx(
+            np.vdot(r, ops["Cdag"][i] @ ops["C"][i + 1] @ r), abs=1e-4)
+
+
 def _power(F, n):
     out = np.eye(1)
     for _ in range(n):

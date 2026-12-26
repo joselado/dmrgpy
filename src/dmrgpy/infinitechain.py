@@ -515,6 +515,9 @@ class Infinite_Many_Body_Chain:
         self.hamiltonian = None  # user-facing MultiOperator (L/C/R indices)
         self._h_intra = None
         self._h_inter = None
+        self._non_hermitian = False  # of the Hamiltonian, by set_hamiltonian
+        self._evolved_state = None   # the pyitensor.itebd.State of a
+                                     # non-Hermitian one
         self._reach_cells = 0   # set by set_hamiltonian; see there
         self._result = None      # pyitensor.idmrg.IDMRGResult once converged
                                   # (itensor_version="python", gs_method=
@@ -649,25 +652,6 @@ class Infinite_Many_Body_Chain:
         """h: a MultiOperator built from this chain's SxL/SxC/SxR-style
         (or get_operator(...,group=...)-built) operators -- see this
         module's docstring for the validity/canonicalization rules."""
-        # NOTE: v1 is Hermitian-only (see this module's docstring) and
-        # idmrg_ground_state has no Hermiticity check of its own, unlike
-        # the finite-chain path (groundstate.py), which gates on
-        # MultiOperator.is_hermitian() and routes a non-Hermitian
-        # Hamiltonian to a dedicated NH-DMRG solver instead -- a real gap
-        # for this module. A symbolic is_hermitian() check was tried here
-        # and reverted, back when simplify() went through sympy and did
-        # not recognize that reversing a product of operators on
-        # *different* sites (as get_dagger() does) gives an equivalent
-        # term to the un-reversed original, so it false-rejected an
-        # ordinary Sx[i]*Sx[j]+Sy[i]*Sy[j]+Sz[i]*Sz[j] Heisenberg term,
-        # the single most common Hamiltonian shape this module exists to
-        # support. multioperatortk/canonical.py fixed that root cause and
-        # such a term is now proven Hermitian, but the check stays out:
-        # the proof is one-sided (see that module's docstring), a
-        # Hermitian operator resting on a same-site identity is still not
-        # provable, and this module has no numerical witness of its own
-        # to fall back on, so gating on it would raise on a legitimate
-        # Hamiltonian. Left as a known, documented gap.
         h = multioperator.obj2MO(h)
         self._h_intra, self._h_inter = _canonicalize_hamiltonian(h, self.n_uc)
         # How far, in unit cells, the longest-ranged term reaches past the
@@ -681,6 +665,9 @@ class Infinite_Many_Body_Chain:
             [0] + [max(site for _name, site in term[1:]) // self.n_uc
                    for term in self._h_inter.op])
         self.hamiltonian = h
+        from .pyitensor import itebd
+        self._non_hermitian = not itebd.is_hermitian(
+            h.op, self._pyitensor_sites(), self.n_uc)
         self._clear_solution()
         self._h_token = getattr(self, "_h_token", 0) + 1
 
@@ -688,6 +675,7 @@ class Infinite_Many_Body_Chain:
         """Forget the stored state and all that was read from it."""
         self._result = None
         self._vumps_result = None
+        self._evolved_state = None
         self.e0 = None
         self.converged = None
         self.eta = None
@@ -746,6 +734,9 @@ class Infinite_Many_Body_Chain:
         out (it changes no number), and so is `cutoff` on VUMPS, which
         does not read it."""
         v, m = self.itensor_version, self.gs_method
+        if self._non_hermitian:
+            return ("imaginary time", self._h_token, self.maxm, self.cutoff,
+                    self.maxiter, self.etol)
         key = (v, m, getattr(self, "_h_token", 0))
         if m == "idmrg":
             key += (self.maxm, self.cutoff, self.maxiter, self.etol,
@@ -764,6 +755,8 @@ class Infinite_Many_Body_Chain:
         """Whether a state for the current backend and gs_method is
         stored, whatever settings it was solved with."""
         v, m = self.itensor_version, self.gs_method
+        if self._non_hermitian:
+            return self._evolved_state is not None
         if v == "julia_live":
             return self._julia_vumps is not None
         if v == "python":
@@ -825,6 +818,13 @@ class Infinite_Many_Body_Chain:
         -- the physically meaningful observable for an infinite system (a
         total energy would be unboundedly large).
 
+        For a non-Hermitian H it is the complex energy per site of the right
+        eigenstate with the lowest real part, by an evolution in imaginary
+        time from a random state (pyitensor/itebd.py's `lowest_state`), on
+        "python" and v3 and whatever `gs_method`. It takes at most
+        20*maxiter steps. The static readers and `evolve_and_measure` read
+        this state, with averages <R|O|R>.
+
         itensor_version="python" dispatches on `self.gs_method`:
         "vumps" (the default) runs pyitensor/vumps.py's direct fixed-bond-
         dimension solver (see its own module docstring for the algorithm
@@ -872,6 +872,8 @@ class Infinite_Many_Body_Chain:
         self._excitation_env = None  # about to rebuild self._result; see __init__'s own comment
         self._cell_asymmetry = None
         self._branches = None
+        if self._non_hermitian:
+            return self._solve_non_hermitian()
         if self.itensor_version == "julia_live":
             self._check_julia_live_scope("gs_energy")
             from .mpsjulialive import vumps as jlvumps
@@ -968,6 +970,33 @@ class Infinite_Many_Body_Chain:
             self._warn_dimerized_cell("gs_energy")
         elif not self.converged:
             self._warn_not_converged()
+        return self.e0
+
+    def _solve_non_hermitian(self):
+        """`gs_energy` of a non-Hermitian H"""
+        from .pyitensor import itebd
+        self._refuse_julia_live("gs_energy of a non-Hermitian Hamiltonian")
+        couplings = itebd.Couplings(self.hamiltonian.op,
+                                    self._pyitensor_sites(), self.n_uc)
+        state, e0, change, done = itebd.lowest_state(
+            couplings, self.maxm, self.cutoff, self.etol, 20 * self.maxiter)
+        self._evolved_state = state
+        self.e0, self.converged = complex(e0), done
+        self._solve_key = self._solve_settings()
+        if not done:
+            warnings.warn(
+                "Infinite chain gs_energy: the evolution in imaginary time under "
+                "the non-Hermitian Hamiltonian did not settle within {} "
+                "steps (the energy still moves by {:.1e}): raise maxiter. Two "
+                "states with the same real part of the energy never "
+                "settle.".format(20 * self.maxiter, change),
+                RuntimeWarning, stacklevel=3)
+        elif state.discarded > QUENCH_DISCARDED:
+            warnings.warn(
+                "Infinite chain gs_energy: maxm={} drops a weight of {:.1e} in "
+                "each step of the evolution in imaginary time: raise maxm"
+                .format(self.maxm, state.discarded),
+                RuntimeWarning, stacklevel=3)
         return self.e0
 
     # Above this L1 distance between the sorted Schmidt spectra of the two
@@ -1211,7 +1240,7 @@ class Infinite_Many_Body_Chain:
             self._ensure_ground_state()
             self._pyitensor_sites().site_type(p + 1).matrix(opname)
             return 0j
-        if T != 0:
+        if T != 0 or self._non_hermitian:
             return self._average(self.get_operator(opname, p), T=T)
         if self.itensor_version == "julia_live":
             self._check_julia_live_scope("vev")
@@ -1297,7 +1326,7 @@ class Infinite_Many_Body_Chain:
                 "({!r}, {!r}) has odd total fermion parity -- its "
                 "Jordan-Wigner string cannot be closed".format(
                     opname_i, opname_j))
-        if T != 0:
+        if T != 0 or self._non_hermitian:
             cell, p_j = divmod(p_i + r, self.n_uc)
             return self._average(self.get_operator(opname_i, p_i)
                                  * self.get_operator(opname_j, p_j, group=cell),
@@ -1465,6 +1494,9 @@ class Infinite_Many_Body_Chain:
     def _itebd_state(self, blocks):
         """The ground state as an itebd.State on the blocks `blocks`."""
         from .pyitensor import itebd
+        if self._non_hermitian:
+            self._ensure_ground_state()
+            return self._evolved_state.regrouped(blocks)
         if self.gs_method == "idmrg":
             self._warn_superposition("evolve_and_measure")
         return itebd.State.superposition(
@@ -1735,6 +1767,8 @@ class Infinite_Many_Body_Chain:
         if T > 0:
             state = self._itebd_thermal(T, self.maxm, self.cutoff)
             return [(1.0, state.on_sites())]
+        if self._non_hermitian:
+            return [(1.0, self._itebd_state(blocks))]
         return self._ordered_states(caller, blocks)
 
     def get_structure_factor(self, name, qs, T=0.):
@@ -1840,6 +1874,9 @@ class Infinite_Many_Body_Chain:
             raise ValueError("{}: p must be in 0..{} (n_uc-1), got {!r}".format(
                 caller, self.n_uc - 1, p))
         self._ensure_ground_state()
+        if self._non_hermitian:
+            state = self._evolved_state.on_sites()
+            return state.s[(p + 1) % len(state.s)]**2
         if self.gs_method == "idmrg":
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell(caller)
@@ -1964,7 +2001,7 @@ class Infinite_Many_Body_Chain:
     def _warn_broken_parity(self, caller):
         """Warn when a reader of the entanglement meets a state that breaks
         the fermion parity (the topological phase of a superconductor)."""
-        if self._cell_parities(1) is None:
+        if self._cell_parities(1) is None or self._non_hermitian:
             return
         cell, _sites = self._transfer_cell(caller)
         radius = self._parity_transfer_radius(cell)
@@ -2002,7 +2039,7 @@ class Infinite_Many_Body_Chain:
         self._refuse_julia_live("get_correlation_length")
         if T < 0:
             raise ValueError("get_correlation_length: T must be >= 0")
-        if T > 0:
+        if T > 0 or self._non_hermitian:
             from .pyitensor import itebd
             state = (self._itebd_thermal(T, self.maxm, 1e-4 * self.cutoff)
                      if T > 0 else self._itebd_state(itebd.Blocks(
@@ -2054,7 +2091,12 @@ class Infinite_Many_Body_Chain:
         local superblock, the window boundary) that excitation_energies,
         local_excitation_gap, kpm_finite and td_dynamical_correlator read;
         without this guard those surface as an AttributeError deep inside
-        pyitensor."""
+        pyitensor. The state of a non-Hermitian Hamiltonian has none of them
+        either."""
+        if self._non_hermitian and caller != "gs_energy":
+            raise NotImplementedError(
+                "Infinite_Many_Body_Chain.{}: not implemented for a "
+                "non-Hermitian Hamiltonian".format(caller))
         if self._state_origin is not None:
             raise RuntimeError(
                 "Infinite_Many_Body_Chain.{}: this chain holds the state "
@@ -2074,6 +2116,8 @@ class Infinite_Many_Body_Chain:
         cell, are folded by pyitensor.vumps.grouped_state). A VUMPS state comes without the bond
         directions that carry no weight (pyitensor.vumps.resolved_state);
         the stored one keeps them."""
+        if self._non_hermitian:
+            self._require_ground_state(caller)
         if self.itensor_version == 3:
             return self._v3_state(caller)
         if self.itensor_version != "python":
