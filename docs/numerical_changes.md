@@ -7506,9 +7506,19 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 - `td_dynamical_correlator` on v3 with `gs_method="idmrg"` raises `n_window`,
   with a warning, when `x_values` reach outside the window. It raised
   RuntimeError.
+
 - On `"python"`, VUMPS with `vumps_nrestarts=1` and a `maxm` above the bond
   dimension that the state needs goes on with random starts. It could
   raise RuntimeError in every run, where v3 gave the energy.
+- The thermal averages and the quench of an infinite chain work on blocks as
+  long as the couplings, and not on whole cells. A cell of more than 64 states
+  raised NotImplementedError. The value of an operator is the mean over all the
+  cells of the period, and `info["entropy"]` is that of the cut between two
+  cells, as before. Numbers move by about the dropped weight.
+- The thermal state and the quench of a coupling longer than one site take
+  only the leading singular values of their large blocks, from a sampled range.
+  Numbers move below the truncation: 4e-10 at a discarded weight of 1e-5, 1e-6
+  at 1e-4.
 
-No number that was returned before changes
+Nothing else that was returned before changes
 (`tests/test_holes_2026_12_26_infinite.py`).

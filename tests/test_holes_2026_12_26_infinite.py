@@ -10,7 +10,7 @@ import scipy.sparse.linalg as ssl
 
 from dmrgpy import fermionchain, spinchain
 from dmrgpy.pyitensor import idmrg, idmrg_window
-from test_holes_2026_12_25_infnh import VERSIONS, _at, _chain, _tiled
+from test_holes_2026_12_25_infnh import VERSIONS, _at, _cell, _chain, _tiled
 
 TS = 0.1 * np.arange(4)
 XS = [-1, 0, 1, 2]
@@ -269,3 +269,67 @@ def test_thermal_spin_correlator():
             "Sz", 0, "Sz", 4, dt=0.1, nt=6, T=T, x_values=XS, delta=10.0,
             ks=[0.5], es=[0.0], maxdim=20)
     assert S[0, 0].real > 0
+
+
+def test_thermal_average_with_a_long_coupling():
+    """Fermions with a third-neighbor hopping evolve in blocks of three sites,
+    whose matrices are much larger than maxm, against the Fermi function."""
+    T = 2.0
+    h = [(-0.4, [("N", 0)])]
+    for t, r in ((1.0, 1), (0.5, 3)):
+        h += [(t, [("Cdag", 0), ("C", r)]), (t, [("Cdag", r), ("C", 0)])]
+    k = 2 * np.pi * np.arange(400) / 400
+    fermi = 1 / (np.exp((2 * np.cos(k) + np.cos(3 * k) - 0.4) / T) + 1)
+    ic = _chain([0], h, "python", 20)
+    assert [ic.correlator("Cdag", 0, "C", r, T=T).real for r in (1, 2, 3)] == (
+        pytest.approx([np.mean(fermi * np.cos(r * k)) for r in (1, 2, 3)],
+                      abs=1e-4))
+
+
+def _band_density(cell, T, quench=None, t=0.0, nk=400):
+    """<n_i> of free fermions with the Bloch matrix cell(k), at the time t
+    after a change of it to quench(k)."""
+    out = 0.0
+    for k in 2 * np.pi * np.arange(nk) / nk:
+        w, v = np.linalg.eigh(cell(k))
+        G = (v / (np.exp(w / T) + 1)) @ v.conj().T
+        if quench is not None:
+            w, v = np.linalg.eigh(quench(k))
+            U = (v * np.exp(-1j * w * t)) @ v.conj().T
+            G = U @ G @ U.conj().T
+        out = out + np.real(np.diag(G)) / nk
+    return out
+
+
+def test_thermal_state_and_quench_of_a_large_cell():
+    """Four spinful sites per cell, 256 states, against free fermions: blocks
+    of one site are enough for a first-neighbor hopping."""
+    T, onsite = 1.0, np.array([0.5, -0.8, 0.2, -0.3])
+
+    def bloch(shift):
+        def matrix(k):
+            h = np.diag(onsite + shift).astype(complex)
+            for i in range(4):
+                phase = np.exp(1j * k) if i == 3 else 1.0
+                h[i, (i + 1) % 4] += phase
+                h[(i + 1) % 4, i] += np.conj(phase)
+            return h
+        return matrix
+
+    def terms(shift):
+        out = []
+        for i in range(4):
+            for u in ("up", "dn"):
+                out += [(1.0, [("Cdag" + u, i), ("C" + u, i + 1)]),
+                        (1.0, [("Cdag" + u, i + 1), ("C" + u, i)]),
+                        ((onsite + shift)[i], [("N" + u, i)])]
+        return out
+    change = np.array([0.0, 1.0, 0.0, -1.0])
+    ic = _chain([1] * 4, terms(0), "python", 20)
+    exact = _band_density(bloch(0), T)
+    assert ic.vev("Nup", 1, T=T).real == pytest.approx(exact[1], abs=1e-4)
+    _, n = ic.evolve_and_measure(
+        [ic.get_operator("Ndn", i) for i in range(4)], T=T, nt=2, dt=0.3,
+        h=_cell(ic, terms(change)))
+    assert np.abs(n[:, 1] - _band_density(bloch(0), T, bloch(change), 0.3)
+                  ).max() < 1e-4

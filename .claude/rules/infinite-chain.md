@@ -693,6 +693,16 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   that are equal to rounding at low T, and any mixture of the two gave <Sx> =
   0.5 for 0
   (`test_audit_2026_12_25_infinite.py::test_no_order_at_finite_temperature`).
+  For the same reason the window takes the fixed points that a state in mixed
+  gauge names (`MixedGaugeState.fixed_points`, `idmrg._known_fixed_point`)
+  (`test_holes_2026_12_26_infinite.py::test_window_of_a_chain_that_orders_at_zero_temperature`).
+- The blocks of `itebd.py` have the length of the longest coupling, not that of
+  the cell (`itebd.Blocks`), and a period is any even number of them. Do NOT
+  group whole cells: a gate costs the fourth power of the block dimension
+  (`::test_thermal_state_and_quench_of_a_large_cell`).
+- A block of several sites is cut with a sampled range (`itebd._leading_svd`),
+  and the weight that the sample misses counts as discarded
+  (`::test_thermal_average_with_a_long_coupling`).
 - When every start of the last rung of `"python"` failed, up to
   `vumps._RESCUE_STARTS` random ones follow. The warm start has directions of
   zero weight when `maxm` is above the bond dimension of the state, and with

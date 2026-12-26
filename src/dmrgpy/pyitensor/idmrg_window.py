@@ -1456,11 +1456,11 @@ def from_thermal(state, h_intra_op, h_inter_op, sites_uc, n_uc):
                 mats_mid=[lift(M, a + 1 + k)
                           for k, M in enumerate(b["mats_mid"])]))
     # physical (i_0 i_1 ..., q_0 q_1 ...) of a block to (i_0 q_0) (i_1 q_1) ...
-    dims = [sites_uc.dim(p + 1) for p in range(n_uc)] * state.b
-    m = len(dims)
+    m = state.blocks.w
     order = [0] + [x for k in range(m) for x in (1 + k, 1 + m + k)] + [1 + 2*m]
     blocks = []
-    for B, s in zip(state.B, state.s):
+    for k, (B, s) in enumerate(zip(state.B, state.s)):
+        dims = state.blocks.site_dims[k * m:(k + 1) * m]
         T = B.reshape([B.shape[0]] + dims + dims + [B.shape[3]])
         T = np.transpose(T, order).reshape(B.shape[0], -1, B.shape[3])
         blocks.append(s[:, None, None] * T)

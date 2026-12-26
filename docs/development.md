@@ -371,10 +371,12 @@ no `set_conserved_sector`.
 `evolve_and_measure` and the `T=` of `vev`, `correlator`,
 `get_magnetization` and `get_density` run iTEBD on dense arrays, for both
 backends and both `gs_method`s, since `_itebd_state` reads the stored ground
-state as arrays. `Couplings` groups the cells that a term spans into a block,
-so that H is a sum of matrices on two neighboring blocks, and refuses a block
-of more than 64 states. `State` is a period of two blocks in right-canonical
-form with Schmidt values, updated as Hastings does. A step is the
+state as arrays. `Blocks` cuts the chain into blocks of w sites, with w the
+reach of the couplings in sites, so that H is a sum of matrices on two
+neighboring blocks (`Couplings`), and a block of more than 64 states is
+refused. The size of the unit cell does not enter. `State` is a period of an
+even number of blocks that holds whole cells, in right-canonical form with
+Schmidt values, updated as Hastings does. A step is the
 fourth-order splitting S6 of Blanes and Moan. A gate that is not unitary, in
 imaginary time or under a non-Hermitian H, spoils the canonical form, so
 `canonicalize` restores it after each step from the two fixed points of the

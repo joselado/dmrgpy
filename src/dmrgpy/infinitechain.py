@@ -1359,7 +1359,7 @@ class Infinite_Many_Body_Chain:
         info=True returns a dict as third output: "discarded", the weight
         dropped up to each time; "energy", the energy of h per site, which a
         Hermitian h conserves, so that its drift is a check; "entropy", the
-        entanglement entropy of a bond; "loschmidt", the rate
+        entanglement entropy of the cut between two cells; "loschmidt", the rate
         -log|<psi(0)|psi(t)>|^2/L, whose kinks are the dynamical quantum
         phase transitions (T=0 only, else None; from a VUMPS ground state
         that breaks a symmetry it is the rate of that one broken state);
@@ -1386,34 +1386,25 @@ class Infinite_Many_Body_Chain:
             cutoff = self.cutoff
         sites_uc, n_uc = self._pyitensor_sites(), self.n_uc
         couplings = itebd.Couplings(terms, sites_uc, n_uc)
-        b = couplings.b
         if T < 0:
             raise ValueError("evolve_and_measure: T must be >= 0")
         thermal = 0.0           # the weight dropped on the way down to T
         if T == 0:
-            state = self._itebd_state(b)
+            state = self._itebd_state(couplings.blocks)
         else:
-            state = self._itebd_thermal(T, maxdim, cutoff, b=b).copy()
-            if state.b != b:            # the couplings before reach further
-                b = state.b
-                couplings = itebd.Couplings(terms, sites_uc, n_uc, b=b)
+            w = couplings.blocks.w
+            state = self._itebd_thermal(T, maxdim, cutoff, w=w).copy()
+            if state.blocks.w != w:     # the couplings before reach further
+                couplings = itebd.Couplings(terms, sites_uc, n_uc,
+                                            w=state.blocks.w)
             thermal = self._thermal_state[1].discarded
         start = state.copy()
-        observables = [itebd.Observable(o, sites_uc, n_uc, b)
-                       for o in operators]
+        blocks = state.blocks
+        observables = [itebd.Observable(o, blocks) for o in operators]
         n = couplings.substeps(dt)
         gates = couplings.gates(-1j * dt / n)
-        n_sites = 2 * b * n_uc              # of two blocks
-        parity = self._cell_parities(1) if self.gs_method == "vumps" else None
-        if self.gs_method == "idmrg":
-            from .pyitensor.idmrg_excitations import cell_parity
-            parity = [cell_parity(sites_uc, n_uc)]
-        parity = None if not parity or parity[0] is None else parity[0]
-        if parity is not None:
-            block = parity
-            for _ in range(b - 1):
-                block = np.kron(block, parity)
-            parity = block
+        n_sites = blocks.n_sites
+        parity = self._block_parities(blocks)
         state.discarded = state.log_norm = 0.0
         values = np.zeros((len(observables), nt), dtype=complex)
         log = dict(discarded=np.zeros(nt), entropy=np.zeros(nt),
@@ -1427,11 +1418,10 @@ class Infinite_Many_Body_Chain:
             log["discarded"][i] = state.discarded
             if info:
                 log["entropy"][i] = state.entropy()
-                log["energy"][i] = (state.pair_expectation(couplings.gate_h)
-                                    / (b * n_uc))
+                log["energy"][i] = state.energy(couplings)
                 log["log_norm"][i] = state.log_norm / n_sites
                 if T == 0:
-                    f = itebd.overlap_per_pair(state, start, parity)
+                    f = itebd.overlap_per_period(state, start, parity)
                     log["loschmidt"][i] = -2 * np.log(f) / n_sites
         late = np.flatnonzero(log["discarded"] > QUENCH_DISCARDED)
         if late.size:
@@ -1452,50 +1442,45 @@ class Infinite_Many_Body_Chain:
             out += (log,)
         return out
 
-    def _itebd_state(self, b):
-        """The ground state as an itebd.State with blocks of b cells."""
+    def _block_parities(self, blocks):
+        """The diagonal of the fermion parity of every block of an
+        itebd.Blocks, or None on a chain without fermionic sites."""
+        from .pyitensor.idmrg_excitations import cell_parity
+        if cell_parity(self._pyitensor_sites(), self.n_uc) is None:
+            return None
+        return blocks.diagonals("F")
+
+    def _itebd_state(self, blocks):
+        """The ground state as an itebd.State on the blocks `blocks`."""
         from .pyitensor import idmrg, itebd, vumps
         state = self._python_state("evolve_and_measure")
         if self.gs_method == "vumps" and self._state_origin is None:
             self._warn_unconverged_vumps_state("evolve_and_measure")
         if self.gs_method == "idmrg":
-            cell, n_cell = idmrg._correlator_cell(state)
-            n_sites = 2 * b * self.n_uc
-            arrays = [np.asarray(idmrg._as_lpr(cell[k % n_cell]))
-                      for k in range(n_sites)]
-            blocks = []
-            for part in (arrays[:n_sites // 2], arrays[n_sites // 2:]):
-                A = part[0]
-                for x in part[1:]:
-                    A = np.tensordot(A, x, axes=([2], [0]))
-                    A = A.reshape(A.shape[0], -1, A.shape[-1])
-                blocks.append(A[:, :, None, :].astype(complex))
-            out = itebd.State(blocks, [
-                np.ones(A.shape[0]) / np.sqrt(A.shape[0]) for A in blocks], b)
-            for _ in range(2):  # the cell is left-canonical, not right
-                out.canonicalize()
-            return out
+            cell, _n_cell = idmrg._correlator_cell(state)
+            return itebd.State.from_sites(
+                [np.asarray(idmrg._as_lpr(A)) for A in cell], blocks)
         AR, C = np.asarray(state.AR), np.asarray(state.C)
-        return itebd.State.from_mixed_gauge(AR, C, b)
+        return itebd.State.from_mixed_gauge(AR, C, blocks)
 
-    def _itebd_thermal(self, T, maxdim, cutoff, b=1):
+    def _itebd_thermal(self, T, maxdim, cutoff, w=1):
         """The thermal state of the chain's own Hamiltonian at T > 0 as an
-        itebd.State with blocks of at least b cells: the purified identity,
+        itebd.State with blocks of at least w sites: the purified identity,
         each block with its copy as ancilla, evolved to beta/2 in imaginary
         time. The state of the last call is kept."""
         from .pyitensor import itebd
         key = (self.itensor_version, getattr(self, "_h_token", 0), float(T),
-               maxdim, cutoff, b)
+               maxdim, cutoff, w)
         if self._thermal_state is not None and self._thermal_state[0] == key:
             state = self._thermal_state[1]
         else:
             couplings = itebd.Couplings(
                 multioperator.obj2MO(self.hamiltonian).op,
-                self._pyitensor_sites(), self.n_uc, b=b)
+                self._pyitensor_sites(), self.n_uc, w=w)
             if not couplings.hermitian:
                 raise ValueError("a thermal state of an infinite chain needs "
                                  "a Hermitian Hamiltonian")
-            state = itebd.State.infinite_temperature(couplings.d, couplings.b)
+            state = itebd.State.infinite_temperature(couplings.blocks)
             n = couplings.substeps(0.5 / T)
             state.step(couplings.gates(-0.5 / T / n), n, cutoff, maxdim,
                        False)
@@ -1516,10 +1501,10 @@ class Infinite_Many_Body_Chain:
         if T < 0:
             raise ValueError("vev: T must be >= 0")
         state = (self._itebd_thermal(T, self.maxm, self.cutoff) if T > 0
-                 else self._itebd_state(1))
+                 else self._itebd_state(itebd.Blocks(
+                     self._pyitensor_sites(), self.n_uc)))
         return itebd.Observable(multioperator.obj2MO(op).op,
-                                self._pyitensor_sites(), self.n_uc,
-                                state.b)(state)
+                                state.blocks)(state)
 
     # -- readers of the state: profiles, entanglement, correlation length --
 
