@@ -115,25 +115,33 @@ def _real_step(dt):
     return np.real(dt)
 
 
-def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,**kwargs):
+def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
+        **kwargs):
     """(ts, C): C(t) = <GS|A e^{i(H-E0)t} B|GS> for name=(A,B), or a string
     name with its sites i and j. In a conserved sector the pair may change the
-    charge, as in evolution_ABA.
+    charge, as in evolution_ABA. nt and dt are forwarded to both modes, as in
+    evolve_and_measure.
 
     T>0 gives <A e^{iHt} B e^{-iHt}> in the thermal state of the chain
     (thermalmps.evolution_DC), what metts_dynamical_correlator() samples with
     the opposite sign of t."""
     mode = _solver(self,mode)
-    if "dt" in kwargs: kwargs["dt"] = _real_step(kwargs["dt"])
+    kwargs = dict(kwargs,nt=nt,dt=_real_step(dt))
     name = operatornames.str2MO(self,name,i=i,j=j)
     if T!=0.:
         from . import thermalmps
         return thermalmps.evolution_DC(self,name,T,mode=mode,**kwargs)
     from . import sectorpair
-    if sectorpair.changes_charge(self,name):
+    # submode="TD" calls this with the ED object too, after
+    # get_dynamical_correlator() took the chain out of the sector
+    if hasattr(self,"sites") and sectorpair.changes_charge(self,name):
         self = sectorpair.without_sector(self,mode)
     if mode=="DMRG":  return evolution_dmrg_DC(self,name=name,**kwargs)
     if mode=="ED": 
+        kwargs.pop("restart",None) # evolution_dmrg_DC, no effect there either
+        unknown = sorted(set(kwargs)-{"nt","dt","wf0","e0"})
+        if unknown: raise TypeError("evolution_DC() got unexpected keyword "
+                "argument(s) "+", ".join(unknown))
         edobj = self.get_ED_obj() # get the ED object
         if kwargs.get("wf0") is None and kwargs.get("e0") is None:
             # of a state set with set_gs(), its own energy, as on DMRG

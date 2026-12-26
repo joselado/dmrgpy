@@ -7551,6 +7551,9 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   were those of the ground state. The solve goes to ED there.
 - `vev(O, T=T)` on DMRG raises ValueError in a conserved sector for an O that
   leaves it, as on ED and at T=0. It gave the average of the part that stays.
+- `timedependent.evolution_DC` without `nt=` and `dt=` takes the grid of
+  `evolve_and_measure`, 1000 steps of 0.01, on ED and DMRG. It took 100 of 0.01
+  on ED and 10000 of 0.1 on DMRG. An unknown keyword raises TypeError on ED too.
 - `metts_vev` and `metts_dynamical_correlator` raise ValueError on v3 too when
   the sites have no operator of `basis_ops`, as the default ones on a fermion
   chain. It was RuntimeError.
