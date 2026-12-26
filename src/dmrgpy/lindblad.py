@@ -974,6 +974,12 @@ class Lindblad_Chain():
     def _thermal_matrix(self, matrix, T):
         """e^{-H/T}/Z of the Hamiltonian of the chain, in its conserved
         sector when it has one"""
+        from .groundstate import require_hamiltonian
+        require_hamiltonian(self.chain)
+        if not self.chain.is_hermitian(self.chain.hamiltonian):
+            from .capabilities import REFUSAL
+            raise REFUSAL("Lindblad_Chain: T needs a chain with a Hermitian "
+                          "Hamiltonian")
         ed = self.chain.get_ED_obj()
         H = ed.get_operator(self.chain.hamiltonian)
         H = H.toarray() if hasattr(H, "toarray") else np.asarray(H)

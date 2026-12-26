@@ -474,3 +474,13 @@ def test_steady_state_of_a_sector_with_another_conserved_charge(version):
                 warnings.simplefilter("always")
                 lc.get_spectrum(nk=12, mode=mode)
             assert any(w.category is RuntimeWarning for w in log) == several
+
+
+def test_thermal_start_of_a_non_hermitian_chain_is_refused():
+    c, jumps = _spins("python")
+    h = c.hamiltonian
+    c.set_hamiltonian(h + 0.5j*c.Sz[1])
+    lc = Lindblad_Chain(c, jumps, H=h)
+    for mode in ("ED", "DMRG"):
+        with pytest.raises(NotImplementedError):
+            lc.evolve_and_measure(c.Sz[0], nt=2, T=1.0, mode=mode)
