@@ -438,6 +438,15 @@ START_OPEN_PHASE = 1.0
 START_OPEN_STATES = 16
 
 
+def _takes_start_expansion(self,h):
+    """Whether the integrator of self.tevol_method sees a term of h from a
+    closed bond only through an expansion: two-site and CBE steps when the
+    term skips a site, and the one-site steps of TDVP_GSE, which never open
+    a bond, for every term"""
+    if self.tevol_method in ("TDVP","AUTO","TDVP_CBE"): return _skips_a_site(h)
+    return self.tevol_method=="TDVP_GSE" and self.tdvp_gse_sweeps > 0
+
+
 class StartExpansion(object):
     """When an evolution by two-site steps under h takes a global subspace
     expansion, for a start that the gate let in (_skips_a_site(h) and
@@ -453,7 +462,8 @@ class StartExpansion(object):
     looks before every step (the logarithmic grid of the imaginary time),
     and stride() then takes the time of the step. An h given as an MPO has
     no terms to read: every bond counts as crossed, and there is no unit
-    for START_OPEN_PHASE."""
+    for START_OPEN_PHASE. The one-site steps of TDVP_GSE open no bond at
+    all, so there every bond that a term crosses counts."""
     def __init__(self,chain,h,dt,route,hint=""):
         self.chain,self.route,self.hint = chain,route,hint
         self.failed = False
@@ -466,7 +476,7 @@ class StartExpansion(object):
             sites = [i for name,i in factors if name!="Id"]
             if not sites: continue
             unit = max(unit,abs(c))
-            if max(sites) - min(sites) > 1:
+            if max(sites) - min(sites) > (chain.tevol_method!="TDVP_GSE"):
                 self.bonds.update(range(min(sites),max(sites)))
         self.unit,self.dt = unit,dt
         phase = 0.0 if dt is None else abs(dt)*unit
@@ -584,6 +594,30 @@ def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route):
     return correlator,wf
 
 
+def _evolve_expanding_inside(self,h,wf,nt,dt,run):
+    """run(wf,n,k,least) -> (correlator,final wf) for TDVP_GSE, whose session
+    loop expands its own start: n steps from step k of the evolution on, the
+    first `least` of them with an expansion at any k. The loop expands in its
+    first steps only, so an electron on an empty chain stopped after a few
+    hoppings, without a warning (0.85 off a signal of 0.85 on 8 spinful
+    orbitals). While a bond of the start is closed the run is cut where
+    StartExpansion asks for the next expansion. Any other start is one run,
+    as before."""
+    nt = int(nt)
+    if nt < 1 or not _takes_start_expansion(self,h): return run(wf,nt,0,0)
+    start = StartExpansion(self,h,dt,self.tevol_method)
+    if not start.closed(wf): return run(wf,nt,0,0)
+    correlator,k = [],0
+    while k < nt:
+        n = start.stride(k,wf)
+        least = 0 if n is None else 1
+        n = nt - k if n is None else min(n,nt-k)
+        c,wf = run(wf,n,k,least)
+        correlator += list(c)
+        k += n
+    return correlator,wf
+
+
 def _reader(self,ops):
     """read(handle) -> the array of <psi|O|psi> for every O of ops, on a
     session state as it is (not normalized): one sweep for the operators that
@@ -613,12 +647,13 @@ def _reader(self,ops):
 def _stepwise(run,read):
     """run(wf,n) -> (values,final wf), a loop of a session that measures one
     operator before each of its n steps, taken one step at a time, with
-    read(wf) measured before each step instead"""
-    def loop(wf,n):
+    read(wf) measured before each step instead. k is the first step, and
+    what follows it goes to that step only"""
+    def loop(wf,n,k=0,*first):
         values = []
-        for k in range(int(n)):
+        for m in range(int(n)):
             values.append(read(wf))
-            wf = run(wf,1,k)[1]
+            wf = run(wf,1,k+m,*(first if m==0 else ()))[1]
         return values,wf
     return loop
 
@@ -754,13 +789,20 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     def cbe_run(start,n,k=0):
         return self._session.evolve_and_measure_tdvp_cbe(
                 h.to_terms(),operator.to_terms(),start,int(n),dt)
+    Hop = []
+    def cbe_plain_step(start,n,k=0): # one step, with no expansion of the start
+        s = self._session
+        if not Hop: Hop.append(s.build_operator(h.to_terms()))
+        psi = s.tdvp_cbe_step(Hop[0],start,dt)
+        return None,s.scale_mps(psi,_mps_norm(s,start)/_mps_norm(s,psi))
     def tebd_run(start,n,k=0):
         return self._session.evolve_and_measure_tebd(
                 h.to_terms(),operator.to_terms(),start,int(n),dt)
-    def gse_run(start,n,k=0): # the step k of the whole run comes first
+    # the step k of the whole run comes first
+    def gse_run(start,n,k=0,least=0):
         return self._session.evolve_and_measure_tdvp_gse(
                 h.to_terms(),operator.to_terms(),start,int(n),dt,
-                max(self.tdvp_gse_sweeps-k,0),self.tdvp_gse_krylov_order,
+                max(self.tdvp_gse_sweeps-k,least),self.tdvp_gse_krylov_order,
                 self.tdvp_gse_cutoff,**kw_h)
     def taylor_run(start,n,k=0):
         return self._session.evolve_and_measure(
@@ -771,13 +813,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         else: tdvp_run = _stepwise(tdvp_run,read)
         # the loop of CBE expands its own start, over START_GSE_STEPS steps
         cbe_start = cbe_run
-        Hop = []
         def cbe_step(start,n,k):
             if k < START_GSE_STEPS: return cbe_start(start,n)
-            s = self._session
-            if not Hop: Hop.append(s.build_operator(h.to_terms()))
-            psi = s.tdvp_cbe_step(Hop[0],start,dt)
-            return None,s.scale_mps(psi,_mps_norm(s,start)/_mps_norm(s,psi))
+            return cbe_plain_step(start,n)
         cbe_run = _stepwise(cbe_step,read)
         tebd_run = _stepwise(tebd_run,read)
         gse_run = _stepwise(gse_run,read)
@@ -793,11 +831,24 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
                 lambda: _evolve_with_start_expansion(self,h,wf.cpp_handle,
                     nt,dt,tdvp_run,"TDVP"))
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
-        correlator,_wf = cbe_run(wf.cpp_handle,nt)
+        psi = wf.cpp_handle
+        if _takes_start_expansion(self,h) and int(nt) > 0 and \
+                StartExpansion(self,h,dt,"TDVP_CBE").closed(psi):
+            # step by step, since the loop of the session expands its start
+            # twice in every call and no more
+            if self.itensor_version=="python":
+                from .pyitensor.chain import _strip_bond_padding
+                psi = _strip_bond_padding(psi.copy())
+            sweep = read if many else _reader(self,[operator])
+            correlator,_wf = _evolve_with_start_expansion(self,h,psi,nt,dt,
+                    _stepwise(cbe_plain_step,sweep if many
+                              else lambda x: sweep(x)[0]),"TDVP_CBE")
+        else: correlator,_wf = cbe_run(psi,nt)
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(self._session,"TDVP_CBE")
     elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
-        correlator,_wf = gse_run(wf.cpp_handle,nt)
+        correlator,_wf = _evolve_expanding_inside(self,h,wf.cpp_handle,nt,dt,
+                gse_run)
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(self._session,"TDVP_GSE")
     else:
@@ -1121,7 +1172,9 @@ def _split_stepper(self,Hop,dt):
     def advance(st):
         psi = st.psi
         d = st.sign*dt
-        if st.start is not None and st.start.due(st.k,psi):
+        own = method=="TDVP_GSE" and st.k < self.tdvp_gse_sweeps
+        if (st.start is not None and st.start.due(st.k,psi)
+                and not own):
             psi = st.start.expand(Hop,psi,stacklevel=9) # the method's caller
             st.envs = {"bras":st.bras}
         if python: kw_step = {"hermitian":herm,"env_cache":st.envs}
@@ -1131,7 +1184,7 @@ def _split_stepper(self,Hop,dt):
         elif method=="TDVP_CBE":
             psi = s.tdvp_cbe_step(Hop,psi,d)
         else: # "TDVP_GSE"
-            if st.k < self.tdvp_gse_sweeps:
+            if own:
                 psi = expand(psi,self.tdvp_gse_krylov_order,
                              self.tdvp_gse_cutoff,0,"TDVP_GSE")
                 st.envs = {"bras":st.bras}
@@ -1146,29 +1199,30 @@ def _split_stepper(self,Hop,dt):
 
 def _quench_expansion(self,h,dt):
     """The StartExpansion of one state of a quench under h"""
-    return StartExpansion(self,h,dt,"TDVP_CBE" if
-            self.tevol_method=="TDVP_CBE" else "TDVP",
-            hint="; use tevol_method='TDVP_GSE'")
+    return StartExpansion(self,h,dt,"TDVP" if self.tevol_method=="AUTO"
+            else self.tevol_method, hint="" if self.tevol_method=="TDVP_GSE"
+            else "; use tevol_method='TDVP_GSE'")
 
 
 def _quench_expanding(self,A,B,nt,dt):
     """<B GS|e^{-i(H-E0)t} A|GS> at t = 0, dt, ... by the per-step forms,
-    when a term of H skips a site and A|GS> has a closed bond, else None.
+    when A|GS> has a closed bond that the steps do not open by themselves
+    (_takes_start_expansion), else None.
     The one-run loops of the sessions expand their start twice, and an
     electron added to an empty interleaved chain stopped after about four
     hoppings: the spectral function of 8 orbitals was 1.3 of its peak off
     (2026-12-25 audit)."""
     h = symbolic(self.hamiltonian)
     if (self.itensor_version not in (3,"python") or nt < 1
-            or self.tevol_method not in ("TDVP","AUTO","TDVP_CBE")
-            or not _skips_a_site(h)): return None
+            or not _takes_start_expansion(self,h)): return None
     s = self._session
     gs = self.get_gs().cpp_handle
     psi = s.apply_operator(A.to_terms(),gs)
     start = _quench_expansion(self,h,dt)
     if not start.closed(psi): return None
     bra = s.apply_operator(B.to_terms(),gs)
-    if self.itensor_version=="python" and self.tevol_method=="TDVP_CBE":
+    if (self.itensor_version=="python"
+            and self.tevol_method in ("TDVP_CBE","TDVP_GSE")):
         from .pyitensor.chain import _strip_bond_padding
         psi = _strip_bond_padding(psi.copy())
     e0 = (s.overlap_aMb(gs,h.to_terms(),gs)/s.overlap(gs,gs)).real
@@ -1222,7 +1276,8 @@ def split_series(self,pair,nt,dt,need_adjoint):
     put back after each step, and a start takes the global subspace
     expansion before each of its first START_GSE_STEPS steps when a term
     of H skips a site and a bond of the start is below full, on the
-    two-site and CBE steps (TDVP_GSE expands by its own rule). The
+    two-site and CBE steps (TDVP_GSE takes its own first), and goes on while
+    a bond is closed (StartExpansion). The
     sketched operations of the call draw from one stream
     (sketchstream)."""
     from .groundstate import ground_state_on_session
@@ -1273,8 +1328,7 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
     ny,nx = _mps_norm(s,y0),_mps_norm(s,x0)
     if not (ny > 0.0 and nx > 0.0): return S,Sa # B|GS> or A^dagger|GS> is 0
     advance = _split_stepper(self,Hop,dt)
-    takes = (self.tevol_method in ("TDVP","AUTO","TDVP_CBE")
-             and _skips_a_site(h))
+    takes = _takes_start_expansion(self,h)
     def state(psi,norm0,sign):
         start = _quench_expansion(self,h,dt) if (takes and
                 _below_full_bonds(self,psi)) else None

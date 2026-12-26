@@ -330,6 +330,12 @@ below.
   (`test_audit_2026_12_23_evol12.py::test_real_time_carries_a_particle_along_the_chain`,
   `::test_biorthogonal_evolution_with_long_range_couplings`,
   `::test_imaginary_time_of_a_hubbard_chain_from_a_product_state`).
+  `TDVP_CBE` and `TDVP_GSE` follow the same rule since 2026-12-26
+  (`_takes_start_expansion`; `TDVP_CBE` step by step, since its session loop
+  expands twice in every call), and for the one-site
+  steps of `TDVP_GSE` every coupling counts, not only one that skips a site; do
+  NOT gate it with `_skips_a_site`
+  (`test_holes_2026_12_26_evol.py::test_an_electron_crosses_an_empty_chain`).
 - `tevol_method="MPO"` under a Hermitian H warns when <psi|psi> moves by
   more than `TAYLOR_DRIFT` = 1e-3 over the run. The correlator restores the
   norm at each step, so it probes one more step and multiplies by nt. Do
@@ -1112,8 +1118,8 @@ below.
   H, has grown by 0.2 (`START_REACH_PHASE`), and before every step in
   imaginary time. Since 2026-12-25 the split evolution, TDZ and the one-run
   quench of TD do the same (`StartExpansion.due`, `_quench_expanding`).
-  Still with two expansions only, which is open: METTS and the CBE loop of
-  `evolve_and_measure` on v3 and `"python"`. The real-time loops of
+  Still with two expansions only, which is open: METTS. The one-site loops of
+  `evolve_and_measure` on v3 and `"python"` and the real-time loops of
   `julia_live` follow the rule since 2026-12-26 (`start_rule` in `tdvp.jl`)
   (`test_audit_2026_12_23_evol12.py`).
   Two things keep an expansion from doing nothing in silence. It uses

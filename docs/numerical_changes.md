@@ -7569,6 +7569,17 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
 - An unknown keyword raises TypeError for `submode="TD"` and `"INV"` of ED. It
   was ignored, as `dex=` was for `"TD"` at T>0.
 
+### Real-time evolution by one-site steps
+
+- `tevol_method="TDVP_GSE"` and `"TDVP_CBE"` go on expanding the state while a
+  bond is closed, in `evolve_and_measure`, `evolution_ABA`, and for `TDVP_GSE`
+  in `submode="TD"` and `"TDZ"` too, as the default method does. They stopped
+  after the first steps, without a warning, so an electron on an empty chain of
+  8 spinful orbitals never reached the other end: the density there was 0 where
+  the exact one goes up to 0.85. It is 1e-4 (`TDVP_GSE`) and 2e-2 (`TDVP_CBE`) off
+  now at `dt=0.1`. A `TDVP_GSE` run from a product start costs more
+  (`tests/test_holes_2026_12_26_evol.py`).
+
 ### Sectors of the fermion parity and of the clock charge
 
 - `set_conserved_sector(Pf=0)` or `(Pf=1)` fixes the fermion parity of a chain

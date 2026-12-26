@@ -250,7 +250,7 @@ def _start_expansion_steps(self, wf):
     site, no step opened the first bond, and the spectral function of
     the end orbital was 0.78 of its peak off on 6 sites (2026-12-18b
     audit). Its own count, not do_gse, which follows tdvp_gse_sweeps;
-    TDVP_GSE expands by its own rule, and MPO-Taylor is left as it is."""
+    TDVP_GSE expands by its own rule first, and MPO-Taylor is left as it is."""
     if self.itensor_version not in (3, "python", "julia_live"):
         return 0
     if self.tevol_method not in _TWO_SITE+("TDVP_CBE",):
@@ -336,8 +336,10 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
     phi = {n: np.zeros(nt+1, dtype=complex) for n in range(n_max+1)}
     nexpand = _start_expansion_steps(self, wf_fwd)  # once, on the start
     start = None # the later expansions, on the two session backends
-    if nexpand and self.itensor_version != "julia_live":
-        from .timedependent import StartExpansion
+    from .timedependent import StartExpansion, _takes_start_expansion
+    gse = self.tevol_method == "TDVP_GSE" # its own expansions come first
+    if self.itensor_version in (3, "python") and (nexpand or (
+            gse and _takes_start_expansion(self, self.hamiltonian))):
         start = StartExpansion(self, symbolic(self.hamiltonian), dt, "TDZ",
                                hint="; use tevol_method='TDVP_GSE'")
     reuse = None
@@ -355,7 +357,8 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
                 phi[n][k] = bras[n].dot(wf_fwd)
         if k < nt:
             if start is not None:
-                if start.due(k, wf_fwd.cpp_handle):
+                if start.due(k, wf_fwd.cpp_handle) and not (
+                        gse and k < self.tdvp_gse_sweeps):
                     wf_fwd = mps.MPS(self, cpp_handle=start.expand(
                         Hop.cpp_handle, wf_fwd.cpp_handle)).copy()
             elif k < nexpand:
