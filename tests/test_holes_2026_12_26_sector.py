@@ -458,3 +458,22 @@ def test_steady_state_of_an_open_chain_with_pairing(version, parity):
     chain = lindblad.Lindblad_Chain(fc, jumps)
     got = [chain.steady_state_vev(O).real for O in N]
     assert got == pytest.approx(exact, abs=1e-3)
+
+
+def test_a_spin_next_to_the_first_electron_carries_no_electron_number():
+    """The v3 sweeps of such a sector take more noise. Without it a Kondo
+    chain of 12 sites ended up to 3.6e-4 above its ground state in every
+    solve, and only the comparison of two backends shows that
+    (test_mixed_nf_sector.py)."""
+    from dmrgpy import groundstate, mixedchain
+    kondo = mixedchain.Mixed_Spin_Fermion_Chain(["F", "1/2"]*2)
+    for sector, neutral in ((dict(Nf=1), True), (dict(Pf=1), True),
+                            (dict(Nf=1, Sz=1), False)):
+        kondo.set_conserved_sector(**sector)
+        assert groundstate._has_neutral_sites(kondo) == neutral
+    electrons = fermionchain.Fermionic_Chain(4)
+    electrons.set_conserved_sector(Pf=1)
+    assert not groundstate._has_neutral_sites(electrons)
+    clocks = parafermionchain.Parafermionic_Chain(3)
+    clocks.set_conserved_sector(T=1)
+    assert not groundstate._has_neutral_sites(clocks)

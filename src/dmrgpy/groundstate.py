@@ -1324,9 +1324,10 @@ def _has_neutral_sites(self):
     if not self.conserved_sector: return False
     from .pyitensor.sites.siteset import offered_qn_names,modular_qn_names
     types = list(self.sites)
-    return any(not (set(own)|set(mod))&set(self.conserved_sector)
-               for own,mod in zip(offered_qn_names(types,self._site_spins()),
-                                  modular_qn_names(types)))
+    # of every site on its own, the additive charges and those modulo n
+    return any(not (set(own)|set(modular_qn_names([t])))
+               &set(self.conserved_sector) for own,t in
+               zip(offered_qn_names(types,self._site_spins()),types))
 
 
 def sweep_noise(self):
