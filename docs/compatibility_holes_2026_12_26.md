@@ -52,6 +52,10 @@ These calls gave a number before, with no warning, and the number was wrong.
 - `get_kondo_spectrum(submode="TASK")` at T > 0 missed an occupied state that the
   spin under the tip does not reach, 5 percent of the peak off ED for an Ising
   coupling to the neighbour.
+- `get_correlation_length(T=)` of an infinite chain at high T could be zero for a
+  finite one, for example 0.228 sites for an Ising chain in a field at T = 20.
+- `gs_energy_generalized()` with a non-Hermitian H on 2 sites of v3 left the
+  averages of the ground state of H, 0.401 for 0.581.
 
 ## Left open
 
@@ -69,7 +73,14 @@ These calls gave a number before, with no warning, and the number was wrong.
   tau = 1.1, and 1e-4 to 2e-4 with `nsteps=16`.
 - **Impurities.** With the tip on the superconducting lead of a normal and a
   superconducting one, a YSR line has the right weight and energy and the width
-  of a line on a metal. `shared=` is still refused with a gap.
+  of a line on a metal. `shared=` is still refused with a gap, and spins larger
+  than 1/2 in `spin_chain_on_metal` were not started. TASK on two
+  superconducting leads did not finish on 14 sites of v3.
+- **Open systems.** With `maxm=24` on 8 sites of v3 the two-time correlators are up
+  to 5.8e-3 of 0.24 off, with a warning. Spectra and quenches from a thermal state
+  of a non-Hermitian H are refused, and so is METTS in a sector.
 - **Infinite chains.** A thermal state or a quench refuses couplings that reach
-  over more than 64 states, and takes minutes close to it. `julia_live` with
+  over more than 64 states, and takes minutes close to it. Far below the gap of
+  an ordered chain (T = 0.05) a thermal state can come out ordered, by rounding.
+  The order parameter is then wrong and the call warns. `julia_live` with
   terms on three sites was not run.
