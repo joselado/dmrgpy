@@ -13419,9 +13419,12 @@ of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on
 $|m\rangle|n^*\rangle$. So the thermal correlator is an ordinary one of the
 doubled chain, with $|\Psi\rangle$ as its ground state of energy zero, and the
 submodes run as they are. `_mirrored` writes $H^T$ term by term, with the
-conjugate of each matrix. TDZ is refused, since the negative frequencies grow
-on its complex contour, and so is SECTOR, which sums over the lowest states of
-the target sector. EX does not use $|\Psi\rangle$: `dcex.thermal_correlator`
+conjugate of each matrix. On the complex contour of TDZ the negative
+frequencies grow, and the series back to real time is worse for them, so its
+default angle is half the one of T=0. CVMimag is served by `CVM_explicit`, with
+a warning, since the continuation does not resolve the lines of a thermal
+state. SECTOR is refused, since it sums over the lowest states of the target
+sector. EX does not use $|\Psi\rangle$: `dcex.thermal_correlator`
 takes the `nex` lowest states of the chain as initial and final states, on DMRG
 and ED, and warns when the weight of the highest one is above
 `THERMAL_WEIGHT_TOL`. TASK works in the tangent space of $|\Psi\rangle$. The
@@ -13435,8 +13438,10 @@ the operator $L$ is diagonal, and $B|\Psi\rangle$ is the array
 $\sqrt{p_n}\langle m|B|n\rangle$, so a submode of T=0 runs on the doubled space
 at the cost of one array operation per step. `Ensemble` holds the thermal
 states, of the sector when there is one, and the final states, of the full space
-when the pair changes the charge. INV, CVM, `CVM_explicit` and ROOTN are the
-exact Lorentzian sum of `submode="ED"`. ROOTN with `nkry=` runs its recursion.
+when the pair changes the charge. INV, CVM, `CVM_explicit`, CVMimag, TASK and
+ROOTN are the exact Lorentzian sum of `submode="ED"`. TDZ is TD without linear
+prediction, since an exact evolution needs no contour. The same three names
+work on ED at T=0, for one state. ROOTN with `nkry=` runs its recursion.
 KPM takes the moments $\sum_k M_kT_j(x_k)$ of the poles on the window of the
 DMRG route, by one cosine transform (`chebyshev_moments`). TD runs
 `timedependent.dynamical_correlator` on `Doubled`, a stand-in of an `EDchain`.

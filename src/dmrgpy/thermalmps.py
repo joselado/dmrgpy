@@ -369,13 +369,16 @@ def thermal_overlaps(self, T, operators):
     return out
 
 
-# The submodes that take a state in the middle of the spectrum. TDZ evolves on
-# a complex contour, where the negative frequencies grow, and SECTOR sums over
-# the lowest states of the target sector. EX is the one that does not use the
-# purified state, but the lowest states of the chain (dcex.py). TASK works in the tangent space of
-# the purified state, which holds the excitations of low temperatures; it
-# measures the spread of its poles and warns where it does not.
-SUBMODES = ("KPM", "TD", "CVM", "CVM_explicit", "ROOTN", "TASK", "EX")
+# The submodes that take a state in the middle of the spectrum. SECTOR sums
+# over the lowest states of the target sector, and is not one of them. EX does
+# not use the purified state, but the lowest states of the chain (dcex.py).
+# TASK works in the tangent space of the purified state, which holds the
+# excitations of low temperatures; it measures the spread of its poles and
+# warns where it does not. On the contour of TDZ the lines at negative
+# frequencies grow, so its default angle is half the one of T=0 (tdz.py).
+# CVMimag is served by CVM_explicit, with a warning.
+SUBMODES = ("KPM", "TD", "TDZ", "CVM", "CVM_explicit", "CVMimag", "ROOTN",
+            "TASK", "EX")
 
 
 def _on_ancilla(m, sites, i):
@@ -679,7 +682,17 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
         if sectorpair.changes_charge(self, (A, B)):
             sectorpair._refuse_ex()
         return dcex.thermal_correlator(self, (A, B), T, **kwargs)
+    if submode == "CVMimag":
+        # 0.9 to 1.2 of the peak off at T of a third of the couplings on 4
+        # sites, where the lines of all pairs of levels are on both sides
+        warnings.warn("submode='CVMimag': at T>0 the analytic continuation "
+                      "does not resolve the lines of a thermal state; "
+                      "submode='CVM_explicit', the resolvent at each "
+                      "frequency, is used instead", RuntimeWarning,
+                      stacklevel=4)
+        submode = "CVM_explicit"
     chain = difference_chain(self, T)
+    chain._lines_below = True
     out = chain.get_dynamical_correlator(
         name=(doubled_operator(A), doubled_operator(B)), submode=submode,
         **kwargs)

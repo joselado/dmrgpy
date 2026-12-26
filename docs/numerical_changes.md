@@ -7907,3 +7907,7 @@ the spin does not reach.
 - The KPM of two different operators warns when `kpmmaxm` truncates it, at T=0
   and at T>0. It was up to a few percent of the peak off without a warning. The
   numbers do not change.
+- `get_dynamical_correlator` with `T=` takes `submode="TDZ"` on DMRG, and
+  `"TDZ"`, `"TASK"` and `"CVMimag"` on ED, at T=0 too. They raised
+  `NotImplementedError`. `"CVMimag"` with `T=` on DMRG runs `"CVM_explicit"` and
+  warns.

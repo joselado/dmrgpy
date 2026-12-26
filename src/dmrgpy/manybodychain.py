@@ -1741,11 +1741,11 @@ class Many_Body_Chain():
 
       T: the temperature (default 0). At T>0 the correlator is the thermal
       average, in a conserved sector the one over its states: on DMRG
-      with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM",
-      "CVM_explicit", "ROOTN" and "TASK"), on ED with all the states
-      (edtk/thermaldynamics.py), as the exact sum (submode="ED", the
-      default) or with the kernel of "KPM", "TD" or "ROOTN". "EX" takes the
-      nex lowest states on both.
+      with the purified state (thermalmps.py, submodes "KPM", "TD", "TDZ",
+      "CVM", "CVM_explicit", "CVMimag", "ROOTN" and "TASK"), on ED with all
+      the states (edtk/thermaldynamics.py), as the exact sum (submode="ED",
+      the default, and the resolvent names) or with the kernel of "KPM",
+      "TD", "TDZ" or "ROOTN". "EX" takes the nex lowest states on both.
 
       manifold: True averages over a degenerate ground level, with the same
       weight for each member of get_gs_manifold(), on every submode but

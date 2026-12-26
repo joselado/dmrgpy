@@ -61,3 +61,18 @@ def test_kpm_of_a_pair_checks_its_truncation(version, T):
             y = c.get_dynamical_correlator(name=pair, **kw)[1]
         assert any("kpmmaxm" in str(x.message) for x in w) == warns
         assert (_off(y, ref) > 1e-2) == warns
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_the_submodes_of_a_thermal_state(version):
+    """TDZ on DMRG, and the names of the DMRG submodes on ED"""
+    c = _spins(version, 4)
+    pair = (c.Sx[0] + 0.5j*c.Sy[1], c.Sx[2])
+    for T in (0., 0.5):
+        kw = dict(name=pair, es=ES, delta=0.4, T=T)
+        ref = c.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+        for submode in ("TDZ", "TASK", "CVMimag"):
+            y = c.get_dynamical_correlator(mode="ED", submode=submode, **kw)[1]
+            assert _off(y, ref) < (1e-2 if submode == "TDZ" else 1e-8)
+        assert _off(c.get_dynamical_correlator(submode="TDZ", **kw)[1],
+                    ref) < 1e-2

@@ -72,7 +72,7 @@ es, s = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), T=0.5,
 
 It has weight at negative frequencies, where a thermal excitation gives its
 energy back. The calculation uses the purified state of the previous section,
-and takes the submodes `"KPM"` (default), `"TASK"`, `"TD"`, `"CVM"`,
+and takes the submodes `"KPM"` (default), `"TASK"`, `"TD"`, `"TDZ"`, `"CVM"`,
 `"CVM_explicit"` and `"ROOTN"` of
 [Choosing a correlator method](correlator-methods.md). A pair
 like $(C_i,C^\dagger_j)$ works in a conserved sector too. The average then

@@ -189,6 +189,10 @@ below.
   exchange or the hopping; above it the tangent space of the purified state
   misses weight, and `TaskPoleWarning` says so. SECTOR stays refused
   (`test_holes_2026_12_25_dyn.py::test_thermal_spectrum_from_the_resolvent_submodes`).
+- TDZ at T > 0 takes half the default angle of T = 0 (`_lines_below`), since
+  the lines at negative frequencies grow on the contour, and CVMimag runs
+  `CVM_explicit`; do NOT let the continuation run there, it was 0.9 to 1.2 of
+  the peak off (`test_holes_2026_12_27_thermal.py::test_the_submodes_of_a_thermal_state`).
 - The KPM of two different operators at T > 0 reads its truncation on the
   doubling identity of the vector that the recursion applies H to
   (`pyitensor.chain.PairGap`), and warns naming `kpmmaxm`
