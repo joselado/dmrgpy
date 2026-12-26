@@ -207,6 +207,22 @@ def test_a_warm_sample_against_ed(version, case):
         assert np.max(np.abs(d - ed)) < 1e-6*np.max(np.abs(ed))
 
 
+def test_p_cut_below_the_threshold_of_a_warm_sample():
+    """A triplet with a Boltzmann factor below 1e-3: p_cut=1e-6 asks for it,
+    and the ground state alone is 2e-3 of the peak off ED."""
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
+    sc.set_hamiltonian(1e-3*sum(S[i]*S[i+1] for S in (sc.Sx, sc.Sy, sc.Sz)
+                                for i in range(3)))
+    sc.maxm, sc.nsweeps = 16, 12
+    eV = np.linspace(-6e-3, 6e-3, 31)
+    kw = dict(site=0, Jrho_s=-0.1, U=0.3, T=1.1)
+    ed = sc.get_kondo_spectrum(eV, mode="ED", **kw)[1]
+    with pytest.warns(RuntimeWarning, match="occupied"):
+        d = sc.get_kondo_spectrum(eV, mode="DMRG", submode="TASK",
+                                  p_cut=1e-6, **kw)[1]
+    assert np.max(np.abs(d - ed)) < 1e-5*np.max(ed)
+
+
 def test_esr_krylov_with_a_drive_on_two_sites():
     """The spin of a spinful fermion on two spin-orbital sites: the DMRG
     Krylov route against ED on a Hubbard chain with complex hoppings."""
