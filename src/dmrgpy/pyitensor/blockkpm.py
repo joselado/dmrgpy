@@ -373,7 +373,7 @@ def nh_moments(w, wd, a, b, n, maxdim, cutoff, tables, symmetric):
 def moments(m, vi, vj, n, maxdim, cutoff, check, tables):
     """The moments of Chain._kpm_moments_accelerated (vj is None) or of
     Chain._kpm_moments_full on charge blocks, and the direct moments of the
-    doubling check (None for a pair); None when the dense route has to
+    doubling check (a chain.PairGap for a pair); None when the dense route has to
     serve them. check(moment, bound) raises on a moment out of bounds."""
     if not ENABLED or not tables or m.length() < 3:
         return None
@@ -395,12 +395,16 @@ def moments(m, vi, vj, n, maxdim, cutoff, check, tables):
         f = 1.0 if phases[0] is None else np.conj(phases[1])*phases[0]
         bound = np.sqrt(abs(overlap(vi, vi)*overlap(bra, bra)))
         out = [f*overlap(bra, vi), f*overlap(bra, a)]
+        from .chain import PairGap
+        pair = PairGap(overlap(vi, vi), n)
+        pair.add(a, lambda x: overlap(vi, x), _norm2)
         for _ in range(n):
             ap = step(a, am)
             out.append(f*overlap(bra, ap))
             check(out[-1], bound)
+            pair.add(ap, lambda x: overlap(vi, x), _norm2)
             a, am = ap, a
-        return out, None
+        return out, pair
     mu0, mu1 = overlap(vi, vi), overlap(vi, a)
     out, direct = [mu0, mu1], [mu0, mu1]
     for _ in range(n//2):

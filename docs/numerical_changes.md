@@ -7901,3 +7901,9 @@ the spin does not reach.
 - `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
   excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
   It raised an error for an unknown charge.
+
+### Finite temperature (night of 2026-12-27)
+
+- The KPM of two different operators warns when `kpmmaxm` truncates it, at T=0
+  and at T>0. It was up to a few percent of the peak off without a warning. The
+  numbers do not change.

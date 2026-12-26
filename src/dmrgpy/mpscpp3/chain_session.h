@@ -17281,17 +17281,34 @@ class Chain
         // legitimate moments <vj|T_k|vi> are bounded by ||vi||*||vj||
         // (NOT by the zeroth moment <vj|vi>, which can be ~0 for a
         // near-orthogonal cross-correlator pair) -- see check_kpm_moment
-        double bound = std::sqrt(innerC(vi,vi).real()*innerC(vj,vj).real());
+        double norm = innerC(vi,vi).real();
+        double bound = std::sqrt(norm*innerC(vj,vj).real());
         out.push_back(innerC(vj,v));
         out.push_back(innerC(vj,a));
+        // the truncation check of a pair: the a_k are the vectors of the
+        // autocorrelator of vi, whose doubling identity <vi|a_2k> =
+        // 2<a_k|a_k> - <vi|vi> they meet exactly when nothing is truncated,
+        // as pyitensor/chain.py's PairGap
+        std::vector<Cplx> norms{norm}, direct{norm};
+        auto judge = [&](MPS const& x, int k)
+            {
+            if (2*k<=n+1) norms.push_back(innerC(x,x));
+            if (k%2==0) direct.push_back(innerC(vi,x));
+            };
+        judge(a,1);
         for (int i=0;i<n;i++)
             {
             ap = chebyshev_step(m,a,am,kpmmaxm,kpmcutoff,use_sketch,rng);
             out.push_back(innerC(vj,ap));
             check_kpm_moment(out.back(),bound);
+            judge(ap,i+2);
             am = 1.0*a;
             a = 1.0*ap;
             }
+        double gap = 0.0;
+        for (std::size_t k=1;k<std::min(norms.size(),direct.size());k++)
+            gap = std::max(gap,std::abs(2.0*norms[k]-norms[0]-direct[k]));
+        kpm_doubling_gap_ = gap/std::max(norm,1e-300);
         return out;
         }
 
@@ -17479,7 +17496,7 @@ class Chain
     kpm_moments(MPO const& m, MPS const& vi, MPS const& vj, int n,
                 int kpmmaxm, double kpmcutoff, bool accelerate) const
         {
-        kpm_doubling_gap_ = -1.0; // not measured on the full route
+        kpm_doubling_gap_ = -1.0;
         if (accelerate && same_mps(vi,vj,maxm_,cutoff_))
             return kpm_moments_accelerated(m,vi,n,kpmmaxm,kpmcutoff);
         return kpm_moments_full(m,vi,vj,n,kpmmaxm,kpmcutoff);

@@ -187,8 +187,12 @@ below.
   (`test_audit_2026_12_25_nh.py::test_fine_steps_do_not_leave_the_sector_of_the_start`).
 - `submode="TASK"` of a thermal correlator is for a temperature below the
   exchange or the hopping; above it the tangent space of the purified state
-  misses weight, and `TaskPoleWarning` says so. TDZ, EX and SECTOR stay refused
+  misses weight, and `TaskPoleWarning` says so. SECTOR stays refused
   (`test_holes_2026_12_25_dyn.py::test_thermal_spectrum_from_the_resolvent_submodes`).
+- The KPM of two different operators at T > 0 reads its truncation on the
+  doubling identity of the vector that the recursion applies H to
+  (`pyitensor.chain.PairGap`), and warns naming `kpmmaxm`
+  (`test_holes_2026_12_27_thermal.py::test_kpm_of_a_pair_checks_its_truncation`).
 - A start that mixes charge sectors leaks into other sectors at each
   truncation, up to the cutoff, since its Schmidt vectors have no definite
   charge. `evolve_imaginary_time` compares the sectors of the end with those of
