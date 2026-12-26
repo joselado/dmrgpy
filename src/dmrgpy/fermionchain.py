@@ -1114,7 +1114,8 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
         double site. Kept, since it keeps the thermal state."""
         n = len(self.Nup)
         q = dict(self.conserved_sector or {})
-        if q.get("Nf",n)!=n or (q.get("Sz",n)-n)%2:
+        if (q.get("Nf",n)!=n or (q.get("Sz",n)-n)%2
+                or (q.get("Pf",n)-n)%2):
             raise _SpinonDefects("the conserved sector %s has no state with "
                     "one particle per site, the space of a Spinon_Chain"
                     % (q,))

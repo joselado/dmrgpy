@@ -337,3 +337,84 @@ def test_a_term_that_breaks_the_charge_is_refused(version):
     with pytest.raises(ValueError):
         fc.set_hamiltonian(paired_chain(C, Cd) + C[0] + Cd[0])
         fc.gs_energy(mode="ED" if version == "ED" else "DMRG")
+
+
+# -- the sector and the energy that SECTOR measures from ---------------------
+
+@pytest.mark.filterwarnings("ignore:get_dynamical_correlator")
+@pytest.mark.parametrize("version", BACKENDS)
+def test_reference_of_a_superposition_of_clock_charges(version):
+    """A Z4 chain whose ground level holds the charges 1 and 3, so that a
+    solve ends in any combination of the two. Their mean is near 2, a sector
+    that starts far above: SECTOR has to take one of the two"""
+    n, Z = 3, 4
+
+    def h(S, T):
+        out = 0
+        for i in range(n):
+            out = out + mul(T[i], T[i]) - 0.05*(T[i] + dag(T[i]))
+        for i in range(n - 1):
+            x = 0.3*mul(dag(S[i]), S[i+1])
+            out = out - x - dag(x)
+        return out
+    S, T, q = dense_clock(n, Z)
+    e = [sector_states(h(S, T), q, v)[0][0] for v in range(Z)]
+    assert e[1] == pytest.approx(e[3], abs=1e-10) and e[2] > e[1] + 1.
+    pc = settings(parafermions(version, Z, n))
+    pc.set_hamiltonian(h(pc.Sig, pc.Tau))
+    for _ in range(6):
+        pc.restart()
+        info = pc.get_dynamical_correlator(
+            name=(pc.Sig[1], pc.Sigd[1]), es=ES, delta=DELTA, nex=1,
+            submode="SECTOR", return_poles=True)[2]
+        assert info["reference_sector"]["T"] in (1, 3)
+        assert info["e0"] == pytest.approx(e[1], abs=1e-6)
+
+
+@pytest.mark.parametrize("version", ["ED"] + BACKENDS)
+def test_spectral_function_with_pairing_in_a_field(version):
+    """A(w) of each spin with singlet pairing in a Zeeman field, against the
+    Lehmann sum over every state. No particle number is fixed, so w=0 is the
+    chemical potential in H, also where the sector fixes Sz"""
+    def h(C, Cd):
+        out = 0
+        for i in range(2):
+            out = out - mul(Cd[i], C[i+2])
+        for i in range(2):
+            out = out + 0.5*mul(C[2*i], C[2*i+1])
+        out = out + dag(out)
+        for k, mu in enumerate((0.7, 0.1, 0.8, 0.2)):
+            out = out + mu*mul(Cd[k], C[k])
+        return out
+    c, _ = dense_modes(4)
+    H = h(c, [x.T for x in c])
+    e, v = np.linalg.eigh(H)
+    fc, C, Cd = native("python" if version == "ED" else version, 4)
+    settings(fc).set_hamiltonian(h(C, Cd))
+    mode = "ED" if version == "ED" else "DMRG"
+    for sector in ({}, dict(Pf=0), dict(Sz=0)):
+        fc.set_conserved_sector(**sector)
+        for k, spin in enumerate(("up", "dn")):
+            ref = lehmann(H, v[:, 0], e[0], c[k], c[k].T) \
+                + lehmann(H, v[:, 0], e[0], c[k].T, c[k], -ES)
+            y = fc.get_spectral_function(i=0, spin=spin, es=ES, delta=DELTA,
+                                         nex=8, mode=mode, quiet=True)[1]
+            assert y == pytest.approx(ref, abs=2e-4)
+
+
+@pytest.mark.parametrize("mode", ["DMRG", "ED"])
+def test_thermal_spinon_chain_in_a_parity(mode):
+    """One particle per site fixes the parity of a Spinon_Chain. The other
+    parity has only states with an empty or a double site, whose average is
+    not one of the spin chain"""
+    n, T = 3, 0.5
+    sc = settings(fermionchain.Spinon_Chain(n, itensor_version="python"))
+    H = sum(s[i]*s[i+1] for s in (sc.Sx, sc.Sy, sc.Sz) for i in range(n - 1))
+    sc.set_hamiltonian(H)
+    e = np.array([-1.]*2 + [0.]*2 + [0.5]*4) # three spins 1/2, open
+    p = np.exp(-e/T)
+    sc.set_conserved_sector(Pf=1)
+    assert sc.vev(H, T=T, mode=mode) == pytest.approx(p@e/p.sum(), abs=1e-4)
+    sc.set_conserved_sector(Pf=0)
+    with pytest.raises(ValueError):
+        sc.vev(H, T=T, mode=mode)
