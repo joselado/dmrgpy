@@ -317,12 +317,13 @@ class KondoSpectrumMixin():
               and 3), each one solved by DMRG and with its own tangent
               space, down to the Boltzmann factor p_cut (1e-3), and warns
               with their number; above thermaltask.MAX_STATES of them it
-              raises, and so does "julia_live". The check sees the states
-              the spin of the site reaches from the ground state, not the
-              others. The call raises when that lowest pole is not converged
-              in nkry (a Ritz energy is an upper bound, so the excitation
-              could be lower), and when the spin reaches a state below the
-              one DMRG converged to.
+              raises, and so does "julia_live". On a chain of spins without
+              a sector the check also looks for states that the spin of the
+              site does not reach (taskdmrg.tangent_levels); on the other
+              chains it does not see them. The call raises when that lowest
+              pole is not converged in nkry (a Ritz energy is an upper
+              bound, so the excitation could be lower), and when the spin
+              reaches a state below the one DMRG converged to.
 
         Returns (eV, dIdV)."""
         if order not in (2, 3, "LL"):

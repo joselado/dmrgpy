@@ -5,6 +5,8 @@ the DMRG head of a spin S >= 1, the sector and TASK routes of a level on a
 superconductor, the Kondo spectrum of a warm sample on DMRG, and the ESR
 Krylov route with a drive on two MPS sites."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -221,6 +223,23 @@ def test_p_cut_below_the_threshold_of_a_warm_sample():
         d = sc.get_kondo_spectrum(eV, mode="DMRG", submode="TASK",
                                   p_cut=1e-6, **kw)[1]
     assert np.max(np.abs(d - ed)) < 1e-5*np.max(ed)
+
+
+@pytest.mark.parametrize("v", ["python", 3])
+def test_an_occupied_state_that_the_spin_does_not_reach(v):
+    """The flip of a neighbour with an Ising coupling keeps S_0 |GS>
+    orthogonal to it, and it shifts the step of the spin under the tip."""
+    sc = spinchain.Spin_Chain(["S=1/2"]*3, itensor_version=v)
+    sc.set_hamiltonian(1e-3*sc.Sz[0]*sc.Sz[1] + 2e-4*sc.Sz[1]
+                       + 2e-3*sc.Sz[2] + 3e-3*sc.Sz[0])
+    eV = np.linspace(-6e-3, 6e-3, 41)
+    kw = dict(site=0, T=2., Jrho_s=-0.05, Gamma0=5e-5, order=2)
+    ref = sc.get_kondo_spectrum(eV, mode="ED", **kw)[1]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = sc.get_kondo_spectrum(eV, mode="DMRG", submode="TASK",
+                                    p_cut=1e-6, **kw)[1]
+    assert np.max(np.abs(out - ref)) < 1e-5*np.max(ref)
 
 
 def test_esr_krylov_with_a_drive_on_two_sites():

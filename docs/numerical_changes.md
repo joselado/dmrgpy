@@ -7492,8 +7492,8 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
 
 ## Impurities on superconductors and warm samples, 2026-12-26
 
-These calls raised, or did not exist, and now run. No number of a call that
-ran before has changed.
+These calls raised, or did not exist, and now run. The last entry is the only
+one that changes a number of a call that ran before.
 
 - `ysr.get_stm_spectrum(submode="NRG")` with a gap takes a spin
   $S > 1/2$ with its anisotropy, an Anderson level, two superconducting
@@ -7532,3 +7532,8 @@ ran before has changed.
   `itensor_version="python"`. It raised `NotImplementedError`.
 - `nrgpairing.pairing_spectrum`, `pairing_poles` and `routeb_poles` take `S`
   and `Dz`, one value or one per spin. They held spins 1/2 only.
+- `get_kondo_spectrum(mode="DMRG", submode="TASK")` at $T>0$ on a chain of
+  spins checks also the excited states that the spin of the site does not
+  reach. When one is occupied, the call sums over the occupied eigenstates
+  and warns; `julia_live` raises. It kept the ground state alone, silently:
+  5e-2 of the peak off ED for a spin with an Ising coupling to its neighbour.

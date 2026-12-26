@@ -238,6 +238,7 @@ class TaskKondoSpectrum():
         self.Sx, self.Sy, self.Sz = mats
         if self.T > 0. and not self.excited:
             self._check_cold(mats, n_gs)
+            self._check_hidden(n_gs)
 
     def _partners_to_zero(self, e, mats, width, broadening, n_gs, member_split):
         """Set to 0, in place, the poles within broadening of zero that are
@@ -390,6 +391,27 @@ class TaskKondoSpectrum():
             "mode=\"ED\" or itensor_version=\"python\" or 3, or %s."
             % (self.T, self.site, lowest, np.exp(-lowest / kT),
                self.occupation, bound))
+
+    def _check_hidden(self, n_gs):
+        """Raise WarmSample when a state that the spin does not reach is
+        occupied, as the flip of a neighbour with an Ising coupling, or a
+        singlet below the triplets (taskdmrg.tangent_levels). For a chain of
+        spins without a sector only: a random start has every charge."""
+        from .. import taskdmrg
+        chain, kT = self.chain, self.kB * self.T
+        if (getattr(chain, "conserved_sector", None)
+                or any(not 2 <= s < 100 for s in chain.sites)):
+            return
+        e = taskdmrg.tangent_levels(chain, self.nkry)
+        if n_gs > 1: # the members are not counted here
+            e = e[e > max(THERMAL_OCCUPATION * kT, self.manifold_window)]
+        if len(e) and np.exp(-max(e[0], 0.) / kT) > self.occupation:
+            raise WarmSample(
+                "get_kondo_spectrum(mode=\"DMRG\", T=%g): a state that the "
+                "spin of site %d does not reach is %.3g above the ground "
+                "state and occupied at this temperature; use mode=\"ED\" or "
+                "itensor_version=\"python\" or 3, or a lower T."
+                % (self.T, self.site, e[0]))
 
     def convergence(self, emax=np.inf):
         """How much of the spectrum below the excitation energy emax the

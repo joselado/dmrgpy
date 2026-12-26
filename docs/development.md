@@ -7994,8 +7994,13 @@ This is what `T>0` now does on the TASK route (the author's choice,
 ground state and sets `T`, so `conductance.py` uses its thermal step and
 the thermal Kondo log of `FBuilder`, built once per call. The constructor
 raises when $e^{-e_1/k_BT}$ of the lowest pole above the ground state is
-above `THERMAL_OCCUPATION` (1e-3), and a state the spin of the site does
-not reach is not seen by the check. Three cases shape it
+above `THERMAL_OCCUPATION` (1e-3), or above `p_cut` when it is smaller. A
+state that the spin of the site does not reach is looked for apart, on a
+chain of spins without a sector: `_check_hidden` reads the lowest Ritz value
+of one Lanczos from a random tangent vector (`taskdmrg.tangent_levels`),
+which is an upper bound of the lowest excitation. A random vector has every
+charge, so the other chains keep the check of the reached states only. Three
+cases shape the check of the reached states
 (`TaskKondoSpectrum._check_cold`). The lowest pole enters with its
 residual subtracted and must be converged, since a Ritz energy is an upper
 bound: at `nkry=3` on the 24-site chain it is 0.47 meV for 0.29 meV, which
