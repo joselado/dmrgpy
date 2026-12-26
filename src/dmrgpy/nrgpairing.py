@@ -1859,11 +1859,12 @@ def chain_model(fc):
                          "pairing on every site; this chain does not have "
                          "that record: %s. Use mode=\"ED\" on a short chain"
                          % why)
-    from .ysr import check_built_hamiltonian
+    from .ysr import check_built_hamiltonian, spins_are_sites
     check_built_hamiltonian(fc, "submode=\"NRG\" with a gap")
     if ((leads is not None and len(leads) != 1)
             or getattr(fc, "anderson", None)
             or getattr(fc, "shared_metal", None) is not None
+            or spins_are_sites(fc)
             or (leads is None and getattr(fc, "spin", None) != 0.5)):
         from .ysrtk import metalnrg
         model = metalnrg.Metal(fc)
@@ -1897,7 +1898,7 @@ def chain_model(fc):
 
 def _metal_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=1000, T=0.0,
                  su2="auto", stop_gap=None, bins_per_decade=None,
-                 gap_bins=GAP_BINS, check=True):
+                 gap_bins=GAP_BINS, check=True, pair=0):
     """The info of the poles (pairing_poles) of a chain of ysr on
     superconducting leads beyond spins 1/2 on one lead, by Route B: model
     is its ysrtk.metalnrg.Metal, whose start shell holds the spins, the
@@ -1906,11 +1907,13 @@ def _metal_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=1000, T=0.0,
     two leads run on the interleaved step, with every site that follows
     pairing with the gap of its own lead, as in junction_poles. The mesh of
     the engine begins at the smallest gap, and the spectrum is read with the
-    gap of the lead under the tip (_own_gap)."""
+    gap of the lead under the tip (_own_gap). pair is that of
+    start_shell."""
     from .ysrtk import metalnrg
     chains, eps, t, chan, _, _ = model.chains(n, z)
     start = metalnrg.start_shell(model, [e[0] for e, _ in chains],
-                                 omega=model.omega(chains), tip=tip, U=U, q=q)
+                                 omega=model.omega(chains), tip=tip, U=U, q=q,
+                                 pair=pair)
     gap = model.gap
     delta = np.asarray(model.delta)[[0]*len(eps) if chan is None else chan]
     stop_omega = _stop_omega({}, stop_gap, gap, T)
@@ -2060,6 +2063,57 @@ def chain_stm_spectrum(fc, es, U=0.0, q=0.0, head=None, nz=None, b=0.4,
         delta_sub=delta_sub, stop_gap=stop_gap, continuum_norm=False,
         info=return_poles, z=z, su2=su2, keep_check=keep_check, **model)
     return out
+
+
+def anomalous_spectrum(fc, es, U=0.0, q=0.0, imp=None, nz=None, b=0.4,
+                       omega0=None, T=0.0, keep="default", stop_gap=None,
+                       delta_sub=None, keep_check=True):
+    """The body of ysr.get_anomalous_spectrum. V_up adds a charge and
+    V_dn^dag removes one, and both change S^z by 1/2, so with a pairing they
+    share their labels and X_+- = V_up +- V_dn^dag is one operator, with the
+    partner V_dn -+ V_up^dag. The spectrum of X_+ minus that of X_-, over
+    four, is the cross spectrum of the two."""
+    from .ysr import check_built_hamiltonian
+    from .ysrtk import metalnrg
+    from .ysrtk.zaverage import twists
+    where = "get_anomalous_spectrum"
+    check_built_hamiltonian(fc, where)
+    model = metalnrg.Metal(fc)
+    if model.gap == 0.0:
+        raise ValueError("%s needs a gap on every lead (Delta = %s)"
+                         % (where, model.delta))
+    level = model.levels is not None
+    if (U != 0.0 and level) or (q != 0.0 and not level):
+        raise ValueError("U= is the direct path of a tip on a Kondo spin, and "
+                         "q= that of a tip on an Anderson level")
+    z = 0.0 if model.hand is not None else model.z
+    if nz is None:
+        nz = 1 if model.hand is not None else 4
+    elif model.hand is not None and nz != 1:
+        raise ValueError("a chain given by hand has one mesh: nz=1")
+    es = np.asarray(es, dtype=float)
+    if delta_sub is None and len(es):
+        delta_sub = 0.02*(float(np.max(es)) - float(np.min(es))) or None
+    if keep == "default":
+        keep = 1000 if model.K == 1 else metalnrg.KEEP
+    n = None if model.hand is not None else _metal_sites(model, stop_gap, T)
+    tip = metalnrg.tip_contact(fc, model, imp)
+    A, infos = np.zeros(len(es)), []
+    for sign in (1, -1):
+        def run(zk, k):
+            return _metal_poles(model, zk, n=n, tip=tip, U=U, q=q, keep=k,
+                                T=T, stop_gap=stop_gap, bins_per_decade=1000,
+                                check=False, pair=sign)
+        As, info = _twist_average(
+            es, run, [(z + dz) % 1.0 for dz in twists(nz)], model.gap, T, b,
+            omega0, delta_sub, keep, keep_check, 1.0, where,
+            stop_gap is not None)
+        A = A + 0.25*sign*As
+        infos.append(info)
+    lines = [dict(omega=np.concatenate([x["omega"], y["omega"]]),
+                  weight=0.25*np.concatenate([x["weight"], -y["weight"]]))
+             for x, y in zip(infos[0]["subgap"], infos[1]["subgap"])]
+    return es, A, dict(subgap=lines, runs=infos)
 
 
 # Route B: the labels (Q mod 2, 2Sz), for every chain with a gap

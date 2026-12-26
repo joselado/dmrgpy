@@ -7917,3 +7917,27 @@ the spin does not reach.
 - `get_kondo_spectrum(order="LL", mode="DMRG")` runs on v3 and `"python"`. It
   raised `NotImplementedError`. The logarithms beyond third order come from the
   lowest `nstates` states (16), and the call warns when the others matter.
+- `nrgspectral.stm_spectrum(Lambda=1)`, and every other call of the NRG with
+  `Lambda <= 1`, raises a `ValueError`. It was a `ZeroDivisionError`.
+- `fermion_impurity_shell` with a tip given by hand for one spin adds the tip
+  of the other spin. The curve of such a tip had the spin up half only.
+- `spin_chain_on_metal` and `anderson_spin_chain` take spins of any size (`S=`)
+  and a single-ion anisotropy (`Dz=`), also on a superconductor.
+- `get_stm_spectrum(submode="NRG")` of a chain with a normal and a
+  superconducting lead uses the adaptive widths by default for `nz >= 2`, and
+  `adaptive=True` runs there. A YSR line had the width of a line on a metal: a
+  window of 15 percent around it held 0.45 of its weight at `nz=2`, `b=0.3`, and
+  holds 0.78 now.
+- `ysr.get_spin_spectrum`, `ysr.get_impurity_thermodynamics` (entropy and
+  specific heat) and `ysr.get_anomalous_spectrum` are new, for the chains of
+  `ysr` that had the dI/dV only.
+- `get_stm_spectrum(submode="NRG")` of two spins on one metal (`shared=F`) runs
+  its even and odd channel on one mesh. The exchange that one mesh gives to the
+  two spins moved with `z` by 0.66 of its size at F = 0.1, and moves by 0.10
+  now. With `shared=0` the spins run as on two metals. At `JK=0.15` a false
+  exchange took away the whole Kondo peak at every `keep`, and the curve is
+  0.018 of its peak from that of one spin now, at the default `keep`.
+- `get_stm_spectrum(submode="NRG")` with two Wilson chains raises a `ValueError`
+  for `stop_tol=` and `stop_extra=`, and `get_kondo_spectrum(order=2)` a
+  `TypeError` for `dt2=`, `n_t2_half=`, `dtau=` and `n_tau_half=`. They had no
+  effect there.

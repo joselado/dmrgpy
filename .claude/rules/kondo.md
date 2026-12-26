@@ -10,6 +10,7 @@ paths:
   - "src/dmrgpy/kondocloud.py"
   - "tests/test_atom_iets.py"
   - "tests/test_holes_2026_12_26_imp.py"
+  - "tests/test_holes_2026_12_27_imp.py"
   - "examples/kondo/**"
   - "src/dmrgpy/esrstm.py"
   - "src/dmrgpy/esrtk/**"
@@ -468,6 +469,26 @@ below.
   14 sites (`::test_the_parities_of_spins_on_one_superconductor`,
   `::test_task_on_a_chain_of_spins_on_one_superconductor`,
   `::test_two_spins_between_superconductors_on_task`).
+- The tol= stop of the Krylov route at order 3 waits also for the Kondo logs of
+  the intermediate states (`_KrylovSpace._log_sum`). A stop on the states below
+  max|eV| alone left 1.4e-5 of the peak at tol = 1e-4
+  (`test_holes_2026_12_27_imp.py::test_krylov_stop_holds_the_kondo_logs`).
+- The even and the odd channel of one metal have the SAME twist
+  (`Metal.twists`). Do NOT give them those of the interleaved NRG: the exchange
+  between the two spins is the difference of the two channels, so two meshes
+  leave a false one: the exchange of one mesh moved with z by 0.66 of its size at
+  F = 0.1 (Lambda = 4), and by 0.10 with one twist. At
+  F = 0 the two spins run on two metals, where each spin rotates on its own and
+  the cut of the states cannot couple them. Do NOT add the sites in pairs
+  instead: 0.29 off in 13 s, where the merged sites were 0.012 off in 25 s
+  (`::test_two_spins_on_one_metal_that_do_not_talk`).
+- The slopes of adaptive broadening go through a pairing on every site
+  (`nrgspectral._pair_times`), so a chain with a normal and a superconducting
+  lead takes the adaptive widths, and a YSR line there is narrow
+  (`test_holes_2026_12_27_imp.py::test_slopes_of_the_poles_with_a_pairing`).
+- A chain with a spin above 1/2 on a metal is a `Mixed_Spin_Fermion_Chain` with
+  one site per spin (`ysr.spins_are_sites`) and no penalty. `kondo_chain` keeps
+  its 2S spins 1/2.
 - The continuum of an operator on a gapped bath begins at the lowest state of
   the other parity that its quantum numbers allow, plus Delta. In a field S^+
   and S^- therefore have thresholds of their own
@@ -1018,8 +1039,12 @@ symmetrize it. Fixed Gamma0, no level renormalization; NaN plus a
 warning when the sample coupling or the per-bias tip coupling
 (`info["coupling"]`) reaches order one, a warning above 0.5.
 `tests/test_kondo_leading_log.py`. Public as `get_kondo_spectrum(order="LL")`,
-`mode="ED"` only, at any T; `mode="DMRG"` raises because the TASK space does
-not close under the products of spin operators the flow needs.
+at any T. The TASK space does not close under the products of spin operators
+the flow needs, so `mode="DMRG"` runs the flow on the lowest `nstates` DMRG
+eigenstates (`kondospectrumtk/leadinglogmps.py`) and adds the third order of
+the states left out, from TASK. Its certificate closes the dropped sum with
+S x S = iS; do NOT run the flow on Krylov states
+(`test_holes_2026_12_27_imp.py::test_leading_logs_on_dmrg`).
 
 **The leading-log flow at T>0 (2026-11-12)** replaces the cutoff kernel by
 its thermal average with the weight of `FBuilder`,

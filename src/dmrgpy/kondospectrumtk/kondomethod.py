@@ -596,6 +596,13 @@ class KondoSpectrumMixin():
                                                order=order, Fb=Fb)
             split_tol = Gamma0 # no broadening: the F kernel's own width
         else:
+            grids = [k for k, v in (("dt2", dt2), ("n_t2_half", n_t2_half),
+                     ("dtau", dtau), ("n_tau_half", n_tau_half))
+                     if v is not None]
+            if order == 2 and grids:
+                raise TypeError(
+                    "get_kondo_spectrum(order=2) has no two-time Kondo term, "
+                    "so %s would not be read" % ", ".join(grids))
             short = self.get_mode(mode="DMRG") != "DMRG"
             if T != 0.:
                 self._check_thermal_correlator_route(order, submode, n_gs)

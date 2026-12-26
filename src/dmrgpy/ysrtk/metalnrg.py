@@ -28,6 +28,7 @@ import numpy as np
 
 from .. import nrgspectral, nrgsu2, wilsonchain
 from ..nrgthermo import _shifted
+from .zaverage import twists
 
 MAX_DIM = 2048 # states of the start shell, which is dense
 MAX_CHANNELS = 2 # three chains run in nrgspectral, but on three uncoupled
@@ -41,7 +42,6 @@ KEEP = 2000 # the default states kept of ysr.get_stm_spectrum for K > 1: on
 # shoulder of the Hubbard peak of a level
 KEEP_TOL = 0.05 # the change of the curve at keep/2 that warns, K > 1
 
-
 GAP_STOP = 0.02 # next to a normal lead the chain of a superconducting one
 # ends at this fraction of its gap
 
@@ -51,8 +51,10 @@ def needed(fc):
     but spins 1/2 with one Wilson chain after them, whose parameters
     nrgspectral.spin_cluster_shell takes."""
     from ..nrgmps import _layout
+    from ..ysr import spins_are_sites
     if (getattr(fc, "anderson", None) or getattr(fc, "wilson_params", None)
-            is None or getattr(fc, "shared_metal", None) is not None):
+            is None or getattr(fc, "shared_metal", None) is not None
+            or spins_are_sites(fc)):
         return True
     if not hasattr(fc, "tip_spin") and getattr(fc, "spin", 0.5) > 0.5:
         return True # one spin S on 2S sites
@@ -67,8 +69,8 @@ class Metal(object):
     """The model that the builder of fc recorded: spins, the 2S of every
     spin (0 for an Anderson level); contacts, the labels of those on the
     metal; J, one exchange per contact, or levels, one (ed, U, tD) per
-    contact; Js, B, Dz; a[c, k], the metal orbital under contact c;
-    and chains(n, z) of the K channels. hand holds the chains when they were
+    contact; Js, B; Dz, one per spin; a[c, k], the metal orbital under
+    contact c; and chains(n, z) of the K channels. hand holds the chains when they were
     given by hand (wilson=). delta holds the pairing of each chain, all zero
     on a normal metal."""
 
@@ -83,7 +85,7 @@ class Metal(object):
                 "ysr.kondo_chain, ysr.spin_chain_on_metal or "
                 "ysr.anderson_spin_chain")
         self.Js = float(getattr(fc, "Js", 0.0))
-        self.B, self.Dz = float(fc.B_imp), float(getattr(fc, "Dz", 0.0))
+        self.B = float(fc.B_imp)
         # the real pairing on every site of each of the K chains
         self.delta = [float(x) for x in getattr(
             fc, "lead_Delta", [getattr(fc, "Delta_sc", 0.0)])]
@@ -92,7 +94,7 @@ class Metal(object):
         self.sites = None # the site of fc of each contact
         dos = [None]*self.K
         if hasattr(fc, "contacts"): # _chain_on_metal, _shared_metal_chain
-            self.spins = [1]*len(fc.spin_sites)
+            self.spins = list(fc.two_spins)
             self.contacts = [int(c) for c in fc.contacts]
             self.sites = [int(p) for p in fc.impurities]
             tip = self.sites.index(int(fc.tip_spin))
@@ -102,6 +104,8 @@ class Metal(object):
             self.contacts = [0 if one else int(fc.tip_spin)]
             tip = 0
         self.tip = tip
+        self.Dz = [float(x) for x in np.broadcast_to(
+            getattr(fc, "Dz", 0.0), (len(self.spins),))]
         nc = len(self.contacts)
         if getattr(fc, "anderson", None):
             self.levels = [(float(e), float(u), float(t))
@@ -113,6 +117,7 @@ class Metal(object):
                 np.asarray(fc.J_chain, dtype=float), (nc,))]
         self.a = np.eye(nc)
         shared = getattr(fc, "shared_metal", None)
+        self.shared = shared is not None
         if shared is not None:
             live = [("even", "odd").index(c) for c in shared["channels"]]
             w = np.array([shared["weights"][k] for k in live])
@@ -121,6 +126,10 @@ class Metal(object):
             F = shared["F"]
             if callable(F):
                 dos = [_density(F, 1.0 - 2.0*k) for k in live]
+            elif float(F) == 0.0 and getattr(fc, "lead_mesh", None):
+                # two metals: the cut of the states cannot make an exchange
+                # between spins that rotate on their own
+                self.a, self.shared = np.eye(2), False
         if hasattr(fc, "lead_chains"):
             lead = fc.lead_mesh
             D, Lambda = fc.lead_D, fc.lead_Lambda
@@ -164,7 +173,8 @@ class Metal(object):
         """Whether H keeps the total spin, read from the parameters and
         not from the spectrum: a small field still polarizes a free
         moment on a long chain."""
-        return self.B == 0.0 and (self.Dz == 0.0 or max(self.spins) <= 1)
+        return self.B == 0.0 and not any(
+            x != 0.0 and s > 1 for x, s in zip(self.Dz, self.spins))
 
     def default_sites(self, n_tail):
         """The Wilson sites per channel: n_tail, or for K > 1 those that
@@ -181,6 +191,15 @@ class Metal(object):
         return max(self.n, int(np.ceil(2.0*np.log(1.0/OMEGA_CHANNELS)
                                        /np.log(L))))
 
+    def twists(self, z):
+        """The twist of each channel: those of the interleaved NRG for two
+        metals, and one twist for the even and the odd channel of one metal.
+        The exchange between the two spins goes through the difference of
+        the channels, (G_+ - G_-)/2, and two meshes add a false one to it."""
+        if self.shared:
+            return [z]*self.K
+        return nrgspectral.channel_twists(z, self.K)
+
     def chains(self, n, z, slopes=False):
         """(chains, eps, t, channels, derivatives, checks): the Wilson
         chain of every channel at the twist z, the sites after the first
@@ -194,11 +213,11 @@ class Metal(object):
             extra = 3 if self.K > 1 else 0 # nrgspectral._interleaved_chains
             args = [dict(Lambda=L, band=(-D, D), dos=dos, z=za,
                          mesh=self.mesh) for (D, L, dos), za in
-                    zip(self.bands, nrgspectral.channel_twists(z, self.K))]
+                    zip(self.bands, self.twists(z))]
             chains = [wilsonchain.wilson_chain(n + extra, **k) for k in args]
             m = self.K*(n - 1)
-        eps, t, chan = nrgspectral.merge_chains(chains, m)
         dz, checks = None, None
+        eps, t, chan = nrgspectral.merge_chains(chains, m)
         if slopes:
             d = [wilsonchain.wilson_chain_dz(n + extra, info=True, **k)
                  for k in args]
@@ -229,7 +248,8 @@ def _spin_matrices(s2):
     return np.diag(m), Sp, [int(round(2*x)) for x in m]
 
 
-def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
+def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0,
+                operators="tip", pair=0):
     """The start shell (nrgspectral.StartShell) of model (a Metal) with the
     first site of every chain at the energy eps0[k]: H of the builder of
     fc, without the penalties, which are constants there, and the two
@@ -239,7 +259,13 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
     the Wilson sites; a spin holds no charge. The total S^+ goes with the
     shell when H keeps the total spin. With a gap (model.delta) the pairing
     Delta_k (f^dag_up f^dag_dn + h.c.) is on the first site of every chain k
-    and the labels are (Q mod 2, 2Sz), those of Route B of nrgpairing."""
+    and the labels are (Q mod 2, 2Sz), those of Route B of nrgpairing.
+    operators="spins" gives S^z and S^+ of every spin or level i instead,
+    "s<i>_Sz" and "s<i>_S+", and "charges" the charge pseudospin of every
+    level, "s<i>_etaz" and "s<i>_eta+" (nrgspectral.impurity_charge_spectrum).
+    pair = 1 or -1 (with a gap) turns the vertices V_up and V_dn into
+    V_up + pair V_dn^dag and V_dn - pair V_up^dag, whose two spectra differ by
+    four times the anomalous one (nrgpairing.anomalous_spectrum)."""
     tip = model.tip if tip is None else tip
     mod = 2 if any(x != 0.0 for x in model.delta) else None
     cl = nrgspectral._local_site()
@@ -285,8 +311,8 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
             H = H + model.Js*dot(S[i], S[i+1])
     for i in range(ns):
         H = H + model.B*S[i][0]
-        if model.Dz != 0.0:
-            H = H + model.Dz*(S[i][0] @ S[i][0])
+        if model.Dz[i] != 0.0:
+            H = H + model.Dz[i]*(S[i][0] @ S[i][0])
     psi = [{s: sum(x*f[k][s] for k, x in enumerate(row)) for s in (1, -1)}
            for row in model.a]
     for j, i in enumerate(model.contacts):
@@ -302,17 +328,34 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
     for k in range(model.K):
         H = H + eps0[k]*number(f[k])
         if model.delta[k] != 0.0:
-            pair = f[k][1].T @ f[k][-1].T
-            H = H + model.delta[k]*(pair + pair.T)
+            cooper = f[k][1].T @ f[k][-1].T
+            H = H + model.delta[k]*(cooper + cooper.T)
     i, w = model.contacts[tip], psi[tip]
-    if model.levels is None:
+    shift = {"up": (1, 1), "dn": (1, -1)}
+    if operators == "spins":
+        ops, shift = {}, {}
+        for j, (Sz, Sp) in enumerate(S):
+            new, by = nrgspectral.spin_operators(Sz, Sp, "s%d_" % j)
+            ops.update(new), shift.update(by)
+    elif operators == "charges":
+        ops, shift = {}, {}
+        for j in c:
+            if j < ns: # (n - 1)/2 and c^dag_up c^dag_dn
+                ops["s%d_etaz" % j] = 0.5*(number(c[j]) - np.eye(dim))
+                ops["s%d_eta+" % j] = c[j][1].T @ c[j][-1].T
+                shift.update({"s%d_etaz" % j: (0, 0), "s%d_eta+" % j: (2, 0)})
+    elif model.levels is None:
         Sz, Sp = S[i]
         one = np.eye(dim)
         ops = {"up": 0.5*(w[1].T @ (U*one + Sz) + w[-1].T @ Sp),
                "dn": 0.5*(w[1].T @ Sp.T + w[-1].T @ (U*one - Sz))}
     else:
         ops = {"up": c[i][1].T + q*w[1].T, "dn": c[i][-1].T + q*w[-1].T}
-    shift = {"up": (1, 1), "dn": (1, -1)}
+    if pair:
+        if mod is None or operators != "tip":
+            raise ValueError("pair= needs a gap and the vertices of a tip")
+        ops = {"up": ops["up"] + pair*ops["dn"].T,
+               "dn": ops["dn"] - pair*ops["up"].T}
     labels = [(0, 0)]
     for _, _, loc in sites:
         labels = [_shifted(a, x, mod) for a in labels for x in loc]
@@ -326,9 +369,39 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0):
                                     omega, info, **extra)
 
 
+def paired_chains(model, n, z, slopes=False):
+    """model.chains with the pairing of its leads: (chains, eps, t,
+    channels, derivatives, checks, paired), paired the keywords delta and
+    env_logz of iterate, empty on normal metals. The chain of a
+    superconductor next to a normal metal ends where its hopping falls below
+    GAP_STOP of its gap: a site there is a pair of levels at the gap, which
+    nothing couples to the scales below."""
+    chains, eps, t, chan, dz, checks = model.chains(n, z, slopes=slopes)
+    paired = {}
+    if any(x != 0.0 for x in model.delta):
+        from ..nrgpairing import site_log_partition
+        delta = np.asarray(model.delta)[[0]*len(eps) if chan is None
+                                        else chan]
+        if chan is not None and any(x == 0.0 for x in model.delta):
+            keep_site = np.ones(len(eps), dtype=bool)
+            for k in range(model.K):
+                j = np.flatnonzero((np.asarray(chan) == k) & (np.abs(t)
+                                   < GAP_STOP*np.abs(delta)))
+                if len(j):
+                    keep_site[j[0]:] &= np.asarray(chan)[j[0]:] != k
+            eps, t, delta = eps[keep_site], t[keep_site], delta[keep_site]
+            chan = [c for c, x in zip(chan, keep_site) if x]
+            chains = nrgspectral._used(chains, chan)
+            if slopes: # the pairing itself does not move with the mesh
+                dz = (tuple(np.asarray(x)[keep_site] for x in dz[0]), dz[1])
+        paired = dict(delta=delta, env_logz=site_log_partition(eps, delta))
+    return chains, eps, t, chan, dz, checks, paired
+
+
 def exact_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=800, T=0.0,
                 stop_tol=1e-4, stop_extra=6, adaptive=False,
-                bins_per_decade=200):
+                bins_per_decade=200, operators="tip", pairs=None,
+                stop_omega=None, pair=0):
     """The poles of the two vertices of start_shell on the chains of model
     at the twist z, n sites per channel (those of fc when they were given
     by hand), an NRGSpectrum of nrgspectral.spectral_poles, with chains
@@ -336,31 +409,19 @@ def exact_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=800, T=0.0,
     (stop_tol, stop_extra), with several at the end of the chains; at
     T > 0 at T/100.
 
-    Next to a normal lead a second one can be superconducting. Its sites
-    after the first one carry the pairing too (Route B of nrgpairing), and
-    its chain ends where its hopping falls below GAP_STOP of its gap: a
-    site there is a pair of levels at the gap, which nothing couples to the
-    scales below."""
-    chains, eps, t, chan, dz, checks = model.chains(n, z, slopes=adaptive)
-    paired = {}
-    if any(x != 0.0 for x in model.delta):
-        from ..nrgpairing import site_log_partition
-        delta = np.asarray(model.delta)[[0]*len(eps) if chan is None
-                                        else chan]
-        keep_site = np.ones(len(eps), dtype=bool)
-        for k in range(model.K):
-            j = np.flatnonzero((np.asarray(chan) == k) & (np.abs(t)
-                               < GAP_STOP*np.abs(delta)))
-            if len(j):
-                keep_site[j[0]:] &= np.asarray(chan)[j[0]:] != k
-        eps, t, delta = eps[keep_site], t[keep_site], delta[keep_site]
-        chan = [c for c, x in zip(chan, keep_site) if x]
-        chains = nrgspectral._used(chains, chan)
-        paired = dict(delta=delta, env_logz=site_log_partition(eps, delta))
+    Next to a normal lead a second one can be superconducting, with its
+    pairing on every site (paired_chains, Route B of nrgpairing). operators
+    and pair are those of start_shell, and pairs asks for the cross spectra
+    (spectral_poles), stop_omega ends the pass at T = 0."""
+    chains, eps, t, chan, dz, checks, paired = paired_chains(
+        model, n, z, slopes=adaptive)
     start = start_shell(model, [e[0] for e, _ in chains],
-                        omega=model.omega(chains), tip=tip, U=U, q=q)
+                        omega=model.omega(chains), tip=tip, U=U, q=q,
+                        operators=operators, pair=pair)
+    if pairs is not None:
+        paired["pairs"] = pairs
     kw = dict(keep=keep, T=T, bins_per_decade=bins_per_decade,
-              stop_omega=T/100.0 if T > 0.0 else None, **paired)
+              stop_omega=T/100.0 if T > 0.0 else stop_omega, **paired)
     if model.K > 1:
         kw.update(step="interleaved", channels=chan)
     elif T == 0.0 and model.hand is None:
@@ -375,6 +436,228 @@ def exact_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=800, T=0.0,
     r = run(start, eps, t, **kw)
     r.chains, r.site_channels, r.dz_checks = chains, chan, checks
     return r
+
+
+def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
+                 keep=KEEP, n_tail=None, kind="chi", charge=False,
+                 delta_sub=None):
+    """The body of ysr.get_spin_spectrum: nrgspectral.spin_correlations on
+    the start shell of a Metal."""
+    ns_ = nrgspectral
+    ns_._check_kind(kind)
+    model = Metal(fc)
+    if T < 0.0:
+        raise ValueError("T must be >= 0, got %r" % (T,))
+    if charge and model.levels is None:
+        raise ValueError("charge=True needs a chain of Anderson levels: a "
+                         "spin holds no charge")
+    here = (sorted(model.contacts) if charge else range(len(model.spins)))
+    labels = list(here) if spins is None else [int(i) for i in
+                                               np.atleast_1d(spins)]
+    if any(i not in here for i in labels) or len(set(labels)) < len(labels):
+        raise ValueError("spins takes different labels of %s, got %r"
+                         % (list(here), spins))
+    if model.hand is not None and nz != 1:
+        raise ValueError("a chain given by hand has one mesh: nz=1")
+    es = np.asarray(es, dtype=float)
+    sfx = ns_.ETA if charge else ns_.SPIN
+    prefixes = ["s%d_" % i for i in labels]
+    if model.hand is None:
+        n = model.default_sites(n_tail)
+    elif n_tail is None:
+        n = model.n
+    else:
+        raise ValueError("a chain given by hand keeps its length: n_tail is "
+                         "not read")
+    run = dict(n=n, T=T, stop_tol=None, bins_per_decade=None if T == 0.0
+               else 200, operators="charges" if charge else "spins",
+               pairs=ns_.spin_pairs(prefixes, sfx) or None)
+    zs = [0.0] if model.hand is not None else [
+        (model.z + x) % 1.0 for x in twists(nz)]
+    if model.gap > 0.0:
+        return _gapped_spectra(model, es, labels, prefixes, zs, run, T, b,
+                               omega0, keep, kind, delta_sub, charge, n_tail)
+    if delta_sub is not None:
+        raise ValueError("delta_sub is the width of the lines below a gap, "
+                         "and a lead of this chain is normal")
+    res = [exact_poles(model, z, keep=keep, **run) for z in zs]
+    cut_ratio = ns_._worst_cut(r.cut_ratio for r in res)
+    ns_._warn_cut(cut_ratio, keep, "get_spin_spectrum", stacklevel=4)
+    reached = ns_._chain_reaches(res, T, "get_spin_spectrum", stacklevel=4,
+                                 name="n_tail")
+    floor = ns_.FLOOR*max(r.omega_n[-1] for r in res)
+
+    def spectra(results):
+        out, Az = ns_._spin_average(es, results, prefixes, kind, T, b, omega0,
+                                    floor, False, ns_.B_MIN, sfx)
+        c2, A2, s2, cu2, e2 = ns_._pair_spectra(
+            es, results, prefixes, labels, kind, T, b, omega0, floor,
+            ns_.B_MIN, sfx)
+        diag = {(i, i): p for i, p in zip(labels, prefixes)}
+        stat = {k: ns_._static(results, p, T, sfx) for k, p in diag.items()}
+        return ({**{k: out[p] for k, p in diag.items()}, **c2},
+                {**{k: Az[p] for k, p in diag.items()}, **A2},
+                {**{k: v[0] for k, v in stat.items()}, **s2},
+                {**{k: v[1] for k, v in stat.items()}, **cu2},
+                {**{k: ns_._elastic(results, p, sfx)
+                    for k, p in diag.items()}, **e2})
+    curves, Az, static, curie, elastic = spectra(res)
+    comb = ns_._fixed_comb(es, {k: v["total"] for k, v in Az.items()},
+                           {k: v["total"] for k, v in curves.items()}, T,
+                           floor, nz, b, "get_spin_spectrum", reached=reached)
+    change = None
+    if model.K > 1 and keep is not None: # the cut matters (keep_check)
+        half = spectra([exact_poles(model, zs[0], keep=max(1, keep//2),
+                                    **run)])[1]
+        change = max(float(np.max(np.abs(half[k]["total"][0]
+                                         - Az[k]["total"][0])))
+                     for k in Az)
+        top = max(float(np.max(np.abs(Az[k]["total"][0]))) for k in Az)
+        change = change/top if top > 0.0 else 0.0
+        if change > KEEP_TOL:
+            warnings.warn("get_spin_spectrum: the curves of one mesh change "
+                          "by %.2g of their peak between keep=%d and %d; "
+                          "raise keep" % (change, keep//2, keep),
+                          RuntimeWarning, stacklevel=4)
+    return es, curves, dict(
+        results=res, z=zs, A_z=Az, comb=comb, static=static, curie=curie,
+        elastic=elastic, cut_ratio=cut_ratio, reached=reached, kind=kind,
+        keep_change=change, half_rules=max(
+            ns_._spin_half_check(res),
+            ns_._cross_half_check(res) if len(labels) > 1 else 0.0))
+
+
+def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
+                    kind, delta_sub, charge, n_tail):
+    """spin_spectra on superconducting leads, as
+    nrgpairing.gapped_spin_spectrum: a line between two bound states, and a
+    continuum in the energy of its quasiparticle above the smallest gap."""
+    from .. import nrgpairing as np_
+    ns_, gap = nrgspectral, model.gap
+    if T != 0.0:
+        raise ValueError("the spin spectrum with a gap is at T = 0, got T = "
+                         "%r" % (T,))
+    if charge:
+        raise ValueError("charge=True needs a normal lead: with a gap the "
+                         "pair operator mixes with the condensate")
+    run = dict(run, stop_omega=np_.STOP_GAP*gap)
+    if model.hand is None and n_tail is None:
+        run["n"] = max(ns_._chain_length(run["stop_omega"], L, D)
+                       for D, L, _ in model.bands)
+    pairs = [(i, j) for a, i in enumerate(labels) for j in labels[a:]]
+    name = dict(zip(labels, prefixes))
+
+    def average(k):
+        res = [exact_poles(model, z, keep=k, **run) for z in zs]
+        views = [{(i, j): ((r, name[i]) if i == j else
+                           (ns_._PairView(r, name[i], name[j]), ""))
+                  for i, j in pairs} for r in res]
+        per = [np_._gapped_spin_curves(es, v, gap, kind, b, omega0,
+                                       delta_sub, field=not model.symmetric)
+               for v in views]
+        out = {p: {c: np.mean([x[0][p, c] for x in per], axis=0)
+                   for c in ("zz", "pm", "mp", "total")} for p in pairs}
+        return res, views, per, out
+    res, views, per, curves = average(keep)
+    end = max(float(r.omega_n[-1]) for r in res)
+    if end > np_.SPIN_END*gap:
+        warnings.warn("get_spin_spectrum: the Wilson chain ends at omega_N = "
+                      "%.3g, %.3g times the gap, so the gap is not resolved; "
+                      "raise n_tail" % (end, end/gap), RuntimeWarning,
+                      stacklevel=5)
+    change = None
+    if keep is not None:
+        half = average(max(1, keep//2))[3]
+        top = max(float(np.max(np.abs(A["total"]))) for A in curves.values())
+        change = max(float(np.max(np.abs(half[p]["total"]
+                                         - curves[p]["total"])))
+                     for p in pairs)/max(top, 1e-300)
+        if not change <= np_.SPIN_KEEP_TOL:
+            warnings.warn("get_spin_spectrum: the curves move by %.2g of "
+                          "their peak between keep/2 and keep=%r; raise keep"
+                          % (change, keep), RuntimeWarning, stacklevel=5)
+    back = max(p[1]["background"] for p in per)
+    if not back <= np_.INGAP_TOL:
+        warnings.warn("get_spin_spectrum: %.2g of the weight lies below the "
+                      "edge of the continuum and on no level of the last "
+                      "shell; raise keep" % back, RuntimeWarning,
+                      stacklevel=5)
+    static, curie, elastic = {}, {}, {}
+    for p in pairs:
+        v = [x[p][0] for x in views]
+        static[p], curie[p] = ns_._static(v, views[0][p][1], 0.0,
+                                          stacklevel=6, warn=p[0] == p[1])
+        elastic[p] = ns_._elastic(v, views[0][p][1])
+    info = dict(results=res, z=zs, static=static, curie=curie,
+                elastic=elastic, kind=kind, background=back, Delta=gap,
+                keep_change=change, half_rules=max(
+                    ns_._spin_half_check(res),
+                    ns_._cross_half_check(res) if len(labels) > 1 else 0.0))
+    for key in ("E_sub", "E_parity", "edge", "edges", "subgap"):
+        info[key] = [p[1][key] for p in per]
+    return es, curves, info
+
+
+def shell_rows(model, z, n, keep, beta_bar):
+    """The rows of nrgspectral._shell_thermo of model (a Metal) at the twist
+    z, with n sites per channel"""
+    chains, eps, t, chan, _, _, paired = paired_chains(model, n, z)
+    start = start_shell(model, [e[0] for e, _ in chains],
+                        omega=model.omega(chains))
+    su2 = getattr(start, "Sp", None) is not None
+    if su2:
+        start = nrgsu2.multiplets.__wrapped__(start)
+    return nrgspectral._shell_thermo(
+        start, chains, eps, t, chan, keep, beta_bar, su2=su2,
+        step="pair" if chan is None else "interleaved",
+        delta=paired.get("delta"), gaps=np.abs(model.delta))
+
+
+def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
+    """The body of ysr.get_impurity_thermodynamics: the shells of
+    nrgspectral.channel_thermo on the start shell of a Metal, read at the
+    temperatures Ts and averaged over the twists."""
+    from ..nrgthermo import _warn_cut_entropy
+    model = Metal(fc)
+    Ts = np.atleast_1d(np.asarray(Ts, dtype=float))
+    if np.any(Ts <= 0.0):
+        raise ValueError("the temperatures must be positive")
+    if model.hand is not None and nz != 1:
+        raise ValueError("a chain given by hand has one mesh: nz=1")
+    if beta_bar is None:
+        beta_bar = 0.75 if model.K == 1 else 1.5
+    n = model.n
+    if model.hand is None: # two periods of the shells below the lowest T
+        for D, L, _ in model.bands:
+            n = max(n, 6 + int(np.ceil(2.0*np.log(D/(beta_bar*np.min(Ts)))
+                                       /np.log(L))))
+    period, rows = 2*model.K, []
+    zs = [0.0] if model.hand is not None else [
+        (model.z + x) % 1.0 for x in twists(nz)]
+    for z in zs:
+        rows.append(shell_rows(model, z, n, keep, beta_bar))
+    worst = max(rows, key=lambda r: np.max(r["cut_entropy"]))
+    _warn_cut_entropy(worst["T"], worst["cut_entropy"], keep,
+                      "get_impurity_thermodynamics", stacklevel=4)
+    out = {}
+    for name in ("S_imp", "Tchi_imp", "C_imp"):
+        acc = []
+        for r in rows:
+            if len(r["T"]) < 2*period - 1:
+                raise ValueError("a chain given by hand needs %d shells for "
+                                 "a curve in T, and this one has %d"
+                                 % (2*period - 1, len(r["T"])))
+            order = np.argsort(-r["T"], kind="stable")
+            x, y = nrgspectral.shell_average(r["T"][order], r[name][order],
+                                             period)
+            if np.min(Ts) < x[-1] or np.max(Ts) > x[0]:
+                raise ValueError("the shells of this chain cover the "
+                                 "temperatures from %.3g to %.3g"
+                                 % (x[-1], x[0]))
+            acc.append(np.interp(np.log(Ts), np.log(x[::-1]), y[::-1]))
+        out[name] = np.mean(acc, axis=0)
+        out[name + "_z"] = np.array(acc)
+    return dict(out, T=Ts, results=rows)
 
 
 def tip_contact(fc, model, imp):

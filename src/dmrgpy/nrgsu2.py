@@ -885,7 +885,7 @@ def _start_slopes(su2, seed):
 
 
 def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
-                  omega):
+                  omega, delta=None):
     """nrgspectral._shell_slopes on multiplets. dH/dx is a spin scalar
     with dQ = 0, so in the coupled basis of a block (Q, 2S) its old part
     is the reduced kept block DK of the previous shell on the diagonal
@@ -907,9 +907,11 @@ def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
             c = dtk/tk
             h0 = np.concatenate([kE[l] + ek*_LOC_N[a] for l, a, o, kk in cl])
             Z += V*((dek*nl - c*h0)[:, None] + c*ev[None, :])
+            if delta: Z -= c*nrgspectral._pair_times(cl, V, delta, 2)
         else: # a decoupled site: the hopping is not in H, so it is built
             zero = {l: np.zeros(len(M)) for l, M in DK.items()}
-            Hop = _block_hamiltonian(zero, kF, cl, dim, lab[1], 0.0, 1.0)
+            Hop = _block_hamiltonian(zero, kF, cl, dim, lab[1], 0.0, 1.0,
+                                     mod=None if delta is None else 2)
             Z += (dek*nl)[:, None]*V + dtk*(Hop @ V)
         d[lab] = np.einsum("ij,ij->j", V, Z)
         M = V[:, :k].T @ Z[:, :k]
@@ -955,7 +957,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
     and each shell gets d = {(Q, 2S): <a|dH/dx|a>} of its multiplets and
     slope_ambiguity, relative to its ground multiplet. The seed acts on
     the last site of each bath channel of the start shell
-    (_start_slopes). Refused with delta, as there."""
+    (_start_slopes)."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
     if dz is not None:
@@ -963,7 +965,7 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         if deps.shape != np.shape(eps) or dts.shape != np.shape(t):
             raise ValueError("dz=(deps, dt) needs one derivative per added "
                              "site and per hopping, %d each" % len(eps))
-    mod = nrgspectral._pairing_mod(start, eps, delta, dz, None)
+    mod = nrgspectral._pairing_mod(start, eps, delta, None)
     # a pairing with a phase runs the complex pass (nrgspectral.iterate);
     # a real one, and phases 0 and pi, the real pass bit for bit
     delta, cplx = nrgspectral._pairing_values(delta)
@@ -1025,7 +1027,8 @@ def iterate(start, eps, t, keep=400, keep0=KEEP0_SAME, stop_omega=None,
         if dz is not None:
             sl, DK, amb = _shell_slopes(
                 comps, U, {lab: e for lab, (e, _) in eig.items()}, kE, kF,
-                DK, ek, tk, deps[j], dts[j], nk_new, erel, omega)
+                DK, ek, tk, deps[j], dts[j], nk_new, erel, omega,
+                None if delta is None else delta[j])
         # the stop rules of nrgspectral.iterate, read off the energies of
         # the new shell, so known before its carry
         stop = None
@@ -1601,8 +1604,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
     (iterate); the members of a multiplet share its slope, so a pole of a
     pair of multiplets has one r. Binned, the poles go to the
     (frequency, r) cells. Without dz every pole takes r = 1, with a
-    warning; a gapped bath (gap, bound) and a pairing (delta) refuse it,
-    as on the abelian route.
+    warning; a gapped bath (gap, bound) refuses it, as on the abelian
+    route.
 
     pairs gives the cross spectra of nrgspectral.spectral_poles. The two
     operators of a pair are the same component q of two tensor operators
@@ -1619,9 +1622,6 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
             raise ValueError("adaptive=True does not take the mesh of a "
                              "gapped bath or its subgap peaks (gap=, "
                              "bound=) yet")
-        if delta is not None:
-            raise ValueError("adaptive=True does not take a pairing "
-                             "(delta, Route B) yet")
         if dz is None:
             warnings.warn("nrgsu2.spectral_poles: adaptive=True without the "
                           "derivatives of the chain (dz, or wilson_dz with "
@@ -1675,7 +1675,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, bins_per_decade=200,
         raise ValueError("cross spectra (pairs=) are offered with the fixed "
                          "kernel, not with adaptive=True")
     if even:
-        nrgspectral._check_even_route(gap, bound, delta, su2.info)
+        nrgspectral._check_even_route(gap, bound, delta, su2.info,
+                                      [su2.shift[name] for name in even])
     # the refusals of two channels first, and the shells the stop reads
     cut = nrgspectral._channel_plan(su2, len(t), stop_tol, None, step,
                                     channels)[1]

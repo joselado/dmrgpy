@@ -338,6 +338,13 @@ def _free_thermo(levels, beta):
     return var, S
 
 
+def _free_heat(levels, beta):
+    """The specific heat of the free fermions of _free_thermo."""
+    x = beta*np.abs(levels)
+    f = np.exp(-x)/(1.0 + np.exp(-x))
+    return 2.0*np.sum(x*x*f*(1.0 - f))
+
+
 def _abelian_shells(eps, t, J, B, keep, omega0, S2=1, Dz=0.0):
     """The shells of kondo_nrg on the labels (Q, 2 S^z_tot), at any field,
     one at a time: (omega_N, E0, states, nkept, members). states lists the
