@@ -7553,3 +7553,5 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   its default interval then goes below zero.
 - `get_dynamical_correlator(dex=)` of a `Spinon_Chain` averages over its levels
   on every submode of ED.
+- `submode="EX"` with `mode="ED"` takes a pair that changes the charge in a
+  sector at T=0, as DMRG does. It raised ValueError.

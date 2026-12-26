@@ -308,3 +308,12 @@ def test_levels_below_dex_of_spinons():
         out.append(c.get_dynamical_correlator(mode="ED", submode="INV",
                         name=pair, delta=DELTA, es=ES, dex=0.1)[1])
     assert out[1] == pytest.approx(out[0], abs=1e-9)
+
+
+def test_lowest_states_of_the_target_sector_on_ed():
+    """submode="EX" for a pair that adds a particle, against the exact sum"""
+    c, h, pair, _ = _chain(_fermions, True)
+    kw = dict(mode="ED", name=pair, delta=DELTA, es=ES)
+    exact = c.get_dynamical_correlator(submode="ED", **kw)[1]
+    assert c.get_dynamical_correlator(submode="EX", **kw)[1] \
+        == pytest.approx(exact, abs=1e-8)

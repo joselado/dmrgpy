@@ -97,6 +97,13 @@ def correlator(self, mode, **kwargs):
         # the sum over the nex lowest states that the pair reaches is that
         # of SECTOR, which takes them from the sector of B|0>
         kw = {k: v for k, v in kwargs.items() if k not in ("submode", "wf0")}
+        if mode == "ED":
+            from . import sectordc
+            if self._ed_reader().state_given():
+                _refuse_ex()
+            # on a copy whose sectors ED solves
+            return sectordc.dynamical_correlator(
+                sectordc.on_mode(self, {"mode": mode}), **kw)
         return self.get_dynamical_correlator(mode=mode, submode="SECTOR",
                                              **kw)
     # a state wf0= of the sector goes to the full space with the copy
