@@ -380,7 +380,10 @@ def _levels_ed(self, H, vectors):
     es, V = np.linalg.eig(m)
     order = algebra.eigen_order(es)
     es, V = es[order], V[:, order]
-    rscale, e_id = _scale(H)
+    if hasattr(H, "to_terms"):
+        rscale, e_id = _scale(H)
+    else: # an operator of toMPO(mode="ED") keeps no terms
+        rscale, e_id = np.linalg.norm(m, 2), 0.
     rs = np.linalg.norm(m @ V - V * es, axis=0) / (rscale + abs(es - e_id))
     if not vectors: return es, rs
     return es, rs, [State(v, ed) for v in V.T]

@@ -48,6 +48,13 @@ _SYMMETRIC = {"Id", "Sx", "Sz", "Sx2", "Sy2", "Sz2", "S2", "N", "Nb",
 _PROJECTOR = re.compile(r"^N\d+$")
 
 
+def _terms(O):
+    """O as a MultiOperator, also when it is an MPO of toMPO(), which keeps
+    its terms"""
+    from .multioperatortk.staticoperator import symbolic
+    return multioperator.obj2MO(symbolic(O))
+
+
 def _transpose_name(name):
     if name in _TRANSPOSE:
         return _TRANSPOSE[name]
@@ -455,12 +462,12 @@ class Lindblad_Chain():
         if H is None:
             H = chain.hamiltonian
         self.chain = chain          # the physical chain
-        self.H = H
-        self.jumps = list(jumps)
+        self.H = H if H is None or np.isscalar(H) else _terms(H)
+        self.jumps = [_terms(J) for J in jumps]
         if not self.jumps:
             raise ValueError("Lindblad_Chain: give at least one jump "
                              "operator; without them use the chain itself")
-        self.L = _lindbladian(chain, H, self.jumps)
+        self.L = _lindbladian(chain, self.H, self.jumps)
         self.doubled = _doubled_chain(chain)
         self.doubled.maxm = chain.maxm
         self.doubled.cutoff = chain.cutoff
@@ -613,7 +620,7 @@ class Lindblad_Chain():
         (SteadyStateWarning) when its evolution did not reach the steady
         state, and self.certificate holds the check."""
         self._update_spectrum(**kwargs)
-        return self._spectrum[2](O, 0)
+        return self._spectrum[2](_terms(O), 0)
 
     def _update_spectrum(self, **kwargs):
         """The spectrum again, if it is not there, with new keywords, or when
@@ -689,7 +696,7 @@ class Lindblad_Chain():
                              "operator")
         rho0 = self._check_start(wf, rho0, T)
         single = not isinstance(operator, (list, tuple))
-        operators = [multioperator.obj2MO(o)
+        operators = [_terms(o)
                      for o in ([operator] if single else operator)]
         evolve = (self._evolve_ed if self._mode(mode) == "ED" else
                   self._evolve_dmrg)
@@ -709,7 +716,7 @@ class Lindblad_Chain():
             from .capabilities import REFUSAL
             raise REFUSAL("Lindblad_Chain: T= needs a Hermitian Hamiltonian "
                           "of the chain, whose e^{-H/T} is the density matrix")
-        return None if rho0 is None else multioperator.obj2MO(rho0)
+        return None if rho0 is None else _terms(rho0)
 
     def _initial_mps(self, wf, rho0, T=0.0):
         """|rho(0)>> on the session of the doubled chain."""
@@ -1013,7 +1020,7 @@ class Lindblad_Chain():
         "truncation", "trace_error", "step_error", "start_error", which is
         the distance of C(0) from <A B>, "steady_residual", ||L rho||/||rho||,
         and "converged"."""
-        A, B = (multioperator.obj2MO(o) for o in name)
+        A, B = (_terms(o) for o in name)
         rho0 = self._check_start(wf, rho0, T)
         steady = wf is None and rho0 is None and not T
         out = self._regression([(A, B)], int(nt), dt, wf, rho0, T, steady,
@@ -1045,7 +1052,7 @@ class Lindblad_Chain():
         if name is None:
             raise ValueError("Lindblad_Chain.get_dynamical_correlator: name "
                              "(the two-operator tuple) must be given")
-        A, B = (multioperator.obj2MO(o) for o in name)
+        A, B = (_terms(o) for o in name)
         es = np.linspace(-1.0, 10.0, 800) if es is None else np.asarray(es)
         pairs = [(A, B)]
         from .multioperatortk import canonical
@@ -1406,7 +1413,7 @@ class Lindblad_Chain():
         self._steady = ("DMRG", ks.states, C[:, 0]/(C[:, 0] @ traces))
 
         def obs(O, k):
-            Om = mpo(_ket(self.chain, O))
+            Om = mpo(_ket(self.chain, _terms(O)))
             t = np.array([sandwich(one, Om, rho) for rho in ks.states])
             c = C[:, k]
             value = c @ t
@@ -1554,7 +1561,7 @@ class Lindblad_Chain():
 
         def obs(O, k):
             R = V[:, k].reshape(D, D)
-            value = np.sum((element(O) @ R).diagonal())
+            value = np.sum((element(_terms(O)) @ R).diagonal())
             return value / np.trace(R) if k == 0 else value
         return lam, res, obs
 
