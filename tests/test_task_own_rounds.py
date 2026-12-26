@@ -22,9 +22,9 @@ def _lorentz(es, e, p, delta):
     return (delta/np.pi/((es[:, None] - e)**2 + delta**2)) @ p
 
 
-def _one_magnon(version):
+def _one_magnon(version, seed=1, delta=0.3):
     """5 spins with one magnon, and the curve of Sx_1 on that state"""
-    n, r = 5, np.random.default_rng(1)
+    n, r = 5, np.random.default_rng(seed)
     J, b = 0.6 + r.random(n), r.normal(size=n)*0.5
     es = np.linspace(-6, 6, 61)
     c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
@@ -40,10 +40,10 @@ def _one_magnon(version):
     x = np.zeros(2**n, complex)
     x[k] = u[:, 0]
     f, U = np.linalg.eigh(H)
-    ref = _lorentz(es, f - e[0], abs(U.conj().T @ D(c.Sx[1]) @ x)**2, 0.3)
+    ref = _lorentz(es, f - e[0], abs(U.conj().T @ D(c.Sx[1]) @ x)**2, delta)
     c.set_conserved_sector(Sz=-3)
     call = lambda: c.get_dynamical_correlator(
-        name=(c.Sx[1], c.Sx[1]), es=es, delta=0.3, submode="TASK")[1]
+        name=(c.Sx[1], c.Sx[1]), es=es, delta=delta, submode="TASK")[1]
     return call, ref
 
 
@@ -56,10 +56,13 @@ def test_task_on_one_magnon(version):
     assert not w
 
 
-def test_task_without_room_for_the_rounds_warns(monkeypatch):
+@pytest.mark.parametrize("seed,delta", [(1, 0.3), (6, 0.8)])
+def test_task_without_room_for_the_rounds_warns(monkeypatch, seed, delta):
+    """the second curve is 15 percent off with a bound of the error below
+    0.1"""
     monkeypatch.setattr(task, "AUTO_WORK", 0.0)
     monkeypatch.setattr(task, "AUTO_FACTOR", 0.0)
-    call, ref = _one_magnon("python")
+    call, ref = _one_magnon("python", seed, delta)
     y, w = _caught(call)
     assert np.max(abs(y - ref)) > 0.05*ref.max()
     assert any(issubclass(x.category, TaskPoleWarning) for x in w)

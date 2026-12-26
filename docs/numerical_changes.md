@@ -7901,3 +7901,12 @@ the spin does not reach.
 - `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
   excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
   It raised an error for an unknown charge.
+
+## Compatibility holes, the night of 2026-12-27
+
+### Time evolution and correlators of a Hermitian chain
+
+- A default TASK call that ends with a bound of the error above 0.03 of the peak,
+  because no more rounds fit in its work, warns. It was silent up to 0.1. On one
+  magnon in 39 random chains the largest error without a warning goes from 0.15
+  to 0.06 of the peak.
