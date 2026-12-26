@@ -339,6 +339,21 @@ def test_thermal_correlation_length():
                               rel=1e-3)
 
 
+@pytest.mark.parametrize("n_uc", [1, 3, 5])
+def test_correlation_length_at_high_temperature(n_uc):
+    """The correlation length does not depend on the cell that the chain is
+    written on, also when it is far shorter than the cell: the classical Ising
+    chain in a field, by its transfer matrix."""
+    h = [t for i in range(n_uc) for t in (
+        (1.0, [("Sz", i), ("Sz", i + 1)]), (0.3, [("Sz", i)]))]
+    ic, s = _chain([2] * n_uc, h, "python", 10), np.array([0.5, -0.5])
+    for T in (2.0, 20.0, 200.0):
+        w = np.linalg.eigvalsh(np.exp(
+            -(np.outer(s, s) + 0.15 * np.add.outer(s, s)) / T))
+        assert ic.get_correlation_length(T=T) == pytest.approx(
+            1 / np.log(w[1] / abs(w[0])), rel=1e-6)
+
+
 def _band_density(cell, T, quench=None, t=0.0, nk=400):
     """<n_i> of free fermions with the Bloch matrix cell(k), at the time t
     after a change of it to quench(k)."""

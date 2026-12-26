@@ -7522,6 +7522,9 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   only the leading singular values of their large blocks, from a sampled range.
   Numbers move below the truncation: 4e-10 at a discarded weight of 1e-5, 1e-6
   at 1e-4.
+- `get_correlation_length(T=)` at high T: it returned 0 for an Ising chain with a
+  cell of three sites or more at T = 20 (exact 0.228), and free fermions were
+  up to 0.3 per cent off at T = 3 and 3 per cent at T = 30, now 0.03 and 0.5.
 
 Nothing else that was returned before changes
 (`tests/test_holes_2026_12_26_infinite.py`).
