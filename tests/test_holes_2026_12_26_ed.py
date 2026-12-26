@@ -262,3 +262,69 @@ def test_kernel_of_a_pair_with_a_neutral_part():
     ed = c.get_dynamical_correlator(mode="ED", submode="KPM", **kw)[1]
     mps = c.get_dynamical_correlator(submode="KPM", **kw)[1]
     assert np.max(np.abs(ed - mps)) < 1e-2*np.max(np.abs(ed))
+
+
+@pytest.mark.parametrize("sector,sign", [(None, 0), (2, -1)])
+def test_maxent_of_a_state_above_the_ground_state(sector, sign):
+    """The first two moments of the maximum-entropy density, of an excited
+    state and of a sector above the lowest one: <B^dag B> and <B^dag [H,B]>,
+    with energies counted from the state"""
+    from dmrgpy import spinchain
+    c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + 0.6*c.Sz[i]*c.Sz[i+1]
+            + 0.4*(c.Sx[i]*c.Sy[i+1] - c.Sy[i]*c.Sx[i+1]) for i in range(3))
+    h = h + 0.3*c.Sz[0]
+    c.set_hamiltonian(h)
+    B = c.Sx[1] + (sign*1j*c.Sy[1] if sign else 0.3*c.Sz[2])
+    H, b, m = (np.asarray(c.toMPO(x, mode="ED").SO.todense())
+               for x in (h, B, 2*sum(c.Sz)))
+    e, U = np.linalg.eigh(H)
+    if sector is None:
+        v = c.get_excited_states(n=3, mode="ED")[1][2]
+        c.set_gs(v)
+        v = v.v
+    else:
+        c.set_conserved_sector(Sz=sector)
+        q = np.real(np.sum(np.conj(U)*(m@U), axis=0))
+        v = U[:, np.flatnonzero(np.abs(q - sector) < 1e-8)[0]]
+    e0, w = np.vdot(v, H@v).real, b@v
+    ref = np.array([np.vdot(w, w).real, np.vdot(w, H@w - e0*w).real])
+    es = np.linspace(-4, 6, 4001)
+    y = c.get_dynamical_correlator(mode="ED", submode="maxent", es=es,
+                                   name=(B.get_dagger(), B))[1]
+    got = np.array([np.trapezoid(y, es), np.trapezoid(y*es, es)])
+    assert got == pytest.approx(ref, abs=0.02)
+
+
+def test_levels_below_dex_of_spinons():
+    """The spinons give the average of the spins that they represent"""
+    from dmrgpy import fermionchain, spinchain
+    out = []
+    for c in (spinchain.Spin_Chain(["S=1/2"]*3, itensor_version="python"),
+              fermionchain.Spinon_Chain(3, itensor_version="python")):
+        c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                    + c.Sz[i]*c.Sz[i+1] for i in range(2)) + 0.05*sum(c.Sz))
+        pair = (c.Sx[0] + 1j*c.Sy[0], c.Sx[1] - 1j*c.Sy[1])
+        out.append(c.get_dynamical_correlator(mode="ED", submode="INV",
+                        name=pair, delta=DELTA, es=ES, dex=0.1)[1])
+    assert out[1] == pytest.approx(out[0], abs=1e-9)
+
+
+def test_lowest_states_of_the_target_sector_on_ed():
+    """submode="EX" for a pair that adds a particle, against the exact sum"""
+    c, h, pair, _ = _chain(_fermions, True)
+    kw = dict(mode="ED", name=pair, delta=DELTA, es=ES)
+    exact = c.get_dynamical_correlator(submode="ED", **kw)[1]
+    assert c.get_dynamical_correlator(submode="EX", **kw)[1] \
+        == pytest.approx(exact, abs=1e-8)
+
+
+@pytest.mark.parametrize("submode,t", [("TD", T), ("INV", 0.)])
+def test_a_keyword_that_is_not_read_is_refused(submode, t):
+    """A width of the ground level has no meaning at T>0 and "nex" none for a
+    resolvent"""
+    c, h, pair, _ = _chain(_spins, False)
+    key = {"dex": 0.1} if t > 0. else {"nex": 5}
+    with pytest.raises(TypeError):
+        c.get_dynamical_correlator(mode="ED", submode=submode, T=t, name=pair,
+                                   delta=DELTA, es=ES, **key)

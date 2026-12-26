@@ -742,6 +742,9 @@ def dynamical_correlator_inv(h0,wf0,e0,A,B,es=np.linspace(-1,10,600),
   ## default method
   if mode=="cv": # every frequency from one Krylov space
       return es,cv_spectrum(h0,wf0,A,B,np.asarray(es)+e0,delta,**kwargs)/np.pi
+  from ..distribution import refuse_unknown_keywords
+  kwargs.pop("rtol",None) # of the Krylov solve
+  refuse_unknown_keywords("submode='INV'",kwargs)
 #  iden = np.identity(h0.shape[0],dtype=np.complex128) # identity
   from scipy.sparse import identity
   iden = identity(h0.shape[0],dtype=np.complex128) # matrix to use

@@ -7559,6 +7559,15 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   an unknown keyword, which it ignored on ED.
 - `toMPO(A, mode="ED")` on a fermion chain with no Hamiltonian gives the
   operator. It raised AttributeError.
+- `submode="maxent"` on ED counts the energies from the state it measures, also
+  one given with `set_gs()` and the one of a sector above the lowest level, and
+  its default interval then goes below zero.
+- `get_dynamical_correlator(dex=)` of a `Spinon_Chain` averages over its levels
+  on every submode of ED.
+- `submode="EX"` with `mode="ED"` takes a pair that changes the charge in a
+  sector at T=0, as DMRG does. It raised ValueError.
+- An unknown keyword raises TypeError for `submode="TD"` and `"INV"` of ED. It
+  was ignored, as `dex=` was for `"TD"` at T>0.
 
 ### Sectors of the fermion parity and of the clock charge
 

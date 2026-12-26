@@ -263,6 +263,9 @@ def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs)
 
     For a Hermitian H the whole series is one Chebyshev expansion
     (_series); a non-Hermitian H, and the device route, step in time."""
+    from ..distribution import refuse_unknown_keywords
+    kwargs.pop("restart",None) # of the DMRG evolution
+    refuse_unknown_keywords("submode='TD' with mode='ED'",kwargs)
     (A,B) = name[1],name[0] # get the operators, bra first
     Hop = self.MO2matrix(h) # return Hamiltonian
     Aop = self.MO2matrix(A) # return operator
