@@ -455,6 +455,16 @@ def _steady_first(lam, rel_trace):
     return np.array([k0] + order, dtype=int)
 
 
+def _cut(shapes, maxm):
+    """Whether an MPS with site arrays of these shapes (left, site, right)
+    has a bond at maxm that is smaller than the space on either side of it"""
+    dims = [d for _, d, _ in shapes]
+    left = np.cumprod(dims, dtype=float)
+    right = np.cumprod(dims[::-1], dtype=float)[::-1]
+    return any(shapes[k][2] >= maxm and shapes[k][2] < min(left[k], right[k+1])
+               for k in range(len(shapes) - 1))
+
+
 class Lindblad_Chain():
     """An open chain: H and the jump operators of a chain, its Lindbladian
     on the doubled chain, and the spectrum and steady state of it."""
@@ -725,10 +735,15 @@ class Lindblad_Chain():
         conserves and nothing here fixes, may change by EVOLVE_TRACE_STEP, or
         by what the truncation makes of it when more steps do not help. An
         EvolutionWarning says when it has moved by more than EVOLVE_TRACE_TOL.
+        Where a bond is full the evolution runs a second time at
+        EVOLVE_CHECK_MAXM of maxm, and the warning also says when the two
+        differ by more than EVOLVE_CHECK_TOL of the size of the operator,
+        sqrt(Tr[O^dag O]/Tr 1).
         info=True returns a dict as third output with "trace", Tr rho(t)/Tr
         rho(0) before the normalization, "step_error", the largest distance
         of the first test at the n that was kept, "start_error", what the
-        bond dimension cuts of |wf><wf| in norm, "substeps", the last n,
+        bond dimension cuts of |wf><wf| in norm, "truncation", the difference
+        of the two bond dimensions, "substeps", the last n,
         "maxdim" and "converged"."""
         if operator is None:
             raise ValueError("Lindblad_Chain.evolve_and_measure: give the "
@@ -816,7 +831,7 @@ class Lindblad_Chain():
         substeps: the TDVP steps taken in every dt
         step_error, least: the largest distance of the states of n and 2n
         steps where n was chosen, and the last n
-        full: whether a bond reached maxm
+        full: whether a bond reached maxm below its exact dimension
 
         scale is the size of Tr X that the changes of the trace are measured
         in. A schedule, the substeps of another run, is followed without the
@@ -896,7 +911,7 @@ class Lindblad_Chain():
         arrays = self.doubled._session.mps_site_arrays(psi)
         return dict(values=values, trace=trace, substeps=taken, least=least,
                     step_error=step_error, last=n, steps=i,
-                    full=max(np.shape(a)[2] for a in arrays) >= maxm)
+                    full=_cut([np.shape(a) for a in arrays], maxm))
 
     def _evolve_dmrg(self, operators, nt, dt, wf, rho0, T=0.0):
         import warnings
@@ -917,6 +932,19 @@ class Lindblad_Chain():
                               self.doubled.maxm)
         values = run["values"]/run["trace"]
         trace, step_error = run["trace"]/start, run["step_error"]
+        truncation = 0.0
+        if run["full"]:
+            # the trace misses an error of the order of its own change
+            rough = self._propagate(
+                psi, Os, nt, dt, self.L, abs(start),
+                max(2, int(EVOLVE_CHECK_MAXM*self.doubled.maxm)),
+                schedule=run["substeps"])
+            rough = rough["values"]/rough["trace"]
+            for O, x, y in zip(operators, rough, values):
+                size = abs(self._algebra()[1](one, mpo(_ket(
+                    self.chain, O.get_dagger()*O)), one)/inner(one, one))
+                truncation = max(truncation, float(
+                    np.max(np.abs(x - y))/max(np.sqrt(size), 1e-300)))
         moved = np.flatnonzero(~(np.abs(trace - 1.0) <= EVOLVE_TRACE_TOL))
         if moved.size:
             warnings.warn(
@@ -927,6 +955,14 @@ class Lindblad_Chain():
                 "the chain before the Lindblad_Chain is built"
                 % (moved[0]*dt, EVOLVE_TRACE_TOL, self.doubled.maxm,
                    self.doubled.cutoff), EvolutionWarning, stacklevel=3)
+        if not truncation <= EVOLVE_CHECK_TOL:
+            warnings.warn(
+                "Lindblad_Chain.evolve_and_measure: a smaller bond dimension "
+                "changes the values by %.1g of the size of the operator, so "
+                "they are not converged: raise maxm (now %d) of the chain "
+                "before the Lindblad_Chain is built"
+                % (truncation, self.doubled.maxm), EvolutionWarning,
+                stacklevel=3)
         if step_error > 10*EVOLVE_STEP_TOL:
             warnings.warn(
                 "Lindblad_Chain.evolve_and_measure: the states of %d and %d "
@@ -946,8 +982,9 @@ class Lindblad_Chain():
                 EvolutionWarning, stacklevel=3)
         return values, dict(trace=trace, step_error=step_error,
                             substeps=run["last"], start_error=start_error,
-                            maxdim=self.doubled.maxm,
+                            truncation=truncation, maxdim=self.doubled.maxm,
                             converged=not moved.size
+                            and truncation <= EVOLVE_CHECK_TOL
                             and start_error <= 10*EVOLVE_STEP_TOL
                             and step_error <= 10*EVOLVE_STEP_TOL)
 

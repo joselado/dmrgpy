@@ -10,6 +10,7 @@ import scipy.linalg as sla
 
 from dmrgpy import fermionchain, nhfilter, spinchain, timedependent
 from dmrgpy.algebra import kpm
+from dmrgpy.lindblad import EvolutionWarning, Lindblad_Chain
 
 SOLVERS = [("ED", "python"), ("DMRG", "python"), ("DMRG", 3)]
 ES, DELTA = np.array([-1.5, 0.2, 1.3]), 0.4
@@ -194,3 +195,29 @@ def test_filter_that_misses_the_vacuum(version, monkeypatch):
     c.maxm, c.nh_gs_method = 30, "filter"
     assert complex(c.gs_energy()) == pytest.approx(0, abs=1e-5)
     assert c.vev(sum(c.N)).real == pytest.approx(0, abs=1e-4)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_evolution_that_the_bond_dimension_cuts_warns(version):
+    """Free fermions that lose particles at every site: the values are off,
+    or the bond dimension is enough and nothing warns"""
+    n = 4
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c.set_hamiltonian(sum(c.Cdag[i]*c.C[i+1] + c.Cdag[i+1]*c.C[i]
+                          for i in range(n-1)))
+    rho0 = 1
+    for i in range(n):
+        rho0 = rho0*(c.N[i] if i % 2 else 1 - c.N[i])
+    u = sla.expm(-0.3j*3*(np.eye(n, k=1) + np.eye(n, k=-1)))
+    G = np.exp(-0.2*0.9)*np.sum(np.abs(u[:, 1::2])**2, axis=1)
+    for maxm in (4, 16):
+        c.maxm = maxm
+        L = Lindblad_Chain(c, [np.sqrt(0.2)*x for x in c.C])
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            _, y, log = L.evolve_and_measure(list(c.N), nt=4, dt=0.3,
+                                             rho0=rho0, info=True)
+        off = np.max(np.abs(np.asarray(y)[:, -1] - G))
+        assert log["converged"] == (off < 1e-3) == (maxm == 16)
+        assert log["converged"] or any(
+            issubclass(w.category, EvolutionWarning) for w in seen)

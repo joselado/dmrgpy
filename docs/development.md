@@ -5410,7 +5410,10 @@ neighbors on the doubled chain, which two-site TDVP does not reach from a
 product state, so a global subspace expansion comes before every TDVP step.
 The trace does not see that error, so the number of steps is chosen by
 comparing the states of n and 2n steps at times that double, and by the change
-of the trace in every `dt`. The thermal start (`T=`) is
+of the trace in every `dt`. The trace also misses part of an error of the
+truncation, so an evolution that cuts a bond runs again at two thirds of `maxm`
+(`EVOLVE_CHECK_MAXM`) with the same steps, and the difference of the values is
+"truncation" in the log. The thermal start (`T=`) is
 `thermalmps.purified_state` at T/2, whose vector on the doubled chain is
 e^{-H/T} on the identity.
 

@@ -7924,3 +7924,8 @@ the spin does not reach.
 - `nh_gs_method="filter"` compares its level with the lowest product state, and
   asks the imaginary-time route when that is lower. It could return the second
   level of a chain whose ground state is the vacuum, without a warning.
+- `Lindblad_Chain.evolve_and_measure` repeats the evolution at two thirds of
+  `maxm` when a bond is cut, and warns when the values move. The densities of 8
+  fermions with loss were 7e-4 off at `maxm=24` with no warning. No value
+  changes. A `maxm` that holds every state gives no warning, also in
+  `two_time_correlator`.
