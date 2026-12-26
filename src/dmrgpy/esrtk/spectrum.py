@@ -896,24 +896,36 @@ def _drop_copies(chain, low, elow, finals, isline, efin, tol):
     return out
 
 
-def check_mps_krylov(chain, V):
+def check_mps_krylov(chain):
     """Refuse what mps_krylov_spectrum has no route for, before any solve"""
     if chain.itensor_version not in (3, "python"):
         raise NotImplementedError(
             "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\") runs on "
             "itensor_version=3 and \"python\" only (got %r)"
             % (chain.itensor_version,))
-    # P V|m> is exact for a sum of terms each on one MPS site (task.py's
-    # project_operator); a term on two (the spin of a spinful fermion spans
-    # its two spin-orbital sites) would start the space from a projection
-    # and could miss final states without a word
-    if any(len({f[1] for f in fs}) > 1 for _, fs in V.to_terms()):
-        raise NotImplementedError(
-            "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\"): the drive "
-            "has terms on more than one MPS site (the spin of a spinful "
-            "fermion spans its two spin-orbital sites), so its start in the "
-            "tangent space would only be a projection of V|m>; use "
-            "submode=None (the lowest eigenstates) or mode=\"ED\"")
+
+
+def _drive_space(chain, Ms, Ws, Wv, nkry, top):
+    """The tangent space that holds V|m> for a drive with terms on more
+    than one MPS site (the spin of a spinful fermion spans its two
+    spin-orbital sites). P V|m> is exact in the one-site tangent space for a
+    sum of one-site terms only, so here the space is checked and enlarged as
+    for the Kondo spectrum (taskdmrg._checked_space, for the lines below
+    top), and the call raises when a part of V|m> stays outside."""
+    from ..pyitensor import task
+    from .. import taskdmrg
+    space, check = taskdmrg._checked_space(Ms, Ws, [(Wv, Wv)], nkry, top,
+                                           chain.maxm)
+    if check is not None and check["missing"] > taskdmrg.MISSING_TOL:
+        raise ValueError(
+            "get_esr_spectrum(mode=\"DMRG\", submode=\"KRYLOV\"): %.2g of the "
+            "weight of V|m> lies outside the largest tangent space of a "
+            "populated state that was tried, so final states can be missing; "
+            "use submode=None, the lowest eigenstates" % check["missing"])
+    if isinstance(space, str):
+        return task.TangentSpace(Ms, Ws,
+                                 pad_bonds="full" if space == "full" else None)
+    return space
 
 
 def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
@@ -974,13 +986,16 @@ def mps_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
     Ws = _mpo_site_arrays(chain, s.H if chain.itensor_version == "python"
                           else s.hamiltonian_mpo())
     Wv = _mpo_site_arrays(chain, s.build_operator(V.to_terms()))
+    several = any(len({f[1] for f in fs}) > 1 for _, fs in V.to_terms())
     # the tangent-space Krylov space of every populated state, one at a
     # time: a store of nkry steps is about 0.5 GB on 14 spins at maxm=64,
     # so each is dropped before the next is built
     finals, isline, efin, nbad, nneed, worst = [], [], [], 0, 0, 0.
     for m, x in zip(low, elow):
         if x > epop: continue
-        ts = task.TangentSpace(s.mps_site_arrays(m.cpp_handle), Ws)
+        Ms = s.mps_site_arrays(m.cpp_handle)
+        ts = (_drive_space(chain, Ms, Ws, Wv, int(nkry), window[1])
+              if several else task.TangentSpace(Ms, Ws))
         b = ts.project_operator(Wv)
         store, cnt, Hq, (jl, R) = task.block_krylov(ts, [b], int(nkry),
                                                     residual=True)

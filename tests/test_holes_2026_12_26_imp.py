@@ -65,3 +65,29 @@ def test_a_warm_sample_against_ed(version, case):
                                       nkry=20, order=order, p_cut=1e-6,
                                       **kw)[1]
         assert np.max(np.abs(d - ed)) < 1e-6*np.max(np.abs(ed))
+
+
+def test_esr_krylov_with_a_drive_on_two_sites():
+    """The spin of a spinful fermion on two spin-orbital sites: the DMRG
+    Krylov route against ED on a Hubbard chain with complex hoppings."""
+    def chain():
+        fc = fermionchain.Spinful_Fermionic_Chain(3, itensor_version="python")
+        h = 0
+        for i in range(2):
+            h = h + np.exp(0.6j)*(fc.Cdagup[i]*fc.Cup[i+1]
+                                  + fc.Cdagdn[i]*fc.Cdn[i+1])
+        h = 60.0*(h + h.get_dagger())
+        for i in range(3):
+            h = h + 480.0*(fc.Nup[i] - 0.5)*(fc.Ndn[i] - 0.5) \
+                + 20.0*fc.Sz[i]
+        h = h + 4.0*(np.sin(0.7)*fc.Sx[0] + np.cos(0.7)*fc.Sz[0])
+        fc.set_hamiltonian(H*h)
+        fc.maxm, fc.nsweeps = 64, 14
+        return fc
+    f = np.linspace(15.0, 28.0, 66)
+    kw = dict(site=0, tip=[np.sin(0.7), 0, np.cos(0.7)], T=0.05, T1=5.0,
+              T2=2.0, f_ref=20.0, rabi=1e-3, p_cut=1e-4)
+    a = chain().get_esr_spectrum(f, mode="ED", **kw)[1]
+    b = chain().get_esr_spectrum(f, mode="DMRG", submode="KRYLOV",
+                                 nstates=8, **kw)[1]
+    assert np.max(np.abs(a - b)) < 1e-4*np.max(np.abs(a))

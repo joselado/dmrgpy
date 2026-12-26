@@ -11390,7 +11390,10 @@ The pieces:
   reports the measured errors of every state (`sigma_measured`). On ED the
   Ritz states above `emax` whose residual reaches below it are tested and
   kept as well. A drive with terms
-  on two MPS sites is refused here (P V|m> would be a projection). On 14
+  on two MPS sites (the spin of a spinful fermion on two spin-orbital
+  sites) starts from P V|m>, which can miss a part of V|m>, so the tangent
+  space is then checked and enlarged as for the Kondo spectrum
+  (`_drive_space`), and the call raises when a part stays outside. On 14
   spins at J = 30 GHz, T = 0.05 K it agrees with ED to 1.6e-7 of the peak;
   the speed against the eigenstate route is in the plan's Krylov
   section. There is no closing stage on DMRG: seeding the tangent-space

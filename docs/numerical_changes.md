@@ -7500,3 +7500,6 @@ ran before has changed.
   without `n_gs` at $T>0$, raised a `ValueError`. On v3 and `"python"` it now
   sums over the occupied eigenstates, at second and third order, and warns.
   `julia_live` raises as before.
+- `get_esr_spectrum(mode="DMRG", submode="KRYLOV")` takes a drive with terms
+  on more than one MPS site, such as the spin of a
+  `Spinful_Fermionic_Chain`. It raised `NotImplementedError`.
