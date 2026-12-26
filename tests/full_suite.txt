@@ -332,6 +332,7 @@ tests/test_esr_stm.py::test_dmrg_krylov_coefficient_read_matches_contracted
 tests/test_esr_stm.py::test_dmrg_krylov_coefficient_read_of_two_site_spins[python]
 tests/test_esr_stm.py::test_dmrg_krylov_partners_without_copies_match_ed
 tests/test_esr_stm.py::test_mps_route_matches_ed[3-full]
+tests/test_esr_stm.py::test_mps_route_matches_ed[julia_live-full]
 tests/test_esr_stm.py::test_mps_route_matches_ed[python-full]
 tests/test_excited_state_variance.py::test_excited_state_variance_is_the_variance_of_the_state[v2]
 tests/test_excited_sweep_stop.py::test_the_stop_keeps_the_levels_and_saves_sweeps[_tv-2]

@@ -306,7 +306,7 @@ def test_get_charge_gap_has_a_row_with_its_gate():
     assert cap.owner("get_charge_gap") == "gap.charge"
     row = cap.CAPABILITIES["gap.charge"]
     assert not row.experimental and row.gate
-    assert row.status["julia_live"] == cap.UNTESTED
+    assert row.status["julia_live"] == cap.YES # probed since 2026-12-26
 
 
 def _gap_chain(backend, n):

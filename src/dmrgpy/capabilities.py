@@ -295,15 +295,13 @@ _ROWS_SINCE_GATE = (
                      "test_free_fermion_dos")),
     # 2. The two-particle density matrix of a fermion chain, a thin chain
     # method over entropytk.correlationentropy (2026-12-15), read off the
-    # four-point tensor for the chain's own C. julia_live has the code path
-    # (the four-point sweep of mpsjulialive/fourpoint.jl on spinless sites),
-    # no run.
+    # four-point tensor for the chain's own C (on julia_live the sweep of
+    # mpsjulialive/fourpoint.jl).
     Capability("correlator.two_particle_dm", 2, _ALL,
                ("get_two_particle_density_matrix",),
                gate=("tests/test_pairing_and_two_particle_dm.py::"
                      "test_two_particle_density_matrix_holds_n_i_n_j",)),
-    # 2. A sum of states kept as its list of pairs (mpssum.py). julia_live
-    # has the code path (the pair elements through Main.aMb) but no run.
+    # 2. A sum of states kept as its list of pairs (mpssum.py).
     Capability("algebra.mps_sum", 2, _ALL, ("mps_sum",),
                gate=("tests/test_mpssum.py::test_sum_matches_ed",
                      "tests/test_mpssum.py::"
@@ -336,7 +334,6 @@ _ROWS_SINCE_GATE = (
                      "test_weight_of_free_fermions_below_and_above_a_gap")),
     # 1. The charge gap E0(N+d) - E0(N) of a fermion chain (gap.py): a
     # penalty on N, or the shifted sector when the chain holds one.
-    # julia_live has the code path (gs_energy and its sectors), no run.
     Capability("gap.charge", 1, _ALL, ("get_charge_gap",),
                gate=("tests/test_audit_2026_12_06_misc.py::"
                      "test_charge_gap_in_an_nf_sector_is_the_shifted_sector_gap",
@@ -369,7 +366,7 @@ _ROWS_SINCE_GATE = (
                      "test_neel_quench_is_that_of_a_long_chain_on_v3")),
     # 3. The density matrix of an open chain in time
     # (Lindblad_Chain.evolve_and_measure, 2026-12-25). The doubled chain of
-    # a julia_live chain is on "python", and that was not run.
+    # a julia_live chain is on "python".
     Capability("evolution.lindblad", 3, _ALL,
                gate=("tests/test_holes_2026_12_25_infnh.py::"
                      "test_master_equation_from_a_product_state",

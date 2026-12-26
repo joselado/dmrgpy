@@ -82,15 +82,18 @@ def test_thermal_correlator_of_fermions(backend):
 
 
 @JL
-@pytest.mark.parametrize("model", [spins, fermions])
-def test_non_hermitian_ground_state(backend, model):
+@pytest.mark.parametrize("model,sector", [(spins, None),
+                                          (fermions, dict(Nf=2))])
+def test_non_hermitian_ground_state(backend, model, sector):
     """The levels by imaginary time and gs_energy(), against the dense
-    spectrum; the left and right states of gs_energy() are a pair"""
+    spectrum, also in a sector; the left and right states of gs_energy()
+    are a pair"""
     def chain(b):
         c = model(b)
         n = c.Sz if model is spins else c.N
         x = (c.Sx[1]*c.Sz[2] if model is spins else c.Cdag[0]*c.C[1])
         c.set_hamiltonian(c.hamiltonian + 0.3j*n[0] - 0.2j*n[2] + 0.2*x)
+        if sector: c.set_conserved_sector(**sector)
         return c
     ed = chain("ED")
     M = ed.get_ED_obj().get_operator(ed.hamiltonian)
