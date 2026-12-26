@@ -84,7 +84,10 @@ end
 # random MPS of link dimension linkdims inside the sector of the product
 # state `states` (1-based basis-state numbers, one per site)
 function sector_start_state(sites, states::Vector{Int}, linkdims::Int)
-  return random_mps(sites, states; linkdims = linkdims)
+  # without its warning that a small sector cannot fill linkdims
+  return Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+    random_mps(sites, states; linkdims = linkdims)
+  end
 end
 
 

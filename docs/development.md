@@ -7156,7 +7156,10 @@ and `excited.jl` build on the right one without knowing about sectors.
 calls `mpsjulialive/sector.py::apply`, and `promote_to_dense()`/clearing
 the sector only point `jlsites` back at the dense set. ITensorMPS's
 `dmrg()` keeps the flux of its start state, so the confinement is
-structural, as on v3, and needs no penalty. The charge bookkeeping is
+structural, as on v3, and needs no penalty. The start is a random circuit on
+the product state of `sector.even_plan`, whose charge is spread evenly along
+the chain. A sweep moves charge over one or two bonds, so from a domain wall
+the number of sweeps grew with the length. The charge bookkeeping is
 pyitensor's (`pyitensor/sector.py`, run over a `SiteX` built from the
 same site codes and used for nothing else): every operator passes
 `sector.prepare_operator` first, which expands `Sx`/`Sy` into `S+`/`S-`

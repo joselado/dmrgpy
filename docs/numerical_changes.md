@@ -7916,3 +7916,10 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
   next cell, the solver of `"python"` is used, with a warning.
 - An operator whose terms cancel, such as `N[1]-N[1]`, and `(H-E)` applied to
   an exact eigenstate in a sector. Both raised an error of Julia.
+- This one changes a number. The start of a solve in a conserved sector was a
+  random circuit on a domain wall, with all the charge on one side. On a long
+  chain it needed more sweeps than the schedule has, and `gs_energy` gave the
+  energy of a state that was not converged (-48.09 for -49.26 on the 56 sites
+  of finding 2 of `docs/audit_2026_11_15_hole_hunt.md`). The start now has its
+  charge spread evenly along the chain (`mpsjulialive/sector.py`,
+  `even_plan`).

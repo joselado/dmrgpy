@@ -112,11 +112,9 @@ design.
 ## Left open
 
 Left open and recorded as such, in the records' "Left open" and "New leads"
-sections: one of the four findings of `docs/audit_2026_11_15_hole_hunt.md`,
-from the 2026-11-15 backend benchmark: the `"julia_live"` Sz=0 sector solve
-going wrong from 56 sites at `maxm=128` is still open (the `"python"` one
-and the `"python"` `randomMPS` overflow near 300 sites were fixed on
-2026-12-06), and the lead of its finding 3, fixed at 10 sites: on the
+sections: of `docs/audit_2026_11_15_hole_hunt.md`, from the 2026-11-15
+backend benchmark (finding 2, the `"julia_live"` Sz=0 sector solve from 56
+sites on, was fixed on 2026-12-27), the lead of its finding 3, fixed at 10 sites: on the
 PT-symmetric XX chain, several eigenvalues with one real part, one NH-DMRG
 attempt in three still stalls at 12 sites and the attempts stall at 14
 (ITensorNHDMRG.jl does worse), while the imaginary-time route, now

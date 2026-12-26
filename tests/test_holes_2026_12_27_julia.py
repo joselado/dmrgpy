@@ -114,6 +114,21 @@ def test_solves_outside_the_julia_vumps(backend):
     assert e == pytest.approx(-0.25 - 0.1, abs=1e-7)
 
 
+# -- the start of a solve in a sector ----------------------------------------
+
+@JL
+def test_a_long_chain_in_a_sector_converges_in_a_few_sweeps(backend):
+    """The start of the solve has its charge spread along the chain. From a
+    domain wall 80 sites needed more than 15 sweeps."""
+    n, nf = 80, 40
+    c = hopping_chain(n, backend)
+    c.maxm, c.nsweeps = 40, 8
+    c.set_conserved_sector(Nf=nf)
+    exact = np.sum(np.cos(np.pi*np.arange(n-nf+1, n+1)/(n+1)))
+    assert c.gs_energy() == pytest.approx(exact, abs=2e-3)
+    assert c.vev(sum(c.N)) == pytest.approx(nf, abs=1e-8)
+
+
 # -- one sweep for many correlators ------------------------------------------
 
 @JL
