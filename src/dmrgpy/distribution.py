@@ -111,7 +111,8 @@ def dynamical_correlator_positive_defined(self,name=None,
     if name is None:
         raise TypeError("get_dynamical_correlator(submode=\"maxent\"): "
                 "name=(A,B) is required")
-    A,B = name[0],name[1]
+    from .operatornames import require_symbolic
+    A,B = [require_symbolic(x,"submode='maxent'") for x in name]
     # canonical.is_dagger_pair rather than (A-B.get_dagger()).is_zero():
     # get_dagger() leaves an operator name it does not recognize exactly
     # as it found it, so such an operator cancels against its own
@@ -128,6 +129,13 @@ def dynamical_correlator_positive_defined(self,name=None,
     from .multioperatortk.staticoperator import symbolic
     h0 = symbolic(self.hamiltonian)-e0*(1.+0j) # shift Hamiltonian
     wf = self.get_gs(mode=mode) # get ground state
+    low = 0. # of the lowest level, counted from the state measured
+    if mode=="ED":
+        # gs_energy() of ED is the lowest eigenvalue also after set_gs(),
+        # and the energies are counted from the one of the state
+        shift = (wf.dot(h0*wf)/wf.dot(wf)).real
+        h0,e0 = h0-shift*(1.+0j),e0+shift
+        low = self._ed_reader().lowest_energy()-e0
     from .vev import power_vev
     mu = power_vev(self,n=n,X=h0,wf=B*wf).real
     if bnds is None:
@@ -135,5 +143,12 @@ def dynamical_correlator_positive_defined(self,name=None,
         b = 2.0*mu[-1]/mu[-2] if n>2 and mu[-2]>0.0 else 0.0
         if not b>1e-8*energy_scale(self,e0): b = 5.0*energy_scale(self,e0)
         bnds = (-0.02*b,b)
+        if low<-1e-8*energy_scale(self,e0): # not the lowest state of H, so
+            # there are lines below zero, and the moments give no edge
+            from .algebra import algebra
+            top = -algebra.lowest_eigenvalues(
+                    -self._ed_reader().get_hamiltonian(),n=1)[0]-e0
+            pad = 0.02*(top-low)
+            bnds = (low-pad,top+pad)
     return _maxent_from_moments(mu,bnds,es)
 
