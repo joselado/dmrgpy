@@ -356,9 +356,14 @@ a deliberately **independent** object, not a `Many_Body_Chain` subclass:
 machinery) assumes a *finite* chain throughout, and none of that has any
 meaning for a translationally-invariant, infinite unit-cell chain.
 `itensor_version="python"` (default) and `3` are supported, and
-`"julia_live"` since 2026-11-08 for the VUMPS ground state and its static
-observables only (`n_uc<=2` with nearest-cell couplings,
-`mpsjulialive/vumps.jl`; `gs_method="idmrg"` raises there). Constructing
+so is `"julia_live"`, whose own solver is a VUMPS for `n_uc<=2` with
+nearest-cell couplings (`mpsjulialive/vumps.jl`). `mpsjulialive/vumps.py`
+copies its state into the `VUMPSResult` of `pyitensor/vumps.py`: AL, AR, C and
+AC have the same index order there, and GL, GR and the energy per cell are
+solved again from them (`idmrg_excitations._state_environments`). All readers
+then take the branch of `"python"` (`Infinite_Many_Body_Chain._engine`). The
+other solves (`gs_method="idmrg"`, a longer reach, `n_uc>2`; `_julia_solves`)
+run on `"python"` with a RuntimeWarning. Constructing
 it on `2` raises `NotImplementedError`. The public surface is deliberately narrow: `set_hamiltonian`,
 `gs_energy` (energy *per site*, the physically meaningful quantity for an
 infinite system), static `vev`/`correlator`, and (via a finite-window
@@ -1247,8 +1252,8 @@ The gauge fixing behind this holds only for a state solved at a modest
 measurement of the old user guide; the docstring says that the isometry
 check can fail at every `maxdim` from `maxm=8` on). So apply such a
 gate to a small state. Backends: `"python"` under both `gs_method`
-values and v3 under `gs_method="vumps"`; v3 with `"idmrg"` raises
-`NotImplementedError`, and `julia_live` is refused.
+values, `julia_live`, and v3 under `gs_method="vumps"`; v3 with `"idmrg"`
+raises `NotImplementedError`.
 
 **Direct sum of two converged iMPS**: `idmrg.py` also implements
 `imps_sum(result_a, result_b, cutoff, maxdim)` — the periodic-chain

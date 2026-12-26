@@ -131,15 +131,15 @@ _ROWS_BEFORE_GATE = (
     Capability("gaussian.basis", 1, _ALL,
                ("get_gaussian_basis", "set_gaussian_basis")),
     Capability("infinite.idmrg", 1, _ALL),
-    Capability("infinite.vev", 1, (_Y, _Y, _P)),
-    Capability("infinite.excitations", 1, _NO_JULIA),
-    Capability("infinite.spectral_weights", 1, _NO_JULIA),
-    Capability("infinite.local_gap", 1, _NO_JULIA),
-    Capability("infinite.dynamical_correlator", 1, _NO_JULIA),
-    Capability("infinite.window_dynamics", 1, _NO_JULIA),
+    Capability("infinite.vev", 1, _ALL),
+    Capability("infinite.excitations", 1, _ALL),
+    Capability("infinite.spectral_weights", 1, _ALL),
+    Capability("infinite.local_gap", 1, _ALL),
+    Capability("infinite.dynamical_correlator", 1, _ALL),
+    Capability("infinite.window_dynamics", 1, _ALL),
     Capability("infinite.cat_state", 1, (_N, _N, _N)),
-    Capability("infinite.imps_sum", 1, _NO_JULIA),
-    Capability("infinite.apply_mpo", 1, _NO_JULIA),
+    Capability("infinite.imps_sum", 1, _ALL),
+    Capability("infinite.apply_mpo", 1, _ALL),
     # 2. Expectation values, static correlators, entanglement
     Capability("vev", 2, _ALL, ("vev",)),
     Capability("gs.fluctuation", 2, _ALL, ("gs_energy_fluctuation",)),
@@ -259,7 +259,7 @@ _ROWS_SINCE_GATE = (
                      "test_both_parities_of_a_long_chain")),
     # 1. The readers of an infinite chain: magnetization, density,
     # entanglement of a cut, correlation length (2026-12-24).
-    Capability("infinite.entanglement", 1, _NO_JULIA,
+    Capability("infinite.entanglement", 1, _ALL,
                gate=("tests/test_infinite_readers.py::"
                      "test_aklt_entanglement_and_correlation_length",
                      "tests/test_infinite_readers.py::"
@@ -267,7 +267,7 @@ _ROWS_SINCE_GATE = (
     # 1. Thermal averages of an infinite chain: vev(T=), correlator(T=), by
     # a purified state cooled with the gates of pyitensor/itebd.py
     # (2026-12-25).
-    Capability("infinite.thermal", 1, _NO_JULIA,
+    Capability("infinite.thermal", 1, _ALL,
                gate=("tests/test_holes_2026_12_25_infnh.py::"
                      "test_thermal_ising_chain_is_that_of_free_fermions",
                      "tests/test_holes_2026_12_25_infnh.py::"
@@ -359,7 +359,7 @@ _ROWS_SINCE_GATE = (
     # 3. Global quench of an infinite chain by iTEBD
     # (Infinite_Many_Body_Chain.evolve_and_measure, pyitensor/itebd.py),
     # from the ground state or a thermal state (2026-12-25).
-    Capability("evolution.infinite", 3, _NO_JULIA,
+    Capability("evolution.infinite", 3, _ALL,
                gate=("tests/test_holes_2026_12_25_infnh.py::"
                      "test_ising_quench_is_that_of_free_fermions",
                      "tests/test_holes_2026_12_25_infnh.py::"

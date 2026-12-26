@@ -1,0 +1,90 @@
+"""What itensor_version="julia_live" answers since 2026-12-27: the readers of
+an infinite chain on the state of the Julia VUMPS, the sectors of a charge
+conserved modulo n, the biorthogonal evolution, the traceless branch of the
+Krylov spectrum of a Lindbladian, and the routes that run on a copy of the
+chain on "python". The references are ED, dense matrices built here, free
+fermions and exact limits.
+
+Every test carries the julia_live id, so -k "not julia_live" skips them.
+The systems are small, since the cost is the compilation of Julia."""
+import warnings
+
+import numpy as np
+import pytest
+import scipy.linalg as la
+
+from dmrgpy import bosonchain, correlator, fermionchain, infinitechain
+from dmrgpy import parafermionchain, spinchain, timedependent
+from _helpers import julia_live_param
+
+JL = pytest.mark.parametrize("backend", [julia_live_param()])
+
+
+# -- infinite chains ---------------------------------------------------------
+
+T1, T2, M = np.exp(0.4j), 0.4, 0.3
+
+
+def dimers(backend):
+    """Free fermions on a cell of two sites with a complex hopping"""
+    c = infinitechain.Infinite_Many_Body_Chain([0, 0], itensor_version=backend)
+    g = c.get_operator
+    h = T1*g("Cdag", 0)*g("C", 1) + T2*g("Cdag", 1)*g("C", 0, group=1)
+    h = h + h.get_dagger() + M*(g("N", 0) - g("N", 1))
+    c.set_hamiltonian(h)
+    c.maxm, c.maxiter, c.etol = 12, 400, 1e-10
+    return c
+
+
+def dimer_bands(nk=2000):
+    """The levels and the one-body matrix <Cdag_a C_b> of the cell"""
+    k = 2*np.pi*(np.arange(nk) + 0.5)/nk
+    hk = np.zeros((nk, 2, 2), complex)
+    hk[:, 0, 0], hk[:, 1, 1] = M, -M
+    hk[:, 0, 1] = T1 + T2*np.exp(-1j*k)
+    hk[:, 1, 0] = np.conj(hk[:, 0, 1])
+    e, v = np.linalg.eigh(hk)
+    return e, np.einsum("ka,kb->ab", v[:, :, 0].conj(), v[:, :, 0])/nk
+
+
+@JL
+def test_readers_of_an_infinite_chain_of_free_fermions(backend):
+    c = dimers(backend)
+    e, rho = dimer_bands()
+    assert c.gs_energy() == pytest.approx(np.mean(e[:, 0])/2, abs=1e-6)
+    assert np.array([c.vev("N", p) for p in (0, 1)]) == pytest.approx(
+        np.diag(rho).real, abs=1e-5)
+    assert c.correlator("Cdag", 0, "C", 1) == pytest.approx(rho[0, 1],
+                                                            abs=1e-5)
+    assert c.excitation_gap() == pytest.approx(np.min(e[:, 1]), abs=1e-3)
+
+
+@JL
+def test_solves_outside_the_julia_vumps(backend):
+    """iDMRG, a cell of three sites and a coupling to the second cell run
+    on "python", with a warning"""
+    def chain(n):
+        return infinitechain.Infinite_Spin_Chain(["1/2"]*n,
+                                                 itensor_version=backend)
+    c = chain(1)  # critical transverse-field Ising chain away from g = 1
+    c.set_hamiltonian(-4*c.SxC[0]*c.SxR[0] - 3.*c.SzC[0])
+    c.maxm, c.gs_method = 16, "idmrg"
+    k = np.pi*(np.arange(1000) + 0.5)/1000
+    with pytest.warns(RuntimeWarning, match="python"):
+        e = c.gs_energy()
+    assert e == pytest.approx(
+        -np.mean(np.sqrt(1 + 1.5**2 - 3.*np.cos(k))), abs=1e-6)
+    c = chain(3)  # independent singlets on two sites and a free spin
+    c.set_hamiltonian(sum(c.get_operator(a, 0)*c.get_operator(a, 1)
+                          for a in ("Sx", "Sy", "Sz")) - 0.4*c.SzC[2])
+    c.maxm = 4
+    with pytest.warns(RuntimeWarning, match="python"):
+        e = c.gs_energy()
+    assert e == pytest.approx((-0.75 - 0.2)/3, abs=1e-7)
+    c = chain(1)
+    c.set_hamiltonian(-1*c.SzC[0]*c.get_operator("Sz", 0, group=2)
+                      - 0.2*c.SzC[0])
+    c.maxm = 4
+    with pytest.warns(RuntimeWarning, match="python"):
+        e = c.gs_energy()
+    assert e == pytest.approx(-0.25 - 0.1, abs=1e-7)

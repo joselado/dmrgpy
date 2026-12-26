@@ -9,8 +9,8 @@ entanglement/excited-states machinery, ...) assumes a *finite* chain
 throughout, and none of the finite notions (an ED cross-check, a fixed
 number of sites) have any meaning for an infinite system.
 `itensor_version="python"` (default) or `3` are supported, and
-`"julia_live"` for the VUMPS ground state and its static observables only
-(mpsjulialive/vumps.jl) -- passing anything else raises
+`"julia_live"`, whose VUMPS (mpsjulialive/vumps.jl) hands its state to the
+readers of "python" -- passing anything else raises
 NotImplementedError rather than silently doing something else. `self.gs_method` (`"vumps"` by default, on EITHER
 backend -- see `Infinite_Many_Body_Chain`'s own class docstring) picks
 the ground-state algorithm; `vev`/`correlator` work for BOTH values on
@@ -367,12 +367,13 @@ class Infinite_Many_Body_Chain:
     `gs_method`, and supports `vev`/`correlator` under either too
     (`Chain::vumps_onsite_expectation`/`vumps_two_point_correlator`, and
     `Chain::idmrg_onsite_expectation`/`idmrg_two_point_correlator`).
-    `itensor_version="julia_live"` has a native Julia VUMPS
-    (`mpsjulialive/vumps.jl`, a port of `pyitensor/vumps.py`'s grouped
-    path): `gs_energy`/`vev`/`correlator` under `gs_method="vumps"` for
-    `n_uc<=2` and nearest-cell couplings, and `NotImplementedError` for
-    every other `gs_method`, cell and method (never the "python" engine
-    under the julia_live label). `itensor_version=2` and `"julia"` have no
+    `itensor_version="julia_live"` solves with a native Julia VUMPS
+    (`mpsjulialive/vumps.jl`, a port of the grouped path of
+    `pyitensor/vumps.py`) under `gs_method="vumps"` for `n_uc<=2` and
+    nearest-cell couplings, and with the solver of "python", saying so in a
+    warning, for anything else. The state comes back as the arrays that
+    "python" keeps, so every reader runs on it (`_engine`).
+    `itensor_version=2` and `"julia"` have no
     port at all and raise `NotImplementedError`.
 
     `self.gs_method`: `"vumps"` (default -- `pyitensor/vumps.py`'s/
@@ -403,7 +404,7 @@ class Infinite_Many_Body_Chain:
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain: itensor_version={!r} is not "
                 "implemented -- only \"python\", 3 (the ITensor v3 C++ "
-                "backend) and \"julia_live\" (VUMPS only) support infinite "
+                "backend) and \"julia_live\" support infinite "
                 "chains".format(itensor_version))
         self.itensor_version = itensor_version
         self.site_types = list(site_types)
@@ -558,10 +559,6 @@ class Infinite_Many_Body_Chain:
                                       # dispersion/gap k-scan) -- invalidated
                                       # in set_hamiltonian exactly like
                                       # self._result already is.
-        self._julia_vumps = None  # itensor_version="julia_live" only: the
-                                   # mpsjulialive.vumps.JuliaVumpsResult of
-                                   # the last gs_energy(), whose state lives
-                                   # in Julia (mpsjulialive/vumps.jl)
         self._session3 = None    # itensor_version=3 only: the mpscpp3
                                   # Chain instance gs_energy() last ran a
                                   # ground-state method on, kept alive so
@@ -675,7 +672,7 @@ class Infinite_Many_Body_Chain:
         # long-range one. Read off the canonicalized terms (whose leftmost
         # site is in cell 0 by construction), so it is the same number
         # idmrg._active_channels_at derives its pending-channel count from.
-        # `_check_julia_live_scope` reads it.
+        # `_julia_solves` reads it.
         self._reach_cells = max(
             [0] + [max(site for _name, site in term[1:]) // self.n_uc
                    for term in self._h_inter.op])
@@ -695,7 +692,6 @@ class Infinite_Many_Body_Chain:
         self._excitation_env = None
         self._session3 = None
         self._session3_has_vumps = False
-        self._julia_vumps = None
         self._solve_key = None
 
     @property
@@ -705,8 +701,7 @@ class Infinite_Many_Body_Chain:
 
     @gs_method.setter
     def gs_method(self, name):
-        if (name == "idmrg" and self.n_uc > 2
-                and self.itensor_version != "julia_live"):
+        if name == "idmrg" and self.n_uc > 2:
             warnings.warn(
                 "gs_method=\"idmrg\" covers a unit cell of 1 or 2 sites "
                 "(got {}): gs_method=\"vumps\" is used, which takes any "
@@ -720,7 +715,6 @@ class Infinite_Many_Body_Chain:
         the settings do not change."""
         if self.gs_method != "idmrg":
             return self
-        self._refuse_julia_live(caller)
         self._require_ground_state(caller)
         warnings.warn(
             "Infinite chain {}: the excitation ansatz needs the state of "
@@ -761,9 +755,7 @@ class Infinite_Many_Body_Chain:
     def _has_stored_state(self):
         """Whether a state for the current backend and gs_method is
         stored, whatever settings it was solved with."""
-        v, m = self.itensor_version, self.gs_method
-        if v == "julia_live":
-            return self._julia_vumps is not None
+        v, m = self._engine, self.gs_method
         if v == "python":
             if m == "idmrg":
                 return self._result is not None
@@ -795,27 +787,20 @@ class Infinite_Many_Body_Chain:
         if not self._stored_state_holds():
             self.gs_energy()
 
-    def _refuse_julia_live(self, caller):
-        """julia_live has a native Julia VUMPS ground state with its static
-        observables and nothing else; every other method raises here rather
-        than running the "python" engine under the julia_live label."""
-        if self.itensor_version != "julia_live":
-            return
-        from .mpsjulialive.vumps import SUPPORTED
-        raise NotImplementedError(
-            "Infinite_Many_Body_Chain.{}: not implemented on "
-            "itensor_version=\"julia_live\", which supports only {} -- "
-            "use itensor_version=\"python\" or 3".format(caller, SUPPORTED))
+    @property
+    def _engine(self):
+        """Where the stored state lives and which readers take it: 3 for the
+        compiled session, "python" for the arrays of pyitensor. julia_live
+        hands its state over as a pyitensor VUMPSResult
+        (mpsjulialive/vumps.py), so every reader of "python" runs on it."""
+        v = self.itensor_version
+        return "python" if v == "julia_live" else v
 
-    def _check_julia_live_scope(self, caller):
-        if self.gs_method != "vumps" or self.n_uc > 2 or self._reach_cells > 1:
-            from .mpsjulialive.vumps import SUPPORTED
-            raise NotImplementedError(
-                "Infinite_Many_Body_Chain.{}: gs_method={!r}, n_uc={}, "
-                "coupling reach {} cells is not implemented on "
-                "itensor_version=\"julia_live\", which supports only {}".format(
-                    caller, self.gs_method, self.n_uc, self._reach_cells,
-                    SUPPORTED))
+    def _julia_solves(self):
+        """Whether the VUMPS of mpsjulialive/vumps.jl takes this chain."""
+        return (self.itensor_version == "julia_live"
+                and self.gs_method == "vumps" and self.n_uc <= 2
+                and self._reach_cells <= 1)
 
     def gs_energy(self):
         """Run the ground-state solver (self.maxiter iterations/macro-
@@ -859,7 +844,7 @@ class Infinite_Many_Body_Chain:
             raise RuntimeError(
                 "Infinite_Many_Body_Chain.gs_energy called before set_hamiltonian")
         self._require_ground_state("gs_energy")
-        if self.gs_method == "idmrg" and self.itensor_version != "julia_live":
+        if self.gs_method == "idmrg":
             # before either backend, so that both refuse alike
             if self.maxiter < 2:
                 raise ValueError(
@@ -869,21 +854,16 @@ class Infinite_Many_Body_Chain:
                         self.maxiter))
         self._excitation_env = None  # about to rebuild self._result; see __init__'s own comment
         self._cell_asymmetry = None
-        if self.itensor_version == "julia_live":
-            self._check_julia_live_scope("gs_energy")
-            from .mpsjulialive import vumps as jlvumps
-            # same arguments as the "python" VUMPS branch below
-            self._julia_vumps = jlvumps.ground_state(
-                self.site_types, self._h_intra.op, self._h_inter.op, self.n_uc,
-                D=self.maxm, tol=self.etol, maxiter=self.maxiter,
-                niter=self.niter, nrestarts=self.vumps_nrestarts,
-                verbose=self.verbose)
-            self._result = None
-            self._vumps_result = None
-            self.e0 = self._julia_vumps.e0
-            self.converged = self._julia_vumps.converged
-            self._gauge_mismatch = self._julia_vumps.gauge_mismatch
-        elif self.itensor_version == "python" and self.gs_method == "idmrg":
+        if self.itensor_version == "julia_live" and not self._julia_solves():
+            warnings.warn(
+                "Infinite chain gs_energy: the VUMPS of itensor_version="
+                "\"julia_live\" takes gs_method=\"vumps\", cells of 1 or 2 "
+                "sites and couplings to the next cell. The solver of "
+                "itensor_version=\"python\" is used for gs_method={!r}, "
+                "n_uc={} and a reach of {} cells".format(
+                    self.gs_method, self.n_uc, self._reach_cells),
+                RuntimeWarning, stacklevel=2)
+        if self._engine == "python" and self.gs_method == "idmrg":
             from .pyitensor import idmrg
             self._result = idmrg.idmrg_ground_state(
                 self.site_types, self._h_intra.op, self._h_inter.op, self.n_uc,
@@ -893,8 +873,11 @@ class Infinite_Many_Body_Chain:
             self._vumps_result = None
             self.e0 = self._result.e0
             self.converged = self._result.converged
-        elif self.itensor_version == "python" and self.gs_method == "vumps":
-            from .pyitensor import vumps
+        elif self._engine == "python" and self.gs_method == "vumps":
+            if self._julia_solves():
+                from .mpsjulialive import vumps
+            else:
+                from .pyitensor import vumps
             self._vumps_result = vumps.vumps_ground_state(
                 self.site_types, self._h_intra.op, self._h_inter.op, self.n_uc,
                 D=self.maxm, tol=self.etol, maxiter=self.maxiter,
@@ -904,7 +887,7 @@ class Infinite_Many_Body_Chain:
             self.e0 = self._vumps_result.e0
             self.converged = self._vumps_result.converged
             self._gauge_mismatch = self._vumps_result.gauge_mismatch
-        elif self.itensor_version == "python":
+        elif self._engine == "python":
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.gs_energy: gs_method={!r} is not "
                 "implemented -- only \"idmrg\" and \"vumps\" are supported "
@@ -995,7 +978,7 @@ class Infinite_Many_Body_Chain:
         truncation error."""
         self._cell_asymmetry = None
         try:
-            if self.itensor_version == "python":
+            if self._engine == "python":
                 from .pyitensor import idmrg
                 if self._result is None or self._result.cell_list is None:
                     return
@@ -1056,7 +1039,7 @@ class Infinite_Many_Body_Chain:
         for name in dict.fromkeys(opnames + densities):
             if is_fermionic(name): # zero by parity
                 continue
-            if self.itensor_version == "python":
+            if self._engine == "python":
                 from .pyitensor import idmrg
                 a, b = (complex(idmrg.onsite_expectation(self._result, name,
                                                          p)) for p in (0, 1))
@@ -1166,8 +1149,7 @@ class Infinite_Many_Body_Chain:
         is accepted purely so callers can write whichever reads most
         naturally (SxL/SxC/SxR all describe the same infinite chain).
 
-        On itensor_version="julia_live" only gs_method="vumps" is
-        supported (mpsjulialive/vumps.jl, the same AC formula). On "python"
+        On "python" (and "julia_live", whose state is read the same way)
         and 3, all four (backend, gs_method) combinations are supported:
         gs_method="idmrg" dispatches to pyitensor.idmrg.onsite_expectation
         for itensor_version="python" and to
@@ -1209,20 +1191,14 @@ class Infinite_Many_Body_Chain:
             return 0j
         if T != 0:
             return self._average(self.get_operator(opname, p), T=T)
-        if self.itensor_version == "julia_live":
-            self._check_julia_live_scope("vev")
-            self._ensure_ground_state()
-            self._warn_unconverged_vumps_state("vev")
-            from .mpsjulialive import vumps as jlvumps
-            return jlvumps.onsite_expectation(self._julia_vumps, opname, p)
-        if self.itensor_version == "python" and self.gs_method == "idmrg":
+        if self._engine == "python" and self.gs_method == "idmrg":
             self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("vev")
             self._warn_sublattice_order("vev", opname)
             from .pyitensor import idmrg
             return idmrg.onsite_expectation(self._result, opname, p)
-        if self.itensor_version == "python" and self.gs_method == "vumps":
+        if self._engine == "python" and self.gs_method == "vumps":
             self._ensure_ground_state()
             self._warn_unconverged_vumps_state("vev")
             from .pyitensor import vumps
@@ -1257,7 +1233,6 @@ class Infinite_Many_Body_Chain:
         convention.
 
         Same backend/gs_method support matrix as vev's own docstring
-        (julia_live: gs_method="vumps" only)
         (all four combinations of itensor_version in ("python", 3) with
         gs_method in ("idmrg", "vumps")), including its note on which
         tensors gs_method="idmrg" actually tiles.
@@ -1296,21 +1271,14 @@ class Infinite_Many_Body_Chain:
             return self._average(self.get_operator(opname_i, p_i)
                                  * self.get_operator(opname_j, p_j, group=cell),
                                  T=T)
-        if self.itensor_version == "julia_live":
-            self._check_julia_live_scope("correlator")
-            self._ensure_ground_state()
-            self._warn_unconverged_vumps_state("correlator")
-            from .mpsjulialive import vumps as jlvumps
-            return jlvumps.two_point_correlator(
-                self._julia_vumps, opname_i, p_i, opname_j, r)
-        if self.itensor_version == "python" and self.gs_method == "idmrg":
+        if self._engine == "python" and self.gs_method == "idmrg":
             self._ensure_ground_state()
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("correlator")
             self._warn_sublattice_order("correlator", opname_i, opname_j)
             from .pyitensor import idmrg
             return idmrg.two_point_correlator(self._result, opname_i, p_i, opname_j, r)
-        if self.itensor_version == "python" and self.gs_method == "vumps":
+        if self._engine == "python" and self.gs_method == "vumps":
             self._ensure_ground_state()
             self._warn_unconverged_vumps_state("correlator")
             from .pyitensor import vumps
@@ -1377,7 +1345,6 @@ class Infinite_Many_Body_Chain:
         The method is iTEBD (pyitensor/itebd.py) on the state of either
         solver and of either backend, itensor_version="python" or 3."""
         from .pyitensor import itebd
-        self._refuse_julia_live("evolve_and_measure")
         if self.hamiltonian is None:
             raise RuntimeError("Infinite_Many_Body_Chain.evolve_and_measure "
                                "called before set_hamiltonian")
@@ -1511,7 +1478,6 @@ class Infinite_Many_Body_Chain:
         """<op> for a MultiOperator on the cells of the chain, each term on
         any number of sites, in the stored state or in the thermal state."""
         from .pyitensor import itebd
-        self._refuse_julia_live("vev of an operator or at T > 0")
         if T < 0:
             raise ValueError("vev: T must be >= 0")
         state = (self._itebd_thermal(T, self.maxm, self.cutoff) if T > 0
@@ -1562,7 +1528,6 @@ class Infinite_Many_Body_Chain:
     def _bond_weights(self, caller, p):
         """The Schmidt weights (squared Schmidt values, sum 1, decreasing)
         of the cut between site p of the cell and the next one."""
-        self._refuse_julia_live(caller)
         if not (0 <= p < self.n_uc):
             raise ValueError("{}: p must be in 0..{} (n_uc-1), got {!r}".format(
                 caller, self.n_uc - 1, p))
@@ -1677,7 +1642,6 @@ class Infinite_Many_Body_Chain:
         one dimension, from its purification at the bond dimension `maxm`. The
         directions of small weight carry it, so this state is truncated at
         1e-4 of `cutoff`."""
-        self._refuse_julia_live("get_correlation_length")
         if T < 0:
             raise ValueError("get_correlation_length: T must be >= 0")
         if T > 0:
@@ -1747,7 +1711,7 @@ class Infinite_Many_Body_Chain:
         the stored one keeps them."""
         if self.itensor_version == 3:
             return self._v3_state(caller)
-        if self.itensor_version != "python":
+        if self._engine != "python":
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.{}: only itensor_version=\"python\" "
                 "and itensor_version=3 are "
@@ -2057,7 +2021,6 @@ class Infinite_Many_Body_Chain:
         modest maxm, as the examples do. The returned chain's
         gs_energy() raises RuntimeError (its state is not a ground state);
         set_hamiltonian() on it starts over."""
-        self._refuse_julia_live("apply_operator")
         from .pyitensor.tensor import ITensor
         result = self._python_state("apply_operator")
         W_bulk, opnorm = self._cell_operator_mpo(op, result)
@@ -2130,7 +2093,6 @@ class Infinite_Many_Body_Chain:
             raise TypeError(
                 "Infinite_Many_Body_Chain.{}: other must be an "
                 "Infinite_Many_Body_Chain, got {!r}".format(caller, type(other)))
-        other._refuse_julia_live(caller)
         same = caller != "overlap"
         if same and other.itensor_version != self.itensor_version:
             raise ValueError(
@@ -2213,7 +2175,6 @@ class Infinite_Many_Body_Chain:
         may differ in both: a state is compared as the tensors of its grouped
         unit cells. Both chains must have the same unit cell (ValueError
         otherwise). Works on the chains apply_operator/summps return too."""
-        self._refuse_julia_live("overlap")
         state_a = self._python_state("overlap")
         state_b = self._compatible_state(other, "overlap")
         from .pyitensor import idmrg
@@ -2262,7 +2223,6 @@ class Infinite_Many_Body_Chain:
         itensor_version=3, same gs_method
         and unit cell on both chains (ValueError otherwise); `cutoff`/
         `maxdim` default to this chain's own `cutoff`/`maxm`."""
-        self._refuse_julia_live("summps")
         state_a = self._python_state("summps")
         state_b = self._compatible_state(other, "summps")
         if cutoff is None:
@@ -2369,7 +2329,7 @@ class Infinite_Many_Body_Chain:
         Hamiltonian has a fermionic operator; a chain on fermionic sites
         written with the hard-core names (A, Adag) keeps one tangent
         space."""
-        if self.itensor_version not in ("python", 3) or self.gs_method != "vumps":
+        if self._engine not in ("python", 3) or self.gs_method != "vumps":
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.excitation_energies/excitation_gap: "
                 "gs_method={!r} on itensor_version={!r} is not implemented"
@@ -2425,7 +2385,6 @@ class Infinite_Many_Body_Chain:
         dense-solver threshold each value is its own deflated Lanczos run
         from its own generic start, since a single Krylov space holds only
         one direction of a degenerate eigenspace."""
-        self._refuse_julia_live("excitation_energies")
         chain = self._with_vumps("excitation_energies")
         if chain is not self:
             return chain.excitation_energies(k, n=n)
@@ -2455,7 +2414,6 @@ class Infinite_Many_Body_Chain:
         between two points of the default grid). A well narrower than one
         grid cell can still be missed: pass a finer `ks` there. A single
         momentum is returned as it is."""
-        self._refuse_julia_live("excitation_gap")
         chain = self._with_vumps("excitation_gap")
         if chain is not self:
             return chain.excitation_gap(ks=ks)
@@ -2610,11 +2568,10 @@ class Infinite_Many_Body_Chain:
 
         Sign convention: `k` labels the ansatz's own `sum_n e^{ikn}`; using
         the opposite sign relabels `k <-> -k` and changes nothing else."""
-        self._refuse_julia_live("spectral_weights")
         chain = self._with_vumps("spectral_weights")
         if chain is not self:
             return chain.spectral_weights(opname, k, p=p, n=n, return_total=return_total)
-        if self.itensor_version not in ("python", 3):
+        if self._engine not in ("python", 3):
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.spectral_weights: only "
                 "itensor_version=\"python\" or itensor_version=3 is "
@@ -2652,7 +2609,6 @@ class Infinite_Many_Body_Chain:
         be plotted as a heat map -- the underlying peaks are exact delta
         functions at exact momenta, so `spectral_weights` is what to use
         for anything quantitative."""
-        self._refuse_julia_live("dynamical_structure_factor")
         chain = self._with_vumps("dynamical_structure_factor")
         if ks is None:
             ks = np.linspace(-np.pi, np.pi, 41)
@@ -2713,9 +2669,8 @@ class Infinite_Many_Body_Chain:
         between the environments of its mixed gauge, around the cut between
         two cells (`pyitensor.idmrg_window.local_gap`), for any number of
         sites per cell."""
-        self._refuse_julia_live("local_excitation_gap")
         self._require_ground_state("local_excitation_gap")
-        if self.itensor_version not in ("python", 3):
+        if self._engine not in ("python", 3):
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.local_excitation_gap: only "
                 "itensor_version=\"python\" and itensor_version=3 are "
@@ -2897,7 +2852,6 @@ class Infinite_Many_Body_Chain:
         implementation is a new, nontrivial feature in its own right, not
         a small patch on top of kpm_finite -- flagged as a known,
         deliberate follow-up rather than attempted here."""
-        self._refuse_julia_live("kpm_finite")
         if self._h_intra is None:
             raise RuntimeError(
                 "Infinite_Many_Body_Chain.kpm_finite called "
@@ -2922,9 +2876,8 @@ class Infinite_Many_Body_Chain:
         from .manybodychain import Many_Body_Chain
         from . import kpmdmrg
         window_sites = self.site_types * n_window
-        # the window follows this chain's own backend: ITensor v3 when the
-        # infinite chain is on 3, the pure-Python one otherwise
-        window_backend = 3 if self.itensor_version == 3 else "python"
+        # the window follows this chain's own backend
+        window_backend = self.itensor_version
         wc = Many_Body_Chain(window_sites, itensor_version=window_backend)
         window_chain_kwargs = dict(window_chain_kwargs or {})
         fixed = sorted(k for k in window_chain_kwargs
@@ -3083,7 +3036,6 @@ class Infinite_Many_Body_Chain:
         codebase (it reuses `timedependent.py`'s own
         `_fourier_transform_correlator` directly). Returns `(ks, es,
         Skw)`, `Skw` shaped `(len(ks), len(es))`."""
-        self._refuse_julia_live("td_dynamical_correlator")
         if not (0 <= p_i < self.n_uc):
             raise ValueError("td_dynamical_correlator: p_i must be in 0..{} "
                               "(n_uc-1), got {!r}".format(self.n_uc - 1, p_i))
@@ -3105,7 +3057,7 @@ class Infinite_Many_Body_Chain:
                 self._warn_dimerized_cell("td_dynamical_correlator")
             self._warn_sublattice_order("td_dynamical_correlator", opname_i,
                                         opname_j)
-            if self.itensor_version == "python":
+            if self._engine == "python":
                 result = self._result
         if result is not None:
             from .pyitensor import idmrg_window

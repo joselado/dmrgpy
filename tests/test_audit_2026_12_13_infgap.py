@@ -15,6 +15,7 @@ import warnings
 import numpy as np
 import pytest
 
+from _helpers import julia_live_param
 from dmrgpy import capabilities, infinitechain
 
 
@@ -85,11 +86,11 @@ def test_summps_of_two_normalized_states_is_the_refusal(backend, gs_method):
         a.summps(b)
 
 
-def test_summps_on_julia_live_is_the_same_refusal():
-    """julia_live refuses before any Julia is started."""
+@pytest.mark.parametrize("version", [julia_live_param()])
+def test_summps_on_julia_live_is_the_same_refusal(version):
     assert capabilities.status("infinite.cat_state", "julia_live") == \
         capabilities.NO
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version="julia_live")
+    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=version)
     ic.set_hamiltonian(ic.SzC[0] * ic.SzR[0] + ic.SxC[0])
     with pytest.raises(capabilities.REFUSAL):
         ic.summps(ic)

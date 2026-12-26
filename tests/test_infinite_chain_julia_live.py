@@ -9,8 +9,9 @@ convergence tolerance. The gapless Heisenberg chain is checked on its
 energy only, since its state at finite D is one of a degenerate family and
 the onsite values of two independent runs need not agree.
 
-What the refusals of every other method look like is pinned in
-tests/test_infinite_chain.py (they need no Julia).
+The readers of the state are those of "python", and the solves outside the
+Julia VUMPS (a cell of three sites or more, a longer reach, iDMRG) are of
+"python" too: tests/test_holes_2026_12_27_julia.py.
 """
 
 import sys
@@ -63,7 +64,7 @@ def test_tfim_matches_python_vumps(itv, D):
     jl = _tfim(itv, D)
     assert jl.gs_energy() == pytest.approx(py.gs_energy(), abs=1e-8)
     assert jl.converged and py.converged
-    assert jl._julia_vumps is not None and py._vumps_result is not None
+    assert jl._julia_solves() and not py._julia_solves()
     assert jl.vev("Sx", 0) == pytest.approx(py.vev("Sx", 0), abs=1e-6)
     # at D=1 the product state breaks the Ising symmetry (mean field orders
     # below g=2), and either sign of <Sz> is the same state up to the flip

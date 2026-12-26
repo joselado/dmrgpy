@@ -7901,3 +7901,16 @@ the spin does not reach.
 - `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
   excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
   It raised an error for an unknown charge.
+
+### julia_live, 2026-12-27
+
+These raised on `itensor_version="julia_live"` and answer now, unless the
+entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
+
+- Every reader of an infinite chain: `excitation_energies`,
+  `spectral_weights`, `local_excitation_gap`, `kpm_finite`,
+  `td_dynamical_correlator`, `apply_operator`, `overlap`, `summps`, the
+  entanglement of a cut, the correlation length, the averages at `T=` and the
+  quench. The ground state is the one of the Julia VUMPS. For
+  `gs_method="idmrg"`, a cell of more than two sites or a coupling beyond the
+  next cell, the solver of `"python"` is used, with a warning.

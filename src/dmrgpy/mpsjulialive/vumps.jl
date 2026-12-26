@@ -8,7 +8,7 @@
 # (channel 1 = "S", the identity start, channel 2 = "F", the accumulator,
 # channels 3.. = one pending channel per open bond); everything else (the
 # environments, the two local eigenproblems, the polar updates, the D-ramp
-# with restarts, the static observables) runs here.
+# with restarts) runs here; the state is read by the Python side.
 #
 # Conventions, identical to vumps.py so that the arrays mean the same thing
 # on both sides: a site tensor is A[l,s,r]; an operator matrix is M[i,o],
@@ -490,45 +490,6 @@ function vumps_ground_state(W_in, n_uc::Integer, D::Integer, tol::Real,
         best = local_best
     end
     return best
-end
-
-# --- static observables ----------------------------------------------------
-
-# <M> on the grouped site, from AC (exact single-site reduced state)
-function onsite_expectation(st::VumpsState, M_in)
-    M = Matrix{CT}(M_in)
-    AC = st.AC
-    return dot(AC, apply_op(M, AC)) / real(dot(AC, AC))
-end
-
-# <Mi (cell 0) ... Mj (cell `offset`)>, offset >= 1: AC carries the first
-# cell, AR every cell to its right (exactly right-orthonormal, so the open
-# right bond closes with a plain trace). Mcross is the Jordan-Wigner string
-# on the cells strictly between, `nothing` for bosonic operators.
-function two_point_correlator(st::VumpsState, Mi_in, Mcross_in, Mj_in, offset::Integer)
-    AC, AR = st.AC, st.AR
-    D = size(AC, 1)
-    Id = Matrix{CT}(I, D, D)
-    X = transfer_left(Id, apply_op(Matrix{CT}(Mi_in), AC), AC) / real(dot(AC, AC))
-    ARx = Mcross_in === nothing ? AR : apply_op(Matrix{CT}(Mcross_in), AR)
-    for _ in 1:(offset - 1)
-        X = transfer_left(X, ARx, AR)
-    end
-    X = transfer_left(X, apply_op(Matrix{CT}(Mj_in), AR), AR)
-    return tr(X)
-end
-
-# diagnostics: residuals of the two fixed-point candidates
-function candidate_residuals(st::VumpsState)
-    AL, AR, C = st.AL, st.AR, st.C
-    r = C * C'
-    r /= tr(r)
-    l = Matrix(transpose(C' * C))
-    l /= tr(l)
-    lw = C' * C
-    lw /= tr(lw)
-    return (norm(transfer_right(r, AL, AL) - r), norm(transfer_left(l, AR, AR) - l),
-            norm(transfer_left(lw, AR, AR) - lw))
 end
 
 end # module DmrgpyVumps
