@@ -49,6 +49,9 @@ These calls gave a number before, with no warning, and the number was wrong.
 - `evolve_imaginary_time(mode="ED")` of a non-Hermitian H was 0.08 off in <Sz>
   at long times.
 - A thermal average on DMRG in a sector did not warn when `maxm` was too small.
+- `get_kondo_spectrum(submode="TASK")` at T > 0 missed an occupied state that the
+  spin under the tip does not reach, 5 percent of the peak off ED for an Ising
+  coupling to the neighbour.
 
 ## Left open
 
@@ -64,6 +67,9 @@ These calls gave a number before, with no warning, and the number was wrong.
   `T`. The sector tests stop at 8 sites, and one BdG chain at 60.
 - **Imaginary time.** The default grid (`nsteps=4`) is 2e-3 to 4e-3 off at
   tau = 1.1, and 1e-4 to 2e-4 with `nsteps=16`.
+- **Impurities.** With the tip on the superconducting lead of a normal and a
+  superconducting one, a YSR line has the right weight and energy and the width
+  of a line on a metal. `shared=` is still refused with a gap.
 - **Infinite chains.** A thermal state or a quench refuses couplings that reach
   over more than 64 states, and takes minutes close to it. `julia_live` with
   terms on three sites was not run.
