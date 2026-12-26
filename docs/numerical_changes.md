@@ -7909,3 +7909,8 @@ the spin does not reach.
   states below the largest bias: up to 1.4e-5 of the curve off at `tol=1e-4` and
   1.7e-7 at `tol=1e-8`, without a warning. `order=2` and the calls without
   `tol=` are the same.
+- `SpinBoson_Chain` has `get_kondo_spectrum` and `get_esr_spectrum`, on ED, v3
+  and `"python"`. It had neither. The tip has to be on a spin: a boson site
+  raises a `ValueError`.
+- `get_esr_spectrum(nharm=)` other than 2 with `method="rates"` raises a
+  `ValueError`. It was ignored there, since only the Floquet route reads it.

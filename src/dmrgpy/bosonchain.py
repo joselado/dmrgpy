@@ -6,6 +6,8 @@ from .manybodychain import Many_Body_Chain
 from .pyboson import boson
 from . import correlator
 from . import multioperator
+from .kondospectrumtk.kondomethod import KondoSpectrumMixin
+from .esrstm import ESRSpectrumMixin
 
 
 # The only boson site mpscpp2 (ITensor v2) knows is ITensor's own
@@ -183,8 +185,9 @@ def is_boson(n):
     else:
         raise ValueError("unrecognized site type code "+repr(n))
 
-class SpinBoson_Chain(Many_Body_Chain):
-    """Bosons and spins. maxnb is the local dimension of the boson sites, one
+class SpinBoson_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
+    """Bosons and spins. The tip of get_kondo_spectrum and get_esr_spectrum
+    is on a spin site. maxnb is the local dimension of the boson sites, one
     number for all of them or a list with None at the spin sites"""
     def __init__(self,sitesin,n=None,maxnb=None,**kwargs):
         if n is not None and n!=len(sitesin):

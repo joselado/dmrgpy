@@ -81,3 +81,66 @@ def test_krylov_stop_holds_the_kondo_logs():
             y = c.get_kondo_spectrum(eV, submode="KRYLOV", nkry=400, tol=tol,
                                      su2=False, **kw)[1]
             assert np.max(np.abs(y - ref)) < tol*np.max(np.abs(ref))
+
+
+def test_a_tip_given_by_hand_has_both_spins():
+    """impurity_didv of the annihilator of a level given through ops=, spin
+    up or spin down, is the spectrum of the default tip in a field. It was
+    twice the line of the spin given"""
+    a = np.array([[0., 1.], [0., 0.]])
+    cu, cd = np.kron(a, np.eye(2)), np.kron(np.diag([1., -1.]), a)
+    nu, nd = cu.T @ cu, cd.T @ cd
+    H = 0.1*(nu - nd) - 0.1*(nu + nd) + 0.3*nu @ nd
+    es = np.array([-0.25, -0.1, 0.0, 0.1, 0.25])
+    kw = dict(D=1.0, Lambda=4.0, nz=2, b=0.5, keep=300)
+
+    def didv(pick):
+        E, F, ops = nrgspectral.dense_cluster_blocks(H, [cu], [cd], v=0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning) # the flip average
+            start = nrgspectral.fermion_impurity_shell(E, F, ops=pick(F, ops))
+            A = nrgspectral.impurity_didv(es, start, 0.03, 1e-3, **kw)[1]
+        (y,), = [list(A.values())]
+        return y
+
+    ref = didv(lambda F, ops: ops)
+    copies = [{lab: 1.0*M for lab, M in dict(F).items()} for F in
+              [nrgspectral.dense_cluster_blocks(H, [cu], [cd], v=0)[1][s]
+               for s in (1, -1)]]
+    assert didv(lambda F, ops: {"tip": (1, copies[0])}) == (
+        pytest.approx(ref, rel=1e-8))
+    assert didv(lambda F, ops: {"tip": (-1, copies[1])}) == (
+        pytest.approx(ref, rel=1e-8))
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_kondo_spectrum_of_a_spin_boson_chain(version):
+    """The third order at both spins of a spin-boson chain by TASK against
+    ED, at T=0 and for a warm sample"""
+    _skip(version)
+    eV = np.linspace(-6*m, 6*m, 25)
+    ref, c = _spin_boson("python"), _spin_boson(version)
+    c.maxm, c.nsweeps = 60, 20
+    for site, T in ((0, 0.), (2, 4.)):
+        kw = dict(site=site, T=T, Jrho_s=-0.1, U=0.3)
+        a = ref.get_kondo_spectrum(eV, **kw)[1]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning) # a warm sample
+            b = c.get_kondo_spectrum(eV, mode="DMRG", **kw)[1]
+        assert b == pytest.approx(a, abs=(1e-5 if T == 0. else 5e-3)
+                                  * np.max(np.abs(a)))
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+def test_esr_spectrum_of_a_spin_boson_chain(version):
+    """The ESR line of the spin 1/2 of a spin-boson chain on DMRG against ED"""
+    _skip(version)
+    ref, c = _spin_boson("python"), _spin_boson(version)
+    c.maxm, c.nsweeps = 60, 20
+    e = np.sort(np.real(ref.get_excited(n=4, mode="ED")))
+    f0 = (e[1] - e[0])/4.135667696e-6
+    f = f0 + np.linspace(-0.5, 0.5, 21)
+    kw = dict(tip=(0.3, 0.1, 1.), site=2, T=0.4, f_ref=f0, vrf_over_vdc=0.3)
+    a = ref.get_esr_spectrum(f, **kw)[1]
+    b = c.get_esr_spectrum(f, mode="DMRG", nstates=8, **kw)[1]
+    assert b == pytest.approx(a, abs=1e-3*np.max(np.abs(a)))
