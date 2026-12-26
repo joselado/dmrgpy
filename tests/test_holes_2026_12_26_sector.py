@@ -418,3 +418,43 @@ def test_thermal_spinon_chain_in_a_parity(mode):
     sc.set_conserved_sector(Pf=0)
     with pytest.raises(ValueError):
         sc.vev(H, T=T, mode=mode)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("parity", [0, 1])
+def test_steady_state_of_an_open_chain_with_pairing(version, parity):
+    """The steady state in one parity, against the null vector of the dense
+    Lindbladian on the states of that parity."""
+    from dmrgpy import lindblad
+    n = 3
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    C, D, N = fc.C, fc.Cdag, fc.N
+    h = sum(-D[i]*C[i+1] + 0.6*D[i]*D[i+1] for i in range(n-1))
+    fc.set_hamiltonian(h + h.get_dagger()
+                       + sum((0.3 + 0.2*i)*N[i] for i in range(n)))
+    fc.set_conserved_sector(Pf=parity)
+    jumps = [0.7*N[0], 0.5*N[1],
+             0.4*(D[0]*C[1] + D[1]*C[0]) + 0.3*D[1]*D[2]]
+    c = [np.eye(1)]*n
+    for i in range(n):
+        for k in range(n):
+            site = (np.diag([1., -1.]) if k < i else np.eye(2) if k > i
+                    else np.array([[0., 1.], [0., 0.]]))
+            c[i] = np.kron(c[i], site)
+    d = [x.T for x in c]
+    num = [x@y for x, y in zip(d, c)]
+    hm = sum(-d[i]@c[i+1] + 0.6*d[i]@d[i+1] for i in range(n-1))
+    hm = hm + hm.T + sum((0.3 + 0.2*i)*num[i] for i in range(n))
+    js = [0.7*num[0], 0.5*num[1],
+          0.4*(d[0]@c[1] + d[1]@c[0]) + 0.3*d[1]@d[2]]
+    k = np.where(np.diag(sum(num)).round() % 2 == parity)[0]
+    hm, one = hm[np.ix_(k, k)], np.eye(len(k))
+    js = [x[np.ix_(k, k)] for x in js]
+    L = -1j*(np.kron(hm, one) - np.kron(one, hm.T)) + sum(
+        np.kron(x, x) - 0.5*np.kron(x.T@x, one) - 0.5*np.kron(one, x.T@x)
+        for x in js)
+    rho = np.linalg.svd(L)[2][-1].conj().reshape(len(k), len(k))
+    exact = [(np.trace(rho@x[np.ix_(k, k)])/np.trace(rho)).real for x in num]
+    chain = lindblad.Lindblad_Chain(fc, jumps)
+    got = [chain.steady_state_vev(O).real for O in N]
+    assert got == pytest.approx(exact, abs=1e-3)
