@@ -452,11 +452,10 @@ returned `None` before the fallback existed, so `itensor_version==3` with
 `ns<3` and `"python"` with `ns<2` route to ED. `itensor_version="python"`
 never falls back for a missing extension (it has none).
 `groundstate.py::gs_energy_generalized` goes to ED below these sizes too for
-a Hermitian H. A non-Hermitian H has no ED route there, so the function keeps
-its own short-chain guard and raises: without it the outer iteration
-returned the Rayleigh quotient of a state no sweep ever touched, a silently
-wrong number (-0.3049 for an exact -0.5). That guard sits before the
-non-Hermitian dispatch, since the sweep of NH-DMRG is two-site too. A conserved sector
+a Hermitian H, and so does a non-Hermitian H since 2026-12-26. The outer
+iteration on DMRG must not run on such a chain: it returned the Rayleigh
+quotient of a state no sweep ever touched, a silently wrong number (-0.3049 for
+an exact -0.5). A conserved sector
 (`set_conserved_sector`) makes `get_mode` raise on DMRG with
 `itensor_version=2`, the one backend with no quantum numbers, rather
 than answer with the global ground state; falling back to

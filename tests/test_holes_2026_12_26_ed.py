@@ -254,6 +254,22 @@ def test_operators_of_tompo_on_ed(version):
         assert np.max(np.abs(got - ref)) < tol*np.max(np.abs(ref))
 
 
+@pytest.mark.parametrize("factor", [1., 40.])
+def test_default_window_of_a_distribution(factor):
+    """Without scale= both solvers expand on the band of X, so the curves
+    agree, and those of X and of 40 X are the same curve. X has its band
+    away from zero."""
+    from dmrgpy import spinchain
+    c = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version="python")
+    c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(5)))
+    X = factor*(sum(c.Sz[i] for i in range(3)) + 0.3*c.Sx[4] + 2.)
+    kw = dict(X=X, delta=0.1*factor, xs=factor*np.linspace(0., 4., 81))
+    ed = c.get_distribution(mode="ED", **kw)[1]
+    mps = c.get_distribution(**kw)[1]
+    assert np.max(np.abs(ed - mps)) < 1e-2*np.max(np.abs(ed))
+    assert np.trapezoid(ed.real, kw["xs"]) == pytest.approx(1., abs=1e-2)
+
+
 def test_kernel_of_a_pair_with_a_neutral_part():
     """Sx + Sz at fixed Sz: three channels, each with the kernel asked for"""
     from dmrgpy import spinchain

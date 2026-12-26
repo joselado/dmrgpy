@@ -7872,3 +7872,23 @@ the spin does not reach.
   followed now. A level of NH-DMRG that lies above the imaginary-time value is
   taken only after new starts, and then with a warning. In 677 runs none was
   wrong (`tests/test_implicit_evolver.py`).
+
+### Defaults and one new charge
+
+- `get_distribution(mode="ED")` and its moments expand on the band of $X$ when
+  `scale=` is not given, as on DMRG. The window was 10, or wider for a larger
+  $X$. The curves of the two solvers differed by up to 39 percent of the peak at
+  the default, and agree now. `method="INV"` keeps its window.
+- Real-time evolution with `"TDVP"`, `"AUTO"` or `"TDVP_CBE"` takes one-site
+  steps with an expansion while the bonds of the state stay small and a term of
+  $H$ skips a site. An electron on an empty chain of 8 spinful orbitals was 5e-3
+  off at `dt=0.1` without a warning, and is 7e-5 off now.
+- `"TDVP_GSE"` expands again when a bond has no state of small weight left. The
+  bonds stopped growing after `tdvp_gse_sweeps` steps: 2e-3 off at $t=8$ on 16
+  spins from a Neel state, without a warning, and 5e-5 now.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` have the
+  default `order=8` and not 2, on the same time grid. The energy along the
+  evolution was up to 2e-2 off on 10 spins, and is 8e-5 off now.
+- `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
+  excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
+  It raised an error for an unknown charge.

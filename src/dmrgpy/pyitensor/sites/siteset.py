@@ -52,14 +52,23 @@ def site_qn_names(type_code):
 
 def modular_qn_names(site_types):
     """{name: n} of the charges modulo n that the sites carry: Pf (n=2) on
-    fermion sites, T on the clock sites. A name whose modulus is not the
-    same on all of them is no charge of the chain."""
+    fermion sites, T on the clock sites, and Pb (n=2) on boson sites and the
+    spins next to them, where a spin counts the steps from its lowest state.
+    A name whose modulus is not the same on all of them is no charge of the
+    chain, and neither is Pb without a boson site."""
     found = {}
     for t in set(site_types):
         t = _site_class(t)
         for name in t.modular_names():
             found.setdefault(name, set()).add(t.modulus(name))
+    if not any(100 < t < 200 for t in site_types):
+        found.pop("Pb", None)
     return {k: v.pop() for k, v in sorted(found.items()) if len(v) == 1}
+
+
+def modular_names_of_site(type_code):
+    """The names of the charges modulo n that one site can carry"""
+    return _site_class(type_code).modular_names()
 
 
 def wrap(charge, moduli):

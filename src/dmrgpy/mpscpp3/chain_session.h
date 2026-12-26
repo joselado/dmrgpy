@@ -1284,9 +1284,9 @@ class Chain
         for (auto const& q : qns)
             {
             if (q.first!="Nf" && q.first!="Sz" && q.first!="Nb"
-                && q.first!="Pf" && q.first!="T")
+                && q.first!="Pf" && q.first!="T" && q.first!="Pb")
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: unknown quantum "
-                      "number \"%s\" (known: Nf, Sz, Nb, Pf, T)",q.first));
+                      "number \"%s\" (known: Nf, Sz, Nb, Pf, T, Pb)",q.first));
             if (!names.insert(q.first).second)
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: quantum number "
                       "\"%s\" given twice",q.first));
@@ -1307,6 +1307,14 @@ class Chain
         if (names.count("Pf") && names.count("Nf"))
             throw std::invalid_argument("Chain::set_conserved_sector: Nf fixes the "
                   "fermion parity Pf, so give Nf alone");
+        if (names.count("Pb"))
+            {
+            bool boson = false;
+            for (int t : site_types_) if (t>100) boson = true;
+            if (!boson || names.size()>1)
+                throw std::invalid_argument("Chain::set_conserved_sector: the parity Pb "
+                      "goes alone, on a chain with bosons");
+            }
         // Every site must conserve something: ITensor has no SiteSet
         // mixing QN-carrying and dense indices, so a request that would
         // leave some site dense is rejected here rather than failing deep
@@ -8948,7 +8956,8 @@ class Chain
                 auto q = all.empty() ? QN() : qn(full(i)(st));
                 std::vector<int> c;
                 for (int k=0;k<nq;k++)
-                    c.push_back(mod[k]>0 ? site_modular_charge(site_types_.at(i-1),st)
+                    c.push_back(mod[k]>0 ? (site_modular_name(site_types_.at(i-1))==names[k] ?
+                                            site_modular_charge(site_types_.at(i-1),st) : 0)
                                          : q.val(names[k]));
                 charges[i].push_back(c);
                 }

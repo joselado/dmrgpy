@@ -1,3 +1,4 @@
+import scipy.sparse as sp
 import scipy.sparse.linalg as slg
 from ..algebra import kpm
 from ..algebra import algebra
@@ -71,20 +72,24 @@ def _thermal_vectors(self,T):
             yield v
 
 
-def distribution_moments(self,X=None,wf=None,T=0.,scale="auto",delta=1e-1,
+def distribution_moments(self,X=None,wf=None,T=0.,scale=None,delta=1e-1,
         A=None,B=None,**kwargs):
     """The raw Chebyshev moments <B wf|T_k(X/scale)|A wf> of the operator X,
     as the tuple (mus, shift, scale) of the DMRG route
     (distribution.get_distribution_moments), with A and B the identity by
-    default. The window is centred at zero, so shift is 0."""
+    default. The default window is the band of X, as there, and one given
+    with scale= is centred at zero."""
     refuse_unknown_keywords("get_distribution",kwargs)
     X = _operator(self,X)
     extrapolate = getattr(self,"kpm_extrapolate",False)
     if extrapolate: delta = delta*self.kpm_extrapolate_factor
-    scale = _kpm_scale(X,scale,delta)
+    scale,shift = _band_window(X,scale,delta)
     n = int(3*scale/delta) # number of polynomials, that of DMRG
     A,B = [None if O is None else self.get_operator(O) for O in (A,B)]
     M = X/scale
+    if shift!=0.:
+        one = sp.identity(X.shape[0],format="csr")
+        M = M - shift*(one if sp.issparse(M) else one.toarray())
     mus,na,nb = 0.,0.,0.
     for v in ([_vector(self,wf).reshape((-1,1))] if not T>0.
               else _thermal_vectors(self,T)):
@@ -94,11 +99,24 @@ def distribution_moments(self,X=None,wf=None,T=0.,scale="auto",delta=1e-1,
     if extrapolate:
         from .dynamics import extrapolate_moments
         mus = extrapolate_moments(self,mus,np.sqrt(na*nb))
-    return mus,0.,scale
+    return mus,shift,scale
+
+
+def _band_window(M,scale,delta):
+    """(scale, shift) of the Chebyshev window of the values of M, x' =
+    x/scale - shift, as kpmdmrg.scale_operator has them: the band of M on
+    [-0.8,0.8] by default (None or "auto"), and the window |x|<scale of the
+    one given (distribution.window_scale)"""
+    lo,hi = [float(np.real(algebra.hermitian_edge(M,which=w)[0][0]))
+             for w in ("SA","LA")]
+    if scale is not None and not isinstance(scale,str):
+        return window_scale(scale,max(abs(lo),abs(hi)),delta),0.
+    scale = max((hi-lo)/1.6,WINDOW_FLOOR*delta)
+    return scale,0.5*(lo+hi)/scale
 
 
 def _kpm_scale(M,scale,delta):
-    """Half the width of the Chebyshev window of the values of M: 10, or
+    """Half the width of the window of method="INV": 10, or
     wider when the largest value |x| of M needs it ("auto", the default),
     2 max|x| (None), or the one given (distribution.window_scale). It is
     WINDOW_FLOOR*delta or more in every case, which an M that is zero or
@@ -114,15 +132,17 @@ def distribution_kpm(self,X,xs=None,kernel="jackson",hodc_order=6,
         hodc_eta=None,**kwargs):
     """Compute P(x) = <0|delta(x-X)|0> using the KPM, a density in x that
     integrates to <0|0> = 1 on a normalized state, returned on its own
-    grid or at the points xs if given. scale as in _kpm_scale; kernel,
+    grid or at the points xs if given. scale as in _band_window; kernel,
     hodc_order and hodc_eta (in the units of x) as on DMRG."""
-    mus,_,scale = distribution_moments(self,X,**kwargs)
+    mus,shift,scale = distribution_moments(self,X,**kwargs)
+    if xs is not None: xs = np.asarray(xs) - shift*scale
     if kernel=="hodc" and hodc_eta is not None: hodc_eta = hodc_eta/scale
     n = len(mus)
     if getattr(self,"kpm_extrapolate",False): # the grid of those computed
         n = int(n/self.kpm_extrapolate_factor)
-    return kpm.profile_of_moments(mus,scale=scale,x=xs,npol=n,kernel=kernel,
+    x,y = kpm.profile_of_moments(mus,scale=scale,x=xs,npol=n,kernel=kernel,
             hodc_order=hodc_order,hodc_eta=hodc_eta)
+    return x + shift*scale,y
 
 
 def distribution_inversion(wf0,X=None,scale="auto",

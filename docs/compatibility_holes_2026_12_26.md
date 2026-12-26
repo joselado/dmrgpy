@@ -78,25 +78,20 @@ are repaired and have a test.
 doublet: <Sz> rounded to a charge that no state has. It takes the nearest sector
 with states now.
 
+Four points that were open in the morning were decided on the same day, at the
+author's request: one default window of `get_distribution` (the band of X), the
+parity `Pb` of a chain with bosons, one-site steps for a state whose bonds stay
+small and further expansions of `TDVP_GSE`, and imaginary time at order 8. The
+numbers are in `docs/numerical_changes.md`, "Defaults and one new charge".
+
 ## Left open
 
-- **Electron on an empty chain.** The default TDVP on an interleaved chain of
-  electrons is 1 to 4 percent off at `dt=0.1` (8 sites), linear in `dt`, with
-  no warning. At ordinary fillings it is exact to 1e-9. `TDVP_GSE` gives 1e-4.
 - **Thermal correlators.** The KPM of two different operators at T > 0 on DMRG
   has no check of its truncation (1.4 percent off at 12 fermions with
   `kpmmaxm=60`). ED refuses TDZ, TASK, CVMimag and SECTOR at T > 0. `dex=` stops
   at 32 states, with a warning.
-- **Distributions.** Without `scale=`, `get_distribution` takes a window of 10 on
-  ED and the band of X on DMRG. The lines at the edges of the band are then
-  sharper on DMRG, and the curves differ by up to 39 percent of the peak (5
-  spins, `delta=0.1`). At one `scale=` they agree to 1e-3. Which default both
-  should take is a question for the author.
-- **Sectors.** The parity of a chain of spins and bosons needs a new name of the
-  charge, a question for the author. v2 and `julia_live` have no `Pf` and no
-  `T`. The sector tests stop at 8 sites, and one BdG chain at 60.
-- **Imaginary time.** The default grid (`nsteps=4`) is 2e-3 to 4e-3 off at
-  tau = 1.1, and 1e-4 to 2e-4 with `nsteps=16`.
+- **Sectors.** v2 and `julia_live` have no `Pf`, no `T` and no `Pb`. `Pb` cannot
+  go with another charge. The sector tests stop at 8 sites, and one BdG chain at 60.
 - **Impurities.** With the tip on the superconducting lead of a normal and a
   superconducting one, a YSR line has the right weight and energy and the width
   of a line on a metal. `shared=` is still refused with a gap, and spins larger

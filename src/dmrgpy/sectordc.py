@@ -211,6 +211,8 @@ def _quantum_numbers(self, sector, conserve, state_charges=False):
                                             candidates)
         if "Nf" in names: # which fixes the parity
             names = tuple(n for n in names if n != "Pf")
+        if len(names) > 1: # which goes alone
+            names = tuple(n for n in names if n != "Pb")
         if not names:
             raise ValueError(
                 "get_dynamical_correlator(submode=\"SECTOR\"): this "

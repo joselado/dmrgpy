@@ -17,6 +17,7 @@ class SpinHalfSite(SiteType):
     _states = {"Up": 1, "Dn": 2}
     # 2*Sz, in the same 1-based state order as _states above.
     _QN = {"Sz": (1, -1)}
+    _MODQN = {"Pb": (2, (1, 0))}
     _OPS = {
         "Sz": build_matrix(2, [(1, 1, 0.5), (2, 2, -0.5)]),
         "Sx": build_matrix(2, [(1, 2, 0.5), (2, 1, 0.5)]),
@@ -37,6 +38,7 @@ class SpinOneSite(SiteType):
     _states = {"Up": 1, "+": 1, "Z0": 2, "0": 2, "Dn": 3, "-": 3}
     # 2*Sz, in the same 1-based state order as _states above.
     _QN = {"Sz": (2, 0, -2)}
+    _MODQN = {"Pb": (2, (0, 1, 0))}
     _OPS = {
         "Sz": build_matrix(3, [(1, 1, 1.0), (3, 3, -1.0)]),
         "Sx": build_matrix(3, [(1, 2, ISQRT2), (2, 1, ISQRT2), (2, 3, ISQRT2), (3, 2, ISQRT2)]),
@@ -64,6 +66,7 @@ class SpinThreeHalfSite(SiteType):
     _VAL1 = np.sqrt(3.0) / 2.0
     # 2*Sz, in the same 1-based state order as _states above.
     _QN = {"Sz": (3, 1, -1, -3)}
+    _MODQN = {"Pb": (2, (1, 0, 1, 0))}
     _OPS = {
         "Sz": build_matrix(4, [(1, 1, 1.5), (2, 2, 0.5), (3, 3, -0.5), (4, 4, -1.5)]),
         "Sx": build_matrix(4, [(1, 2, _VAL1), (2, 1, _VAL1), (2, 3, 1.0), (3, 2, 1.0),
@@ -86,6 +89,7 @@ class SpinFiveHalfSite(SiteType):
     _VAL3 = np.sqrt(9.0) / 2.0
     # 2*Sz, in the same 1-based state order as _states above.
     _QN = {"Sz": (5, 3, 1, -1, -3, -5)}
+    _MODQN = {"Pb": (2, (1, 0, 1, 0, 1, 0))}
     _OPS = {
         "Sz": build_matrix(6, [(1, 1, 2.5), (2, 2, 1.5), (3, 3, 0.5),
                                 (4, 4, -0.5), (5, 5, -1.5), (6, 6, -2.5)]),
@@ -116,6 +120,7 @@ class SpinTwoSite(SiteType):
     _VAL2 = np.sqrt(6.0)
     # 2*Sz, in the same 1-based state order as _states above.
     _QN = {"Sz": (4, 2, 0, -2, -4)}
+    _MODQN = {"Pb": (2, (0, 1, 0, 1, 0))}
     _OPS = {
         "Sz": build_matrix(5, [(1, 1, 2.0), (2, 2, 1.0), (4, 4, -1.0), (5, 5, -2.0)]),
         "Sx": build_matrix(5, [(1, 2, 1.0), (2, 1, 1.0), (2, 3, _VAL1), (3, 2, _VAL1),

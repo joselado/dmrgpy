@@ -189,15 +189,51 @@ def refuse_modular(chain, what, sector=None):
             % (what, dict(sector), ", ".join(names)))
 
 
+# terms of the product of the parities of all sites that are written out
+_PARITY_TERMS = 4096
+
+
+def _excitation_parities(chain):
+    """The parity of the excitations of every site of a chain with bosons: 1
+    minus twice the projectors on the odd numbers for a boson, and the
+    polynomial in Sz with the values 1, -1, 1, ... from the lowest state up
+    for a spin. Their product has the product of the numbers of terms."""
+    out, total = [], 1
+    for i, code in enumerate(chain.sites):
+        if code > 100:
+            odd = list(range(1, code - 100, 2))
+            op = chain.Id - 2*sum(chain.D[i][k] for k in odd) if odd \
+                else chain.Id
+            total *= 1 + len(odd)
+        else:
+            z = np.arange(code) - 0.5*(code - 1)
+            c = np.linalg.solve(np.vander(z, increasing=True),
+                                (-1.0)**np.arange(code))
+            op, power, terms = 0, chain.Id, 0
+            for x in np.round(c, 12):
+                if x != 0:
+                    op, terms = op + x*power, terms + 1
+                power = power*chain.Sz[i]
+            total *= terms
+        out.append(op)
+    if total > _PARITY_TERMS:
+        raise NotImplementedError(
+            "the parity Pb of this chain as an operator has %d terms; give "
+            "the sector with set_conserved_sector(Pb=...)" % total)
+    return out
+
+
 def modular_string(chain, name, j=1):
     """exp(2 pi i j Q/n) of a charge Q defined modulo n, as a MultiOperator:
     the product of the parities F of the fermions for Pf, of Tau^j for the
-    clock charge T"""
+    clock charge T, and of the parity of every boson and spin for Pb"""
     from ..multioperator import obj2MO
     out = obj2MO([["Id", 0]])
     if name == "Pf":
         from ..fermionicparity import parity_strings
         ops = parity_strings(chain) if j % 2 else []
+    elif name == "Pb":
+        ops = _excitation_parities(chain) if j % 2 else []
     elif name == "T":
         ops = [op for op in chain.Tau for _ in range(j % chain.Z)]
     else:

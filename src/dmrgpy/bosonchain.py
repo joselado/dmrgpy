@@ -115,6 +115,9 @@ class Bosonic_Chain(Many_Body_Chain):
     def get_sector_charge_operators(self):
         """A bosonic chain conserves the total boson number"""
         return {"Nb":sum(self.N)}
+    def get_modular_charge_operators(self):
+        """The parity Pb of the number of bosons"""
+        return {"Pb":(2,sum(self.N))}
     def get_ED_obj(self):
         """Return the associated ED object"""
         # Same has_ED_obj/ED_obj caching protocol every other chain class
@@ -251,6 +254,15 @@ class SpinBoson_Chain(Many_Body_Chain):
         if any(m is None for m in self.maxnb):
             out["Sz"] = 2*multioperator.msum(self.Sz)
         return out
+    def get_modular_charge_operators(self):
+        """The parity Pb of the number of excitations: the bosons, and the
+        steps of every spin from its lowest state. A coupling Sx (A+Adag)
+        conserves it, where neither Nb nor Sz is conserved."""
+        if all(m is None for m in self.maxnb): return dict()
+        steps = [self.N[i] if m is not None
+                 else self.Sz[i] + 0.5*(self.sites[i]-1)*self.Id
+                 for i,m in enumerate(self.maxnb)]
+        return {"Pb":(2,multioperator.msum(steps))}
     def _ed_only_quantum_numbers(self):
         """On a chain with both kinds of sites, Nb or Sz alone on
         julia_live, whose site set needs one of its own charges on every

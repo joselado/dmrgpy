@@ -590,6 +590,9 @@ class Many_Body_Chain():
       is what a Hamiltonian with pairing conserves, and it can be fixed with
       Sz too, on the chains that carry Sz. `T` is the clock charge of a
       parafermion chain, sum_i N_i modulo Z, from 0 to Z-1.
+      A third one, `Pb`, is the parity of the number of excitations of a
+      chain with bosons: the bosons plus, on a spin site, the steps from its
+      lowest state. A coupling Sx (A+Adag) conserves it. It goes alone.
       Asking for only some of what a site type offers is allowed and means
       exactly what it says: a Hubbard chain with Nf alone conserves particle
       number while leaving Sz free, so Sz-breaking terms remain legal.
@@ -707,6 +710,13 @@ class Many_Body_Chain():
               raise ValueError("set_conserved_sector: %s is a charge modulo "
                       "%d, one of %s, got %d"
                       %(k,n,list(range(n)),sector[k]))
+      if "Pb" in sector:
+          if "Pb" not in self.get_modular_charge_operators():
+              raise ValueError("set_conserved_sector: Pb, the parity of the "
+                      "number of excitations, needs a chain with bosons")
+          if len(sector)>1:
+              raise ValueError("set_conserved_sector: Pb goes alone, got %s"
+                      %sorted(sector))
       if "Nf" in sector and "Pf" in sector:
           if (sector["Nf"]-sector["Pf"])%2:
               raise ValueError("set_conserved_sector: no state of this chain "
@@ -1565,12 +1575,12 @@ class Many_Body_Chain():
       """The normalized state e^{-tau H}|wf>, by implicit steps on a
       logarithmic time grid (arXiv:2606.02930, imaginarytime.py).
 
-      nsteps: steps per panel (default 4); the error of the trapezoid
-          rule falls as 1/nsteps^2.
+      nsteps: steps per panel (default 4). The default order is converged
+          with it; with order=2 the error falls as 1/nsteps^2.
       tau0: end of the first panel (default 0.01 over the largest
           coefficient of H); the smallest step is tau0/nsteps.
-      order: 2 for the implicit trapezoid rule, 2s for the s-stage
-          Gauss-Legendre rule (s linear solves per step).
+      order: 2s for the s-stage Gauss-Legendre rule, s linear solves per
+          step (default 8), and 2 for the implicit trapezoid rule.
       shift: "ground" (default, the ground-state energy, or the lowest
           level the state shows when the start has no weight on the
           ground state, A-stable),
@@ -1970,8 +1980,7 @@ class Many_Body_Chain():
       (mus, shift, scale): a point x' of the rescaled axis is the value
       (x'+shift)*scale of X. It takes the keywords of get_distribution()
       but kernel= and xs= (X required, wf, delta, scale, T). The window
-      differs between the solvers when scale= is not given: on DMRG the band
-      of X, on ED one centred at zero."""
+      is the band of X unless scale= is given, on every solver."""
       return self._distribution("get_distribution_moments",mode,**kwargs)
   @capabilities.experimental("spectrum.many_body_dos")
   def get_dos(self,**kwargs):

@@ -85,12 +85,26 @@ def test_trapezoid_is_second_order_and_reaches_the_ground_state(backend):
     e0 = sc.gs_energy(mode="ED")
     errs = []
     for n in (2, 4):
-        taus, e = sc.evolve_imaginary_time_and_measure(h, wf, 40., nsteps=n)
+        taus, e = sc.evolve_imaginary_time_and_measure(h, wf, 40., nsteps=n,
+                                                      order=2)
         _, eex = sc.evolve_imaginary_time_and_measure(h, wfed, 40., nsteps=n,
-                                                      mode="ED")
+                                                      order=2, mode="ED")
         errs.append(np.max(np.abs(e-eex)))
         assert e[-1].real-e0 < 1e-8
     assert 3. < errs[0]/errs[1] < 5.
+
+
+@pytest.mark.parametrize("backend", ["python"])
+def test_default_steps_are_converged(backend):
+    """The energy along the whole evolution with the default keywords,
+    against the exact exponential"""
+    sc, h, wf, wfed = _neel_chain(backend, cutoff=1e-12)
+    taus, e = sc.evolve_imaginary_time_and_measure(h, wf, 10.)
+    H = np.asarray(sc.toMPO(h, mode="ED").SO.todense())
+    es, U = np.linalg.eigh(H)
+    a = np.abs(U.conj().T@wfed.v)**2
+    w = np.exp(-2*np.outer(taus, es - es[0]))*a
+    assert np.max(np.abs(np.real(e) - w@es/np.sum(w, axis=1))) < 1e-3
 
 
 def test_v3_agrees_with_python():

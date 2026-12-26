@@ -201,10 +201,14 @@ for spinful fermions, and `Nb` for bosons. A chain of spins and bosons takes
 `Nb`, and a chain of spins and fermions `Nf`, each alone or together with
 `Sz`. Alone it serves a Kondo chain in a transverse field, for example.
 
-Two charges are conserved only modulo a number. With pairing the number of
+Some charges are conserved only modulo a number. With pairing the number of
 fermions is not conserved, but its parity is. It is `Pf`, 0 for an even and 1
 for an odd number, and it can go together with `Sz`. On a parafermion chain
 the charge is `T`, the sum of the clock variables modulo $N$, from 0 to $N-1$.
+A third one, `Pb`, is the parity of the number of excitations of a chain with
+bosons. It counts the bosons, and on a spin the steps from its lowest state. A
+coupling $S^x(a+a^\dagger)$ of a spin to a mode conserves only this parity. `Pb`
+is set alone.
 For a Kitaev chain the difference between the two parities is the energy of
 the lowest state inside the gap:
 

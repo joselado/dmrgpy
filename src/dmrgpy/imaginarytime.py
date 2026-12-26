@@ -652,7 +652,7 @@ def _evolve_general(self, wf, steps, taus, operators):
 GENERAL_GROWTH = 200.
 
 
-def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=2,
+def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
            shift="ground", nsweeps=1, tol=1e-10, krylov=10, maxiter=100,
            mode="DMRG", gse_order=None):
     """Return (taus, values, state): the grid times, the operators measured

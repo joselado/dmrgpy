@@ -86,12 +86,15 @@ site_qn_names(int type_code)
 
 // The charge a site-type code carries that is defined modulo n, or "": the
 // fermion parity "Pf" (0 even, 1 odd) of a fermion site, and the clock charge
-// "T" of a parafermion site, with ITensor's own names.
+// "T" of a parafermion site, with ITensor's own names, and the parity "Pb" of
+// the number of excitations of a boson site or of a spin next to one, where
+// the spin counts the steps from its lowest state.
 std::string inline
 site_modular_name(int type_code)
     {
     if(type_code==0 || type_code==1) return "Pf";
     if(type_code<=-1 && type_code>=-3) return "T";
+    if((type_code>=2 && type_code<=6) || (type_code>100 && type_code<200)) return "Pb";
     return "";
     }
 
@@ -102,6 +105,7 @@ site_modulus(int type_code)
     {
     if(type_code==0 || type_code==1) return 2;
     if(type_code<=-1 && type_code>=-3) return 1-type_code; // Z2/Z3/Z4
+    if((type_code>=2 && type_code<=6) || (type_code>100 && type_code<200)) return 2;
     return 0;
     }
 
@@ -109,6 +113,8 @@ int inline
 site_modular_charge(int type_code, int st)
     {
     if(type_code==1) return (st==2 || st==3) ? 1 : 0; // Emp, Up, Dn, UpDn
+    if(type_code>=2 && type_code<=6) return (type_code-st)%2; // highest Sz first
+    if(type_code>100) return (st-1)%2;
     return site_modulus(type_code)>0 ? st-1 : 0;
     }
 
@@ -161,7 +167,8 @@ can_be_neutral(int type_code)
 // The index of a spin or boson site of a chain that conserves only charges
 // of the other sites (Nf alone on a chain of electrons and spins, Nb or Sz
 // alone on one of bosons and spins): one block of charge zero, so that every
-// operator of the site conserves the sector.
+// operator of the site conserves the sector. With the parity Pb, one block per
+// state with its own parity.
 Index inline
 neutral_index(int i, int type_code, std::set<std::string> const& conserved)
     {
@@ -171,6 +178,13 @@ neutral_index(int i, int type_code, std::set<std::string> const& conserved)
     auto ts = TagSet("Site");
     ts.addTags(boson ? "Boson="+str(d) : std::string(names[type_code-2]));
     ts.addTags("n="+str(i));
+    if(conserved.count("Pb"))
+        {
+        auto blocks = Index::qnstorage(d);
+        for(int st=1;st<=d;++st)
+            blocks[st-1] = QNInt(QN({"Pb",site_modular_charge(type_code,st),-2}),1);
+        return Index(std::move(blocks),Out,ts);
+        }
     auto q = QN();
     if(conserved.count("Nf")) q = QN({"Nf",0,-1});
     else if(conserved.count("Pf")) q = QN({"Pf",0,-2});

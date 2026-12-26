@@ -1322,10 +1322,11 @@ NEUTRAL_NOISE = 1e-5
 def _has_neutral_sites(self):
     """Whether some site carries none of the charges of the sector"""
     if not self.conserved_sector: return False
-    from .pyitensor.sites.siteset import offered_qn_names,modular_qn_names
+    from .pyitensor.sites.siteset import (offered_qn_names,
+                                          modular_names_of_site)
     types = list(self.sites)
     # of every site on its own, the additive charges and those modulo n
-    return any(not (set(own)|set(modular_qn_names([t])))
+    return any(not (set(own)|set(modular_names_of_site(t)))
                &set(self.conserved_sector) for own,t in
                zip(offered_qn_names(types,self._site_spins()),types))
 

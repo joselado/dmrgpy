@@ -253,6 +253,8 @@ _ROWS_SINCE_GATE = (
                      "test_parity_sectors_of_a_paired_chain",
                      "tests/test_holes_2026_12_26_sector.py::"
                      "test_clock_sectors",
+                     "tests/test_parity_of_excitations.py::"
+                     "test_lowest_level_of_each_parity",
                      "tests/test_holes_2026_12_26_sector.py::"
                      "test_both_parities_of_a_long_chain")),
     # 1. The readers of an infinite chain: magnetization, density,
