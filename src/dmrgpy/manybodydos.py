@@ -122,8 +122,8 @@ def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
     kernel: the KPM kernel (default "jackson").
     method: on DMRG, "purification" (the exact trace on a doubled chain,
         the default on a spin chain and in a conserved sector) or
-        "random" (random MPS, the default elsewhere); nsamples and state_maxm are read by
-        "random" only.
+        "random" (random MPS, the default elsewhere); nsamples and
+        state_maxm are read by "random" only.
     info: also return a dict: "stderr" (the standard error of rho per
         energy, None on the exact ED route), "residuals" (the doubling gap
         of each draw, of the first half of the moments), "certificate" (the
@@ -176,11 +176,11 @@ def get_dos(self, es=None, delta=0.5, nsamples=None, state_maxm=None,
 
 def _refuse_dmrg(self):
     """The inputs the DMRG route cannot take, refused before any solve."""
-    if self.itensor_version not in (3, "python"):
+    if self.itensor_version not in (3, "python", "julia_live"):
         raise capabilities.REFUSAL(
-            "get_dos runs on itensor_version=3 and \"python\" (and on "
-            "mode=\"ED\"); itensor_version=%r is not supported"
-            % (self.itensor_version,))
+            "get_dos runs on itensor_version=3, \"python\" and "
+            "\"julia_live\" (and on mode=\"ED\"); itensor_version=%r is not "
+            "supported" % (self.itensor_version,))
 
 
 def _is_spin_chain(self):
@@ -285,7 +285,7 @@ def _moments_purified(self, h, delta):
     the product of site-ancilla pairs."""
     from . import kpmdmrg, multioperator
     from .manybodychain import Many_Body_Chain
-    from .mps import MPS
+    from . import mpsinterop
     emin, emax, centre, scale, npol = _band_and_axis(self, h, delta)
     doubled = Many_Body_Chain([s for s in self.sites for _ in (0, 1)],
                               itensor_version=self.itensor_version)
@@ -294,8 +294,7 @@ def _moments_purified(self, h, delta):
         if hasattr(self, name):
             setattr(doubled, name, getattr(self, name))
     doubled.kpmmaxm = _kpm_bond(doubled)
-    I = MPS(doubled, cpp_handle=doubled._session.mps_from_site_arrays(
-        _pairs(self))).copy()
+    I = mpsinterop.from_arrays(doubled, _pairs(self))
     X = multioperator.MultiOperator()
     # the strings are explicit here, and the names A, Adag and F they leave
     # get no string of their own on the doubled chain. No simplify() for
@@ -313,12 +312,8 @@ def _moments_purified(self, h, delta):
             continue
         warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
     mus = np.asarray(mus)
-    gap = getattr(doubled._session, "kpm_doubling_gap", None)
-    gap = gap() if callable(gap) else gap
-    gap = None if gap is None or gap < 0.0 or not np.isfinite(gap) \
-        else float(gap)
-    mu1 = complex(doubled._session.overlap_aMb(
-        I.cpp_handle, X.to_terms(), I.cpp_handle))
+    gap = _doubling_gap(doubled)
+    mu1 = _bracket(doubled, X, I)
     miss = max(abs(complex(mus[0]) - 1.0), abs(complex(mus[1]) - mu1))
     first = [float(miss)] if miss > kpmdmrg.KPM_DOUBLING_TOL else []
     if first:
@@ -333,6 +328,36 @@ def _moments_purified(self, h, delta):
             "sites": 2*len(self.sites)}
     return (np.real(mus)[:npol], None, (emin, emax, centre, scale), cost,
             [gap])
+
+
+def _doubling_gap(self):
+    """The doubling gap of the KPM moments just computed, or None"""
+    if self.itensor_version == "julia_live":
+        gap = self._kpm_doubling_gap
+    else:
+        gap = getattr(self._session, "kpm_doubling_gap", None)
+        gap = gap() if callable(gap) else gap
+    if gap is None or gap < 0.0 or not np.isfinite(gap):
+        return None
+    return float(gap)
+
+
+def _bracket(self, X, wf):
+    """<wf|X|wf>, with nothing truncated"""
+    if self.itensor_version == "julia_live":
+        return complex(wf.aMb(X, wf))
+    return complex(self._session.overlap_aMb(
+        wf.cpp_handle, X.to_terms(), wf.cpp_handle))
+
+
+def _draw(self, maxm):
+    """A random MPS of the bond dimension maxm"""
+    if self.itensor_version == "julia_live":
+        from .mpsjulialive.mps import random_link_mps
+        return random_link_mps(self, maxm)
+    from .mpsalgebra import truncation_override
+    with truncation_override(self, maxm):
+        return self.random_mps()
 
 
 def _axis(emin, emax, delta=0.):
@@ -439,7 +464,6 @@ def _moments_dmrg(self, h, delta, nsamples, state_maxm):
     """Moments averaged over random MPS, on one Chebyshev axis fixed from
     the DMRG band edges."""
     from . import kpmdmrg
-    from .mpsalgebra import truncation_override
     kpm_m = _kpm_bond(self)
     if state_maxm >= kpm_m:
         new = max(1, kpm_m//8)
@@ -455,8 +479,7 @@ def _moments_dmrg(self, h, delta, nsamples, state_maxm):
     X = ((h - centre)/scale).simplify()
     draws, gaps, first = [], [], []
     for _ in range(nsamples):
-        with truncation_override(self, state_maxm):
-            wf = self.random_mps()
+        wf = _draw(self, state_maxm)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             given = self.kpmmaxm
@@ -473,17 +496,13 @@ def _moments_dmrg(self, h, delta, nsamples, state_maxm):
                 continue
             warnings.warn_explicit(w.message, w.category, w.filename,
                                    w.lineno)
-        gap = getattr(self._session, "kpm_doubling_gap", None)
-        gap = gap() if callable(gap) else gap
-        gaps.append(None if gap is None or gap < 0.0 or
-                    not np.isfinite(gap) else float(gap))
+        gaps.append(_doubling_gap(self))
         mus = np.asarray(mus)
         # the first two moments against the exact ones, <r|r> and the MPO
         # bracket <r|X|r>, which a recursion cut down to a single delta
         # function misses while its doubling gap is 1e-14
         norm = complex(wf.dot(wf))
-        mu1 = complex(self._session.overlap_aMb(
-            wf.cpp_handle, X.to_terms(), wf.cpp_handle))
+        mu1 = _bracket(self, X, wf)
         miss = max(abs(complex(mus[0]) - norm),
                    abs(complex(mus[1]) - mu1))/abs(norm)
         if miss > kpmdmrg.KPM_DOUBLING_TOL:
