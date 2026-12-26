@@ -207,8 +207,6 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   see one vector of a degenerate eigenvalue, so their degeneracy test is not
   certain; `summps` does not rely on it any more. `get_correlation_length` of
   an ordered Ising chain from iDMRG is 1e9 where the branch has 1.38.
-- **Excited states in a sector.** `method="state_averaged"` on `"python"`
-  missed the ground state of a sector in 1 of 121 random solves.
 - **Two spins on one metal in the NRG** (`shared=F`): the even and odd channels
   have different twists, so at F = 0 a false exchange of up to about 6e-6 of
   the half bandwidth is left at J = 0.15, and one mesh is 25 percent off at F =

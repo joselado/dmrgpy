@@ -160,11 +160,7 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):
             n,scale,self.excited_gram_schmidt,**kw)
     wfs = [mps.MPS(MBO=self,cpp_handle=h).copy() for h in handles]
     _warn_repeated_states(self,energies,handles)
-    if self.itensor_version in (3,"python") and self._session.excited_open():
-        warnings.warn("excited_states: solves for further states of the "
-                "sector kept ending below the highest level returned, so a "
-                "level may be missing: ask for more states, or fix every "
-                "charge that H conserves with set_conserved_sector")
+    _warn_open(self)
     fluctuations = _session_variances(self,fluctuations,wfs)
     _warn_unconverged_excited_states(energies,fluctuations,
             scale=_scale(self,energies),
@@ -172,6 +168,15 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):
     # the exact variance of every state, read by degeneracy._level_accuracy
     self.excited_variances = np.abs(np.array(fluctuations))
     return np.array(energies),wfs
+
+
+def _warn_open(self):
+    """Warn when the session found a state below the highest one returned."""
+    if self.itensor_version in (3,"python") and self._session.excited_open():
+        warnings.warn("excited_states: solves for further states of the "
+                "sector kept ending below the highest level returned, so a "
+                "level may be missing: ask for more states, or fix every "
+                "charge that H conserves with set_conserved_sector")
 
 
 def _warn_repeated_states(self,energies,handles,tol=0.1):
@@ -267,6 +272,7 @@ def get_excited_states_sa(self,n=2,nguard=0):
     _session_parameters(self)
     send_hamiltonian(self) # H on the session, without solving a ground state
     energies,fluctuations,handles = self._session.excited_states_sa(n,nguard)
+    _warn_open(self)
     _warn_unconverged_excited_states(energies,fluctuations,
             scale=_scale(self,energies),
             maxm=self.maxm,nsweeps=self.nsweeps)

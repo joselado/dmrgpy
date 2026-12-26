@@ -935,6 +935,11 @@ absolute coefficient and does not need it
 (`test_holes_2026_12_27_core.py::test_levels_under_a_large_penalty`,
 `::test_couplings_next_to_a_penalty_are_in_the_operator`).
 
+State-averaged DMRG in a sector where H conserves one more charge looks for a
+missed level after the solve (`Chain._missed_level`) and goes on from the sum
+of the states; after `SA_TRIES` solves it warns
+(`::test_levels_of_an_electron_and_two_spins_state_averaged`).
+
 ## The Davidson stop leaves out the constant of H
 
 The stop of `dmrg._davidson_ground_state` is relative to the scale of

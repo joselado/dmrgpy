@@ -130,6 +130,26 @@ def test_very_anharmonic_bosons(levels, g, version):
         assert e == pytest.approx(np.linalg.eigvalsh(H)[0], abs=1e-6)
 
 
+def test_levels_of_an_electron_and_two_spins_state_averaged():
+    """One electron, S^z free: the block of states settled without the ground
+    state in some of the starts."""
+    for seed in range(6):
+        rng = np.random.RandomState(seed)
+        np.random.seed(seed)
+        c = mixedchain.Mixed_Spin_Fermion_Chain(["F", "S=3/2", "S=1"],
+                                                itensor_version="python")
+        h = 0
+        for i, j in ((0, 1), (1, 2), (0, 2)):
+            a, b = rng.normal(size=2)
+            h = h + a*(c.Sx[i]*c.Sx[j] + c.Sy[i]*c.Sy[j]) + b*c.Sz[i]*c.Sz[j]
+        c.set_hamiltonian(h + sum(x*c.Sz[i] for i, x in
+                                  enumerate(rng.normal(size=3))))
+        c.set_conserved_sector(Nf=1)
+        exact = c.get_excited(n=2, mode="ED")
+        assert c.get_excited(n=2, method="state_averaged") == pytest.approx(
+            exact, abs=1e-6)
+
+
 @pytest.mark.parametrize("version", ["python", V3])
 def test_the_certificate_is_that_of_the_state_returned(version, monkeypatch):
     """A second solve that does not end lower is dropped, and the certificate

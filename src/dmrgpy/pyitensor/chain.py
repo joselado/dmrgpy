@@ -63,6 +63,12 @@ EXCITED_SLOW_SWEEPS = 4
 # The weight of an excited state on the states found before it above which
 # its solve was trapped in one of them.
 TRAPPED_WEIGHT = 1e-2
+# The solves of state-averaged DMRG when a level of the sector is missing, and
+# the bond dimension and the sweeps of the short solve that looks for one
+# (Chain._missed_level)
+SA_TRIES = 4
+SA_PROBE_MAXM = 20
+SA_PROBE_SWEEPS = 6
 # Above this weight outside its sector, a solved ground state of a sector is
 # in another sector (H drives the charge away, or the penalty is too weak),
 # and Chain._settle_in_sector raises instead of projecting it back.
@@ -1934,13 +1940,30 @@ class Chain:
         H = self._solve_H()
         Hr = self._real_operator(H) if REAL_ARITHMETIC else None
         real = Hr is not None
-        with _bk.real_arithmetic(real):
-            _, wfs = dmrg_state_averaged(self._default_mps(real=real),
-                                         Hr if real else H, n,
-                                         self._make_sweeps(),
-                                         quiet=not self.verbose, nguard=nguard)
-        if real:
-            wfs = [complex_copy_inplace(w) for w in wfs]
+        # Where H conserves a charge that the sector does not fix, the block
+        # of states can settle without a level of another value of it: the
+        # ground state of an electron next to two spins at Nf = 1 was absent.
+        # One short solve orthogonal to the states found looks for it, and
+        # the sweeps go on from their sum
+        search = self._has_extra_charge()
+        self._excited_open = False
+        start = None
+        for attempt in range(SA_TRIES):
+            with _bk.real_arithmetic(real):
+                _, wfs = dmrg_state_averaged(
+                    self._default_mps(real=real) if start is None else start,
+                    Hr if real else H, n, self._make_sweeps(),
+                    quiet=not self.verbose, nguard=nguard)
+            if real:
+                wfs = [complex_copy_inplace(w) for w in wfs]
+            missed = self._missed_level(wfs, H) if search else None
+            self._excited_open = missed is not None
+            if missed is None:
+                break
+            start = sum_many(wfs + [missed], cutoff=self.cutoff,
+                             maxdim=self.maxm)
+            start.normalize()
+            real = False # the sum is complex
         if self.sector:
             for wf in wfs:
                 self._check_in_sector(wf, "excited_states_sa")
@@ -1950,6 +1973,26 @@ class Chain:
             fluctuations.append(self._energy_fluctuation(wf, self.H))
             energies.append(inner(wf, self.H, wf).real)
         return energies, fluctuations, wfs
+
+    def _missed_level(self, wfs, H):
+        """A state of the sector orthogonal to the states wfs and below the
+        highest of them, from one short solve with the overlap penalty at a
+        small bond dimension, or None. H is the solve operator."""
+        es = sorted(inner(w, self.H, w).real for w in wfs)
+        unit = max([abs(complex(c)) for c, f in self._h_terms
+                    if any(x[0] != "Id" for x in f)], default=0.0) or 1.0
+        sweeps = self._make_sweeps(max(2, min(self.nsweeps, SA_PROBE_SWEEPS)),
+                                   max(2, min(self.maxm, SA_PROBE_MAXM)))
+        psi = self._orthogonal_start(self._default_mps(), wfs)
+        dmrg_excited(psi, H, wfs, 10*max(es[-1] - es[0], unit), sweeps,
+                     quiet=not self.verbose, penalty=self._penalty_mpo(),
+                     shift=self._h_constant(), slow=EXCITED_SLOW_SWEEPS)
+        psi.normalize()
+        if (sum(abs(inner(w, psi))**2 for w in wfs) > TRAPPED_WEIGHT
+                or self._sector_deviation(psi) > 1e-6):
+            return None # no state is left
+        e = inner(psi, self.H, psi).real
+        return psi if e < es[-1] - 1e-6*max(es[-1] - es[0], unit) else None
 
     def vev(self, terms, wf, npow=1):
         self._check_wf_sites(wf, "vev")

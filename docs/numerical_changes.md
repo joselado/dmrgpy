@@ -7922,5 +7922,8 @@ the spin does not reach.
 - `cvm_dynamical_correlator` of v3 (`cvm_solver="cg"`) next to a large constant $C$
   in $H$: the error grew to 0.14 at $C=10^7$, which is the peak of the curve. The
   curve does not depend on $C$ now, up to $10^8$.
+- `get_excited(method="state_averaged")` on `"python"` in a sector looks for a
+  level that the block of states missed, solves again and warns when it does not
+  find a complete set. It missed the ground state in 1 of 121 random solves.
 - `gs_certificate` after a second solve that did not end lower is that of the
   state returned. It described the solve that was dropped, or was `None`.
