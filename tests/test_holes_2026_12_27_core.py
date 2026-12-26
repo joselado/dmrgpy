@@ -44,6 +44,20 @@ def spin_chain(h, n, version):
     return c
 
 
+@pytest.mark.parametrize("version,purify", [("python", True), (3, False)])
+def test_levels_under_a_large_penalty(version, purify):
+    """The local solves stopped relative to the penalty, which is in no level:
+    0.11 off at P = 1e7 on "python"."""
+    if version == 3 and not cppext.available(3):
+        pytest.skip("needs the v3 extension")
+    for seed in (1, 2, 3):
+        h = penalized(seed, 6, 1e7)
+        exact = np.linalg.eigvalsh(h(*spins(6), np.matmul, np.eye(64)))[:3]
+        c = spin_chain(h, 6, version)
+        assert c.get_excited(n=3, purify=purify) == pytest.approx(exact,
+                                                                  abs=1e-5)
+
+
 @pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
 def test_conjugate_gradient_next_to_a_large_constant():
     """omega + E0 - H holds the couplings next to a constant of 1e7 in H. The

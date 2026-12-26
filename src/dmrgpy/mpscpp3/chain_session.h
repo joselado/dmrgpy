@@ -1500,11 +1500,17 @@ class Chain
         set_hamiltonian_mpo(H);
         hscale_up_ = up; // after: the MPO route resets all three
         hunit_ = 0.0;
+        hmoving_ = 0.0;
         for (auto const& t : terms)
             {
-            bool constant = true;
-            for (auto const& f : t.factors) constant = constant && f.name=="Id";
+            bool constant = true, diagonal = true;
+            for (auto const& f : t.factors)
+                {
+                constant = constant && f.name=="Id";
+                diagonal = diagonal && is_diagonal_name(f.name);
+                }
             if (!constant) hunit_ = std::max(hunit_,std::abs(t.coef));
+            if (!diagonal) hmoving_ += std::abs(t.coef);
             }
         if (hunit_==0.0) hunit_ = 1.0; // H is a constant
         h_skips_a_site_ = terms_skip_a_site(terms);
@@ -1558,6 +1564,7 @@ class Chain
         H_ = H;
         hscale_up_ = 1.0;
         hunit_ = 0.0; // no terms to read it from
+        hmoving_ = 0.0;
         h_skips_a_site_ = true; // no term list to read it from
         have_H_ = true;
         have_wf0_energy_ = false; // any cached energy is now stale
@@ -1944,6 +1951,7 @@ class Chain
                 psi1 = excited_start(Hs,wfs,sweeps,args);
                 args.add("PreconditionFrom",(has_sector_ && sweeps.nsweep()>1) ? 1 : 2);
                 args.add("Residual",excited_residual_);
+                args.add("ScaleCap",10*hmoving_*hscale_up_); // groundstate.py's MOVING_SHARE
                 fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
                 psi1.normalize();
                 found = 0.0;
@@ -17916,6 +17924,7 @@ class Chain
     // multiplies H_ by.
     double hscale_up_ = 1.0;
     double hunit_ = 1.0; // the largest coefficient of H, constants left out
+    double hmoving_ = 0.0; // the sum of those of the terms that move something
     bool excited_open_ = false; // see excited_states()
     int excited_slow_sweeps_ = 4; // see excited_start()
     int excited_tries_ = 10; // solves of an excited state trapped in a found one

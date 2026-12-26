@@ -7904,6 +7904,11 @@ the spin does not reach.
 
 ## Ground states and levels with a large diagonal term, the night of 2026-12-27
 
+- `get_excited` on `"python"` under a large penalty in $H$, $P(S^z-m)^2$ next to
+  couplings of order 1. On six random spins the three lowest levels were up to
+  2.8e-3 off at $P=10^6$ and up to 0.36 off at $P=10^7$, in every solve and with no
+  warning. They are 3e-9 and 4e-8 off now. The local solves stopped relative to the
+  penalty. v3 with `purify=False` has the same repair.
 - `cvm_dynamical_correlator` of v3 (`cvm_solver="cg"`) next to a large constant $C$
   in $H$: the error grew to 0.14 at $C=10^7$, which is the peak of the curve. The
   curve does not depend on $C$ now, up to $10^8$.

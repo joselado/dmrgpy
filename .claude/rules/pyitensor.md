@@ -919,6 +919,18 @@ the leak enters at the split, not in the local solve. Excited states and
 the NH solves keep their own checks
 (`test_audit_2026_12_10_sector_leak.py`).
 
+## The stops follow the terms that move something
+
+The residual of a local solve and the stop of the sweeps of an excited state
+are relative to at most `MOVING_SHARE` = 10 times the sum of the terms of H
+that move something (`dmrg.stop_scale_cap`, `Chain._stop_scale`,
+2026-12-27). Do NOT go back to the largest diagonal element: a penalty of 1e7
+is in it and in no level, and the excited levels of six spins were up to 0.36
+off with no warning. The clamp of the preconditioner and the rounding floor
+keep the full scale. v3 has the same cap (`ScaleCap` of
+`fastlocal::ground_state`).
+(`test_holes_2026_12_27_core.py::test_levels_under_a_large_penalty`).
+
 ## The Davidson stop leaves out the constant of H
 
 The stop of `dmrg._davidson_ground_state` is relative to the scale of

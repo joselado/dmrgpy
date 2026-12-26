@@ -769,6 +769,8 @@ class Diagonal
 // Args: MaxIter steps after the first product; Residual, the norm of the
 // residual at which it stops, relative to the spread of the diagonal around
 // theta (1e-12 of min(1,spread) without it, and never below the rounding).
+// ScaleCap, the most that spread may count: a large diagonal term of H, such as
+// a charge penalty, is in the spread and in no level.
 //
 // A start that has converged gets one random vector, as in davidson(): an
 // eigenstate with the wrong value of a charge that H conserves has no
@@ -779,6 +781,7 @@ ground_state(LocalH const& A, ITensor& phi, Args const& args)
     {
     int most = (int)std::min(args.getSizeT("MaxIter",2)+1,A.size());
     double residual = args.getReal("Residual",0.0);
+    double cap = args.getReal("ScaleCap",0.0);
     double const eps = std::numeric_limits<double>::epsilon();
     Diagonal D;
     if (!D.set(A.pieces(),phi)) return itensor::davidson(A,phi,args);
@@ -804,7 +807,7 @@ ground_state(LocalH const& A, ITensor& phi, Args const& args)
         rn = norm(r);
         double width = std::max(D.high-theta,theta-D.low);
         double rounding = 10*eps*std::max({std::abs(D.high),std::abs(D.low),std::abs(theta)});
-        double tol = std::max(residual>0 ? residual*width : 1e-12*std::min(1.0,width),rounding);
+        double tol = std::max(residual>0 ? residual*(cap>0 ? std::min(width,cap) : width) : 1e-12*std::min(1.0,width),rounding);
         bool done = !(rn>tol);
         if (m==most || (done && m>1)) break;
         // the correction, else r itself when the correction lies in V (H

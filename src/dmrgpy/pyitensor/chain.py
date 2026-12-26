@@ -14,12 +14,12 @@ that file's already-debugged behavior rather than re-deriving it.
 
 import itertools
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import lru_cache, wraps
 
 import numpy as np
 
 from .autompo import AutoMPO
-from .dmrg import dmrg, dmrg_excited, dmrg_generalized
+from .dmrg import dmrg, dmrg_excited, dmrg_generalized, stop_scale_cap
 from .mpobuilder import to_mpo
 from .mpsalgebra import applyMPO, inner, nmultMPO, BatchedBras
 from .mpsalgebra import sum as mps_sum
@@ -732,6 +732,16 @@ def kpm_doubling_gap(doubled, direct):
     return float(np.max(d) / max(abs(doubled[0]), 1e-300))
 
 
+def _stops_on_moving_terms(solve):
+    """The local solves of this method of Chain stop relative to the terms of
+    H that move something (Chain._stop_scale)."""
+    @wraps(solve)
+    def run(self, *args, **kwargs):
+        with stop_scale_cap(self._stop_scale() if self.have_H else None):
+            return solve(self, *args, **kwargs)
+    return run
+
+
 class Chain:
     def __init__(self, site_types):
         self.site_types = list(site_types)
@@ -1438,6 +1448,17 @@ class Chain:
         return float(sum(complex(c).real for c, f in self._h_terms
                          if all(name == "Id" for name, _ in f)))
 
+    def _stop_scale(self):
+        """The largest scale the stops of the local solves may take
+        (dmrg.stop_scale_cap): MOVING_SHARE times the sum of the coefficients
+        of the terms that move something, as in groundstate.sweep_tolerance.
+        None for a diagonal H."""
+        from ..groundstate import MOVING_SHARE
+        from ..multioperatortk.canonical import is_diagonal
+        moving = sum(abs(complex(c)) for c, f in self._h_terms
+                     if not all(is_diagonal(x[0]) for x in f))
+        return MOVING_SHARE*moving if moving > 0 else None
+
     def set_hamiltonian(self, terms):
         ampo = self._ampo(terms)
         h_terms = [(complex(c), list(f)) for c, f in terms]
@@ -1488,6 +1509,7 @@ class Chain:
             # energy survive this particular re-send.
             self.wf0, self._wf0_energy = carry[1], carry[2]
 
+    @_stops_on_moving_terms
     def gs_energy(self, skip_dmrg=False):
         if not self.have_H:
             raise RuntimeError("Chain.gs_energy called before set_hamiltonian")
@@ -1749,6 +1771,7 @@ class Chain:
         self._wf0_energy = None  # stale: no longer <wf0|H|wf0>, see docstring
         return lam
 
+    @_stops_on_moving_terms
     def excited_states(self, n, scale_lagrange=1.0, do_gram_schmidt=False,
                        nextra=0):
         """The n lowest eigenstates, one solve per state with a penalty on
@@ -1895,6 +1918,7 @@ class Chain:
         out.normalize()
         return out
 
+    @_stops_on_moving_terms
     def excited_states_sa(self, n, nguard=0):
         """The n lowest eigenstates by state-averaged two-site DMRG
         (sadmrg.py), from a fresh random MPS with the excited_states()

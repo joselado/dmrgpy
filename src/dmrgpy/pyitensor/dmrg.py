@@ -52,6 +52,8 @@ body) against a shifted operator H-lambda*A, self-consistently updating
 lambda between sweeps -- see its own docstring for the derivation.
 """
 
+from contextlib import contextmanager
+
 import numpy as np
 
 from . import backend as bk
@@ -526,6 +528,28 @@ _DAVIDSON_RTOL = 1e-12
 _DAVIDSON_RTOL_PENALIZED = 1e-8
 _DAVIDSON_VTOL = 1e-14
 _EPS = float(np.finfo(np.float64).eps)
+# The largest scale the stops of the local solves are relative to, inside
+# stop_scale_cap(), or None
+_SCALE_CAP = None
+
+
+@contextmanager
+def stop_scale_cap(cap):
+    """The local solves inside stop relative to at most cap (None: no
+    limit). The diagonal of H holds large terms that no level feels, such as
+    a penalty P (Sz-m)^2, and a residual of 1e-8 P is far from an eigenstate:
+    at P = 1e7 next to couplings of 1 the excited levels of six spins were up
+    to 0.11 off, with sweeps that no longer moved."""
+    global _SCALE_CAP
+    old, _SCALE_CAP = _SCALE_CAP, cap
+    try:
+        yield
+    finally:
+        _SCALE_CAP = old
+
+
+def _capped(scale):
+    return scale if _SCALE_CAP is None else min(scale, _SCALE_CAP)
 
 
 def _heff_diagonal(L, Lbra, H, i, R, Rbra, order_in):
@@ -645,11 +669,12 @@ def _davidson_ground_state(matvec, x0, diag, niter, rtol, hdiag=None, vtol=None,
         scale = max(abs(theta - shift), dscale0)
         # the rounding of theta and r is set by the scale with the constant
         rounding = 10.0 * _EPS * max(abs(theta), dscale)
+        stop = _capped(scale)
         rn = float(bk.to_host(xp.linalg.norm(r)))
-        if k == niter - 1 or not rn > max(rtol * scale, rounding):
+        if k == niter - 1 or not rn > max(rtol * stop, rounding):
             break
         if (vtol is not None and theta_prev is not None
-                and abs(theta - theta_prev) < max(vtol * scale, rounding)):
+                and abs(theta - theta_prev) < max(vtol * stop, rounding)):
             break
         theta_prev = theta
         # a denominator near zero is clamped relative to the operator's
@@ -1352,8 +1377,10 @@ class _PenalizedSchedule:
 
     def __init__(self, sweeps, stop_scale=None, record=None, slow=0):
         self.sweeps, self.record, self.slow = sweeps, record, slow
-        self.scale = None if stop_scale is None else abs(float(stop_scale))
-        self.stop_tol = (EXCITED_STOP_TOL * self.scale
+        self.scale = None if stop_scale is None else _capped(abs(float(stop_scale)))
+        # not below the rounding of the local eigenvalues
+        self.stop_tol = (max(EXCITED_STOP_TOL * self.scale,
+                             10.0 * _EPS * abs(float(stop_scale)))
                          if self.scale is not None and EXCITED_STOP_TOL
                          else None)
         self.prev = self.change = None

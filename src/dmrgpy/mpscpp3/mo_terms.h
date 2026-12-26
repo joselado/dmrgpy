@@ -493,6 +493,18 @@ to_mpo_unit(AutoMPO const& ampo, Args const& args = Args::global(),
     return W;
     }
 
+// A name that is diagonal in the basis of its site, as canonical.py's
+// is_diagonal(): N3 is the projector on three bosons.
+bool inline
+is_diagonal_name(std::string const& name)
+    {
+    static std::set<std::string> const names{"Id","Z","Sz","N","density","Nup",
+        "Ndn","Ntot","Nupdn","F","Fup","Fdn"};
+    if (names.count(name)) return true;
+    return name.size()>1 && name[0]=='N'
+           && name.find_first_not_of("0123456789",1)==std::string::npos;
+    }
+
 // `up_out`: the unit-scale factor the MPO was built at, see to_mpo_unit().
 MPO inline
 build_mpo(SiteSet const& sites, std::vector<MOTerm> const& terms, int mpomaxm,
