@@ -185,7 +185,7 @@ class Couplings:
 
     def gates(self, z):
         """exp(z x share x gate_h) for every share of the splitting, one dict
-        per pair of blocks."""
+        per pair of blocks, each gate with its product gate gate^dagger."""
         shares = {share for _, share in SPLITTING}
         shares.add(2 * SPLITTING[0][1])  # two steps in a row, merged
         out = []
@@ -196,10 +196,12 @@ class Couplings:
                 out.append(out[same[0]])
             elif self.hermitian:
                 e, V = np.linalg.eigh(h)
-                out.append({x: (V * np.exp(z * x * e)) @ V.conj().T
-                            for x in shares})
+                out.append({x: ((V * np.exp(z * x * e)) @ V.conj().T,
+                                (V * np.exp(2 * np.real(z) * x * e))
+                                @ V.conj().T) for x in shares})
             else:
-                out.append({x: sla.expm(z * x * h) for x in shares})
+                gates = {x: sla.expm(z * x * h) for x in shares}
+                out.append({x: (g, g @ g.conj().T) for x, g in gates.items()})
         return out
 
 
@@ -210,28 +212,89 @@ def _svd(M):
         return sla.svd(M, full_matrices=False, lapack_driver="gesvd")
 
 
-def _leading_svd(M, k):
-    """(s, Vh, rest): the singular values and right vectors of M, at least
-    the k largest ones, and the weight sum s^2 of those that are left out.
+class _TwoBlocks:
+    """The tensor M[a o q, u p c] = sum L[a,i,q,m] R[m,j,p,c] gate[i j, o u]
+    of two blocks after a gate, held as its three factors. M has the fourth
+    power of the block dimension d in entries, its factors only the
+    second one, so that a product with n vectors costs D^2 d^3 n."""
 
-    A block of several sites gives a matrix far larger than the k that the
+    def __init__(self, L, R, gate):
+        self.a, self.d, self.q, self.m = L.shape
+        _m, self.e, self.p, self.c = R.shape
+        self.L = L.transpose(0, 2, 3, 1).reshape(self.a * self.q, -1)
+        self.R = R.reshape(self.m * self.e, -1)
+        self.G = gate.reshape(self.d, self.e, self.d, self.e).transpose(
+            0, 2, 1, 3).reshape(self.d**2, self.e**2)          # i o, j u
+        self.gate = gate
+        self.shape = (self.a * self.d * self.q, self.e * self.p * self.c)
+        self.dtype = np.result_type(L, R, gate)
+
+    def dense(self):
+        x = self.L.reshape(-1, self.d) @ self.G.reshape(self.d, -1)
+        x = x.reshape(self.a * self.q, self.m, self.d, self.e, self.e)
+        x = x.transpose(0, 2, 4, 1, 3).reshape(-1, self.m * self.e)
+        x = (x @ self.R).reshape(self.a, self.q, self.d, self.e, -1)
+        return x.transpose(0, 2, 1, 3, 4).reshape(self.shape)
+
+    def mul(self, X):
+        """M X"""
+        n = X.shape[1]
+        X = X.reshape(self.e, -1, n).transpose(1, 0, 2)
+        x = self.R @ X.reshape(len(X), -1)                     # m j, u n
+        x = x.reshape(self.m, self.e, self.e, n).transpose(1, 2, 0, 3)
+        x = self.G @ x.reshape(self.e**2, -1)                  # i o, m n
+        x = x.reshape(self.d, self.d, self.m, n).transpose(2, 0, 1, 3)
+        x = self.L @ x.reshape(self.m * self.d, -1)            # a q, o n
+        x = x.reshape(self.a, self.q, self.d, n).transpose(0, 2, 1, 3)
+        return x.reshape(-1, n)
+
+    def dagger_mul(self, Y):
+        """M^dagger Y"""
+        n = Y.shape[1]
+        Y = Y.conj().reshape(self.a, self.d, self.q, n).transpose(0, 2, 1, 3)
+        x = self.L.T @ Y.reshape(self.a * self.q, -1)          # m i, o n
+        x = x.reshape(self.m, self.d, self.d, n).transpose(1, 2, 0, 3)
+        x = self.G.T @ x.reshape(self.d**2, -1)                # j u, m n
+        x = x.reshape(self.e, self.e, self.m, n).transpose(2, 0, 1, 3)
+        x = self.R.T @ x.reshape(self.m * self.e, -1)          # p c, u n
+        x = x.reshape(-1, self.e, n).transpose(1, 0, 2)
+        return x.reshape(-1, n).conj()
+
+    def norm2(self, gram):
+        """The squared norm of M, with gram = gate gate^dagger."""
+        x = (self.L.T @ self.L.conj()).reshape((self.m, self.d) * 2)
+        y = (self.R @ self.R.conj().T).reshape((self.m, self.e) * 2)
+        x = x.transpose(1, 3, 0, 2).reshape(self.d**2, -1)     # i i', m m'
+        y = y.transpose(0, 2, 1, 3).reshape(self.m**2, -1)     # m m', j j'
+        x = (x @ y).reshape(self.d, self.d, self.e, self.e)
+        return float(np.real(np.vdot(
+            x.transpose(0, 2, 1, 3).conj(),
+            gram.reshape((self.d, self.e) * 2))))
+
+
+def _leading_svd(M, k, gram):
+    """(s, Vh, rest) of the matrix M, a _TwoBlocks: the singular values and
+    right vectors, at least the k largest ones, and the weight sum s^2 of
+    those that are left out.
+
+    Blocks of several sites give a matrix far larger than the k that the
     truncation keeps. Then the range of M is sampled by random vectors,
     refined by products with M M^dagger. This is exact when M has no more than
     k + 10 values above rounding, and otherwise `rest` is still the weight
     that the kept vectors miss, since Vh is an isometry."""
     if min(M.shape) <= 5 * (k + 10):
-        _, s, Vh = _svd(M)
+        _, s, Vh = _svd(M.dense())
         return s, Vh, 0.0
     rng = np.random.default_rng(0)
     X = rng.normal(size=(M.shape[1], k + 10))
-    if np.iscomplexobj(M):
+    if M.dtype.kind == "c":
         X = X + 1j * rng.normal(size=X.shape)
-    Q = np.linalg.qr(M @ X)[0]
+    Q = np.linalg.qr(M.mul(X))[0]
     for _ in range(3):
-        Q = np.linalg.qr(M.conj().T @ Q)[0]
-        Q = np.linalg.qr(M @ Q)[0]
-    _, s, Vh = _svd(Q.conj().T @ M)
-    return s, Vh, max(0.0, np.linalg.norm(M)**2 - np.sum(s**2))
+        Q = np.linalg.qr(M.dagger_mul(Q))[0]
+        Q = np.linalg.qr(M.mul(Q))[0]
+    _, s, Vh = _svd(M.dagger_mul(Q).conj().T)
+    return s, Vh, max(0.0, M.norm2(gram) - np.sum(s**2))
 
 
 def _fixed_point(action, x0):
@@ -414,18 +477,15 @@ class State:
         return max(len(x) for x in self.s)
 
     def apply(self, k, gate, cutoff, maxdim):
-        """The gate on the blocks k and k+1, with its truncation."""
+        """The gate, a pair of Couplings.gates, on the blocks k and k+1, with
+        its truncation."""
         j = (k + 1) % len(self.B)
         BL, BR = self.B[k], self.B[j]
         a, d, q, _m = BL.shape
         _m, e, p, c = BR.shape
-        C = np.tensordot(BL, BR, axes=([3], [0]))     # a i q j p c
-        C = np.moveaxis(C, 3, 2).reshape(a, d * e, q * p, c)
-        C = np.tensordot(gate, C, axes=([0], [1]))    # o a qp c
-        C = np.moveaxis(C, 0, 1).reshape(a, d, e, q, p, c)
-        C = np.moveaxis(C, 3, 2).reshape(a * d * q, e * p * c)
-        theta = (C.reshape(a, -1) * self.s[k][:, None]).reshape(C.shape)
-        s, Vh, rest = _leading_svd(theta, maxdim)
+        gate, gram = gate
+        theta = _TwoBlocks(BL * self.s[k][:, None, None, None], BR, gate)
+        s, Vh, rest = _leading_svd(theta, maxdim, gram)
         x = s**2
         total = x.sum() + rest
         tail = (np.cumsum(x[::-1])[::-1] + rest) / total  # weight from i on
@@ -435,7 +495,8 @@ class State:
         s, Vh = s[:keep], Vh[:keep]
         norm = np.linalg.norm(s)
         self.B[j] = Vh.reshape(keep, e, p, c)
-        self.B[k] = (C @ Vh.conj().T / norm).reshape(a, d, q, keep)
+        self.B[k] = (_TwoBlocks(BL, BR, gate).mul(Vh.conj().T)
+                     / norm).reshape(a, d, q, keep)
         self.s[j] = s / norm
         self.log_norm += np.log(total)
         self.discarded += 2 * dropped / len(self.B)

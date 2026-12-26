@@ -705,9 +705,11 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   (`::test_thermal_correlation_length`).
 - The blocks of `itebd.py` have the length of the longest coupling, not that of
   the cell (`itebd.Blocks`), and a period is any even number of them. Do NOT
-  group whole cells: a gate costs the fourth power of the block dimension
+  group whole cells: a gate costs the third power of the block dimension
   (`::test_thermal_state_and_quench_of_a_large_cell`).
-- A block of several sites is cut with a sampled range (`itebd._leading_svd`),
+- Two blocks after a gate stay as three factors (`itebd._TwoBlocks`). Their
+  product has the fourth power of the block dimension in entries, so do NOT
+  form it for a block of several sites. It is cut with a sampled range (`itebd._leading_svd`),
   and the weight that the sample misses counts as discarded
   (`::test_thermal_average_with_a_long_coupling`).
 - When every start of the last rung of `"python"` failed, up to
