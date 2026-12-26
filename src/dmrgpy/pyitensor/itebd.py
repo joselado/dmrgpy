@@ -170,6 +170,9 @@ class Couplings:
                     h[k] += np.kron(0.5 * coef * mats[0], np.eye(dims[right]))
                     h[left] += np.kron(np.eye(dims[left]),
                                        0.5 * coef * mats[0])
+        if not any(np.any(x.imag) for x in h):
+            # real gates in imaginary time, and a thermal state in float64
+            self.gate_h = h = [x.real for x in h]
         self.hermitian = all(
             np.linalg.norm(x - x.conj().T, 2)
             <= 1e-12 * max(np.linalg.norm(x, 2), 1e-300) for x in h)
@@ -221,7 +224,9 @@ def _leading_svd(M, k):
         return s, Vh, 0.0
     rng = np.random.default_rng(0)
     X = rng.normal(size=(M.shape[1], k + 10))
-    Q = np.linalg.qr(M @ (X + 1j * rng.normal(size=X.shape)))[0]
+    if np.iscomplexobj(M):
+        X = X + 1j * rng.normal(size=X.shape)
+    Q = np.linalg.qr(M @ X)[0]
     for _ in range(3):
         Q = np.linalg.qr(M.conj().T @ Q)[0]
         Q = np.linalg.qr(M @ Q)[0]
@@ -258,6 +263,8 @@ def _fixed_point(action, x0):
             w, V = spla.eigs(op, k=1, which="LM", v0=x.ravel(), tol=1e-13)
             w, x = w[0], V[:, 0].reshape(D, D)
     x = x * np.exp(-1j * np.angle(np.trace(x)))
+    if np.isrealobj(x0):          # a real map has a real leading vector
+        x = x.real
     x = (x + x.conj().T) / 2
     return float(np.real(w)), x * (D / np.trace(x).real)
 
@@ -393,7 +400,7 @@ class State:
     def infinite_temperature(cls, blocks):
         """The purification of the identity: each block and its ancilla
         maximally entangled."""
-        return cls([(np.eye(d, dtype=complex) / np.sqrt(d))
+        return cls([(np.eye(d) / np.sqrt(d))
                     .reshape(1, d, d, 1) for d in blocks.dims],
                    [np.ones(1) for _ in blocks.dims], blocks)
 
@@ -449,7 +456,7 @@ class State:
             for x in B:
                 l = _push_right(l, x)
             return l
-        lam, r = _fixed_point(push_left, np.eye(D) + 0j)
+        lam, r = _fixed_point(push_left, np.eye(D, dtype=np.result_type(*B)))
         roots = [_root(r)]               # of the bonds 0, n-1, ..., 1
         for x in B[:0:-1]:
             r = _push_left(r, x)

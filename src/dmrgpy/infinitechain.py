@@ -1470,8 +1470,9 @@ class Infinite_Many_Body_Chain:
         time. The state of the last call is kept."""
         from .pyitensor import itebd
         key = (self.itensor_version, getattr(self, "_h_token", 0), float(T),
-               maxdim, cutoff, w)
-        if self._thermal_state is not None and self._thermal_state[0] == key:
+               maxdim, cutoff)
+        kept = self._thermal_state
+        if kept and kept[0] == key and kept[1].blocks.w >= w:
             state = self._thermal_state[1]
         else:
             couplings = itebd.Couplings(
