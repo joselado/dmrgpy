@@ -50,3 +50,22 @@ def test_spectrum_between_the_ends_of_an_empty_chain(version, submode):
             name=(C[3], D[0]), es=es, delta=.3, mode=mode, submode=sub)[1])
     assert np.max(np.abs(spectra[0] - spectra[1])) < 1e-2*np.max(
         np.abs(spectra[1]))
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_states_of_zero_weight_do_not_open_a_bond(version):
+    """At cutoff=0 the bonds fill up with states of zero weight, and an
+    electron stood still on "python"."""
+    n = 8
+    fc = fermionchain.Spinful_Fermionic_Chain(n, itensor_version=version)
+    h = sum(-fc.Cdagup[i]*fc.Cup[i+1] - fc.Cdagdn[i]*fc.Cdn[i+1]
+            for i in range(n-1))
+    fc.set_hamiltonian(h + h.get_dagger() + 3.*sum(fc.Ntot))
+    fc.gs_energy()
+    fc.cutoff = 0.
+    ts, y = timedependent.evolution_ABA(fc, A=fc.Cdagup[0], B=fc.Nup[n-1],
+                                        nt=50, dt=0.1)
+    h1 = -np.eye(n, k=1) - np.eye(n, k=-1)
+    exact = [abs(expm(-1j*h1*t)[n-1, 0])**2 for t in np.real(ts)]
+    assert max(exact) > 0.3
+    assert np.max(np.abs(np.asarray(y) - exact)) < 1e-2

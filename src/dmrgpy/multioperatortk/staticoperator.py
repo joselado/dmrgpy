@@ -71,7 +71,38 @@ def _build(recipe,chain):
         if kind=="dagger": return s.hermitian_operator(handles[0])
         raise RuntimeError("unknown step %r of an operator" % (kind,))
     try: return _walk(recipe,step)
+    except ValueError:
+        # a step leaves the conserved sector, and the whole operator may not
+        # (the S^2 of a total spin, whose factors Sx and Sy change Sz): the
+        # MPO of all its terms, which refuses one that changes the charge
+        if recipe[0]=="terms" or not _in_sector(chain): raise
+        return _build_terms(chain,s,_written_out(recipe))
     finally: push_sweep_params(chain) # the chain's own values again
+
+
+def _in_sector(chain):
+    return bool(getattr(chain,"conserved_sector",None))
+
+
+def _changes_charge(chain,MO):
+    """Whether the operator MO moves a charge that the sector of the chain
+    fixes, or has no definite one (Sx)"""
+    from .charge import multioperator_charge
+    q = multioperator_charge(chain,MO,tuple(sorted(chain.conserved_sector)))
+    return q is None or any(q)
+
+
+def _written_out(recipe):
+    """The MultiOperator of a recipe, products of sums term by term"""
+    def step(node,x):
+        kind = node[0]
+        if kind=="terms": return node[1]
+        if kind=="product": return x[0]*x[1]
+        if kind=="sum": return x[0]+x[1]
+        if kind=="scale": return node[2]*x[0]
+        if kind=="dagger": return x[0].get_dagger()
+        raise RuntimeError("unknown step %r of an operator" % (kind,))
+    return _walk(recipe,step)
 
 
 def _build_terms(chain,session,MO):
@@ -134,13 +165,32 @@ class StaticOperator():
         """Init, takes as input a multioperator and the MBO"""
         from ..groundstate import coefficient_scale
         self.MBO = MBO # store the many-body object
-        self._handle = _build_terms(MBO,session_of(MBO),MO)
-        self._stamp = _site_stamp(MBO)
+        self._handle,self._stamp = None,(None,None)
+        try:
+            self._handle = _build_terms(MBO,session_of(MBO),MO)
+            self._stamp = _site_stamp(MBO)
+        except ValueError:
+            # in a sector this may be a factor of an operator that keeps the
+            # charge; read alone it is refused (cpp_handle)
+            if not _in_sector(MBO) or not _changes_charge(MBO,MO): raise
         self._recipe = ("terms",MO)+_truncation(MBO)
         self.coefficient_scale,self.constant = coefficient_scale(MO)
-    def _with(self,handle,scale,constant,recipe):
+    def _with(self,step,operands,scale,constant,recipe):
+        """The operator of one more step, step(session,*handles). In a sector
+        an operand may have no MPO of its own; then this one is built when it
+        is read (cpp_handle), from its recipe."""
         out = self.copy()
-        out._handle,out._stamp = handle,_site_stamp(self.MBO)
+        try: handles = [x.cpp_handle for x in operands]
+        except ValueError:
+            if not _in_sector(self.MBO): raise
+            out._handle,out._stamp = None,(None,None)
+        else:
+            from ..mpsalgebra import push_sweep_params
+            # the session truncates at the values it was last sent, so send
+            # the chain's: the product cuts at mpomaxm, the sum at maxm
+            push_sweep_params(self.MBO)
+            out._handle = step(session_of(self.MBO),*handles)
+            out._stamp = _site_stamp(self.MBO)
         out._recipe = recipe
         out.coefficient_scale,out.constant = scale,constant
         return out
@@ -185,15 +235,7 @@ class StaticOperator():
         """This operator as a MultiOperator, from its recipe: the exact
         operator, without the truncation of the MPO. A product of two sums
         is written out term by term."""
-        def step(node,x):
-            kind = node[0]
-            if kind=="terms": return node[1]
-            if kind=="product": return x[0]*x[1]
-            if kind=="sum": return x[0]+x[1]
-            if kind=="scale": return node[2]*x[0]
-            if kind=="dagger": return x[0].get_dagger()
-            raise RuntimeError("unknown step %r of an operator" % (kind,))
-        return _walk(self._recipe,step)
+        return _written_out(self._recipe)
     def ed_matrix(self,ed):
         """The matrix of this operator for the ED object ed, from the
         recipe: the exact operator, without the truncation of the MPO. In a
@@ -233,13 +275,11 @@ class StaticOperator():
             return state_of(self.MBO,handle).copy()
         elif isinstance(v,StaticOperator): # input is an MPO
             v = v.on_chain(self.MBO)
-            A,B = self.cpp_handle,v.cpp_handle
             # (A1+c1)(A2+c2): the non-constant part is A1A2+c2A1+c1A2
             s1,c1 = self.coefficient_scale,self.constant
             s2,c2 = v.coefficient_scale,v.constant
             known = None not in (s1,c1,s2,c2)
-            push_sweep_params(self.MBO) # the product truncates at mpomaxm
-            return self._with(session_of(self.MBO).multiply_operators(A,B),
+            return self._with(lambda x,A,B: x.multiply_operators(A,B),(self,v),
                     s1*s2+abs(c1)*s2+abs(c2)*s1 if known else None,
                     c1*c2 if known else None,
                     ("product",self._recipe,v._recipe)
@@ -248,8 +288,7 @@ class StaticOperator():
             return self*type(self)(v,self.MBO)
         elif isnumber(v): # scalar rescale, no contraction/bond growth
             s,c = self.coefficient_scale,self.constant
-            A = self.cpp_handle
-            return self._with(session_of(self.MBO).scale_operator(A,complex(v)),
+            return self._with(lambda x,A: x.scale_operator(A,complex(v)),(self,),
                     None if s is None else abs(complex(v))*s,
                     None if c is None else complex(v)*c,
                     ("scale",self._recipe,complex(v)))
@@ -286,25 +325,20 @@ class StaticOperator():
             raise TypeError("Can only add a StaticOperator, a MultiOperator "
                     "or a number to a StaticOperator (got "+str(type(v))+")")
         v = v.on_chain(self.MBO)
-        A,B = self.cpp_handle,v.cpp_handle
         if not hasattr(session_of(self.MBO),"sum_operators"):
             raise NotImplementedError("MPO sum is not implemented for "
                     "this backend yet")
         s1,c1 = self.coefficient_scale,self.constant
         s2,c2 = v.coefficient_scale,v.constant
         known = None not in (s1,c1,s2,c2)
-        # the MPO sum truncates at the session's maxm and cutoff
-        from ..mpsalgebra import push_sweep_params
-        push_sweep_params(self.MBO)
-        return self._with(session_of(self.MBO).sum_operators(A,B),
+        return self._with(lambda x,A,B: x.sum_operators(A,B),(self,v),
                 s1+s2 if known else None,c1+c2 if known else None,
                 ("sum",self._recipe,v._recipe)+_truncation(self.MBO))
     def __sub__(self,v): return self + (-1)*v
     def __rsub__(self,v): return (-1)*self + v
     def get_dagger(self):
         c = self.constant
-        A = self.cpp_handle
-        return self._with(session_of(self.MBO).hermitian_operator(A),
+        return self._with(lambda x,A: x.hermitian_operator(A),(self,),
                 self.coefficient_scale,
                 None if c is None else complex(c).conjugate(),
                 ("dagger",self._recipe))
