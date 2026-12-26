@@ -278,9 +278,9 @@ class Many_Body_Chain():
           # iterate's means the truncated recurrence is diverging
       self.cvm_solver = "direct" # CVM linear solver: "direct" (the
           # two-site sweeps of submode="CVM_explicit", cvmexplicit.py, on
-          # "python" and 3; the conjugate gradient with a warning in a
-          # conserved sector or for compiled operators, and on the other
-          # backends), "cg" (global conjugate gradient over whole-MPS
+          # "python", 3 and "julia_live"; the conjugate gradient on v2, and
+          # with a warning for compiled operators or in a conserved sector,
+          # where "julia_live" sweeps), "cg" (global conjugate gradient over whole-MPS
           # primitives, every backend) or "variational" (Jeckelmann's dynamical
           # DMRG: minimize <x|M|x>-2Re<b|x> by two-site sweeping, so the
           # truncation is part of the ansatz instead of an error injected
@@ -343,8 +343,8 @@ class Many_Body_Chain():
       self.wf0 = None # no initial WF
       self.skip_dmrg_gs = False # skip the DMRG minimization
       self.computed_gs = False # computed the GS already
-      # the sweep check of the last Hermitian ground-state solve on "python"
-      # and v3 (groundstate.check_gs_convergence), None before one
+      # the sweep check of the last Hermitian ground-state solve on "python",
+      # v3 and julia_live (groundstate.check_gs_convergence), None before one
       self.gs_certificate = None
       # ITensor version, resolving the "pick one for me" default
       self.itensor_version = (cppext.default_backend()
@@ -1184,9 +1184,9 @@ class Many_Body_Chain():
           self.set_hamiltonian(self.toMPO(H) + g*S2)
 
       stays compact at any system size. itensor_version=3 takes the MPO as
-      it is (Chain::set_hamiltonian_mpo), and "python" the terms of its
-      recipe (StaticOperator.multioperator); other backends raise. It is a
-      structural convenience rather than automatically a speedup --
+      it is (Chain::set_hamiltonian_mpo), "julia_live" too, and "python"
+      the terms of its recipe (StaticOperator.multioperator); v2 raises. It
+      is a structural convenience rather than automatically a speedup --
       ITensor's toMPO already compresses a term list well (measured: 6.7x
       the terms cost 1.4x the sweep time on a spinful chain), so reach for
       it when the term list is awkward or quadratic, not on the assumption

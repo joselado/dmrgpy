@@ -220,9 +220,26 @@ def test_julia_padding_and_expansion(version):
 @pytest.mark.parametrize("version", JULIA)
 def test_julia_kondo_task_spectrum_matches_python(version):
     """The TASK Kondo spectrum (taskdmrg.session_spectrum, fed with terms)
-    on julia_live against python on a saturated chain."""
+    on julia_live against python on a saturated chain: every level is an
+    exact one, and the sums of one and two spin flips from the ground state
+    agree. The number of levels need not, since rounding seeds sectors of
+    Sz that the sums do not reach."""
     from dmrgpy.kondospectrumtk.taskkondo import TaskKondoSpectrum
-    sj = TaskKondoSpectrum(heisenberg(version=version), 0)
-    sp = TaskKondoSpectrum(heisenberg(version="python"), 0)
-    assert len(sj.e) == len(sp.e)
-    assert np.allclose(np.sort(sj.e), np.sort(sp.e), atol=1e-8)
+    chain = heisenberg(version=version)
+    M = chain.get_ED_obj().get_operator(chain.hamiltonian)
+    exact = np.linalg.eigvalsh(M.toarray() if hasattr(M, "toarray") else M)
+    out = []
+    for c in (chain, heisenberg(version="python")):
+        s = TaskKondoSpectrum(c, 0)
+        e = np.real(s.e)
+        assert np.max(np.min(np.abs(e[:, None] - exact + exact[0]),
+                             axis=1)) < 1e-8
+        sums = []
+        for w in np.linspace(0., 4., 9):
+            g = 1/(w - e + 0.2j)
+            for S in (s.Sx, s.Sz):
+                S = np.array(S)
+                sums += [S[0]*g @ S[:, 0], (S[0]*g) @ s.Sz @ (g*S[:, 0])]
+        out.append(np.array(sums))
+    assert np.max(np.abs(out[1])) > 0.1
+    assert np.allclose(out[0], out[1], atol=1e-8)

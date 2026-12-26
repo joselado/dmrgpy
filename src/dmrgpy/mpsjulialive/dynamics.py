@@ -2,6 +2,7 @@ import numpy as np
 
 from .. import multioperator
 from ..algebra import kpm
+from ..groundstate import seed_solve
 from ..kpmdmrg import dynamical_correlator_from_moments
 
 
@@ -20,7 +21,8 @@ def _max_energy_bound(self,H):
     mbc.maxm = min(self.maxm,20)
     mbc.nsweeps = min(self.nsweeps,5)
     mbc.set_hamiltonian(-1*H) # restart=True: a cold start
-    return -mbc.gs_energy()
+    with seed_solve(mbc): # a bound of a few sweeps, which does not warn
+        return -mbc.gs_energy()
 
 
 def _min_energy(self,H):
@@ -32,7 +34,7 @@ def _min_energy(self,H):
     _max_energy_bound() above, so the chain's state stays as it is."""
     mbc = self.clone()
     mbc.set_hamiltonian(H) # restart=True: a cold start
-    return mbc.gs_energy()
+    with seed_solve(mbc): return mbc.gs_energy() # an edge, as above
 
 
 def band_edge(self,H,which):
@@ -203,9 +205,11 @@ def general_kpm_moments(self,X,wfa,wfb,num_p,accelerate):
     Xop = MPO(X,MBO=self)
     vi,vj = wfa.jlmps,wfb.jlmps
     m = kpm_bond_dimension(self)
+    self._kpm_doubling_gap = None # read by manybodydos.py
     if accelerate and _same_mps(vi,vj,self.maxm,self.cutoff):
         out,gap = _kpm_moments_accelerated(Xop.jlmpo,vi,int(num_p),
                 m,self.cutoff)
+        self._kpm_doubling_gap = gap
         check_kpm_truncation(self,gap)
     else:
         out = _kpm_moments_full(Xop.jlmpo,vi,vj,int(num_p),

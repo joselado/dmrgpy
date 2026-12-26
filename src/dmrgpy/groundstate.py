@@ -458,9 +458,11 @@ def check_fluctuation(self,de,maxde,maxm):
 
 
 def _session_record(self):
-    """The sweep record of the session's last ground-state solve, empty
-    when it keeps none."""
+    """The sweep record of the last ground-state solve of the session, or of
+    the chain on julia_live, empty when there is none."""
     session = getattr(self,"_session",None)
+    if session is None and self.itensor_version=="julia_live":
+        return list(getattr(self,"_gs_sweep_record",()))
     return (list(session.gs_sweep_record())
             if session is not None and hasattr(session,"gs_sweep_record")
             else [])
@@ -497,9 +499,9 @@ def check_gs_convergence(self):
     as gs_certificate, and an unconverged one as _gs_sweeps_unconverged,
     keyed to the state object as NH-DMRG's mark is, so that
     warn_unconverged() repeats the warning on every reuse of that state and
-    set_gs() or a new solve clears it. Only sessions that keep a sweep
-    record ("python" and v3, two-site DMRG) are checked; on the others the
-    certificate is None."""
+    set_gs() or a new solve clears it. Only two-site DMRG on
+    "python", v3 and julia_live keeps a sweep record and is checked; on the
+    others the certificate is None."""
     cert = sweep_certificate(self,_session_record(self),e0=self.e0)
     self.gs_certificate = cert
     bad = (cert is not None and (cert["converged"] is False
@@ -1520,7 +1522,8 @@ def own_operator(self,h):
     this one (StaticOperator.on_chain, which refuses another site list)"""
     from .multioperatortk.staticoperator import StaticOperator
     if (isinstance(h,StaticOperator) and h.MBO is not self
-            and getattr(self,"_session",None) is not None):
+            and (getattr(self,"_session",None) is not None
+                 or self.itensor_version=="julia_live")):
         return h.on_chain(self)
     return h
 
@@ -1917,12 +1920,11 @@ def _warm_start(self):
     return w
 
 
-def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
-        maxde=None,maxdepth=5):
-    """gs_energy() on julia_live, with gs_energy_single()'s precedence: an
-    explicit wf0= (swept from, or taken unswept with reconverge=False),
-    then a state the caller injected (taken unswept, with e0 = <wf|H|wf>,
-    after set_gs()/set_initial_wf(), swept from after
+def _gs_energy_julia(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
+    """gs_energy() of a Hermitian H on julia_live, with
+    gs_energy_single()'s precedence: an explicit wf0= (swept from, or taken
+    unswept with reconverge=False), then a state the caller injected
+    (taken unswept, with e0 = <wf|H|wf>, after set_gs()/set_initial_wf(), swept from after
     set_initial_wf_guess()), then the stored state when reconverge=True
     asks for a sweep from it or set_hamiltonian(H, restart=False) left it
     as the warm start (mark_warm_start()), then a solve from that
@@ -1940,9 +1942,7 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
     maxm is doubled and the state swept twice from where it is, without
     noise or ramp, at most maxdepth times, and the refined energy is
     returned, with the same warning and certificate when it ends above
-    maxde. On a non-Hermitian Hamiltonian it raises, since the
-    fluctuation of a right eigenvector is not the measure of convergence
-    there.
+    maxde.
 
     A solve records its solver key, as gs_energy_single() does, so that a
     stored state is current only under the parameters it was solved with:
@@ -1959,17 +1959,13 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
     refine, and the call solves from the random start, as on the session
     backends.
 
-    Only a cold Hermitian solve, from the random start, marks its energy
+    Only a cold solve, from the random start, marks its energy
     as H's lower band edge (mark_lower_edge()), which the julia_live KPM
     window reads. A warm start (wf0=, reconverge=True, restart=False, a
     guess) can stay in an eigenstate of an old Hamiltonian that is also
     one of H, and julia_live has no quantum numbers to keep it out, so the
     window then solves for its own edge. The maxde= refinement keeps the
     mark only if the state it refines carried it."""
-    if maxde is not None and not ishermitian:
-        raise TypeError("gs_energy(maxde=...) on julia_live refines a "
-                "Hermitian ground state by its energy fluctuation; this "
-                "Hamiltonian is not Hermitian")
     supplied = True
     if wf0 is not None:
         mode = "skip" if reconverge is False else "reconverge"
@@ -1992,8 +1988,7 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
         out = _take_injected_state(self,start,supplied=supplied)
     else:
         from .mpsjulialive.groundstate import get_gs_dmrg
-        out,wf = get_gs_dmrg(self,ishermitian=ishermitian,
-                wf0=start if mode=="reconverge" else None)
+        out,wf = get_gs_dmrg(self,wf0=start if mode=="reconverge" else None)
         # the solve's own result: assigned, not injected
         self.wf0 = wf
         self.e0 = out
@@ -2002,7 +1997,13 @@ def _gs_energy_julia(self,ishermitian=True,wf0=None,reconverge=None,
         self._gs_warm = None
         self._gs_solver_key = solver_key(self) # see gs_is_current
         self.gs_certificate = None # that of an earlier maxde=
-        if ishermitian and cold: mark_lower_edge(self)
+        if cold: mark_lower_edge(self)
+        # the sweep check, as in gs_energy_single(): with maxde= the
+        # fluctuation below judges the state
+        if not getattr(self,"_gs_refining",False):
+            if maxde is None: check_gs_convergence(self)
+            else:
+                with seed_solve(self): check_gs_convergence(self)
     if maxde is not None: # gs_energy_single()'s refinement, see above
         edge = e0_is_lower_edge(self) # kept only if the state carried it
         from . import vev as _vev
@@ -2107,19 +2108,15 @@ def gs_energy(self,**kwargs):
         if method not in ("imaginary_time","filter","nhdmrg"):
             raise ValueError("nh_gs_method must be 'imaginary_time', "
                     "'filter' or 'nhdmrg' (got %r)" % (method,))
-        # Julia version has its own function
-        if self.itensor_version=="julia_live":
-            if method=="filter":
-                # the filter needs the sketched sums of a session; Julia
-                # keeps its ITensorNHDMRG.jl route, which a setting asking
-                # for another route must not run silently
-                from . import capabilities
-                raise capabilities.REFUSAL("nh_gs_method='filter' runs on "
-                        "itensor_version=3 and 'python' only (got "
-                        "'julia_live'); set nh_gs_method='imaginary_time' "
-                        "for Julia's NH-DMRG route")
-            return _gs_energy_julia(self,ishermitian=False,**kwargs)
-        elif self.itensor_version in (2,3,"python"): # real non-Hermitian DMRG
+        if self.itensor_version=="julia_live" and method=="filter":
+            # the filter needs the sketched sums of a session, and a setting
+            # asking for it must not run another route silently
+            from . import capabilities
+            raise capabilities.REFUSAL("nh_gs_method='filter' runs on "
+                    "itensor_version=3 and 'python' only (got "
+                    "'julia_live'); set nh_gs_method='imaginary_time' or "
+                    "'nhdmrg'")
+        if self.itensor_version in (2,3,"python","julia_live"):
             if kwargs.get("wf0") is not None:
                 # NH-DMRG takes no start state, so an explicit wf0= can
                 # only be taken as it is; gs_energy_nhdmrg() used to drop

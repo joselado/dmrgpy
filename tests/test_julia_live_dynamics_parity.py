@@ -327,15 +327,18 @@ def test_clone_bandwidth_and_thermal_state():
 
 # ---------------------------------------------- fermion Green's function
 
-def test_get_gr_is_refused_on_julia_live():
-    """get_gr returns the retarded Green's function since 2026-12-13,
-    through the direct resolvent of "python" and v3; julia_live, whose
-    CVM_explicit still goes through applyinverse, refuses it rather than
-    return the density it gave before."""
+def test_get_gr_of_free_fermions():
+    """The retarded Green's function against the resolvent of the hopping
+    matrix, with a complex hopping"""
     from dmrgpy import fermionchain
-    fc = fermionchain.Fermionic_Chain(4, itensor_version=JULIA)
-    h = sum(fc.Cdag[i] * fc.C[i + 1] + fc.Cdag[i + 1] * fc.C[i]
-            for i in range(3))
-    fc.set_hamiltonian(h + 0.1 * fc.N[0])
-    with pytest.raises(NotImplementedError):
-        fc.get_gr(delta=0.1, es=np.linspace(-2.0, 2.0, 41), i=1, j=1)
+    n, es, delta = 4, np.array([-1.2, 0.1, 0.9]), 0.1
+    t = np.diag([0.1, 0.05, 0., 0.]).astype(complex)
+    for i in range(n - 1): t[i, i + 1] = np.exp(0.4j)
+    t[0, 2] = 0.3
+    t = t + t.conj().T
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=JULIA)
+    fc.set_hamiltonian(sum(t[i, j] * fc.Cdag[i] * fc.C[j]
+                           for i in range(n) for j in range(n)))
+    g = fc.get_gr(delta=delta, es=es, i=1, j=2)[1]
+    ref = [np.linalg.inv((e + 1j * delta) * np.eye(n) - t)[1, 2] for e in es]
+    assert np.max(np.abs(g - np.array(ref))) < 1e-5

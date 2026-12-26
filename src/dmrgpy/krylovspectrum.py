@@ -349,26 +349,22 @@ def _in_the_sector(self, G):
     charge penalty in G does not do: the backward steps of TDVP make it
     grow."""
     from . import thermalmps
-    from .mps import MPS
+    from .mpsalgebra import handle_of, state_of
     from .multioperatortk import charge as chargetk
     names = tuple(sorted(self.conserved_sector))
     q = chargetk.multioperator_charge(self, G, names)
     if q is None or any(q):
         raise ValueError("get_krylov_spectrum: G does not conserve %s, so it "
                          "has no levels in the sector" % ", ".join(names))
-    if self.itensor_version == "julia_live":
-        raise NotImplementedError(
-            "get_krylov_spectrum in a conserved sector runs on "
-            "itensor_version=\"python\" and 3, and with mode=\"ED\"")
     out = self.clone()
     out.set_conserved_sector()
     onto = thermalmps.sector_projector(
         out, *thermalmps._site_charges(self, doubled=False))
-    starts = tuple(out.import_mps(self.random_mps()).cpp_handle
+    starts = tuple(handle_of(out.import_mps(self.random_mps()))
                    for _ in range(2))
 
     def project(handle):
-        return onto(MPS(out, cpp_handle=handle)).cpp_handle
+        return handle_of(onto(state_of(out, handle)))
     return out, starts, project
 
 
@@ -440,7 +436,7 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
     clik.krylov_spectrum. On itensor_version=3 it is cliksession.py's
     port, whose KrylovSpectrum reads its matrix elements on the session,
     and on "julia_live" the same port on mpsjulialive/clik.py's
-    operations, with random starts only."""
+    operations, without the traceless branch of a Lindbladian."""
     if self.itensor_version not in ("python", 3, "julia_live"):
         raise NotImplementedError(
             "get_krylov_spectrum runs on itensor_version=\"python\", 3 and "
@@ -452,19 +448,19 @@ def krylov_spectrum_dmrg(self, G, nk=20, dt=None, alpha=None, gram_tol=1e-12,
     if self.itensor_version == "julia_live":
         # only Lindblad_Chain passes these, and it puts the doubled chain
         # of a julia_live chain on "python" (lindblad.py)
-        if starts is not None or traceless or sector_charge is not None:
+        if traceless or sector_charge is not None:
             raise NotImplementedError(
-                "get_krylov_spectrum on julia_live has random starts only: "
-                "product starts and the traceless branch of a Lindbladian "
-                "run on itensor_version=\"python\" and 3")
+                "get_krylov_spectrum on julia_live: the traceless branch of "
+                "a Lindbladian runs on itensor_version=\"python\" and 3")
         from . import cliksession
         from .mpsjulialive import clik
         # before the operations read maxm: the probe sets it to 8 and back
         hermitian = self.is_hermitian(G)
         return cliksession.krylov_spectrum(
                 self, G, hermitian, nk=nk, dt=dt, alpha=alpha,
-                gram_tol=gram_tol, seed=seed, exact_residuals=exact_residuals,
-                substeps=substeps, ops=clik.Session(self, hermitian))
+                gram_tol=gram_tol, seed=seed, starts=starts,
+                exact_residuals=exact_residuals, substeps=substeps,
+                ops=clik.Session(self, hermitian), project=project)
     # decided before the sweep parameters go to the session: the witness
     # probe of is_hermitian() runs at a bond dimension of at most 8 and
     # leaves the session there, which put the whole v3 evolution at 8

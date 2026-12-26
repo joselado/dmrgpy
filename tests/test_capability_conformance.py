@@ -794,12 +794,11 @@ KNOWN_DISAGREEMENTS = {
         "2.8e-2 off ED (12% of the peak) at the default kpm_scale; v3 and "
         "\"python\" agree with each other. The open "
         "docs/known_issue_kpm_energy_truncation_window.md",
-    ("correlator.four_point.full", "julia_live"):
-        "2.5e-3 on entries that are zero in the ED reference, against the "
-        "julia_live bound of 1e-4, in 2 of 2 runs on "
-        "Triton on 2026-12-13 (the baseline of the test suite reduction); "
-        "for the author",
 }
+# ("correlator.four_point.full", "julia_live") was here with 2.5e-3 on
+# entries that are zero in ED: the ground state itself had not converged,
+# with 3 Krylov vectors per pair of sites. With the 5 of 2026-12-26 12 runs
+# of 12 are below 2e-9.
 
 # Cells whose probe fails in a small fraction of the runs, as
 # (key, backend): reason with the measured rate. Random starts stay
@@ -812,15 +811,13 @@ KNOWN_DISAGREEMENTS = {
 # runs in one process on the workstation, 1000 on Triton and 60 separate
 # pytest processes on Triton, always 1e-9 off ED; 60 more processes are
 # in docs/direct_correction_vector/probe_v3_repeat.log.
-KNOWN_UNSTABLE = {
-    ("dynamical.cvm", "julia_live"):
-        "3 runs of 6 on 2026-12-01 returned minus the spectrum, right to "
-        "6e-9 in size: the overall sign is random",
-    ("dynamical.sector", "julia_live"):
-        "4 runs on 2026-12-01 were 2.3e-6, 7.6e-6, 6.6e-5 and 1.3e-4 off "
-        "ED, the last one above ten times the tolerance; v3 and "
-        "\"python\" stay below 1e-5 on the same chain",
-}
+#
+# ("dynamical.cvm", "julia_live") was here with a random overall sign in 3
+# runs of 6, and ("dynamical.sector", "julia_live") with 1.3e-4 in 1 of 4.
+# On 2026-12-26 the first takes the direct solve of the resolvent, 13 runs
+# below 3e-9, and the second has the converged excited states, 6 runs at
+# 2e-12.
+KNOWN_UNSTABLE = {}
 
 # julia_live starts every DMRG solve from a random MPS, so its results
 # carry solver noise run to run (CLAUDE.md, the session rules). Its cells

@@ -5,7 +5,7 @@ using .ITensorNHDMRG # mpsjulialive/ITensorNHDMRG, see juliasession.py
 
 
 # Shared by every mpsjulialive/*.jl DMRG-family entry point (get_gs_dmrg/
-# get_gs_nhdmrg here, excited_state_dmrg in excited.jl) -- factored out
+# nhdmrg.jl's solves, excited_state_dmrg in excited.jl) -- factored out
 # after the same Sweeps-construction + stdout-silencing pair had been
 # copy-pasted a third time in excited.jl. Defined here (loaded before
 # excited.jl, see juliasession.py's initialize() file list) but usable
@@ -113,14 +113,42 @@ function sweep_schedule(sweeps)
 end
 
 
+# The record of the sweeps of a two-site solve that
+# groundstate.sweep_certificate reads, as gs_sweep_record() of the sessions:
+# per sweep the energy after it, the lowest and highest local energy, the
+# largest truncation error and the largest bond.
+struct SweepRecord <: ITensorMPS.AbstractObserver
+  rows::Vector{Vector{Float64}}
+end
+SweepRecord() = SweepRecord(Vector{Float64}[])
+
+function ITensorMPS.measure!(r::SweepRecord; energy, psi, bond, half_sweep,
+                             spec, sweep_is_done, kwargs...)
+  e = real(energy)
+  if bond == 1 && half_sweep == 1
+    push!(r.rows, [e, e, e, 0.0, 0.0])
+  end
+  row = r.rows[end]
+  row[1] = e
+  row[2] = min(row[2], e)
+  row[3] = max(row[3], e)
+  row[4] = max(row[4], truncerror(spec))
+  if sweep_is_done
+    row[5] = maxlinkdim(psi)
+  end
+  return nothing
+end
+
+
 # psi0 is dmrg_start_state's (mpsalgebra.jl) for a fresh solve and the
 # caller's state for a warm start; noise is Many_Body_Chain.noise, see
 # make_sweeps above. With ramp=true the schedule is make_sweeps_ramped's,
 # with the largest link dimension of psi0 as the floor of a warm start
-# (warm=true).
+# (warm=true). krylovdim is that of the Lanczos solve of each pair of sites,
+# and record the SweepRecord that the sweeps fill.
 function get_gs_dmrg(H,psi0; nsweeps = 10,cutoff=1e-8,maxm=80,
-	ishermitian=true,noise=0.0,ramp=false,ramp_start=10,
-	ramp_fraction=0.5,ramp_decay=0.1,warm=false)
+	noise=0.0,ramp=false,ramp_start=10,
+	ramp_fraction=0.5,ramp_decay=0.1,warm=false,krylovdim=5,record=SweepRecord())
   if ramp
     floor_dim = warm ? maxlinkdim(psi0) : 0
     sweeps = make_sweeps_ramped(nsweeps,maxm,cutoff,noise,ramp_start,
@@ -129,36 +157,10 @@ function get_gs_dmrg(H,psi0; nsweeps = 10,cutoff=1e-8,maxm=80,
     sweeps = make_sweeps(nsweeps,maxm,cutoff; noise=noise)
   end
   run_quiet() do
-    dmrg(H,psi0,sweeps,ishermitian=ishermitian)
+    dmrg(H,psi0,sweeps;ishermitian=true,eigsolve_krylovdim=krylovdim,
+         observer=record)
   end
 end
-
-
-
-
-# Delegates to nhdmrg.jl's nhdmrg_raw rather than calling ITensorNHDMRG
-# directly: the two used to be verbatim copies of the same invocation in
-# two files, so any upstream keyword/default change would have been
-# applied to one and silently missed by the other, leaving
-# chain.gs_energy() and chain.nhdmrg() running differently-configured
-# solvers on the same chain. nhdmrg.jl loads *after* this file, which is
-# fine -- Julia resolves a global function call at call time, and every
-# .jl file has finished loading well before the first call (see
-# make_sweeps' own note above).
-#
-# No tie-break here, deliberately: this entry point returns only the right
-# eigenvector (groundstate.py's plain non-Hermitian gs_energy() path
-# discards wfl0), and the tie-break exists solely to fix the LEFT vector.
-# Running it would cost an extra solve to correct something this caller
-# throws away.
-function get_gs_nhdmrg(H,psi0; nsweeps = 10,cutoff=1e-8,maxm=80,
-        alg="onesided",biorthoalg = "biorthoblock",
-	eigsolve_krylovdim=30,eigsolve_maxite=3)
-  sweeps = make_sweeps(nsweeps,maxm,cutoff)
-  return nhdmrg_raw(H,psi0,psi0,sweeps; alg=alg,biorthoalg=biorthoalg,
-      eigsolve_krylovdim=eigsolve_krylovdim,eigsolve_maxite=eigsolve_maxite)
-end
-
 
 
 

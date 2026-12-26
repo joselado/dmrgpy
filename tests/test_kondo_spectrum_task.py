@@ -67,7 +67,7 @@ def test_task_needs_a_backend_that_has_it():
         sc.get_kondo_spectrum(EV, mode="DMRG", submode="TASK", **KW)
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("version", WITH_JULIA)
 def test_task_averages_a_kramers_doublet_like_ed(version):
     """A U(1)-symmetric 3-site chain has a ground doublet related only by
     spin flip, so a single member is not the average, n_gs=2 is. The

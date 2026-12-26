@@ -1112,8 +1112,9 @@ below.
   H, has grown by 0.2 (`START_REACH_PHASE`), and before every step in
   imaginary time. Since 2026-12-25 the split evolution, TDZ and the one-run
   quench of TD do the same (`StartExpansion.due`, `_quench_expanding`).
-  Still with two expansions only, which is open: METTS, the CBE loop of
-  `evolve_and_measure` and the real-time loops of `julia_live`
+  Still with two expansions only, which is open: METTS and the CBE loop of
+  `evolve_and_measure` on v3 and `"python"`. The real-time loops of
+  `julia_live` follow the rule since 2026-12-26 (`start_rule` in `tdvp.jl`)
   (`test_audit_2026_12_23_evol12.py`).
   Two things keep an expansion from doing nothing in silence. It uses
   H - <H> (`timedependent.expansion_operator`), since with a constant of 1e4

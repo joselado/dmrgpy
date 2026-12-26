@@ -497,8 +497,7 @@ def test_julia_vev_takes_wf_and_npow(version):
     """julia_live's vev() was vev(MBO,MO), so the wf=, npow= and T= that
     Many_Body_Chain.vev forwards raised TypeError there. It takes them now,
     as vev.py's multi_vev does: wf= is normalized, npow>1 applies the MPO,
-    T>0 raises naming mode="ED" and metts_vev(), and an unknown keyword
-    raises."""
+    T>0 is the thermal average, and an unknown keyword raises."""
     _require_julia()
     n = 8
     out = {}
@@ -525,10 +524,8 @@ def test_julia_vev_takes_wf_and_npow(version):
             h2=np.real(_quiet(lambda: sc.vev(h, npow=2, **m))),
             e1=np.real(es[1]))
         if v == "julia_live":
-            with pytest.raises(NotImplementedError) as excinfo:
-                sc.vev(op, T=1.0)
-            assert "metts_vev()" in str(excinfo.value)
-            assert 'mode="ED"' in str(excinfo.value)
+            assert np.real(_quiet(lambda: sc.vev(op, T=1.0))) == pytest.approx(
+                np.real(sc.vev(op, T=1.0, mode="ED")), abs=1e-6)
             with pytest.raises(TypeError):
                 sc.vev(op, npows=2)
             assert sc.vev(op, npow=0) == 1.0
@@ -545,9 +542,9 @@ def _spy_starts(monkeypatch):
     from dmrgpy.mpsjulialive import groundstate as jgs
     starts = []
     orig = jgs.get_gs_dmrg
-    def spy(self, ishermitian=True, wf0=None):
+    def spy(self, wf0=None):
         starts.append(wf0)
-        return orig(self, ishermitian=ishermitian, wf0=wf0)
+        return orig(self, wf0=wf0)
     monkeypatch.setattr(jgs, "get_gs_dmrg", spy)
     return starts
 

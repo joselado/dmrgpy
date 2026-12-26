@@ -3,25 +3,29 @@ import numpy as np
 from .. import operatornames
 from .. import multioperator
 from .. timedependent import _is_tebd_nn_error
+from ..multioperatortk.staticoperator import symbolic
 from .mpo import MPO, text_mpo
 
 
-def _tebd_or_tdvp(tebd_call,tdvp_call):
-    """Julia-backend counterpart of timedependent.py's own
-    _tebd_or_tdvp(): backs tevol_method="AUTO" by trying `tebd_call`
-    first and transparently retrying as `tdvp_call` if tebd.jl's
-    bond_hamiltonians() rejects self.hamiltonian for not being strictly
-    nearest-neighbor. juliacall surfaces every Julia-side `error(...)` as
-    a JuliaError regardless of which Julia function raised it, so this
-    reuses the same message-text check (_is_tebd_nn_error) as the
-    C++/pure-Python backends to avoid swallowing an unrelated Julia
-    failure (a real ITensorMPS/KrylovKit bug, say) as if it meant "not
-    nearest-neighbor"."""
+def _tebd(call):
+    """call(), with tebd.jl's rejection of a Hamiltonian that is not
+    strictly nearest-neighbour as a NotImplementedError, as on "python". A
+    `error(...)` of Julia is a JuliaError whatever raised it, so the text is
+    checked (_is_tebd_nn_error) and any other failure goes through."""
     from juliacall import JuliaError
     try:
-        return tebd_call()
+        return call()
     except JuliaError as exc:
         if not _is_tebd_nn_error(exc): raise
+        raise NotImplementedError(str(exc).split("\n")[0]) from exc
+
+
+def _tebd_or_tdvp(tebd_call,tdvp_call):
+    """tevol_method="AUTO": TEBD, and TDVP when the Hamiltonian is not
+    nearest-neighbour (timedependent._tebd_or_tdvp)"""
+    try:
+        return _tebd(tebd_call)
+    except NotImplementedError:
         return tdvp_call()
 
 
@@ -43,17 +47,25 @@ def _check_tevol_method(self,methods=("TDVP","TDVP_GSE")):
             "(got "+repr(self.tevol_method)+")")
 
 
-def _start_kwargs(h):
+def _start_kwargs(self,h,dt):
     """The keywords of tdvp.jl's and cbe.jl's loops that expand the start
-    before its first steps when a term of h skips a site and a bond of the
-    start is below full, as v3 and "python" do
-    (timedependent._skips_a_site); none for a chain of one-site and
-    neighbour terms."""
+    before its first steps, and before later ones while a bond stays closed,
+    when a term of h skips a site and a bond of the start is below full, as
+    v3 and "python" do (timedependent.StartExpansion, start_rule in
+    tdvp.jl); none for a chain of one-site and neighbour terms."""
     from .. import timedependent as td
     if not td._skips_a_site(h): return {}
     from ..vevtk.mettsvev import GSE_ORDER
+    from .juliasession import Main, jlconvert
+    rule = td.StartExpansion(self,h,dt,self.tevol_method)
+    phase = rule.unit*abs(dt) # that of one step
+    early = int(np.ceil(td.START_OPEN_PHASE/phase)) if phase>0. else 0
     return dict(gse_steps=int(td.START_GSE_STEPS),gse_order=int(GSE_ORDER),
-                gse_cutoff=float(td.START_GSE_CUTOFF))
+                gse_cutoff=float(td.START_GSE_CUTOFF),
+                gse_bonds=jlconvert(Main.Vector[Main.Int],
+                                    sorted(int(b) for b in rule.bonds)),
+                gse_open=int(td.START_OPEN_STATES),
+                gse_every=int(rule.every),gse_early=early)
 
 
 def warn_refused_expansions(route,stacklevel=4):
@@ -106,13 +118,13 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
     name[0] = name[0].get_dagger()
     A,B = name[0],name[1]
     wf0 = self.get_gs() # also sets self.e0
-    H = self.hamiltonian
+    H = symbolic(self.hamiltonian)
     # shift H by the ground-state energy so psi1's trivial overall phase
     # exp(-i*e0*t) cancels in the <psi2|psi1(t)> correlator, mirroring
     # pyitensor.chain.Chain.quench_tdvp()/quench()
     Hshift_MO = H-self.e0*multioperator.identity()
     herm = bool(self.is_hermitian(H)) # Lanczos or Arnoldi, see tdvp.jl
-    start = _start_kwargs(H) # the expansion of the start
+    start = _start_kwargs(self,H,dt) # the expansion of the start
     A1 = MPO(A,MBO=self)
     A2 = MPO(B,MBO=self)
     from .juliasession import Main as Mainjl, to_julia_strvec
@@ -123,8 +135,9 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
         # only form real ITensors.jl's builtin "Fermion" site type
         # understands natively (see tebd.jl's own header comment).
         hlines = to_julia_strvec(text_mpo(Hshift_MO))
-        correlator,_wf = Mainjl.quench_tebd(hlines,self.jlsites,
-                A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,self.cutoff,self.maxm)
+        correlator,_wf = _tebd(lambda: Mainjl.quench_tebd(hlines,
+                self.jlsites,A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,
+                self.cutoff,self.maxm))
     elif self.tevol_method=="AUTO":
         hlines = to_julia_strvec(text_mpo(Hshift_MO))
         correlator,_wf = _tebd_or_tdvp(
@@ -167,20 +180,21 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     timedependent.py::evolve_and_measure_dmrg's TDVP/TDVP_GSE/TEBD/AUTO
     branches."""
     _check_tevol_method(self,methods=("TDVP","TDVP_GSE","TDVP_CBE","TEBD","AUTO"))
-    if h is None: h = self.hamiltonian # Hamiltonian
+    h = symbolic(self.hamiltonian if h is None else h) # Hamiltonian
     # the chain's ground state, solved if needed, as on the session
     # backends (timedependent.py); self.wf0 is None on a fresh chain. An
     # explicit wf= is evolved as given.
     if wf is None: wf = self.get_gs()
     herm = bool(self.is_hermitian(h)) # Lanczos or Arnoldi, see tdvp.jl
-    start = _start_kwargs(h) # the expansion of the start
+    start = _start_kwargs(self,h,dt) # the expansion of the start
     Aop = MPO(operator,MBO=self)
     from .juliasession import Main as Mainjl, to_julia_strvec
     if self.tevol_method=="TEBD":
         hlines = to_julia_strvec(text_mpo(h))
-        correlator,wf_final_jl = Mainjl.evolve_and_measure_tebd(hlines,
-                self.jlsites,Aop.jlmpo,wf.jlmps,int(nt),dt,self.cutoff,
-                self.maxm)
+        correlator,wf_final_jl = _tebd(
+                lambda: Mainjl.evolve_and_measure_tebd(hlines,
+                    self.jlsites,Aop.jlmpo,wf.jlmps,int(nt),dt,self.cutoff,
+                    self.maxm))
     elif self.tevol_method=="AUTO":
         hlines = to_julia_strvec(text_mpo(h))
         correlator,wf_final_jl = _tebd_or_tdvp(

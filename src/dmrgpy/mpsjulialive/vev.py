@@ -1,6 +1,7 @@
 import numpy as np
 
 from .. import multioperator
+from ..multioperatortk.staticoperator import StaticOperator
 
 
 def vev(MBO,MO,wf=None,npow=1,T=0.):
@@ -15,9 +16,12 @@ def vev(MBO,MO,wf=None,npow=1,T=0.):
     truncation (gs_extra.jl's gs_extra_aMb). No **kwargs: an unknown
     keyword raises TypeError."""
     if T!=0.:
-        raise NotImplementedError("vev with T>0 has no DMRG route: use "
-                "mode=\"ED\" or metts_vev()")
-    MO = multioperator.obj2MO(MO,name="vev_multioperator")
+        if wf is not None:
+            raise ValueError("vev: wf= and T>0 exclude each other")
+        from ..thermalmps import thermal_vev
+        return thermal_vev(MBO,multioperator.obj2MO(MO),T,npow=npow)
+    if not isinstance(MO,StaticOperator): # an MPO of toMPO() as it is
+        MO = multioperator.obj2MO(MO,name="vev_multioperator")
     if npow==0: return 1.0
     npow = int(npow)
     if npow<0: raise ValueError("vev: npow must be a non-negative integer")

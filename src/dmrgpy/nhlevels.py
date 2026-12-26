@@ -1,5 +1,5 @@
 """The levels of smallest real part of a non-Hermitian Hamiltonian by
-imaginary time, on itensor_version=3 and "python".
+imaginary time, on itensor_version=3, "python" and "julia_live".
 
 The state e^{-tau H}|psi> of a non-Hermitian H is a sum of right
 eigenvectors weighted by e^{-tau E_n}, so the levels of smallest real part
@@ -7,7 +7,8 @@ grow fastest and every other one dies out relative to them. The steps are
 the implicit ones of imaginarytime.py (Zima, Stoudenmire, White, Parcollet
 and Kaye, arXiv:2606.02930): x -> (1 + b(H - s))^-1 (1 - b(H - s)) x on a
 logarithmic tau grid, each one half of a two-site Galerkin sweep with
-local GMRES (the session's implicit_evolve_with, pyitensor/implicitevol.py),
+local GMRES (the session's implicit_evolve_with, pyitensor/implicitevol.py;
+mpsjulialive/evolver.jl on julia_live),
 which takes a non-Hermitian H as it is. With Re s at the smallest real part
 every eigenvalue has Re(E - s) >= 0, and the Cayley factor (1 - b z)/(1 + b z)
 of such a z lies in the unit disk for b > 0, so the steps stay A-stable. The
@@ -61,6 +62,8 @@ import numpy as np
 
 from . import imaginarytime as it
 from . import mps
+from .mpsalgebra import (handle_of, session_of, state_of,
+                         truncation_override)
 from .algebra import smalleig
 from .multioperatortk.staticoperator import symbolic
 
@@ -114,10 +117,12 @@ def available(self):
 def _runs(self):
     """True when the imaginary-time levels run on this chain: a v3 (3
     sites or more) or "python" (2 or more) session with
-    implicit_step_with. In a conserved sector they are its levels."""
-    if self.itensor_version not in (3, "python"): return False
+    implicit_step_with, or a julia_live chain (2 or more). In a conserved
+    sector they are its levels."""
+    if self.itensor_version not in (3, "python", "julia_live"): return False
     if self.itensor_version == 3 and self.ns < 3: return False
     if self.ns < 2: return False
+    if self.itensor_version == "julia_live": return True
     return hasattr(getattr(self, "_session", None), "implicit_step_with")
 
 
@@ -125,8 +130,8 @@ def _require(self):
     if not _runs(self):
         raise NotImplementedError(
             "the imaginary-time levels need an itensor_version=3 (3 sites or "
-            "more) or 'python' (2 or more) chain (got itensor_version=%r, %d "
-            "sites)" % (self.itensor_version, self.ns))
+            "more), 'python' or 'julia_live' (2 or more) chain (got "
+            "itensor_version=%r, %d sites)" % (self.itensor_version, self.ns))
 
 
 def _unit(H):
@@ -188,7 +193,8 @@ def _last_step(H, tau, nsteps):
 
 def _prepare(self):
     from .groundstate import send_hamiltonian
-    s = self._session
+    s = session_of(self)
+    if self.itensor_version == "julia_live": return s # it holds no state
     s.set_sweep_params(self.maxm, self.nsweeps, self.cutoff, self.noise)
     s.set_verbose(self.verbose)
     s.set_mpomaxm(max(self.maxm, self.mpomaxm))
@@ -196,24 +202,26 @@ def _prepare(self):
     return s
 
 
+def _mpo(self, H):
+    """The MPO of H in the form the session takes"""
+    if self.itensor_version == "julia_live": return self.toMPO(H).jlmpo
+    return self._session.build_operator(H.to_terms())
+
+
 def _evolve(self, handle, H, Hop, steps, nsnap):
     """The normalized states at the last nsnap points of the grid, evolved
     from the MPS handle under H, Hop its MPO, with the shift at the running
     <H>."""
-    s = self._session
+    s = session_of(self)
     betas = [dt / 2. for dt in steps]
     m = max(EARLY_DIM, int(self.maxm) // 4)
     early = min(int(np.sum(np.cumsum(steps) * _unit(H) < EARLY_TAU)),
                 len(betas) - 2 * nsnap)
     if early > 0 and m < self.maxm:
-        try:
-            s.set_sweep_params(m, self.nsweeps, self.cutoff, self.noise)
+        with truncation_override(self, m):
             first = _implicit_steps(self, Hop, handle, betas[:early], 1)
-        finally:
-            s.set_sweep_params(self.maxm, self.nsweeps, self.cutoff,
-                               self.noise)
         if first is not None:
-            handle, betas = first[0].cpp_handle, betas[early:]
+            handle, betas = handle_of(first[0]), betas[early:]
     out = _implicit_steps(self, Hop, handle, betas, nsnap)
     if out is not None: return out
     # a state the session does not take: two half-sweeps per step, the shift
@@ -223,19 +231,19 @@ def _evolve(self, handle, H, Hop, steps, nsnap):
         handle = s.implicit_step_with(Hop, handle, it.step_factors(dt, 2),
                                       0.0, True, 1, LOCAL_TOL, 10, 100)
         if k >= len(steps) - nsnap:
-            snaps.append(mps.MPS(self, cpp_handle=handle).copy())
+            snaps.append(state_of(self, handle).copy())
     return snaps
 
 
 def _implicit_steps(self, Hop, handle, betas, keep, shift=None):
     """The states of the session's implicit_evolve_with after the last
     `keep` steps, or None where the session does not make them."""
-    s = self._session
+    s = session_of(self)
     if not hasattr(s, "implicit_evolve_with"): return None
     out = s.implicit_evolve_with(Hop, handle, betas, keep, shift=shift,
                                  tol=LOCAL_TOL, krylov=10, maxiter=100)
     if out is None: return None
-    return [mps.MPS(self, cpp_handle=x) for x in out]
+    return [state_of(self, x) for x in out]
 
 
 def _gram(bras, kets):
@@ -243,8 +251,8 @@ def _gram(bras, kets):
     with itself, where one triangle is contracted"""
     if bras[0].MBO.itensor_version == "python":
         from .pyitensor.mpsalgebra import overlap_matrix
-        b = [x.cpp_handle for x in bras]
-        k = b if bras is kets else [x.cpp_handle for x in kets]
+        b = [handle_of(x) for x in bras]
+        k = b if bras is kets else [handle_of(x) for x in kets]
         return overlap_matrix(b, k)
     out = np.zeros((len(bras), len(kets)), dtype=complex)
     for i, a in enumerate(bras):
@@ -261,6 +269,8 @@ def _rayleigh_ritz(snaps, H):
     states: c the coefficients of the unit-norm Ritz vector sum_i c_i
     snaps[i], residual ||H y - theta y|| for that vector, from the Gram
     matrices alone."""
+    if snaps[0].MBO.itensor_version == "julia_live":
+        H = snaps[0].MBO.toMPO(H)  # built once, not once per state
     Hs = [H * b for b in snaps]
     S, M, Q = _gram(snaps, snaps), _gram(snaps, Hs), _gram(Hs, Hs)
     if not any(np.any(x.imag != 0) for x in (S, M, Q)):
@@ -341,11 +351,11 @@ def _combine(self, snaps, c):
     sector = getattr(self, "conserved_sector", None)
     # v3 has no exact sum in a sector
     kwargs = {} if sector and self.itensor_version == 3 else {"method": "exact"}
-    handle = self._session.sum_mps_weighted([x.cpp_handle for x in snaps],
+    handle = session_of(self).sum_mps_weighted([handle_of(x) for x in snaps],
                                             [complex(z) for z in c], **kwargs)
     if sector and self.itensor_version == "python":
-        self._session._grade(handle, "nhlevels")
-    return mps.MPS(self, cpp_handle=handle).copy()
+        session_of(self)._grade(handle, "nhlevels")
+    return state_of(self, handle).copy()
 
 
 def _is_real(Hop):
@@ -357,7 +367,7 @@ def _is_real(Hop):
 def _right_states(self, H, tau, nsteps, nsnap):
     _require(self)
     s = _prepare(self)
-    Hop = s.build_operator(H.to_terms())
+    Hop = _mpo(self, H)
     # an MPS even on a chain pinned to mode="ED", whose random_state() is
     # an ED vector with no handle
     if self.itensor_version == "python" and _is_real(Hop):
@@ -365,10 +375,14 @@ def _right_states(self, H, tau, nsteps, nsnap):
         # It holds a level and its conjugate with the same weight. v3 draws
         # real starts always
         wf = mps.MPS(self, cpp_handle=s.random_mps(real=True))
+    elif self.itensor_version == "julia_live":
+        from .mpsjulialive.mps import start_mps
+        wf = start_mps(self)
     else:
         wf = mps.random_mps(self)
     wf = wf * (1.0 / np.sqrt(wf.dot(wf).real))
-    return _evolve(self, wf.cpp_handle, H, Hop, _grid(self, H, tau, nsteps), nsnap)
+    return _evolve(self, handle_of(wf), H, Hop,
+                   _grid(self, H, tau, nsteps), nsnap)
 
 
 def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
@@ -416,13 +430,13 @@ def _clean(self, state, Hop, theta, dt, scale):
     with s real and far above the zero drops out (imaginarytime.damped_step)."""
     far = it.FAR * max(scale, 1. / dt)
     s = float(theta.real) + far
-    handle = state.cpp_handle
+    handle = handle_of(state)
     for _ in range(REFINE_STEPS):
         for r in (-1. + 1j, -1. - 1j):  # the roots of p
-            handle = self._session.implicit_step_with(
+            handle = session_of(self).implicit_step_with(
                 Hop, handle, [complex(1. / (s - theta - r / dt))], s, False,
                 1, REFINE_LOCAL_TOL, 20, 400)
-    return mps.MPS(self, cpp_handle=handle).copy()
+    return state_of(self, handle).copy()
 
 
 def _refine(self, H, snaps, ritz, pick, low, dt, cert_tol):
@@ -452,7 +466,7 @@ def _refine(self, H, snaps, ritz, pick, low, dt, cert_tol):
     if low is None and not any(dist(p) > win and first[1] > MIXING * dist(p)
                                for p in near):
         return snaps, pick, None
-    Hop = self._session.build_operator(H.to_terms())
+    Hop = _mpo(self, H)
     scale = coefficient_scale(H)[0]
     states = [_clean(self, _combine(self, snaps, p[2]), Hop, p[0], dt, scale)
               for p in [first] + near[:REFINE_BLOCK - 1]]
@@ -530,13 +544,13 @@ def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
                     and p[1] < LOW_TOL * (size + abs(p[0] - e_id))],
                    key=lambda p: p[0].real)[:LOW_MAX]
     if not cands: return snaps, pick, low
-    Hop = self._session.build_operator(H.to_terms())
+    Hop = _mpo(self, H)
     betas = [dt / _unit(H) for dt in LOW_DTS]
     missed, found = [], (snaps, pick)
     for p in cands:
         state = _combine(self, ritz_states, p[2])
         for _ in range(2):
-            states = _implicit_steps(self, Hop, state.cpp_handle, betas,
+            states = _implicit_steps(self, Hop, handle_of(state), betas,
                                      LOW_NSNAP, shift=complex(p[0]))
             if states is None: return snaps, pick, low
             pairs = _rayleigh_ritz(states, H)
@@ -612,20 +626,20 @@ def _left_state(self, H, psir, theta, res, scale, tau, nsteps, nsnap):
     the residual of the result, relative to scale, is above both 1e-5 and
     ten times that of psir, res. The better one of the two is kept."""
     from .multioperatortk import canonical
-    s = self._session
+    s = session_of(self)
     if canonical.is_complex_symmetric(H):
-        psil = mps.MPS(self, cpp_handle=s.conjugate(psir.cpp_handle))
+        psil = state_of(self, s.conjugate(handle_of(psir)))
         if abs(psil.dot(psir)) > 1e-10 * np.sqrt(psil.dot(psil).real):
             return psil
     Hd = H.get_dagger()
-    Hdop = s.build_operator(Hd.to_terms())
-    snaps = _implicit_steps(self, Hdop, psir.cpp_handle, _left_betas(H),
+    Hdop = _mpo(self, Hd)
+    snaps = _implicit_steps(self, Hdop, handle_of(psir), _left_betas(H),
                             LEFT_NSNAP, shift=complex(np.conj(theta)))
     found = []
     if snaps is not None:
         found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
         if found[0][0] <= max(1e-5, 10. * res / scale): return found[0][1]
-    snaps = _evolve(self, s.conjugate(psir.cpp_handle), Hd, Hdop,
+    snaps = _evolve(self, s.conjugate(handle_of(psir)), Hd, Hdop,
                     _grid(self, H, tau, nsteps), int(nsnap))
     found.append(_left_ritz(self, Hd, snaps, psir, theta, scale))
     return min(found, key=lambda x: x[0])[1]
@@ -684,11 +698,11 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     # against 2e-11 on a chain with random couplings, 5.7e-6 against
     # 5.5e-8 on the PT chain, 6.7e-5 against 1e-8 on the Hatano-Nelson
     # chain at t_r/t_l = 0.2 (kappa 148)
-    s = self._session
-    Hop = s.build_operator(H.to_terms())
-    E = (complex(s.overlap_aMb_operator(psil.cpp_handle, Hop,
-                                        psir.cpp_handle))
-         / complex(s.overlap(psil.cpp_handle, psir.cpp_handle)))
+    s = session_of(self)
+    Hop = _mpo(self, H)
+    E = (complex(s.overlap_aMb_operator(handle_of(psil), Hop,
+                                        handle_of(psir)))
+         / complex(s.overlap(handle_of(psil), handle_of(psir))))
     return complex(E), psil, psir
 
 

@@ -246,11 +246,11 @@ def get_excited_states_sa(self,n=2,nguard=0):
     carries a state index, no overlap penalty and no ground state solved
     first. nguard solves n+nguard states and returns the n lowest, for an n
     that would cut a degenerate level. The solver is that of "python"; a
-    chain on itensor_version=3 solves there and gets the states back
-    exactly (import_mps). The states come back orthonormal and diagonal in H in their span,
-    so there is no purification step.
+    chain on itensor_version=3 or "julia_live" solves there and gets the
+    states back exactly (import_mps). The states come back orthonormal and
+    diagonal in H in their span, so there is no purification step.
     """
-    if self.itensor_version==3:
+    if self.itensor_version in (3,"julia_live"):
         sector = self.conserved_sector
         chain = self.clone()
         chain.setup_python()
@@ -260,8 +260,8 @@ def get_excited_states_sa(self,n=2,nguard=0):
         return es,[self.import_mps(w) for w in wfs]
     if self.itensor_version!="python":
         raise NotImplementedError(
-            "method=\"state_averaged\" runs on itensor_version=\"python\" "
-            "and 3 (this chain uses %s); use the default "
+            "method=\"state_averaged\" runs on itensor_version=\"python\", "
+            "3 and \"julia_live\" (this chain uses %s); use the default "
             "method=\"penalty\""%repr(self.itensor_version))
     from .groundstate import _session_parameters, send_hamiltonian
     _session_parameters(self)
@@ -686,16 +686,17 @@ def _polish(self,H,es,wfs,n):
     When the search is rough (NH_SEARCH_TOL) its order of the levels is not
     known either, so all its pairs are taken, and not the first n: a level of
     the lowest n was then among the others. Two of them may end on one
-    level, which the diagonalization drops. v3 and "python"; elsewhere the
+    level, which the diagonalization drops. Not on v2, where the
     first n pairs as they are."""
     from .algebra import arnolditk,arpacktk
     from . import nhlevels
+    from .mpsalgebra import handle_of,session_of
     es,wfs = list(es),list(wfs)
     old = _measure_nh_residuals(self,H,es[:n],wfs[:n],warn=False)
     rough = len(es)>0 and max(old)>NH_SEARCH_TOL
     if arnolditk.arnoldimode!="DMRG" or len(es)<n or \
             max(old)<=NH_EXCITED_TOL or \
-            not hasattr(getattr(self,"_session",None),"implicit_evolve_with"):
+            not hasattr(session_of(self),"implicit_evolve_with"):
         return np.array(es[:n]),wfs[:n],rough
     from .nhdmrg import _residual_scale
     rscale,e_id = _residual_scale(H.to_terms())
@@ -712,7 +713,7 @@ def _polish(self,H,es,wfs,n):
         cut = good[-1][0].real if len(good)==n else np.inf
         return good,[p for p in ps if p[2]>tol and
                 p[0].real-p[2]*(rscale+abs(p[0]-e_id))<cut]
-    Hop = self._session.build_operator(H.to_terms())
+    Hop = nhlevels._mpo(self,H)
     betas = [dt/nhlevels._unit(H) for dt in POLISH_DTS]
     now = pairs(es,wfs,old) if rough else pairs(es[:n],wfs[:n],old)
     constraint = _sector_constraint(self)
@@ -727,7 +728,7 @@ def _polish(self,H,es,wfs,n):
         # next to its own one, and shows those that no pair stood for
         span = [p[1] for p in rest if p[2]<=tol]
         for e,x,r in move:
-            out = nhlevels._implicit_steps(self,Hop,x.cpp_handle,betas,
+            out = nhlevels._implicit_steps(self,Hop,handle_of(x),betas,
                                            len(betas),shift=e)
             if out is None: # the session does not make these steps
                 return np.array(es[:n]),wfs[:n],rough

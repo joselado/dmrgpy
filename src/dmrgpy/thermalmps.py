@@ -1,12 +1,12 @@
 """Thermal averages of any chain on DMRG, by purification.
 
-chain.vev(O, T=T) on itensor_version="python" and 3 comes here. The start is
-|I> = sum_s |s>|s>/sqrt(D) on a doubled chain, site and ancilla in turn
-(manybodydos._pairs), the state of infinite temperature of every site type,
-and in a conserved sector the one of the sector, which gives the canonical
-average. |Psi> = e^{-H/(2T)}|I>, with H on the physical sites, has
-<Psi|O|Psi> = Tr[e^{-H/T} O]/Tr e^{-H/T}. The evolution is that of
-Thermal_Spin_Chain (thermal.anneal, thermal.anneal_implicit).
+chain.vev(O, T=T) on itensor_version="python", 3 and "julia_live" comes
+here. The start is |I> = sum_s |s>|s>/sqrt(D) on a doubled chain, site and
+ancilla in turn (manybodydos._pairs), the state of infinite temperature of
+every site type, and in a conserved sector the one of the sector, which
+gives the canonical average. |Psi> = e^{-H/(2T)}|I>, with H on the physical
+sites, has <Psi|O|Psi> = Tr[e^{-H/T} O]/Tr e^{-H/T}. The evolution is that
+of Thermal_Spin_Chain (thermal.anneal, thermal.anneal_implicit).
 
 The last purified state of a chain is kept, so several averages at one
 temperature cost one evolution.
@@ -33,8 +33,10 @@ PROJECT_EVERY = 4
 # warned, naming maxm.
 CUT_TOL = 1e-7
 # Taylor applications per implicit solve above which the implicit grid is
-# taken (thermal.anneal_counts), by backend.
-IMPLICIT_RATIO = {3: 4.0, "python": 8.0}
+# taken (thermal.anneal_counts), by backend. On julia_live a solve costs 1.6
+# to 2.4 applications on 6 to 12 sites, so 8 is on the side of the Taylor
+# steps, from which the grid differs by 1e-5 in the energy.
+IMPLICIT_RATIO = {3: 4.0, "python": 8.0, "julia_live": 8.0}
 
 
 class ThermalTruncationWarning(RuntimeWarning):
@@ -112,7 +114,7 @@ def sector_projector(doubled, keys, target, mod=0):
     from . import mpsinterop
 
     def project(wf):
-        a = _left_gauge(doubled._session.mps_site_arrays(wf.cpp_handle))
+        a = _left_gauge(mpsinterop.export_arrays(wf))
         sites, _, X, q = _forward(a[0], a[1:], keys, mod=mod)
         sites.append(np.where((q == target).reshape(X.shape[:-1] + (1,)),
                               X, 0))
@@ -154,10 +156,10 @@ def purified_state(self, T):
     from .manybodydos import _pairs
     from .multioperatortk.staticoperator import symbolic
     groundstate.require_hamiltonian(self)
-    if self.itensor_version not in (3, "python"):
+    if self.itensor_version not in (3, "python", "julia_live"):
         raise capabilities.REFUSAL(
-            "vev with T>0 on DMRG runs on itensor_version=3 and \"python\" "
-            "(got %r); use mode=\"ED\" or metts_vev()"
+            "vev with T>0 on DMRG runs on itensor_version=3, \"python\" and "
+            "\"julia_live\" (got %r); use mode=\"ED\" or metts_vev()"
             % (self.itensor_version,))
     h = symbolic(self.hamiltonian)
     if h is None:
@@ -185,8 +187,7 @@ def purified_state(self, T):
             wf = thermal.anneal(doubled, X, wf, T, erange=edges,
                                 project=project, every=PROJECT_EVERY,
                                 verbose=False)
-        lost = cut_weight(doubled._session.mps_site_arrays(wf.cpp_handle),
-                          self.maxm)
+        lost = cut_weight(mpsinterop.export_arrays(wf), self.maxm)
         if lost > CUT_TOL:
             warnings.warn(
                 "thermal average on DMRG: the bond dimension of the purified "
@@ -214,8 +215,7 @@ def thermal_vev(self, O, T, npow=1):
     if not T > 0.0:
         raise ValueError("vev: T must be positive, got T=%r" % T)
     doubled, wf = purified_state(self, T)
-    from . import vev
-    return vev.multi_vev(doubled, doubled_operator(O), wf=wf, npow=npow)
+    return doubled.vev(doubled_operator(O), wf=wf, npow=npow)
 
 
 def thermal_correlation_matrix(self, T, operators=None, basis="electron",
