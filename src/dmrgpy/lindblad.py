@@ -326,6 +326,7 @@ def rate_unit(H, jumps):
     return max(relax, turn/STIFF)
 
 
+INDEX_CHARGE = "index" # the charge of start=, the sum of the local indices
 STEADY_TOL = 1e-3 # the steady state is taken as reached when |lambda_0| is
 # at most this times the slowest decay rate of the same spectrum. L has an
 # exact eigenvalue 0, so |lambda_0| measures what the evolution left of the
@@ -573,7 +574,8 @@ class Lindblad_Chain():
         """The sector of a spectrum as a dict {charge: value}, None for the
         full space: that of the chain when H and every jump conserve its
         charges, or the conserved charges that the two product states of
-        start share."""
+        start share. With none of them, the sum of the indices of the local
+        states (N of a boson, S - Sz of a spin), under INDEX_CHARGE."""
         from .multioperatortk.charge import (chain_sites, conserved_qn_names,
                                              offered_qn_names)
         given = getattr(self.chain, "conserved_sector", None)
@@ -589,8 +591,13 @@ class Lindblad_Chain():
         charges = [[sum(sites.state_charge(i + 1, s + 1, (name,))[0]
                         for i, s in enumerate(state)) for name in names]
                    for state in start]
-        return {name: a for name, a, b in zip(names, *charges)
-                if a == b} or None
+        shared = {name: a for name, a, b in zip(names, *charges) if a == b}
+        if not shared and _plain(self.chain.sites) \
+                and sum(start[0]) == sum(start[1]):
+            # H may keep a sum of charges alone, as the bosons plus Sz of a
+            # spin that emits one; krylov_spectrum checks that L keeps it
+            return {INDEX_CHARGE: sum(start[0])}
+        return shared or None
 
     def _free_charges(self, sector, psi):
         """The charges that H and every jump conserve, that the sector does
@@ -653,17 +660,10 @@ class Lindblad_Chain():
         with warnings.catch_warnings():
             # a decaying mode that did not converge says nothing about it
             warnings.simplefilter("ignore", GapWarning)
+            last = self._spectrum
             if self._spectrum is None or self._steady[0] != mode:
                 self.get_spectrum(mode=mode)
             self._update_spectrum()
-        _, states, c = self._steady
-        if mode == "ED":
-            sector = getattr(self.chain, "conserved_sector", None)
-            ed = self.chain.get_ED_obj() if sector else None
-            last = self._spectrum
-            cols = getattr(ed, "_sector_cols", None)
-            if cols is not None and len(cols) == len(states):
-                rows = np.array([ed.sector_embed(v) for v in states.T])
         if (mode == "DMRG" and self._spectrum is last
                 and not self.certificate["converged"]):
             # a new spectrum has warned by itself
@@ -673,6 +673,13 @@ class Lindblad_Chain():
                           "nk or a longer dt" % (self.certificate["ratio"],
                                                  STEADY_TOL),
                           SteadyStateWarning, stacklevel=5)
+        _, states, c = self._steady
+        if mode == "ED":
+            sector = getattr(self.chain, "conserved_sector", None)
+            ed = self.chain.get_ED_obj() if sector else None
+            cols = getattr(ed, "_sector_cols", None)
+            if cols is not None and len(cols) == len(states):
+                rows = np.array([ed.sector_embed(v) for v in states.T])
                 states = np.array([ed.sector_embed(v) for v in rows.T])
             return states, 0.0
         from .mps import MPS
@@ -1508,6 +1515,8 @@ class Lindblad_Chain():
 
     def _sector_identity(self, sector):
         """|1_q>>, the identity of a sector on the doubled chain"""
+        if INDEX_CHARGE in sector:
+            return int(sector[INDEX_CHARGE])   # krylov_spectrum builds it
         from .mps import MPS
         from .thermalmps import _site_charges, sector_projector
         project = sector_projector(self.doubled, *_site_charges(
@@ -1515,12 +1524,27 @@ class Lindblad_Chain():
         return project(MPS(self.doubled,
                            cpp_handle=self._identity())).cpp_handle
 
+    def _index_charge(self):
+        """The sum of the indices of the local states, on the chain"""
+        out = 0
+        for i, s in enumerate(self.chain.sites):
+            if s > 100:   # a boson is 100 + levels
+                out = out + multioperator.obj2MO([["N", i]])
+            else:
+                out = out + ((s - 1)/2.0*self.chain.Id
+                             - multioperator.obj2MO([["Sz", i]]))
+        return out
+
     def _in_sector(self, ks, sector):
         """<sum (Q_ket - q)^2 + (Q_bra - q)^2> over the charges of the sector
         in every Ritz vector of ks, from matrix elements between the stored
         snapshots. A mode of another sector has at least 1, since the charges
         are integers; a mode of the sector only the leak of the snapshots."""
-        Q, charges = 0, self.chain.get_sector_charge_operators()
+        if INDEX_CHARGE in sector:
+            charges = {INDEX_CHARGE: self._index_charge()}
+        else:
+            charges = self.chain.get_sector_charge_operators()
+        Q = 0
         for name, q in sorted(sector.items()):
             O = charges[name]
             for side in (_ket, _bra):
@@ -1545,6 +1569,11 @@ class Lindblad_Chain():
         """The share of the basis states of the chain in the sector"""
         from .multioperatortk.charge import chain_sites, sector_dimension
         sites, total = chain_sites(self.chain), 1
+        if INDEX_CHARGE in sector:
+            count = np.ones(1)
+            for i in range(1, sites.length() + 1):
+                count = np.convolve(count, np.ones(sites.dim(i)))
+            return float(count[int(sector[INDEX_CHARGE])]/np.sum(count))
         for i in range(1, sites.length() + 1):
             total *= sites.dim(i)
         return sector_dimension(self.chain, sector)/total
