@@ -69,7 +69,10 @@ spin obeys it only as $\rho J\to0$: the ratio is 0.90 at $\rho J=0.1$.
   $E_{\text{sub}}+\Delta$, with $E_{\text{sub}}$ the subgap level of the tip
   (`info["E_sub"]`), and not at $\Delta$. When the metal screens the spin,
   `info["static"]` is finite, and a free spin keeps its moment in
-  `info["curie"]`.
+  `info["curie"]`. In a field each component has its own threshold,
+  `info["edges"]`, since the total $S^z$ is conserved. With a gap we
+  recommend `mesh="zp"`, with $J$ itself and no $A_\Lambda$: there
+  $E_{\text{sub}}/\Delta$ depends little on `Lambda`.
 - `n`, `Lambda`, `nz`, `keep`: the Wilson chain, the meshes and the states
   kept per site, 400 by default, enough for one spin. Without `n` the
   chain is long enough for the temperature; a chain whose last hopping is

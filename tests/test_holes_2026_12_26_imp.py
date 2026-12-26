@@ -446,6 +446,39 @@ def test_the_spin_spectrum_on_a_superconductor():
     assert np.all(c["zz"][es < info["edge"][0]] == 0.0)
 
 
+@pytest.mark.parametrize("JK,comp,sign", [
+    (0.3, "mp", -1.0), # the doublet with S^z = -1/2, S^-: 2 Delta
+    (0.5, "pm", 1.0)]) # the singlet, S^+: the upper state of the doublet
+def test_the_threshold_of_a_spin_in_a_field_on_a_superconductor(JK, comp,
+                                                                sign):
+    """S^z is conserved, so in a field S^+ and S^- do not reach the lowest
+    state of the other parity and one quasiparticle: the curve is zero up to
+    where the poles of the operator begin, above E_sub + Delta."""
+    D = 0.01
+    es, c, info = nrgspectral.spin_spectrum(
+        np.linspace(D, 4*D, 1501), JK=JK, Delta=D, B=0.2*D, nz=1, keep=300,
+        keep_check=False)
+    w, W = info["results"][0].by_operator["S+"] # S^- at w is S^+ at -w
+    w, W = sign*w, sign*W
+    k = np.argsort(w)
+    w, W = w[k][w[k] > info["edge"][0]], W[k][w[k] > info["edge"][0]]
+    first = w[np.searchsorted(np.cumsum(W), 1e-5*np.sum(W))]
+    edge = info["edges"][0][comp]
+    assert edge > info["edge"][0] + 0.1*D
+    assert edge*(1.0 - 1e-6) < first < edge + 0.05*D
+    assert np.all(c[comp][es < edge] == 0.0) and np.max(c[comp]) > 0.0
+    if comp == "mp":
+        assert edge == pytest.approx(2*D, rel=1e-6)
+
+
+def test_a_chain_too_short_for_the_gap_warns():
+    """Five sites end above Delta, so the gap is not resolved and E_sub is
+    that of a few levels of a finite chain."""
+    with pytest.warns(RuntimeWarning, match="stop_omega"):
+        nrgspectral.spin_spectrum(np.linspace(0.01, 0.1, 11), JK=0.5,
+                                  Delta=0.01, n=5, nz=1, keep=100)
+
+
 @pytest.mark.parametrize("version,kw", [
     (3, dict(ns=2, n=4, site=[1])), # one end of the chain
     ("python", dict(ns=2, n=4, site=[1])),

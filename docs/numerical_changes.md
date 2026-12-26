@@ -7834,6 +7834,15 @@ the spin does not reach.
   a larger spin. It held a spin 1/2 only.
 - `nrgspectral.spin_spectrum` takes `Delta`, the gap of a superconductor, at
   $T=0$. It was offered on a normal metal only.
+- `spin_spectrum` and `spin_correlations` with `Delta` and a field `B` give
+  $S^z$, $S^+$ and $S^-$ a threshold each (`info["edges"]`), since the total
+  $S^z$ is conserved. All of them began at $E_{\text{sub}}+\Delta$. For a
+  doublet at $B=0.2\Delta$, $S^-$ begins at $2\Delta$ and not at $1.67\Delta$,
+  where the curve held up to 3% of its peak. For a singlet at the same field,
+  $S^+$ begins at $1.34\Delta$ and not at $1.22\Delta$, and the curve held up
+  to 32% of its peak in between. Without a field no number changes. A
+  chain that ends above $0.1\Delta$ now warns, and so do meshes with ground
+  states of both parities.
 - `ysrtk.surrogate.sector_energies(nstates=)` above 1 runs on
   `itensor_version="python"`. It raised `NotImplementedError`.
 - `ysr.subgap_energies` and `paritystate.parity_ground_state` take several

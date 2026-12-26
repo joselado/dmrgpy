@@ -11127,7 +11127,10 @@ orbitals and commutes with the spin of each of them, so S^z and S^+ of a
 spin of the cluster are the same operators in the rotated frame, and the
 spectrum is that of the normal rotated chain, with no mirror. A spin keeps
 the fermion parity, so its continuum begins at E_sub + Delta, the lowest
-state of the other parity plus one quasiparticle, and not at Delta. The edge
+state of the other parity plus one quasiparticle, and not at Delta. In a
+field S^z is conserved too, so S^z, S^+ and S^- have a threshold each, from
+the lowest state of the other parity that one quasiparticle joins to the
+final S^z (`_spin_threshold`, `info["edges"]`). The edge
 is known only after the run, so the poles are binned on a fine mesh in |w|
 (`SPIN_BINS`), and `_gapped_spin_curves` broadens them in
 xi = sqrt((w - E_sub)^2 - Delta^2), the energy of that quasiparticle on the

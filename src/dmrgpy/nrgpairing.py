@@ -1002,6 +1002,12 @@ def _certificate(r, gap, T, sum_rule, om, wt, background, peaks,
                          or omega_N <= stop_omega*(1.0 + 1e-12)))
 
 
+CROSSING = ("the meshes have ground states of both parities: the "
+            "singlet-doublet crossing lies within their spread%s, so neither "
+            "the ground state nor E_sub is resolved by the average (raise "
+            "nz, or lower Lambda)")
+
+
 def _warn(cert, T, where, stopped, stacklevel=4, junction=False):
     """The warnings of the certificates of one chain or of the worst over
     the twists (pairing_spectrum); stacklevel points at the caller of the
@@ -1058,10 +1064,7 @@ def _warn(cert, T, where, stopped, stacklevel=4, junction=False):
                    "singlet-doublet crossing is not converged in keep, raise "
                    "keep" % cert["parity_change"])
     if cert.get("crossing"):
-        msg.append("the meshes have ground states of both parities: the "
-                   "singlet-doublet crossing lies within their spread "
-                   "(E_sub_spread), so neither the ground state nor E_sub is "
-                   "resolved by the average (raise nz, or lower Lambda)")
+        msg.append(CROSSING % " (E_sub_spread)")
     if cert["kept_bound"] is not None and not cert["kept_bound"] > 2.0:
         msg.append("a shell below Lambda Delta kept states only up to %.3g "
                    "Delta, below 2 Delta, the top of the bound levels, so a "
@@ -1247,6 +1250,13 @@ def _sub_average(out):
     return mean
 
 
+def _ground_side(E_sub, E_parity, omega_N):
+    """The parity of the ground state of one mesh: +1 even, -1 odd, 0 when
+    it is undecided within DEG_TOL omega_N or E_sub is None (not bound)."""
+    return (0 if E_sub is None or abs(E_parity) <= nrgspectral.DEG_TOL*omega_N
+            else int(np.sign(E_parity)))
+
+
 def _sub_checks(cert, out, mean, half, gap):
     """The checks of the subgap level over the meshes, added to cert:
     crossing, whether the meshes have ground states of both parities, and
@@ -1255,9 +1265,8 @@ def _sub_checks(cert, out, mean, half, gap):
     meshes whose ground state has the other parity there. A mesh whose two
     parities are degenerate within DEG_TOL omega_N, the ground manifold of
     _certificate, is on neither side."""
-    def side(x): # +1 even, -1 odd ground state, 0 undecided or not bound
-        return [0 if s is None or abs(p) <= nrgspectral.DEG_TOL
-                * inf["certificate"]["xi_min"] else int(np.sign(p))
+    def side(x):
+        return [_ground_side(s, p, inf["certificate"]["xi_min"])
                 for s, p, inf in zip(x["E_sub"], x["E_parity"], x["poles"])]
     here = side(out)
     cert["crossing"] = {1, -1} <= set(here)
@@ -1450,6 +1459,7 @@ SPIN_BINS = 10000 # bins per decade of |w| of gapped_spin_spectrum: the edge
 # everywhere, and a bin next to the edge is sqrt(2/4343) = 0.02 Delta wide
 # in xi, the scale at which the chain stops
 SPIN_KEEP_TOL = 2e-2 # the change of its curve between keep and keep/2
+SPIN_END = 0.1 # its chain ends below this times Delta (STOP_GAP by default)
 
 
 def gapped_spin_spectrum(es, Delta, ns=1, n=None, nz=8, b=0.3, omega0=None,
@@ -1473,15 +1483,25 @@ def gapped_spin_spectrum(es, Delta, ns=1, n=None, nz=8, b=0.3, omega0=None,
     anisotropy splitting, or two spins. They are in info["subgap"], and
     drawn as Lorentzians of half width delta_sub when it is given.
 
+    In a field B the ground state has one S^z, and S^z, S^+ and S^- lead to
+    different ones. The quasiparticle carries 1/2, so the continuum of each
+    begins at the lowest state of the other parity whose S^z is 1/2 away from
+    the final one, plus Delta: S^- on the doublet with S^z = -1/2 begins at
+    2 Delta and not at E_sub + Delta.
+
     The keywords and the returns are those of the two functions, and with
     every=True static, curie, elastic, A_z and the subgap of a twist are
     keyed by the pair of spins as the curves are. info has no
     comb, and holds E_sub and E_parity (E_odd - E_even) of each twist, edge
-    (E_sub + Delta of each twist), subgap ({component: (omega, weight)} of
+    (E_sub + Delta of each twist), edges ({component: the threshold of the
+    continuum at w > 0} of each twist, all equal to edge without a field; at
+    w < 0 pm and mp trade theirs), subgap ({component: (omega, weight)} of
     each twist), background (the largest share of the weight below the edge
     that is not on a level of the last shell, warned above INGAP_TOL) and
     keep_change (the change of the curve at keep/2 over its peak, warned
-    above SPIN_KEEP_TOL; keep_check=False skips that run)."""
+    above SPIN_KEEP_TOL; keep_check=False skips that run). A chain that ends
+    above SPIN_END Delta, where the gap is not resolved, warns, and so do
+    twists with ground states of both parities."""
     from .ysrtk.zaverage import twists
     if T != 0.0:
         raise ValueError("the spin spectrum with a gap is at T = 0, got T = "
@@ -1521,7 +1541,8 @@ def gapped_spin_spectrum(es, Delta, ns=1, n=None, nz=8, b=0.3, omega0=None,
 
     def average(k):
         res = [views(run(z, k)) for z in zs]
-        per = [_gapped_spin_curves(es, v, gap, kind, b, omega0, delta_sub)
+        per = [_gapped_spin_curves(es, v, gap, kind, b, omega0, delta_sub,
+                                   field=kwargs.get("B", 0.0) != 0.0)
                for v in res]
         return res, per, {(p, c): np.mean([x[0][p, c] for x in per], axis=0)
                           for p, c in per[0][0]}
@@ -1533,6 +1554,20 @@ def gapped_spin_spectrum(es, Delta, ns=1, n=None, nz=8, b=0.3, omega0=None,
         return out if every else out[None]
     zs = [0.0] if wilson is not None else twists(nz)
     res, per, out = average(keep)
+    ends = [float(next(iter(x.values()))[0].omega_n[-1]) for x in res]
+    if max(ends) > SPIN_END*gap:
+        warnings.warn("spin_spectrum: the Wilson chain ends at omega_N = "
+                      "%.3g, %.3g times Delta, so the gap, E_sub and the "
+                      "parity of the ground state are not resolved; raise n "
+                      "(None, the default, takes enough sites; with wilson= "
+                      "a longer chain), or lower stop_omega if it is given"
+                      % (max(ends), max(ends)/gap), RuntimeWarning,
+                      stacklevel=4)
+    if {1, -1} <= {_ground_side(None if abs(p[1]["E_parity"]) >= gap else 0.0,
+                                p[1]["E_parity"], w)
+                   for p, w in zip(per, ends)}:
+        warnings.warn("spin_spectrum: " + CROSSING % "", RuntimeWarning,
+                      stacklevel=4)
     change = None
     if keep_check and keep is not None:
         with warnings.catch_warnings():
@@ -1572,17 +1607,39 @@ def gapped_spin_spectrum(es, Delta, ns=1, n=None, nz=8, b=0.3, omega0=None,
                 cut_ratio=nrgspectral._worst_cut(r.cut_ratio for r in res),
                 su2=all(r.su2 for r in res), kind=kind, Delta=gap,
                 background=back, keep_change=change)
-    for key in ("E_sub", "E_parity", "edge"):
+    for key in ("E_sub", "E_parity", "edge", "edges"):
         info[key] = [p[1][key] for p in per]
     info["subgap"] = [keyed(p[1]["subgap"]) for p in per]
     return es, keyed(out), info
 
 
-def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub):
+SPIN_STEP = {"zz": 0, "pm": 2, "mp": -2} # the change of 2S^z at w > 0
+
+
+def _spin_threshold(e, ground, step, gap, tol):
+    """(E, levels) of an operator that changes 2S^z by step, on the last
+    shell e of a chain in a field with a ground state of parity ground (its
+    states within tol): E the lowest state of the other parity from which one
+    quasiparticle, of 2S^z = +-1, leads to the final 2S^z, at most gap, and
+    levels the states of the parity ground with the final 2S^z."""
+    low = {lab[1] for lab, v in e.items()
+           if lab[1] % 2 == ground and len(v) and v[0] <= tol}
+    final = {m + step for m in low}
+    E = min([float(v[0]) for lab, v in e.items() if len(v)
+             and lab[1] % 2 != ground
+             and {lab[1] + 1, lab[1] - 1} & final] + [gap])
+    return E, np.sort(np.concatenate([np.zeros(0)] + [
+        v for lab, v in e.items() if lab[1] in final]))
+
+
+def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub,
+                        field=False):
     """The curves {(pair, component): A} of the results views ({pair:
     (result, prefix)}) of one chain of gapped_spin_spectrum, component zz,
     pm, mp or total, and the record of the chain: E_parity, E_sub, edge,
-    subgap and background."""
+    edges, subgap and background. field: whether the spins are in a field,
+    where each component has a threshold of its own (the labels are then
+    (Q, 2S^z))."""
     r = next(iter(views.values()))[0]
     e = r.levels[-1]
     low = {0: np.inf, 1: np.inf} # the lowest state of each parity
@@ -1592,11 +1649,15 @@ def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub):
     ground = min(low, key=low.get)
     Es = min(low[1 - ground], gap)
     edge = Es + gap
-    lev = np.sort(np.concatenate([v for lab, v in e.items()
-                                  if lab[1] % 2 == ground]))
-    lev = lev[lev < edge*(1.0 - nrgspectral.GAP_EDGE)]
     cut, tol = nrgspectral.zero_cut(r), 1e-3*gap
     w0 = float(r.omega_n[-1]) if omega0 is None else omega0
+    if field:
+        reach = {m: _spin_threshold(e, ground, m, gap, cut)
+                 for m in SPIN_STEP.values()}
+    else:
+        lev = np.sort(np.concatenate([v for lab, v in e.items()
+                                      if lab[1] % 2 == ground]))
+        reach = {m: (Es, lev) for m in SPIN_STEP.values()}
     curves, sub, loose, top = {}, {}, 0.0, 1e-300
     for comp, (om, wt, _) in {
             (p, c): x for p, (v, pre) in views.items()
@@ -1604,20 +1665,26 @@ def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub):
                                                 False).items()}.items():
         far = np.abs(om) >= cut # the elastic weight is in info
         om, wt = om[far], wt[far]
-        a = np.abs(om)
-        out = a >= edge*(1.0 - nrgspectral.GAP_EDGE)
-        x = np.maximum(a[out] - Es, gap)
-        A = np.zeros(len(es))
+        A, stray = np.zeros(len(es)), 0.0
+        near = np.zeros(len(om), dtype=bool)
         for s in (1.0, -1.0): # each side in the energy of its quasiparticle
-            sel = np.sign(om[out]) == s
-            A += np.where(s*es > edge, _continuum_density(
-                es - s*Es, np.sqrt((x[sel] - gap)*(x[sel] + gap)),
-                np.full(int(np.sum(sel)), s), wt[out][sel], gap, b, w0), 0.0)
-        near = (np.min(np.abs(a[~out][:, None] - lev[None, :]), axis=1) < tol
-                if len(lev) else np.zeros(int(np.sum(~out)), dtype=bool))
-        loose = max(loose, float(np.sum(np.abs(wt[~out][~near]))))
+            # a pole at -w is the adjoint operator at w
+            Ec, lev = reach[int(s)*SPIN_STEP[comp[1]]]
+            below = (Ec + gap)*(1.0 - nrgspectral.GAP_EDGE)
+            sel = (np.sign(om) == s) & (np.abs(om) >= below)
+            x = np.maximum(np.abs(om[sel]) - Ec, gap)
+            A += np.where(s*es > Ec + gap, _continuum_density(
+                es - s*Ec, np.sqrt((x - gap)*(x + gap)),
+                np.full(len(x), s), wt[sel], gap, b, w0), 0.0)
+            sel = (np.sign(om) == s) & (np.abs(om) < below)
+            lev = lev[lev < below]
+            if len(lev) and np.any(sel): # on a bound state of that parity
+                near[sel] = np.min(np.abs(np.abs(om[sel])[:, None]
+                                          - lev[None, :]), axis=1) < tol
+            stray += float(np.sum(np.abs(wt[sel & ~near])))
+        loose = max(loose, stray)
         top = max(top, float(np.sum(np.abs(wt))))
-        line = _merged(om[~out][near], wt[~out][near], tol)
+        line = _merged(om[near], wt[near], tol)
         sub[comp] = line
         if delta_sub is not None and len(line[0]):
             A = A + (delta_sub/np.pi/((es[:, None] - line[0][None, :])**2
@@ -1626,8 +1693,10 @@ def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub):
     for p in views:
         curves[p, "total"] = curves[p, "zz"] + 0.5*(curves[p, "pm"]
                                                     + curves[p, "mp"])
+    edges = {c: reach[m][0] + gap for c, m in SPIN_STEP.items()}
+    edges["total"] = min(edges.values())
     return curves, dict(E_parity=low[1] - low[0], E_sub=Es, edge=edge,
-                        subgap=sub, background=loose/top)
+                        edges=edges, subgap=sub, background=loose/top)
 
 
 @capabilities.experimental("stm.nrg_pairing")

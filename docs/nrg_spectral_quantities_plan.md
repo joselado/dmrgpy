@@ -31,7 +31,7 @@ design read first, as section 8 said. Of the superconductor (item 6), the
 spin spectra of a spin cluster at T = 0 were built on 2026-12-26
 (`spin_spectrum(Delta=)`, `spin_correlations(Delta=)`,
 `docs/development.md`); the pair spectra, fermionic clusters and T > 0 are
-not, and nobody but its author has read that design. Section 9 holds the decisions on the open defaults.
+not. A second reader derived the design on 2026-12-26. Section 9 holds the decisions on the open defaults.
 
 ## 1. What exists
 
@@ -261,7 +261,8 @@ already in `kondoscreening.py`.
 4. The orbital pseudospin (item 4).
 5. Even operators on the hand-over shell of `nrgmps`, for long chains
    (the second step of item 2).
-6. The superconductor (item 6).
+6. The superconductor (item 6). Open: a large `omega0` puts a false peak at
+   the edge, and stray weight below the edge enters `info["static"]`.
 
 ## 9. Decisions of 2026-12-20
 

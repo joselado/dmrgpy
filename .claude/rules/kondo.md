@@ -468,6 +468,11 @@ below.
   14 sites (`::test_the_parities_of_spins_on_one_superconductor`,
   `::test_task_on_a_chain_of_spins_on_one_superconductor`,
   `::test_two_spins_between_superconductors_on_task`).
+- The continuum of an operator on a gapped bath begins at the lowest state of
+  the other parity that its quantum numbers allow, plus Delta. In a field S^+
+  and S^- therefore have thresholds of their own
+  (`nrgpairing._spin_threshold`); do NOT put them back on E_sub + Delta
+  (`::test_the_threshold_of_a_spin_in_a_field_on_a_superconductor`).
 
 ## The notes in full
 
