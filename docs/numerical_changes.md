@@ -7906,8 +7906,8 @@ the spin does not reach.
 
 - `get_dynamical_correlator(T=)` with `submode="CVM"`, `"CVM_explicit"` and
   `"KPM"` (and `"ED"`, `"INV"` on ED), `get_gr(T=)`, `get_distribution(T=)`,
-  `get_distribution_moments(T=)` and `evolution_DC(T=)` take a non-Hermitian
-  $H$, on ED, v3 and `"python"`. They raised. The correlator is the sum over
+  `get_distribution_moments(T=)`, `get_spectral_function(T=)` and
+  `evolution_DC(T=)` take a non-Hermitian $H$, on ED, v3 and `"python"`. They raised. The correlator is the sum over
   left and right eigenstates with the weights $e^{-E_n/T}/Z$, whose limit
   $T\to0$ has the left ground state as bra.
 - `evolve_and_measure(T=)` and `evolution_ABA(T=)` start from the thermal state

@@ -388,16 +388,17 @@ def _gr_ed_biorthogonal(self,es,delta,A,B):
             - resolvent(b,a,-es-1j*delta))/np.vdot(vl,vr)
 
 
-def _paired_chain(self,psil,psir):
+def _paired_chain(self,psil,psir,version=None):
     """The states |R> and |L> as one state of the chain with one spin 1/2
     more, |W> = |R>|up> + |L>|dn>, and that chain. An operator B P with P
     the projection on up gives B|R>|up>, and A^dagger S+ gives
     A^dagger|L>|up>, so <L|A f(H) B|R> is an element of f(H) on |W> alone,
-    the form that the session's resolvent_correlator takes."""
+    the form that the session's resolvent_correlator takes. The chain is on
+    the backend version, or on that of self."""
     from . import mpsinterop
     from .manybodychain import Many_Body_Chain
     out = Many_Body_Chain(list(self.sites)+[2],
-                          itensor_version=self.itensor_version)
+                          itensor_version=version or self.itensor_version)
     for name in ("maxm","cutoff","mpomaxm","verbose","compress_method",
                  "nsweeps","noise"):
         setattr(out,name,getattr(self,name))

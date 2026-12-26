@@ -13440,6 +13440,8 @@ right ground state, so they do not join, as the averages. The two states go to
 the methods as one, $|W\rangle=|R\rangle|\uparrow\rangle+|L\rangle|\downarrow\rangle$
 on a chain with one spin 1/2 more (`nh_pair`, the construction of
 `fermionchain._paired_chain`), where $\langle L|X|R\rangle=\langle W|XS^-|W\rangle$.
+The resolvent of a v3 chain runs on a `"python"` chain, whose sweeps use the
+charge blocks of $\mathcal L$.
 A quench evolves W under h, so $\rho(t)=e^{-iht}\rho\,e^{ih^\dagger t}$, with its
 trace kept. On ED `edtk/nhthermal.py` sums over the eigenstates of the symmetry
 blocks, and solves a Sylvester equation in the Schur basis for a block next to an

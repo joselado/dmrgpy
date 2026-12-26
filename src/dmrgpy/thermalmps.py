@@ -441,13 +441,16 @@ def _own_settings(self, doubled, wf):
     return chain, chain.import_mps(wf)
 
 
-def nh_pair(self, T):
+def nh_pair(self, T, resolvent=False):
     """(chain, W, overlap) of a chain with a non-Hermitian H: the doubled
     chain with one spin 1/2 more, |W> = |R>|up> + |L>|dn> of thermal_pair on
-    it, and <L|R>"""
+    it, and <L|R>. With resolvent=True a chain on v3 gives a "python" one,
+    whose sweeps run on the charge blocks of H - H^T. On v3 they are dense,
+    with a GMRES of many products for each pair of sites."""
     from .fermionchain import _paired_chain
     doubled, L, R = thermal_pair(self, T)
-    chain, W = _paired_chain(doubled, L, R)
+    version = "python" if resolvent and self.itensor_version == 3 else None
+    chain, W = _paired_chain(doubled, L, R, version)
     _copy_settings(self, chain)
     return chain, W, L.dot(R)
 
@@ -501,7 +504,7 @@ def nh_correlator(self, A, B, T, submode, delta=1e-1,
         L = L*(1.0/np.conj(L.dot(R)))
         return es, nhkpm_curve(chain, 0.0, L, R, (A, B), delta, es, E_max, n,
                                kernel)
-    chain, W, overlap = nh_pair(self, T)
+    chain, W, overlap = nh_pair(self, T, resolvent=True)
     chain.set_hamiltonian(X)
     from .mpsalgebra import push_sweep_params
     push_sweep_params(chain)
@@ -516,7 +519,7 @@ def nh_green_function(self, es, delta, A, B, T):
     from .fermionchain import _gr_dmrg
     from .multioperatortk.staticoperator import symbolic
     X = _difference(self, symbolic(self.hamiltonian), "get_gr")
-    chain, W, overlap = nh_pair(self, T)
+    chain, W, overlap = nh_pair(self, T, resolvent=True)
     chain.set_hamiltonian(X)
     return _gr_dmrg(chain, es, delta, doubled_operator(A),
                     doubled_operator(B), e0=0.0, pair=(chain, W))/overlap
@@ -733,6 +736,9 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     -1: the thermal correlators that a spectral function is made of"""
     if self.get_mode(mode=mode) == "ED":
         kwargs.setdefault("submode", "ED")
+    elif not self.is_hermitian(_thermal_hamiltonian(self)):
+        # the KPM of such an H is a density in the complex plane
+        kwargs.setdefault("submode", "CVM")
     es, out = np.asarray(es, dtype=float), []
     for A, B, s in parts:
         x = es if s > 0 else -es[::-1]

@@ -218,10 +218,12 @@ $[(z-T)^{-1}]_{ij}$ at every temperature:
 
 ```python
 w, d = fc.get_dynamical_correlator(name=(fc.N[0], fc.N[0]), submode="CVM",
-                                   T=0.5, delta=0.3, es=omegas)
+                                   T=0.5, delta=0.3, es=omegas, mode="ED")
 ```
 
-For $T\to0$ the bra is the left ground state, as in `get_gr`.
+For $T\to0$ the bra is the left ground state, as in `get_gr`. With
+`mode="DMRG"` each frequency is two linear solves on a chain of twice the
+length, and a smaller `fc.cvm_maxm` makes them faster.
 
 ## Calls of the other pages
 
