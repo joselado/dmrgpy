@@ -105,6 +105,26 @@ def test_two_leads_with_no_exchange_between_their_spins():
     assert np.max(np.abs(two - one)) < 0.04*np.max(one)
 
 
+def test_two_leads_of_different_gap():
+    """A spin on the lead of the larger gap, with Js = 0 to a second one: its
+    YSR line lies above the smaller gap, and it is the line of the spin
+    alone, in the list and in the curve."""
+    kw = dict(Lambda=4.0, mesh="zp", itensor_version="python")
+    es = np.linspace(-0.16, 0.16, 81)
+    run = dict(submode="NRG", nz=1, keep_check=False, return_poles=True)
+    _, a, one = ysr.get_stm_spectrum(ysr.spin_chain_on_metal(
+        1, 4, site=[0], JK=0.4, z=0.25, Delta=0.06, **kw), es, **run)
+    fc = ysr.spin_chain_on_metal(2, 4, site=[0, 1], JK=[0.2, 0.4], Js=0.0,
+                                 Delta=[0.02, 0.06], **kw)
+    _, b, two = ysr.get_stm_spectrum(fc, es, imp=fc.impurities[1], **run)
+    ref, sub = one["subgap"][0], two["subgap"][0]
+    assert 0.02 < ref["omega"][-1] < 0.06
+    near = np.abs(np.abs(sub["omega"]) - ref["omega"][-1]) < 5e-4
+    assert np.sum(sub["weight"][near]) == pytest.approx(
+        np.sum(ref["weight"]), rel=0.03)
+    assert np.max(np.abs(a - b)) < 0.05*np.max(a)
+
+
 def test_a_normal_lead_next_to_a_superconducting_one():
     """With every state kept and the whole chains, the route of a metal is
     the exact spectrum of a chain between a normal and a superconducting
