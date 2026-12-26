@@ -4196,7 +4196,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
 In this section we will now see the second route to the non-Hermitian
 ground pair, `nh_gs_method="filter"`, on `itensor_version=3` and
 `"python"`. It is experimental (row `nh.filter`), and the default stays
-`"imaginary_time"`. `julia_live` raises `NotImplementedError`.
+`"imaginary_time"`. On `julia_live` it runs on a copy
+of the chain on `"python"` (`mpsjulialive/twin.py`), with a warning, and the
+pair comes back to the chain.
 
 The question is the same as for imaginary time: how do we project a
 random state onto the level of smallest real part of a general
@@ -10259,7 +10261,8 @@ store: `fc.wilson_chain = (eps, t)` and `fc.wilson_params` (Lambda, D, z,
 mesh), both added for this route, `fc.J_chain`, `fc.Js`, `fc.B_imp` and
 `fc.tip_spin`. A chain built with `wilson=` by hand has no
 `wilson_params` and takes `nz=1` only. Backends: "python" and 3 (the
-export and the sector solve); `julia_live` raises.
+export and the sector solve); a `julia_live` chain is copied to "python", with
+a warning (`twin.session_chain`).
 
 `head="exact"` on spins 1/2 with one Wilson chain is
 `nrgspectral.spin_cluster_shell`. Every other normal chain of ysr goes to
@@ -10309,8 +10312,8 @@ the Wilson site k0 through `nrgmps.Export`, and `tail_poles` and
 `head_tail_poles` run the tail, with TASK on the head above the
 hand-over. `cluster_poles` and `cluster_didv` are the public calls,
 parallel to `impurity_poles` and `impurity_didv`. Backends: v3 and
-"python", which have sectors; v2 and julia_live are refused with a
-ValueError before the chain is built. The forward pass of the tail can
+"python"; `julia_live` takes "python" with a warning, and v2, with no sectors,
+is refused before the chain is built. The forward pass of the tail can
 run on a device: `spectral_poles(device=)` and `iterate(device=)` take
 the object of `nrgdevice.get_device` (PyTorch, "torch" or "torch:cpu",
 float64), which does the eigh of the blocks, the products of `_carry`

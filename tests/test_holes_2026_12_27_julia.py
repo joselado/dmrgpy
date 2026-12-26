@@ -246,6 +246,38 @@ def test_slowest_decay_of_a_lindbladian(backend):
     assert lam[1].real == pytest.approx(exact[1].real, abs=1e-4)
 
 
+# -- the routes on a copy of the chain on "python" ---------------------------
+
+@JL
+def test_filter_of_a_non_hermitian_ground_state(backend):
+    """The energy and the state come back to the chain"""
+    out = []
+    for b in (backend, "ED"):
+        sc, h = lossy(b)
+        sc.set_hamiltonian(h + 0.3*sc.Sx[0])
+        if b != "ED": sc.nh_gs_method = "filter"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out.append([sc.gs_energy(), sc.vev(sc.Sz[0]), sc.vev(sc.Sx[2])])
+    assert np.array(out[0]) == pytest.approx(np.array(out[1]), abs=1e-5)
+
+
+@JL
+def test_filtered_kpm_is_that_of_python(backend):
+    out = []
+    for b in (backend, "python"):
+        sc, _ = lossy(backend, n=6)
+        sc.kpm_energy_truncate, sc.kpm_scale = True, 0.3
+        if b == "python": sc.setup_python()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out.append(sc.get_dynamical_correlator(
+                name=(sc.Sz[2], sc.Sz[2]), es=np.linspace(0., 2., 41),
+                delta=0.15)[1])
+    assert np.max(np.abs(out[1])) > 1e-2
+    assert np.max(np.abs(out[0] - out[1])) < 1e-3*np.max(np.abs(out[1]))
+
+
 # -- the start of a solve in a sector ----------------------------------------
 
 @JL

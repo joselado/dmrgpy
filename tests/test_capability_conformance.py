@@ -807,6 +807,8 @@ KNOWN_DISAGREEMENTS = {
         "2.8e-2 off ED (12% of the peak) at the default kpm_scale; v3 and "
         "\"python\" agree with each other. The open "
         "docs/known_issue_kpm_energy_truncation_window.md",
+    ("dynamical.kpm_energy_truncate", "julia_live"):
+        "the copy on \"python\", see there",
 }
 # ("correlator.four_point.full", "julia_live") was here with 2.5e-3 on
 # entries that are zero in ED: the ground state itself had not converged,

@@ -99,7 +99,6 @@ class Capability:
 
 _Y, _P, _N, _A, _U = YES, PARTIAL, NO, NA, UNTESTED
 _ALL = (_Y, _Y, _Y)
-_NO_JULIA = (_Y, _Y, _N)
 
 # The rows that existed on 2026-12-01, when the validation gate was
 # introduced. A new row does NOT go in here: it goes in _ROWS_SINCE_GATE.
@@ -168,7 +167,7 @@ _ROWS_BEFORE_GATE = (
     Capability("evolution.complex_time", 3, _ALL),
     # 4. Dynamical correlators
     Capability("dynamical.kpm", 4, _ALL, ("get_dynamical_correlator",)),
-    Capability("dynamical.kpm_energy_truncate", 4, _NO_JULIA,
+    Capability("dynamical.kpm_energy_truncate", 4, (_Y, _Y, _P),
                experimental=True),
     Capability("dynamical.kpm_non_hermitian", 4, _ALL),
     Capability("dynamical.cvm", 4, _ALL),
@@ -188,7 +187,7 @@ _ROWS_BEFORE_GATE = (
                ("get_spectral_function", "get_spin_spectral_function")),
     Capability("dynamical.task", 4, _ALL),
     Capability("kondo.third_order", 4, _ALL, ("get_kondo_spectrum",)),
-    Capability("stm.nrg", 4, _NO_JULIA, experimental=True,
+    Capability("stm.nrg", 4, (_Y, _Y, _P), experimental=True,
                # adaptive broadening of the spin route (2026-12-20)
                gate=("tests/test_nrg_adaptive_slopes.py::"
                      "test_slopes_of_a_kondo_coupled_heisenberg_cluster_"
@@ -278,9 +277,9 @@ _ROWS_SINCE_GATE = (
     # 1. The non-Hermitian ground state by a restarted Chebyshev filter on
     # an ellipse, applied by sketched sums (nhfilter.py), reached by the
     # setting nh_gs_method="filter" (2026-12-18). Experimental until its
-    # gate is read by the author. julia_live raises: the route needs the
-    # sketched sums of a session.
-    Capability("nh.filter", 1, _NO_JULIA, experimental=True),
+    # gate is read by the author. On julia_live it runs on a copy of the
+    # chain on "python" (mpsjulialive/twin.py).
+    Capability("nh.filter", 1, (_Y, _Y, _P), experimental=True),
     # 4. The many-body density of states (manybodydos.py): KPM on one
     # fixed Chebyshev axis, the exact trace by purification on a doubled
     # chain for a spin chain and random MPS elsewhere, with the doubling
@@ -591,10 +590,11 @@ _ROWS_SINCE_GATE = (
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
-    # sectors, so v3 and "python"; julia_live and v2 are refused. Checked
+    # sectors, so v3 and "python"; julia_live solves on a "python" copy
+    # and says so, v2 is refused. Checked
     # against the exact-shell route on two clusters and both backends;
     # no test compares v3 with "python" at a larger size yet.
-    Capability("stm.nrg_cluster_mps", 4, _NO_JULIA,
+    Capability("stm.nrg_cluster_mps", 4, (_Y, _Y, _P),
                functions=("nrgclustermps:cluster_head_chain",
                           "nrgclustermps:charge_scan",
                           "nrgclustermps:tail_poles",

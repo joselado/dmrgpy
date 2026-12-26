@@ -207,11 +207,9 @@ def test_cluster_didv_info_and_its_scatter(monkeypatch):
     assert info["converged"] is False
 
 
-@pytest.mark.parametrize("version", [2, "julia_live"])
-def test_backends_without_the_route_raise_not_implemented(version):
-    """v2 and julia_live have no sectors on this route: the "no" cells of
-    the capability row stm.nrg_cluster_mps, which raise the table's
-    refusal, NotImplementedError, before the head chain is built."""
-    kw = dict(KW, itensor_version=version)
-    with pytest.raises(NotImplementedError, match="\"python\" or 3"):
+def test_v2_raises_not_implemented():
+    """v2 has no sectors: NotImplementedError before the head chain is
+    built."""
+    kw = dict(KW, itensor_version=2)
+    with pytest.raises(NotImplementedError, match="\"python\", 3"):
         nrgclustermps.cluster_poles(_never, V, GAMMA, TIPS, **kw)

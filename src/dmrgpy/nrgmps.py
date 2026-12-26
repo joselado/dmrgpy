@@ -113,6 +113,8 @@ def head_state(fc, Nf=None, Sz=None):
     Nf="auto", the default there, solves Nf = n0 - 1, n0 and n0 + 1
     (n0 the number of sites) and keeps the lowest. Returns (chain, E0)."""
     from . import ysr
+    from .mpsjulialive.twin import session_chain
+    fc = session_chain(fc, "The DMRG head of the NRG")
     if fc.itensor_version not in ("python", 3):
         raise NotImplementedError("nrgmps: itensor_version=\"python\" or 3, "
                                   "got %r" % (fc.itensor_version,))
@@ -182,6 +184,8 @@ class Export(object):
     def __init__(self, fc, pad_bonds=None):
         from . import taskdmrg
         from .pyitensor import task, backend
+        from .mpsjulialive.twin import session_chain
+        fc = session_chain(fc, "The DMRG head of the NRG")
         if fc.itensor_version not in ("python", 3):
             raise NotImplementedError("nrgmps: itensor_version=\"python\" or "
                                       "3, got %r" % (fc.itensor_version,))
@@ -1171,6 +1175,8 @@ def lost_wilson_bonds(fc):
     ns, wil = _layout(fc)
     if len(wil) < 3:
         return []
+    from .mpsjulialive.twin import session_chain
+    fc = session_chain(fc, "The DMRG head of the NRG")
     s = fc._session
     terms = fc.hamiltonian.to_terms()
     if fc.itensor_version == "python":
@@ -1318,6 +1324,8 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     import warnings
     from .ysr import check_built_hamiltonian, tunneling_operators
     from .ysrtk import zaverage
+    from .mpsjulialive.twin import session_chain
+    fc = session_chain(fc, "The DMRG head of the NRG")
     if fc.itensor_version not in ("python", 3):
         raise NotImplementedError("head_tail_poles: itensor_version=\"python\""
                                   " or 3, got %r" % (fc.itensor_version,))

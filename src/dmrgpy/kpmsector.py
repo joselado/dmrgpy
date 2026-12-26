@@ -149,6 +149,13 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1,
             "the conserved charge in a sector needs a Hermitian "
             "Hamiltonian")
     n_scale = check_call(self, mode, delta, kwargs)
+    if self.kpm_energy_truncate and self.itensor_version == "julia_live":
+        from .mpsjulialive.twin import python_twin
+        twin = python_twin(self, "kpm_energy_truncate=True")
+        out = dynamical_correlator(twin, mode, name, chans, delta, es, kernel,
+                                   hodc_order, hodc_eta)
+        self.kpm_window_certificate = twin.kpm_window_certificate
+        return out
     names, pairs = chans
     es = np.asarray(es, dtype=float)
     e0, state = _reference_state(self, mode)
@@ -190,6 +197,12 @@ def moments(self, mode, chans, delta=1e-1, **kwargs):
             "get_dynamical_correlator_moments: a pair that changes the "
             "conserved charge needs a Hermitian Hamiltonian")
     n_scale = check_call(self, mode, delta, kwargs)
+    if self.kpm_energy_truncate and self.itensor_version == "julia_live":
+        from .mpsjulialive.twin import python_twin
+        twin = python_twin(self, "kpm_energy_truncate=True")
+        out = moments(twin, mode, chans, delta)
+        self.kpm_window_certificate = twin.kpm_window_certificate
+        return out
     A, B, dq = pairs[0]
     e0, state = _reference_state(self, mode)
     out = charged_moments(self, mode, names, A, B, dq, e0, state, delta,
