@@ -346,6 +346,9 @@ def test_steady_state_of_electrons_in_a_sector(version):
     for O, dense in zip(ops, Os):
         assert lc.steady_state_vev(O) == pytest.approx(
             np.trace(dense @ rho), abs=1e-4)
+    obs = lc.get_spectrum(mode="ED")[2]    # the flip leaves the sector
+    assert obs(ops[0] + c.Cdagup[0]*c.Cdn[0], 0) == pytest.approx(
+        np.trace(Os[0] @ rho), abs=1e-9)
 
 
 @pytest.mark.parametrize("mode, version", [("ED", "python"), ("DMRG", "python"),

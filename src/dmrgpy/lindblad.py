@@ -1525,7 +1525,8 @@ class Lindblad_Chain():
         them from a dense L up to algebra.maxsize entries of rho, and the nk
         slowest ones from a sparse L above (_sparse_modes)."""
         from .algebra import algebra
-        matrix = self._ed_matrix(full=self._sector() is None)
+        sector = self._sector()
+        matrix = self._ed_matrix(full=sector is None)
         L = self._superoperator(matrix)
         D = int(round(np.sqrt(L.shape[0])))
         if D * D <= algebra.maxsize:
@@ -1541,9 +1542,16 @@ class Lindblad_Chain():
         self._steady = ("ED", V[:, 0].reshape(D, D)/np.trace(
             V[:, 0].reshape(D, D)), None)
 
+        def element(O):
+            """O between the states of the sector, also when it leaves it"""
+            if sector is None:
+                return matrix(O)
+            cols = self.chain.get_ED_obj()._sector_cols
+            return self._ed_matrix()(O)[cols][:, cols]
+
         def obs(O, k):
             R = V[:, k].reshape(D, D)
-            value = np.sum((matrix(O) @ R).diagonal())
+            value = np.sum((element(O) @ R).diagonal())
             return value / np.trace(R) if k == 0 else value
         return lam, res, obs
 

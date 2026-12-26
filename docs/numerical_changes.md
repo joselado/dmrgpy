@@ -7521,7 +7521,8 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   non-Hermitian H on v3 and `"python"`, by the steps of `exponential()`. They
   raised ValueError. With `mode="ED"` a start without weight on the lowest
   level was continued with the eigenvectors of a Hermitian matrix, also for a
-  non-Hermitian H, so its values at long times were wrong.
+  non-Hermitian H, so its values at long times were wrong (by 0.08 in <Sz> at
+  tau=40 on 5 spins).
 - `metts_vev` and `metts_dynamical_correlator` of a chain of 2 sites on v3 run
   on `"python"`, with a warning. They raised NotImplementedError.
 - `Lindblad_Chain.get_spectrum` and `steady_state_vev` on DMRG follow the
@@ -7530,6 +7531,8 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   of all the sectors, with a warning. When a jump leaves the sector, ED takes
   the full space too; it raised. `start=` works for electrons, and keeps every
   conserved charge that its two states share, not the sum of the state indices.
+  On ED the averages of `get_spectrum` in a sector take an operator that leaves
+  it, as on DMRG.
 - `evolve_and_measure` and `evolution_ABA` with `T>0` take a non-Hermitian
   `h=`, with the trace of the density matrix kept at its first value, as the
   norm of the state at T=0. They raised.
