@@ -62,9 +62,10 @@ in between.
 - `ysr.anderson_spin_chain(1, n, ed=..., U=..., tD=..., Delta=...)` in the
   place of `kondo_chain` is an Anderson level on the superconductor.
 - `ysr.spin_chain_on_metal(ns, n, site=[k], Delta=...)` is a chain of spins
-  with one of them on a superconductor. `r["E_ysr"]` is
-  then the difference between the lowest energies with an even and an odd
-  number of electrons in the superconductor.
+  with one of them on a superconductor, and
+  `ysr.anderson_spin_chain(ns, n, site=k, Delta=...)` has an Anderson level
+  there. `r["E_ysr"]` is then the difference between the lowest energies with
+  an even and an odd number of electrons in the superconductor.
 - `nrestart`: in `subgap_energies`, the number of DMRG solves per sector,
   of which the lowest is kept; a warning names it when
   $|E_{\text{odd}} - E_{\text{even}}|$ is above the quasiparticle gap.

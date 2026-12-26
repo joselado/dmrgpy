@@ -7535,3 +7535,6 @@ ran before has changed.
   They raised a `ValueError`, and still do for `shared=`.
 - `nrgpairing.pairing_spectrum`, `pairing_poles` and `routeb_poles` take `S`
   and `Dz`, one value or one per spin. They held spins 1/2 only.
+- `ysr.get_stm_spectrum(submode="TASK")` takes a chain of spins with a single
+  superconducting lead, in both orders, and the sector tools take one Anderson
+  level in such a chain. Both raised a `ValueError`.

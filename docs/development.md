@@ -11126,8 +11126,8 @@ the NRG route reads them, and it takes one chain with no pairing). `subgap_energ
 `paritystate.parity_ground_state` assume one impurity on the first
 sites, `ni = 2*fc.spin` of them, and seed and check the charge there.
 Since 2026-12-26 they also take a chain of spins on one superconductor
-(`ysr.one_superconductor`: one lead under one spin), where the total parity
-is the only one. There they seed and check the charge on `fc.penalized`, and
+(`ysr.one_superconductor`: one lead under one spin or one level), where the
+total parity is the only one. There they seed and check the charge on `fc.penalized`, and
 the hopping of the seed goes to `fc.bath_sites[0][0]`. Two spins with
 `shared=` are refused: the sector solve on their two channels stops in a
 local minimum that depends on the start, 3e-3 apart on 14 sites.
@@ -11162,6 +11162,11 @@ stops moving: below 7e-5 of the peak off ED, where 3 rounds left up to 7e-3.
 It checks the missing weight, and an elastic weight above
 `paritystate.MIXTURE_TOL` warns, since it means a mixture of two parities.
 `stm_poles` and the surrogate route have no curve to stop on and still raise.
+With a single lead (`ysr.one_superconductor`) `get_stm_spectrum` runs TASK in
+both orders, also without `expand_bonds`, where it enlarges a tangent space in
+doubt by itself (`_remedy`). `stm_poles` does not, and raises there too: in a
+field its one-site space misses the final states where a spin away from the
+lead changes, 5e-3 of the peak on 2 spins, with the whole sum rule there.
 The same review found five older defects, fixed the same day. (1)
 `zaverage.stm_poles` skipped the several-bath TASK rules of
 `get_stm_spectrum` also at Delta = 0; both now call

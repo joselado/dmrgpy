@@ -42,6 +42,14 @@ GAPPED = {
 }
 
 
+def poles_of_chain(fc, tip=0, **kwargs):
+    """The NRG on the Wilson chains of fc itself, with every state kept."""
+    model = metalnrg.Metal(fc)
+    model.hand = getattr(fc, "lead_chains", [fc.wilson_chain])
+    return nrgpairing._metal_poles(model, 0.0, tip=tip, keep=None,
+                                   check=False, **kwargs)
+
+
 @pytest.mark.parametrize("case", GAPPED)
 def test_a_gapped_start_shell_against_dense_ed(case):
     """With every state kept, the NRG on the superconducting leads of fc is
@@ -185,6 +193,9 @@ def test_a_warm_sample_against_ed(version, case):
                                       nkry=20, order=order, p_cut=1e-6,
                                       **kw)[1]
         assert np.max(np.abs(d - ed)) < 1e-6*np.max(np.abs(ed))
+
+
+H = 4.135667696e-6 # eV/GHz
 
 
 def test_esr_krylov_with_a_drive_on_two_sites():
@@ -427,3 +438,36 @@ def test_the_stm_spectrum_of_larger_spins_on_a_superconductor(S, kw, T):
         assert info["su2"] == ("Dz" not in kw)
         r = sum(resolvent(*info["by_spin"][a]) for a in ("up", "dn"))
         assert np.max(np.abs(r - ref)) < 1e-10*np.max(np.abs(ref))
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_task_on_a_chain_of_spins_on_one_superconductor(version):
+    """TASK in the default order with a field against ED. The one-site
+    tangent space alone is 5e-3 of the peak off here, and TASK enlarges it."""
+    fc = ysr.spin_chain_on_metal(2, 3, site=[1], Js=0.3, JK=0.8, Delta=0.15,
+                                 B=0.1, Lambda=3.0, itensor_version=version)
+    fc.maxm, fc.nsweeps = 64, 16
+    es = np.linspace(-1.5, 1.5, 61)
+    c = ysr.get_stm_spectrum(fc, es, U=0.3, delta=0.05, submode="TASK")[1]
+    ref = ysr.get_stm_spectrum(fc, es, U=0.3, delta=0.05, mode="ED",
+                               submode="CVM")[1]
+    assert np.max(np.abs(c - ref)) < 1e-5*np.max(ref)
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_the_parities_of_a_chain_with_a_level_on_a_superconductor(version):
+    """An Anderson level above the Fermi energy next to a spin, where the
+    odd bath is the ground state, against ED."""
+    from dmrgpy.ysrtk import paritystate
+    fc = ysr.anderson_spin_chain(2, 4, site=1, ed=0.3, U=0.5, tD=0.3, Js=0.3,
+                                 Delta=0.15, Lambda=3.0,
+                                 itensor_version=version)
+    fc.maxm, fc.nsweeps = 64, 16
+    ed, r = ysr.subgap_energies(fc, mode="ED"), ysr.subgap_energies(fc)
+    for k in ("E_bath_even", "E_bath_odd"):
+        assert r[k] == pytest.approx(ed[k], abs=1e-8)
+    c, info = paritystate.parity_ground_state(fc)
+    e0 = fc.gs_energy(mode="ED")
+    assert info["E0"] == pytest.approx(e0, abs=1e-8)
+    assert np.real(c.vev(c.hamiltonian)) == pytest.approx(e0, abs=1e-8)
+    assert r["ground_state"] == "odd"

@@ -271,7 +271,9 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
 
     fc is a ysr.kondo_chain, one Anderson level on a superconductor
     (ysr.anderson_spin_chain(1, n, Delta=...)), several spins on one
-    superconductor (ysr.spin_chain_on_metal with one spin on it) or a surrogate.surrogate_kondo_chain.
+    superconductor (ysr.spin_chain_on_metal with one spin on it, or
+    ysr.anderson_spin_chain with one level) or a
+    surrogate.surrogate_kondo_chain.
     sectors are the 2Sz values solved (default_sectors: [0, 1] at Dz = B =
     0, otherwise every 2Sz that can hold the lowest state of a parity).
     Each sector is solved on its own copy, the lowest is kept (on a
@@ -299,8 +301,7 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
         raise ValueError("parity_ground_state takes one superconductor: on "
             "a chain of spin_chain_on_metal with several leads each lead "
             "keeps its own fermion parity, so a 2Sz sector alone does not "
-            "fix the state, and with shared= or an Anderson level it is not "
-            "reliable")
+            "fix the state, and with shared= it is not reliable")
     if getattr(fc, "Delta_sc", 0.0) == 0.0:
         raise ValueError("parity_ground_state needs a gap, Delta > 0: at "
             "Delta = 0 the particle number is conserved too, so an Sz "

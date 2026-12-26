@@ -311,10 +311,11 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
     mixture of the empty and the doubly occupied level).
 
     A spin_chain_on_metal of several spins on one superconductor (one spin
-    of the chain on it) is taken as well. Its two
-    parities are those of the bath, 2Sz - ns mod 2, and the result has
-    "E_bath_even" and "E_bath_odd" in place of E_free and E_screened, with
-    E_ysr = E_bath_even - E_bath_odd and "ground_state" "even" or "odd".
+    of the chain on it), or an anderson_spin_chain with one level, is taken
+    as well. Its two parities are those of the bath, 2Sz - ns mod 2 (a level
+    counted with one electron), and the result has "E_bath_even" and
+    "E_bath_odd" in place of E_free and E_screened, with E_ysr =
+    E_bath_even - E_bath_odd and "ground_state" "even" or "odd".
 
     For S=1/2 these are E_even (Sz=0, the screened singlet) and E_odd (Sz=1
     in 2*Sz units, the free doublet). For any S, E_even and E_odd are the
@@ -358,8 +359,8 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
         raise ValueError("subgap_energies is for one gapped bath: on a "
             "chain of spin_chain_on_metal with several leads each lead "
             "keeps its own fermion parity, so a 2Sz sector alone does not "
-            "fix the state, and with shared= or an Anderson level it is not "
-            "reliable. The exact NRG gives E_parity for spins on one "
+            "fix the state, and with shared= it is not reliable. The "
+            "exact NRG gives E_parity for spins on one "
             "superconductor (get_stm_spectrum(submode=\"NRG\", "
             "return_poles=True))")
     if hasattr(fc, "island"):
@@ -831,9 +832,10 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     a nonzero Delta the STM spectrum takes submode="NRG",
     get_stm_spectrum(mode="ED", submode="CVM") on a short chain, or
     submode="TASK" with expand_bonds=8, expand_rounds="auto" on a chain of
-    order="sides"; the other DMRG routes raise, also through
-    zaverage.stm_poles and surrogate.get_stm_spectrum (see
-    refuse_dmrg_on_paired_leads for the measurement). One spin with
+    order="sides", or plain submode="TASK" with one lead; the other DMRG
+    routes raise, also through zaverage.stm_poles and
+    surrogate.get_stm_spectrum (see refuse_dmrg_on_paired_leads for the
+    measurement). One spin with
     one lead, spin_chain_on_metal(1, n, site=[0]), is kondo_chain term for
     term and is not refused. D, Lambda and Delta per lead need
     site as a list, and wilson= by hand takes D and Lambda as numbers.
@@ -1446,14 +1448,13 @@ def on_metal_leads(fc):
 
 
 def one_superconductor(fc):
-    """True for a chain of on_metal_leads with one lead under one spin of
-    the chain. Only the total fermion parity is conserved there, so a 2Sz
-    sector fixes it. Anderson levels are left out, and so are two spins with
-    shared=: a sector solve on their two channels stops in a different local
+    """True for a chain of on_metal_leads with one lead under one spin (or
+    one Anderson level) of the chain. Only the total fermion parity is
+    conserved there, so a 2Sz sector fixes it. Two spins with shared= are
+    left out: a sector solve on their two channels stops in a different local
     minimum for each start (3e-3 apart on 14 sites, and maxm=100 above
     maxm=60)."""
-    return (on_metal_leads(fc) and not getattr(fc, "anderson", None)
-            and getattr(fc, "shared_metal", None) is None
+    return (on_metal_leads(fc) and getattr(fc, "shared_metal", None) is None
             and len(getattr(fc, "bath_sites", None) or ()) == 1)
 
 
@@ -1464,7 +1465,12 @@ def refuse_dmrg_on_paired_leads(fc, mode="DMRG", where="get_stm_spectrum",
     route that was not found right there. The one that was is TASK in
     order="sides" with its tangent space expanded until it converges
     (expanded, what get_stm_spectrum passes for expand_bonds= with
-    expand_rounds="auto"). Measured on 2 spins with 3 Wilson sites per
+    expand_rounds="auto"). With a single lead get_stm_spectrum passes it in
+    any order, also without expand_bonds, where TASK enlarges a space in
+    doubt by itself. stm_poles does not, and there the one-site space misses
+    the final states where a spin away from the lead changes too: 5e-3 of
+    the peak on 2 spins in a field, the same for every start, with the whole
+    sum rule there. Measured on 2 spins with 3 Wilson sites per
     lead: the linear order stops at an excited state 0.036 above the ground
     state in 9 of 12 solves on "python" and v3 (0.77 of the peak off ED),
     sides in none. Returns True on such a chain, where the caller checks
@@ -1473,13 +1479,14 @@ def refuse_dmrg_on_paired_leads(fc, mode="DMRG", where="get_stm_spectrum",
     if not (on_metal_leads(fc) and getattr(fc, "Delta_sc", 0.0) != 0.0
             and fc.get_mode(mode=mode) != "ED"):
         return False
-    if expanded and getattr(fc, "order", None) == "sides":
+    if expanded and (getattr(fc, "order", None) == "sides"
+                     or one_superconductor(fc)):
         return True
     raise ValueError("%s: the DMRG routes are not verified on a chain of "
         "spin_chain_on_metal with pairing, other than one spin or one level "
         "on one lead, except ysr.get_stm_spectrum with order=\"sides\" in "
-        "the builder and submode=\"TASK\", expand_bonds=8, "
-        "expand_rounds=\"auto\" (the "
+        "the builder (any order with one lead) and submode=\"TASK\", "
+        "expand_bonds=8, expand_rounds=\"auto\" (not needed with one lead; the "
         "linear order stops in an excited state, and the plain tangent "
         "space misses a part of the spectrum); submode=\"NRG\", or "
         "mode=\"ED\" with submode=\"CVM\" on a short chain, are the other "
@@ -1890,8 +1897,10 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
         return nrgmps.get_stm_spectrum(fc, es, U=U, q=q, **kwargs)
     from .pyitensor.task import auto_rounds
     paired = refuse_dmrg_on_paired_leads(fc, mode=mode, expanded=(
-        submode == "TASK" and kwargs.get("expand_bonds") is not None
-        and auto_rounds(kwargs.get("expand_rounds", 1))))
+        submode == "TASK" and (
+            auto_rounds(kwargs.get("expand_rounds", 1))
+            if kwargs.get("expand_bonds") is not None
+            else one_superconductor(fc) and not kwargs.get("pad_bonds"))))
     ed = fc.get_mode(mode=mode) == "ED"
     if ground_level not in (None, True, False):
         raise ValueError("ground_level must be None, True or False, got %r"
