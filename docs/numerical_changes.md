@@ -7538,6 +7538,14 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   norm of the state at T=0. They raised.
 - `timedependent.evolution_DC` takes `T=`, on ED, v3 and `"python"`. It raised
   TypeError.
+- `vev`, `get_density`, `get_magnetization` and `get_correlation_matrix` with
+  `T>0` take a non-Hermitian H on v3 and `"python"`, as on ED. They raised
+  NotImplementedError. `get_highorder_correlation_matrix(T=T)` takes one on ED
+  too.
+- The thermal averages on DMRG in a conserved sector warn when `maxm` is too
+  small, as they do without a sector. The estimate read the empty states that
+  the projection on the sector leaves, so it never warned: on 10 fermions at
+  half filling with T=0.5 t and `maxm=20` the averages are off by 3e-3.
 - `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
   ED by itself on one site or without a compiled extension.
 - `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that

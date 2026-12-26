@@ -400,3 +400,32 @@ def test_correlator_in_time_of_a_thermal_state(mode, version, sector):
     ref = [np.trace(rho @ A @ sla.expm(1j*t*H) @ B @ sla.expm(-1j*t*H))
            for t in ts]
     assert y == pytest.approx(np.array(ref), abs=1e-5)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("sector", [None, {"Nf": 2}])
+def test_thermal_averages_of_a_non_hermitian_hamiltonian(version, sector):
+    """Tr[e^{-H/T} O]/Tr e^{-H/T} of a non-reciprocal chain with a loss, from
+    the dense exponential, for one operator, its square and the matrix
+    <c_i^dag c_j>, which is not Hermitian"""
+    n, T = 4, 0.5
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c.set_hamiltonian(sum(
+        1.3*np.exp(0.3j)*c.Cdag[i]*c.C[i+1] + 0.7*np.exp(-0.3j)*c.Cdag[i+1]*c.C[i]
+        + 0.6*c.N[i]*c.N[i+1] for i in range(n - 1)) + 0.3j*c.N[1] + 5.0)
+    rho = sla.expm(-(_dense(c, c.hamiltonian) - 5.0*np.eye(2**n))/T)
+    if sector:
+        inside = np.isclose(np.diag(_dense(c, sum(c.N))), sector["Nf"])
+        rho = rho*np.outer(inside, inside)
+    rho /= np.trace(rho)
+    C = [_dense(c, x) for x in c.C]
+    exact = [[np.trace(rho @ a.conj().T @ b) for b in C] for a in C]
+    O = c.N[0] + c.Cdag[0]*c.C[2]
+    dense = _dense(c, O)
+    if sector:
+        c.set_conserved_sector(**sector)
+    assert c.vev(O, T=T) == pytest.approx(np.trace(rho @ dense), abs=1e-5)
+    assert c.vev(O, T=T, npow=2) == pytest.approx(
+        np.trace(rho @ dense @ dense), abs=1e-5)
+    assert c.get_correlation_matrix(T=T, mode="DMRG") == pytest.approx(
+        np.array(exact), abs=1e-5)

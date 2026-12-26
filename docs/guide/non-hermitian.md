@@ -231,10 +231,13 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
   the level with the smallest real part.
 - `get_dynamical_correlator` ([Dynamical correlators](dynamical-correlators.md)):
   with the submodes of [Dynamical correlators](#dynamical-correlators) above.
-- `vev(O, mode="ED", T=T)` and `get_correlation_matrix(T=T)`
-  ([Thermal averages](thermal-averages.md#exact-diagonalization)): the
-  full trace $\mathrm{Tr}\,[e^{-H/T}O]/\mathrm{Tr}\,e^{-H/T}$, on small
-  chains. For $T\to0$ it goes to $\langle\psi_L|O|\psi_R\rangle$, while
+- `vev(O, T=T)`, `get_density(T=T)` and `get_correlation_matrix(T=T)`
+  ([Thermal averages](thermal-averages.md)): the
+  full trace $\mathrm{Tr}\,[e^{-H/T}O]/\mathrm{Tr}\,e^{-H/T}$. On DMRG it is
+  $\langle L|O|R\rangle/\langle L|R\rangle$ with two purified states, one of
+  $H$ and one of $H^\dagger$. A warning gives the error when their overlap is
+  small, which happens at low $T$ and strong non-reciprocity. The averages are
+  complex, and `get_density` gives their real part. For $T\to0$ it goes to $\langle\psi_L|O|\psi_R\rangle$, while
   `T=0` gives the average in the right ground state, so the two do not
   join. [METTS](metts.md#metts) needs a Hermitian $H$.
 - `get_krylov_spectrum()`

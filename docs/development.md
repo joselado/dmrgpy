@@ -13214,12 +13214,25 @@ $e^{(E_{sector}-E_0)/T}$. `_projector` reads the charge of the physical sites
 by the sweep of `blocks._forward` and keeps the part of the sector, every
 `PROJECT_EVERY` Taylor steps.
 
-The certificate is `cut_weight`: at a bond that is full, the smallest Schmidt
-weight kept times the number of states, as an estimate of what was left out.
+The certificate is `cut_weight`: at a bond that is full, the `maxm`-th Schmidt
+weight times `maxm`, as an estimate of what was left out. The last weight does
+not serve, since the projection on a sector splits the states of a bond by
+charge and leaves more than `maxm` of them, the last ones empty.
 Above `CUT_TOL` the call warns naming `maxm`. The last state of a chain is
 kept in a weak dictionary, so a copy or a pickle does not carry it. Measured
 on six kinds of chain, the averages agree with the exact trace to 1e-5 or
 better at `maxm=80`.
+
+**A non-Hermitian H** (`thermal_pair`). Here
+$\mathrm{Tr}[e^{-H/T}O]=\langle L|O|R\rangle$ with $|R\rangle=e^{-H/2T}|I\rangle$
+and $|L\rangle=e^{-H^\dagger/2T}|I\rangle$, two evolutions. The steps are those of
+`anneal` with the band of `mpsalgebra.general_band`, which bounds the norm of H
+minus its center. The state $e^{-H/T}|I\rangle$ against $|I\rangle$ needs one
+evolution, but that overlap falls exponentially with the size. The certificate
+is the amplitude cut from the two states over their overlap: the errors are of
+first order here, where a Hermitian H gives second order. Spectra, the density
+matrix of a site and quenches still need the thermal state itself
+(`purified_state`), and refuse.
 
 **Spectra at T>0** (`thermal_correlator`). The purified state is a zero mode
 of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on

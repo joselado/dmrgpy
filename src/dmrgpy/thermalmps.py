@@ -8,6 +8,9 @@ average. |Psi> = e^{-H/(2T)}|I>, with H on the physical sites, has
 <Psi|O|Psi> = Tr[e^{-H/T} O]/Tr e^{-H/T}. The evolution is that of
 Thermal_Spin_Chain (thermal.anneal, thermal.anneal_implicit).
 
+The averages of a non-Hermitian H take two states, |R> = e^{-H/(2T)}|I> and
+|L> = e^{-H^dagger/(2T)}|I>, since Tr[e^{-H/T} O] = <L|O|R> (thermal_pair).
+
 The last purified state of a chain is kept, so several averages at one
 temperature cost one evolution.
 """
@@ -20,10 +23,11 @@ import numpy as np
 from . import capabilities
 from . import multioperator
 
-# {chain: (key, Hamiltonian, doubled chain, state)}. Not an attribute of the
-# chain, so that a copy or a pickle of it does not carry the state.
+# {chain: (key, Hamiltonian, doubled chain, state or (L, R))}. Not an attribute
+# of the chain, so that a copy or a pickle of it does not carry the state.
 _kept = weakref.WeakKeyDictionary()
-# {chain: (key, Hamiltonian, (emin, emax))}
+# {chain: (key, Hamiltonian, (emin, emax))}, or the general_band of a
+# non-Hermitian one
 _edges = weakref.WeakKeyDictionary()
 
 # Taylor steps between two projections on the sector. The weight that
@@ -32,6 +36,9 @@ PROJECT_EVERY = 4
 # The schmidt weight at the cut of a full bond above which the average is
 # warned, naming maxm.
 CUT_TOL = 1e-7
+# The error of the average of a non-Hermitian H above which it is warned: the
+# amplitude cut from |L> or |R> over their overlap.
+PAIR_TOL = 1e-3
 # Taylor applications per implicit solve above which the implicit grid is
 # taken (thermal.anneal_counts), by backend.
 IMPLICIT_RATIO = {3: 4.0, "python": 8.0}
@@ -117,8 +124,10 @@ def sector_projector(doubled, keys, target):
 
 def cut_weight(arrays, maxm):
     """The largest Schmidt weight at the cut of a bond that is full at maxm,
-    the smallest weight kept there times the number of states, 0 when no
-    bond is full. An estimate of what the bond dimension left out."""
+    the maxm-th weight there times maxm, 0 when no bond is full. An estimate
+    of what the bond dimension left out. The projection on a sector splits
+    the states of a bond by charge, so there are more than maxm of them and
+    the last ones carry nothing."""
     arrays = _left_gauge(arrays)
     X, worst = arrays[0], 0.0
     norm = np.linalg.norm(X)
@@ -126,7 +135,7 @@ def cut_weight(arrays, maxm):
         u, s, vh = np.linalg.svd(X.reshape(-1, X.shape[-1]),
                                  full_matrices=False)
         if len(s) >= maxm:
-            worst = max(worst, len(s)*float(s[-1]/norm)**2)
+            worst = max(worst, maxm*float(s[maxm-1]/norm)**2)
         X = np.tensordot(s[:, None]*vh, B, axes=(1, 0))
     return worst
 
@@ -135,18 +144,19 @@ def _band(self, h, key):
     kept = _edges.get(self)
     if kept is not None and kept[0] == key and kept[1] is self.hamiltonian:
         return kept[2]
+    from .mpsalgebra import general_band
     from .thermal import band_edges
     chain = self.clone()
     chain.set_conserved_sector()
-    edges = band_edges(chain, h)
+    edges = (band_edges if self.is_hermitian(h) else general_band)(chain, h)
     _edges[self] = (key, self.hamiltonian, edges)
     return edges
 
 
-def purified_state(self, T):
-    """(doubled chain, normalized purified state) of the chain at T"""
-    from . import groundstate, mpsinterop, thermal
-    from .manybodydos import _pairs
+def _thermal_hamiltonian(self):
+    """The Hamiltonian of the chain as a sum of operators, or why a thermal
+    average on DMRG cannot take it"""
+    from . import groundstate
     from .multioperatortk.staticoperator import symbolic
     groundstate.require_hamiltonian(self)
     if self.itensor_version not in (3, "python"):
@@ -159,15 +169,80 @@ def purified_state(self, T):
         raise capabilities.REFUSAL(
             "vev with T>0 on DMRG needs a Hamiltonian given as a sum of "
             "operators, not as an MPO")
-    if not self.is_hermitian(h):
-        raise capabilities.REFUSAL(
-            "vev with T>0 on DMRG needs a Hermitian Hamiltonian; use "
-            "mode=\"ED\"")
+    return h
+
+
+def _reusable(self, T):
+    """(key, what _kept holds for the chain at T with its settings, or None)"""
+    from . import groundstate
     solver = (self.itensor_version, groundstate.solver_key(self))
     key = (float(T), solver, self.compress_method)
     kept = _kept.get(self)
     if kept is not None and kept[0] == key and kept[1] is self.hamiltonian:
-        return kept[2], kept[3]
+        return key, kept[2:]
+    return key, None
+
+
+def thermal_pair(self, T):
+    """(doubled chain, L, R), normalized states with
+    <L|O|R>/<L|R> = Tr[e^{-H/T} O]/Tr e^{-H/T}. For a Hermitian H both are the
+    purified state. For a non-Hermitian H they are e^{-H^dagger/(2T)}|I> and
+    e^{-H/(2T)}|I>. A single state e^{-H/T}|I> against |I> would do too, but
+    their overlap falls exponentially with the size also for a Hermitian H,
+    where that of L and R is one."""
+    h = _thermal_hamiltonian(self)
+    if self.is_hermitian(h):
+        doubled, wf = purified_state(self, T)
+        return doubled, wf, wf
+    key, kept = _reusable(self, T)
+    if kept is not None:
+        return (kept[0], *kept[1])
+    from . import mpsinterop, thermal
+    from .manybodydos import _pairs
+    doubled = _doubled_chain(self)
+    start = mpsinterop.from_arrays(doubled, _pairs(self))
+    L = R = start
+    lost = 0.0
+    if np.isfinite(T):
+        width, center = _band(self, h, key[1])
+        project = _projector(self, doubled) if self.conserved_sector else None
+
+        def evolved(h, center):
+            # the norm of H - center bounds the step, not its levels
+            return thermal.anneal(doubled, doubled_operator(h), start, T,
+                                  erange=(-width/2, width/2), center=center,
+                                  step=1.0, project=project,
+                                  every=2*PROJECT_EVERY, verbose=False)
+        L = evolved(h.get_dagger(), np.conj(center))
+        R = evolved(h, center)
+        lost = max(cut_weight(doubled._session.mps_site_arrays(x.cpp_handle),
+                              self.maxm) for x in (L, R))
+    overlap = abs(L.dot(R))
+    if not np.sqrt(lost) <= PAIR_TOL*overlap or not overlap > 1e-6:
+        warnings.warn(
+            "thermal average of a non-Hermitian Hamiltonian on DMRG: the "
+            "error is about %.1e. The left and the right state have an "
+            "overlap of %.1e, and a weight of about %.1e is cut from them; "
+            "raise maxm (now %d) or T"
+            % (max(np.sqrt(lost), 1e-9)/max(overlap, 1e-300), overlap, lost,
+               self.maxm), ThermalTruncationWarning, stacklevel=5)
+    _kept[self] = (key, self.hamiltonian, doubled, (L, R))
+    return doubled, L, R
+
+
+def purified_state(self, T):
+    """(doubled chain, normalized purified state) of the chain at T"""
+    from . import mpsinterop, thermal
+    from .manybodydos import _pairs
+    h = _thermal_hamiltonian(self)
+    if not self.is_hermitian(h):
+        raise capabilities.REFUSAL(
+            "the thermal state on DMRG needs a Hermitian Hamiltonian here; a "
+            "non-Hermitian one has the averages vev(O, T=T)")
+    key, kept = _reusable(self, T)
+    if kept is not None:
+        return kept
+    solver = key[1]
     doubled = _doubled_chain(self)
     wf = mpsinterop.from_arrays(doubled, _pairs(self))
     if np.isfinite(T):
@@ -208,9 +283,17 @@ def thermal_vev(self, O, T, npow=1):
     T = float(T)
     if not T > 0.0:
         raise ValueError("vev: T must be positive, got T=%r" % T)
-    doubled, wf = purified_state(self, T)
     from . import vev
-    return vev.multi_vev(doubled, doubled_operator(O), wf=wf, npow=npow)
+    doubled, L, R = thermal_pair(self, T)
+    X = doubled_operator(O)
+    if L is R:
+        return vev.multi_vev(doubled, X, wf=R, npow=npow)
+    if npow == 0:
+        return 1.0
+    ket = R
+    for _ in range(npow - 1):
+        ket = doubled.applyoperator(X, ket)
+    return L.aMb(X, ket)/L.dot(R)
 
 
 def thermal_correlation_matrix(self, T, operators=None, basis="electron",
@@ -244,10 +327,14 @@ def thermal_correlation_matrix(self, T, operators=None, basis="electron",
 
 def thermal_overlaps(self, T, operators):
     """The matrix Tr[e^{-H/T} X_i^dagger X_j]/Tr e^{-H/T}"""
-    doubled, wf = purified_state(self, T)
+    doubled, L, R = thermal_pair(self, T)
     # each operator on the state, truncated like it, and their overlaps
-    xs = [doubled.applyoperator(doubled_operator(X), wf) for X in operators]
+    xs = [doubled.applyoperator(doubled_operator(X), R) for X in operators]
     n = len(xs)
+    if L is not R: # the matrix is not Hermitian
+        ys = [doubled.applyoperator(doubled_operator(X), L) for X in operators]
+        return np.array([[y.dot(x) for x in xs] for y in ys],
+                        dtype=np.complex128).reshape(n, n)/L.dot(R)
     out = np.zeros((n, n), dtype=np.complex128)
     for i in range(n):
         for j in range(i, n):
