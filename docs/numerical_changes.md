@@ -7523,3 +7523,5 @@ ran before has changed.
   spins 1/2 only.
 - `nrgthermo.kondo_nrg` takes `S` and `Dz`, for the entropy and the moment of
   a larger spin. It held a spin 1/2 only.
+- `nrgspectral.spin_spectrum` takes `Delta`, the gap of a superconductor, at
+  $T=0$. It was offered on a normal metal only.

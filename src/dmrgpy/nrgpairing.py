@@ -1440,6 +1440,191 @@ def pairing_spectrum(es, ns=1, n=None, site=None, Js=0.5, JK=0.2, Delta=0.1,
     return es, A
 
 
+SPIN_BINS = 10000 # bins per decade of |w| of gapped_spin_spectrum: the edge
+# of its continuum is known only after the run, so the mesh is fine
+# everywhere, and a bin next to the edge is sqrt(2/4343) = 0.02 Delta wide
+# in xi, the scale at which the chain stops
+SPIN_KEEP_TOL = 2e-2 # the change of its curve between keep and keep/2
+
+
+def gapped_spin_spectrum(es, Delta, ns=1, n=None, nz=8, b=0.3, omega0=None,
+                         Lambda=4.0, D=1.0, mesh="mean", T=0.0, kind="chi",
+                         su2="auto", delta_sub=None, keep=400,
+                         keep_check=True, every=False, **kwargs):
+    """nrgspectral.spin_spectrum, and with every=True spin_correlations,
+    with the gap Delta in the flat band, at T = 0, by the rotated frame of
+    Route A. The rotation mixes only the bath
+    orbitals and keeps the spin of each of them, so S^z and S^+ of a spin
+    are the same operators in both frames, and their spectrum is that of the
+    normal rotated chain: no mirror is needed.
+
+    A spin keeps the fermion parity. So the continuum of its spectrum begins
+    at E_sub + Delta, where E_sub is the lowest state of the other parity
+    (the subgap level of the STM spectrum, at most Delta): the spin moves the
+    system to that state and one quasiparticle. A pole at w is there a
+    quasiparticle of xi = sqrt((w - E_sub)^2 - Delta^2), and the log-Gaussian
+    kernel acts in that xi, so nothing leaks below the edge. The poles below
+    the edge are lines between bound states of one parity: a Zeeman or an
+    anisotropy splitting, or two spins. They are in info["subgap"], and
+    drawn as Lorentzians of half width delta_sub when it is given.
+
+    The keywords and the returns are those of the two functions, and with
+    every=True static, curie, elastic, A_z and the subgap of a twist are
+    keyed by the pair of spins as the curves are. info has no
+    comb, and holds E_sub and E_parity (E_odd - E_even) of each twist, edge
+    (E_sub + Delta of each twist), subgap ({component: (omega, weight)} of
+    each twist), background (the largest share of the weight below the edge
+    that is not on a level of the last shell, warned above INGAP_TOL) and
+    keep_change (the change of the curve at keep/2 over its peak, warned
+    above SPIN_KEEP_TOL; keep_check=False skips that run)."""
+    from .ysrtk.zaverage import twists
+    if T != 0.0:
+        raise ValueError("the spin spectrum with a gap is at T = 0, got T = "
+                         "%r" % (T,))
+    nrgspectral._check_kind(kind)
+    _refuse_slopes(kwargs, "spin_spectrum")
+    es, gap = np.asarray(es, dtype=float), abs(float(Delta))
+    wilson = kwargs.pop("wilson", None)
+    kwargs.setdefault("stop_omega", STOP_GAP*gap)
+    kwargs.setdefault("bins_per_decade", SPIN_BINS)
+    if wilson is not None:
+        n = len(wilson[0])
+    elif n is None:
+        n = nrgspectral._chain_length(kwargs["stop_omega"], Lambda, D)
+
+    def run(z, k):
+        eps, t = (wilson if wilson is not None else wilsonchain.wilson_chain(
+            n, Lambda=Lambda, band=(-D, D), z=z, mesh=mesh))
+        ec, t, _, _ = rotated_chain(eps, t, Delta, D=D)
+        with warnings.catch_warnings(): # its row warned already
+            warnings.simplefilter("ignore", capabilities.ExperimentalWarning)
+            return nrgspectral.chain_poles(
+                ns=ns, n=n, wilson=(ec, t), Lambda=Lambda, D=D, T=0.0,
+                keep=k, su2=su2, env_eps=ec[1:], **ops, **kwargs)
+
+    prefixes = ["s%d_" % i for i in range(int(ns))]
+    ops = (dict(operators="spins", pairs=nrgspectral.spin_pairs(prefixes))
+           if every else dict(operators="spin"))
+
+    def views(r): # {pair of spins: (the result that holds it, the prefix)}
+        if not every:
+            return {None: (r, "")}
+        return {(i, j): ((r, p) if i == j else
+                         (nrgspectral._PairView(r, p, q), ""))
+                for i, p in enumerate(prefixes)
+                for j, q in enumerate(prefixes) if i <= j}
+
+    def average(k):
+        res = [views(run(z, k)) for z in zs]
+        per = [_gapped_spin_curves(es, v, gap, kind, b, omega0, delta_sub)
+               for v in res]
+        return res, per, {(p, c): np.mean([x[0][p, c] for x in per], axis=0)
+                          for p, c in per[0][0]}
+
+    def keyed(d): # {(pair, component): x} as the curves are returned
+        out = {}
+        for (p, c), x in d.items():
+            out.setdefault(p, {})[c] = x
+        return out if every else out[None]
+    zs = [0.0] if wilson is not None else twists(nz)
+    res, per, out = average(keep)
+    change = None
+    if keep_check and keep is not None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            half = average(max(1, keep//2))[2]
+        peak = max(float(np.max(np.abs(A), initial=0.0))
+                   for A in out.values())
+        change = max(float(np.max(np.abs(out[c] - half[c]), initial=0.0))
+                     for c in out)/max(peak, 1e-300)
+        if not change <= SPIN_KEEP_TOL:
+            warnings.warn("spin_spectrum: the curve moves by %.2g of its peak "
+                          "between keep/2 and keep=%r; raise keep"
+                          % (change, keep), RuntimeWarning, stacklevel=4)
+    back = max(p[1]["background"] for p in per)
+    if not back <= INGAP_TOL:
+        warnings.warn("spin_spectrum: %.2g of the weight of the spin lies "
+                      "below the edge of the continuum and on no level of the "
+                      "last shell; raise keep, or lower stop_omega"
+                      % back, RuntimeWarning, stacklevel=4)
+    static, curie, elastic = {}, {}, {}
+    for p in res[0]:
+        v = [x[p][0] for x in res]
+        static[p], curie[p] = nrgspectral._static(
+            v, res[0][p][1], 0.0, stacklevel=5, warn=p is None or p[0] == p[1])
+        elastic[p] = nrgspectral._elastic(v, res[0][p][1])
+    if not every:
+        static, curie, elastic = static[None], curie[None], elastic[None]
+    # a cross spectrum is a view of the result that holds the spin (0, 0)
+    res = [x[(0, 0) if every else None][0] for x in res]
+    rules = nrgspectral._spin_half_check(res)
+    if every:
+        rules = max(rules, nrgspectral._cross_half_check(res))
+    info = dict(results=res, z=zs,
+                A_z=keyed({k: [p[0][k] for p in per] for k in out}),
+                static=static, curie=curie, elastic=elastic,
+                half_rules=rules,
+                cut_ratio=nrgspectral._worst_cut(r.cut_ratio for r in res),
+                su2=all(r.su2 for r in res), kind=kind, Delta=gap,
+                background=back, keep_change=change)
+    for key in ("E_sub", "E_parity", "edge"):
+        info[key] = [p[1][key] for p in per]
+    info["subgap"] = [keyed(p[1]["subgap"]) for p in per]
+    return es, keyed(out), info
+
+
+def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub):
+    """The curves {(pair, component): A} of the results views ({pair:
+    (result, prefix)}) of one chain of gapped_spin_spectrum, component zz,
+    pm, mp or total, and the record of the chain: E_parity, E_sub, edge,
+    subgap and background."""
+    r = next(iter(views.values()))[0]
+    e = r.levels[-1]
+    low = {0: np.inf, 1: np.inf} # the lowest state of each parity
+    for lab, v in e.items():
+        if len(v):
+            low[lab[1] % 2] = min(low[lab[1] % 2], float(v[0]))
+    ground = min(low, key=low.get)
+    Es = min(low[1 - ground], gap)
+    edge = Es + gap
+    lev = np.sort(np.concatenate([v for lab, v in e.items()
+                                  if lab[1] % 2 == ground]))
+    lev = lev[lev < edge*(1.0 - nrgspectral.GAP_EDGE)]
+    cut, tol = nrgspectral.zero_cut(r), 1e-3*gap
+    w0 = float(r.omega_n[-1]) if omega0 is None else omega0
+    curves, sub, loose, top = {}, {}, 0.0, 1e-300
+    for comp, (om, wt, _) in {
+            (p, c): x for p, (v, pre) in views.items()
+            for c, x in nrgspectral._spin_poles(v, pre, kind,
+                                                False).items()}.items():
+        far = np.abs(om) >= cut # the elastic weight is in info
+        om, wt = om[far], wt[far]
+        a = np.abs(om)
+        out = a >= edge*(1.0 - nrgspectral.GAP_EDGE)
+        x = np.maximum(a[out] - Es, gap)
+        A = np.zeros(len(es))
+        for s in (1.0, -1.0): # each side in the energy of its quasiparticle
+            sel = np.sign(om[out]) == s
+            A += np.where(s*es > edge, _continuum_density(
+                es - s*Es, np.sqrt((x[sel] - gap)*(x[sel] + gap)),
+                np.full(int(np.sum(sel)), s), wt[out][sel], gap, b, w0), 0.0)
+        near = (np.min(np.abs(a[~out][:, None] - lev[None, :]), axis=1) < tol
+                if len(lev) else np.zeros(int(np.sum(~out)), dtype=bool))
+        loose = max(loose, float(np.sum(np.abs(wt[~out][~near]))))
+        top = max(top, float(np.sum(np.abs(wt))))
+        line = _merged(om[~out][near], wt[~out][near], tol)
+        sub[comp] = line
+        if delta_sub is not None and len(line[0]):
+            A = A + (delta_sub/np.pi/((es[:, None] - line[0][None, :])**2
+                                      + delta_sub**2)) @ line[1]
+        curves[comp] = A
+    for p in views:
+        curves[p, "total"] = curves[p, "zz"] + 0.5*(curves[p, "pm"]
+                                                    + curves[p, "mp"])
+    return curves, dict(E_parity=low[1] - low[0], E_sub=Es, edge=edge,
+                        subgap=sub, background=loose/top)
+
+
 @capabilities.experimental("stm.nrg_pairing")
 def cluster_pairing_poles(start, Delta, wilson, tD, D=1.0, tip=None,
                           keep=2000, T=0.0, su2="auto", bins_per_decade=None,

@@ -5426,10 +5426,11 @@ def _pair_spectra(es, res, prefixes, labels, kind, T, b, omega0, floor,
 
 @capabilities.experimental("stm.nrg_spin")
 def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
-                      mesh="mean", T=0.0, kind="chi", su2="auto", **kwargs):
+                      mesh="mean", T=0.0, kind="chi", su2="auto", Delta=0.0,
+                      delta_sub=None, **kwargs):
     """The spectra of every spin of a cluster on a metal, and the cross
     spectra of every two of them, the model of spin_spectrum (ns spins
-    1/2 with the exchange Js, the spin site Kondo coupled to the Wilson
+    with the exchange Js, the spin site Kondo coupled to the Wilson
     chain), from the exact start shell of all the spins, at the energies
     es, averaged over nz twists.
 
@@ -5451,7 +5452,9 @@ def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     pairs - <S^z_i><S^z_j>)/T), curie, elastic, half_rules (the sum rules
     of the halves of the spins and of the pairs, _spin_half_check and
     _cross_half_check, the larger) and su2. Extra keywords go to
-    chain_poles (site, Js, JK, B, U, keep, ...); adaptive is not offered.
+    chain_poles (site, Js, JK, B, S, Dz, U, keep, ...); adaptive is not
+    offered. A nonzero Delta makes the metal a superconductor, at T = 0, as
+    in spin_spectrum.
     n and the stop of the chain at T > 0 are those of spin_spectrum, and
     info["reached"] too. The cost grows with ns as 2^ns per shell and as
     ns^2 in the operators carried; the exact head holds up to about 6
@@ -5461,6 +5464,15 @@ def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     for key in ("operators", "adaptive", "pairs"):
         if key in kwargs:
             raise TypeError("spin_correlations does not take %s=" % key)
+    if Delta != 0.0:
+        from .nrgpairing import gapped_spin_spectrum
+        return gapped_spin_spectrum(es, Delta, ns=ns, n=n, nz=nz, b=b,
+                                    omega0=omega0, Lambda=Lambda, mesh=mesh,
+                                    T=T, kind=kind, su2=su2, every=True,
+                                    delta_sub=delta_sub, **kwargs)
+    if delta_sub is not None:
+        raise ValueError("delta_sub is the width of the lines below the gap, "
+                         "so it needs Delta")
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T > 0.0:
@@ -5545,7 +5557,8 @@ def structure_factor(curves, qs, positions=None):
 @capabilities.experimental("stm.nrg_spin")
 def spin_spectrum(es, ns=1, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
                   mesh="mean", T=0.0, kind="chi", su2="auto",
-                  adaptive=False, b_min=B_MIN, **kwargs):
+                  adaptive=False, b_min=B_MIN, Delta=0.0, delta_sub=None,
+                  **kwargs):
     """The spectral function of the spin under the tip (site, the one on
     the metal) of ysr.spin_chain_on_metal(ns, n, site, Js, JK, ...), the
     model of chain_poles, at the energies es, z-averaged over nz meshes,
@@ -5571,9 +5584,12 @@ def spin_spectrum(es, ns=1, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     the chain stops at the first shell below T/100 unless stop_omega is
     given. n=None (the default) is 40 sites, or more when the chain needs
     them to get there; a chain that ends above CHAIN_END_TOL T warns
-    (info["reached"]). Extra keywords go to chain_poles (site, Js, JK, B, U, keep,
-    ...). su2 is the route of chain_poles, "auto" on spin multiplets at
-    B = 0. b is 0.3 by default, half that of stm_spectrum: the
+    (info["reached"]). Extra keywords go to chain_poles (site, Js, JK, B, S,
+    Dz, U, keep, ...), S and Dz a spin above 1/2 and its anisotropy. A
+    nonzero Delta makes the metal a superconductor with that gap, at T = 0
+    (nrgpairing.gapped_spin_spectrum, which describes delta_sub and what
+    info holds there). su2 is the route of chain_poles, "auto" on spin
+    multiplets at B = 0. b is 0.3 by default, half that of stm_spectrum: the
     log-Gaussian kernel puts a curve that goes as w^p too high by
     exp(p(p+1)b^2/4), so chi'' of a screened spin, linear at low energy,
     by exp(b^2/2), 4.6% at b = 0.3 and 20% at 0.6, and nz = 8 keeps the
@@ -5600,6 +5616,17 @@ def spin_spectrum(es, ns=1, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     if "operators" in kwargs:
         raise TypeError("spin_spectrum takes the operators of the spin, so "
                         "it does not take operators=")
+    if Delta != 0.0:
+        from .nrgpairing import gapped_spin_spectrum
+        if adaptive:
+            raise ValueError("adaptive=True is not built on a gapped bath")
+        return gapped_spin_spectrum(es, Delta, ns=ns, n=n, nz=nz, b=b,
+                                    omega0=omega0, Lambda=Lambda, mesh=mesh,
+                                    T=T, kind=kind, su2=su2,
+                                    delta_sub=delta_sub, **kwargs)
+    if delta_sub is not None:
+        raise ValueError("delta_sub is the width of the lines below the gap, "
+                         "so it needs Delta")
     from .ysrtk.zaverage import twists
     es = np.asarray(es, dtype=float)
     if T > 0.0:

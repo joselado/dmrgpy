@@ -324,3 +324,40 @@ def test_the_thermodynamics_of_a_spin_one():
         assert np.mean(r.S_imp[-2:]) == pytest.approx(entropy, abs=0.02)
         if moment is not None:
             assert np.mean(r.Tchi_imp[-2:]) == pytest.approx(moment, abs=0.02)
+
+
+def test_the_spin_spectrum_on_a_superconductor():
+    """S^z and S^+ of a spin 1 with an anisotropy and a field on the rotated
+    chain of a gapped band, with every state kept, against the dense
+    Hamiltonian with the pairing. On a long truncated chain the static
+    susceptibility of the spectrum is -d<S^z>/dB, and the spectrum begins at
+    E_sub + Delta."""
+    kw = dict(S=1, Dz=0.13, B=0.07)
+    fc = ysr.kondo_chain(3, J=0.7, Delta=0.2, Lambda=4.0, z=0.2,
+                         itensor_version="python", **kw)
+    ed = fc.get_ED_obj()
+    ix = np.arange(ed.get_hamiltonian().shape[0])
+    for q in fc.penalized: # one electron on every site of the spin
+        m = np.real(ed.get_operator(fc.Nup[q] + fc.Ndn[q]).diagonal())
+        ix = ix[np.abs(m[ix] - 1.0) < 1e-9]
+    dense = lambda o: np.real(ed.get_operator(o).tocsr()[ix][:, ix].toarray())
+    S = ysr.impurity_spin(fc, None)
+    eps, t = wilsonchain.wilson_chain(3, Lambda=4.0, band=(-1.0, 1.0), z=0.2)
+    eps, t, _, _ = nrgpairing.rotated_chain(eps, t, 0.2)
+    r = nrgspectral.chain_poles(n=3, JK=0.7, wilson=(eps, t), keep=None,
+                                bins_per_decade=None, operators="spin", **kw)
+    assert_halves(r, dense_halves(
+        dense(fc.hamiltonian), {"Sz": dense(S[2]),
+                                "S+": dense(S[0] + 1j*S[1])}, 0.0, 1e-6))
+    kw = dict(JK=0.5, Lambda=4.0, keep=300)
+    es = np.logspace(-3, 0, 121)
+    es, c, info = nrgspectral.spin_spectrum(es, Delta=0.01, nz=1, **kw)
+    n, B = len(info["results"][0].eps), 1e-5
+    eps, t = wilsonchain.wilson_chain(n, Lambda=4.0, band=(-1.0, 1.0),
+                                      z=info["z"][0])
+    eps, t, _, _ = nrgpairing.rotated_chain(eps, t, 0.01)
+    r = nrgspectral.chain_poles(n=n, B=B, wilson=(eps, t), operators="spin",
+                                env_eps=eps[1:], stop_omega=2e-4, **kw)
+    assert info["static"]["zz"] == pytest.approx(-r.means["Sz"]/B, rel=0.02)
+    assert info["E_parity"][0] > 0.0 and info["background"] < 1e-4
+    assert np.all(c["zz"][es < info["edge"][0]] == 0.0)

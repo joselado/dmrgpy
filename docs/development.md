@@ -10990,6 +10990,24 @@ with <S^z_i><S^z_j> in place of <S^z>^2 in the Curie weight.
 factor 2 of (j, i). `impurity_spin_spectrum(cross=True)` does the same for
 the spins of a fermionic cluster, in `info["cross"]`.
 
+With a gap (2026-12-26). `spin_spectrum(Delta=)` and
+`spin_correlations(Delta=)` go to `nrgpairing.gapped_spin_spectrum`, at
+T = 0 on the symmetric band. The rotation of Route A mixes only the bath
+orbitals and commutes with the spin of each of them, so S^z and S^+ of a
+spin of the cluster are the same operators in the rotated frame, and the
+spectrum is that of the normal rotated chain, with no mirror. A spin keeps
+the fermion parity, so its continuum begins at E_sub + Delta, the lowest
+state of the other parity plus one quasiparticle, and not at Delta. The edge
+is known only after the run, so the poles are binned on a fine mesh in |w|
+(`SPIN_BINS`), and `_gapped_spin_curves` broadens them in
+xi = sqrt((w - E_sub)^2 - Delta^2), the energy of that quasiparticle on the
+Wilson mesh. Below the edge only lines between bound states of one parity
+are left (a Zeeman or an anisotropy splitting, two spins); weight there on
+no level of the last shell is an error and warns. The checks are the dense
+Hamiltonian with the pairing on a short chain, and on a truncated one the
+static susceptibility of the poles against -d<S^z>/dB
+(`tests/test_holes_2026_12_26_imp.py`).
+
 What was checked (`tests/test_nrg_spin_correlations.py`). The
 commutator and both halves of every pair of two and three spins on a
 metal, in a field and at T > 0, against dense ED. A decoupled tail
