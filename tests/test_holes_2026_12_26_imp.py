@@ -380,6 +380,28 @@ def test_the_spin_spectrum_on_a_superconductor():
     assert np.all(c["zz"][es < info["edge"][0]] == 0.0)
 
 
+@pytest.mark.parametrize("version,kw", [
+    (3, dict(ns=2, n=4, site=[1])), # one end of the chain
+    ("python", dict(ns=2, n=4, site=[1])),
+    ("python", dict(ns=3, n=3, site=[1], B=0.1))]) # and the middle spin
+def test_the_parities_of_spins_on_one_superconductor(version, kw):
+    """The lowest energy of each fermion parity and the ground state of
+    definite parity against ED."""
+    from dmrgpy.ysrtk import paritystate
+    kw = dict(dict(Js=0.3, JK=0.8, Delta=0.15, Lambda=3.0), **kw)
+    fc = ysr.spin_chain_on_metal(itensor_version=version, **kw)
+    fc.maxm, fc.nsweeps = 64, 16
+    ed = ysr.subgap_energies(fc, mode="ED")
+    e0 = fc.gs_energy(mode="ED")
+    assert min(ed["E_even"], ed["E_odd"]) == pytest.approx(e0, abs=1e-9)
+    r = ysr.subgap_energies(fc)
+    for k in ("E_bath_even", "E_bath_odd", "E_ysr"):
+        assert r[k] == pytest.approx(ed[k], abs=1e-6)
+    c, info = paritystate.parity_ground_state(fc)
+    assert info["E0"] == pytest.approx(e0, abs=1e-6)
+    assert np.real(c.vev(c.hamiltonian)) == pytest.approx(e0, abs=1e-6)
+
+
 @pytest.mark.parametrize("S,kw,T", [
     ((1, "1/2"), dict(site=0, Dz=(0.13, 0.0), B=0.07), 0.0),
     ((1, "3/2"), dict(site=1), 0.06)]) # on multiplets

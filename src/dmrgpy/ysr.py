@@ -310,6 +310,12 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
     E_screened its singlet, in whichever way it forms (Kondo, or the BCS
     mixture of the empty and the doubly occupied level).
 
+    A spin_chain_on_metal of several spins on one superconductor (one spin
+    of the chain on it) is taken as well. Its two
+    parities are those of the bath, 2Sz - ns mod 2, and the result has
+    "E_bath_even" and "E_bath_odd" in place of E_free and E_screened, with
+    E_ysr = E_bath_even - E_bath_odd and "ground_state" "even" or "odd".
+
     For S=1/2 these are E_even (Sz=0, the screened singlet) and E_odd (Sz=1
     in 2*Sz units, the free doublet). For any S, E_even and E_odd are the
     lowest energies with 2Sz even and odd, the total fermion parity, and
@@ -347,19 +353,22 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
     |E_ysr| can exceed Delta in the exact answer. Sectors of one parity are
     split by Dz and B, so their differences are not bounded by Delta."""
     import warnings
-    if on_metal_leads(fc):
-        raise ValueError("subgap_energies is for one gapped bath with the "
-            "impurity on the first sites (kondo_chain): on a chain of "
-            "spin_chain_on_metal the spins sit between the Wilson chains, "
-            "and with several leads each lead keeps its own fermion "
-            "parity, so a 2Sz sector alone does not fix the state")
+    several = on_metal_leads(fc)
+    if several and not one_superconductor(fc):
+        raise ValueError("subgap_energies is for one gapped bath: on a "
+            "chain of spin_chain_on_metal with several leads each lead "
+            "keeps its own fermion parity, so a 2Sz sector alone does not "
+            "fix the state, and with shared= or an Anderson level it is not "
+            "reliable. The exact NRG gives E_parity for spins on one "
+            "superconductor (get_stm_spectrum(submode=\"NRG\", "
+            "return_poles=True))")
     if hasattr(fc, "island"):
         raise ValueError("subgap_energies is for a gapped bath "
             "(kondo_chain): on an island_chain the bath is a metal, the two "
             "parities are split by a finite-size level of the Wilson chain "
             "and E_free - E_screened is not a subgap energy; use "
             "island_energies")
-    if len(getattr(fc, "impurities", ())) > 1:
+    if not several and len(getattr(fc, "impurities", ())) > 1:
         raise ValueError("subgap_energies is for one impurity spin: this "
             "chain holds %d (surrogate_kondo_chain), whose parity sectors do "
             "not fix the state of each spin; use "
@@ -383,14 +392,18 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
         raise ValueError("sectors must contain both parities of 2Sz")
     out = {}
     ens, spread, vevs = _sector_ground_energies(fc, sectors, mode, nrestart,
-                                                observables, ni, ni > 1)
+        observables, list(fc.penalized) if several else ni, ni > 1, several)
     def lowest(par):
         return min(e for s, e in ens.items() if s % 2 == par)
     out["E_even"], out["E_odd"] = lowest(0), lowest(1)
-    out["E_free"], out["E_screened"] = lowest(ni % 2), lowest((ni + 1) % 2)
-    out["E_ysr"] = out["E_free"] - out["E_screened"]
+    free, bound = (("E_bath_even", "E_bath_odd") if several
+                   else ("E_free", "E_screened"))
+    out[free], out[bound] = lowest(ni % 2), lowest((ni + 1) % 2)
+    out["E_ysr"] = out[free] - out[bound]
     out["spread"] = spread
-    if ni == 1:
+    if several:
+        out["ground_state"] = "odd" if out["E_ysr"] > 0 else "even"
+    elif ni == 1:
         out["ground_state"] = "singlet" if out["E_ysr"] > 0 else "doublet"
     else:
         out["ground_state"] = "screened" if out["E_ysr"] > 0 else "free"
@@ -403,7 +416,7 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
         out["vevs"] = vevs
     gap = getattr(fc, "qp_gap", 0.0)
     if getattr(fc, "reaches_gap", False) and abs(out["E_ysr"]) > gap*(1 + 1e-2):
-        warnings.warn("subgap_energies: |E_free - E_screened| = %.3e is "
+        warnings.warn("subgap_energies: |E_ysr| = %.3e is "
             "larger than the lowest quasiparticle energy of the bath, %.3e, "
             "so one sector solve is not its ground state; raise maxm, "
             "nsweeps or nrestart" % (abs(out["E_ysr"]), gap))
@@ -418,7 +431,9 @@ def _sector_ground_energies(fc, sectors, mode, nrestart, observables, ni,
     (sites 0..ni-1): on itensor_version=3 a DMRG sector solve with ni > 1
     first takes the warm start of _seed_impurity_charge, and with
     check_charge every solved state is checked to hold one electron per
-    penalized site. With seed_always (island_chain) every DMRG sector
+    penalized site. ni may be the list of these sites (a chain of
+    spin_chain_on_metal). With seed_always (island_chain, and such a chain)
+    every DMRG sector
     solve, on every backend and for any ni, takes the warm start: on
     "python" a 16-site island chain (ns=4) stopped with a spin site empty or
     doubly occupied without it. Returns (energies, spread, vevs)."""
@@ -1430,6 +1445,18 @@ def on_metal_leads(fc):
                 and list(getattr(fc, "spin_sites", None) or ()) == [0])
 
 
+def one_superconductor(fc):
+    """True for a chain of on_metal_leads with one lead under one spin of
+    the chain. Only the total fermion parity is conserved there, so a 2Sz
+    sector fixes it. Anderson levels are left out, and so are two spins with
+    shared=: a sector solve on their two channels stops in a different local
+    minimum for each start (3e-3 apart on 14 sites, and maxm=100 above
+    maxm=60)."""
+    return (on_metal_leads(fc) and not getattr(fc, "anderson", None)
+            and getattr(fc, "shared_metal", None) is None
+            and len(getattr(fc, "bath_sites", None) or ()) == 1)
+
+
 def refuse_dmrg_on_paired_leads(fc, mode="DMRG", where="get_stm_spectrum",
                                 expanded=False):
     """Raise when the STM spectrum of a chain of spin_chain_on_metal with
@@ -1496,10 +1523,13 @@ def _default_site(fc, site, imp=None):
 
 
 def _impurity_hopping(fc, ni):
-    """Hopping between every impurity site and the first bath site."""
-    b = ni
+    """Hopping between every impurity site and the first bath site. ni is
+    their number (sites 0..ni-1, the bath at ni) or the list of the
+    impurity sites, with the bath of fc.bath_sites."""
+    several = np.ndim(ni) > 0
+    b = fc.bath_sites[0][0] if several else ni
     T = 0
-    for a in range(ni):
+    for a in (ni if several else range(ni)):
         T = T + (fc.Cdagup[a]*fc.Cup[b] + fc.Cdagdn[a]*fc.Cdn[b]
                  + fc.Cdagup[b]*fc.Cup[a] + fc.Cdagdn[b]*fc.Cdn[a])
     return T
@@ -1512,7 +1542,8 @@ SEED_HOPPING = 0.1 # the hopping of _seed_impurity_charge, in units of
 def _seed_impurity_charge(c, ni, t=None):
     """Starting state for a v3 sector solve of an impurity of 2S = ni
     sites (and for every DMRG sector solve of an island_chain, ni = ns,
-    where site ni is the first island site). No term of H changes the
+    where site ni is the first island site, and of several spins on one
+    superconductor, ni the list of their sites). No term of H changes the
     charge of an impurity site, not even a factor of one across a bond, so
     a two-site solve keeps the impurity charges of its start, and the
     in-sector start of itensor_version=3 is a product state that can

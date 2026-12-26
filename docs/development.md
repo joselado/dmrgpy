@@ -11124,10 +11124,15 @@ when they share Lambda (it depends on Lambda and the mesh only), and
 the same metal; otherwise None (of the tools that take these chains, only
 the NRG route reads them, and it takes one chain with no pairing). `subgap_energies` and
 `paritystate.parity_ground_state` assume one impurity on the first
-sites, `ni = 2*fc.spin` of them, and seed and check the charge there;
-on a chain of `_chain_on_metal` those sites are the left lead in the
-sides order, and a 2Sz sector does not fix the parity of each lead, so
-both raise on `ysr.on_metal_leads(fc)`, as does
+sites, `ni = 2*fc.spin` of them, and seed and check the charge there.
+Since 2026-12-26 they also take a chain of spins on one superconductor
+(`ysr.one_superconductor`: one lead under one spin), where the total parity
+is the only one. There they seed and check the charge on `fc.penalized`, and
+the hopping of the seed goes to `fc.bath_sites[0][0]`. Two spins with
+`shared=` are refused: the sector solve on their two channels stops in a
+local minimum that depends on the start, 3e-3 apart on 14 sites.
+With several leads a 2Sz sector does not fix the parity of each lead, so
+both raise, as does on every chain of `ysr.on_metal_leads(fc)`
 `surrogate.sector_energies`, which reads any chain with `fc.impurities` as
 a surrogate one. `on_metal_leads` is true for every such chain except one
 impurity with one chain after it: `spin_chain_on_metal(1, n, site=[0])`, which

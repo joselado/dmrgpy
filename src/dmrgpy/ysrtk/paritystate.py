@@ -197,6 +197,12 @@ def _is_surrogate(fc):
     return hasattr(fc, "impurities") and not getattr(fc, "anderson", None)
 
 
+def _number_of_spins(fc):
+    from .. import ysr
+    return len(fc.spin_sites if ysr.one_superconductor(fc)
+               else fc.impurities)
+
+
 def _is_island(fc):
     return hasattr(fc, "island")
 
@@ -205,9 +211,10 @@ def default_sectors(fc):
     """The 2Sz sectors parity_ground_state solves by default, the ones of
     ysr.subgap_energies for a kondo_chain and of surrogate.sector_energies
     for a surrogate chain."""
+    from .. import ysr
     B = getattr(fc, "B_imp", 0.0)
-    if _is_surrogate(fc):
-        N = len(fc.impurities)
+    if _is_surrogate(fc) or ysr.one_superconductor(fc):
+        N = _number_of_spins(fc)
         return [0, 1] if B == 0.0 else list(range(-(N + 1), N + 2))
     ni = int(2*getattr(fc, "spin", fractions.Fraction(1, 2)))
     if getattr(fc, "Dz", 0.0) == 0.0 and B == 0.0:
@@ -224,6 +231,13 @@ def _solve_sector(fc, sz, mode):
     c = copy.deepcopy(fc)
     c.set_conserved_sector(Sz=sz)
     dmrg = c.get_mode(mode=mode) == "DMRG"
+    from .. import ysr
+    if ysr.one_superconductor(fc): # several spins, every backend
+        if dmrg:
+            ysr._seed_impurity_charge(c, list(fc.penalized))
+        e0 = c.gs_energy(mode=mode)
+        ysr._check_impurity_charge(c, fc.penalized, mode)
+        return c, float(np.real(e0)), dmrg
     if _is_surrogate(fc):
         from . import surrogate
         if dmrg:
@@ -236,7 +250,6 @@ def _solve_sector(fc, sz, mode):
         else:
             e0 = c.gs_energy(mode=mode)
         return c, float(np.real(e0)), dmrg
-    from .. import ysr
     ni = int(2*getattr(fc, "spin", fractions.Fraction(1, 2)))
     if dmrg and (_is_island(fc) or (ni > 1 and c.itensor_version == 3)):
         ysr._seed_impurity_charge(c, ni) # island_chain: every backend
@@ -257,8 +270,8 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
     vertex) starts from it. fc itself is left untouched.
 
     fc is a ysr.kondo_chain, one Anderson level on a superconductor
-    (ysr.anderson_spin_chain(1, n, Delta=...)) or a
-    surrogate.surrogate_kondo_chain.
+    (ysr.anderson_spin_chain(1, n, Delta=...)), several spins on one
+    superconductor (ysr.spin_chain_on_metal with one spin on it) or a surrogate.surrogate_kondo_chain.
     sectors are the 2Sz values solved (default_sectors: [0, 1] at Dz = B =
     0, otherwise every 2Sz that can hold the lowest state of a parity).
     Each sector is solved on its own copy, the lowest is kept (on a
@@ -270,8 +283,9 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
     "Sz_ground", "E_even" and "E_odd" (lowest energies of each total
     parity), "parity" ("even" or "odd", of the returned state), and for a
     kondo_chain "E_free", "E_screened" and "E_ysr" = E_free - E_screened as
-    ysr.subgap_energies defines them; for a surrogate chain "E_bath_even"
-    and "E_bath_odd"; for a ysr.island_chain "E_parity" = E_odd - E_even,
+    ysr.subgap_energies defines them; for a surrogate chain and several
+    spins on one superconductor "E_bath_even" and "E_bath_odd"; for a
+    ysr.island_chain "E_parity" = E_odd - E_even,
     the finite-size parity splitting of ysr.island_energies (its bath is a
     metal, so there is no E_ysr), with the charge check on every spin.
     With mode="ED" (or a chain that the dispatch sends to ED) the
@@ -281,12 +295,12 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
     fix the particle number, and on a backend with no sectors
     (itensor_version 2, "julia_live")."""
     from .. import ysr
-    if ysr.on_metal_leads(fc):
-        raise ValueError("parity_ground_state takes one impurity on the "
-            "first sites (kondo_chain, island_chain, a surrogate chain): on "
-            "a chain of spin_chain_on_metal the spins sit between the "
-            "Wilson chains, and each lead keeps its own fermion parity, so "
-            "a 2Sz sector alone does not fix the state")
+    if ysr.on_metal_leads(fc) and not ysr.one_superconductor(fc):
+        raise ValueError("parity_ground_state takes one superconductor: on "
+            "a chain of spin_chain_on_metal with several leads each lead "
+            "keeps its own fermion parity, so a 2Sz sector alone does not "
+            "fix the state, and with shared= or an Anderson level it is not "
+            "reliable")
     if getattr(fc, "Delta_sc", 0.0) == 0.0:
         raise ValueError("parity_ground_state needs a gap, Delta > 0: at "
             "Delta = 0 the particle number is conserved too, so an Sz "
@@ -313,8 +327,8 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
         return min(v) if v else None
     info["E_even"] = lowest(lambda s: s % 2 == 0)
     info["E_odd"] = lowest(lambda s: s % 2 == 1)
-    if _is_surrogate(fc):
-        N = len(fc.impurities)
+    if _is_surrogate(fc) or ysr.one_superconductor(fc):
+        N = _number_of_spins(fc)
         info["E_bath_even"] = lowest(lambda s: (s - N) % 2 == 0)
         info["E_bath_odd"] = lowest(lambda s: (s - N) % 2 == 1)
     elif _is_island(fc): # a metal bath: a finite-size split, not E_ysr
