@@ -7489,3 +7489,46 @@ The record is `docs/audit_2026_12_25_hole_hunt.md`.
   `"python"`. It raised NotImplementedError. The curve is within 4e-3 of the
   peak of the exact one on its windows at `kpm_scale` 0.7 and 0.8 on 8 sites
   (`tests/test_kpm_sector_charged.py`). ED still raises.
+
+## More calls answer on `julia_live`, 2026-12-26
+
+Changed numbers on `itensor_version="julia_live"`:
+
+- `gs_energy` of a Hermitian H and `get_excited_states`. The two-site solves
+  take 5 and 12 Krylov vectors, where the default of ITensorMPS is 3. With 3
+  the weight of the wrong charge sectors in the random start went away too
+  slowly: on 3 native spinful sites, 5 solves of 12 sweeps ended up to 4.6e-3
+  above the ground state, without a warning, and they agree to 1e-14 now. The
+  residual of the lowest 5 states there goes from 8e-2 to 1e-11. A
+  ground-state solve takes 1.2 to 1.4 times longer on 24 sites, and the
+  excited states of small chains about twice. The solve also has the check
+  of its sweeps that v3 and `"python"` have: it warns naming `nsweeps` or
+  `maxm`, and `chain.gs_certificate` holds the record.
+- `gs_energy` of a non-Hermitian H takes the route of v3 and `"python"`: the
+  imaginary-time evolution of `get_nh_levels`, with a certificate, and NH-DMRG
+  when it does not certify. It was one NH-DMRG solve, without a certificate.
+  `nh_gs_method="nhdmrg"` asks for NH-DMRG.
+- `CVM`, `CVM_explicit` and `CVMimag` solve the resolvent by two-site sweeps at
+  `cvm_maxm`, with a certificate per frequency, as on v3 and `"python"`, and
+  also in a conserved sector. They took the conjugate gradient and
+  `applyinverse`.
+- `exponential` takes the steps of order 8 of the other backends. It took
+  steps of second order, 1000 per unit of bandwidth by default, and `nt0=` steps
+  were off by their second-order error. `nt=` counts steps per unit of
+  |dt| times the bandwidth, as on the other backends.
+- The real-time evolution of a start with closed bonds, when a term of H skips
+  a site, goes on expanding while a bond is closed, as on the other backends.
+  An electron on an empty `Spinful_Fermionic_Chain` stopped after a few
+  hoppings, without a warning.
+
+These raised on `julia_live` and answer now: `vev(O, T=T)`,
+`get_dynamical_correlator(T=T)`, `get_dos`, `get_nh_levels`, `get_gr`,
+`get_excited_states(method="state_averaged")`, `get_krylov_spectrum` with
+product starts or in a conserved sector, `evolve_imaginary_time` and the
+Hadamard products in a conserved sector, `set_hamiltonian` with an MPO, and
+`mps_sum(...).contract(method="exact")`. The complex conjugate of a state,
+`applyinverse` and `tevol_method="TEBD"` in a conserved sector ended in an
+error of Julia and answer too, and so does `get_kondo_spectrum` with `n_gs`
+above 1. `tevol_method="TEBD"` with an H beyond first neighbors raises
+NotImplementedError, as on `"python"`, and no longer an error of Julia
+(`tests/test_holes_2026_12_26_julia.py`).

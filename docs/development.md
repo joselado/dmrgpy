@@ -6804,9 +6804,7 @@ TDZ above:
   sweep here is *not* a dmrgpy port of ITensorNHDMRG.jl — it is
   ITensorNHDMRG.jl (an unchanged copy of its `src/` in
   `mpsjulialive/ITensorNHDMRG/`, loaded by `juliasession.py` before the
-  other Julia files, since its compat entry refuses ITensorMPS 0.4; it is
-  also used by `get_gs.jl::get_gs_nhdmrg` for plain non-Hermitian
-  ground-state *energies*, which discards the left vector). The retry
+  other Julia files, since its compat entry refuses ITensorMPS 0.4). The retry
   loop and two-sided eigen-residual certificate in `nhdmrg.py` are built
   purely on generic `MultiOperator`×MPS algebra, so they are shared
   unchanged; `mpsjulialive/nhdmrg.py` supplies only a per-attempt
@@ -7139,13 +7137,12 @@ power), not a dot with a truncated `M|b>`. `applyinverse` is
 same bilinear inner products and absolute stop; its sums are a direct sum
 compressed by SVD, since `summps`'s density-matrix algorithm squares the
 weights and resolves a cancellation only to about 1e-8 of its terms.
-`exponential` is `nt0` second-order Taylor steps in `mpsalgebra.jl`, built
-exactly and compressed at a relative cutoff of 1e-28. v2, v3 and `"python"`
-take order-8 steps since 2026-12-23 (`mpsalgebra.exponential_dmrg`), but for
-an imaginary exponent on v3 and `"python"` without a given `nt` or `nt0`,
-which takes the Chebyshev expansion of 4.17:
-`ceil(|dt| W)` steps, W the bandwidth, each the Taylor polynomial about the
-middle of the band as its 8 linear factors, one MPO each. The MPO class
+`exponential`
+is the shared `mpsalgebra.exponential_dmrg` of v2, v3 and `"python"`:
+`ceil(|dt| W)` steps, W the bandwidth, each the order-8 Taylor polynomial
+about the middle of the band as its 8 linear factors, one MPO each. An
+imaginary exponent on v3 and `"python"` without a given `nt` or `nt0` takes
+the Chebyshev expansion of 4.17. The MPO class
 (`mpsjulialive/mpo.py`, `mpo_ops.jl`) has `M*N` (N acting first, cut at
 `mpomaxm`), `M+N` (cut at `maxm`), scalars, `get_dagger()` (`dag` with
 `swapprime`), `trace()` and `aMb()`. `M*N` is the operator product with
@@ -7164,11 +7161,9 @@ is the sweep-by-sweep counterpart of pyitensor's `_make_sweeps_ramped`,
 with the link dimension of a warm start as its floor. The Julia `vev` has
 the signature of `vev.py`'s `multi_vev` (`wf=`, `npow=`, `T=`, an unknown
 keyword raises), and `gs_energy_fluctuation` goes through
-`vev.energy_variance`. The NH branch of `mpsjulialive/groundstate.py`
-keeps `conj(wfl)` as `nh_left_wf`, paired with the state that becomes
-`wf0`, the conjugation because ITensorNHDMRG solves `H^T` for the left
-vector; no left state is kept when the overlap of the pair is about
-zero. `tdvp.jl` takes a `herm` keyword that `chain.is_hermitian(h)`
+`vev.energy_variance`. A non-Hermitian H goes through `nhlevels.py` and
+`nhdmrg()` (see "The non-Hermitian ground state" below), which keep the
+left state as `nh_left_wf`. `tdvp.jl` takes a `herm` keyword that `chain.is_hermitian(h)`
 decides once, Lanczos for a Hermitian H and Arnoldi otherwise.
 
 **Dynamical correlators.** `julia_live` takes the shared dispatch of
@@ -7177,14 +7172,13 @@ and the non-Hermitian routes reach the same modules as on the session
 backends. Only the KPM moments are its own
 (`mpsjulialive/dynamics.py::kpm_moments` plus `kpm.jl`), reached through
 `kpmdmrg.dynamical_correlator_moments`, so `get_dynamical_correlator_moments`
-and `get_distribution` work there too (`get_gr`, the retarded Green's
-function through the direct resolvent, is refused on julia_live). `TASK` reads the site
+and `get_distribution` work there too. `TASK` reads the site
 tensors through `arrays.jl` (see section 4.8). The NH-KPM recursion is
 `nhkpm.jl`, a line-by-line port of the coupled forward/adjoint Chebyshev
 recursion on the Julia MPOs of `(z-H)/E_max` and its dagger, on the
-`nh_left_wf` pair. `CVM_explicit`, `CVMimag` and the non-Hermitian `CVM`
-go through the `applyinverse` of `bicgstab.jl`, and the non-Hermitian
-`KPM` through `nhkpm.jl`. `kpm_energy_truncate` raises naming the
+`nh_left_wf` pair. `CVM`, `CVM_explicit`, `CVMimag` and `get_gr` go
+through the resolvent of `resolvent.jl` (next paragraph), and the
+non-Hermitian `KPM` through `nhkpm.jl`. `kpm_energy_truncate` raises naming the
 backends that have it.
 
 **Site arrays, CLIK and implicit steps.** Three features reuse an
@@ -7196,7 +7190,8 @@ Julia site indices with fresh links, so the Hadamard products of
 here too. `get_krylov_spectrum` runs the driver of `cliksession.py` on
 the operations object of `mpsjulialive/clik.py`, built on the functions
 of this folder plus `clik.jl`'s seeded starts and global subspace
-expansion; it takes random starts only. `implicit.jl` is a port of
+expansion; it takes random and product starts, in a sector too, and
+refuses the traceless branch of a Lindbladian. `implicit.jl` is a port of
 `pyitensor/implicit.py`, the two-site Galerkin sweep behind
 `evolve_imaginary_time`, `anneal_method="implicit"`, METTS with
 `itime="implicit"` (`metts.jl`'s `metts_evolve`) and the opt-in
@@ -7208,6 +7203,46 @@ above a cutoff of 1e-12). The defaults of `julia_live` stay where they
 were: BiCGSTAB for `applyinverse`, TDVP for METTS, Taylor for the
 purification.
 
+**The session adapter.** `julia_live` has no `self._session`, and a driver
+written over the session operations could not run there.
+`mpsjulialive/session.py::Session` gives those operations under the names
+of the compiled `Chain`, for the calls the shared drivers make and no
+others: overlaps, matrix elements, exact weighted sums, the implicit steps,
+the MPO algebra and the resolvent. A driver asks `mpsalgebra.session_of(chain)`
+for its session, and gets the real one on v3 and `"python"`. `handle_of(wf)`
+and `state_of(chain, handle)` go between a state and what the session
+takes, and `terms_of(chain, h)` gives the terms, or the `MultiOperator`
+itself on `julia_live`, whose MPO builder reads that. `nhlevels.py`,
+`thermalmps.py`, `cvmexplicit.py`, `krylovspectrum.py`, `mpssum.py`, the
+state-averaged excited states and `StaticOperator` are written this way, so
+there is no second implementation of them in the Julia folder.
+Two files are ports. `evolver.jl` is `pyitensor/implicitevol.py`, the
+implicit half-sweeps that carry their environments from step to step, for
+the non-Hermitian levels. `resolvent.jl` is `pyitensor/resolvent.py`, on the
+sweep of `implicit.jl`, with GMRES as the local solver and the same
+certificate per frequency. The `MPO` of `mpsjulialive/mpo.py` is a subclass
+of `StaticOperator`, so it carries its recipe, moves to another chain and
+can be given to `set_hamiltonian`.
+
+**The non-Hermitian ground state.** `gs_energy` takes the route of the
+session backends: `nhlevels.py` by default, `nhdmrg()` when asked with
+`nh_gs_method="nhdmrg"` or when the first one does not certify its pair.
+The ITensorNHDMRG.jl solve is reached through `nhdmrg()` only.
+
+**The local solves.** `dmrg()` of ITensorMPS takes 3 Krylov vectors per pair
+of sites. `mpsjulialive/groundstate.py` sends 5 for a ground state
+(`KRYLOVDIM`, the four steps of v3 and `"python"`) and 12 for the penalized
+excited states (`KRYLOVDIM_EXCITED`). With 3 a random start, which mixes the
+charge sectors, did not reach the ground state in 12 sweeps. `get_gs.jl::SweepRecord`
+is an observer that writes the record of the sweeps, which
+`groundstate.check_gs_convergence` judges as on the sessions.
+
+**The start of an evolution.** `tdvp.jl::start_rule` is
+`timedependent.StartExpansion` for the loops that run inside one Julia
+call: the first steps are preceded by a subspace expansion when a term of H
+skips a site, and later ones as long as a bond that such a term crosses is
+closed. `timedependent.py::_start_kwargs` reads the bonds from the terms.
+
 **Load order.** `juliasession.py::initialize()` first includes the copy
 of ITensorNHDMRG.jl (`ITensorNHDMRG/ITensorNHDMRG.jl`, as a file, so that
 its own `include` calls resolve next to it), and then evaluates the `.jl`
@@ -7217,7 +7252,7 @@ files in this order: `sites_custom.jl`, `sites.jl`, `get_gs.jl`,
 `densitymatrix.jl`, `entropy.jl`, `fermion_ops.jl`, `mpo_ops.jl`,
 `bicgstab.jl`, `nhkpm.jl`, `arrays.jl`, `correlations.jl`, `gs_extra.jl`,
 `sites_qn.jl`, `vumps.jl`, `ddmrg.jl`, `fourpoint.jl`, `cbe.jl`,
-`clik.jl`, `implicit.jl`. The comment next to each entry says which file it has to
+`clik.jl`, `implicit.jl`, `resolvent.jl`, `evolver.jl`. The comment next to each entry says which file it has to
 follow, for example `sites_custom.jl` ahead of `sites.jl` and `bicgstab.jl`
 and `nhkpm.jl` after `mpsalgebra.jl`, whose `apply_op`/`summps` they
 call. A new `.jl` file is appended to that list.
@@ -8826,8 +8861,8 @@ ground manifold that `mode="ED"` takes by definition (finding 12),
 switches each member in with `set_gs()` alone, which hands it to the
 session unswept on the next ground-state read, and restores `wf0`, `e0`,
 `computed_gs`, the solver key and the session's state as a unit; it runs
-on v2, v3 and `"python"`, accepts only the submodes that read the
-chain's state, and refuses `"julia_live"` with `NotImplementedError`.
+on every backend (`"julia_live"`, since 2026-12-26, has no session state to
+put back) and accepts only the submodes that read the chain's state.
 That is the shape since the 2026-09-24 second-pass audit (findings 13 to
 15): finding 12's own fix pushed each member with
 `session.set_wavefunction()`, which drops the session's energy cache, so

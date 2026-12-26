@@ -200,5 +200,5 @@ below.
   link of J' = 0.005 nothing crossed the link, where the exact transfer is
   1.695e-5, and a uniform chain at `cutoff=1e-8` did not move at all,
   silently. With few steps, |z (E-e)| at most 1/2 each, the terms are not
-  small. `julia_live` still takes the second-order steps
+  small. `julia_live` takes them too since 2026-12-26
   (`test_audit_2026_12_23_evolve.py`).

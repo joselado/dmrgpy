@@ -172,8 +172,12 @@ below.
   `test_audit_2026_12_23_scaling.py::test_purified_levels_are_the_ed_ones`).
 - `julia_live` starts every DMRG solve from a random MPS, so its solves
   vary run to run by solver noise (`test_audit_2026_09_25b_julia.py`).
-- A Hermitian ground-state solve on v3 and `"python"` checks the energy change
-  of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of H, and of at
+- `julia_live` gives `dmrg()` 5 Krylov vectors per pair of sites and 12 for the
+  excited states, not the 3 of ITensorMPS: with 3 a random start ended 5e-3 above
+  the ground state after 12 sweeps, since the wrong charge sectors drain slowly
+  (`test_holes_2026_12_26_julia.py::test_ground_state_from_random_starts`).
+- A Hermitian ground-state solve on v3, `"python"` and `julia_live` checks the
+  energy change of its last sweep against `GS_SWEEP_TOL` = 1e-9 of the scale of H, and of at
   most ten times its moving terms (`groundstate.sweep_tolerance`), since a
   large penalty in H otherwise hides a solve that is a gap too high. It warns
   naming `nsweeps` (or `maxm`) and keeps `chain.gs_certificate`; do NOT loosen
@@ -556,7 +560,7 @@ below.
   `gs_energy()` there (`test_audit_2026_12_23_gslayer.py`).
 - **The DMRG `vev` has no `**kwargs`**: an unknown keyword raises, and
   `T>0` was dropped there once. It is the average by purification since
-  2026-12-24 (`thermalmps.py`); `julia_live` and v2 still raise naming
+  2026-12-24 (`thermalmps.py`, `julia_live` too); v2 raises naming
   `mode="ED"` and `metts_vev()` (`test_audit_2026_10_23.py`). The ED readers follow it: `EDchain.vev`
   reads its `**kwargs` only at T>0 (`n=` of `thermal_vev_ex`), the ED
   `get_excited`/`get_excited_states` take the DMRG keywords by name with

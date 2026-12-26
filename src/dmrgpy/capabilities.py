@@ -118,7 +118,7 @@ _ROWS_BEFORE_GATE = (
     Capability("generalized.hermitian", 1, _ALL,
                ("gs_energy_generalized",)),
     Capability("nh.dmrg", 1, _ALL, ("nhdmrg",)),
-    Capability("nh.levels", 1, _NO_JULIA, ("get_nh_levels",)),
+    Capability("nh.levels", 1, _ALL, ("get_nh_levels",)),
     Capability("generalized.non_hermitian", 1, _ALL),
     Capability("sector", 1, _ALL,
                ("set_conserved_sector", "promote_to_dense", "promote_mps")),
@@ -221,7 +221,7 @@ _ROWS_BEFORE_GATE = (
                      "test_a_longer_chain_against_dmrg",
                      "tests/test_holes_2026_12_25_imp.py::"
                      "test_two_metals_against_one")),
-    Capability("esr.spectrum", 4, (_Y, _Y, _U), ("get_esr_spectrum",),
+    Capability("esr.spectrum", 4, _ALL, ("get_esr_spectrum",),
                functions=("esrstm:get_esr_spectrum",), experimental=True),
     Capability("dynamical.ex", 4, _ALL),
     Capability("dynamical.maxent", 4, _ALL),
@@ -271,9 +271,10 @@ _ROWS_SINCE_GATE = (
     # 4. The many-body density of states (manybodydos.py): KPM on one
     # fixed Chebyshev axis, the exact trace by purification on a doubled
     # chain for a spin chain and random MPS elsewhere, with the doubling
-    # certificate and the spread over the draws (2026-12-15). Experimental by the author's pick of that day. A
-    # conserved sector is refused on DMRG; julia_live is refused.
-    Capability("spectrum.many_body_dos", 4, _NO_JULIA, ("get_dos",),
+    # certificate and the spread over the draws (2026-12-15).
+    # Experimental by the author's pick of that day. julia_live since
+    # 2026-12-26.
+    Capability("spectrum.many_body_dos", 4, _ALL, ("get_dos",),
                experimental=True,
                gate=("tests/test_many_body_dos.py::"
                      "test_mps_dos_matches_ed",
@@ -286,13 +287,13 @@ _ROWS_SINCE_GATE = (
     # four-point tensor for the chain's own C. julia_live has the code path
     # (the four-point sweep of mpsjulialive/fourpoint.jl on spinless sites),
     # no run.
-    Capability("correlator.two_particle_dm", 2, (_Y, _Y, _U),
+    Capability("correlator.two_particle_dm", 2, _ALL,
                ("get_two_particle_density_matrix",),
                gate=("tests/test_pairing_and_two_particle_dm.py::"
                      "test_two_particle_density_matrix_holds_n_i_n_j",)),
     # 2. A sum of states kept as its list of pairs (mpssum.py). julia_live
     # has the code path (the pair elements through Main.aMb) but no run.
-    Capability("algebra.mps_sum", 2, (_Y, _Y, _U), ("mps_sum",),
+    Capability("algebra.mps_sum", 2, _ALL, ("mps_sum",),
                gate=("tests/test_mpssum.py::test_sum_matches_ed",
                      "tests/test_mpssum.py::"
                      "test_python_matches_v3_at_larger_size")),
@@ -311,21 +312,21 @@ _ROWS_SINCE_GATE = (
                      "test_a_ground_state_moves_at_a_larger_size")),
     # 5. vev(O, T=T) on DMRG by purification, for every chain and in a
     # conserved sector (thermalmps.py, 2026-12-24).
-    Capability("thermal.vev", 5, _NO_JULIA,
+    Capability("thermal.vev", 5, _ALL,
                gate=("tests/test_thermal_dmrg.py::"
                      "test_thermal_average_is_the_exact_trace",
                      "tests/test_thermal_dmrg.py::"
                      "test_free_fermions_at_a_larger_size")),
     # 5. get_dynamical_correlator(T=T) on DMRG, that of the purified state
     # under H - H^T (thermalmps.thermal_correlator, 2026-12-24).
-    Capability("thermal.dynamical", 5, _NO_JULIA,
+    Capability("thermal.dynamical", 5, _ALL,
                gate=("tests/test_thermal_spectrum.py::test_thermal_spectrum",
                      "tests/test_thermal_spectrum.py::"
                      "test_weight_of_free_fermions_below_and_above_a_gap")),
     # 1. The charge gap E0(N+d) - E0(N) of a fermion chain (gap.py): a
     # penalty on N, or the shifted sector when the chain holds one.
     # julia_live has the code path (gs_energy and its sectors), no run.
-    Capability("gap.charge", 1, (_Y, _Y, _U), ("get_charge_gap",),
+    Capability("gap.charge", 1, _ALL, ("get_charge_gap",),
                gate=("tests/test_audit_2026_12_06_misc.py::"
                      "test_charge_gap_in_an_nf_sector_is_the_shifted_sector_gap",
                      "tests/test_audit_2026_12_06_misc.py::"
@@ -358,7 +359,7 @@ _ROWS_SINCE_GATE = (
     # 3. The density matrix of an open chain in time
     # (Lindblad_Chain.evolve_and_measure, 2026-12-25). The doubled chain of
     # a julia_live chain is on "python", and that was not run.
-    Capability("evolution.lindblad", 3, (_Y, _Y, _U),
+    Capability("evolution.lindblad", 3, _ALL,
                gate=("tests/test_holes_2026_12_25_infnh.py::"
                      "test_master_equation_from_a_product_state",
                      "tests/test_holes_2026_12_25_infnh.py::"

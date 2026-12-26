@@ -319,6 +319,6 @@ def test_the_decorator_refuses_a_key_that_is_not_in_the_table():
 def test_status_and_supports():
     assert cap.status("gs.energy", "python") == cap.YES
     assert cap.supports("gs.energy", 3)
-    assert not cap.supports("nh.levels", "julia_live")
+    assert not cap.supports("dynamical.kpm_energy_truncate", "julia_live")
     assert cap.supports("krylov.spectrum", "julia_live")  # in part
     assert cap.REFUSAL is NotImplementedError
