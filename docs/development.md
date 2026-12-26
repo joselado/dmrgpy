@@ -393,6 +393,19 @@ its copy as an ancilla index that no gate touches, so the Jordan-Wigner
 strings stay on the physical index alone. The checks of a run are the dropped
 weight, which warns above `QUENCH_DISCARDED`, and the energy drift.
 
+**Superpositions of ordered states (`pyitensor/branches.py`).** iDMRG in an
+ordered phase converges to a superposition of the ordered states. Its transfer
+matrix has one eigenvalue equal to 1 per state, up to 1e-9 or less, so an
+eigensolver has no unique answer. The fixed points of its cell therefore come
+from products of the transfer matrix with the Schmidt weights of the state
+(`idmrg._guided_fixed_point`, `Chain::ic_guided_fixed_point`), which keep the
+weight of each ordered state. `branches.split` finds the ordered states: the
+left fixed points of a left-canonical cell are the matrices that commute with
+all its tensors, so the eigenspaces of a random Hermitian one are the blocks of the
+bond space. `summps` goes the other way and writes the ordered states of two
+chains as the blocks of one cell (`branches.join`), in mixed gauge for VUMPS, so
+the ordinary readers of both backends take it.
+
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`
 rather than falling back silently (there's no ED oracle for an infinite
@@ -2647,6 +2660,9 @@ up to the convergence of the iDMRG state. The vacuum branch is kept for
 what the convergence and the truncation leave. A ket that ends at the
 window edge is closed with $Y$ ($YY=\rho_R$). The tests are in
 `tests/test_audit_2026_12_23_window.py`.
+In a converged state the amplitude after $n$ steps is the $n$-th power of the
+one after a step, so the Python kernels stop this branch after two steps where
+these show it (`VACUUM_TOL`).
 
 `Infinite_Many_Body_Chain.td_dynamical_correlator` (`infinitechain.py`)
 wires this up as the public API, mirroring `kpm_finite`'s own docstring

@@ -146,6 +146,10 @@ value: the sum of the bond correlators of one unit cell must be equal to
 gives only one of the two bonds. In the same way `vev` reads only the
 first of the two sites of a Néel state there. Take a two-site cell then.
 
+In a phase with a broken symmetry the ground state is degenerate. VUMPS
+gives one of the ordered states, and iDMRG a superposition of them, where
+an order parameter averages to zero. A warning says so.
+
 `vev` also takes a sum of operators, where each term can act on any number
 of sites, for example the exchange energy of one bond:
 
@@ -390,8 +394,10 @@ f = ict.overlap(flipped)                     # fidelity per site, 0 to 1
   infinite-chain version of [Fidelity susceptibility](fidelity.md). On a
   fermionic chain two states that differ by the total fermion parity count
   as the same state. The two chains may use different solvers and backends.
-- `summps(other)`: the direct sum. It is refused for two normalized states,
-  which every solved chain has, since a cat state has no uniform MPS.
+- `summps(other, weights=(w1, w2))`: the superposition of the two states, for
+  example of the up and the down state of a magnet. No local operator joins
+  two different states of an infinite chain, so every average is the mean over
+  the two with these weights.
 
 The chain that `apply_operator` returns is not a ground state;
 `set_hamiltonian()` makes it an ordinary chain again. See

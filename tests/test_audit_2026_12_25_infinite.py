@@ -2,14 +2,14 @@
 import numpy as np
 import pytest
 
-from dmrgpy import capabilities, cppext, infinitechain
+from dmrgpy import cppext, infinitechain
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the v3 extension"))]
 
 
 @pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
-def test_the_sum_of_two_normalized_states_is_refused_at_every_bond_dimension():
+def test_the_sum_of_two_states_is_their_mean_at_every_bond_dimension():
     """At a summed bond dimension above 8 some pairs came back as a chain
     whose <Sz> was an arbitrary mixture of the two"""
     chains = []
@@ -21,8 +21,8 @@ def test_the_sum_of_two_normalized_states_is_refused_at_every_bond_dimension():
         chains.append(ic)
     for a in chains:
         for b in chains:
-            with pytest.raises(capabilities.REFUSAL):
-                a.summps(b, maxdim=200)
+            mean = (a.vev("Sz", 0) + b.vev("Sz", 0)) / 2
+            assert a.summps(b).vev("Sz", 0) == pytest.approx(mean, abs=1e-9)
 
 
 @pytest.mark.parametrize("version", BACKENDS)

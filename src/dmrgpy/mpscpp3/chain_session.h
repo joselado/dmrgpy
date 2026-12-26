@@ -6718,6 +6718,7 @@ class Chain
         iw_chis_.clear(); iw_rho_after_.clear(); iw_l_before_.clear();
         idmrg_cell_raw_.clear(); idmrg_cell_raw_l_.clear();
         idmrg_cell_raw_d_.clear(); idmrg_cell_raw_r_.clear();
+        idmrg_cell_s_.clear(); idmrg_cell_raw_s_.clear();
         if (have_cell_seed)
             {
             std::vector<Cplx> a1, a2;
@@ -6737,8 +6738,10 @@ class Chain
                 idmrg_cell_raw_d_ = idmrg_cell_d_;
                 idmrg_cell_raw_r_ = idmrg_cell_r_;
                 have_idmrg_cell_raw_ = true;
+                idmrg_cell_s_ = idmrg_cell_raw_s_ = seed_lam_outer;
                 ic_canonicalize_cell(idmrg_cell_,idmrg_cell_l_,
-                                      idmrg_cell_d_,idmrg_cell_r_);
+                                      idmrg_cell_d_,idmrg_cell_r_,
+                                      idmrg_cell_s_);
                 have_idmrg_cell_ = true;
                 }
             }
@@ -6755,6 +6758,9 @@ class Chain
         ic_require_cell("idmrg_get_cell");
         return (int)idmrg_cell_.size();
         }
+    // The Schmidt values of its outer bond, empty where they are not known.
+    std::vector<double>
+    idmrg_cell_schmidt() const { return idmrg_cell_s_; }
     std::vector<int>
     idmrg_cell_shape(int k) const
         { return {idmrg_cell_l_.at(k),idmrg_cell_d_.at(k),idmrg_cell_r_.at(k)}; }
@@ -6767,7 +6773,8 @@ class Chain
     // are not touched: only the static readers see this cell.
     void
     idmrg_load_cell(std::vector<std::vector<Cplx>> const& cell,
-                    std::vector<std::vector<int>> const& shapes)
+                    std::vector<std::vector<int>> const& shapes,
+                    std::vector<double> const& schmidt = {})
         {
         int n = (int)cell.size(), n_uc = sites_.length();
         if (n==0 || n%n_uc!=0 || shapes.size()!=cell.size())
@@ -6790,6 +6797,7 @@ class Chain
             idmrg_cell_d_.push_back(sh[1]);
             idmrg_cell_r_.push_back(sh[2]);
             }
+        idmrg_cell_s_ = schmidt;
         idmrg_n_uc_ = n_uc;
         ic_cache_valid_ = false;
         have_idmrg_cell_ = true;
@@ -15644,16 +15652,95 @@ class Chain
         return {vec,eta};
         }
 
+    // The same fixed point for a cell whose state names it approximately:
+    // `guess` is the identity on the left, the squared Schmidt values on the
+    // right. Where the leading eigenvalue is degenerate, or nearly so, the
+    // products of the transfer with the guess keep the weights that the
+    // state gives to its ordered branches, and an eigensolver returns any
+    // combination of these or refuses. Port of idmrg.py's
+    // _guided_fixed_point.
+    static std::pair<std::vector<Cplx>,Cplx>
+    ic_guided_fixed_point(std::vector<std::vector<Cplx>> const& cell,
+                           std::vector<int> const& cd,
+                           std::vector<int> const& chis, bool right,
+                           std::vector<Cplx> const& guess)
+        {
+        int chi = chis[0], n = chi*chi;
+        if ((int)guess.size() != n)
+            return ic_dominant_fixed_point(cell,cd,chis,right);
+        auto act = [&](std::vector<Cplx> const& x)
+            { return ic_apply_chain(cell,cd,chis,x,right); };
+        auto norm = [](std::vector<Cplx> const& x)
+            { double a = 0.0; for (auto const& e : x) a += std::norm(e); return std::sqrt(a); };
+        std::vector<Cplx> x = guess;
+        Cplx tr = ic_trace(x,chi), eta(0,0);
+        for (auto & e : x) e /= tr;
+        double step = 1.0;
+        auto products = [&](int count, double tol)
+            {
+            for (int k=0;k<count;++k)
+                {
+                auto y = act(x);
+                eta = ic_trace(y,chi);
+                for (auto & e : y) e /= eta;
+                double d = 0.0;
+                for (int i=0;i<n;++i) d += std::norm(y[i]-x[i]);
+                step = std::sqrt(d)/norm(y);
+                x = std::move(y);
+                if (step <= tol) break;
+                }
+            };
+        products(100,1e-14);
+        if (step <= 1e-14) return {x,eta};
+        std::pair<std::vector<Cplx>,Cplx> solved;
+        try { solved = ic_dominant_fixed_point(cell,cd,chis,right); }
+        catch (ITError const&)
+            {
+            products(5000,1e-9);
+            if (step > 1e-9) throw;
+            return {x,eta};
+            }
+        std::vector<Cplx> d((size_t)n);
+        for (int i=0;i<n;++i) d[i] = solved.first[i]-x[i];
+        double size = norm(d);
+        if (size > 1e-8*norm(x))
+            {
+            auto r = act(d);
+            for (int i=0;i<n;++i) r[i] -= solved.second*d[i];
+            if (norm(r) < 1e-6*std::abs(solved.second)*size)
+                {
+                products(5000,1e-9);
+                return {x,eta};
+                }
+            }
+        return solved;
+        }
+
+    // The guesses (left, right) of a left-canonical cell with the Schmidt
+    // values s on its outer bond; empty ones for an empty s.
+    static std::vector<Cplx>
+    ic_cell_guess(std::vector<double> const& s, bool right)
+        {
+        size_t D = s.size();
+        std::vector<Cplx> g(D*D,Cplx(0,0));
+        for (size_t i=0;i<D;++i) g[i*D+i] = right ? s[i]*s[i] : 1.0;
+        return g;
+        }
+
     // rho_after[p] = the fixed-point "everything strictly after cell
     // position p, wrapping back around" density matrix ((chis[p+1],
     // chis[p+1]), trace 1) -- idmrg.py's own _all_right_fixed_points.
+    // `schmidt`: the Schmidt values of the outer bond, where they are known
+    // (ic_guided_fixed_point).
     static std::pair<std::vector<std::vector<Cplx>>,Cplx>
     ic_all_right_fixed_points(std::vector<std::vector<Cplx>> const& cell,
                                std::vector<int> const& cd,
-                               std::vector<int> const& chis)
+                               std::vector<int> const& chis,
+                               std::vector<double> const& schmidt)
         {
         int n = (int)cell.size();
-        auto [rho_full,eta] = ic_dominant_fixed_point(cell,cd,chis,true);
+        auto [rho_full,eta] = ic_guided_fixed_point(cell,cd,chis,true,
+                                                    ic_cell_guess(schmidt,true));
         std::vector<std::vector<Cplx>> rho_after(n);
         rho_after[n-1] = rho_full;
         auto cur = rho_full;
@@ -15679,10 +15766,12 @@ class Chain
     static std::tuple<std::vector<std::vector<Cplx>>,Cplx,std::vector<double>>
     ic_all_left_fixed_points(std::vector<std::vector<Cplx>> const& cell,
                               std::vector<int> const& cd,
-                              std::vector<int> const& chis)
+                              std::vector<int> const& chis,
+                              std::vector<double> const& schmidt)
         {
         int n = (int)cell.size();
-        auto [rho_full,eta] = ic_dominant_fixed_point(cell,cd,chis,false);
+        auto [rho_full,eta] = ic_guided_fixed_point(cell,cd,chis,false,
+                                                    ic_cell_guess(schmidt,false));
         std::vector<std::vector<Cplx>> rho_before(n);
         std::vector<double> scales(n,1.0);
         rho_before[0] = rho_full;
@@ -15767,9 +15856,9 @@ class Chain
         ic_chis_.assign(n+1,0);
         for (int k=0;k<n;++k) ic_chis_[k] = idmrg_cell_l_[k];
         ic_chis_[n] = idmrg_cell_l_[0];
-        auto rr = ic_all_right_fixed_points(idmrg_cell_,idmrg_cell_d_,ic_chis_);
+        auto rr = ic_all_right_fixed_points(idmrg_cell_,idmrg_cell_d_,ic_chis_,idmrg_cell_s_);
         ic_rho_after_ = std::move(rr.first);
-        auto ll = ic_all_left_fixed_points(idmrg_cell_,idmrg_cell_d_,ic_chis_);
+        auto ll = ic_all_left_fixed_points(idmrg_cell_,idmrg_cell_d_,ic_chis_,idmrg_cell_s_);
         ic_l_before_ = std::move(std::get<0>(ll));
         ic_cache_valid_ = true;
         }
@@ -15808,9 +15897,9 @@ class Chain
         iw_chis_.assign(n+1,0);
         for (int k=0;k<n;++k) iw_chis_[k] = idmrg_cell_raw_l_[k];
         iw_chis_[n] = idmrg_cell_raw_l_[0];
-        auto rr = ic_all_right_fixed_points(idmrg_cell_raw_,idmrg_cell_raw_d_,iw_chis_);
+        auto rr = ic_all_right_fixed_points(idmrg_cell_raw_,idmrg_cell_raw_d_,iw_chis_,idmrg_cell_raw_s_);
         iw_rho_after_ = std::move(rr.first);
-        auto ll = ic_all_left_fixed_points(idmrg_cell_raw_,idmrg_cell_raw_d_,iw_chis_);
+        auto ll = ic_all_left_fixed_points(idmrg_cell_raw_,idmrg_cell_raw_d_,iw_chis_,idmrg_cell_raw_s_);
         iw_l_before_ = std::move(std::get<0>(ll));
         // The Schmidt matrix of the bond at the right edge of a window:
         // the Hermitian square root of the right fixed point after the
@@ -15870,7 +15959,8 @@ class Chain
     bool
     ic_canonicalize_cell(std::vector<std::vector<Cplx>>& cell,
                           std::vector<int>& cl, std::vector<int> const& cd,
-                          std::vector<int>& cr) const
+                          std::vector<int>& cr,
+                          std::vector<double>& schmidt) const
         {
         int n = (int)cell.size();
         std::vector<int> chis(n+1);
@@ -15882,9 +15972,9 @@ class Chain
         std::vector<double> scales;
         try
             {
-            auto rr = ic_all_right_fixed_points(cell,cd,chis);
+            auto rr = ic_all_right_fixed_points(cell,cd,chis,schmidt);
             rho_after = rr.first; eta_R = rr.second;
-            auto ll = ic_all_left_fixed_points(cell,cd,chis);
+            auto ll = ic_all_left_fixed_points(cell,cd,chis,schmidt);
             rho_L = std::get<0>(ll); eta_L = std::get<1>(ll); scales = std::get<2>(ll);
             }
         catch (ITError const&)
@@ -15914,6 +16004,7 @@ class Chain
 
         std::vector<std::vector<Cplx>> G_left(n), G_right(n);
         std::vector<int> keep_n(n,0);
+        std::vector<double> new_schmidt;
         for (int p=0;p<n;++p)
             {
             int D = chis[p];
@@ -15927,6 +16018,7 @@ class Chain
             int rk = (int)s.size();
             int keep = vx_truncate(s,0.0,0,1);
             keep_n[p] = keep;
+            if (p==0) new_schmidt.assign(s.begin(),s.begin()+keep);
             std::vector<Cplx> Uk((size_t)kx*keep), Vtk((size_t)keep*ky);
             for (int i=0;i<kx;++i) for (int j=0;j<keep;++j) Uk[(size_t)i*keep+j] = Usvd[(size_t)i*rk+j];
             for (int i=0;i<keep;++i) for (int j=0;j<ky;++j) Vtk[(size_t)i*ky+j] = Vt[(size_t)i*ky+j];
@@ -16016,6 +16108,7 @@ class Chain
             for (auto & v : new_cell[p]) v *= scale;
 
         cell = std::move(new_cell);
+        schmidt = std::move(new_schmidt);
         for (int p=0;p<n;++p) { cl[p] = keep_n[p]; cr[p] = keep_n[(p+1)%n]; }
         return true;
         }
@@ -17976,6 +18069,9 @@ class Chain
     bool have_idmrg_cell_ = false;
     std::vector<std::vector<Cplx>> idmrg_cell_;
     std::vector<int> idmrg_cell_l_, idmrg_cell_d_, idmrg_cell_r_;
+    // The Schmidt values of the outer bond of idmrg_cell_ and of
+    // idmrg_cell_raw_ (ic_guided_fixed_point); empty for a loaded cell.
+    std::vector<double> idmrg_cell_s_, idmrg_cell_raw_s_;
     // The SAME cell before ic_canonicalize_cell re-gauges it -- what the
     // IBC window (idmrg_build_window / idmrg_window_snapshot_correlator)
     // must tile, and deliberately NOT idmrg_cell_ above. theta's own two

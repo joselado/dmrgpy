@@ -600,13 +600,18 @@ PYBIND11_MODULE(_dmrgcpp, m)
                 return out;
             }, "The gauge-consistent cell of a converged idmrg_ground_state() "
                "as a list of (l,d,r) arrays -- see Chain::idmrg_cell_tensor.")
+        .def("idmrg_get_cell_schmidt",[](Chain& self)
+                { return self.idmrg_cell_schmidt(); },
+             "The Schmidt values of the outer bond of idmrg_get_cell().")
         .def("idmrg_load_cell",[](Chain& self,
                                   std::vector<std::vector<Cplx>> const& cell,
-                                  std::vector<std::vector<int>> const& shapes) {
-                self.idmrg_load_cell(cell,shapes);
+                                  std::vector<std::vector<int>> const& shapes,
+                                  std::vector<double> const& schmidt) {
+                self.idmrg_load_cell(cell,shapes,schmidt);
             }, py::arg("cell"),py::arg("shapes"),
-               "Holds an externally built cell (row-major tensors and their "
-               "(l,d,r) shapes) for idmrg_onsite_expectation/"
+               py::arg("schmidt")=std::vector<double>(),
+               "Holds an externally built cell (row-major tensors, their "
+               "(l,d,r) shapes and the Schmidt values of its outer bond) for idmrg_onsite_expectation/"
                "idmrg_two_point_correlator -- see Chain::idmrg_load_cell.")
         .def("idmrg_get_superblock",[](Chain& self) {
                 py::list out;

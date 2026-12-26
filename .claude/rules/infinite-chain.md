@@ -657,10 +657,9 @@ NOT drop the string of the odd sector
 On v3 the gauge steps of `apply_operator` and `summps`
 (`vx_canonicalize_n1`, `vumps_complete_mixed_gauge`) and the C++ excitation
 functions still form rank-4 tensors: a memory limit, not a wrong number.
-The window of an iDMRG state refuses the topological phase of the Kitaev chain
-(the one of a VUMPS state takes it, by a scratch run at mu=1, pairing 0.7), the sign of
-its odd channels on v3 is tested only through the Green function, and its
-vacuum branch doubles the cost. By reading only, with no run that shows it:
+The sign of the odd channels of the window of an iDMRG state on v3 is tested
+only through the Green function. The C++ window of an iDMRG state on v3 evolves
+its vacuum branch to the end, which doubles the cost. By reading only, with no run that shows it:
 a state whose spare bond directions repeat the physical one has no small
 Schmidt value, so `resolved_state` would cut nothing there and
 `apply_operator` would raise.
@@ -670,11 +669,22 @@ reference is still absolute (2026-09-25b, left open). `"python"`'s Lanczos
 at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
 `itensor_version=3` still noise-pads where `"python"` subspace-expands.
 
-- `summps` compares the norms per cell of the two states before the sum and
-  refuses a tie (`_refuse_cat_state`); do NOT wait for the RuntimeError of the
-  degenerate transfer matrix, since one Krylov space holds one vector of a
-  degenerate eigenvalue, and on v3 some pairs came back as an arbitrary mixture
-  (`test_audit_2026_12_25_infinite.py::test_the_sum_of_two_normalized_states_is_refused_at_every_bond_dimension`).
+- iDMRG in an ordered phase ends in a superposition of the ordered states. Its
+  transfer matrix has one leading eigenvalue per state, equal to rounding, and an
+  eigensolver returns an arbitrary vector of that space or raises. The fixed
+  points come from products of the transfer matrix with the Schmidt weights of
+  the cell (`idmrg._guided_fixed_point`, `Chain::ic_guided_fixed_point`), and the
+  eigensolver decides only where the leading eigenvalue is single. Do NOT go back
+  to the eigensolver alone, and do NOT start the products from a random vector
+  (`test_holes_2026_12_27_infinite.py::test_ordered_ising_chain_under_idmrg`).
+- `summps` of two states of one norm is block diagonal (`branches.join`). Every
+  ordered state gets the norm 1 per period first: with norms that differ by the
+  error of a solve, a reader over many periods keeps one of them only. Do NOT
+  canonicalize the sum with an eigensolver
+  (`::test_superposition_of_ordered_states`).
+- A state is split into its ordered states by a random Hermitian matrix of the
+  commutant of its tensors (`branches.split`), never by a threshold on the
+  Schmidt values.
 - `idmrg._lowest_two_eigenvalues` solves an operator in small units in units of
   its own spectral spread, since its shift and the stops of the Lanczos hold
   absolute numbers of order one
@@ -712,6 +722,28 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   warning by a rule that keeps the products: it removes the false order without
   a field, and it loses the true polarization in a small one (6e-6 for 3.4e-3)
   (`::test_order_parameter_at_low_temperature`).
+  Below `ROUNDING_GAP` the two vectors cannot be told apart by any solver, and there
+  the products are kept, which have the symmetry of H
+  (`test_holes_2026_12_27_infinite.py::test_order_far_below_the_gap`).
+- `itebd.State.canonicalize` takes the factor of each tensor from the traces of
+  the fixed point, never from the norm of the tensor: on a bond with directions of
+  no weight the norm counts them, and every average came out twice too large. For
+  the same reason `branches.cut` also cuts the bonds inside the period
+  (`::test_superposition_of_ordered_states`).
+- The vacuum branch of the window of the Python kernels stops after two steps when
+  they show that its amplitude is a power of that of one step within `VACUUM_TOL`
+  until the last time (`idmrg_window.dynamical_correlator_td`). Do NOT drop the two
+  steps: a state cut by `maxm` fails this test and needs the branch.
+- The sum over distances of `itebd.structure_factor` ends at the error of the solved
+  state too (`SUM_FLOOR`). A VUMPS state left a correlator of 1e-12 that never
+  decays, and the sum ran over 1e5 sites
+  (`::test_structure_factor_and_density_matrix`).
+- A coupling that needs blocks of more than `NEAR_BLOCK_DIM` states goes by swaps
+  of small blocks (`Couplings._swap_steps`). The fermionic sign is in the swap,
+  so the string of the term between its two blocks is left out there. Do NOT
+  put it back. While a block is away from its place the bonds carry more
+  entanglement, so at one `maxm` this route truncates more than larger blocks do
+  (`::test_long_hoppings_at_finite_temperature_and_in_time`).
 - The blocks of `itebd.py` are the smallest ones that hold every coupling on two
   neighboring blocks (`itebd.blocks_fit`), and a period is any even number of
   them. Do NOT group whole cells: a gate costs the third power of the block

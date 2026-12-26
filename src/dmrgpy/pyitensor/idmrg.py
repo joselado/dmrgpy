@@ -858,14 +858,21 @@ def _theta_cell(sites_uc, n_uc, U, S_vals, V, lam_outer):
     return cell
 
 
-def _canonical_theta_cell(raw_cell):
+def _cell_guess(s):
+    """The fixed points (left, right) of a left-canonical cell with the
+    Schmidt values `s` on its outer bond."""
+    return np.eye(len(s), dtype=complex), np.diag(np.asarray(s)**2 + 0j)
+
+
+def _canonical_theta_cell(raw_cell, lam_outer):
     """`_theta_cell`'s output re-gauged into left-canonical form and
     normalized -- what the transfer-matrix machinery needs, and what
     `IDMRGResult.cell_list` holds. `idmrg_window.py` wants the *raw* cell
     instead (`IDMRGResult.cell_raw`), because only there are the two outer
     bonds still literally in the `env_HL_ket`/`env_HR_ket` bases its
     environment caps are expressed in; re-gauging is exactly what breaks
-    that correspondence."""
+    that correspondence. `lam_outer` are the Schmidt values of the outer
+    bond. Returns the cell and those of its own."""
     cell = list(raw_cell)
     # Re-gauge into exact left-canonical form. `A_1` is already an exact
     # isometry (it is svd()'s own U), but `A_2 = S.V.lambda_o^{-1}` is only
@@ -880,14 +887,15 @@ def _canonical_theta_cell(raw_cell):
     # `_canonicalize_periodic` already does for apply_mpo/imps_sum, so reuse
     # it rather than hand-rolling a second gauge fix.
     try:
-        cell, eta = _canonicalize_periodic(cell, 2, cutoff=0.0, maxdim=None)
+        cell, eta, s = _canonicalize_cell(cell, 2, cutoff=0.0, maxdim=None,
+                                          guess=_cell_guess(lam_outer))
     except RuntimeError:
         # A degenerate transfer spectrum (see
         # `_check_dominant_eigenvalue_nondegenerate`) leaves the cell
         # un-regauged rather than failing the whole ground-state run --
         # expectation values still come out right via `_expectation`, only
         # the norm diagnostic is then slightly off.
-        return cell
+        return cell, lam_outer
     # ...and normalize to a per-cell transfer eigenvalue of exactly 1.
     # Re-gauging alone does not get there: `_canonicalize_periodic` accepts
     # left-canonicality to atol=1e-4 and does not rescale, so the residual
@@ -900,7 +908,7 @@ def _canonical_theta_cell(raw_cell):
     # This is a pure normalization: it cannot change an expectation value,
     # since `_expectation` divides by the same fixed-point contraction.
     scale = float(np.real(eta)) ** (-1.0 / (2 * len(cell))) if abs(eta) > 0 else 1.0
-    return [ITensor(T.inds, T.array * scale) for T in cell]
+    return [ITensor(T.inds, T.array * scale) for T in cell], s
 
 
 def _subtract_energy_baseline(env, mpo_idx, dst_chan, src_chan, shift):
@@ -1628,17 +1636,24 @@ def idmrg_ground_state(site_types, h_intra_op, h_inter_op, n_uc, maxm=30,
 
     cell_raw = (_theta_cell(sites_uc, n_uc, *cell_seed)
                 if cell_seed is not None else None)
-    cell_list = _canonical_theta_cell(cell_raw) if cell_raw is not None else None
+    cell_list = guess = window_guess = None
+    if cell_raw is not None:
+        cell_list, s_cell = _canonical_theta_cell(cell_raw, cell_seed[3])
+        guess, window_guess = _cell_guess(s_cell), _cell_guess(cell_seed[3])
 
     if not converged and verbose:
         print("idmrg_ground_state: reached maxiter={} without converging "
               "to etol={} (last density change available)".format(maxiter, etol))
 
-    return IDMRGResult(sites_uc, n_uc, U_list, report_density, converged,
-                        macro_iter + 1, state_overlap=state_overlap,
-                        local_superblock=last_superblock,
-                        W_bulk=W_bulk, window_boundary=env_window_boundary,
-                        cell_list=cell_list, cell_raw=cell_raw)
+    result = IDMRGResult(sites_uc, n_uc, U_list, report_density, converged,
+                         macro_iter + 1, state_overlap=state_overlap,
+                         local_superblock=last_superblock,
+                         W_bulk=W_bulk, window_boundary=env_window_boundary,
+                         cell_list=cell_list, cell_raw=cell_raw)
+    if guess is not None:   # of cell_list and of cell_raw
+        result.fixed_point_guess = guess
+        result.window_fixed_point_guess = window_guess
+    return result
 
 
 def _lowest_two_eigenvalues(matvec, psi0_stored, dim, niter):
@@ -2438,10 +2453,11 @@ class _CorrelatorEnv:
         # against 5.8 MB now).
         self.Es = _transfer_chain(self.cell, self.n_cell)
         left, right = getattr(result, "fixed_points", (None, None))
+        near_l, near_r = getattr(result, "fixed_point_guess", (None, None))
         self.rho_after, self.eta = _all_right_fixed_points(
-            self.Es, self.n_cell, known=right)
+            self.Es, self.n_cell, known=right, guess=near_r)
         self.l_before, _eta_l, _scales = _all_left_fixed_points(
-            self.Es, self.n_cell, known=left)
+            self.Es, self.n_cell, known=left, guess=near_l)
 
 
 def _correlator_env(result):
@@ -2669,7 +2685,54 @@ def _known_fixed_point(Es, known, side):
     return x, eta
 
 
-def _all_right_fixed_points(Es, n_uc, sites=None, known=None):
+def _guided_fixed_point(Es, guess, side, solve):
+    """The fixed point that the eigensolver `solve()` gives, or the one that
+    the products of the transfer with `guess` reach where the leading
+    eigenvalue is degenerate, or nearly so.
+
+    The state of the growing algorithm in an ordered phase is a superposition
+    of the ordered states. Its transfer matrix has one fixed point for each of
+    them, with eigenvalues equal to 1e-9 or better, and an eigensolver returns
+    any combination of these, or refuses. The products keep the weights that
+    the state has, which `guess` carries: the identity on the left, and the
+    squared Schmidt values on the right."""
+    n = len(Es)
+    walk = range(n - 1, -1, -1) if side == "right" else range(n)
+
+    def act(x):
+        for p in walk:
+            x = _apply_position(Es, p, x, side)
+        return x
+
+    def products(x, count, tol):
+        for _ in range(count):
+            y = act(x)
+            eta = np.trace(y)
+            y = y / eta
+            step = np.linalg.norm(y - x) / np.linalg.norm(y)
+            x = y
+            if step <= tol:
+                break
+        return x, eta, step
+    x, eta, step = products(guess / np.trace(guess), 100, 1e-14)
+    if step <= 1e-14:
+        return x, eta
+    try:
+        v, eta_v = solve()
+    except RuntimeError:
+        x, eta, step = products(x, 5000, 1e-9)
+        if step > 1e-9:
+            raise
+        return x, eta
+    d = v - x
+    size = np.linalg.norm(d)
+    if (size > 1e-8 * np.linalg.norm(x) and
+            np.linalg.norm(act(d) - eta_v * d) < 1e-6 * abs(eta_v) * size):
+        return products(x, 5000, 1e-9)[:2]
+    return v, eta_v
+
+
+def _all_right_fixed_points(Es, n_uc, sites=None, known=None, guess=None):
     """rho_after[p] = the fixed-point "everything strictly after site p,
     wrapping back around" density matrix, for every sublattice position --
     obtained from one dominant-eigenvector computation (the p=n_uc-1 case)
@@ -2679,9 +2742,13 @@ def _all_right_fixed_points(Es, n_uc, sites=None, known=None):
     `Es` is either the plain list or a `_TransferChain`; the propagation
     step goes through `_apply_position`, so a chain never materializes the
     tensor it propagates through either. `known` is the fixed point itself
-    where the state names it (`_known_fixed_point`)."""
+    where the state names it (`_known_fixed_point`), `guess` an approximate
+    one (`_guided_fixed_point`)."""
+    def solve():
+        return _dominant_right_fixed_point(Es, sites=sites)
     rho_full, eta = (_known_fixed_point(Es, known, "right")
-                     or _dominant_right_fixed_point(Es, sites=sites))
+                     or (solve() if guess is None else
+                         _guided_fixed_point(Es, guess, "right", solve)))
     rho_after = [None] * n_uc
     rho_after[n_uc - 1] = rho_full
     cur = rho_full
@@ -3114,7 +3181,7 @@ def _dominant_left_fixed_point(Es, sites=None):
         sites=sites)
 
 
-def _all_left_fixed_points(Es, n_uc, sites=None, known=None):
+def _all_left_fixed_points(Es, n_uc, sites=None, known=None, guess=None):
     """rho_before[p] = the fixed-point "everything strictly before site p,
     wrapping back around" density matrix, for every sublattice position --
     mirrors `_all_right_fixed_points`, propagating *forward* (rho_before[0]
@@ -3146,8 +3213,11 @@ def _all_left_fixed_points(Es, n_uc, sites=None, known=None):
     cur_natural[p]/scales[p], propagating one more (linear) step and
     renormalizing again preserves that relationship with
     scales[p+1]=scales[p]*this step's own divided-out trace)."""
+    def solve():
+        return _dominant_left_fixed_point(Es, sites=sites)
     rho_full, eta = (_known_fixed_point(Es, known, "left")
-                     or _dominant_left_fixed_point(Es, sites=sites))
+                     or (solve() if guess is None else
+                         _guided_fixed_point(Es, guess, "left", solve)))
     rho_before = [None] * n_uc
     rho_before[0] = rho_full
     scales = [1.0] * n_uc
@@ -3197,6 +3267,12 @@ def _psd_sqrt_factor(rho, rel_floor=1e-12):
 
 
 def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim, weighted=False):
+    """`_canonicalize_cell` without the Schmidt values."""
+    return _canonicalize_cell(B_list, n_uc, cutoff, maxdim, weighted)[:2]
+
+
+def _canonicalize_cell(B_list, n_uc, cutoff, maxdim, weighted=False,
+                       guess=(None, None)):
     """The standard two-sided fixed-point infinite-MPS canonicalization/
     compression procedure (see this module's "Applying a (bounded) MPO"
     section docstring above for the reference). B_list: raw (generally
@@ -3231,16 +3307,20 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim, weighted=False):
     otherwise silently corrupt every downstream correlator computation on
     the result); eta is the new state's own self-overlap transfer
     eigenvalue (a norm diagnostic -- apply_mpo does not renormalize, so
-    this is not necessarily close to 1)."""
+    this is not necessarily close to 1). `_canonicalize_cell` also returns
+    the Schmidt values of cut 0, whose squares are the right fixed point of
+    the new cell, and takes a guess (left, right) of the fixed points of the
+    old one (`_guided_fixed_point`)."""
     # Lazy, for the same reason _CorrelatorEnv's own chain is: this runs
     # inside the growth loop (via _canonical_theta_cell), and materializing
     # one chi^4 tensor per cell site here was the growth loop's own
     # tracemalloc peak, measured at 519.0 MB on a 2-site cell at maxm=64
     # against 10.4 MB now, with the growth loop itself 23.9 s -> 5.2 s.
     Es = _transfer_chain(B_list, n_uc)
-    rho_after, eta_R = _all_right_fixed_points(Es, n_uc)
+    rho_after, eta_R = _all_right_fixed_points(Es, n_uc, guess=guess[1])
     rho_R_before = [rho_after[(p - 1) % n_uc] for p in range(n_uc)]
-    rho_L_before, eta_L, scales = _all_left_fixed_points(Es, n_uc)
+    rho_L_before, eta_L, scales = _all_left_fixed_points(Es, n_uc,
+                                                         guess=guess[0])
 
     if abs(eta_L - eta_R) > 1e-6 * max(1.0, abs(eta_R)):
         raise RuntimeError(
@@ -3291,7 +3371,7 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim, weighted=False):
         U_p, S_p, Vh_p = U_p[:, :keep], S_p[:keep], Vh_p[:keep, :]
         G_left[p] = U_p.conj().T @ X_p
         G_right[p] = (Y_p @ Vh_p.conj().T) * (1.0 / S_p)[None, :]
-        weight[p] = S_p / S_p[0]
+        weight[p] = S_p / np.linalg.norm(S_p)
 
     U_list_new = []
     for p in range(n_uc):
@@ -3328,6 +3408,7 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim, weighted=False):
             # Only the iMPS algebra asks for it (weighted=True): the cell
             # extraction has its raw cell to keep, which is more accurate.
             w = weight[(p + 1) % n_uc]
+            w = w / w[0]
             if (weighted and np.max(np.abs(gram - ident)
                                     * np.outer(w, w)) < 1e-8):
                 u, _s, vh = np.linalg.svd(arr.reshape(-1, arr.shape[2]),
@@ -3345,7 +3426,7 @@ def _canonicalize_periodic(B_list, n_uc, cutoff, maxdim, weighted=False):
                 "gauge-fixing construction".format(
                     p, np.max(np.abs(gram - ident))))
 
-    return U_list_new, eta_R
+    return U_list_new, eta_R, weight[0]
 
 
 class PeriodicMPS:
@@ -3359,14 +3440,18 @@ class PeriodicMPS:
     directly -- a PeriodicMPS's tensors always come out of
     `_canonicalize_periodic` as one self-consistent object, so unlike an
     IDMRGResult's raw `U_list` they need no separate treatment. `eta` is
-    apply_mpo's own diagnostic (see `_canonicalize_periodic`'s docstring)."""
+    apply_mpo's own diagnostic (see `_canonicalize_periodic`'s docstring).
+    `schmidt` are the Schmidt values of the outer bond, where they are known."""
 
-    def __init__(self, sites_uc, n_uc, U_list, eta):
+    def __init__(self, sites_uc, n_uc, U_list, eta, schmidt=None):
         self.sites_uc = sites_uc
         self.n_uc = n_uc
         self.U_list = U_list
         self.cell_list = U_list
         self.eta = eta
+        self.schmidt = schmidt
+        if schmidt is not None:
+            self.fixed_point_guess = _cell_guess(schmidt)
 
 
 def apply_mpo(result, W_bulk, cutoff=1e-12, maxdim=None):
@@ -3389,9 +3474,9 @@ def apply_mpo(result, W_bulk, cutoff=1e-12, maxdim=None):
     W_tiled = [W_bulk[k % result.n_uc] for k in range(n_cell)]
     B = grow_by_mpo(W_tiled, cell, n_cell)
     B = [_t_noPrime(b, "Site") for b in B]
-    U_list_new, eta = _canonicalize_periodic(B, n_cell, cutoff, maxdim,
-                                             weighted=True)
-    return PeriodicMPS(result.sites_uc, result.n_uc, U_list_new, eta)
+    U_list_new, eta, s = _canonicalize_cell(B, n_cell, cutoff, maxdim,
+                                            weighted=True)
+    return PeriodicMPS(result.sites_uc, result.n_uc, U_list_new, eta, s)
 
 
 # == Summing two converged iMPS ====================================
@@ -3553,6 +3638,6 @@ def imps_sum(result_a, result_b, cutoff=1e-12, maxdim=None):
             "imps_sum: physical dimension mismatch per sublattice "
             "(result_a={}, result_b={})".format(dims_a, dims_b))
     raw = _periodic_direct_sum(cell_a, cell_b, n_cell)
-    U_list_new, eta = _canonicalize_periodic(raw, n_cell, cutoff, maxdim,
-                                             weighted=True)
-    return PeriodicMPS(result_a.sites_uc, n_uc, U_list_new, eta)
+    U_list_new, eta, s = _canonicalize_cell(raw, n_cell, cutoff, maxdim,
+                                            weighted=True)
+    return PeriodicMPS(result_a.sites_uc, n_uc, U_list_new, eta, s)

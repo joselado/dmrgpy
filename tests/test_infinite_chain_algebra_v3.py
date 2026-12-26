@@ -6,7 +6,7 @@ of kpm_finite following the backend of the infinite chain."""
 import numpy as np
 import pytest
 
-from dmrgpy import capabilities, cppext, infinitechain
+from dmrgpy import cppext, infinitechain
 from dmrgpy.infinitechain import _V3Uniform
 
 pytestmark = pytest.mark.skipif(
@@ -108,8 +108,6 @@ def test_summps_dominant_branch(D):
     summed = dom.summps(_scaled(other, 0.9))
     assert summed.eta == pytest.approx(1.0, abs=1e-6)
     assert _observables(summed) == pytest.approx(_observables(dom), abs=1e-6)
-    with pytest.raises(capabilities.REFUSAL):
-        dom.summps(other)  # two normalized states tie
 
 
 def test_kpm_finite_window_follows_backend():

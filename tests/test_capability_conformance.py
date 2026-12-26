@@ -641,6 +641,22 @@ def r_infinite_thermal():
     return [-np.mean(e * np.tanh(e)) / 2, np.mean(np.cos(a) * np.tanh(e))]
 
 
+def p_infinite_cat_state(backend):
+    """The order of sqrt(1/4)|up> + sqrt(3/4)|down>, over that of |up>."""
+    states = []
+    for field in (0.02, -0.02):
+        ic, h = _infinite_ising(backend, 0.5)
+        ic.maxm = 6
+        ic.set_hamiltonian(h(0.5) - field * ic.SxC[0])
+        states.append(ic)
+    cat = states[0].summps(states[1], weights=(1, 3))
+    return [cat.vev("Sx", 0) / states[0].vev("Sx", 0)]
+
+
+def r_infinite_cat_state():
+    return [-0.5]
+
+
 def p_infinite_quench(backend):
     """The magnetization after a quench of the field from 2.5 to 0.5."""
     ic, h = _infinite_ising(backend, 2.5)
@@ -679,6 +695,8 @@ def p_lindblad_correlator(backend):
 PROBES = {
     "infinite.thermal": Probe(p_infinite_thermal, r_infinite_thermal,
                               tol=1e-5),
+    "infinite.cat_state": Probe(p_infinite_cat_state, r_infinite_cat_state,
+                                tol=1e-6),
     "evolution.infinite": Probe(p_infinite_quench, r_infinite_quench,
                                 tol=1e-5),
     "evolution.lindblad": Probe(p_lindblad_evolution, tol=1e-4),
@@ -773,7 +791,6 @@ NO_PROBE = {
     "infinite.local_gap": "infinite chain: to write",
     "infinite.dynamical_correlator": "infinite chain: to write",
     "infinite.window_dynamics": "infinite chain: to write",
-    "infinite.cat_state": "infinite chain: to write",
     "infinite.imps_sum": "infinite chain: to write",
     "infinite.apply_mpo": "infinite chain: to write",
     "correlator.two_point": "get_correlator is deprecated for vev, "
@@ -793,7 +810,7 @@ NO_PROBE = {
     "thermal.metts_vev": "a stochastic average",
     "thermal.metts_dynamical": "a stochastic average",
 }
-MAX_NO_PROBE = 29
+MAX_NO_PROBE = 28
 
 # Cells whose probe disagrees with the table, as (key, backend): reason.
 # Each is a strict xfail: it must be settled in the code or by the

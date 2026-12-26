@@ -137,7 +137,7 @@ _ROWS_BEFORE_GATE = (
     Capability("infinite.local_gap", 1, _NO_JULIA),
     Capability("infinite.dynamical_correlator", 1, _NO_JULIA),
     Capability("infinite.window_dynamics", 1, _NO_JULIA),
-    Capability("infinite.cat_state", 1, (_N, _N, _N)),
+    Capability("infinite.cat_state", 1, _NO_JULIA),
     Capability("infinite.imps_sum", 1, _NO_JULIA),
     Capability("infinite.apply_mpo", 1, _NO_JULIA),
     # 2. Expectation values, static correlators, entanglement
