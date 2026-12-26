@@ -985,7 +985,16 @@ def _check_basis(MB, basis_ops, caller="metts_vev"):
         if m is None or any(M is None for M in m):
             # not in the tables: the backend's own probe, which raises on
             # a name the backend does not know either
-            if not MB.is_hermitian(obj2MO([[name, 0]])):
+            try:
+                X = obj2MO([[name, 0]])
+                MB.toMPO(X) # is_hermitian() can answer from the name alone
+                hermitian = MB.is_hermitian(X)
+            except Exception as e:
+                # each backend has its own type (RuntimeError on v3)
+                raise ValueError("%s: the sites of this chain have no "
+                        "operator %r for the collapse; name others with "
+                        "basis_ops=" % (caller, name)) from e
+            if not hermitian:
                 raise ValueError("%s: basis operator %r is not Hermitian, "
                         "the collapse needs a Hermitian one" % (caller, name))
             mats = None

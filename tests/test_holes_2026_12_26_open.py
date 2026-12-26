@@ -443,3 +443,12 @@ def test_thermal_averages_of_a_non_hermitian_hamiltonian(version, sector):
         np.trace(rho @ dense @ dense), abs=1e-5)
     assert c.get_correlation_matrix(T=T, mode="DMRG") == pytest.approx(
         np.array(exact), abs=1e-5)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_metts_basis_that_the_sites_do_not_have(version):
+    c = fermionchain.Fermionic_Chain(3, itensor_version=version)
+    c.set_hamiltonian(sum(c.Cdag[i]*c.C[i+1] + c.Cdag[i+1]*c.C[i]
+                          for i in range(2)))
+    with pytest.raises(ValueError):
+        c.metts_vev(c.N[0], T=1.0, nsamples=2, basis_ops=("Sz", "Sx"))

@@ -7549,6 +7549,9 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 - After `gs_energy_generalized(A)` of a non-Hermitian H on 2 sites of v3, the
   averages are those of the generalized state, as on the other backends. They
   were those of the ground state. The solve goes to ED there.
+- `metts_vev` and `metts_dynamical_correlator` raise ValueError on v3 too when
+  the sites have no operator of `basis_ops`, as the default ones on a fermion
+  chain. It was RuntimeError.
 - `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
   ED by itself on one site or without a compiled extension.
 - `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that
