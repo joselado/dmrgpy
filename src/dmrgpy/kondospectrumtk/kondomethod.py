@@ -313,18 +313,20 @@ class KondoSpectrumMixin():
               which is the thermal state while kT is far below the lowest
               excitation. When the Boltzmann factor of the lowest pole
               above the ground state exceeds taskkondo.THERMAL_OCCUPATION
-              (1e-3), or more states lie within 1e-3 kT of the ground state
-              than n_gs declares, the call sums over the occupied
+              (1e-3, or p_cut when it is smaller), or more states lie
+              within 1e-3 kT of the ground state than n_gs declares, the
+              call sums over the occupied
               eigenstates instead (thermaltask.thermal_task_dIdV, "python"
               and 3), each one solved by DMRG and with its own tangent
               space, down to the Boltzmann factor p_cut (1e-3), and warns
               with their number; above thermaltask.MAX_STATES of them it
-              raises, and so does "julia_live". The check sees the states
-              the spin of the site reaches from the ground state, not the
-              others. The call raises when that lowest pole is not converged
-              in nkry (a Ritz energy is an upper bound, so the excitation
-              could be lower), and when the spin reaches a state below the
-              one DMRG converged to.
+              raises, and so does "julia_live". On a chain of spins without
+              a sector the check also looks for states that the spin of the
+              site does not reach (taskdmrg.tangent_levels); on the other
+              chains it does not see them. The call raises when that lowest
+              pole is not converged in nkry (a Ritz energy is an upper
+              bound, so the excitation could be lower), and when the spin
+              reaches a state below the one DMRG converged to.
 
         Returns (eV, dIdV)."""
         if order not in (2, 3, "LL"):
@@ -514,6 +516,14 @@ class KondoSpectrumMixin():
                       "pass submode=\"KPM\" (or another correlator submode) "
                       "for the correlator and two-time route these grids "
                       "belong to" % (_task_backends(),) if implicit else ""))
+            from .taskkondo import THERMAL_OCCUPATION as occupation
+            if p_cut is not None and T > 0.:
+                if not 0. < p_cut < 1.:
+                    raise ValueError("p_cut must be between 0 and 1, got %r"
+                                     % (p_cut,))
+                # a smaller p_cut asks for the excited states below the
+                # default threshold of a warm sample too
+                occupation = min(occupation, p_cut)
             Fb = None
             if T > 0. and order == 3:
                 # the thermal Kondo log, tabulated once for every member
@@ -536,6 +546,7 @@ class KondoSpectrumMixin():
                                            manifold_window=Gamma0 if n_gs > 1 else 0.,
                                            order=order, broadening=Gamma0,
                                            member_split=split_of[0],
+                                           occupation=occupation,
                                            emax=(np.max(np.abs(eV))
                                                  if len(eV) else None))
                     ks.warn_space()

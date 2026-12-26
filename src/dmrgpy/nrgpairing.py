@@ -1835,8 +1835,9 @@ def _metal_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=1000, T=0.0,
     levels and the first site of each of the K leads with its pairing. n
     sites per chain at the twist z (those of fc on leads given by hand);
     two leads run on the interleaved step, with every site that follows
-    pairing with the gap of its own lead, as in junction_poles. The gap of
-    the subgap peaks and of the mesh is the smallest one."""
+    pairing with the gap of its own lead, as in junction_poles. The mesh of
+    the engine begins at the smallest gap, and the spectrum is read with the
+    gap of the lead under the tip (_own_gap)."""
     from .ysrtk import metalnrg
     chains, eps, t, chan, _, _ = model.chains(n, z)
     start = metalnrg.start_shell(model, [e[0] for e, _ in chains],
@@ -1855,7 +1856,39 @@ def _metal_poles(model, z, n=None, tip=None, U=0.0, q=0.0, keep=1000, T=0.0,
                      "get_stm_spectrum", coupled=model.coupled, route="B",
                      qmod=2)[2]
     info.update(eps=eps, t=t, chains=chains, site_channels=chan)
+    leads = np.flatnonzero(model.a[model.tip if tip is None else tip])
+    if len(leads) == 1:
+        _own_gap(info, abs(model.delta[leads[0]]))
     return info
+
+
+def _own_gap(info, own):
+    """Read the parts of info, split at the smallest gap of two leads, at
+    the gap own of the lead under the tip. Every lead keeps its fermion
+    parity, and the tip changes that of its own one. So the continuum begins
+    at own, and a pole between the two gaps is a bound state of the spin
+    under the tip: it goes to the subgap lines."""
+    if not own > info["Delta"]*(1.0 + nrgspectral.GAP_EDGE):
+        return
+    parts, c = info["parts"], info["parts"]["continuum"]
+    a = np.abs(c["omega"])
+    line = a < own*(1.0 - nrgspectral.GAP_EDGE)
+    moved = float(np.sum(c["weight"][line]))
+    sub = _merged(np.concatenate([info["subgap"]["omega"], c["omega"][line]]),
+                  np.concatenate([info["subgap"]["weight"],
+                                  c["weight"][line]]),
+                  PEAK_MERGE*info["Delta"])
+    some = np.abs(sub[1]) > 1e-12*np.sum(np.abs(c["weight"])) # not empty bins
+    info["subgap"] = parts["peaks"] = dict(omega=sub[0][some],
+                                           weight=sub[1][some])
+    a = a[~line]
+    parts["continuum"] = dict(omega=c["omega"][~line],
+                              weight=c["weight"][~line],
+                              xi=np.sqrt(np.maximum((a - own)*(a + own), 0.0)),
+                              side=c["side"][~line])
+    info["weights"]["peaks"] += moved
+    info["weights"]["continuum"] -= moved
+    info["Delta"] = own
 
 
 def _metal_sites(model, stop_gap, T):

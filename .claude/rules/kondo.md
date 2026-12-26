@@ -616,7 +616,10 @@ the lowest pole minus its residual and wants it converged (a Ritz energy
 is an upper bound: 0.47 meV at `nkry=3` for 0.29 meV), counts the poles
 within 1e-3 kT of zero as the manifold of `n_gs` and raises when there
 are more than `n_gs`-1 (a truncated partner sits at 1.5e-9 eV, not at 0),
-and raises on a reached pole below the state. Keep all three. With
+and raises on a reached pole below the state. Keep all three. A state the
+spin does not reach (an Ising neighbour, 5e-2 of the peak) is seen by
+`_check_hidden` on spin chains without a sector; do NOT run it with
+electrons, where its random start leaves the charge of the state. With
 `n_gs>1` the `n_gs`-1 poles closest to zero within `manifold_window`
 (Gamma0, the split the `n_gs` average accepts without a warning) are
 members too and skip the last two checks (2026-11-13 re-read): with 1e-3 kT

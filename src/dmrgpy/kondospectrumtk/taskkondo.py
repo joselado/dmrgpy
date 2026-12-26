@@ -133,11 +133,14 @@ class TaskKondoSpectrum():
 
     excited=True says that the state of the chain is one occupied eigenstate
     of a thermal sum (thermaltask.py), and not the ground state: the states
-    below it are then lines like the others, and nothing is asked of T."""
+    below it are then lines like the others, and nothing is asked of T.
+
+    occupation is the Boltzmann factor of an excited state above which the
+    sample is warm (WarmSample)."""
     def __init__(self, chain, site, nkry=100, kB=8.617333262e-5,
                  degeneracy_tol=1e-9, T=0., n_gs=1, manifold_window=0.,
                  order=3, broadening=0., member_split=None, emax=None,
-                 excited=False):
+                 excited=False, occupation=THERMAL_OCCUPATION):
         from .. import taskdmrg
         taskdmrg._check_backend(chain, "get_kondo_spectrum(mode=\"DMRG\")")
         if isinstance(nkry, bool) or not isinstance(nkry, (int, np.integer)) or nkry < 1:
@@ -191,6 +194,7 @@ class TaskKondoSpectrum():
         # leaves open, see _partners_to_zero
         self.sigma, self.unresolved = None, np.zeros(0)
         self.excited = bool(excited)
+        self.occupation = float(occupation)
         if np.any((e != 0.) & (np.abs(e) <= broadening)):
             self._partners_to_zero(e, mats, width, broadening, n_gs, member_split)
         # A Ritz energy of P(H-E0)P is the energy of an actual state, so one
@@ -234,6 +238,7 @@ class TaskKondoSpectrum():
         self.Sx, self.Sy, self.Sz = mats
         if self.T > 0. and not self.excited:
             self._check_cold(mats, n_gs)
+            self._check_hidden(n_gs)
 
     def _partners_to_zero(self, e, mats, width, broadening, n_gs, member_split):
         """Set to 0, in place, the poles within broadening of zero that are
@@ -362,10 +367,10 @@ class TaskKondoSpectrum():
             return
         k = above[np.argmin(e[above])]
         lowest, floor = e[k], max(e[k] - self.residual[k], 0.)
-        if np.exp(-floor / kT) <= THERMAL_OCCUPATION:
+        if np.exp(-floor / kT) <= self.occupation:
             return
         bound = "T below %.3g" % (
-            lowest / (self.kB * np.log(1. / THERMAL_OCCUPATION)))
+            lowest / (self.kB * np.log(1. / self.occupation)))
         width = max(float(np.max(np.abs(e))), 1e-300)
         if self.residual[k] > CONVERGED_RESIDUAL * width:
             raise ValueError(
@@ -375,7 +380,7 @@ class TaskKondoSpectrum():
                 "be above %.3g, a Boltzmann factor of up to %.2g, above "
                 "%.0e. Raise nkry, or use mode=\"ED\"."
                 % (self.T, lowest, self.nkry, self.residual[k], floor,
-                   np.exp(-floor / kT), THERMAL_OCCUPATION))
+                   np.exp(-floor / kT), self.occupation))
         raise WarmSample(
             "get_kondo_spectrum(mode=\"DMRG\", T=%g): the lowest "
             "excitation the spin of site %d reaches is %.3g above "
@@ -385,7 +390,28 @@ class TaskKondoSpectrum():
             "T, so it is not the thermal spectrum here; use "
             "mode=\"ED\" or itensor_version=\"python\" or 3, or %s."
             % (self.T, self.site, lowest, np.exp(-lowest / kT),
-               THERMAL_OCCUPATION, bound))
+               self.occupation, bound))
+
+    def _check_hidden(self, n_gs):
+        """Raise WarmSample when a state that the spin does not reach is
+        occupied, as the flip of a neighbour with an Ising coupling, or a
+        singlet below the triplets (taskdmrg.tangent_levels). For a chain of
+        spins without a sector only: a random start has every charge."""
+        from .. import taskdmrg
+        chain, kT = self.chain, self.kB * self.T
+        if (getattr(chain, "conserved_sector", None)
+                or any(not 2 <= s < 100 for s in chain.sites)):
+            return
+        e = taskdmrg.tangent_levels(chain, self.nkry)
+        if n_gs > 1: # the members are not counted here
+            e = e[e > max(THERMAL_OCCUPATION * kT, self.manifold_window)]
+        if len(e) and np.exp(-max(e[0], 0.) / kT) > self.occupation:
+            raise WarmSample(
+                "get_kondo_spectrum(mode=\"DMRG\", T=%g): a state that the "
+                "spin of site %d does not reach is %.3g above the ground "
+                "state and occupied at this temperature; use mode=\"ED\" or "
+                "itensor_version=\"python\" or 3, or a lower T."
+                % (self.T, self.site, e[0]))
 
     def convergence(self, emax=np.inf):
         """How much of the spectrum below the excitation energy emax the

@@ -634,6 +634,38 @@ def session_spectrum(self,ops_terms,nkry,pad_bonds=None,expand_bonds=None,
     return out
 
 
+def tangent_levels(self,nkry):
+    """The lowest energies, from that of the state of the chain, of nkry
+    Lanczos steps of P(H-E0)P from a random tangent vector. Each one is the
+    energy of a state of the chain orthogonal to it, so an excitation of the
+    chain lies there or lower, also one that no operator of the caller
+    reaches. A random vector has every quantum number, so this is for a
+    chain without a sector. The vector is the same in every call, and the
+    result is kept as in session_spectrum."""
+    from .pyitensor import task,backend
+    s = self._session
+    if self.itensor_version=="julia_live":
+        Ms,_ = _julia_state(self)
+        Ws = _julia_mpo_arrays(self,self.hamiltonian)
+    elif self.itensor_version=="python":
+        Ms,_ = _python_state(s)
+        Ms,Ws,_ = real_gauge_state(Ms,task.mpo_arrays(s.H))
+    else:
+        Ms = s.mps_site_arrays(s.gs_wavefunction())
+        Ws = s.mpo_site_arrays(s.hamiltonian_mpo())
+    cache = self.__dict__.setdefault("_task_levels_cache",{})
+    key = _spectrum_key(Ms,Ws,[],int(nkry))
+    if key not in cache:
+        ts = task.TangentSpace(Ms,Ws)
+        rng = np.random.default_rng(1)
+        xp = backend.xp()
+        b = ts.gauge([xp.asarray(rng.standard_normal(a.shape)) for a in ts.As])
+        cache[key] = task.poles(ts,b,int(nkry))[0]
+        while len(cache)>SPECTRUM_CACHE_SIZE:
+            cache.pop(next(iter(cache)))
+    return cache[key].copy()
+
+
 # A route that takes the state as an eigenstate warns when the weight of a
 # set state outside one eigenstate, estimated as sigma^2/Delta^2 with
 # sigma^2 its energy variance and Delta the energy of its excitations, is

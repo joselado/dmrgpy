@@ -5,6 +5,8 @@ the DMRG head of a spin S >= 1, the sector and TASK routes of a level on a
 superconductor, the Kondo spectrum of a warm sample on DMRG, and the ESR
 Krylov route with a drive on two MPS sites."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -113,6 +115,26 @@ def test_two_leads_with_no_exchange_between_their_spins():
     assert np.max(np.abs(two - one)) < 0.04*np.max(one)
 
 
+def test_two_leads_of_different_gap():
+    """A spin on the lead of the larger gap, with Js = 0 to a second one: its
+    YSR line lies above the smaller gap, and it is the line of the spin
+    alone, in the list and in the curve."""
+    kw = dict(Lambda=4.0, mesh="zp", itensor_version="python")
+    es = np.linspace(-0.16, 0.16, 81)
+    run = dict(submode="NRG", nz=1, keep_check=False, return_poles=True)
+    _, a, one = ysr.get_stm_spectrum(ysr.spin_chain_on_metal(
+        1, 4, site=[0], JK=0.4, z=0.25, Delta=0.06, **kw), es, **run)
+    fc = ysr.spin_chain_on_metal(2, 4, site=[0, 1], JK=[0.2, 0.4], Js=0.0,
+                                 Delta=[0.02, 0.06], **kw)
+    _, b, two = ysr.get_stm_spectrum(fc, es, imp=fc.impurities[1], **run)
+    ref, sub = one["subgap"][0], two["subgap"][0]
+    assert 0.02 < ref["omega"][-1] < 0.06
+    near = np.abs(np.abs(sub["omega"]) - ref["omega"][-1]) < 5e-4
+    assert np.sum(sub["weight"][near]) == pytest.approx(
+        np.sum(ref["weight"]), rel=0.03)
+    assert np.max(np.abs(a - b)) < 0.05*np.max(a)
+
+
 def test_a_normal_lead_next_to_a_superconducting_one():
     """With every state kept and the whole chains, the route of a metal is
     the exact spectrum of a chain between a normal and a superconducting
@@ -193,6 +215,39 @@ def test_a_warm_sample_against_ed(version, case):
                                       nkry=20, order=order, p_cut=1e-6,
                                       **kw)[1]
         assert np.max(np.abs(d - ed)) < 1e-6*np.max(np.abs(ed))
+
+
+def test_p_cut_below_the_threshold_of_a_warm_sample():
+    """A triplet with a Boltzmann factor below 1e-3: p_cut=1e-6 asks for it,
+    and the ground state alone is 2e-3 of the peak off ED."""
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
+    sc.set_hamiltonian(1e-3*sum(S[i]*S[i+1] for S in (sc.Sx, sc.Sy, sc.Sz)
+                                for i in range(3)))
+    sc.maxm, sc.nsweeps = 16, 12
+    eV = np.linspace(-6e-3, 6e-3, 31)
+    kw = dict(site=0, Jrho_s=-0.1, U=0.3, T=1.1)
+    ed = sc.get_kondo_spectrum(eV, mode="ED", **kw)[1]
+    with pytest.warns(RuntimeWarning, match="occupied"):
+        d = sc.get_kondo_spectrum(eV, mode="DMRG", submode="TASK",
+                                  p_cut=1e-6, **kw)[1]
+    assert np.max(np.abs(d - ed)) < 1e-5*np.max(ed)
+
+
+@pytest.mark.parametrize("v", ["python", 3])
+def test_an_occupied_state_that_the_spin_does_not_reach(v):
+    """The flip of a neighbour with an Ising coupling keeps S_0 |GS>
+    orthogonal to it, and it shifts the step of the spin under the tip."""
+    sc = spinchain.Spin_Chain(["S=1/2"]*3, itensor_version=v)
+    sc.set_hamiltonian(1e-3*sc.Sz[0]*sc.Sz[1] + 2e-4*sc.Sz[1]
+                       + 2e-3*sc.Sz[2] + 3e-3*sc.Sz[0])
+    eV = np.linspace(-6e-3, 6e-3, 41)
+    kw = dict(site=0, T=2., Jrho_s=-0.05, Gamma0=5e-5, order=2)
+    ref = sc.get_kondo_spectrum(eV, mode="ED", **kw)[1]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = sc.get_kondo_spectrum(eV, mode="DMRG", submode="TASK",
+                                    p_cut=1e-6, **kw)[1]
+    assert np.max(np.abs(out - ref)) < 1e-5*np.max(ref)
 
 
 H = 4.135667696e-6 # eV/GHz

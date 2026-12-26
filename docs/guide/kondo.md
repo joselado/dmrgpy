@@ -170,9 +170,9 @@ compare such curves only at a bias resolution above their spacing.
 
 With `T>0` the steps and the Kondo peak are broadened by the temperature
 of the tip and of the substrate. While the Boltzmann factor of the lowest
-excitation that the spin of the site reaches stays below $10^{-3}$, the
-sample is kept in its ground state. An excitation that this spin does not
-reach is not checked. At a higher $T$ the excited states of the sample are
+excitation stays below $10^{-3}$, the sample is kept in its ground state.
+In a chain with electrons only the excitations that the spin of the site
+reaches are checked. At a higher $T$ the excited states of the sample are
 occupied. The call then solves the lowest eigenstates one by one, adds their
 spectra with their Boltzmann weights, and a warning says how many it took:
 
@@ -183,7 +183,8 @@ eV, dIdV = sc3.get_kondo_spectrum(np.linspace(-2e-3, 2e-3, 41), Jrho_s=-0.05,
 
 This is meant for a few occupied states, since each one costs a DMRG
 solve. States with a relative weight below `p_cut` ($10^{-3}$ by default)
-are left out, and more than 40 occupied states are refused.
+are left out, and more than 40 occupied states are refused. A smaller
+`p_cut` also lowers the factor at which the excited states enter.
 
 - `nkry`: the size of the Krylov space (default 100). Increase it until
   the spectrum stops changing.

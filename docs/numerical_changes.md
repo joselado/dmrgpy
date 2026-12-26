@@ -7769,8 +7769,9 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
 
 ### Kondo, impurities and STM
 
-These calls raised, or did not exist, and now run. No number of a call that
-ran before has changed.
+These calls raised, or did not exist, and now run. One entry changes a
+number of a call that ran before, that of `get_kondo_spectrum` on states that
+the spin does not reach.
 
 - `ysr.get_stm_spectrum(submode="NRG")` with a gap takes a spin
   $S > 1/2$ with its anisotropy, an Anderson level, two superconducting
@@ -7815,3 +7816,8 @@ ran before has changed.
 - `ysr.get_stm_spectrum(submode="TASK")` takes a chain of spins with a single
   superconducting lead, in both orders, and the sector tools take one Anderson
   level in such a chain. Both raised a `ValueError`.
+- `get_kondo_spectrum(mode="DMRG", submode="TASK")` at $T>0$ on a chain of
+  spins checks also the excited states that the spin of the site does not
+  reach. When one is occupied, the call sums over the occupied eigenstates
+  and warns; `julia_live` raises. It kept the ground state alone, silently:
+  5e-2 of the peak off ED for a spin with an Ising coupling to its neighbour.
