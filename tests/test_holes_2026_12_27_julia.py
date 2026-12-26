@@ -88,3 +88,29 @@ def test_solves_outside_the_julia_vumps(backend):
     with pytest.warns(RuntimeWarning, match="python"):
         e = c.gs_energy()
     assert e == pytest.approx(-0.25 - 0.1, abs=1e-7)
+
+
+# -- one sweep for many correlators ------------------------------------------
+
+@JL
+@pytest.mark.parametrize("sector", [{}, dict(Nf=3, Sz=1)])
+def test_matrices_of_an_electron_chain_from_the_arrays_of_the_state(backend,
+                                                                    sector):
+    """The one-body matrix, S_i.S_j and the four-point tensor, with a
+    complex hopping, against ED"""
+    def read(b):
+        c = fermionchain.Spinful_Fermionic_Chain_Native(3, itensor_version=b)
+        h = sum(np.exp(0.5j*(i+1))*c.Cdagup[i]*c.Cup[i+1]
+                + 0.8*c.Cdagdn[i]*c.Cdn[i+1] for i in range(2))
+        h = h + h.get_dagger() + sum(
+            2.*c.Nup[i]*c.Ndn[i] + (0.13*i-1.)*c.Nup[i]
+            + (0.05*i-0.7)*c.Ndn[i] for i in range(3))
+        c.set_hamiltonian(h)
+        if b == "python": c.mode = "ED"
+        c.set_conserved_sector(**sector)
+        return (c.get_correlation_matrix(),
+                correlator.get_correlator(
+                    c, pairs=[(0, 1), (2, 0), (1, 1)], name="SS"),
+                c.get_gs().get_four_correlation_tensor())
+    for x, y in zip(read(backend), read("python")):
+        assert np.max(np.abs(np.array(x) - np.array(y))) < 1e-6

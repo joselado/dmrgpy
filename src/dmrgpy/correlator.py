@@ -17,10 +17,10 @@ def _route(self, kwargs):
     """(session, state) for the one-sweep route, or None when the per-term
     vev answers: another backend, mode="ED" (asked or forced), a chain too
     short for DMRG, a keyword other than mode= and wf= (npow=, T=, or one
-    vev() refuses), an ED state in wf=, or on v3 a site type the sweep does
-    not serve (v3sweep.SERVED_CODES)."""
+    vev() refuses), an ED state in wf=, or on v3 and
+    julia_live a site type the sweep does not serve (v3sweep.SERVED_CODES)."""
     version = getattr(self, "itensor_version", None)
-    if not ONE_SWEEP or version not in ("python", 3):
+    if not ONE_SWEEP or version not in ("python", 3, "julia_live"):
         return None
     if set(kwargs) - {"mode", "wf"}:
         return None
@@ -28,7 +28,7 @@ def _route(self, kwargs):
         return None  # get_mode() falls back to ED, and prints it
     if self.get_mode(mode=kwargs.get("mode", "DMRG")) != "DMRG":
         return None
-    if version == 3:
+    if version != "python":
         from . import v3sweep
         session = v3sweep.adapter(self)
     else:
@@ -41,9 +41,9 @@ def _route(self, kwargs):
     else:
         from . import mpsinterop
         wf = mpsinterop.native(self, wf)  # as multi_vev does
-        if getattr(wf, "cpp_handle", None) is None:
+        if mpsinterop.kind(wf) is None:
             return None  # an ED state, which vev() sends to the ED reader
-    return session, wf.cpp_handle
+    return session, wf if version == "julia_live" else wf.cpp_handle
 
 
 def _pieces(op, cells=None):
@@ -159,7 +159,8 @@ def profile_vevs(self, ops, **kwargs):
 
 def sweep_vevs(self, ops, **kwargs):
     """<op> for every operator of `ops`, normalized as vev() normalizes,
-    from one sweep of the state on itensor_version="python" and 3. None when
+    from one sweep of the state on itensor_version="python", 3 and
+    "julia_live". None when
     the per-term vev has to answer: see _route, plus an operator with a
     term on three sites or more, a fermion-odd one-site term or pair (its
     string runs to the end of the chain), and, in a conserved sector, a
@@ -287,7 +288,7 @@ def get_correlator(self,pairs=[[]],name="SS",**kwargs):
           return opi[i]*opj[j]
     ops = [getop(i,j) for (i,j) in pairs]
     ladder = None
-    if name=="SS" and ONE_SWEEP and getattr(self,"itensor_version",None) in ("python",3):
+    if name=="SS" and ONE_SWEEP and getattr(self,"itensor_version",None) in ("python",3,"julia_live"):
         ladder = _ladder_ss(self,pairs)
     if ladder is not None:
         out = sweep_vevs(self,ladder,**kwargs)

@@ -3778,7 +3778,8 @@ Notable, deliberate implementation details (not bugs to "fix"):
   Julia site set (see "The parity surface on `julia_live`" in section
   4.6).
 - **Static profiles and pairs go through one NumPy sweep** (`v3sweep.py`,
-  reached from `correlator.sweep_vevs`, since 2026-12-06). The per-term
+  reached from `correlator.sweep_vevs`, since 2026-12-06, and on
+  `julia_live` since 2026-12-27, where `JuliaSweep` reads the arrays). The per-term
   route builds one AutoMPO per operator and contracts the chain twice per
   value. Here the site arrays of the state are read once
   (`mps_site_arrays`, after `promote_mps` in a sector), the right
@@ -6483,7 +6484,7 @@ relative to the total.
 ### The four-point tensor as batched GEMMs (`pyitensor/fourpoint.py`)
 
 `ctmode="batched"` is a third implementation of the same tensor, and the
-default on `"python"` and on v3. On v3 it runs on the exported site arrays
+default on `"python"`, v3 and `julia_live`. On the last two it runs on the exported site arrays
 (`mpsinterop.export_arrays`, dense also in a sector), on chains whose sites
 are all spinless or all native spinful. `"sweep"` and `"fold"` stay as
 fallback and reference. It exists because both of the others are shaped
