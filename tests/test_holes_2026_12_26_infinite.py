@@ -339,6 +339,47 @@ def test_thermal_correlation_length():
                               rel=1e-3)
 
 
+def _ising_field(g, hx):
+    return _chain([2], [(-4.0, [("Sx", 0), ("Sx", 1)]), (-2 * g, [("Sz", 0)]),
+                        (-hx, [("Sx", 0)])], "python", 24)
+
+
+def test_order_parameter_at_low_temperature():
+    """An Ising chain has no order at T > 0. In a small field its domain walls
+    give m = m0 x / sqrt(1 + x^2) with x = 2 hx xi m0 / T. Where the
+    correlation length is beyond rounding (1e11 here), <Sx> is not reliable
+    and says so, and the correlator still gives m0^2."""
+    g, T, hx = 0.7, 0.1, 1e-6
+    m0 = (1 - g**2)**0.125 / 2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x = 2 * hx * m0 / T * _ising_field(g, 0.0).get_correlation_length(T=T)
+        m = _ising_field(g, hx).vev("Sx", 0, T=T).real
+        assert abs(_ising_field(g, 0.0).vev("Sx", 0, T=T)) < 1e-8
+    assert m == pytest.approx(m0 * x / np.sqrt(1 + x**2), rel=2e-3)
+    ic = _ising_field(0.4, 0.0)
+    with pytest.warns(RuntimeWarning):
+        ic.vev("Sx", 0, T=0.05)
+    with pytest.warns(RuntimeWarning):
+        c = ic.correlator("Sx", 0, "Sx", 20, T=0.05).real
+    assert c == pytest.approx((1 - 0.4**2)**0.25 / 4, abs=1e-6)
+
+
+@pytest.mark.parametrize("n_uc", [1, 3, 5])
+def test_correlation_length_at_high_temperature(n_uc):
+    """The correlation length does not depend on the cell that the chain is
+    written on, also when it is far shorter than the cell: the classical Ising
+    chain in a field, by its transfer matrix."""
+    h = [t for i in range(n_uc) for t in (
+        (1.0, [("Sz", i), ("Sz", i + 1)]), (0.3, [("Sz", i)]))]
+    ic, s = _chain([2] * n_uc, h, "python", 10), np.array([0.5, -0.5])
+    for T in (2.0, 20.0, 200.0):
+        w = np.linalg.eigvalsh(np.exp(
+            -(np.outer(s, s) + 0.15 * np.add.outer(s, s)) / T))
+        assert ic.get_correlation_length(T=T) == pytest.approx(
+            1 / np.log(w[1] / abs(w[0])), rel=1e-6)
+
+
 def _band_density(cell, T, quench=None, t=0.0, nk=400):
     """<n_i> of free fermions with the Bloch matrix cell(k), at the time t
     after a change of it to quench(k)."""

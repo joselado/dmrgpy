@@ -700,9 +700,18 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   matrices without a string, and odd ones with F on the physical sites only
   (`itebd.correlation_radius`). Do NOT read it off the whole spectrum, as at
   T = 0: there the string is a gauge transformation, at T > 0 it is not. Its
-  state is cut at a hundredth of `cutoff`, since at the default one xi of free
-  fermions at high T was 0.4 per cent off
-  (`::test_thermal_correlation_length`).
+  state is cut at 1e-4 of `cutoff`: at a hundredth of it xi of free fermions was
+  up to 0.3 per cent off at T = 3 and 3 per cent at T = 30, against 0.03 and 0.5
+  (`::test_thermal_correlation_length`). The leading eigenvector is projected out
+  at every bond and not once per period, and an action of small norm is
+  rescaled before the eigensolver: at high T the second eigenvalue of a long
+  period is below the rounding of the first, and xi came out as 0
+  (`::test_correlation_length_at_high_temperature`).
+- Where the eigensolver of `_fixed_point` finds two eigenvalues closer than
+  `UNRESOLVED_GAP`, the thermal state warns (`State.gap`). Do NOT replace the
+  warning by a rule that keeps the products: it removes the false order without
+  a field, and it loses the true polarization in a small one (6e-6 for 3.4e-3)
+  (`::test_order_parameter_at_low_temperature`).
 - The blocks of `itebd.py` have the length of the longest coupling, not that of
   the cell (`itebd.Blocks`), and a period is any even number of them. Do NOT
   group whole cells: a gate costs the third power of the block dimension

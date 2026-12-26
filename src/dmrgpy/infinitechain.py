@@ -125,6 +125,12 @@ def _warn_if_growth_missed_local_ground_state(e0_fresh, e0_stored):
 # The dropped weight of a quench above which evolve_and_measure warns
 QUENCH_DISCARDED = 1e-5
 
+# The relative distance between the two leading eigenvalues of the transfer
+# matrix of a thermal state below which its averages are not certified: an
+# eigenvector is known to about 1e-13 over this distance per cooling step, and
+# an order grows from there on
+UNRESOLVED_GAP = 1e-7
+
 
 def _wrap_terms(op_terms, name):
     out = MultiOperator.__new__(MultiOperator)
@@ -1493,6 +1499,13 @@ class Infinite_Many_Body_Chain:
                 "dropped a weight of {:.2g} on the way from infinite "
                 "temperature: raise maxm".format(T, maxdim, state.discarded),
                 RuntimeWarning, stacklevel=3)
+        if state.gap < UNRESOLVED_GAP:
+            warnings.warn(
+                "the correlation length of the thermal state at T = {:.3g} is "
+                "beyond what rounding resolves, so the average of an order "
+                "parameter, zero without a field, can come out as in the "
+                "ordered state: read the order from a correlator, or raise T"
+                .format(T), RuntimeWarning, stacklevel=3)
         return state
 
     def _average(self, op, T=0.):
@@ -1664,16 +1677,16 @@ class Infinite_Many_Body_Chain:
         `T > 0` gives the correlation length of the thermal state, finite in
         one dimension, from its purification at the bond dimension `maxm`. The
         directions of small weight carry it, so this state is truncated at
-        a hundredth of `cutoff`."""
+        1e-4 of `cutoff`."""
         self._refuse_julia_live("get_correlation_length")
         if T < 0:
             raise ValueError("get_correlation_length: T must be >= 0")
         if T > 0:
             from .pyitensor import itebd
-            state = self._itebd_thermal(T, self.maxm, 1e-2 * self.cutoff)
+            state = self._itebd_thermal(T, self.maxm, 1e-4 * self.cutoff)
             ratio = itebd.correlation_radius(
                 state, self._block_parities(state.blocks))
-            return (0.0 if ratio <= 1e-14 else float("inf") if ratio >= 1.0
+            return (0.0 if ratio == 0.0 else float("inf") if ratio >= 1.0
                     else float(-state.blocks.n_sites / np.log(ratio)))
         cell, n_sites = self._transfer_cell("get_correlation_length")
         if self.gs_method == "vumps":

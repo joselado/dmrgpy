@@ -299,12 +299,16 @@ def _leading_svd(M, k, gram):
 
 def _fixed_point(action, x0):
     """(eigenvalue, eigenvector) of largest modulus of a completely positive
-    map on D x D matrices, from the guess x0, made Hermitian with trace D."""
+    map on D x D matrices, from the guess x0, made Hermitian with trace D,
+    and the relative distance of the second eigenvalue where the eigensolver
+    ran (1 where the products settled). An eigenvector is known to about the
+    rounding over this distance."""
     D = len(x0)
     # Products from the guess first, at every D. A chain that orders at T = 0
     # has two leading eigenvalues equal to rounding at low T. The products
     # keep the symmetry of the thermal state, an eigensolver returns any
     # mixture of the two eigenvectors.
+    gap = 1.0
     x = x0 / np.linalg.norm(x0)
     for _ in range(100):
         y = action(x)
@@ -317,19 +321,19 @@ def _fixed_point(action, x0):
             M = np.stack([action(e.reshape(D, D)).ravel()
                           for e in np.eye(D * D, dtype=complex)], axis=1)
             w, V = np.linalg.eig(M)
-            k = int(np.argmax(np.abs(w)))
-            w, x = w[k], V[:, k].reshape(D, D)
         else:
             op = spla.LinearOperator(
                 (D * D, D * D), dtype=complex,
                 matvec=lambda v: action(v.reshape(D, D)).ravel())
-            w, V = spla.eigs(op, k=1, which="LM", v0=x.ravel(), tol=1e-13)
-            w, x = w[0], V[:, 0].reshape(D, D)
+            w, V = spla.eigs(op, k=2, which="LM", v0=x.ravel(), tol=1e-13)
+        k, second = np.argsort(-np.abs(w))[:2]
+        gap = float(1 - np.abs(w[second] / w[k]))
+        w, x = w[k], V[:, k].reshape(D, D)
     x = x * np.exp(-1j * np.angle(np.trace(x)))
     if np.isrealobj(x0):          # a real map has a real leading vector
         x = x.real
     x = (x + x.conj().T) / 2
-    return float(np.real(w)), x * (D / np.trace(x).real)
+    return float(np.real(w)), x * (D / np.trace(x).real), gap
 
 
 def _push_right(l, B, bra=None, M=None):
@@ -353,17 +357,21 @@ def _largest_modulus(action, D, start):
     x = start / max(np.linalg.norm(start), 1e-300)
     for _ in range(3):
         x = action(x)
-    if np.linalg.norm(x) < 1e-30:
-        return 0.0
+        norm = np.linalg.norm(x)
+        if norm == 0.0:
+            return 0.0
+        x = x / norm
     if D <= 16:
         M = np.stack([action(e.reshape(D, D)).ravel()
                       for e in np.eye(D * D, dtype=complex)], axis=1)
         return float(np.abs(np.linalg.eigvals(M)).max())
-    op = spla.LinearOperator((D * D, D * D), dtype=complex,
-                             matvec=lambda v: action(v.reshape(D, D)).ravel())
+    # in units of the last norm: ARPACK stops at an absolute error of 1e-11
+    op = spla.LinearOperator(
+        (D * D, D * D), dtype=complex,
+        matvec=lambda v: action(v.reshape(D, D)).ravel() / norm)
     w = spla.eigs(op, k=3, which="LM", v0=x.ravel(), ncv=40, tol=1e-10,
                   return_eigenvectors=False)
-    return float(np.abs(w).max())
+    return float(np.abs(w).max()) * norm
 
 
 def correlation_radius(state, parity=None):
@@ -376,41 +384,57 @@ def correlation_radius(state, parity=None):
     bond states, and the odd ones the matrices that anticommute with it, with
     F on every site between them. P is the fixed point of the transfer with F
     on the block and on its copy, reached from the identity, which is even."""
-    D = len(state.s[0])
+    D, n = len(state.s[0]), len(state.B)
     rng = np.random.default_rng(0)
     X0 = rng.normal(size=(D, D)) + 1j * rng.normal(size=(D, D))
-    weight = state.s[0]**2
+    squares = [s**2 for s in state.s]
 
-    def transfer(X, kets=state.B):
-        for K, B in zip(kets[::-1], state.B[::-1]):
-            X = np.tensordot(np.tensordot(K, X, axes=([3], [0])), B.conj(),
-                             axes=([1, 2, 3], [1, 2, 3]))
+    def transfer(X, kets, project):
+        """X through the period, with project(X, k) at every bond k. A period
+        of many sites at high T has eigenvalues far below rounding, and
+        their digits are lost if the leading part comes in on the way."""
+        X = project(X, 0)
+        for k in range(n - 1, -1, -1):
+            before = np.linalg.norm(X)
+            X = np.tensordot(np.tensordot(kets[k], X, axes=([3], [0])),
+                             state.B[k].conj(), axes=([1, 2, 3], [1, 2, 3]))
+            X = project(X, k)
+            if np.linalg.norm(X) < 1e-13 * before:   # rounding only
+                X = np.zeros_like(X)
         return X
 
-    def connected(X):
-        return transfer(X) - np.sum(weight * np.diag(X)) * np.eye(D)
+    def connected(X, k):
+        return X - np.sum(squares[k] * np.diag(X)) * np.eye(len(X))
     if parity is None:
-        return _largest_modulus(connected, D, X0)
+        return _largest_modulus(lambda X: transfer(X, state.B, connected),
+                                D, X0)
     physical = [f[None, :, None, None] * B for f, B in zip(parity, state.B)]
     both = [f[None, None, :, None] * K for f, K in zip(parity, physical)]
     P = np.eye(D, dtype=complex)
     for _ in range(10000):
-        Q = transfer(P, both)
+        Q = transfer(P, both, lambda X, k: X)
         Q = Q * np.sqrt(D) / np.linalg.norm(Q)
         done = np.linalg.norm(Q - P) < 1e-12 * np.sqrt(D)
         P = Q
         if done:
             break
-    w, V = np.linalg.eigh((P + P.conj().T) / 2)
-    P = (V * np.where(w < 0, -1.0, 1.0)) @ V.conj().T
+    signs = {}                       # P at every bond
 
-    def part(X, sign):
-        return (X + sign * P @ X @ P) / 2
+    def store(X, k):
+        w, V = np.linalg.eigh((X + X.conj().T) / 2)
+        signs[k] = (V * np.where(w < 0, -1.0, 1.0)) @ V.conj().T
+        return signs[k]
+    transfer(P, both, store)
+
+    def even(X, k):
+        X = connected(X, k)
+        return (X + signs[k] @ X @ signs[k]) / 2
+
+    def odd(X, k):
+        return (X - signs[k] @ X @ signs[k]) / 2
     return max(
-        _largest_modulus(lambda X: part(connected(part(X, 1)), 1), D,
-                         part(X0, 1)),
-        _largest_modulus(lambda X: part(transfer(part(X, -1), physical), -1),
-                         D, part(X0, -1)))
+        _largest_modulus(lambda X: transfer(X, state.B, even), D, X0),
+        _largest_modulus(lambda X: transfer(X, physical, odd), D, X0))
 
 
 class State:
@@ -423,6 +447,7 @@ class State:
         self.B, self.s, self.blocks = list(B), list(s), blocks
         self.log_norm = 0.0
         self.discarded = 0.0
+        self.gap = 1.0
 
     @classmethod
     def from_sites(cls, tensors, blocks, s=None):
@@ -517,7 +542,7 @@ class State:
             for x in B:
                 l = _push_right(l, x)
             return l
-        lam, r = _fixed_point(push_left, np.eye(D, dtype=np.result_type(*B)))
+        lam, r, gap_r = _fixed_point(push_left, np.eye(D, dtype=np.result_type(*B)))
         roots = [_root(r)]               # of the bonds 0, n-1, ..., 1
         for x in B[:0:-1]:
             r = _push_left(r, x)
@@ -530,7 +555,7 @@ class State:
         # l[ket, bra] = sum_k conj(..): the squared Schmidt values
         X = roots[0][0]
         l = X.T @ np.diag(self.s[0]**2) @ X.conj()
-        _, l = _fixed_point(push_right, l * (D / np.trace(l).real))
+        _, l, gap_l = _fixed_point(push_right, l * (D / np.trace(l).real))
         bonds = []
         for x in B:
             bonds.append(_schmidt(l))
@@ -539,6 +564,7 @@ class State:
                   for k, x in enumerate(B)]
         self.s = [s for _V, s in bonds]
         self.log_norm += np.log(lam)
+        self.gap = min(self.gap, gap_r, gap_l)
 
     def step(self, gates, n, cutoff, maxdim, unitary):
         """n steps of the splitting."""
