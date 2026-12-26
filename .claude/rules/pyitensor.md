@@ -928,8 +928,12 @@ that move something (`dmrg.stop_scale_cap`, `Chain._stop_scale`,
 is in it and in no level, and the excited levels of six spins were up to 0.36
 off with no warning. The clamp of the preconditioner and the rounding floor
 keep the full scale. v3 has the same cap (`ScaleCap` of
-`fastlocal::ground_state`).
-(`test_holes_2026_12_27_core.py::test_levels_under_a_large_penalty`).
+`fastlocal::ground_state`). The cutoff of the MPO follows the same terms:
+`mpobuilder._moving_ratio` lowers it when the strongest of them between sites
+is below `MOVING_TAU` = 0.1 of the largest term. svdMPO on v3 cuts at an
+absolute coefficient and does not need it
+(`test_holes_2026_12_27_core.py::test_levels_under_a_large_penalty`,
+`::test_couplings_next_to_a_penalty_are_in_the_operator`).
 
 ## The Davidson stop leaves out the constant of H
 

@@ -90,6 +90,7 @@ from .autompo import AutoMPO, HTerm
 from .sites.base import is_fermionic
 
 from .index import Index
+from ..multioperatortk.canonical import is_diagonal
 from .mpscontainer import MPO, _link_at
 from .mpsalgebra import sum_many as _mps_sum_many
 from .svd import qr_split
@@ -386,6 +387,9 @@ MPO_CUTOFF_FLOOR = 1e-28  # (1e-14)^2, as mo_terms.h
 # the cutoff by its own square, whatever else crosses its bonds (as
 # mo_terms.h's WEAK_TERM_TAU).
 WEAK_TERM_TAU = 1e-5
+# The terms that move something also lower the cutoff when they are below this
+# fraction of the largest term (_moving_ratio). Above it nothing changes.
+MOVING_TAU = 0.1
 
 # The Jordan-Wigner string names product2jw writes. Each is diagonal with
 # entries +-1 on its site, so they commute and each squares to the identity.
@@ -454,8 +458,46 @@ def _bond_cutoff_factor(ampo):
             bmax[b] = max(bmax.get(b, 0.0), c)
         if c < WEAK_TERM_TAU*cmax:
             weak = min(weak, c/cmax)
-    m = min([weak] + [v/cmax for v in bmax.values()])
+    m = min([weak] + [v/cmax for v in bmax.values()] + [_moving_ratio(ampo, merged)])
     return m*m
+
+
+def _moving_ratio(ampo, merged):
+    """The strongest term that moves something between sites, relative to the
+    largest term of H, when it is below MOVING_TAU, else 1. The return sweep
+    cuts relative to the norm of the operator, and a diagonal term that no
+    level feels, a penalty P (Sz-m)^2 or a high power of a boson number, sets
+    that norm: at P = 1e4 the couplings of order 1 were cut at 1e-3. On sites
+    of more than four levels a term counts with the norms of its site
+    operators, which reach 2e5 for N^4 on 30 levels."""
+    sites = ampo.sites
+    n = sites.length()
+    norms = max(sites.dim(i) for i in range(1, n + 1)) > 4
+    cache = {}
+
+    def norm(site, names):
+        t = sites.site_type(site)
+        key = (t, names)
+        if key not in cache:
+            mat = t.matrix(names[0]).T
+            for name in names[1:]:
+                mat = mat @ t.matrix(name).T
+            cache[key] = np.linalg.norm(mat)/np.sqrt(mat.shape[0])
+        return cache[key]
+    moving, top = 0.0, 0.0
+    for ops, c in merged.items():
+        w = abs(c)
+        if norms:
+            by_site = {}
+            for name, i in ops:
+                by_site.setdefault(i, []).append(name)
+            for i, names in by_site.items():
+                w = w*norm(i, tuple(names))
+        top = max(top, w)
+        if (len(ops) > 1 and max(i for _, i in ops) > _span_start(ops)
+                and not all(is_diagonal(x[0]) for x in ops)):
+            moving = max(moving, w)
+    return moving/top if 1e-14*top < moving < MOVING_TAU*top else 1.0
 
 
 def _left_canonicalize(mpo):

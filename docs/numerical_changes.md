@@ -7909,6 +7909,10 @@ the spin does not reach.
   2.8e-3 off at $P=10^6$ and up to 0.36 off at $P=10^7$, in every solve and with no
   warning. They are 3e-9 and 4e-8 off now. The local solves stopped relative to the
   penalty. v3 with `purify=False` has the same repair.
+- `gs_energy` on `"python"` cut couplings of order 1 out of the operator next to a
+  penalty of $10^4$: 3.4e-4 off for eight spins, with no warning, and below 1e-6 now.
+  A boson hopping of 2e-5 next to $N_i^2N_j^2$ (10 levels) was cut to zero, and the
+  energy of one particle was 0 for $-\sqrt2$ times the hopping.
 - `cvm_dynamical_correlator` of v3 (`cvm_solver="cg"`) next to a large constant $C$
   in $H$: the error grew to 0.14 at $C=10^7$, which is the peak of the curve. The
   curve does not depend on $C$ now, up to $10^8$.

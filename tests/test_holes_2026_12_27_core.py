@@ -58,10 +58,25 @@ def test_levels_under_a_large_penalty(version, purify):
                                                                   abs=1e-5)
 
 
-@pytest.mark.skipif(not cppext.available(3), reason="needs the v3 extension")
-def test_conjugate_gradient_next_to_a_large_constant():
+def test_couplings_next_to_a_penalty_are_in_the_operator():
+    """The operator was cut at 1e-7 of its norm, which the penalty sets: the
+    ground state of eight spins at P = 1e4 was 3.4e-4 off on "python"."""
+    h = penalized(4, 8, 1e4)
+    exact = np.linalg.eigvalsh(h(*spins(8), np.matmul, np.eye(256)))[0]
+    assert spin_chain(h, 8, "python").gs_energy() == pytest.approx(exact,
+                                                                   abs=1e-6)
+    # a particle on three sites next to N_i^2 N_j^2: -sqrt(2) g exactly, 0 before
+    c, g = bosonchain.Bosonic_Chain(3, maxnb=[10]*3, itensor_version="python"), 2e-5
+    t = sum(c.Adag[i]*c.A[i+1] for i in range(2))
+    c.set_hamiltonian(sum(c.N[i]*c.N[i]*c.N[i+1]*c.N[i+1] for i in range(2))
+                      + g*(t + t.get_dagger()) + sum(.1*n*n - .1*n for n in c.N))
+    assert c.gs_energy()/g == pytest.approx(-np.sqrt(2), abs=1e-3)
+
+
+@pytest.mark.parametrize("version", ["python", V3])
+def test_conjugate_gradient_next_to_a_large_constant(version):
     """omega + E0 - H holds the couplings next to a constant of 1e7 in H. The
-    curve was off by its own peak."""
+    curve of v3 was off by its own peak."""
     n, eta, C = 5, .3, 1e7
     x, y, z = spins(n)
 
@@ -71,7 +86,7 @@ def test_conjugate_gradient_next_to_a_large_constant():
                 + .3*z[0] - .2*z[3])
     H = h(x, y, z, np.matmul)
     e, v = np.linalg.eigh(H)
-    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=3)
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
     c.set_hamiltonian(h(c.Sx, c.Sy, c.Sz, lambda a, b: a*b) + C)
     e0 = c.gs_energy()
     for w in (.4, 1.1):
