@@ -126,6 +126,9 @@ def test_hamiltonian_as_an_mpo(backend):
         c.set_hamiltonian(H)
         return [c.gs_energy(), c.vev(c.Sz[0]*c.Sz[1])]
     _agree(f, backend, 1e-6)
+    c = spins(backend) # an operator that cancels term by term
+    assert c.is_zero_operator(c.Sz[0] - c.Sz[0])
+    assert not c.is_zero_operator(c.Sz[0] - c.Sz[1])
 
 
 @JL

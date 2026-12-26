@@ -1510,7 +1510,8 @@ class Many_Body_Chain():
       op = op*(1./cmax)
       if kwargs.get("simplify",True):
           op = op.simplify()
-          if len(op.op)==0: return True # zero term by term
+          # zero term by term: simplify() leaves one term of coefficient 0
+          if all(t[0]==0 for t in op.op): return True
           kwargs["simplify"] = False # done here already
       return self.operator_norm(op,**kwargs)<=tol
   def exponential(self,h,wf,**kwargs):
