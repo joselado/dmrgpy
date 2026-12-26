@@ -448,8 +448,9 @@ class MPSBasis():
 
     def has_exact_sum(self):
         """Whether contract(method="exact") exists for these states: ED
-        (a sum of vectors), "python", and v3 outside a conserved sector"""
-        if self.kind == "ED":
+        (a sum of vectors), "python", julia_live, and v3 outside a
+        conserved sector"""
+        if self.kind in ("ED", "julia"):
             return True
         c = self.chain
         return (self.kind == "session"
@@ -468,7 +469,8 @@ class MPSBasis():
         sum that each method approximates. v3 and "python" take the sums
         their sessions have: "pairwise" on v3 and "densitymatrix" on
         "python" (each the session's default, None), and "exact" where
-        has_exact_sum() holds. v2 and julia_live sum pairwise."""
+        has_exact_sum() holds. v2 sums pairwise, and so does julia_live
+        unless the name is "exact"."""
         if self.kind == "ED":
             return set(CONTRACT_METHODS)
         if self._weighted_sum():
@@ -479,7 +481,7 @@ class MPSBasis():
             elif v == "python":
                 have.add("densitymatrix")
         else:
-            have = {None, "pairwise"}
+            have = {None, "pairwise", "exact"}
         if not self.has_exact_sum():
             have.discard("exact")
         return have
@@ -515,8 +517,8 @@ class MPSBasis():
         truncated by its density matrix; each truncates to the chain's maxm
         and cutoff. ED sums the vectors for every name, v3 and "python" go
         through the session's weighted sum, and v2 and julia_live sum
-        pairwise. An unknown name raises ValueError and a known one these
-        states have no route for raises capabilities.REFUSAL
+        pairwise ("exact" on julia_live is the direct sum too). An unknown
+        name raises ValueError and a known one these states have no route for raises capabilities.REFUSAL
         (contract_methods())."""
         self._check_method(method)
         coefs = np.asarray(coefs, dtype=complex).reshape(-1)
@@ -540,6 +542,10 @@ class MPSBasis():
             else:
                 h = s.sum_mps_weighted(hs, cs, method=method)
             return MPS(c, cpp_handle=h).copy()
+        if method == "exact": # julia_live
+            from .mpsalgebra import handle_of, session_of, state_of
+            return state_of(c, session_of(c).sum_mps_weighted(
+                [handle_of(w) for w in states], cs)).copy()
         out = None
         for w, z in zip(states, cs):
             t = w*z
@@ -557,14 +563,14 @@ class MPSBasis():
             raise ValueError("exact_sum: these states have no exact sum")
         if self.kind == "ED":
             return self.contract(coefs), 0
-        from .mps import MPS
+        from .mpsalgebra import handle_of, session_of, state_of
         coefs = np.asarray(coefs, dtype=complex).reshape(-1)
         idx = np.flatnonzero(coefs != 0.)
         if len(idx) == 0:
             idx = np.arange(1)
         c = self.chain
-        s = c._session
-        hs = [self.states[a].cpp_handle for a in idx]
+        s = session_of(c)
+        hs = [handle_of(self.states[a]) for a in idx]
         cap = int(sum(max([1] + [np.shape(A)[2]
                                  for A in s.mps_site_arrays(h)])
                       for h in hs))
@@ -574,7 +580,7 @@ class MPSBasis():
                                    method="exact")
         finally:
             s.set_sweep_params(c.maxm, c.nsweeps, c.cutoff, c.noise)
-        return MPS(c, cpp_handle=h).copy(), cap
+        return state_of(c, h).copy(), cap
 
 
 def _one_storage(chain, states):

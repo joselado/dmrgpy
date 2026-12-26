@@ -94,11 +94,13 @@ class Session:
 
     def _not_ported(self, what):
         raise NotImplementedError(
-            "get_krylov_spectrum on julia_live has random starts only; "
-            + what + " is on itensor_version=\"python\" and 3")
+            "get_krylov_spectrum on julia_live: " + what
+            + " is on itensor_version=\"python\" and 3 only")
 
     def product_state(self, vecs):
-        self._not_ported("a product start")
+        return Main.mps_from_site_arrays(
+            [np.asarray(v, dtype=complex).reshape(1, -1, 1) for v in vecs],
+            self.chain.jlsites)
 
     def identity_mps(self):
         self._not_ported("the traceless branch of a Lindbladian")

@@ -80,8 +80,11 @@ class _SectorStates(_SessionStates):
     back as a zero state of the sector."""
 
     def __init__(self, chain, session, wfs):
-        from .. import mpsinterop
         super().__init__(chain, session)
+        self._look(wfs)
+
+    def _look(self, wfs):
+        from .. import mpsinterop
         self.inside = all(mpsinterop.in_sector_storage(wf) for wf in wfs)
         self.first = wfs[0]
         # the largest <x|x> of a product; a map (one state) has no such bound
@@ -127,6 +130,17 @@ class _JuliaStates:
                 int(maxm), float(self.chain.cutoff)))
 
 
+class _JuliaSectorStates(_JuliaStates):
+    """_SectorStates on julia_live"""
+    def __init__(self, chain, wfs):
+        super().__init__(chain)
+        self._look(wfs)
+
+    _look = _SectorStates._look
+    arrays = _SectorStates.arrays
+    to_mps = _SectorStates.to_mps
+
+
 def _host(arrays):
     from ..pyitensor import backend as bk
     return [np.ascontiguousarray(bk.to_host(a), dtype=complex)
@@ -137,17 +151,13 @@ def _check_session(self, wfs, where):
     """The array bridge of the chain's backend, after the checks every
     backend shares."""
     sector = getattr(self, "conserved_sector", None)
-    if sector and self.itensor_version not in (3, "python"):
-        raise ValueError("conserved-sector mode (%s): %s works on dense "
-                "sites only; clear the sector with set_conserved_sector()"
-                % (self.conserved_sector, where))
     from ..mpsalgebra import _is_julia
     julia = [_is_julia(wf) for wf in wfs]
     if any(julia):
         if not all(julia) or self.itensor_version != "julia_live":
             raise ValueError(where+": the wavefunctions belong to "
                              "different backends")
-        return _JuliaStates(self)
+        return _JuliaSectorStates(self, wfs) if sector else _JuliaStates(self)
     session = getattr(self, "_session", None)
     if (self.itensor_version == "julia_live" or session is None
             or not hasattr(session, "mps_from_site_arrays")):

@@ -44,6 +44,9 @@ def _manifold_key(chain, gs0, n_gs):
         from ..pyitensor.chain import _mps_arrays_lpr
         Ms = _mps_arrays_lpr(gs0.cpp_handle)
         Ws = task.mpo_arrays(s.H)
+    elif chain.itensor_version == "julia_live":
+        Ms, _ = taskdmrg._julia_state(chain)
+        Ws = taskdmrg._julia_mpo_arrays(chain, chain.hamiltonian)
     else:
         Ms = s.mps_site_arrays(gs0.cpp_handle)
         Ws = s.mpo_site_arrays(s.hamiltonian_mpo())
@@ -621,8 +624,9 @@ class KondoSpectrumMixin():
                 "number. Use one of %s." % (n_gs, submode,
                                              ", ".join(_N_GS_SUBMODES)))
         session = getattr(self, "_session", None)
-        if (self.get_mode(mode="DMRG") != "DMRG" or session is None
-                or not hasattr(session, "set_wavefunction")):
+        julia = self.itensor_version == "julia_live" # reads wf0 alone
+        if (self.get_mode(mode="DMRG") != "DMRG" or not (julia
+                or hasattr(session, "set_wavefunction"))):
             raise NotImplementedError(
                 "n_gs>1 sets each member of the ground-state manifold as "
                 "the ground state of this chain's MPS session in turn, and "
@@ -685,5 +689,6 @@ class KondoSpectrumMixin():
         finally:
             (self.wf0, self.e0, self.computed_gs, self._gs_solver_key,
              self._gs_injected, self._gs_supplied) = snapshot
-            session.set_wavefunction(groundstate.detached_copy(gs0).cpp_handle)
+            if not julia: session.set_wavefunction(
+                    groundstate.detached_copy(gs0).cpp_handle)
         return eV, total/len(members)

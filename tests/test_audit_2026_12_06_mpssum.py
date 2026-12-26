@@ -245,12 +245,12 @@ class _StubChain():
 
 def test_contract_vocabulary_on_the_pairwise_backends():
     """Finding 3: on julia_live (and v2), which sum pairwise, a typo is a
-    ValueError as on the other backends, and "exact" and "densitymatrix"
-    are refused; nothing reaches Julia, since the name is checked first"""
+    ValueError as on the other backends, and "densitymatrix" is refused;
+    nothing reaches Julia, since the name is checked first. julia_live has
+    the exact sum too (2026-12-26)"""
     basis = mpssum.MPSBasis(_StubChain(), [_StubJuliaState()])
-    assert basis.contract_methods() == {None, "pairwise"}
+    assert basis.contract_methods() == {None, "pairwise", "exact"}
     with pytest.raises(ValueError, match="unknown method"):
         basis.contract([1.], method="exct")
-    for m in ("exact", "densitymatrix"):
-        with pytest.raises(capabilities.REFUSAL, match="julia_live"):
-            basis.contract([1.], method=m)
+    with pytest.raises(capabilities.REFUSAL, match="julia_live"):
+        basis.contract([1.], method="densitymatrix")
