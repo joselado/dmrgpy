@@ -7579,6 +7579,19 @@ Pinned by `tests/test_holes_2026_12_26_ed.py`.
   the exact one goes up to 0.85. It is 1e-4 (`TDVP_GSE`) and 2e-2 (`TDVP_CBE`) off
   now at `dt=0.1`. A `TDVP_GSE` run from a product start costs more
   (`tests/test_holes_2026_12_26_evol.py`).
+- On `"python"` with `cutoff=0` the default method did not move such an
+  electron at all, without a warning, since the bonds of the start were full of
+  states with zero weight. Only states with weight are counted now.
+
+### Products of operators in a sector
+
+- In a conserved sector, `toMPO()` takes an operator that changes the charge,
+  as a factor of one that does not:
+  `toMPO(Sx)*toMPO(Sx) + toMPO(Sy)*toMPO(Sy) + toMPO(Sz)*toMPO(Sz)` for the
+  square of the total spin. It raised ValueError. The MPO is then built from
+  all the terms. The factor alone still raises ValueError, when it is applied
+  to a state and not when it is built
+  (`tests/test_holes_2026_12_26_mpo.py`).
 
 ### Sectors of the fermion parity and of the clock charge
 

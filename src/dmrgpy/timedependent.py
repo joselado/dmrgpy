@@ -419,8 +419,7 @@ def _below_full_bonds(self,wf):
         if backend.pad_bonds(): return True
     arrays = self._session.mps_site_arrays(wf)
     return bonds_below_full([int(np.shape(a)[1]) for a in arrays],
-                            [int(np.shape(a)[2]) for a in arrays[:-1]],
-                            self.maxm)
+                            _link_dims(self,arrays),self.maxm)
 
 
 # dt times the largest coefficient of h between two looks at the closed
@@ -436,6 +435,36 @@ START_OPEN_PHASE = 1.0
 # of up and of down electrons that crossed a bond of an interleaved chain
 # is a channel that only an expansion opens; 16 is up to three of each
 START_OPEN_STATES = 16
+
+
+# relative weight from which a Schmidt state counts as one of the bond, where
+# the cutoff of the chain is below it: rounding is at 1e-30
+START_RANK_WEIGHT = 1e-24
+
+
+def _link_dims(self,arrays):
+    """The states of every bond of the site arrays. At a cutoff of zero the
+    splits fill the bonds with states of zero weight, which do not count"""
+    if self.cutoff < START_RANK_WEIGHT: return _schmidt_ranks(arrays)
+    return [int(np.shape(a)[2]) for a in arrays[:-1]]
+
+
+def _schmidt_ranks(arrays):
+    """The number of Schmidt states of every bond with a relative weight above
+    START_RANK_WEIGHT, from the site arrays (left link, site, right link)"""
+    arrays = [np.asarray(a) for a in arrays]
+    R,rest = np.eye(arrays[-1].shape[2]),[]
+    for a in arrays[:0:-1]: # right-canonical but for the first site
+        x = np.tensordot(a,R,1)
+        q,r = np.linalg.qr(x.reshape(x.shape[0],-1).T)
+        rest.append(q.T.reshape((-1,)+x.shape[1:]))
+        R = r.T
+    C,out = np.tensordot(arrays[0],R,1),[]
+    for b in rest[::-1]:
+        s,vh = np.linalg.svd(C.reshape(-1,C.shape[2]),full_matrices=False)[1:]
+        out.append(max(1,int(np.sum(s**2 > START_RANK_WEIGHT*np.sum(s**2)))))
+        C = np.tensordot(s[:,None]*vh,b,1)
+    return out
 
 
 def _takes_start_expansion(self,h):
@@ -491,8 +520,8 @@ class StartExpansion(object):
             if backend.pad_bonds(): return True
         arrays = self.chain._session.mps_site_arrays(wf)
         cap = min(START_OPEN_STATES,self.chain.maxm)
-        links = [int(np.shape(a)[2]) if b in self.bonds else cap
-                for b,a in enumerate(arrays[:-1],1)]
+        links = [d if b in self.bonds else cap
+                for b,d in enumerate(_link_dims(self.chain,arrays),1)]
         return bonds_below_full([int(np.shape(a)[1]) for a in arrays],
                 links,cap)
 
@@ -529,7 +558,13 @@ class StartExpansion(object):
         s = self.chain._session
         # "python" names the route in its own ExpansionWarning; v3 counts
         kw = {}
-        if self.chain.itensor_version=="python": kw["route"] = self.route
+        if self.chain.itensor_version=="python":
+            kw["route"] = self.route
+            if self.chain.cutoff < START_RANK_WEIGHT:
+                # states of zero weight leave the expansion no room
+                wf = wf.copy()
+                wf.position(wf.length())
+                wf.position(1,cutoff=START_RANK_WEIGHT)
         try:
             wf = s.global_subspace_expand(H,wf,GSE_ORDER,START_GSE_CUTOFF,
                     self.chain.maxm,**kw)
