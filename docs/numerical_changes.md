@@ -7901,3 +7901,17 @@ the spin does not reach.
 - `set_conserved_sector(Pb=0)` and `Pb=1` fix the parity of the number of
   excitations on `Bosonic_Chain` and `SpinBoson_Chain`, on v3, `"python"` and ED.
   It raised an error for an unknown charge.
+
+## Compatibility holes, the night of 2026-12-27
+
+### Infinite chains
+
+- `evolve_and_measure`, and the readers with `T=`, take couplings that
+  reach over any number of sites. A coupling over more than 64 states raised
+  NotImplementedError. A coupling that needs blocks of more than 16 states takes
+  another route, much faster and with a larger truncation at the same `maxm`: the
+  density of free fermions with random hoppings to the fifth neighbor is 3e-4 off
+  at `maxm=40` and T=2. It warns.
+- A thermal state whose two leading eigenvalues are equal to rounding keeps the
+  symmetry of the Hamiltonian. The average of an order parameter without a field
+  could come out as that of the ordered state (with a warning).

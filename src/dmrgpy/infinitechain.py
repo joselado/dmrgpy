@@ -1400,8 +1400,7 @@ class Infinite_Many_Body_Chain:
             state = self._itebd_state(couplings.blocks)
         else:
             state = self._itebd_thermal(T, maxdim, cutoff, terms).copy()
-            couplings = itebd.Couplings(terms, sites_uc, n_uc,
-                                        w=state.blocks.w)
+            couplings = itebd.Couplings(terms, sites_uc, n_uc, state.blocks)
             thermal = self._thermal_state[1].discarded
         start = state.copy()
         blocks = state.blocks
@@ -1423,7 +1422,7 @@ class Infinite_Many_Body_Chain:
             log["discarded"][i] = state.discarded
             if info:
                 log["entropy"][i] = state.entropy()
-                log["energy"][i] = state.energy(couplings)
+                log["energy"][i] = couplings.energy(state)
                 log["log_norm"][i] = state.log_norm / n_sites
                 if T == 0:
                     f = itebd.overlap_per_period(state, start, parity)
@@ -1478,7 +1477,7 @@ class Infinite_Many_Body_Chain:
                maxdim, cutoff)
         kept = self._thermal_state
         if (kept and kept[0] == key
-                and itebd.blocks_fit(terms, self.n_uc, kept[1].blocks.w)):
+                and itebd.runs_on(terms, kept[1].blocks)):
             state = kept[1]
         else:
             couplings = itebd.Couplings(

@@ -374,8 +374,15 @@ backends and both `gs_method`s, since `_itebd_state` reads the stored ground
 state as arrays. `Blocks` cuts the chain into blocks of w sites, with w the
 smallest number for which every coupling lies on two neighboring blocks
 (`blocks_fit`), at most its reach in sites. H is then a sum of matrices on
-such pairs (`Couplings`), and a block of more than 64 states is
-refused. The size of the unit cell does not enter. `State` is a period of an
+such pairs (`Couplings`). Where these blocks have more than 16 states
+(`NEAR_BLOCK_DIM`), the blocks are the smallest ones for which a term acts on
+at most two of them, at any distance (`blocks_for`), and a gate on two distant
+blocks is applied after one of them was moved next to the other by swaps
+(`Couplings._swap_steps`). The swap carries the sign of two exchanged fermions,
+which replaces the Jordan-Wigner string, and moves the ancilla with its block. The
+step is then the composition of one product over all pairs with the same
+product in reversed order, with the shares `COMPOSITION` that S6 gives. The
+size of the unit cell does not enter. `State` is a period of an
 even number of blocks that holds whole cells, in right-canonical form with
 Schmidt values, updated as Hastings does. A step is the
 fourth-order splitting S6 of Blanes and Moan. A gate that is not unitary, in
