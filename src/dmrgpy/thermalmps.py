@@ -11,6 +11,10 @@ of Thermal_Spin_Chain (thermal.anneal, thermal.anneal_implicit).
 The averages of a non-Hermitian H take two states, |R> = e^{-H/(2T)}|I> and
 |L> = e^{-H^dagger/(2T)}|I>, since Tr[e^{-H/T} O] = <L|O|R> (thermal_pair).
 
+A spectrum of a non-Hermitian H, or a quench from its thermal state, needs
+<L| as the bra and |R> as the ket. Both are one state |W> = |R>|up> + |L>|dn>
+of a chain with one spin 1/2 more (nh_pair), so <L|X|R> = <W|X S^-|W>.
+
 The last purified state of a chain is kept, so several averages at one
 temperature cost one evolution.
 """
@@ -421,15 +425,101 @@ def _mirrored(self, h, caller="get_dynamical_correlator"):
     return out
 
 
-def _own_settings(self, doubled, wf):
-    """A clone of the doubled chain with the settings of the spectral methods
-    of this chain, and the state wf on it"""
-    chain = doubled.clone()
+def _copy_settings(self, chain):
+    """Give chain the settings of the spectral methods of this chain"""
     for key, value in vars(self).items():
         if key.startswith(("kpm", "cvm", "tevol", "tdvp", "cbe", "inverse")) \
                 and key in vars(chain) and "certificate" not in key:
             setattr(chain, key, value)
+
+
+def _own_settings(self, doubled, wf):
+    """A clone of the doubled chain with the settings of the spectral methods
+    of this chain, and the state wf on it"""
+    chain = doubled.clone()
+    _copy_settings(self, chain)
     return chain, chain.import_mps(wf)
+
+
+def nh_pair(self, T):
+    """(chain, W, overlap) of a chain with a non-Hermitian H: the doubled
+    chain with one spin 1/2 more, |W> = |R>|up> + |L>|dn> of thermal_pair on
+    it, and <L|R>"""
+    from .fermionchain import _paired_chain
+    doubled, L, R = thermal_pair(self, T)
+    chain, W = _paired_chain(doubled, L, R)
+    _copy_settings(self, chain)
+    return chain, W, L.dot(R)
+
+
+def _on_pair(chain, X, name):
+    """X times the matrix `name` of the last spin of nh_pair: S- between W and
+    W takes <L| and |R>, and up projects on |R>"""
+    n = len(chain.sites) - 1
+    if name == "up":
+        return X*(0.5*multioperator.obj2MO([("Id", n)])
+                  + multioperator.obj2MO([("Sz", n)]))
+    return X*multioperator.obj2MO([(name, n)])
+
+
+def _difference(self, h, caller):
+    """H - H^T, with H^T on the ancillas"""
+    return doubled_operator(h) - _mirrored(self, h.get_dagger(), caller)
+
+
+def nh_correlator(self, A, B, T, submode, delta=1e-1,
+                  es=np.linspace(0., 5., 300), info=False, **kwargs):
+    """The correlator of edtk/nhthermal.py on DMRG, for a non-Hermitian H:
+    <L|A (z - L_H)^-1 B|R>/<L|R> with L_H = H - H^T, by the direct sweeps of
+    submode="CVM_explicit", or the density of the non-Hermitian KPM"""
+    from . import cvmexplicit
+    from .multioperatortk.staticoperator import symbolic
+    if submode not in ("CVM", "CVM_explicit", "KPM"):
+        raise NotImplementedError(
+            "get_dynamical_correlator: submode=%r has no version for a "
+            "non-Hermitian Hamiltonian at T>0, which has KPM, CVM and "
+            "CVM_explicit" % (submode,))
+    caller = "get_dynamical_correlator"
+    es = np.asarray(es)
+    X = _difference(self, symbolic(self.hamiltonian), caller)
+    A, B = doubled_operator(A), doubled_operator(B)
+    if submode == "KPM":
+        from .mpsalgebra import push_sweep_params
+        from .nonhermitian.kpm import nhkpm_curve, require_e_max
+        E_max = kwargs.pop("E_max", None)
+        n, kernel = kwargs.pop("n", 200), kwargs.pop("kernel", "jackson")
+        require_e_max(E_max)
+    if kwargs:
+        raise TypeError("get_dynamical_correlator: unknown keyword(s) %s at "
+                        "T>0" % ", ".join(sorted(kwargs)))
+    if submode == "KPM":
+        doubled, L, R = thermal_pair(self, T)
+        chain, R = _own_settings(self, doubled, R)
+        L = chain.import_mps(L)
+        chain.set_hamiltonian(X)
+        push_sweep_params(chain)
+        L = L*(1.0/np.conj(L.dot(R)))
+        return es, nhkpm_curve(chain, 0.0, L, R, (A, B), delta, es, E_max, n,
+                               kernel)
+    chain, W, overlap = nh_pair(self, T)
+    chain.set_hamiltonian(X)
+    from .mpsalgebra import push_sweep_params
+    push_sweep_params(chain)
+    out = cvmexplicit.dynamical_correlator(
+        chain, _on_pair(chain, A, "S-"), _on_pair(chain, B, "up"), es, delta,
+        info=info, submode=submode, wf=W, e0=0.0)
+    return (es, out[1]/overlap) + tuple(out[2:])
+
+
+def nh_green_function(self, es, delta, A, B, T):
+    """G^R of get_gr at T>0 for a non-Hermitian H on DMRG"""
+    from .fermionchain import _gr_dmrg
+    from .multioperatortk.staticoperator import symbolic
+    X = _difference(self, symbolic(self.hamiltonian), "get_gr")
+    chain, W, overlap = nh_pair(self, T)
+    chain.set_hamiltonian(X)
+    return _gr_dmrg(chain, es, delta, doubled_operator(A),
+                    doubled_operator(B), e0=0.0, pair=(chain, W))/overlap
 
 
 def difference_chain(self, T, caller="get_dynamical_correlator"):
@@ -450,14 +540,23 @@ def thermal_distribution(self, X, T, A=None, B=None,
     or its moments with caller="get_distribution_moments". A and B are the
     operators of <n|B^dagger delta(x-X) A|n>."""
     from .operatornames import require_symbolic
-    chain, wf = _own_settings(self, *purified_state(self, T))
-    for key, O in (("A", A), ("B", B)):
-        if O is not None:
-            kwargs[key] = doubled_operator(require_symbolic(O, caller))
+    hermitian = self.is_hermitian(_thermal_hamiltonian(self))
+    ops = [doubled_operator(multioperator.obj2MO(1) if O is None
+                            else require_symbolic(O, caller)) for O in (A, B)]
+    if hermitian:
+        chain, wf = _own_settings(self, *purified_state(self, T))
+        kwargs.update({key: x for key, O, x in zip("AB", (A, B), ops)
+                       if O is not None})
+    else: # A on |R> and B on |L>, both next to |up>
+        chain, wf, overlap = nh_pair(self, T)
+        kwargs["A"] = _on_pair(chain, ops[0], "up")
+        kwargs["B"] = _on_pair(chain, ops[1], "S+")
     X = doubled_operator(require_symbolic(X, caller))
     out = getattr(chain, caller)(X=X, wf=wf, **kwargs)
     self.kpm_window_certificate = chain.kpm_window_certificate
-    return out
+    if hermitian: return out
+    if caller == "get_distribution": return out[0], out[1]/overlap
+    return (np.asarray(out[0])/overlap,) + tuple(out[1:])
 
 
 def spectral_route(self, kwargs, caller):
@@ -505,7 +604,10 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     start=A applies an operator to the thermal state first, rho(0) ->
     A rho(0) A^dagger, not normalized (timedependent.evolution_ABA). A and O
     may then leave the sector. O may be a list, measured along one
-    evolution."""
+    evolution.
+
+    For a non-Hermitian H rho(0) is |L> and |R> of thermal_pair, traced over
+    the ancillas, and both states evolve under e^{-iht}."""
     from . import groundstate, sectorpair, timedependent
     from .multioperatortk.staticoperator import symbolic
     T = float(T)
@@ -528,10 +630,6 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
            else multioperator.obj2MO(x) for x in ops]
     A = None if start is None else ops.pop()
     H, h, *Os = ops
-    if not self.is_hermitian(H):
-        raise capabilities.REFUSAL("evolve_and_measure: T>0 needs a chain "
-                                   "with a Hermitian Hamiltonian; the one of "
-                                   "the evolution, h=, can be non-Hermitian")
     # the doubled chain has no sector, so nothing refuses these there
     sectorpair.require_conserved(self, [h] + Os if A is None else [h],
                                  "evolve_and_measure: h= and operator="
@@ -546,14 +644,35 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
             full = full.get_ED_obj()
         return thermal_evolve_and_measure(ed, h, Os if many else Os[0], T, nt,
                                           dt, A=A, full=full)
+    X = doubled_operator(h)
+    if not self.is_hermitian(H):
+        return _nh_evolve_and_measure(self, X, Os, many, T, nt, dt, A)
     chain, wf = _own_settings(self, *purified_state(self, T))
     if A is not None:
         wf = doubled_operator(A)*wf
-    X = doubled_operator(h)
     chain.set_hamiltonian(X)
     Os = [doubled_operator(O) for O in Os]
     return timedependent.evolve_and_measure_dmrg(
         chain, operator=Os if many else Os[0], h=X, wf=wf, nt=nt, dt=dt)
+
+
+def _nh_evolve_and_measure(self, X, Os, many, T, nt, dt, A):
+    """evolve_and_measure from the thermal state of a non-Hermitian H, under
+    X = h of the doubled chain"""
+    from . import timedependent
+    chain, W, overlap = nh_pair(self, T)
+    if A is not None:
+        W = doubled_operator(A)*W
+    chain.set_hamiltonian(X)
+    ops = [_on_pair(chain, O, "S-") for O in
+           [doubled_operator(O) for O in Os] + [multioperator.obj2MO(1)]]
+    ts, out = timedependent.evolve_and_measure_dmrg(
+        chain, operator=ops, h=X, wf=W, nt=nt, dt=dt)
+    # the trace <L(t)|R(t)> is kept at its first value
+    out = np.asarray(out)
+    trace = 1.0 if A is None else out[0, -1]/overlap
+    out = out[:, :-1]/out[:, -1:]*trace
+    return ts, (out if many else out[:, 0])
 
 
 def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
@@ -573,9 +692,6 @@ def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
             raise TypeError("evolution_DC: T>0 on ED does not take %s"
                             % ", ".join(sorted(kwargs)))
         groundstate.require_hamiltonian(self)
-        if not self.is_hermitian(self.hamiltonian):
-            raise capabilities.REFUSAL("evolution_DC: T>0 needs a Hermitian "
-                                       "Hamiltonian")
         from .edtk.timedependent import thermal_evolution_DC
         full = None
         if sectorpair.changes_charge(self, name):
@@ -588,6 +704,25 @@ def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
     if A is None or B is None:
         raise capabilities.REFUSAL("evolution_DC: T>0 on DMRG takes sums of "
                                    "operators, not an MPO")
+    if not self.is_hermitian(self.hamiltonian):
+        if self.itensor_version not in (3, "python"):
+            raise capabilities.REFUSAL(
+                "evolution_DC: a non-Hermitian Hamiltonian needs "
+                "itensor_version=3 or \"python\", or mode=\"ED\"")
+        if kwargs:
+            raise TypeError("evolution_DC: unknown keyword(s) %s for a "
+                            "non-Hermitian Hamiltonian at T>0"
+                            % ", ".join(sorted(kwargs)))
+        X = _difference(self, symbolic(self.hamiltonian), "evolution_DC")
+        doubled, L, R = thermal_pair(self, T)
+        chain, R = _own_settings(self, doubled, R)
+        L = chain.import_mps(L)
+        chain.set_hamiltonian(X)
+        bra = doubled_operator(A).get_dagger()*L
+        ts, out = timedependent.nh_series(chain, bra, X, doubled_operator(B)*R,
+                                          grid.get("nt", 100),
+                                          grid.get("dt", 0.01))
+        return ts, out/L.dot(R)
     return timedependent.evolution_dmrg_DC(
         difference_chain(self, T),
         name=(doubled_operator(A), doubled_operator(B)), **grid, **kwargs)
@@ -649,6 +784,11 @@ def thermal_moments(self, name, T, **kwargs):
     """get_dynamical_correlator_moments at T>0 on DMRG, the moments of
     thermal_correlator(submode="KPM")"""
     from .operatornames import require_symbolic
+    if not self.is_hermitian(_thermal_hamiltonian(self)):
+        raise capabilities.REFUSAL(
+            "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: "
+            "the moments of the non-Hermitian KPM are different at every "
+            "frequency")
     chain = difference_chain(self, T, "get_dynamical_correlator_moments")
     out = chain.get_dynamical_correlator_moments(
         name=tuple(doubled_operator(require_symbolic(x, "T>0 on DMRG"))
@@ -664,7 +804,8 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
 
     that of the purified state |Psi> under L = H - H^T, with H^T on the
     ancillas: L|Psi> = 0, and L is E_m - E_n on |m>|n*>. In a conserved
-    sector n runs over the sector, and A and B can leave it."""
+    sector n runs over the sector, and A and B can leave it. For a
+    non-Hermitian H the bras are the left states (nh_correlator)."""
     from .operatornames import require_symbolic
     if submode not in SUBMODES:
         raise NotImplementedError(
@@ -674,6 +815,8 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
         raise ValueError("get_dynamical_correlator: name (the two-operator "
                          "tuple) must be given")
     A, B = (require_symbolic(x, "T>0 on DMRG") for x in name)
+    if not self.is_hermitian(_thermal_hamiltonian(self)):
+        return nh_correlator(self, A, B, T, submode, **kwargs)
     if submode == "EX": # the lowest states of the chain itself
         from . import dcex, sectorpair
         if sectorpair.changes_charge(self, (A, B)):

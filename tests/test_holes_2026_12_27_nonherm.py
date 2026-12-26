@@ -1,14 +1,107 @@
-"""Non-Hermitian Hamiltonians and open systems against dense matrices"""
+"""Non-Hermitian Hamiltonians: spectra and quenches from a thermal state, a
+pair that changes the charge in a conserved sector, the lowest generalized
+level, and the truncation of an evolved density matrix, against dense
+matrices and free fermions."""
+import warnings
+
 import numpy as np
 import pytest
 import scipy.linalg as sla
 
-from dmrgpy import fermionchain
+from dmrgpy import fermionchain, spinchain, timedependent
+from dmrgpy.algebra import kpm
+
+SOLVERS = [("ED", "python"), ("DMRG", "python"), ("DMRG", 3)]
+ES, DELTA = np.array([-1.5, 0.2, 1.3]), 0.4
+
+
+def fermions(n, version, seed=1):
+    """Complex non-reciprocal hoppings, a repulsion and losses"""
+    rng = np.random.RandomState(seed)
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = 0
+    for i in range(n - 1):
+        h = h + (1 + 0.3*rng.randn())*np.exp(0.4j)*c.Cdag[i]*c.C[i+1]
+        h = h + (0.8 + 0.3*rng.randn())*np.exp(-0.4j)*c.Cdag[i+1]*c.C[i]
+        h = h + 0.7*c.N[i]*c.N[i+1]
+    for i in range(n):
+        h = h + (0.3*rng.randn() - 0.15j*rng.rand())*c.N[i]
+    c.set_hamiltonian(h)
+    c.maxm, c.nsweeps = 40, 12
+    return c, h
 
 
 def dense(c, *ops):
     ed = c.get_ED_obj()
     return [np.asarray(ed.MO2matrix(o).todense(), dtype=complex) for o in ops]
+
+
+def thermal(H, T):
+    e0 = np.min(np.linalg.eigvals(H).real)
+    rho = sla.expm(-(H - e0*np.eye(len(H)))/T)
+    return rho/np.trace(rho)
+
+
+def resolvent(H, rho, a, b, zs):
+    """Tr[rho a (z - [H,.])^-1 b]"""
+    one = np.eye(len(H))
+    L = np.kron(H, one) - np.kron(one, H.T)
+    return np.array([(rho @ a).T.ravel() @ np.linalg.solve(
+        z*np.eye(len(L)) - L, b.ravel()) for z in zs])
+
+
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_thermal_spectra(mode, version):
+    c, h = fermions(3, version)
+    A, B, T = c.C[0], c.Cdag[2], 0.7
+    H, a, b = dense(c, h, A, B)
+    rho = thermal(H, T)
+    ref = 0.5j/np.pi*(resolvent(H, rho, a, b, ES + 1j*DELTA)
+                      - resolvent(H, rho, a, b, ES - 1j*DELTA))
+    _, y = c.get_dynamical_correlator(name=(A, B), T=T, submode="CVM", es=ES,
+                                      delta=DELTA, mode=mode)
+    assert y == pytest.approx(ref, abs=2e-5)
+    X = c.N[0] + 0.5*(c.Cdag[1]*c.C[2] + c.Cdag[2]*c.C[1])
+    x, w = c.get_distribution(X=X, T=T, delta=0.05, mode=mode)
+    assert np.trapezoid(w*x, x) == pytest.approx(
+        np.trace(rho @ dense(c, X)[0]), abs=5e-3)
+
+
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_thermal_green_function_of_free_fermions_with_loss(mode, version):
+    """[(w + i delta - t)^-1]_ij at every temperature"""
+    n, rng = 4, np.random.RandomState(2)
+    t = np.diag(0.4*rng.randn(n) - 0.3j*rng.rand(n))
+    t = t + np.diag(1 + 0.2j*rng.randn(n-1), 1) + np.diag(0.6*np.ones(n-1), -1)
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    c.set_hamiltonian(sum(complex(t[i, j])*c.Cdag[i]*c.C[j]
+                          for i in range(n) for j in range(n) if t[i, j] != 0))
+    c.maxm = 40
+    _, G = c.get_gr(i=0, j=1, T=0.6, es=ES, delta=DELTA, mode=mode)
+    ref = [np.linalg.inv((w + 1j*DELTA)*np.eye(n) - t)[0, 1] for w in ES]
+    assert G == pytest.approx(np.array(ref), abs=2e-5)
+
+
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_quench_from_the_thermal_state(mode, version):
+    c, h = fermions(3, version)
+    q = h + 0.5*(c.Cdag[0]*c.C[2] + c.Cdag[2]*c.C[0]) + 0.4*c.N[1]
+    O, A, T, nt, dt = [c.N[0], c.Cdag[0]*c.C[1]], c.Cdag[1], 0.8, 6, 0.1
+    H, Q, a, *o = dense(c, h, q, A, *O)
+    U, rho = sla.expm(-1j*dt*Q), thermal(H, T)
+
+    def path(r):
+        out, size = [], np.trace(r)
+        for _ in range(nt):
+            out.append([np.trace(r @ x)/np.trace(r)*size for x in o])
+            r = U @ r @ U.conj().T
+        return np.array(out)
+    _, y = timedependent.evolve_and_measure(c, operator=O, h=q, T=T, nt=nt,
+                                            dt=dt, mode=mode)
+    assert y == pytest.approx(path(rho), abs=2e-5)
+    _, y = timedependent.evolution_ABA(c, A=A, B=O, h=q, T=T, nt=nt, dt=dt,
+                                       mode=mode)
+    assert y == pytest.approx(path(a @ rho @ a.conj().T), abs=2e-5)
 
 
 @pytest.mark.parametrize("version", ["python", 3])

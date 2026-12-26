@@ -178,9 +178,10 @@ def resolvent_records(self, terms_h, terms_b, terms_a, wf, zs, maxdim,
 
 
 def dynamical_correlator(self, A, B, es, delta, info=False,
-                         submode="CVM_explicit"):
+                         submode="CVM_explicit", wf=None, e0=None):
     """The direct solve, see the module docstring; submode is the name the
-    warnings give. Returns (es, C) with C
+    warnings give. It is measured in the state of the chain, or in wf from
+    the energy e0. Returns (es, C) with C
     complex, or (es, C, rep) for info=True, rep a dict of lists with one
     entry per frequency (INFO_KEYS) plus "omega", "solves_per_frequency",
     "symmetry" ("adjoint", "conjugation" or None), "tol", "cvm_maxm" and
@@ -192,8 +193,9 @@ def dynamical_correlator(self, A, B, es, delta, info=False,
     maxm = correction_vector_maxm(self)
     nsweeps = inverse_nsweeps(self)
     es = np.asarray(es)
-    wf = self.get_gs()  # the chain's state, solved or set by the caller
-    e0 = self.gs_energy()
+    if wf is None:
+        wf = self.get_gs()  # the chain's state, solved or set by the caller
+        e0 = self.gs_energy()
     hermitian = bool(self.is_hermitian(self.hamiltonian))
     adjoint = bool(canonical.is_dagger_pair(A, B))
     one = hermitian and adjoint

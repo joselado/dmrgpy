@@ -43,10 +43,9 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         # thermal_vev_ex's static Boltzmann sum in vevtk/thermalvev.py.
         from . import thermaldynamics
         thermaldynamics.check_submode(submode)
-        if not herm:
-            raise NotImplementedError(
-                "get_dynamical_correlator: T>0 is not implemented for "
-                "non-Hermitian Hamiltonians")
+        if not herm: # the biorthogonal Lehmann sum
+            from . import nhthermal
+            return nhthermal.correlator(self,name,T,submode=submode,**kwargs)
         if submode=="EX":
             from .. import dcex
             return dcex.thermal_correlator(self,name,T,**kwargs)
@@ -347,7 +346,8 @@ def dynamical_correlator_moments(self,name,T=0.,delta=1e-1):
     check_delta(delta)
     h = self.get_hamiltonian()
     if not is_hermitian(h): raise NotImplementedError(
-        "get_dynamical_correlator_moments needs a Hermitian Hamiltonian")
+        "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: the "
+        "moments of the non-Hermitian KPM are different at every frequency")
     check_kpm_settings(self)
     A,B = [EDOperator(x,self).SO for x in name]
     if T>0.:

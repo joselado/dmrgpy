@@ -150,8 +150,12 @@ def thermal_ed(self, name, T, submode="ED", **kwargs):
     if submode == "EX":
         _refuse_ex()
     if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
-        raise NotImplementedError("get_dynamical_correlator: T>0 is not "
-                                  "implemented for non-Hermitian Hamiltonians")
+        from .edtk import nhthermal
+        out = self.clone()
+        out.set_conserved_sector()
+        return nhthermal.correlator(self._ed_reader(), name, T,
+                                    submode=submode, full=out._ed_reader(),
+                                    **kwargs)
     if "dex" in kwargs: # the levels of T=0
         raise TypeError("get_dynamical_correlator: dex= is the width of the "
                         "ground level at T=0 and has no meaning at T>0")
@@ -172,8 +176,10 @@ def thermal_moments_ed(self, name, T, delta=1e-1):
     from .edtk import thermaldynamics
     check_delta(delta)
     if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
-        raise NotImplementedError("get_dynamical_correlator_moments needs a "
-                                  "Hermitian Hamiltonian")
+        raise NotImplementedError(
+            "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: "
+            "the moments of the non-Hermitian KPM are different at every "
+            "frequency")
     ens, A, B = thermal_ensemble(self, name, T)
     return thermaldynamics.thermal_moments(ens, A, B, self, delta)
 

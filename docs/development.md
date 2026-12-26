@@ -13417,9 +13417,26 @@ and $|L\rangle=e^{-H^\dagger/2T}|I\rangle$, two evolutions. The steps are those 
 minus its center. The state $e^{-H/T}|I\rangle$ against $|I\rangle$ needs one
 evolution, but that overlap falls exponentially with the size. The certificate
 is the amplitude cut from the two states over their overlap: the errors are of
-first order here, where a Hermitian H gives second order. Spectra, the density
-matrix of a site and quenches still need the thermal state itself
-(`purified_state`), and refuse.
+first order here, where a Hermitian H gives second order. The density matrix of
+a site is $\mathrm{Tr}_\mathrm{rest}|R\rangle\langle L|$, from the four Hermitian ones of
+$|R\rangle+i^k|L\rangle$ (`densitymatrix._nh_thermal_dms`). It is not Hermitian, so
+the mutual information at T>0 refuses a non-Hermitian H.
+
+**Spectra and quenches of a non-Hermitian H at T>0.** The correlator is
+$G(z)=\mathrm{Tr}[\rho A(z-[H,\cdot])^{-1}B]
+=\langle L|A(z-\mathcal L)^{-1}B|R\rangle/\langle L|R\rangle$ with
+$\mathcal L=H-H^T$. It is the Hermitian one for a Hermitian H, it obeys the sum
+rule of `vev(A*B, T=T)`, and for T to 0 its bra is the left ground state, that
+of `get_gr` and of the KPM at T=0. CVM and EX at T=0 take the conjugate of the
+right ground state, so they do not join, as the averages. The two states go to
+the methods as one, $|W\rangle=|R\rangle|\uparrow\rangle+|L\rangle|\downarrow\rangle$
+on a chain with one spin 1/2 more (`nh_pair`, the construction of
+`fermionchain._paired_chain`), where $\langle L|X|R\rangle=\langle W|XS^-|W\rangle$.
+A quench evolves W under h, so $\rho(t)=e^{-iht}\rho\,e^{ih^\dagger t}$, with its
+trace kept. On ED `edtk/nhthermal.py` sums over the eigenstates of the symmetry
+blocks, and solves a Sylvester equation in the Schur basis for a block next to an
+exceptional point. The moments of `get_dynamical_correlator_moments` stay
+refused, since the non-Hermitian KPM has other ones at each frequency.
 
 **Spectra at T>0** (`thermal_correlator`). The purified state is a zero mode
 of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on

@@ -27,6 +27,7 @@ paths:
   - "tests/test_holes_2026_12_25_infnh.py"
   - "tests/test_audit_2026_12_25_burst.py"
   - "src/dmrgpy/nhpencil.py"
+  - "src/dmrgpy/edtk/nhthermal.py"
   - "tests/test_holes_2026_12_27_nonherm.py"
 ---
 
@@ -70,6 +71,10 @@ below.
   the imaginary time of A^-1 H, one linear solve for each Cayley step. Do NOT take
   more starts at a fixed lambda in its place: they rest at the same pair
   (`test_holes_2026_12_27_nonherm.py::test_lowest_level_with_a_metric_that_does_not_commute`).
+- The thermal correlator of a non-Hermitian H has the left states as bras, with
+  the weights e^{-E_n/T}/Z, as `vev(T=)`. Do NOT write it with the conjugates of
+  the right states, which breaks the sum rule
+  (`test_holes_2026_12_27_nonherm.py::test_thermal_spectra`).
 - Every second one of these starts has 90 percent of its weight on the lowest
   product state of one block (`nhdmrg._free_charge`, `plans=` of the session),
   since one random start missed a polarized block in 4 (v3) and 7 (`"python"`)
