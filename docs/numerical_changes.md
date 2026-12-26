@@ -7546,6 +7546,9 @@ checks are in `tests/test_holes_2026_12_26_open.py`.
   small, as they do without a sector. The estimate read the empty states that
   the projection on the sector leaves, so it never warned: on 10 fermions at
   half filling with T=0.5 t and `maxm=20` the averages are off by 3e-3.
+- After `gs_energy_generalized(A)` of a non-Hermitian H on 2 sites of v3, the
+  averages are those of the generalized state, as on the other backends. They
+  were those of the ground state. The solve goes to ED there.
 - `gs_energy_generalized` of a non-Hermitian H takes `mode="ED"`, and goes to
   ED by itself on one site or without a compiled extension.
 - `get_nh_levels(mode="ED")` gives every level of a small chain. A chain that

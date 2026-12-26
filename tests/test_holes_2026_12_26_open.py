@@ -152,6 +152,20 @@ def test_generalized_eigenvalue_of_a_non_hermitian_hamiltonian_on_ed(sector):
     assert e == pytest.approx(w[np.argmin(w.real)], abs=1e-9)
 
 
+@pytest.mark.parametrize("version", BACKENDS)
+def test_generalized_state_of_two_sites_is_the_one_the_readers_measure(version):
+    c = fermionchain.Fermionic_Chain(2, itensor_version=version)
+    c.set_hamiltonian(1.3*np.exp(0.2j)*c.Cdag[0]*c.C[1] + 0.8*c.Cdag[1]*c.C[0]
+                      - 0.3*c.N[0] - 0.2j*c.N[1])
+    N = 1 + 2*c.N[0]
+    w, v = sla.eig(_dense(c, c.hamiltonian), _dense(c, N))
+    k = np.argmin(w.real)
+    assert c.gs_energy_generalized(N) == pytest.approx(w[k], abs=1e-7)
+    x = v[:, k]/np.linalg.norm(v[:, k])
+    assert c.vev(c.N[0]) == pytest.approx(
+        np.vdot(x, _dense(c, c.N[0]) @ x), abs=1e-6)
+
+
 @pytest.mark.parametrize("n", [1, 5])
 def test_non_hermitian_levels_on_ed(n):
     """Every level of a short chain, one site included, where the sweeps have

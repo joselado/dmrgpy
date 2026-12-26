@@ -2425,15 +2425,14 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
         raise ValueError("gs_energy_generalized needs a Hermitian positive "
                 "definite metric A, and this A is not Hermitian")
     hermitian = self.is_hermitian(self.hamiltonian)
-    if hermitian: to_ed = self.get_mode(mode=mode)=="ED"
-    else:
-        # The sweep of NH-DMRG never calls ITensor's dmrg(), which aborts
-        # the process below 3 sites, so a chain of 2 sites on v3 runs there.
-        # It is two-site too: on one site nothing moves the state off its
-        # random start, and lambda was the Rayleigh quotient of that state,
-        # -0.3049 for an exact -0.5.
-        to_ed = (ed or self.ns<2 or (self._session is None
-                                     and self.itensor_version!="julia_live"))
+    # where get_mode() falls back to ED, such as 2 sites on v3, so do the
+    # readers of the state, which would not see one left as an MPS. NH-DMRG
+    # is two-site: on one site nothing moves the state off its random start,
+    # and lambda was the Rayleigh quotient of that state, -0.3049 for an
+    # exact -0.5.
+    to_ed = (self.get_mode(mode=mode)=="ED" or (not hermitian
+             and (self.ns<2 or (self._session is None
+                                and self.itensor_version!="julia_live"))))
     if to_ed: return _generalized_ed(self,A)
     if not hermitian:
         # Non-Hermitian H: dispatch to the NH-DMRG generalized solver
