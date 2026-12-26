@@ -764,7 +764,7 @@ def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
     a hopping below the truncation of the solve. Excited states
     (nstates > 1) start from random states, and an energy more than Upen/2
     above the lowest one of its sector, the signature of a wrong impurity
-    charge, raises too; on itensor_version="python" they are refused."""
+    charge, raises too."""
     import copy
     from .. import ysr
     if ysr.on_metal_leads(fc) or getattr(fc, "anderson", None):
@@ -786,12 +786,6 @@ def sector_energies(fc, mode="DMRG", sectors=None, nstates=1,
         c = copy.deepcopy(fc)
         c.set_conserved_sector(Sz=sz)
         dmrg = c.get_mode(mode=mode) == "DMRG"
-        if dmrg and nstates > 1 and c.itensor_version == "python":
-            raise NotImplementedError("nstates > 1 on itensor_version="
-                "'python': its excited-state solve keeps the charge of its "
-                "random start on the impurity sites, which H conserves "
-                "exactly, and stops at Upen above the true state; use "
-                "itensor_version=3 or mode='ED'")
         if dmrg:
             c, e0 = _sector_solve(c, sz)
             q = _impurity_charge_error(c, mode)

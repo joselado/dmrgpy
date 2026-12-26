@@ -128,21 +128,15 @@ def test_dimer_dmrg_against_ed(itensor_version):
         assert dm["sectors"][s][0] == pytest.approx(ed["sectors"][s][0], abs=1e-8)
 
 
-def test_dimer_excited_states_v3_against_ed():
+@pytest.mark.parametrize("version", [3, "python"])
+def test_dimer_excited_states_against_ed(version):
     # two spins on one bath site each, 4 sites
     fc = su.surrogate_kondo_chain(2, J=1.5, V=1.0, Delta=0.1, L=1, t_b=0.05,
-                                  itensor_version=3)
+                                  itensor_version=version)
     fc.maxm, fc.nsweeps = 60, 15
     ed = su.sector_energies(fc, mode="ED", sectors=(1,), nstates=2)
     dm = su.sector_energies(fc, sectors=(1,), nstates=2)
     assert np.allclose(dm["sectors"][1], ed["sectors"][1], atol=1e-7)
-
-
-def test_python_excited_states_in_a_sector_refused():
-    fc = su.surrogate_kondo_chain(2, J=1.5, Delta=0.1, L=2,
-                                  itensor_version="python")
-    with pytest.raises(NotImplementedError):
-        su.sector_energies(fc, sectors=(1,), nstates=2)
 
 
 def test_ysr_states_hybridize_only_without_particle_hole_symmetry():
