@@ -1375,6 +1375,8 @@ class Many_Body_Chain():
       hole hunt, left open)."""
       from .edtk.edchain import State
       if isinstance(kwargs.get("wf",None),State): mode = "ED"
+      from .multioperatortk.staticoperator import symbolic
+      MO = symbolic(MO) # an operator of toMPO() is read as its terms
       mode = self.get_mode(mode=mode) # overwrite mode
       if mode=="DMRG":
           if self.itensor_version in (2,3,"python"): # C++ or pure-Python version
