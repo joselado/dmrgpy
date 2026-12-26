@@ -660,9 +660,19 @@ class Lindblad_Chain():
         if mode == "ED":
             sector = getattr(self.chain, "conserved_sector", None)
             ed = self.chain.get_ED_obj() if sector else None
+            last = self._spectrum
             cols = getattr(ed, "_sector_cols", None)
             if cols is not None and len(cols) == len(states):
                 rows = np.array([ed.sector_embed(v) for v in states.T])
+        if (mode == "DMRG" and self._spectrum is last
+                and not self.certificate["converged"]):
+            # a new spectrum has warned by itself
+            warnings.warn("Lindblad_Chain: the steady state of the last "
+                          "get_spectrum() is not converged, with an error of "
+                          "about %.3g (tolerance %g); call it with a larger "
+                          "nk or a longer dt" % (self.certificate["ratio"],
+                                                 STEADY_TOL),
+                          SteadyStateWarning, stacklevel=5)
                 states = np.array([ed.sector_embed(v) for v in rows.T])
             return states, 0.0
         from .mps import MPS
@@ -1135,7 +1145,8 @@ class Lindblad_Chain():
             logs.append(log)
         log = {k: max(x[k] for x in logs) for k in logs[0]}
         log["steady_residual"] = residual
-        log["converged"] = self._warn_regression(log)
+        log["converged"] = (self._warn_regression(log) and
+                            (not steady or self.certificate["converged"]))
         return dict(series=series, constant=constant, log=log)
 
     def _start_dmrg(self, wf, rho0, T, steady):
@@ -1270,7 +1281,8 @@ class Lindblad_Chain():
             logs.append(log)
         log = {k: max(x[k] for x in logs) for k in logs[0]}
         log.update(steady_residual=residual, dt=dt, nt=nt)
-        log["converged"] = self._warn_regression(log)
+        log["converged"] = (self._warn_regression(log)
+                            and self.certificate["converged"])
         return half, first, log
 
     def _regression_ed_spectrum(self, pairs, es, delta):

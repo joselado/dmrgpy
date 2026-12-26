@@ -7,7 +7,7 @@ import pytest
 import scipy.linalg as sla
 
 from dmrgpy import cppext, fermionchain, spinchain, timedependent
-from dmrgpy.lindblad import Lindblad_Chain
+from dmrgpy.lindblad import Lindblad_Chain, SteadyStateWarning
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the v3 extension"))]
@@ -499,3 +499,16 @@ def test_thermal_average_of_a_strongly_non_reciprocal_chain(version):
     O = c.N[1] + c.Cdag[1]*c.C[0]
     exact = np.trace(rho @ _dense(c, O))/np.trace(rho)
     assert c.vev(O, T=T) == pytest.approx(exact, abs=1e-3)
+
+
+def test_correlator_of_a_steady_state_that_was_not_reached():
+    """A spectrum too short for a slow relaxation: every call on it says so"""
+    c, jumps = _spins("python")
+    lc = Lindblad_Chain(c, [0.1*J for J in jumps])
+    with pytest.warns(SteadyStateWarning):
+        lc.get_spectrum(nk=6, dt=1.0)
+    for _ in range(2):
+        with pytest.warns(SteadyStateWarning):
+            info = lc.two_time_correlator((c.Sz[0], c.Sz[0]), nt=2,
+                                          info=True)[2]
+        assert not info["converged"]
