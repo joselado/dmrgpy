@@ -238,3 +238,27 @@ def test_an_average_over_more_than_32_states_on_ed():
         y = c.get_dynamical_correlator(submode="CVM", **kw)[1]
     assert not any("stops" in str(x.message) for x in w)
     assert _off(y, ref) < 1e-6
+
+
+@pytest.mark.parametrize("loss", [0., 0.5])
+def test_thermal_spectral_function_with_one_broadening_per_frequency(loss):
+    """The part of the holes is read at -w, with the broadening of w. The
+    reference is the resolvent of the hopping matrix."""
+    n, rng = 4, np.random.RandomState(2)
+    t = np.diag(rng.normal(size=n)) + 0j
+    for i in range(n-1):
+        t[i, i+1] = rng.normal() + 1j*rng.normal()
+        t[i+1, i] = np.conj(t[i, i+1])
+    t = t - 1j*loss*np.diag(rng.uniform(size=n))
+    fc = fermionchain.Fermionic_Chain(n)
+    fc.set_hamiltonian(sum(t[i, j]*fc.Cdag[i]*fc.C[j] for i in range(n)
+                           for j in range(n) if t[i, j] != 0))
+    es, delta = np.linspace(-2, 2, 9), 0.3 + 0.05*np.arange(9)
+    out = fc.get_spectral_function(1, 2, T=0.7, es=es, delta=delta,
+                                   mode="ED")[1]
+
+    def g(z):
+        return np.linalg.inv(z*np.eye(n) - t)[1, 2]
+    exact = [0.5j/np.pi*(g(w + 1j*d) - g(w - 1j*d)) for w, d in zip(es, delta)]
+    assert np.max(np.abs(exact)) > 0.05
+    assert np.max(np.abs(out - np.array(exact))) < 1e-9

@@ -8000,7 +8000,8 @@ the spin does not reach.
   state of lowest real part of the energy per site, a complex number. VUMPS and
   iDMRG took the Hamiltonian as a Hermitian one: the Ising chain in the complex
   field 1.6+0.7i gave -1.630 (`"python"`) and -1.628 (v3) with a warning about the
-  convergence, and the energy is -1.732-0.640i. The excitations, the window
+  convergence, and the energy is -1.732-0.640i. A call takes about 4 s at `maxm=12`,
+  since it compares 12 random starts. The excitations, the window
   correlators and the algebra of such a chain raise NotImplementedError.
 - `td_dynamical_correlator` under `gs_method="idmrg"` runs in the topological phase of
   a superconductor. It raised RuntimeError.
@@ -8057,7 +8058,8 @@ the spin does not reach.
 - `get_spectral_function` and `get_spin_spectral_function` with `T=` on DMRG give
   Lorentzian lines of width `delta`, as at T=0 and on ED. The default was the
   Jackson kernel of the KPM, 0.38 of the peak away on a chain of 5 sites.
-  `submode="KPM"` gives the old numbers.
+  `submode="KPM"` gives the old numbers. For a non-Hermitian $H$ it raises, since
+  its two parts are densities at two points of the complex plane.
 - `metts_vev` and `metts_dynamical_correlator` work in a conserved sector on v3
   and `"python"`, also for fermion chains. They raised `ValueError`.
 - `get_gr`, `get_spectral_function` and `get_dynamical_correlator` with `T=` on a

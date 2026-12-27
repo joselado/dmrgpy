@@ -782,10 +782,21 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
         else: # the KPM of such an H is a density in the complex plane
             kwargs["submode"] = "CVM"
     es, out = np.asarray(es, dtype=float), []
+    if (kwargs.get("submode") == "KPM" and any(s < 0 for _, _, s in parts)
+            and not self.is_hermitian(_thermal_hamiltonian(self))):
+        # a density at the point w+i*delta of the complex plane, where the
+        # part of s=-1 is needed at -(w+i*delta) and not at -w+i*delta
+        raise capabilities.REFUSAL(
+            "get_spectral_function: submode='KPM' of a non-Hermitian "
+            "Hamiltonian at T>0 is a density in the complex plane, and its "
+            "two parts are not at one point of it; leave submode out")
     for A, B, s in parts:
-        x = es if s > 0 else -es[::-1]
+        x, d = es, delta
+        if s < 0:
+            x = -es[::-1]
+            if np.ndim(d): d = np.asarray(d)[::-1]
         y = np.asarray(self.get_dynamical_correlator(
-            name=(A, B), T=T, es=x, delta=delta, mode=mode, **kwargs)[1])
+            name=(A, B), T=T, es=x, delta=d, mode=mode, **kwargs)[1])
         out.append(y if s > 0 else y[::-1])
     return out
 
