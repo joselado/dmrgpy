@@ -4124,57 +4124,82 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
 
 def _shell_thermo(start, chains, eps, t, chan, keep, beta_bar, flip=False,
                   step="pair", su2=False, delta=None, gaps=None):
-    """The rows of channel_thermo for a start shell (nrgspectral.StartShell,
-    or with su2 the SU2Start of its multiplets) that holds the first site of
-    each chain. C_imp is the specific heat, the variance of the energy over
-    T^2, minus that of the free chains. delta is the pairing of every site
-    after the first ones (iterate) and gaps that of each chain, whose free
-    part has the levels sqrt(xi^2 + gap^2)."""
-    from .nrgthermo import (_free_chain_levels, _free_heat, _free_thermo,
-                            _ShellCuts)
-    K, n = len(chains), len(chains[0][0])
-    if not su2:
-        shells = iterate(start, eps, t, keep=keep, flip=flip,
-                         _lean=_Lean(0.0), step=step, channels=chan,
-                         delta=delta)
-        nkept = [sum(sh.nk.values()) for sh in shells]
+    """The rows of channel_thermo for a start shell, every shell of
+    _ShellReader read at its own temperature omega_N/beta_bar."""
+    return _ShellReader(start, chains, eps, t, chan, keep, flip=flip,
+                        step=step, su2=su2, delta=delta,
+                        gaps=gaps).rows(beta_bar)
 
-        def by_label(sh):
-            return sh.e
-    else:
-        from . import nrgsu2
-        shells = nrgsu2.iterate(start, eps, t, keep=keep, step=step,
-                                channels=chan, _lean=nrgsu2._Lean(0.0),
-                                delta=delta)
-        nkept = [sum(k*(lab[1] + 1) for lab, k in sh.nk.items())
-                 for sh in shells]
 
-        def by_label(sh):
-            return nrgsu2.member_levels(sh.e)
-    gaps = [0.0]*K if gaps is None else gaps
-    free = [[np.sqrt(x*x + g*g) for x in _free_chain_levels(e, tt)]
-            for (e, tt), g in zip(chains, gaps)]
-    if chan is None: # one channel or the pair step: one row per step
-        plan = [(K*N, [N]*K, -1) for N in range(n)]
-    else: # every shell, with the length of each chain in it
-        plan, cnt = [(0, [0, 0], -1)], [0, 0]
-        for j, c in enumerate(chan):
-            cnt[c] += 1
-            plan.append((j + 1, list(cnt), c))
-    rows = {k: [] for k in ("N", "T", "omega", "S_imp", "Tchi_imp",
-                            "C_imp", "channel", "cut_entropy", "cut_heat")}
-    cuts, seen = _ShellCuts(), 0
-    for N, lengths, c in plan:
-        sh = shells[N]
-        beta = beta_bar/sh.omega
-        while seen < N: # the shells before this one
-            cuts.add([(lab[1] + 1 if su2 else 1, e)
-                      for lab, e in shells[seen].e.items()], nkept[seen])
-            seen += 1
-        rows["cut_entropy"].append(cuts.entropy(beta))
-        rows["cut_heat"].append(cuts.heat(beta))
+class _ShellReader(object):
+    """The thermodynamics of the impurity on the shells of one forward pass,
+    from a start shell (nrgspectral.StartShell, or with su2 the SU2Start of
+    its multiplets) that holds the first site of each chain. read(j, beta)
+    gives (S_imp, Tchi_imp, C_imp) of the row j of the plan at any inverse
+    temperature, from all the states of that shell minus the free chains of
+    the same length. C_imp is the specific heat, the variance of the energy
+    over T^2, minus that of the free chains. delta is the pairing of every
+    site after the first ones (iterate) and gaps that of each chain, whose
+    free part has the levels sqrt(xi^2 + gap^2)."""
+
+    def __init__(self, start, chains, eps, t, chan, keep, flip=False,
+                 step="pair", su2=False, delta=None, gaps=None):
+        from .nrgthermo import _free_chain_levels, _ShellCuts
+        K, n = len(chains), len(chains[0][0])
+        if not su2:
+            shells = iterate(start, eps, t, keep=keep, flip=flip,
+                             _lean=_Lean(0.0), step=step, channels=chan,
+                             delta=delta)
+            nkept = [sum(sh.nk.values()) for sh in shells]
+        else:
+            from . import nrgsu2
+            shells = nrgsu2.iterate(start, eps, t, keep=keep, step=step,
+                                    channels=chan, _lean=nrgsu2._Lean(0.0),
+                                    delta=delta)
+            nkept = [sum(k*(lab[1] + 1) for lab, k in sh.nk.items())
+                     for sh in shells]
+        # (shell, length of each chain in it, chain of the site just added)
+        if chan is None: # one channel or the pair step: one row per step
+            self.plan = [(K*N, [N]*K, -1) for N in range(n)]
+        else: # every shell, with the length of each chain in it
+            self.plan, cnt = [(0, [0, 0], -1)], [0, 0]
+            for j, c in enumerate(chan):
+                cnt[c] += 1
+                self.plan.append((j + 1, list(cnt), c))
+        self.shells, self.su2, self.chains = shells, su2, chains
+        self.step, self.nkept = step, nkept
+        self.stride = K if chan is None else 1
+        self.omega = np.array([shells[N].omega for N, _, _ in self.plan])
+        gaps, self.free = [0.0]*K if gaps is None else gaps, []
+        for c, ((e, tt), g) in enumerate(zip(chains, gaps)):
+            # the largest scale at which a length of the chain is read
+            size = np.array([lengths[c] for _, lengths, _ in self.plan])
+            scale = [np.max(self.omega[size >= m], initial=0.0)
+                     for m in range(len(e))]
+            self.free.append([np.sqrt(x*x + g*g) for x in
+                              _free_chain_levels(e, tt, scale)])
+        self.cuts = _ShellCuts()
+        for sh, k in zip(shells[:-1], nkept):
+            self.cuts.add([(lab[1] + 1 if su2 else 1, e)
+                           for lab, e in sh.e.items()], k)
+        self._levels = {}
+
+    def by_label(self, N):
+        """The energies of every state of shell N by its label (Q, 2Sz)"""
+        if not self.su2:
+            return self.shells[N].e
+        if N not in self._levels:
+            from . import nrgsu2
+            self._levels[N] = nrgsu2.member_levels(self.shells[N].e)
+        return self._levels[N]
+
+    def read(self, j, beta):
+        """(S_imp, Tchi_imp, C_imp) of row j at the inverse temperature
+        beta"""
+        from .nrgthermo import _free_heat, _free_thermo
+        N, lengths, _ = self.plan[j]
         Z = m1 = m2 = eav = e2 = 0.0
-        for lab, e in by_label(sh).items():
+        for lab, e in self.by_label(N).items():
             w = np.exp(-beta*e)
             sz = 0.5*lab[1]
             Z += np.sum(w)
@@ -4183,21 +4208,106 @@ def _shell_thermo(start, chains, eps, t, chan, keep, beta_bar, flip=False,
             eav += np.sum(w*e)
             e2 += np.sum(w*e*e)
         m1, m2, eav, e2 = m1/Z, m2/Z, eav/Z, e2/Z
-        th = [_free_thermo(lev[L], beta) for lev, L in zip(free, lengths)]
-        rows["N"].append(N)
-        rows["T"].append(sh.omega/beta_bar)
-        rows["omega"].append(sh.omega)
-        rows["S_imp"].append(beta*eav + np.log(Z) - sum(x[1] for x in th))
-        rows["Tchi_imp"].append(m2 - m1*m1 - sum(x[0] for x in th))
-        rows["C_imp"].append(beta*beta*(e2 - eav*eav) - sum(
-            _free_heat(lev[L], beta) for lev, L in zip(free, lengths)))
-        rows["channel"].append(c)
-    out = {k: np.array(v) for k, v in rows.items()}
-    last = shells[-1]
-    out["levels"] = {lab: e/last.omega for lab, e in by_label(last).items()}
-    out["nkept"] = np.array(nkept[::K] if chan is None else nkept)
-    out["chains"], out["step"], out["su2"] = chains, step, su2
-    return out
+        th = [_free_thermo(lev[L], beta) for lev, L in zip(self.free, lengths)]
+        return (beta*eav + np.log(Z) - sum(x[1] for x in th),
+                m2 - m1*m1 - sum(x[0] for x in th),
+                beta*beta*(e2 - eav*eav) - sum(
+                    _free_heat(lev[L], beta)
+                    for lev, L in zip(self.free, lengths)))
+
+    def rows(self, beta_bar):
+        """Every row at T_N = omega_N/beta_bar, as channel_thermo returns
+        them"""
+        out = {k: [] for k in ("N", "T", "omega", "S_imp", "Tchi_imp",
+                               "C_imp", "channel", "cut_entropy", "cut_heat")}
+        for j, (N, _, c) in enumerate(self.plan):
+            omega = self.omega[j]
+            beta = beta_bar/omega
+            S, chi, C = self.read(j, beta)
+            for k, v in (("N", N), ("T", omega/beta_bar), ("omega", omega),
+                         ("S_imp", S), ("Tchi_imp", chi), ("C_imp", C),
+                         ("channel", c),
+                         ("cut_entropy", self.cuts.entropy(beta, N)),
+                         ("cut_heat", self.cuts.heat(beta, N))):
+                out[k].append(v)
+        out = {k: np.array(v) for k, v in out.items()}
+        last = len(self.shells) - 1
+        out["levels"] = {lab: e/self.shells[last].omega
+                         for lab, e in self.by_label(last).items()}
+        out["nkept"] = np.array(self.nkept[::self.stride])
+        out["chains"], out["step"], out["su2"] = (self.chains, self.step,
+                                                  self.su2)
+        return out
+
+    def scales(self):
+        """The largest omega from every row on: a shell before a larger
+        hopping is not a system below that hopping"""
+        return np.maximum.accumulate(self.omega[::-1])[::-1]
+
+    def curve(self, Ts, beta_bar, period, bare=None):
+        """(values, cuts): (S_imp, Tchi_imp, C_imp) at the temperatures Ts,
+        averaged over the period of the shells, and the largest
+        cut_entropy and cut_heat of the shells that enter. bare(T) gives the
+        three values of the isolated impurity (none by default).
+
+        The rows j, j + period, ... are one family (the even or the odd
+        shells of one chain). A shell is read at its own temperature
+        T_j = scales_j/beta_bar only, with two derivatives in ln T, and
+        between two shells of a family the values minus bare(T) follow the
+        polynomial of degree five in ln T through both. bare(T) itself enters
+        at T, so the levels of the impurity have their own Boltzmann factors
+        and only what the metal adds is interpolated. Lines between the rows
+        put the neighbouring temperatures into a thermally activated curve
+        (docs/audit_2026_12_27_hole_hunt.md, finding 7). Above the first
+        shell of a family that shell is read at T, and nowhere else is a
+        shell read above its own temperature, since the states cut before
+        it are missing there: that left 0.03 in S_imp on a plateau with two
+        channels and 2000 states."""
+        Ts = np.atleast_1d(np.asarray(Ts, dtype=float))
+        lnT, step = np.log(self.scales()/beta_bar), 0.01
+        out, cut, nodes = np.zeros((len(Ts), 3)), np.zeros((len(Ts), 2)), {}
+
+        def alone(x):
+            return np.zeros(3) if bare is None else np.array(bare(np.exp(x)))
+
+        def node(j):
+            """The row j at its own temperature: its value minus bare, with
+            two derivatives in ln T, and its cuts"""
+            if j not in nodes:
+                m, v, p = [np.array(self.read(j, np.exp(-x))) - alone(x)
+                           for x in lnT[j] + step*np.arange(-1, 2)]
+                nodes[j] = (np.array([v, (p - m)/(2*step),
+                                      (p - 2*v + m)/step**2]),
+                            lost(j, lnT[j]))
+            return nodes[j]
+
+        def lost(j, x):
+            N, beta = self.plan[j][0], np.exp(-x)
+            return np.array([self.cuts.entropy(beta, N),
+                             self.cuts.heat(beta, N)])
+
+        def weights(u, h):
+            """Of the value and the two derivatives at one end, u = 0"""
+            return (1.0 - u)**3*np.array([1.0 + 3.0*u + 6.0*u*u,
+                                          h*u*(1.0 + 3.0*u), h*h*u*u/2.0])
+        for i, x in enumerate(np.log(Ts)):
+            for k in range(period):
+                rows = np.arange(k, len(lnT), period)
+                above = np.flatnonzero(lnT[rows] >= x)
+                m = int(above[-1]) if len(above) else 0
+                a = rows[m]
+                if not len(above) or m + 1 == len(rows): # an end of the family
+                    out[i] += np.array(self.read(a, np.exp(-x)))/period
+                    cut[i] = np.maximum(cut[i], lost(a, x))
+                    continue
+                b = rows[m + 1]
+                h = lnT[a] - lnT[b]
+                u = (x - lnT[b])/h
+                (ya, ca), (yb, cb) = node(a), node(b)
+                wa, wb = weights(1.0 - u, -h), weights(u, h)
+                out[i] += (alone(x) + wa @ ya + wb @ yb)/period
+                cut[i] = np.maximum(cut[i], wa[0]*ca + wb[0]*cb)
+        return out, cut
 
 
 def shell_average(T, O, period):

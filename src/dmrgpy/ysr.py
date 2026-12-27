@@ -2216,12 +2216,18 @@ def get_impurity_thermodynamics(fc, T, **kwargs):
     Returns a dict with T, S_imp, Tchi_imp (the variance of the total S^z,
     T chi/(g mu_B)^2) and C_imp, each the value of the whole system minus
     that of the metal alone, averaged over nz twists of the mesh of fc (4)
-    and over the even and odd shells. S_imp_z, Tchi_imp_z and C_imp_z hold
-    the curve of each twist, whose spread is the error of the mesh, and
-    results the rows of every shell. keep is the number of states kept
-    (metalnrg.KEEP), and beta_bar sets the temperature omega_N/beta_bar of a
-    shell (1.5). It warns when the states cut hold more entropy than
-    nrgthermo.CUT_ENTROPY_TOL, or more specific heat than CUT_HEAT_TOL."""
+    and over the even and odd shells. The levels of the isolated impurity
+    enter at T itself, and what the metal adds is interpolated in ln T
+    between the shells. S_imp_z, Tchi_imp_z and C_imp_z hold the curve of
+    each twist: one mesh oscillates in ln T (0.10 in C_imp of a resonant
+    level at Lambda = 4), and the average over two or more removes most of
+    it (0.01). mesh_error holds, for S_imp, Tchi_imp and
+    C_imp, the estimated error of the shells of a finite chain, and
+    cut_entropy and cut_heat what the states cut hold. results has the rows
+    of every shell. keep is the number of states kept (metalnrg.KEEP), and
+    beta_bar sets the shell omega_N = beta_bar T that carries T
+    (metalnrg.default_beta_bar: 1.5, and 2.1 at Lambda = 2). It warns above
+    metalnrg.MESH_TOL, nrgthermo.CUT_ENTROPY_TOL and CUT_HEAT_TOL."""
     from .ysrtk import metalnrg
     return metalnrg.thermodynamics(fc, T, **kwargs)
 

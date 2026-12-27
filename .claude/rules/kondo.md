@@ -96,10 +96,27 @@ below.
   occupied excited states lie; do NOT warn there by the T = 0 rule on the
   lowest point of es
   (`test_holes_thermal_nh_2026_12_24.py::test_second_order_didv_of_an_excited_sample`).
-- `ysr.get_impurity_thermodynamics` reads every shell at beta_bar = 1.5, with
-  `cut_heat` as the certificate of C_imp; do NOT go back to 0.75, which is 0.33 off
-  in C at Lambda = 2
+- `ysr.get_impurity_thermodynamics` is the isolated impurity at T itself
+  (`metalnrg.isolated`) plus what the metal adds, which goes through the shells,
+  each read at its own T_N with two derivatives in ln T
+  (`nrgspectral._ShellReader.curve`). Do NOT join the rows by lines, which smears
+  an activated curve over a factor Lambda in T, the same way on every twist, so
+  the spread over z does not show it
+  (`test_audit_2026_12_27_nrg.py::test_a_free_spin_brings_its_own_thermodynamics`).
+  Do NOT read the shells at T instead: above its T_N a shell misses the states
+  cut (0.03 of S_imp on a plateau with two chains and keep 2000), and below it
+  the levels of the finite chain freeze out (0.03 in C_imp at T_K and Lambda = 4)
+  (`::test_two_metals_keep_the_plateau`,
+  `::test_the_kondo_crossover_does_not_depend_on_lambda`).
+  beta_bar is 1.5, and 3 sqrt(2)/Lambda below Lambda = 2.8
+  (`metalnrg.default_beta_bar`). `cut_heat` is the certificate of the states
+  cut, and `mesh_error`, the change at beta_bar/sqrt(2), that of the finite
+  shells. Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
   (`test_holes_2026_12_27_imp.py::test_specific_heat_of_a_resonant_level`).
+- `nrgthermo._free_chain_levels` drops a level by the largest scale of the shells
+  that still read it (`scale=`), not by the hopping before the last site: a
+  chain given by hand can rise again
+  (`test_audit_2026_12_27_nrg.py::test_a_free_moment_on_a_chain_that_rises_again`).
 - `channel_thermo` takes beta_bar = 0.75 for one channel and 1.5 for two, and
   `cut_entropy` bounds the entropy at T_N that the discarded states of the
   shells before would add (`nrgthermo.CUT_ENTROPY_TOL` = 3e-3). Do NOT read it

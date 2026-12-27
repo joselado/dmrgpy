@@ -432,10 +432,11 @@ class _ShellCuts(object):
     what it misses is the thermal population at T_N of the states that they
     discarded. entropy(beta) is its largest effect: the entropy of one of
     those shells at beta with all its states minus that with the kept ones.
-    It follows both the hoppings and beta_bar, since T_N does."""
+    It follows both the hoppings and beta_bar, since T_N does. With before,
+    only the first shells added count, those before the shell that is read."""
 
     def __init__(self):
-        self.cuts = []
+        self.cuts, self.count = [], 0
 
     def add(self, blocks, nkept):
         """A shell: blocks [(degeneracy, energies above its ground
@@ -446,14 +447,19 @@ class _ShellCuts(object):
         e, g = e[o], g[o]
         k = int(np.searchsorted(np.cumsum(g), nkept + 0.5))
         if k < len(e):
-            self.cuts.append((e, g, k))
+            self.cuts.append((self.count, e, g, k))
+        self.count += 1
 
-    def entropy(self, beta):
+    def _read(self, beta, before):
+        """The cuts that count at beta: (energies, degeneracies, kept)"""
+        return [(e, g, k) for n, e, g, k in self.cuts
+                if beta*e[k] < 40.0 and (before is None or n < before)]
+
+    def entropy(self, beta, before=None):
         return max([abs(_entropy(e, g, beta) - _entropy(e[:k], g[:k], beta))
-                    for e, g, k in self.cuts if beta*e[k] < 40.0],
-                   default=0.0)
+                    for e, g, k in self._read(beta, before)], default=0.0)
 
-    def heat(self, beta):
+    def heat(self, beta, before=None):
         """The same for the specific heat, where a state counts with
         (beta E)^2, so it settles at a larger keep than the entropy"""
         def c(e, g):
@@ -461,7 +467,7 @@ class _ShellCuts(object):
             w = w/np.sum(w)
             return beta*beta*(np.sum(w*e*e) - np.sum(w*e)**2)
         return max([abs(c(e, g) - c(e[:k], g[:k]))
-                    for e, g, k in self.cuts if k and beta*e[k] < 40.0],
+                    for e, g, k in self._read(beta, before) if k],
                    default=0.0)
 
 

@@ -10404,8 +10404,28 @@ pseudospin of each level, in the place of the tip vertices and assembles the
 curves of `nrgspectral.spin_correlations`, or on superconducting leads those of
 `nrgpairing.gapped_spin_spectrum`. `thermodynamics`
 (`ysr.get_impurity_thermodynamics`) reads the shells with
-`nrgspectral._shell_thermo`, the body of `channel_thermo`, minus the free
-chains, whose levels are sqrt(xi^2 + Delta^2) with a pairing.
+`nrgspectral._ShellReader`, the body of `channel_thermo`, minus the free
+chains, whose levels are sqrt(xi^2 + Delta^2) with a pairing. The curve at T
+(`_ShellReader.curve`) is that of the isolated impurity, read at T itself
+(`metalnrg.isolated`, the start shell with no coupling to the metal), plus what
+the metal adds. The second part goes, in every family of shells (even or odd, one
+chain), through the values of the shells at their own T_N = omega_N/beta_bar and
+their first two derivatives in ln T, by the polynomial of degree five between
+two neighbours. A level of the impurity then has its own Boltzmann factor, and a
+decoupled spin is exact. No shell is read away from its own T_N. Above it the
+states cut before it are missing, and below it the levels of the finite chain
+freeze out. Both were tried: 0.03 off in S_imp on a plateau with two chains and
+keep 2000, and 0.03 in C_imp at the Kondo temperature with Lambda = 4, where
+the polynomial is within 3e-4 and 0.003 of the curve at Lambda = 2.
+Until 2026-12-27 the rows were joined by lines over a factor Lambda in T:
+S_imp of a free spin in a field was 95 percent too high at T = B/5 and
+Lambda = 4, equally on all twists. The change of the curve at
+beta_bar/sqrt(2), minus twice the change that the discarded states make, is
+`mesh_error`, the error of the finite shells. On a resonant level (Gamma =
+0.03) it is within a factor 2.5 of the true error, and it warns above
+`metalnrg.MESH_TOL`. One twist keeps the log-periodic oscillation of its mesh
+(0.10 in C at Lambda = 4), which the lines had smeared, and the average over
+two twists or more removes most of it (0.01).
 
 Why the hand-over is cut from a sector state. The labels of the tail are
 the eigenvalues of N and S^z of the block in the left basis, which are
@@ -10874,7 +10894,8 @@ The Lehmann sum. Every weight of the full density matrix is
 M*(M R_in + R_out M). For an odd operator the code line is the one of
 before. For an even one the two products are kept apart
 (`_halves`): the particle half M*(M R_in), the hole half M*(R_out M),
-and the commutator, their difference, each in its own collector
+and the commutator, their difference (the paragraph after the next one has the
+exception), each in its own collector
 (`_sums`), on the last shell, on the kept-discarded and
 discarded-kept blocks of the trimmed shells, and on the
 discarded-discarded pairs that `_Lean.trim` bins in the forward pass at

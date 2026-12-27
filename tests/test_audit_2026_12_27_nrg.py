@@ -50,6 +50,79 @@ def static(r, prefix, sfx):
     return np.array([s["zz"], s["pm"]])
 
 
+# finding 7: the thermodynamics of an impurity at a temperature T
+
+@pytest.mark.parametrize("case", ["field", "anisotropy", "dimer"])
+def test_a_free_spin_brings_its_own_thermodynamics(case):
+    """Without a coupling to the metal the levels are known. S_imp was 0.078
+    for 0.040 at T = B/5, and C_imp 0.36 for 0.53 on the spin 2."""
+    Ts = np.array([0.03, 0.01, 0.004, 0.002])
+    if case == "field":
+        fc = ysr.kondo_chain(4, J=0.0, B=0.01, Lambda=4.0, **PY)
+        E, m = np.array([0.005, -0.005]), np.array([0.5, -0.5])
+    elif case == "anisotropy":
+        fc = ysr.kondo_chain(4, J=0.0, S="2", Dz=-0.01, Lambda=4.0, **PY)
+        m = np.arange(-2.0, 3.0)
+        E = -0.01*m**2
+    else:
+        fc = ysr.spin_chain_on_metal(2, 4, Js=0.02, JK=0.0, Lambda=4.0, **PY)
+        E, m = np.array([-0.06, 0.02, 0.02, 0.02])/4, np.array([0, 1, 0, -1.0])
+    r = ysr.get_impurity_thermodynamics(fc, Ts, nz=1, keep=600)
+    assert np.max(np.abs(curves(r) - free_levels(E, m, Ts))) < 2e-3
+
+
+def test_thermodynamics_of_a_resonant_level_and_its_error():
+    """Free fermions. Two twists at Lambda = 3 were 0.055 off in S and 0.066 in
+    C. One twist at Lambda = 4 oscillates in ln T, and mesh_error says so."""
+    G, ed, Ts = 0.03, 0.05, np.array([0.03, 0.01, 0.004])
+    M = 3000
+    band = (2*np.arange(M) + 1)/M - 1
+    H = np.diag(np.append(band, ed))
+    H[-1, :-1] = H[:-1, -1] = np.sqrt(2*G/(np.pi*M))
+    w = np.linalg.eigvalsh(H)
+    ref = np.array([one_fermion(w, T) - one_fermion(band, T) for T in Ts]).T
+
+    def run(Lambda, nz, keep):
+        fc = ysr.anderson_spin_chain(1, 4, site=0, Js=0.0, ed=ed, U=0.0,
+                                     tD=np.sqrt(2*G/np.pi), Lambda=Lambda,
+                                     mesh="zp", **PY)
+        r = ysr.get_impurity_thermodynamics(fc, Ts, nz=nz, keep=keep)
+        return (np.abs(curves(r) - ref).max(axis=1),
+                max(np.max(v) for v in r["mesh_error"].values()))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        err, mesh = run(3.0, 2, 700)
+    assert np.all(err < [3e-3, 1e-3, 0.012]) and mesh < 0.02
+    with pytest.warns(RuntimeWarning):
+        err, mesh = run(4.0, 1, 400)
+    assert err[2] > 0.05 and mesh > err[2]/3
+
+
+def test_two_metals_keep_the_plateau():
+    """Two resonant levels, each on its own metal, at T far below them: no
+    entropy and no moment are left. A shell read above its own temperature,
+    where the states cut are missing, does not give this."""
+    G = 0.03
+    fc = ysr.anderson_spin_chain(2, 4, site=[0, 1], Js=0.0, ed=0.0, U=0.0,
+                                 tD=np.sqrt(2*G/np.pi), Lambda=4.0,
+                                 mesh="zp", **PY)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning) # keep is small
+        r = ysr.get_impurity_thermodynamics(fc, [1e-4, 5e-5], nz=2, keep=800)
+    assert np.max(np.abs(r["S_imp"])) < 0.02
+    assert np.max(np.abs(r["Tchi_imp"])) < 0.005
+
+
+def test_the_kondo_crossover_does_not_depend_on_lambda():
+    """S_imp, T chi and C of a Kondo spin around T_K = 0.002 at Lambda = 4
+    and 2.5. S was 0.02 low there at Lambda = 4."""
+    Ts = np.array([0.03, 0.01, 0.003, 0.001])
+    a, b = [curves(ysr.get_impurity_thermodynamics(
+        ysr.kondo_chain(4, J=0.4, Lambda=L, mesh="zp", **PY), Ts, nz=nz,
+        keep=keep)) for L, nz, keep in ((4.0, 4, 400), (2.5, 2, 700))]
+    assert np.all(np.max(np.abs(a - b), axis=1) < [2e-3, 1e-3, 8e-3])
+
+
 # finding 32: spectra of operators that keep the parity, at T > 0
 
 @pytest.mark.parametrize("su2", [False, "auto"])
