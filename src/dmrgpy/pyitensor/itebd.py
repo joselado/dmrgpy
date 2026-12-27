@@ -619,16 +619,28 @@ def _largest_modulus(action, D, start):
     return float(np.abs(w).max()) * norm
 
 
+# The leading eigenvalue of the transfer with the string is one within this
+# in a state of definite fermion parity.
+BROKEN = 1e-6
+
+
 def correlation_radius(state, parity=None):
     """The factor by which the slowest connected correlator of the physical
     sites decays over the period of `state`: the largest eigenvalue below
     the leading one of the transfer matrix.
 
-    `parity` is the diagonal of the fermion parity F of every block. The even
-    operators then see the matrices X that commute with the parity P of the
-    bond states, and the odd ones the matrices that anticommute with it, with
-    F on every site between them. P is the fixed point of the transfer with F
-    on the block and on its copy, reached from the identity, which is even."""
+    `parity` is the diagonal of the fermion parity F of every block. In a
+    pure state of definite parity F is a gauge transformation, F B = P B P with
+    P the parity of the bond states, so the transfer with the string has the
+    eigenvalues of the one without it. In one that breaks the parity (a
+    topological superconductor) the leading one with the string is below one,
+    and the odd correlators decay with it.
+
+    In a purified state, which has a copy of the block, the string acts on the
+    block only. The even operators then see the matrices X that commute with P,
+    and the odd ones the matrices that anticommute with it, with F on every
+    site between them. P is the fixed point of the transfer with F on the block
+    and on its copy, reached from the identity, which is even."""
     D, n = len(state.s[0]), len(state.B)
     rng = np.random.default_rng(0)
     X0 = rng.normal(size=(D, D)) + 1j * rng.normal(size=(D, D))
@@ -650,10 +662,17 @@ def correlation_radius(state, parity=None):
 
     def connected(X, k):
         return X - np.sum(squares[k] * np.diag(X)) * np.eye(len(X))
+    pure = all(B.shape[2] == 1 for B in state.B)
+    if parity is None or pure:
+        radius = _largest_modulus(
+            lambda X: transfer(X, state.B, connected), D, X0)
     if parity is None:
-        return _largest_modulus(lambda X: transfer(X, state.B, connected),
-                                D, X0)
+        return radius
     physical = [f[None, :, None, None] * B for f, B in zip(parity, state.B)]
+    if pure:
+        string = _largest_modulus(
+            lambda X: transfer(X, physical, lambda X, k: X), D, X0)
+        return max(radius, string) if string < 1.0 - BROKEN else radius
     both = [f[None, None, :, None] * K for f, K in zip(parity, physical)]
     P = np.eye(D, dtype=complex)
     for _ in range(10000):

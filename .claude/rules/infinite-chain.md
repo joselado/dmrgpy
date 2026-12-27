@@ -22,6 +22,7 @@ paths:
   - "tests/test_audit_2026_12_23_infinite14.py"
   - "tests/test_audit_2026_12_23_parity18.py"
   - "tests/test_audit_2026_12_25_infinite.py"
+  - "tests/test_audit_2026_12_27_inf.py"
   - "tests/test_holes_2026_12_25_infnh.py"
   - "src/dmrgpy/pyitensor/itebd.py"
 ---
@@ -685,6 +686,11 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
 - A state is split into its ordered states by a random Hermitian matrix of the
   commutant of its tensors (`branches.split`), never by a threshold on the
   Schmidt values.
+- At T = 0 the string of a pure state of definite parity is a gauge
+  transformation, so `itebd.correlation_radius` takes the radius of the transfer
+  with the string only where it is below 1 (a state that breaks the parity). The
+  state of a non-Hermitian H has no ancilla and goes the same way
+  (`::test_correlation_length_of_non_hermitian_fermions`).
 - `idmrg._lowest_two_eigenvalues` solves an operator in small units in units of
   its own spectral spread, since its shift and the stops of the Lanczos hold
   absolute numbers of order one
