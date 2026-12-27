@@ -942,6 +942,15 @@ found before runs again with the weight of the whole bandwidth. The check of the
 variances has the same scale (`excited._scale`). v3 still has the full weight
 (`::test_a_level_under_a_penalty_is_right_or_warns`).
 
+The low states of a penalty can be joined only through states that pay it, and then
+no sweep of two sites goes from one block of them to the other. Every excited state
+of a stiff H is solved twice, from a random start and from the lowest eigenvectors
+of H between the 256 lowest product states without their part on the states found,
+and the lower one is kept (`Chain._low_superposition`,
+`sector.low_product_states`). The variance cannot replace this, since the states
+that skip a level are exact
+(`::test_no_level_is_skipped_between_the_blocks_of_a_penalty`).
+
 State-averaged DMRG in a sector where H conserves one more charge looks for a
 missed level after the solve (`Chain._missed_level`) and goes on from the sum
 of the states; after `SA_TRIES` solves it warns

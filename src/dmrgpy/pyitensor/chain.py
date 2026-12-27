@@ -69,6 +69,10 @@ TRAPPED_WEIGHT = 1e-2
 SA_TRIES = 4
 SA_PROBE_MAXM = 20
 SA_PROBE_SWEEPS = 6
+# The product states of low energy that give a start of an excited level where
+# the diagonal terms of H are far larger than the others
+# (Chain._low_superposition).
+LOW_PRODUCT_STATES = 256
 # Above this weight outside its sector, a solved ground state of a sector is
 # in another sector (H drives the charge away, or the penalty is too weak),
 # and Chain._settle_in_sector raises instead of projecting it back.
@@ -1831,6 +1835,7 @@ class Chain:
         self.excited_sweeps = []
         self._excited_open = False
         search = self._has_extra_charge()
+        low_states = self._low_superposition()
         tie = 1e-6 * max(bandwidth, 1e-3 * unit)
         energies = [inner(wfs[0], self.H, wfs[0]).real]
         need = max(n - nextra, 1)
@@ -1868,12 +1873,23 @@ class Chain:
                                      slow=EXCITED_SLOW_SWEEPS if search else 0)
                     self.excited_sweeps.append(len(changes))
                     psi1.normalize()
-                    trapped = (sum(abs(inner(w, psi1))**2 for w in wfs)
-                               > TRAPPED_WEIGHT)
-                    outside = (bool(self.sector) and not trapped
-                               and self._sector_deviation(psi1) > 1e-6)
+                    trapped, outside = self._solve_failed(psi1, wfs)
                     if not (trapped or outside):
                         break
+                if low_states is not None:
+                    # a second solve, from the low states; the lower one stays
+                    psi2, changes = self._low_start(low_states, wfs, real), []
+                    dmrg_excited(psi2, Hs, wfs, first, sweeps,
+                                 quiet=not self.verbose, penalty=penalty,
+                                 stop_scale=bandwidth, record=changes,
+                                 shift=self._h_constant(),
+                                 slow=EXCITED_SLOW_SWEEPS if search else 0)
+                    psi2.normalize()
+                    if not any(self._solve_failed(psi2, wfs)) and (
+                            trapped or outside or inner(psi2, self.H, psi2).real
+                            < inner(psi1, self.H, psi1).real - 1e-9*cap):
+                        psi1, block, trapped, outside = psi2, None, False, False
+                        self.excited_sweeps[-1] = len(changes)
                 if self.sector and extra and (trapped or outside):
                     # no state is left for the ones beyond those asked for
                     self._excited_open = False
@@ -1907,6 +1923,54 @@ class Chain:
             energies.append(inner(wf, self.H, wf).real)
             wavefunctions.append(wf)
         return energies, fluctuations, wavefunctions
+
+    def _low_superposition(self):
+        """(plans, V): the product states of low energy
+        (sector.low_product_states) and the eigenvectors of H between them,
+        lowest first, when the diagonal terms of H are far larger than those
+        that move something. None for any other H.
+
+        A charge penalty joins its low states only through states that pay
+        it. Two sites at a time do not cross them, and a random start ended
+        in any of the low blocks: a level was skipped with no warning, in
+        states that are all exact, for one random model in about fifteen."""
+        from ..multioperatortk.canonical import is_diagonal
+        cap = self._stop_scale()
+        large = sum(abs(complex(c)) for c, f in self._h_terms
+                    if any(x[0] != "Id" for x in f)
+                    and all(is_diagonal(x[0]) for x in f))
+        if cap is None or large <= cap or _bk.pad_bonds() is not None:
+            return None
+        plans, H = sectortk.low_product_states(
+            self.sites, self.sector or [], self._ampo(self._h_terms),
+            LOW_PRODUCT_STATES, cap)
+        if len(plans) < 2:
+            return None
+        if not np.any(H.imag):
+            H = H.real
+        return plans, np.linalg.eigh(H)[1]
+
+    def _low_start(self, low, wfs, real):
+        """A random superposition of the lowest len(wfs)+1 vectors of
+        _low_superposition(), without its part along the states wfs: one of
+        them is not in the span of wfs. A small part of the others is in it,
+        since a start with a symmetry of H keeps it."""
+        plans, V = low
+        k = min(len(wfs) + 1, V.shape[1])
+        x = np.random.normal(size=V.shape[1])
+        x[k:] *= .1*np.sqrt(k/V.shape[1])
+        coefs = V@x
+        psi = sectortk.superposition_mps(
+            self.sites, self.sector or [], plans, coefs,
+            max(1, int(self.maxm)), real=real)
+        return self._orthogonal_start(psi, wfs, real)
+
+    def _solve_failed(self, psi, wfs):
+        """(trapped, outside): whether an excited state ended in one of the
+        states wfs found before it, or outside the sector."""
+        trapped = sum(abs(inner(w, psi))**2 for w in wfs) > TRAPPED_WEIGHT
+        return trapped, (bool(self.sector) and not trapped
+                         and self._sector_deviation(psi) > 1e-6)
 
     def excited_open(self):
         """Whether the last excited_states() may have missed a level."""

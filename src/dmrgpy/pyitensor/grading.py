@@ -190,9 +190,9 @@ class Grading:
             [v for _, v in sector], dtype=np.int64).reshape(1, nq))
         self.site_q = [np.array([sites.state_charge(i, st, self.names)
                                  for st in range(1, sites.dim(i) + 1)],
-                                dtype=np.int64).reshape(-1, nq)
+                                dtype=np.int64).reshape(sites.dim(i), nq)
                        for i in range(1, self.n + 1)]
-        qmax = int(sum(np.max(np.abs(q)) for q in self.site_q)
+        qmax = int(sum(np.max(np.abs(q), initial=0) for q in self.site_q)
                    + np.max(np.abs(self.target), initial=0))
         cyclic = [k for k in range(nq) if self.moduli[k]]
         if len(cyclic) > 1:
