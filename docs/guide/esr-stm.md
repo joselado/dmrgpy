@@ -71,6 +71,13 @@ $p^0$ is the Boltzmann distribution. Its scale is set by `T1` at the
 frequency `f_ref`, and every coherence also decays by pure dephasing, set
 by `T2`.
 
+The rate $W_{nm}$ above is for lines split by more than their width. When
+two lines are closer, the relaxation also moves the coherence from one to the
+other, and the two are computed together. The simplest case is a spin under
+the tip next to a spin it is not coupled to. A flip of the neighbor takes
+the line of the tip spin to its partner line at the same frequency, so
+nothing is lost, and the result is the line of one free spin.
+
 For the single spin, `dI` is a Lorentzian at 20 GHz of full width 6.6 MHz
 and height 0.0101. At `rabi=1e-3` and $|V_{nm}|=0.3$ the drive barely
 broadens it, and the weak-drive width is $1/(\pi T_2)=6.4$ MHz. It is
@@ -143,8 +150,9 @@ f, dI, poles = sd.get_esr_spectrum(f, tip=tip, T=1.2, f_ref=B, rabi=1e-3,
 
 `poles` holds, for each driven transition, its `frequency`, the matrix
 element `weight` $|V_{nm}|^2$, the `form_factor` $D_{nn}-D_{mm}$, the
-`population_difference` $p_m-p_n$ and the `width` (FWHM in GHz). Here
-five transitions appear. The one between the singlet-like and the
+`population_difference` $p_m-p_n$ and the `width` (FWHM in GHz, at weak
+drive). Pairs of states with coincident lines have the width of the common
+line. Here five transitions appear. The one between the singlet-like and the
 $T_0$-like state, at $\sqrt{J^2+B_{\rm tip}^2}=15.52$ GHz, has the largest
 weight (0.149) but a small form factor (0.21): the two states have almost
 the same spin on the site under the tip. At zero tip field its form factor
@@ -207,8 +215,8 @@ small enough; the call warns otherwise. The keywords are:
   Use it when few states are populated and many lie in the window. With
   `mode="DMRG"`, and on a cluster above 2000 states, it is for a weak drive:
   the states that a second photon reaches are left out, and the call warns.
-- `method="floquet"`: the driven master equation of the density matrix,
-  without the secular and rotating-wave approximations, on `mode="ED"`
-  with up to 64 states. It is the reference for close lines.
+- `method="floquet"`: the driven master equation of the full density matrix,
+  without the rotating-wave approximation, on `mode="ED"` with up to 64
+  states. It is the reference for close lines and for a strong drive.
 
 See `examples/kondo/esr_spin_chain_dmrg_VS_ED`.

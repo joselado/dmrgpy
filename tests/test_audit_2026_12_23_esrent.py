@@ -88,7 +88,10 @@ def test_both_forms_of_the_rate_equation_are_the_dense_null_vector(model):
                for x in f) > 100*lineshape.SAT_TOL
     assert np.max(np.abs(np.array(states) - ref)) < 1e-8*peak
     assert np.max(np.abs(np.array(pairs) - ref)) < 1e-8*peak
-    assert np.max(np.abs(lines.signal(f)[0] - ref)) < 1e-8*peak
+    # the form that Lines.steady takes, which signal() reads when no two
+    # lines are coupled by the relaxation (esrtk/coupled.py)
+    got = [np.sum(wp*y*lines.d) for y, wp in map(lines.steady, 2.*np.pi*f)]
+    assert np.max(np.abs(np.array(got) - ref)) < 1e-8*peak
 
 
 # -- the reference sector of a site sweep --------------------------------

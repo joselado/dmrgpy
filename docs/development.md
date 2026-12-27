@@ -11516,9 +11516,10 @@ it: three or more contacts, and spin-orbit coupling in the bath (the matrix Wils
 and both spinful fermion chains, as `get_kondo_spectrum` is; it reads only
 `Sx/Sy/Sz` of the sites, the Hamiltonian and, on DMRG, the session. The
 method is the plan of `docs/esr_stm_plan.md`, where the choice of the
-method and the derivation are: the steady state of the rate equation
-between eigenstates with Lorentzian drive rates (secular, a rotating-wave
-approximation per line), the Korringa relaxation of eq. 42 of
+method and the derivation are: the steady state of the driven master
+equation between eigenstates (the rate equation with Lorentzian drive rates
+where the lines are resolved, and one linear system for the coherences of
+lines closer than their width), the Korringa relaxation of eq. 42 of
 arXiv:2606.27830 through every site, and a readout made of the change of
 the populations read through D (DC part) and the coherences read through
 the RF modulation of the conductance (homodyne part). The author's picks
@@ -11615,7 +11616,9 @@ The pieces:
   at the detuning w, the population oscillations of the diagonal, a
   third-order term). The width is `Lines.hom_unit`, the larger of a free
   spin's 2/T2 and the power-broadened width 2 gamma sqrt(1 + s) of the
-  line, s = -w_p K_pp at resonance (xi^2 of the Bloch formula): in
+  line, s = -w_p K_pp at resonance (xi^2 of the Bloch formula), with gamma
+  and s those of the whole line when several pairs make it up
+  (`coupled.Coupled.gam_line`, `near`): in
   free-spin widths, a line at xi = 22 was cut where its Bloch homodyne
   part is still 65% of its peak (a review of 2026-11-21).
   The zoom then moves the homodyne part by 1e-11 to 4e-5 of the DC peak.
@@ -11752,8 +11755,20 @@ The pieces:
   A block of another origin (a site with `site_weights` 0 that is
   decoupled from the others) is not separated.
 - `esrtk/rates.py`: the Korringa rates, their scale from `T1` (a free spin
-  1/2 at `f_ref`), the pure dephasing from `T2`, and the
-  resolvent G of the relaxation. G is block diagonal over the blocks the
+  1/2 at `f_ref`), the pure dephasing from `T2`, the relaxation of the
+  whole density matrix (`Relaxation`), and the
+  resolvent G of the relaxation of the populations. `Relaxation` has one
+  jump operator per site and spin component, L[m, n] =
+  sqrt(g w_k phi(E_n - E_m)) c(E_n - E_m) <m|S^a_k|n>, not split between
+  pairs of eigenstates, so a flip of another spin moves the coherence of the
+  tip spin to its partner line and does not end it. It is a Lindblad form
+  (positive), a coherent term of the size of a rate keeps the Gibbs state
+  exactly stationary, and it agrees with the full Redfield equation to 1e-7
+  on two spins, for an exchange from zero to 100 line widths. c is 1 except
+  between levels closer than a few line widths, where it removes the
+  zero-frequency noise that T2 already holds. `ESRSpectrum.site_operators`
+  gives the matrices of S^z_k and S^+_k it needs. G is block diagonal over
+  the blocks the
   relaxation connects (`rates.blocks`): S does not move charge, so the
   charge sectors of a fermion chain are blocks, and each keeps its thermal
   weight. A drive that connects two blocks raises.
@@ -11777,22 +11792,39 @@ The pieces:
   when few pairs saturate and many states are kept. The driven pairs are
   those of the window, so a zoom can change the form of a point, which then
   moves by the error of the pair form. For one spin 1/2 both are the Bloch
-  steady state to roundoff.
-- `esrtk/floquet.py`: the driven Lindblad equation in the same eigenbasis,
-  with the jumps of the same rates and the same dephasing, solved in
-  Floquet harmonics without the secular and rotating-wave approximations
+  steady state to roundoff. These forms are used when no two lines are
+  coupled by the relaxation.
+- `esrtk/coupled.py`: the steady state when lines are coupled. `Coupled`
+  looks for the links, a transfer rate t between two pairs split by delta
+  with |t|/|gamma + i delta| above `LINK_TOL` = 1e-4 (1e-3 above 256 states;
+  bounded by the rates first, then computed), and adds the coherences between two levels that the
+  rates do not resolve (`LEVEL_TOL`) and those of two photons between two
+  lines in a row at one frequency. When it finds none of these, `Lines`
+  solves the rate equation as before (`trivial`). Otherwise the populations
+  and the kept coherences are one sparse real linear system in the
+  rotating-wave approximation, solved directly up to `DENSE` unknowns and by
+  GMRES above (`krylov.py`, 2 to 8 steps on 6 to 10 spins). A free spin next
+  to 1 to 5 others is the Bloch line to 4e-13, and the DC part is 4e-5 to
+  1e-3 of the peak off the Floquet solution on 2 to 6 spins.
+  The search for the links and the solves cost below 1 s for 201 frequencies
+  up to 6 spins, 10 s on 8, about 1 minute on 9 and 5 minutes on 10 (1024
+  states, 1 to 3 GB). The rate equation alone took 0.2 s on 8 and 30 s on 10.
+- `esrtk/floquet.py`: the driven master equation of the density matrix with
+  the same relaxation, solved in Floquet harmonics without the
+  rotating-wave approximation and with every element of the density matrix
   (`method="floquet"`, ED only, up to 64 kept states). It is the reference
-  of the rate equation: 1e-3 of the peak on a dimer with two lines that
-  share a level, 4e-5 to 2e-4 per line on resolved lines, 6e-5 for one
-  saturated spin.
+  of the two above, and its DC part agrees with a dense superoperator to
+  1e-12. The relaxation is applied by matrix products and the system solved
+  by GMRES: about 5 ms per frequency on 4 spins, 30 ms on 5 and 0.15 s on 6,
+  where the sparse LU of the first version took 0.2 s on 4 and 16 s on 5.
 
 Two rules. An exact degeneracy (DEG_TOL of the width of the kept spectrum,
 plus sigma_n + sigma_m on the DMRG route, where two Ritz energies are only
 known to that) between states coupled by V, D or K, with one of them
 populated or reached, raises, because the populations inside the level depend on the
-basis the eigensolver picked; with the eigenbasis jumps of eq. 42 the
-model is secular by construction, so a near degeneracy is not refused, and
-`method="floquet"` is the check for close lines. And no TASK, KPM or
+basis the eigensolver picked. A near degeneracy is not refused, since the
+coherence between the two levels is then kept, and `method="floquet"` is the
+check for close lines. And no TASK, KPM or
 correction vector: at the temperatures of the experiments (1 K against
 10 to 30 GHz) the excited states are populated, the tangent space of the
 ground state does not hold the transitions out of them, the DC part needs

@@ -61,6 +61,7 @@ paths:
   - "tests/test_kondo_task_space.py"
   - "tests/test_audit_2026_12_25_nrg.py"
   - "tests/test_audit_2026_12_25_esr.py"
+  - "tests/test_audit_2026_12_27_esr.py"
   - "tests/test_audit_2026_12_25_nrgdelta.py"
   - "tests/test_audit_2026_12_25_kondo.py"
   - "tests/test_holes_2026_12_25_imp.py"
@@ -122,6 +123,10 @@ below.
 - The ESR Krylov basis is closed under the Korringa operators on ED, and
   both Krylov routes end with a guard that raises naming `submode=None`
   (`test_audit_2026_11_21_esr_krylov.py`).
+- The ESR relaxation has one jump operator per site and spin component, not
+  one per pair of eigenstates, on the rates and on the Floquet route: the
+  flip of a spin next to the tip spin moves its coherence to the partner line
+  (`test_audit_2026_12_27_esr.py::test_free_neighbours_leave_the_bloch_line`).
 - The ESR band follows the drive on ED, on both routes (`esrstm._ed_band`,
   `follow=` of `ed_krylov_spectrum` up to 2000 states), and on the DMRG
   eigenstates as far as the solved states reach (`_mps_band`).
@@ -2145,10 +2150,21 @@ are dropped by design (`tests/test_audit_2026_11_21_esr_krylov.py`,
 (3) The relaxation is block diagonal over what S connects (the charge
 sectors of a fermion chain), each block at its thermal weight; a drive
 across two blocks raises. (4) Only an exact degeneracy coupled by V, D or K
-raises; the eq. 42 jumps are secular by construction, so a near
-degeneracy is not refused, and `method="floquet"` (ED, up to 64 states) is
+raises; a near degeneracy is not refused, since the coherence between the
+two levels is kept, and `method="floquet"` (ED, up to 64 states) is
 the reference for close lines (1e-3 of the peak on a dimer with two lines
-sharing a level, 6e-5 on one saturated spin). (5) The kept states end
+sharing a level, 6e-5 on one saturated spin). Since the 2026-12-27 hunt
+(finding 21) the relaxation has one jump operator per site and spin
+component (`rates.Relaxation`), and lines closer than their width are solved
+together (`coupled.py`). Do NOT split the jumps between pairs of
+eigenstates again, on either route: a flip of a spectator spin then counts
+as a loss of the coherence of the tip spin (0.596 of the Bloch value next to
+four free spins). Do NOT add a frequency window to the jumps, and do NOT
+group them by frequency, which costs 1e-3 to 2e-2 of the peak, and do NOT drop the factor c or the coherent term, which
+keep the line of two equal spins at J -> 0 and the Gibbs state
+(`tests/test_audit_2026_12_27_esr.py`, derivation in
+`docs/esr_stm_plan.md`, "Lines closer than their width").
+(5) The kept states end
 `lineshape.WINDOW_MARGIN` = 30 free-spin widths above the window, plus ONE
 kT ln(1/p_cut) (2026-11-21, picked for the author): p_cut is then the
 accuracy of the DC part (1.8e-8 at 1e-8 on 10 spins; the default is

@@ -22,8 +22,8 @@ Seven things differ from the plan:
 
 - The degeneracy rule raises on an exact degeneracy only (1e-10 of the
   width of the kept spectrum) between states coupled by V, D or the
-  relaxation, and not on two levels closer than a line width. The jumps of
-  eq. 42 are between eigenstates, so the model is secular by construction,
+  relaxation, and not on two levels closer than a line width. Two such
+  levels keep the coherence between them ("Lines closer than their width"),
   and a raise on levels closer than a few MHz would refuse any chain with
   two coupled levels that close, which a spectrum of hundreds of states
   within a meV can be expected to have (an estimate, not measured).
@@ -144,6 +144,84 @@ measured and built:
   grow with the length; `julia_live`; and the regime of an exchange close
   to kT, where almost every state is populated and only a typicality
   method (finite-temperature Lanczos) would avoid eigenstates.
+
+## Lines closer than their width (2026-12-27)
+
+The first version took every jump of eq. 42 between one pair of eigenstates.
+Then a coherence between two states n and m decays with every flip of any
+spin. This is wrong for the simplest case, a tip spin next to a spin it is
+not coupled to. Its line is made of two pairs of states, with the neighbor up
+and with the neighbor down, at the same frequency. When the neighbor flips,
+the coherence goes from one pair to the other and is not lost. At the default
+T1, T2 and rabi, four free spins next to the tip spin lowered its line to
+0.596 of the Bloch value, and the Floquet route had the same jumps (finding
+21 of `docs/audit_2026_12_27_hole_hunt.md`).
+
+Let us derive the relaxation again. Each site k couples its three spin
+components to a Korringa bath of its own. In second order in this coupling,
+without the Lamb shift, the relaxation is
+
+$$\dot\rho=\frac12\sum_{k,a}\big(A_{ka}\rho S^a_k+S^a_k\rho A_{ka}^\dagger
+-S^a_kA_{ka}\rho-\rho A^\dagger_{ka}S^a_k\big),\qquad
+\langle m|A_{ka}|n\rangle=g_k\,\phi(\epsilon_{nm})\langle m|S^a_k|n\rangle,$$
+
+with $\phi(x)=x/(1-e^{-x/kT})$. This is the full Redfield equation. Its
+diagonal part gives the rates $\Gamma_{n\to m}$ of eq. 42, and its other
+elements move the coherence $\rho_{nm}$ to $\rho_{n'm'}$. They average out
+when the two lines are split by $\delta\gg\gamma$. The Redfield equation does
+not keep the density matrix positive in general. We replace
+$(\phi(x)+\phi(x'))/2$ by $\sqrt{\phi(x)\phi(x')}$, and then each site and
+component has one jump operator,
+
+$$\langle m|L_{ka}|n\rangle=\sqrt{g_k\,\phi(\epsilon_{nm})}\,
+\langle m|S^a_k|n\rangle,$$
+
+which is a Lindblad equation. It has the same rates $\Gamma_{n\to m}$. Since
+$\phi(-x)=e^{-x/kT}\phi(x)$, the transfer part maps the Gibbs state p to
+$\sqrt p\,N\sqrt p$ with $N=\sum L^\dagger L$. A small coherent term,
+
+$$B_{mn}=\frac i2\tanh\!\Big(\frac{E_m-E_n}{4kT}\Big)N_{mn},$$
+
+then makes p exactly stationary. It is of the size of a relaxation rate.
+
+Three forms were compared with the dense Redfield equation, on two spins at 20
+and 23 GHz (T1 = 100 ns, T2 = 50 ns, 1.2 K, a line width of 6.4 MHz), for an
+exchange J in units of the line width. The numbers are the largest error of
+the DC part relative to its peak:
+
+| J / width | pair jumps | window of 30 widths | one jump operator |
+|---|---|---|---|
+| 0 | 1.6e-1 | 1e-14 | 1e-14 |
+| 1 | 1.2e-1 | 8.0e-5 | 3.0e-10 |
+| 10 | 9.4e-3 | 5.8e-4 | 2.3e-9 |
+| 100 | 1.7e-3 | 1.7e-3 | 3.5e-8 |
+
+Jumps grouped by frequency, with a tolerance of 3 widths, are right below the
+tolerance and jump to the pair form above it: they are 2.2e-2 off at J = 30
+MHz, which is 4.7 widths. So a window or a tolerance only adds an error, and we use one jump
+operator per site and component, with no parameter.
+
+Two points on the jumps at zero frequency. The time T2 is an input, and it
+holds the dephasing of a free spin by $S^z_k$, so the diagonal elements of
+$S^a_k$ stay out of L, as before. Inside a level the diagonal and the
+off-diagonal elements of $S^z_k$ are the same noise in two bases. Two spins in
+the same field with $J\to0$ have the eigenstates S and $T_0$, and $S^z_k$ is
+off-diagonal there. We therefore multiply L by c, with
+$c^2=1-e^{-x^2/2w_0^2}$ and $w_0$ the width of a free-spin line, and the pure
+dephasing of $\rho_{nm}$ by $c^2$ too. With this the line of the tip spin is
+the Bloch line also for $J\to0$ between equal spins. Between levels split by
+more than a few widths c = 1 and nothing changes. In between, at J of the
+order of the width, the result depends on this choice, since T1 and T2 of one
+spin do not say how the noise acts on S and $T_0$.
+
+The rate equation is the limit of resolved lines and is still what is solved
+when no two lines are coupled. Otherwise `esrtk/coupled.py` solves the
+coherences of the coupled lines, the populations and the few other elements
+that matter as one linear system. On generic chains the lines are not all
+resolved either: on 4 to 6 spins with an exchange of 30 GHz at 1.2 K the DC
+part moved by 1e-3 to 7e-3 of its peak. On a dimer in a uniform field the two
+lines out of $T_0$ stay at one frequency for every J, and there the change is
+large: 0.197 to 0.233 of the one-spin peak at J = 1 GHz.
 
 ## Why it is not the spin spectral function
 
@@ -277,10 +355,9 @@ H is the Hamiltonian of the chain, including the static tip field on the
 tip site, so every tip position is its own Hamiltonian. Its eigenstates
 are $|n\rangle$ with energies $E_n$, and $\omega_{nm}=(E_n-E_m)/\hbar$. The
 RF drive is $\Omega V\cos\omega t$, V Hermitian, and D is the detection
-operator. Every transition is taken as resolved, meaning that two lines
-closer than their width are the case where this formula is approximate
-(see "The check already made"). Then the master equation reduces to three
-pieces.
+operator. Every transition is taken as resolved here. Two lines closer than
+their width need the coupled form of "Lines closer than their width". Then
+the master equation reduces to three pieces.
 
 The driven rate between n and m, with $E_n>E_m$, is the golden rule with
 a Lorentzian,
