@@ -391,6 +391,26 @@ def test_spin_spectra_and_thermodynamics_against_dense_ed(case):
         pytest.approx([S, m2, C], abs=1e-9))
 
 
+def test_specific_heat_of_a_resonant_level():
+    """A level with no repulsion on a flat band, against 2000 band levels, at
+    Lambda = 2, where the cut of the shells took 0.33 of the specific heat"""
+    gamma, M, T = 0.03, 2000, np.array([0.1, 0.03, 0.01])
+    fc = ysr.anderson_spin_chain(1, 4, site=0, Js=0.0, ed=0.0, U=0.0,
+                                 tD=np.sqrt(2*gamma/np.pi), Lambda=2.0,
+                                 mesh="zp", itensor_version="python")
+    band = (2*np.arange(M) + 1)/M - 1
+    H = np.diag(np.append(band, 0.0))
+    H[-1, :-1] = H[:-1, -1] = np.sqrt(2*gamma/(np.pi*M))
+
+    def heat(e, T):
+        x = e/(2*T)
+        return 2*np.sum((x/np.cosh(np.clip(x, -300, 300)))**2)
+    full = np.linalg.eigvalsh(H)
+    exact = [heat(full, t) - heat(band, t) for t in T]
+    r = ysr.get_impurity_thermodynamics(fc, T, nz=2, keep=800)
+    assert r["C_imp"] == pytest.approx(np.array(exact), abs=0.03)
+
+
 def test_free_spins_keep_their_entropy():
     """Without exchange to the metal a spin 1 and a spin 1/2 are free, also
     on a superconductor: ln 6, and the moment 2/3 + 1/4"""

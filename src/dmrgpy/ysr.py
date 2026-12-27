@@ -2218,8 +2218,8 @@ def get_impurity_thermodynamics(fc, T, **kwargs):
     the curve of each twist, whose spread is the error of the mesh, and
     results the rows of every shell. keep is the number of states kept
     (metalnrg.KEEP), and beta_bar sets the temperature omega_N/beta_bar of a
-    shell (0.75 with one Wilson chain, 1.5 with two). It warns when the
-    states cut hold more entropy than nrgthermo.CUT_ENTROPY_TOL."""
+    shell (1.5). It warns when the states cut hold more entropy than
+    nrgthermo.CUT_ENTROPY_TOL, or more specific heat than CUT_HEAT_TOL."""
     from .ysrtk import metalnrg
     return metalnrg.thermodynamics(fc, T, **kwargs)
 

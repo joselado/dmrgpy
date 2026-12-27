@@ -623,19 +623,17 @@ def shell_rows(model, z, n, keep, beta_bar):
         delta=paired.get("delta"), gaps=np.abs(model.delta))
 
 
-def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
+def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=1.5):
     """The body of ysr.get_impurity_thermodynamics: the shells of
     nrgspectral.channel_thermo on the start shell of a Metal, read at the
     temperatures Ts and averaged over the twists."""
-    from ..nrgthermo import _warn_cut_entropy
+    from ..nrgthermo import _warn_cut_entropy, _warn_cut_heat
     model = Metal(fc)
     Ts = np.atleast_1d(np.asarray(Ts, dtype=float))
     if np.any(Ts <= 0.0):
         raise ValueError("the temperatures must be positive")
     if model.hand is not None and nz != 1:
         raise ValueError("a chain given by hand has one mesh: nz=1")
-    if beta_bar is None:
-        beta_bar = 0.75 if model.K == 1 else 1.5
     n = model.n
     if model.hand is None: # two periods of the shells below the lowest T
         for D, L, _ in model.bands:
@@ -649,6 +647,9 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
     worst = max(rows, key=lambda r: np.max(r["cut_entropy"]))
     _warn_cut_entropy(worst["T"], worst["cut_entropy"], keep,
                       "get_impurity_thermodynamics", stacklevel=4)
+    worst = max(rows, key=lambda r: np.max(r["cut_heat"]))
+    _warn_cut_heat(worst["T"], worst["cut_heat"], keep,
+                   "get_impurity_thermodynamics", stacklevel=4)
     out = {}
     for name in ("S_imp", "Tchi_imp", "C_imp"):
         acc = []

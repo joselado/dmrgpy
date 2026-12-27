@@ -391,6 +391,9 @@ def _multiplet_shells(eps, t, J, keep, omega0, S2=1):
                lambda e=sh.e: nrgsu2.member_spectrum(e))
 
 
+CUT_HEAT_TOL = 0.05 # the same for the specific heat: 0.40 where C_imp of a
+# resonant level is 0.33 off (Lambda=2, keep=2000, beta_bar=0.75), and at most
+# 0.025 where it is within 0.03 (Lambda 2 to 4, beta_bar=1.5)
 CUT_ENTROPY_TOL = 3e-3 # the discarded states of a shell change its entropy at
 # the temperature of a later one by at most this. The losses of the shells
 # add, so S_imp can be 3 times this off (1e-2, over 218 free cases)
@@ -431,6 +434,17 @@ class _ShellCuts(object):
                     for e, g, k in self.cuts if beta*e[k] < 40.0],
                    default=0.0)
 
+    def heat(self, beta):
+        """The same for the specific heat, where a state counts with
+        (beta E)^2, so it settles at a larger keep than the entropy"""
+        def c(e, g):
+            w = g*np.exp(-beta*(e - e[0]))
+            w = w/np.sum(w)
+            return beta*beta*(np.sum(w*e*e) - np.sum(w*e)**2)
+        return max([abs(c(e, g) - c(e[:k], g[:k]))
+                    for e, g, k in self.cuts if k and beta*e[k] < 40.0],
+                   default=0.0)
+
 
 def _warn_cut_entropy(T, dS, keep, where, stacklevel=3):
     """The warning of cut_entropy above CUT_ENTROPY_TOL."""
@@ -444,6 +458,19 @@ def _warn_cut_entropy(T, dS, keep, where, stacklevel=3):
                       % (where, keep, np.max(dS), CUT_ENTROPY_TOL,
                          np.sum(bad), len(T), np.min(T[bad]),
                          np.max(T[bad])), RuntimeWarning,
+                      stacklevel=stacklevel)
+
+
+def _warn_cut_heat(T, dC, keep, where, stacklevel=3):
+    """The warning of cut_heat above CUT_HEAT_TOL."""
+    bad = ~(dC <= CUT_HEAT_TOL)
+    if np.any(bad):
+        warnings.warn("%s: the states cut by keep=%r hold up to %.2g of the "
+                      "specific heat of a shell (CUT_HEAT_TOL %g) between "
+                      "T = %.3g and %.3g, so C_imp is not converged there; "
+                      "raise beta_bar, or keep"
+                      % (where, keep, np.max(dC), CUT_HEAT_TOL,
+                         np.min(T[bad]), np.max(T[bad])), RuntimeWarning,
                       stacklevel=stacklevel)
 
 

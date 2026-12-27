@@ -4016,8 +4016,9 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
     (Q, 2Sz). su2 of the result says which ran.
 
     cut_entropy is the certificate of keep of every row, that of
-    nrgthermo.kondo_nrg: it warns above nrgthermo.CUT_ENTROPY_TOL."""
-    from .nrgthermo import _warn_cut_entropy
+    nrgthermo.kondo_nrg: it warns above nrgthermo.CUT_ENTROPY_TOL. cut_heat
+    is the same for C_imp, which warns above nrgthermo.CUT_HEAT_TOL."""
+    from .nrgthermo import _warn_cut_entropy, _warn_cut_heat
     K = len(spins)
     if beta_bar is None:
         beta_bar = 0.75 if K == 1 else 1.5
@@ -4041,6 +4042,8 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
                         su2=conv is not None)
     _warn_cut_entropy(out["T"], out["cut_entropy"], keep, "channel_thermo",
                       stacklevel=4)
+    _warn_cut_heat(out["T"], out["cut_heat"], keep, "channel_thermo",
+                   stacklevel=4)
     return out
 
 
@@ -4084,7 +4087,7 @@ def _shell_thermo(start, chains, eps, t, chan, keep, beta_bar, flip=False,
             cnt[c] += 1
             plan.append((j + 1, list(cnt), c))
     rows = {k: [] for k in ("N", "T", "omega", "S_imp", "Tchi_imp",
-                            "C_imp", "channel", "cut_entropy")}
+                            "C_imp", "channel", "cut_entropy", "cut_heat")}
     cuts, seen = _ShellCuts(), 0
     for N, lengths, c in plan:
         sh = shells[N]
@@ -4094,6 +4097,7 @@ def _shell_thermo(start, chains, eps, t, chan, keep, beta_bar, flip=False,
                       for lab, e in shells[seen].e.items()], nkept[seen])
             seen += 1
         rows["cut_entropy"].append(cuts.entropy(beta))
+        rows["cut_heat"].append(cuts.heat(beta))
         Z = m1 = m2 = eav = e2 = 0.0
         for lab, e in by_label(sh).items():
             w = np.exp(-beta*e)
