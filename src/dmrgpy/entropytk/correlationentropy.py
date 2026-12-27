@@ -64,10 +64,19 @@ def _charge_groups(self,operators=None,basis="electron",dmmode=None,wf=None,
     return list(operators),list(groups.values())
 
 
+def _of_the_thermal_state(self,T):
+    """The chain whose thermal average at T is the one asked of this chain:
+    itself, or on a Spinon_Chain the one projected on one particle per
+    site"""
+    if T>0. and hasattr(self,"_thermal_chain"): return self._thermal_chain(T)
+    return self
+
+
 def get_correlation_matrix(self,T=0.,**kwargs):
     """Compute the correlation matrix of a finite temperature state: T>0 is
     the exact trace on ED by default, and with mode="DMRG" the average of
     the purified state (thermalmps.py)"""
+    self = _of_the_thermal_state(self,T)
     if T!=0. and kwargs.get("mode")=="DMRG" and self.get_mode()=="DMRG":
         from ..thermalmps import thermal_correlation_matrix
         return thermal_correlation_matrix(self,T,**{k:v for k,v in
@@ -107,24 +116,28 @@ def get_correlation_matrix_finiteT(self,T=1.,n=None,**kwargs):
     ed = self._ed_reader() # refuses a chain with no Hamiltonian
     rho = full_trace(ed,T,n=n)
     if rho is not None: return _thermal_pairs(self,ed,rho,**kwargs)
+    return _boltzmann_sum(self,ed,T,n,"get_correlation_matrix",
+            lambda wf: get_correlation_matrix_zeroT(self,wf=wf,**kwargs))
+
+
+def _boltzmann_sum(self,ed,T,n,caller,measure):
+    """sum_k p_k measure(k) over the n (default 10) lowest eigenstates k of
+    ED, for an H too large for the full trace. It raises when the highest one
+    still has weight."""
     dim = ed.get_hamiltonian().shape[0] # dimension of the space (the sector)
     n_used = min(10 if n is None else int(n),dim)
     truncated = n_used<dim # did we actually leave out any eigenstates?
     (es,wfs) = self.get_excited_states(mode="ED",n=n_used)
     es = es - np.min(es) # with respect to the GS
-    beta = 1./T
-    P = np.exp(-beta*es) # Boltzmann probabilities
+    P = np.exp(-es/T) # Boltzmann probabilities
     P = P/np.sum(P) # normalize
     if truncated and P[-1]>1e-6*np.max(P):
         raise RuntimeError(
-            "get_correlation_matrix_finiteT: the "+str(n_used)+" excited states "
+            caller+": the "+str(n_used)+" excited states "
             "computed do not capture the full Boltzmann weight at T="+str(T)+
             " (highest included state has relative weight "+str(P[-1]/np.max(P))+
             " of the largest). Pass a larger n= to include more excited states.")
-    dms = [get_correlation_matrix_zeroT(self,wf=wf,**kwargs) for wf in wfs]
-    dm = np.zeros_like(dms[0])
-    for i in range(len(es)): dm = dm + P[i]*dms[i] # Boltzmann-weighted average
-    return dm # return matrix
+    return sum(p*measure(wf) for p,wf in zip(P,wfs))
 
 
 def _thermal_pairs(self,ed,rho,operators=None,basis="electron",dmmode=None,
@@ -364,14 +377,17 @@ def get_highorder_correlation_matrix(self,operators=None,wf=None,T=0.,
     and k<l as columns. For the chain's own C it is read off the four-point
     tensor (_pairs_from_tensor) where that tensor comes from one engine;
     otherwise every entry of the upper triangle is one expectation value.
-    T>0 gives the thermal average, by default on DMRG (thermalmps.py)."""
+    T>0 gives the thermal average, by default on DMRG (thermalmps.py). On ED
+    n= is the number of lowest eigenstates in the average, as in
+    get_correlation_matrix, when H is too large for the full trace."""
     from .. import fermionchain, groundstate, mpsinterop
     if not T>=0.: raise ValueError("get_highorder_correlation_matrix: T must "
                                    "be >= 0, got T=%r" % (T,))
     if T>0.:
         if wf is not None: raise ValueError("get_highorder_correlation_matrix:"
                 " give wf= or T=, not both")
-        return _pairs_thermal(self,T,operators,**kwargs)
+        return _pairs_thermal(_of_the_thermal_state(self,T),T,operators,
+                              **kwargs)
     if wf is None: wf = self.get_gs(**kwargs) # compute ground state
     wf = mpsinterop.native(self,wf) # on this chain's current sites
     wf = groundstate.unit_copy(wf) # as get_correlation_matrix
@@ -394,7 +410,7 @@ def get_highorder_correlation_matrix(self,operators=None,wf=None,T=0.,
     return cm # return matrix
 
 
-def _pairs_thermal(self,T,operators=None,mode="DMRG"):
+def _pairs_thermal(self,T,operators=None,mode="DMRG",n=None):
     """Tr[rho X_i^dag X_j^dag X_l X_k], i<j and k<l, rho = e^{-H/T}/Z: with
     the ED density matrix, or as the overlaps of X_l X_k on the purified
     state on DMRG"""
@@ -404,19 +420,22 @@ def _pairs_thermal(self,T,operators=None,mode="DMRG"):
         if operators is None: raise ValueError(
                 "get_highorder_correlation_matrix: this chain (%s) is not "
                 "fermionic; pass operators= explicitly" % type(self).__name__)
-    n = len(operators)
-    pairs = [(i,j) for i in range(n) for j in range(i+1,n)]
+    no = len(operators)
+    pairs = [(i,j) for i in range(no) for j in range(i+1,no)]
     right = [operators[l]*operators[k] for (k,l) in pairs]
     if self.get_mode(mode=mode)=="DMRG":
+        if n is not None: raise TypeError("get_highorder_correlation_matrix: "
+                "n= is the number of eigenstates of mode=\"ED\"")
         from ..thermalmps import thermal_overlaps
         return thermal_overlaps(self,T,right)
     from ..algebra.algebra import is_hermitian
     from ..edtk.eigenblocks import full_trace
     ed = self._ed_reader()
-    rho = full_trace(ed,T)
+    rho = full_trace(ed,T,n=n)
     if rho is None:
-        raise NotImplementedError("get_highorder_correlation_matrix: T>0 on "
-                "ED takes an H that can be diagonalized whole")
+        return _boltzmann_sum(self,ed,T,n,"get_highorder_correlation_matrix",
+            lambda wf: get_highorder_correlation_matrix(self,wf=wf,
+                                                        operators=operators))
     herm = is_hermitian(ed.get_hamiltonian()) # else neither is the matrix
     cm = np.zeros((len(pairs),)*2,dtype=np.complex128)
     for a in range(len(pairs)):

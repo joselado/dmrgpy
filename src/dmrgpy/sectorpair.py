@@ -238,10 +238,10 @@ def _lehmann_ed(self, name, T=0., dex=1e-5, delta=2e-2,
     return es, lehmann_density(initial, all_pairs(full), e0, A, B, es, delta)
 
 
-def thermal_ed(self, name, T, submode="ED", **kwargs):
+def thermal_ed(self, name, T, submode="ED", full=None, **kwargs):
     """The correlator at T>0 on ED of a pair that leaves the sector: the
     initial states and Z are those of the sector, the final states those of
-    the full space"""
+    the full space, or those of the chain full (thermal_ensemble)"""
     from .algebra import algebra
     from .cvm import check_delta
     from .edtk import thermaldynamics
@@ -254,16 +254,18 @@ def thermal_ed(self, name, T, submode="ED", **kwargs):
                         "ground level at T=0 and has no meaning at T>0")
     if "delta" in kwargs:
         check_delta(kwargs["delta"])
-    if submode == "EX":
+    if submode == "EX" and full is None:
         return lowest_states(self, "ED", name, T=T, **kwargs)
-    if submode in ("KPM", "TD", "ROOTN"): # the kernels of T=0
-        ens, A, B = thermal_ensemble(self, name, T)
+    if full is not None or submode in ("KPM", "TD", "TDZ", "ROOTN"):
+        # the kernels of T=0
+        kwargs.pop("rtol", None)
+        ens, A, B = thermal_ensemble(self, name, T, full=full)
         return thermaldynamics.correlator(ens, A, B, submode, self, **kwargs)
     kwargs.pop("rtol", None) # of the Krylov solve of CVM at T=0
     return _lehmann_ed(self, name, T=T, **kwargs)
 
 
-def thermal_moments_ed(self, name, T, delta=1e-1):
+def thermal_moments_ed(self, name, T, delta=1e-1, full=None):
     """dynamical_correlator_moments of ED at T>0 of a pair that leaves the
     sector"""
     from .algebra import algebra
@@ -273,17 +275,22 @@ def thermal_moments_ed(self, name, T, delta=1e-1):
     if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
         raise NotImplementedError("get_dynamical_correlator_moments needs a "
                                   "Hermitian Hamiltonian")
-    ens, A, B = thermal_ensemble(self, name, T)
+    ens, A, B = thermal_ensemble(self, name, T, full=full)
     return thermaldynamics.thermal_moments(ens, A, B, self, delta)
 
 
-def thermal_ensemble(self, name, T):
+def thermal_ensemble(self, name, T, full=None):
     """(Ensemble, A, B) of a pair on ED at T>0: the matrices of the pair on
     the space of the chain, or on the full space when the pair leaves the
-    conserved sector, whose states stay the thermal ones"""
+    conserved sector, whose states stay the thermal ones. full is a chain
+    with no sector whose H gives the final states, for a Spinon_Chain"""
     from .edtk.thermaldynamics import Ensemble
-    ed = full = self._ed_reader()
-    if changes_charge(self, name):
+    ed = self._ed_reader()
+    if full is not None:
+        full = full._ed_reader()
+    elif not changes_charge(self, name):
+        full = ed
+    else:
         out = self.clone()
         out.set_conserved_sector()
         full = out._ed_reader()

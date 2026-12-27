@@ -101,12 +101,29 @@ are:
   its calls below `if __name__ == "__main__":`.
 
 METTS is for spin and boson chains with a Hermitian $H$. A fermion chain
-is refused, so a fermion model is written as a spin chain through the
-Jordan-Wigner transformation. A collapse basis whose samples
+is refused outside of a conserved sector (below). A collapse basis whose samples
 cannot leave a sector of a charge that $H$ conserves is refused, and the
 error message names a basis that works; the default `("Sz","Sx")` works
 on a spin chain. On a boson chain use `basis_ops=("N","X")`, with the
 quadrature $X=A+A^\dagger$.
+
+In a [conserved sector](ground-state.md) both calls of this page give the average
+over the states of that sector, for fermion chains too (Binder and Barthel,
+[arXiv:1701.03872](https://arxiv.org/abs/1701.03872)). The collapse then
+measures blocks of neighbouring sites in random bases of a definite charge, so
+`basis_ops` is left out:
+
+```python
+from dmrgpy import fermionchain
+fc = fermionchain.Fermionic_Chain(8)
+h = sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i] for i in range(7))
+fc.set_hamiltonian(h)
+fc.set_conserved_sector(Nf=4)
+mean, err = fc.metts_vev(fc.N[0]*fc.N[1], T=0.5, nsamples=50, nwarmup=10)
+```
+
+Here `err` counts the correlation between samples, which is large at high
+temperature.
 
 ## Real-time thermal correlators
 

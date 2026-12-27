@@ -98,11 +98,12 @@ integral over the plane is <psi_L|A B|psi_R>.
 The two backends do not offer the same submodes, so "every submode"
 never means "every (mode,submode) pair": mode="DMRG" takes the names in
 SUBMODES below, while mode="ED" implements KPM, ED, EX, INV, CVM,
-CVM_explicit, ROOTN, TD and maxent and raises NotImplementedError for the
-rest (edtk/dynamics.py). "INV" is ED-only; "TDZ", "CVMimag", "SECTOR" and
-"TASK" are DMRG-only, and "TASK" (taskdmrg.py, the tangent-space
-Krylov poles of arXiv:2510.07279) is on itensor_version="python", 3 and
-"julia_live".
+CVM_explicit, CVMimag, TASK, ROOTN, TD, TDZ and maxent and raises
+NotImplementedError for the rest (edtk/dynamics.py). "INV" is ED-only and
+"SECTOR" is DMRG-only. On ED the names "CVMimag" and "TASK" are the exact
+resolvent and "TDZ" is the kernel of "TD", for a Hermitian H. On DMRG
+"TASK" (taskdmrg.py, the tangent-space Krylov poles of arXiv:2510.07279) is
+on itensor_version="python", 3 and "julia_live".
 
 itensor_version="julia_live" takes the same dispatch as the session
 backends, and so the same shared submode modules (timedependent.py,

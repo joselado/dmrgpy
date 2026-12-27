@@ -5305,9 +5305,27 @@ Hamiltonian's charge conservation (checked against dense TDVP/TEBD to
 5e-7). And because mismatched dense site indices do not fail loudly — they
 would silently not contract, producing an outer product — `Chain` checks
 the site set of every wavefunction handed to `vev`/`apply_operator`/
-`overlap`/`set_wavefunction` and raises instead. METTS refuses in sector
-mode on both backends, for the physical reason on this one: it averages
-over an ensemble sampled from every sector at once.
+`overlap`/`set_wavefunction` and raises instead. The METTS chain of the
+session refuses in sector mode on both backends, since its collapse on single
+sites samples every sector. The canonical average has its own collapse, below.
+
+**METTS in a sector** (`vevtk/mettssector.py`, v3 and `"python"`). The collapse
+is the symmetric one of Binder and Barthel (arXiv:1701.03872): the state is
+measured on blocks of neighbouring sites, in a basis of definite block charge,
+drawn at random inside each charge at every collapse, and the cuts between the
+blocks move by about half a block between two collapses. The average is stationary for any sequence of
+orthonormal bases. It is ergodic when the moves inside the blocks connect all
+the configurations of the sector. `block_length` checks this by listing the
+configurations of every window of the chain, and takes the shortest block that
+works: two sites on spins, bosons and electrons, more where a charge skips
+sites, as on a chain of spins and electrons. The blocks used are longer, up to
+`BLOCK=64` states, because the charge moves by one block per collapse and two
+samples in a row are correlated at high T. `errors_of` counts this correlation in
+the error bar. When no block below `MAX_BLOCK`
+states works the call is refused. A sample evolves on the session inside the
+sector (`metts_evolve`, with a projection after each step on `"python"`), and is
+measured on its site arrays. The two states of a dynamical sample evolve on a
+copy with no sector, so A and B may leave it.
 
 **The check of a solve whose H has a charge that the sector does not
 fix** (since 2026-12-23). No local solve leaves a block of such a charge,
@@ -5935,8 +5953,9 @@ sufficient and not necessary, so it can refuse a basis that would work.
 The error message names a basis that mixes every site, such as
 `("Sz","Sx")`. On a fermion chain METTS raises for every basis, since $H$
 conserves the fermion parity and no Hermitian operator of one fermion site
-changes it. So METTS is for spin chains, and a fermion model is sampled as
-a spin chain through the Jordan-Wigner transformation. A boson chain with
+changes it. So there a fermion model is sampled as a spin chain through the
+Jordan-Wigner transformation, or in a conserved sector, whose collapse is
+another one (`vevtk/mettssector.py`). A boson chain with
 a pair term $AA+A^\dagger A^\dagger$ keeps the parity $(-1)^N$, and `N`
 keeps it on each site, so `basis_ops=("N",)` is refused there. The
 quadrature `X`, $X=A+A^\dagger$, changes the boson number, so
@@ -13490,9 +13509,12 @@ of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on
 $|m\rangle|n^*\rangle$. So the thermal correlator is an ordinary one of the
 doubled chain, with $|\Psi\rangle$ as its ground state of energy zero, and the
 submodes run as they are. `_mirrored` writes $H^T$ term by term, with the
-conjugate of each matrix. TDZ is refused, since the negative frequencies grow
-on its complex contour, and so is SECTOR, which sums over the lowest states of
-the target sector. EX does not use $|\Psi\rangle$: `dcex.thermal_correlator`
+conjugate of each matrix. On the complex contour of TDZ the negative
+frequencies grow, and the series back to real time is worse for them, so its
+default angle is half the one of T=0. CVMimag is served by `CVM_explicit`, with
+a warning, since the continuation does not resolve the lines of a thermal
+state. SECTOR is refused, since it sums over the lowest states of the target
+sector. EX does not use $|\Psi\rangle$: `dcex.thermal_correlator`
 takes the `nex` lowest states of the chain as initial and final states, on DMRG
 and ED, and warns when the weight of the highest one is above
 `THERMAL_WEIGHT_TOL`. TASK works in the tangent space of $|\Psi\rangle$. The
@@ -13506,8 +13528,10 @@ the operator $L$ is diagonal, and $B|\Psi\rangle$ is the array
 $\sqrt{p_n}\langle m|B|n\rangle$, so a submode of T=0 runs on the doubled space
 at the cost of one array operation per step. `Ensemble` holds the thermal
 states, of the sector when there is one, and the final states, of the full space
-when the pair changes the charge. INV, CVM, `CVM_explicit` and ROOTN are the
-exact Lorentzian sum of `submode="ED"`. ROOTN with `nkry=` runs its recursion.
+when the pair changes the charge. INV, CVM, `CVM_explicit`, CVMimag, TASK and
+ROOTN are the exact Lorentzian sum of `submode="ED"`. TDZ is TD without linear
+prediction, since an exact evolution needs no contour. The same three names
+work on ED at T=0, for one state. ROOTN with `nkry=` runs its recursion.
 KPM takes the moments $\sum_k M_kT_j(x_k)$ of the poles on the window of the
 DMRG route, by one cosine transform (`chebyshev_moments`). TD runs
 `timedependent.dynamical_correlator` on `Doubled`, a stand-in of an `EDchain`.

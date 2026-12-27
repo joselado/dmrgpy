@@ -460,6 +460,10 @@ def dynamical_correlator_tdz(self, name="XX", es=None, alpha0=None, n_max=4,
     omega0 = 2.*np.pi/tmax_eff  # paper's own convention: lowest resolvable frequency
     if alpha0 is None:
         alpha0 = _default_alpha0(reach, omega0, n_max)
+        # a line at -|D| grows as e^{+|x|}, and the alternating series that
+        # brings it back is 7 times worse at |x|=1 than for one at +|D|;
+        # at half the angle it is at the error of the lines above
+        if getattr(self, "_lines_below", False): alpha0 = alpha0/2.
     moved = []  # by the last order of the expansion, in units of the peak
     short = []  # by the times after the last one, in units of the peak
     rises = []  # of the energy along the contour, in units of the reach

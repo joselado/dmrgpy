@@ -36,6 +36,14 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
 
     # the resolvent of the DMRG solver of that name is the one of CVM here
     if submode=="CVM_explicit": submode = "CVM"
+    # and those of the methods that an exact state leaves nothing to
+    # truncate in: the continuation and the poles of the tangent space
+    # converge to the Lorentzian sum, the complex contour to real time
+    if T==0. and herm:
+        if submode in ("CVMimag","TASK"): submode = "INV" # of one state
+        elif submode=="TDZ":
+            from .thermaldynamics import tdz_keywords
+            submode,kwargs = "TD",tdz_keywords(kwargs)
 
     if T>0.: # finite-temperature Lehmann sum -- the exact reference used
         # to validate the finite-T MPS/METTS dynamical correlator (see
@@ -50,7 +58,7 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         if submode=="EX":
             from .. import dcex
             return dcex.thermal_correlator(self,name,T,**kwargs)
-        if submode in ("KPM","TD","ROOTN"): # the kernels of T=0
+        if submode in ("KPM","TD","TDZ","ROOTN"): # the kernels of T=0
             return thermaldynamics.correlator(
                     thermaldynamics.Ensemble(self,T),A,B,submode,self,**kwargs)
         kwargs.pop("rtol",None) # of the Krylov solve of CVM at T=0

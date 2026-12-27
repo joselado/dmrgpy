@@ -187,8 +187,27 @@ below.
   (`test_audit_2026_12_25_nh.py::test_fine_steps_do_not_leave_the_sector_of_the_start`).
 - `submode="TASK"` of a thermal correlator is for a temperature below the
   exchange or the hopping; above it the tangent space of the purified state
-  misses weight, and `TaskPoleWarning` says so. TDZ, EX and SECTOR stay refused
+  misses weight, and `TaskPoleWarning` says so. SECTOR stays refused
   (`test_holes_2026_12_25_dyn.py::test_thermal_spectrum_from_the_resolvent_submodes`).
+- TDZ at T > 0 takes half the default angle of T = 0 (`_lines_below`), since
+  the lines at negative frequencies grow on the contour, and CVMimag runs
+  `CVM_explicit`; do NOT let the continuation run there, it was 0.9 to 1.2 of
+  the peak off (`test_holes_2026_12_27_thermal.py::test_the_submodes_of_a_thermal_state`).
+- METTS in a sector collapses on blocks of sites in random bases of definite
+  charge (`vevtk/mettssector.py`), of the length that `block_length` finds
+  ergodic. Do NOT shorten it: with electrons between two spins a block of two
+  sites leaves states out of reach, with no sign of it in the error bar. The
+  samples are correlated at high T, since a charge moves one block per collapse;
+  the error bar counts it (`errors_of`), it was 3 times too small on 5 sites
+  (`test_holes_2026_12_27_thermal.py::test_metts_in_a_sector`).
+- The KPM of two different operators at T > 0 reads its truncation on the
+  doubling identity of the vector that the recursion applies H to
+  (`pyitensor.chain.PairGap`), and warns naming `kpmmaxm`
+  (`test_holes_2026_12_27_thermal.py::test_kpm_of_a_pair_checks_its_truncation`).
+- A `Spinon_Chain` at T > 0 has the states of its thermal chain, and they evolve
+  with H in the whole space (`thermalmps.difference_chain`,
+  `Spinon_Chain._evolution_chain`)
+  (`test_holes_2026_12_27_thermal.py::test_spinons_at_finite_temperature`).
 - A start that mixes charge sectors leaks into other sectors at each
   truncation, up to the cutoff, since its Schmidt vectors have no definite
   charge. `evolve_imaginary_time` compares the sectors of the end with those of

@@ -129,18 +129,6 @@ def test_evolve_and_measure_solves_the_ground_state_when_none_is_given(v):
     assert np.max(np.abs(np.real(sz)-e)) < 1e-4
 
 
-# Found by the guide check: METTS on a chain with a conserved sector
-
-@pytest.mark.parametrize("v", METTS_BACKENDS)
-def test_metts_refuses_a_conserved_sector(v):
-    sc = heisenberg(4, v)
-    sc.set_conserved_sector(Sz=0)
-    with pytest.raises(ValueError, match="conserved-sector mode"):
-        sc.metts_vev(sc.Sz[0], T=1.0, nsamples=3, nwarmup=1, seed=1)
-    with pytest.raises(ValueError, match="conserved-sector mode"):
-        sc.metts_dynamical_correlator((sc.Sz[0], sc.Sz[0]), T=1.0, nt=3, nsamples=2, nwarmup=1, seed=1)
-
-
 # Found while fixing the broken examples: the two missing modules, the
 # CVMimag weight and Spinon_Chain.get_gs
 

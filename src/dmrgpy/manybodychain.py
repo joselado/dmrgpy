@@ -1760,11 +1760,11 @@ class Many_Body_Chain():
 
       T: the temperature (default 0). At T>0 the correlator is the thermal
       average, in a conserved sector the one over its states: on DMRG
-      with the purified state (thermalmps.py, submodes "KPM", "TD", "CVM",
-      "CVM_explicit", "ROOTN" and "TASK"), on ED with all the states
-      (edtk/thermaldynamics.py), as the exact sum (submode="ED", the
-      default) or with the kernel of "KPM", "TD" or "ROOTN". "EX" takes the
-      nex lowest states on both.
+      with the purified state (thermalmps.py, submodes "KPM", "TD", "TDZ",
+      "CVM", "CVM_explicit", "CVMimag", "ROOTN" and "TASK"), on ED with all
+      the states (edtk/thermaldynamics.py), as the exact sum (submode="ED",
+      the default, and the resolvent names) or with the kernel of "KPM",
+      "TD", "TDZ" or "ROOTN". "EX" takes the nex lowest states on both.
 
       manifold: True averages over a degenerate ground level, with the same
       weight for each member of get_gs_manifold(), on every submode but
@@ -1873,7 +1873,9 @@ class Many_Body_Chain():
       ED (mode="ED") with every state of the two sectors.
       With T>0, with submode=, or when H conserves no charge, it is the sum
       of two correlators of get_dynamical_correlator (thermalmps.py), whose
-      w=0 is the chemical potential in H."""
+      w=0 is the chemical potential in H. The lines are Lorentzians of width
+      delta, on DMRG by the KPM with kernel="hodc", hodc_order=1, to one
+      or two per cent; submode="KPM" gives its Jackson kernel."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spectral_function"):
           return thermalmps.spectral_function(self,*args,**kwargs)
@@ -1886,7 +1888,8 @@ class Many_Body_Chain():
       channels: S^{+-} and S^{-+} from the Sz+/-2 sectors, S^{zz} from the
       ground state's own sector (see sectordc.py), on v3, "python",
       julia_live and ED (mode="ED"). With T>0, with submode=, or when H
-      conserves no charge, it is a sum of get_dynamical_correlator."""
+      conserves no charge, it is a sum of get_dynamical_correlator, with the
+      lines of get_spectral_function."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spin_spectral_function"):
           return thermalmps.spin_spectral_function(self,*args,**kwargs)

@@ -328,9 +328,13 @@ def _gr_ed_thermal(self,es,delta,A,B,T):
     + B_nm A_mn/(w+i delta+E_m-E_n)]: n runs over the states of the
     conserved sector, if there is one, and m over all of them"""
     from .edtk.eigenblocks import all_pairs
-    ed = self._ed_reader()
-    full,cols = ed,None
-    if getattr(self,"conserved_sector",None):
+    if isinstance(self,Spinon_Chain): # the states of its thermal chain
+        ed = self._thermal_chain(T)._ed_reader()
+        full,cols = self._evolution_chain()._ed_reader(),ed._sector_cols
+    else:
+        ed = self._ed_reader()
+        full,cols = ed,None
+    if full is ed and getattr(self,"conserved_sector",None):
         out = self.clone()
         out.set_conserved_sector()
         full,cols = out._ed_reader(),ed._sector_cols
@@ -1052,9 +1056,9 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
     particle per site: gs_energy() is the lowest eigenvalue of P H P in that
     space and get_gs() its state, also for an H that does not commute with
     P (a hopping). Every other method reads that state and evolves it with
-    H as it was given. A thermal average is that of P H P in the same space;
-    a correlator at T>0 takes an H and two operators that keep one particle
-    per site."""
+    H as it was given. A thermal average is that of P H P in the same space,
+    and at T>0 too the states of it evolve with H, which can leave the
+    space, as an operator of a correlator can."""
     def _projected_hamiltonian(self):
         """The H' of _spinon_hamiltonian, one object per Hamiltonian"""
         H = self.hamiltonian
@@ -1130,6 +1134,17 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
                                 + THERMAL_PENALTY*T*_spinon_defects(n))
             kept = self._thermal_cache = (self.hamiltonian,key,out)
         return kept[2]
+    def _level_hamiltonian(self):
+        """An operator with the energies of P H P on the space of P: H
+        itself when it keeps that space"""
+        if _keeps_one_per_site(self.hamiltonian): return self.hamiltonian
+        return self._projected_hamiltonian()
+    def _evolution_chain(self):
+        """The whole space with H, in no conserved sector, that the states
+        of a thermal average evolve in"""
+        out = self._whole_space()
+        out.set_conserved_sector()
+        return out
     vev = _spinon_thermal("vev")
     get_distribution = _spinon_thermal("get_distribution")
     get_distribution_moments = _spinon_thermal("get_distribution_moments")
@@ -1152,38 +1167,50 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
     def get_esr_spectrum(self,f,*args,T=1.0,kB=8.617333262e-5,**kwargs):
         return self._thermal_chain(kB*T).get_esr_spectrum(f,*args,T=T,kB=kB,
                                                           **kwargs)
-    def get_gr(self,**kwargs):
-        if kwargs.get("T",0.)>0.: raise NotImplementedError(
-                "get_gr with T>0 on a Spinon_Chain: a spinon leaves the "
-                "space of one particle per site")
-        return super().get_gr(**kwargs)
     def _thermal_pair(self,name,i,j):
-        """The operators of a correlator at T>0, which the projector and
-        the thermal average need to keep one particle per site"""
+        """(name, inside) of a correlator at T>0: its operators, and whether
+        they and H keep one particle per site, so that the final states are
+        those of the thermal chain too"""
         from . import operatornames
-        name = operatornames.str2MO(self,name,i=i,j=j)
-        if not all(_keeps_one_per_site(X) for X in
-                   (self.hamiltonian,)+tuple(name)):
-            raise NotImplementedError(
-                "a dynamical correlator with T>0 on a Spinon_Chain "
-                "takes an H and operators that keep one particle per "
-                "site, such as Sx, Sy and Sz and their products")
-        return name
+        from .multioperatortk.staticoperator import symbolic
+        name = [symbolic(X) for X in
+                operatornames.str2MO(self,name,i=i,j=j)]
+        return name,all(_keeps_one_per_site(X) for X in
+                        [self.hamiltonian]+name)
     def get_dynamical_correlator(self,mode="DMRG",name=None,i=None,j=None,
                                  **kwargs):
         if kwargs.get("T",0.)>0. and name is not None:
-            name = self._thermal_pair(name,0 if i is None else i,
-                                      0 if j is None else j)
-            return self._thermal_chain(kwargs["T"]).get_dynamical_correlator(
-                    mode=mode,name=name,**kwargs)
+            name,inside = self._thermal_pair(name,0 if i is None else i,
+                                             0 if j is None else j)
+            if inside: return self._thermal_chain(kwargs["T"]
+                    ).get_dynamical_correlator(mode=mode,name=name,**kwargs)
+            from . import kpmwindow,sectorpair
+            kpmwindow.clear_certificate(self)
+            if kwargs.get("submode")=="EX": raise NotImplementedError(
+                    "submode=\"EX\" with T>0 on a Spinon_Chain takes an H "
+                    "and operators that keep one particle per site; use "
+                    "another submode")
+            if self.get_mode(mode=mode)=="ED": return sectorpair.thermal_ed(
+                    self._thermal_chain(kwargs["T"]),name,
+                    full=self._evolution_chain(),**kwargs)
+            # with the states of the thermal chain (difference_chain)
+            return super().get_dynamical_correlator(mode=mode,name=name,
+                                                    **kwargs)
         return super().get_dynamical_correlator(mode=mode,name=name,i=i,j=j,
                                                 **kwargs)
     def get_dynamical_correlator_moments(self,name=None,T=0.,i=0,j=0,
                                          **kwargs):
         if T>0. and name is not None:
-            name = self._thermal_pair(name,i,j)
-            return self._thermal_chain(T).get_dynamical_correlator_moments(
-                    name=name,T=T,**kwargs)
+            name,inside = self._thermal_pair(name,i,j)
+            if inside: return self._thermal_chain(T
+                    ).get_dynamical_correlator_moments(name=name,T=T,**kwargs)
+            if self.get_mode(mode=kwargs.get("mode","DMRG"))=="ED":
+                from . import sectorpair
+                kwargs.pop("mode",None)
+                return sectorpair.thermal_moments_ed(self._thermal_chain(T),
+                        name,T,full=self._evolution_chain(),**kwargs)
+            return super().get_dynamical_correlator_moments(name=name,T=T,
+                                                            **kwargs)
         return super().get_dynamical_correlator_moments(name=name,T=T,i=i,
                                                         j=j,**kwargs)
     def _level_chain(self):

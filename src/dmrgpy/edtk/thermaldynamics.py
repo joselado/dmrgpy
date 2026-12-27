@@ -10,9 +10,10 @@ kernel, its keywords and the meaning of delta are those of T=0.
 
 KPM needs only the moments sum_k M_k T_j(x_k) of the poles (thermal_moments),
 TD takes the real-time route on Doubled, an object with the calls of an
-EDchain that this route uses, and ROOTN with nkry= runs its recursion. The
-resolvent submodes without a parameter of their own (INV, CVM, ROOTN) give the
-exact Lehmann sum of submode="ED".
+EDchain that this route uses, and ROOTN with nkry= runs its recursion. TDZ is TD without linear
+prediction: its contour only keeps the bond dimension of an MPS low, and the
+evolution is exact here. The submodes that converge to the Lorentzian sum
+(INV, CVM, CVMimag, ROOTN, TASK) give the exact Lehmann sum of submode="ED".
 """
 import numpy as np
 from scipy import sparse
@@ -22,8 +23,8 @@ from .dynamics import lehmann_terms
 from .edchain import EDOperator, State
 
 # the submodes whose result is the exact Lorentzian sum
-EXACT = ("ED", "INV", "CVM", "CVM_explicit")
-SUBMODES = EXACT + ("KPM", "TD", "ROOTN", "EX")
+EXACT = ("ED", "INV", "CVM", "CVM_explicit", "CVMimag", "TASK")
+SUBMODES = EXACT + ("KPM", "TD", "TDZ", "ROOTN", "EX")
 
 
 class Ensemble():
@@ -206,6 +207,20 @@ class _Applied(EDOperator):
     def get_dagger(self): return _Applied(algebra.dagger(self.SO), self.MBO)
 
 
+def tdz_keywords(kwargs):
+    """The keywords of TD for a TDZ call: the contour (alpha0, n_max) has
+    nothing to do in an exact evolution, and tmax gives the steps"""
+    kwargs = dict(kwargs)
+    kwargs.pop("alpha0", None)
+    kwargs.pop("n_max", None)
+    tmax = kwargs.pop("tmax", None)
+    if tmax is not None and kwargs.get("nt") is None: # nt = periods/delta/dt
+        kwargs["damping_periods"] = tmax*kwargs.setdefault("delta", 5e-2) \
+                *(1. + 1e-9)
+    kwargs.setdefault("predict", False)
+    return kwargs
+
+
 def _td(ens, a, b, **kwargs):
     from .. import timedependent
     space = Doubled(ens, [b, algebra.dagger(a)])
@@ -246,6 +261,7 @@ def correlator(ens, a, b, submode, settings, **kwargs):
     holds the kpm_ settings of the chain."""
     if submode == "KPM": return _kpm(ens, a, b, settings, **kwargs)
     if submode == "TD": return _td(ens, a, b, **kwargs)
+    if submode == "TDZ": return _td(ens, a, b, **tdz_keywords(kwargs))
     if submode == "ROOTN":
         nkry, N = kwargs.pop("nkry", None), kwargs.pop("N", 8)
         kwargs.setdefault("delta", 1e-1)

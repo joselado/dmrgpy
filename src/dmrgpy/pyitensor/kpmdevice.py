@@ -593,8 +593,8 @@ def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None, sketch=False):
     """The Chebyshev moments <vj|T_k(m)|vi>, what chain.py's host
     recursions return: (moments, direct). With vj None the two vectors are
     the same one and two moments are read per step, and direct holds
-    <vi|T_k|vi> read directly (the doubling check); otherwise direct is
-    None. check(moment, bound) raises on a diverging recursion, and
+    <vi|T_k|vi> read directly (the doubling check); otherwise direct is a
+    chain.PairGap. check(moment, bound) raises on a diverging recursion, and
     project, when given, projects an MPS in place (a conserved sector).
     sketch=True truncates by a random sketch."""
     m, vi, vj = _real_operands(m, vi, vj)
@@ -619,6 +619,15 @@ def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None, sketch=False):
     bound = abs(norm)
     mu0, mu1 = bk.scalar(rec.overlap(w0, v0)), bk.scalar(rec.overlap(w0, a))
     out, direct = [mu0, mu1], [mu0, mu1]
+    if vj is not None:
+        from .chain import PairGap
+        direct = PairGap(bk.scalar(rec.overlap(v0, v0)), n)
+
+    def judge(x): # x has center 1, so its norm is the one of its first tensor
+        direct.add(x, lambda y: bk.scalar(rec.overlap(v0, y)),
+                   lambda y: bk.scalar(_jit(_norm2)(y[0])))
+    if vj is not None:
+        judge(a)
     for _ in range(n // 2 if vj is None else n):
         ap = projected(rec.step(a, am, 2.0, -1.0))
         if vj is None:
@@ -629,11 +638,12 @@ def moments(m, vi, vj, n, kpmmaxm, cutoff, check, project=None, sketch=False):
             direct.append(bk.scalar(rec.overlap(v0, ap)))
         else:
             new = (bk.scalar(rec.overlap(w0, ap)),)
+            judge(ap)
         for mu in new:
             out.append(mu)
             check(mu, bound)
         am, a = a, ap
-    return out, (direct if vj is None else None)
+    return out, direct
 
 
 def nh_moments(hs, hsd, wfa, wfb, n, kpmmaxm, cutoff, sketch=False,

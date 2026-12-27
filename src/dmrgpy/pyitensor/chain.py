@@ -748,6 +748,34 @@ def _stops_on_moving_terms(solve):
     return run
 
 
+class PairGap:
+    """The truncation check of the recursion of two different vectors, which
+    has no doubling formula for its own moments <vj|a_k>. The vectors
+    a_k = T_k|vi> are those of the autocorrelator of vi, so
+    <vi|a_2k> = 2<a_k|a_k> - <vi|vi> holds for exact ones, and the largest
+    difference relative to <vi|vi> is the error that their truncation puts
+    in the moments. add(a, overlap, norm2) takes a_1, a_2, ... in turn and
+    computes only the numbers the identity needs, about one overlap per
+    step."""
+    def __init__(self, mu0, n):
+        self.k, self.last = 0, n + 1
+        self.norms, self.direct = [mu0], [mu0]
+
+    def add(self, a, overlap, norm2):
+        self.k += 1
+        if 2 * self.k <= self.last:
+            self.norms.append(norm2(a))
+        if self.k % 2 == 0:
+            self.direct.append(overlap(a))
+
+    def gap(self):
+        x, y = np.asarray(self.norms), np.asarray(self.direct)
+        k = min(len(x), len(y))
+        if k < 2 or not abs(x[0]) > 0.0:
+            return 0.0
+        return float(np.max(np.abs(2.0 * x[1:k] - x[0] - y[1:k])) / abs(x[0]))
+
+
 class Chain:
     def __init__(self, site_types):
         self.site_types = list(site_types)
@@ -1191,12 +1219,11 @@ class Chain:
 
     def _reject_sector(self, where):
         """Refuse a calculation that a sector cannot mean anything for.
-        METTS is the case: it averages over a thermal ensemble sampled from
-        *product* states drawn across every sector at once, so confining
-        the chain to one sector would not restrict the ensemble, it would
-        just make the sampled states inconsistent with the site set they
-        are built on. mpscpp3 refuses the same call for a harder reason
-        (its by-hand dense tensor assembly aborts under QN indices)."""
+        The METTS chain of the session is the case: its collapse on single
+        sites samples states of every sector. The canonical average takes
+        the collapse of vevtk/mettssector.py, which calls metts_evolve for
+        each sample. mpscpp3 refuses the same call (its by-hand dense tensor
+        assembly aborts under QN indices)."""
         if self.sector:
             raise ValueError(
                 "conserved-sector mode (%s): %s is not available inside a "
@@ -3940,19 +3967,20 @@ class Chain:
     def metts_evolve(self, wf, T, dbeta_half_step=0.05, niter=30,
                      implicit=None, gse_order=3):
         """One METTS sample: wf (a product state) evolved by
-        exp(-H/(2T)) and normalized, exactly as metts_vev evolves each
+        exp(-H/(2T)) and normalized, in a sector projected on it after each
+        step (vevtk/mettssector.py), exactly as metts_vev evolves each
         collapsed state (the optional expansion of order gse_order, then
         the TDVP steps of dbeta_half_step or the implicit plan). The
         audit tests build the METTS Markov chain from it with no
         sampling noise (tests/test_audit_2026_12_10_metts.py)."""
         if not self.have_H:
             raise RuntimeError("Chain.metts_evolve called before set_hamiltonian")
-        self._reject_sector("metts_evolve")
         beta_half = 0.5 / T
         nsteps = max(1, int(np.ceil(beta_half / dbeta_half_step)))
         return _metts_imaginary_time_evolve(
             wf.copy(), self.H, beta_half, nsteps, self.cutoff, self.maxm,
-            niter=niter, implicit=implicit, gse_order=gse_order)
+            niter=niter, implicit=implicit, gse_order=gse_order,
+            grading=self._grading() if self.sector else None)
 
     def metts_dynamical_correlator(self, terms_a, terms_b, T, nt, dt, nsamples,
                                     nwarmup=20, dbeta_half_step=0.05,
@@ -4686,9 +4714,16 @@ class Chain:
         # legitimate moments <vj|T_k|vi> are bounded by ||vi||*||vj||
         # (NOT by the zeroth moment <vj|vi>, which can be ~0 for a
         # near-orthogonal cross-correlator pair)
-        bound = np.sqrt(abs(inner(vi, vi).real * inner(vj, vj).real))
+        norm = inner(vi, vi)
+        bound = np.sqrt(abs(norm.real * inner(vj, vj).real))
         out.append(inner(vj, v))
         out.append(inner(vj, a))
+        # the energy-filtered route has the checks of kpmwindow.py
+        pair = None if self.kpm_energy_truncate else PairGap(norm, n)
+        def judge(x):
+            if pair is not None:
+                pair.add(x, lambda y: inner(vi, y), self._chebyshev_norm2)
+        judge(a)
         for _ in range(n):
             ap = self._chebyshev_step(m, a, am, kpmcutoff, kpmmaxm, grading)
             self._maybe_energy_truncate(ap, m)
@@ -4696,8 +4731,11 @@ class Chain:
                 self._kpm_project(ap, grading)  # the truncation leaks too
             out.append(inner(vj, ap))
             self._check_kpm_moment(out[-1], bound)
+            judge(ap)
             am = a * 1.0
             a = ap * 1.0
+        if pair is not None:
+            self.kpm_doubling_gap = pair.gap()
         return out
 
     def _kpm_moments_accelerated(self, m, vi, n, kpmmaxm, kpmcutoff, grading=None):
@@ -4762,6 +4800,14 @@ class Chain:
         from ..algebra.kpm import check_kpm_moment
         check_kpm_moment(mu, bound)
 
+    def _judged(self, out, check):
+        """The moments of the block and device recursions, with the gap that
+        their check gives: the direct moments of one vector, or the PairGap
+        of two"""
+        self.kpm_doubling_gap = (check.gap() if isinstance(check, PairGap)
+                                 else kpm_doubling_gap(out, check))
+        return out
+
     def _kpm_moments(self, m, vi, vj, n, kpmmaxm, kpmcutoff, accelerate,
                      sector=None):
         """The Chebyshev moments <vj|T_k(m)|vi>. sector: the sector the
@@ -4771,7 +4817,7 @@ class Chain:
         vector are projected on it (KPM_SECTOR_PROJECT), since every
         truncation of the dense recursion puts weight into other sectors,
         which grows there when they lie outside the window."""
-        self.kpm_doubling_gap = None  # measured on the accelerated route
+        self.kpm_doubling_gap = None
         if not sector:
             sector = self.sector
         grading = (self._grading_for(sector)
@@ -4802,10 +4848,7 @@ class Chain:
                                    kpmmaxm, kpmcutoff, self._check_kpm_moment,
                                    self._site_charges())
             if got is not None:
-                out, direct = got
-                if direct is not None:
-                    self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
-                return out
+                return self._judged(*got)
         if KPM_DEVICE and _bk.kpm_backend() == "jax":
             from . import kpmdevice
             vectors = (vi,) if accelerated else (vi, vj)
@@ -4816,9 +4859,7 @@ class Chain:
                     m, vi, None if accelerated else vj, n, kpmmaxm, kpmcutoff,
                     self._check_kpm_moment, project,
                     sketch=self._sketch_rng is not None)
-                if direct is not None:
-                    self.kpm_doubling_gap = kpm_doubling_gap(out, direct)
-                return out
+                return self._judged(out, direct)
             _warn_kpm_on_host("kpm_energy_truncate" if self.kpm_energy_truncate
                               else "this MPO or vector")
         if accelerated:

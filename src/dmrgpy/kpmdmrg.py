@@ -36,9 +36,9 @@ def check_kpm_truncation(self,gap):
     limits the moments: gap is kpm_doubling_gap of the session, the
     largest difference between <vi|a_k> and the moment mu_k of the
     doubling formula relative to mu_0, which is zero for exact vectors.
-    Measured on the accelerated route of an autocorrelator only (None or
-    a negative gap is not judged); a cross correlator has no such second
-    estimate at no cost."""
+    The recursion of two different vectors reads it on the
+    autocorrelator of the vector it applies H to (pyitensor.chain.PairGap),
+    whose vectors are the same. None or a negative gap is not judged."""
     if gap is None or gap<0.0 or not np.isfinite(gap): return
     if gap>KPM_DOUBLING_TOL:
         import warnings
