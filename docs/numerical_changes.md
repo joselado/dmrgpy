@@ -7929,3 +7929,5 @@ the spin does not reach.
   fermions with loss were 7e-4 off at `maxm=24` with no warning. No value
   changes. A `maxm` that holds every state gives no warning, also in
   `two_time_correlator`.
+- `vev(O, T=T)` of a non-Hermitian $H$ on `julia_live` gives the thermal
+  average. It raised `AttributeError`.
