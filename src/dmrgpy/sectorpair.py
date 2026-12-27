@@ -269,6 +269,11 @@ def _nh_residues_ed(self, pairs):
     e0 = np.vdot(v, obj.get_hamiltonian() @ v)
     for A, B, target, n in pairs:
         to = _ed_target(self, target)
+        dim = to.get_hamiltonian().shape[0]
+        if dim > algebra.maxsize:
+            raise ValueError("submode='EX' of a non-Hermitian H on ED takes "
+                             "sectors of at most %d states, got %d; use "
+                             "submode='CVM'" % (algebra.maxsize, dim))
         e, R = np.linalg.eig(np.asarray(algebra.todense(
             to.get_hamiltonian())))
         kept = algebra.eigen_order(e)[:n]

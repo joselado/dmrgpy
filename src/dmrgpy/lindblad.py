@@ -743,7 +743,7 @@ class Lindblad_Chain():
         rho(0) before the normalization, "step_error", the largest distance
         of the first test at the n that was kept, "start_error", what the
         bond dimension cuts of |wf><wf| in norm, "truncation", the difference
-        of the two bond dimensions, "substeps", the last n,
+        of the two bond dimensions (on DMRG only), "substeps", the last n,
         "maxdim" and "converged"."""
         if operator is None:
             raise ValueError("Lindblad_Chain.evolve_and_measure: give the "

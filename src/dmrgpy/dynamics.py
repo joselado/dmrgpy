@@ -95,6 +95,11 @@ It is the density <psi_L|A delta^2(z-H) B|psi_R> per area of the complex
 plane at z=E_0+w+i*delta, with the left ground state as the bra, and its
 integral over the plane is <psi_L|A B|psi_R>.
 
+At T>0 a non-Hermitian H has rho = e^{-H/T}/Z, with the left states as the
+bras, and every submode is Tr[rho A (z-[H,.])^-1 B] between its two sides
+(edtk/nhthermal.py). At T=0 the resolvent submodes take the conjugate of the
+right ground state as the bra, so they are not the limit T -> 0 of it.
+
 The two backends do not offer the same submodes, so "every submode"
 never means "every (mode,submode) pair": mode="DMRG" takes the names in
 SUBMODES below, while mode="ED" implements KPM, ED, EX, INV, CVM,

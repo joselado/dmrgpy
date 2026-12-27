@@ -198,7 +198,7 @@ $$G^R_{ij}(\omega)=\frac{\langle\psi_L|c_i\,(z-H+E_0)^{-1}c_j^\dagger|\psi_R\ran
 +\langle\psi_L|c_j^\dagger\,(z+H-E_0)^{-1}c_i|\psi_R\rangle}
 {\langle\psi_L|\psi_R\rangle},\qquad z=\omega+i\delta.$$
 
-For $H=\sum_{ab}T_{ab}c_a^\dagger c_b$ this is $[(z-T)^{-1}]_{ij}$, the
+For $H=\sum_{ab}t_{ab}c_a^\dagger c_b$ this is $[(z-t)^{-1}]_{ij}$, the
 Green's function of the non-Hermitian hopping matrix:
 
 ```python
@@ -214,7 +214,7 @@ $$G_{AB}(z)=\sum_{nm}\frac{e^{-E_n/T}}{Z}\,
 with the left and right eigenstates. `submode="CVM"` and `"CVM_explicit"`
 give its density along the real axis, `"KPM"` the density in the complex plane,
 and `get_gr(T=T)` the retarded Green's function, which for free fermions is
-$[(z-T)^{-1}]_{ij}$ at every temperature:
+$[(z-t)^{-1}]_{ij}$ at every temperature:
 
 ```python
 w, d = fc.get_dynamical_correlator(name=(fc.N[0], fc.N[0]), submode="CVM",
@@ -247,7 +247,10 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
 - `timedependent.evolution_DC(sc, name=(A,B))`: the correlator
   $\langle\psi_R|A\,e^{i(H-E_0)t}B|\psi_R\rangle$ in time, with the right
   ground state. It grows with $t$ when a level has
-  $\mathrm{Im}\,E_n<\mathrm{Im}\,E_0$.
+  $\mathrm{Im}\,E_n<\mathrm{Im}\,E_0$. With `T=` it is
+  $\mathrm{Tr}\,[\rho\,A\,e^{iHt}B\,e^{-iHt}]$ with the $\rho$ of
+  [Dynamical correlators](#dynamical-correlators), where the left states are the
+  bras, so for $T\to0$ it does not join the value of `T=0`.
 - `evolve_imaginary_time` ([Imaginary-time evolution](metts.md)): it goes to
   the level with the smallest real part.
 - `get_dynamical_correlator` ([Dynamical correlators](dynamical-correlators.md)):

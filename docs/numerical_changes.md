@@ -7937,7 +7937,7 @@ the spin does not reach.
   state returned. It described the solve that was dropped, or was `None`.
 - `get_excited` on `"python"` under a penalty that joins its low states only through
   states that pay it, such as two penalties that share a spin: a level was skipped with
-  no warning in 3 of 48 random models of seven spins, up to 0.36 off, with all the
+  no warning in 3 of 44 random models of seven spins, up to 0.36 off, with all the
   states returned exact. It was in none of 34 after the repair. When the diagonal
   terms of $H$ are more than ten times the others, every level is solved a second time
   from the product states of low energy and the lower solve is kept, so such a call
@@ -8122,13 +8122,21 @@ the spin does not reach.
 - `Lindblad_Chain.evolve_and_measure` repeats the evolution at two thirds of
   `maxm` when a bond is cut, and warns when the values move. The densities of 8
   fermions with loss were 7e-4 off at `maxm=24` with no warning. No value
-  changes. A `maxm` that holds every state gives no warning, also in
+  changes, `converged` can be `False` where it was `True`, and a call that cuts a
+  bond takes about 20 percent longer. A `maxm` that holds every state gives no warning, also in
   `two_time_correlator`.
 - `vev(O, T=T)` of a non-Hermitian $H$ on `julia_live` gives the thermal
   average. It raised `AttributeError`.
 
 ### Time evolution and correlators of a Hermitian chain
 
+- A single number as `es` gives arrays of length 1 with every submode of
+  `get_dynamical_correlator`. KPM and TD gave plain numbers, and most of the others
+  raised.
+- `td_dynamical_correlator` of an infinite chain does not evolve the vacuum longer
+  than its amplitude needs, which moves a curve by at most 1e-6.
+- `get_charge_gap` in a sector that does not fix the particle number asks also the
+  sector of one more particle, so the call makes one more solve.
 - `evolve_and_measure(h=...)` takes a function `h(t)`, on ED, v3 and `"python"`,
   at zero and finite temperature and in a conserved sector. It raised an error
   (`tests/test_holes_2026_12_27_real.py`).
@@ -8167,6 +8175,9 @@ the spin does not reach.
 These raised on `itensor_version="julia_live"` and answer now, unless the
 entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
 
+- `gs_energy()` in a sector is compared with the lowest product state, solved again
+  from it when that is lower, and warns, as on v3 and `"python"`. Nine fermions with
+  weak hoppings on 24 random levels ended 0.05 to 0.09 too high, with no warning.
 - `gs_energy(reconverge=True)` with `nh_gs_method="filter"` returned the energy of the
   state given with `set_gs()`. It solves now.
 - Every reader of an infinite chain: `excitation_energies`,
