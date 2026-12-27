@@ -1924,6 +1924,10 @@ class Chain
             floor = 1e-3*std::abs(top);
         double weight = std::max(width,floor)*scale_lagrange;
         if (weight==0.0) weight = 1e-3*scale_lagrange; // H = 0 as an MPO
+        // A charge penalty in H is in the bandwidth and in no level, and that weight
+        // slows the sweeps down; a solve that ends in a state found before takes
+        // it (chain.py, excited_states)
+        double first = hmoving_>0.0 ? std::min(weight,10*hmoving_*scale_lagrange) : weight;
         // The overlap penalty is an energy, so it scales with the operator
         // the solver sees (see solver_hamiltonian()).
         auto Hs = solver_hamiltonian(H_);
@@ -1949,7 +1953,7 @@ class Chain
             for (int attempt=0;attempt<(extra ? 2 : excited_tries_);attempt++)
                 {
                 auto args = dmrg_args();
-                args.add("Weight",weight*hscale_up_);
+                args.add("Weight",(attempt==0 ? first : weight)*hscale_up_);
                 psi1 = excited_start(Hs,wfs,sweeps,args);
                 args.add("PreconditionFrom",(has_sector_ && sweeps.nsweep()>1) ? 1 : 2);
                 args.add("Residual",excited_residual_);
