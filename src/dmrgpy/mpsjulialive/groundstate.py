@@ -24,6 +24,30 @@ def ramp_keywords(self,warm=False):
             ramp_decay=float(self.bond_ramp_noise_decay),warm=bool(warm))
 
 
+def _lowest_block(self,H):
+    """In a sector that leaves a charge of H free, the state of lowest energy
+    of a short solve from each block of that charge (sector.block_plans), and
+    None where there is one block. The sweeps of dmrg() stay in the block that
+    the first ones choose, so a start with weight in every block is not enough:
+    three Hubbard sites at Pf=1, Ps=1 ended 1.5 above the ground state."""
+    from . import sector
+    from ..groundstate import BLOCK_PROBE_MAXM,BLOCK_PROBE_SWEEPS
+    if not sector.active(self): return None
+    plans = sector.block_plans(self)
+    if len(plans)<2: return None
+    best = None
+    for plan in plans:
+        psi = sector.random_state(self,plan,4)
+        e,psi = Mainjl.get_gs_dmrg(H.jlmpo,psi,
+            nsweeps=max(1,min(int(self.nsweeps),BLOCK_PROBE_SWEEPS)),
+            cutoff=float(self.cutoff),
+            maxm=max(2,min(int(self.maxm),BLOCK_PROBE_MAXM)),
+            noise=sector.fresh_noise(self)[0],krylovdim=KRYLOVDIM,
+            record=Mainjl.SweepRecord())
+        if best is None or float(e)<best[0]: best = (float(e),psi)
+    return best[1]
+
+
 def get_gs_dmrg(self,wf0=None):
     """The ground state of a Hermitian H by DMRG, from wf0 when given and from a
     random state otherwise. Always solves: whether a stored state answers
@@ -39,7 +63,8 @@ def get_gs_dmrg(self,wf0=None):
         # start from, not the product state self.random_state() gives:
         # see mps.start_mps (2026-09-25 hole hunt 25b, finding 7)
         from .mps import start_mps
-        psi0 = start_mps(self).jlmps
+        psi0 = _lowest_block(self,H)
+        if psi0 is None: psi0 = start_mps(self).jlmps
     else: # from input
         # An MPS made by operator algebra (MPO.__mul__, i.e. any state a
         # caller builds as A*psi) carries a stale prime level on its Link

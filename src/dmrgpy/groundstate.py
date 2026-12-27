@@ -904,7 +904,8 @@ def check_sector_blocks(self,out):
     probes fall into as well; a constraint that is not a charge diagonal in
     the product states; a solve from a start the caller gave (wf0=, an
     injected guess); an H given as an MPO; excited states and the band
-    edges of the session, which make their own solves; julia_live and v2.
+    edges of the session, which make their own solves; v2. julia_live starts
+    from the best of such short solves (mpsjulialive/groundstate.py).
     A silent check is not a certificate."""
     if (self.itensor_version not in (3,"python") or not BLOCK_PROBES
             or getattr(self,"_no_block_probe",False)

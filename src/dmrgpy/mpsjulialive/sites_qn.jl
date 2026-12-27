@@ -65,11 +65,18 @@ end
 
 
 # random MPS of link dimension linkdims inside the sector of the product
-# state `states` (1-based basis-state numbers, one per site)
+# state `states` (1-based basis-state numbers, one per site). With several
+# product states one after the other it is the sum of the random MPS around
+# each of them, which share linkdims
 function sector_start_state(sites, states::Vector{Int}, linkdims::Int)
+  n = length(sites)
+  k = length(states) ÷ n
   # without its warning that a small sector cannot fill linkdims
   return Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
-    random_mps(sites, states; linkdims = linkdims)
+    k == 1 && return random_mps(sites, states; linkdims = linkdims)
+    parts = [random_mps(sites, states[(j-1)*n+1:j*n];
+                        linkdims = max(2, linkdims ÷ k)) for j in 1:k]
+    normalize(+(parts...; alg = "directsum"))
   end
 end
 

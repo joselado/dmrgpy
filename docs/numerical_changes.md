@@ -8151,6 +8151,9 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
 - `set_conserved_sector` with a charge modulo n (`Pf`, `Pb`, `T`), and with
   `Nf`, `Nb` or `Sz` alone on a chain with two kinds of sites.
   `submode="SECTOR"` takes such a charge too.
+- A solve in a sector that leaves another charge of $H$ free, as `Nf` alone on a
+  Hubbard chain, starts from the best of up to six short solves, one for each value
+  of that charge. v3 and `"python"` compare these values after the solve.
 - An operator whose terms cancel, such as `N[1]-N[1]`, and `(H-E)` applied to
   an exact eigenstate in a sector. Both raised an error of Julia.
 - `evolve_and_measure_biorthogonal`, and `evolution_DC` with `submode="TD"`

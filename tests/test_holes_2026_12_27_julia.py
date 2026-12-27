@@ -170,6 +170,30 @@ def test_levels_of_a_modular_sector(model, charge, values, backend):
     assert len(low) == len(values)  # the sectors have different levels
 
 
+@JL
+def test_both_parities_of_electrons(backend):
+    """No gate of two neighboring modes changes the number of electrons and
+    keeps both parities, so the solve compares the numbers of electrons"""
+    r = np.random.RandomState(1)
+    t = r.normal(size=(2, 2))
+    out = []
+    for b in (backend, "ED"):
+        fc = _set(fermionchain.Spinful_Fermionic_Chain(3), b)
+        h = sum(t[0, i]*fc.Cdagup[i]*fc.Cup[i+1]
+                + t[1, i]*fc.Cdagdn[i]*fc.Cdn[i+1] for i in range(2))
+        h = h + h.get_dagger() + sum(
+            2.*(fc.Nup[i]-.5)*(fc.Ndn[i]-.5) + (.6*i-.9)*fc.Ntot[i]
+            + .1*(i+1)*fc.Sz[i] for i in range(3))
+        fc.set_hamiltonian(h)
+        e = []
+        for q in (dict(Pf=1, Ps=0), dict(Pf=1, Ps=1)):
+            fc.set_conserved_sector(**q)
+            e.append(fc.gs_energy())
+            e.extend(np.sort(fc.get_excited(n=3)))
+        out.append(e)
+    assert out[0] == pytest.approx(out[1], abs=1e-5)
+
+
 # -- non-Hermitian evolution -------------------------------------------------
 
 def lossy(backend, n=5):

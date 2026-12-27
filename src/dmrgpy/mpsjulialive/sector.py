@@ -162,13 +162,47 @@ def start_state(MBO, linkdims):
     return Main.sector_start_state(MBO.jlsites, start_plan(MBO), int(linkdims))
 
 
+def random_state(MBO, plan, linkdims):
+    """Random MPS of the sector around the product state plan (1-based)"""
+    from juliacall import convert as jlconvert
+    from .juliasession import Main
+    return Main.sector_start_state(MBO.jlsites, jlconvert(
+        Main.Vector[Main.Int], list(plan)), int(linkdims))
+
+
+def block_plans(MBO):
+    """The lowest product state of each block of a charge that H conserves
+    and the sector does not fix (groundstate._sector_block_starts), 1-based;
+    empty when there is no such charge or it cannot be read.
+
+    random_mps() mixes neighboring sites only. On electrons stored as pairs
+    of modes no gate of two neighbors changes the number of electrons and
+    keeps both parities Pf and Ps, so the start around one product state is
+    in one block, and dmrg() does not leave it: three Hubbard sites at Pf=1,
+    Ps=0 ended in the state of one electron, -0.449 for an exact -2.472."""
+    from ..groundstate import _sector_block_starts
+    if getattr(MBO, "hamiltonian", None) is None:
+        return []
+    try:
+        starts = _sector_block_starts(MBO)
+    except (RuntimeError, ValueError, NotImplementedError, TypeError,
+            AttributeError):
+        return []
+    if starts is None or len(starts) < 2:
+        return []
+    return [[int(x) + 1 for x in plan] for _, plan in starts]
+
+
 def start_plan(MBO):
-    """The in-sector product state, as a Julia Vector{Int}, or None"""
+    """The product states of the sector that a start is built around, one
+    after the other, as a Julia Vector{Int}, or None outside a sector"""
     if not active(MBO):
         return None
     from juliacall import convert as jlconvert
     from .juliasession import Main
-    return jlconvert(Main.Vector[Main.Int], list(MBO._jl_sector_plan))
+    plans = [list(MBO._jl_sector_plan)]
+    plans += [p for p in block_plans(MBO) if p not in plans]
+    return jlconvert(Main.Vector[Main.Int], [s for p in plans for s in p])
 
 
 def prepare_operator(MO, MBO, allow_charge=None):
