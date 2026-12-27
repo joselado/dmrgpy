@@ -397,7 +397,8 @@ class _SectorWatch():
     def penalty(self, gap):
         """An operator that vanishes in the held sectors and is at least gap
         in the others, for charges with one held value a or two neighboring
-        ones a and b, a multiple of (Q-a)(Q-b), or None when there is none"""
+        ones a and b, a multiple of (Q-a)(Q-b), or None when there is none, as
+        for a start in three sectors"""
         try: Q = self.chain.get_sector_charge_operators()
         except NotImplementedError: return None
         W = None
@@ -413,6 +414,8 @@ class _SectorWatch():
             a, b = min(held), max(held)
             out = [(q-a)*(q-b) for q in charges if q not in held]
             if not out or min(out) <= 0: continue
+            # negative on a held charge between a and b, which it would favor
+            if any((q-a)*(q-b) for q in held): continue
             X = (gap/min(out))*(Q[name] - a)*(Q[name] - b)
             W = X if W is None else W + X
         return W

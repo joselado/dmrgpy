@@ -319,3 +319,32 @@ def test_a_correlator_cut_by_the_bond_dimension_warns():
         error = np.max(np.abs(y - ed))/np.max(np.abs(ed))
         cut = [x for x in w if "submode='TD'" in str(x.message)]
         assert (error < 1e-2 and not cut) if good else (error > .05 and cut)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_imaginary_time_of_a_start_in_three_charge_sectors(version):
+    """The lowest of three neighboring sectors has the smallest weight in the
+    start. The final state is the exact one, or the call says that it is not:
+    it ended in the middle sector with no warning."""
+    from dmrgpy import mpsinterop
+    n, tau = 6, 30.
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.maxm = 20
+    h = sum(fc.N) - sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+                        for i in range(n-1))
+    fc.set_hamiltonian(h)
+    parts = [([1, 1, 1, 0, 1, 0], 1.), ([0, 1, 1, 0, 1, 0], 1e-3),
+             ([1, 1, 1, 0, 1, 1], 1e-3)]
+    wf = 0
+    for occ, a in parts:
+        wf = wf + a*mpsinterop.from_arrays(fc, [
+            np.array([1.-x, x], dtype=complex).reshape(1, 2, 1) for x in occ])
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        e, c = fc.evolve_imaginary_time_and_measure(
+            [h, sum(fc.N)], wf, tau, nsteps=4)[1][-1].real
+    # the lowest level of three free fermions, since tau is long
+    lev = 1. - 2.*np.cos(np.pi*np.arange(1, n+1)/(n+1))
+    exact = np.sum(np.sort(lev)[:3])
+    right = abs(e - exact) < 1e-3 and abs(c - 3) < 1e-3
+    assert right or any("evolve_imaginary_time" in str(x.message) for x in w)
