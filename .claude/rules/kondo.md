@@ -58,6 +58,7 @@ paths:
   - "src/dmrgpy/atomtk/**"
   - "tests/test_audit_2026_12_23_nrg14.py"
   - "tests/test_audit_2026_12_24_hunt.py"
+  - "tests/test_audit_2026_12_27_nrg.py"
   - "tests/test_kondo_task_space.py"
   - "tests/test_audit_2026_12_25_nrg.py"
   - "tests/test_audit_2026_12_25_esr.py"

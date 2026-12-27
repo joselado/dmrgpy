@@ -676,7 +676,7 @@ def multiplets(start, tol=SU2_TOL):
         if red is None:
             red = _reduced(T, s, dQ, mem, E, mod, k2=k2)
             err = _rebuild_error(T, s, red, mem, k2=k2)/scale
-        checks["op " + name] = err
+        checks["op %s" % (name,)] = err
         if err > tol:
             what = {1: "a component of a spin-1/2 tensor operator",
                     2: "a component of a rank-1 tensor operator"

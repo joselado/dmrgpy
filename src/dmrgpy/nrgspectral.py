@@ -6759,7 +6759,8 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         s, blocks = int(spec[0]), _as_blocks(spec[1])
         norm = spec[2] if len(spec) > 2 else 1.0
         if s not in (1, -1):
-            raise ValueError("the spin of operator %r must be +1 or -1" % name)
+            raise ValueError("the spin of operator %r must be +1 or -1"
+                             % (name,))
         opsb[name] = {(lab_of(up), lab_of(lo)): M.T
                       for (lo, up), M in cutb(blocks, s).items()}
         shift[name] = (1, s)
