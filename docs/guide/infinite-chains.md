@@ -160,11 +160,19 @@ bond = ic.vev(ic.SxC[0]*ic.SxR[0] + ic.SyC[0]*ic.SyR[0] + ic.SzC[0]*ic.SzR[0])
 The static structure factor
 $S(q)=\sum_re^{iqr}(\langle A^\dagger_0A_r\rangle-\langle A^\dagger_0\rangle\langle A_r\rangle)$,
 measured by neutrons for a spin operator, sums the correlator over all
-distances:
+distances. We take the Heisenberg chain on a two-site cell, since its state at
+a finite `maxm` has a small staggered moment, which a one-site cell shows as a
+false peak at $q=\pi$:
 
 ```python
+ic2 = infinitechain.Infinite_Spin_Chain(["1/2", "1/2"])
+h2 = 0
+for op in ("Sx", "Sy", "Sz"):
+    a, b = [ic2.get_operator(op, i) for i in (0, 1)]
+    h2 = h2 + a*b + b*ic2.get_operator(op, 0, group=1)
+ic2.set_hamiltonian(h2)
 qs = np.linspace(0, np.pi, 50)            # radians per site
-S = ic.get_structure_factor("Sz", qs)
+S = ic2.get_structure_factor("Sz", qs)
 ```
 
 With `"C"` on a fermionic chain it is the occupation $n(-q)$ of the

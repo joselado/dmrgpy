@@ -8008,8 +8008,6 @@ the spin does not reach.
   symmetry of the Hamiltonian. The average of an order parameter without a field
   could come out as that of the ordered state (with a warning).
 
-## Compatibility holes, the night of 2026-12-27
-
 ### Sectors
 
 - `set_conserved_sector` takes any combination of the charges of a chain, on v3,
@@ -8104,8 +8102,6 @@ the spin does not reach.
 - `vev(O, T=T)` of a non-Hermitian $H$ on `julia_live` gives the thermal
   average. It raised `AttributeError`.
 
-## Compatibility holes, the night of 2026-12-27
-
 ### Time evolution and correlators of a Hermitian chain
 
 - `evolve_and_measure(h=...)` takes a function `h(t)`, on ED, v3 and `"python"`,
@@ -8138,6 +8134,7 @@ the spin does not reach.
   sectors in them, with a second run when the truncation has moved it into a
   third one. 6 fermions with N = 4 plus 1e-3 of N = 3 end at the lowest level
   of N = 3. They ended at that of N = 2, with a warning.
+  A start in three sectors or more is not evolved again, and warns.
 
 ### julia_live, 2026-12-27
 
