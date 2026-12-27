@@ -198,7 +198,8 @@ def _prepare(self):
     s.set_sweep_params(self.maxm, self.nsweeps, self.cutoff, self.noise)
     s.set_verbose(self.verbose)
     s.set_mpomaxm(max(self.maxm, self.mpomaxm))
-    send_hamiltonian(self)
+    # the evolution takes the MPO of the H of the call, get_nh_levels(H=)
+    if self.hamiltonian is not None: send_hamiltonian(self)
     return s
 
 

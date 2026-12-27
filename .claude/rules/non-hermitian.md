@@ -254,6 +254,10 @@ below.
   test of the step sees that cut
   (`test_audit_2026_12_25_burst.py::test_a_cut_density_matrix_warns`).
 
+- The lowest eigenvalue of the metric of a generalized problem is solved for every
+  A, also one that commutes with H
+  (`test_audit_2026_12_27_lead.py::test_a_metric_that_commutes_with_h_and_is_not_positive`).
+
 ## The rules in full
 
 - **NH-DMRG sweeps the transposed left state.** Inside every v2, v3 and

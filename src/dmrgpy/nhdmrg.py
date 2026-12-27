@@ -618,6 +618,19 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
         l = Hcd*psil - lu.conjugate()*(A*psil)
         return max(abs(r.dot(r))**0.5,abs(l.dot(l))**0.5)/(
                 up*(rscale+abs(lam-shift)*a_scale))
+    # Every A, also one that commutes with H: the sweeps see <psi|A|psi> of the
+    # charge that they end in only, and meet a vector in the kernel of A only by
+    # chance (2026-12-27 hole hunt, finding 14)
+    a_min = complex(self.lowest_eigenvalue(A)).real
+    if not a_min>1e-6*a_scale:
+        raise RuntimeError("nhdmrg_generalized: the lowest eigenvalue "
+                "of A is %g, so A is not positive definite"%a_min)
+    if a_min<NEARLY_SINGULAR*a_scale:
+        import warnings
+        warnings.warn("nhdmrg_generalized: A is nearly singular, its "
+                "lowest eigenvalue is %g, so a lower level can be "
+                "missed; compare with mode='ED' on a small chain"%a_min,
+                RuntimeWarning,stacklevel=2)
     best = None
     last_error = None
     for i in range(max(1,int(ntries))):
@@ -649,18 +662,6 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
         from . import nhpencil
         a_mean = abs(_residual_scale(terms_a)[1])
         if not a_mean>1e-6*a_scale: a_mean = a_scale
-        # NH-DMRG meets a vector in the kernel of A only by chance, and the
-        # evolution does not see one
-        a_min = complex(self.lowest_eigenvalue(A)).real
-        if not a_min>1e-6*a_scale:
-            raise RuntimeError("nhdmrg_generalized: the lowest eigenvalue "
-                    "of A is %g, so A is not positive definite"%a_min)
-        if a_min<NEARLY_SINGULAR*a_scale:
-            import warnings
-            warnings.warn("nhdmrg_generalized: A is nearly singular, its "
-                    "lowest eigenvalue is %g, so a lower level can be "
-                    "missed; compare with mode='ED' on a small chain"%a_min,
-                    RuntimeWarning,stacklevel=3)
         low = nhpencil.lower_pair(self,H,A,below,
                 lambda l: rscale+abs(l-shift)*a_scale,
                 _max_abs_coef(H.to_terms()),a_mean)
