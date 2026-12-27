@@ -7921,6 +7921,8 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
   an exact eigenstate in a sector. Both raised an error of Julia.
 - `evolve_and_measure_biorthogonal`, and `evolution_DC` with `submode="TD"`
   for a non-Hermitian Hamiltonian.
+- The entropies of a site and of a pair, and the mutual information, on a
+  chain of electron sites.
 - `get_krylov_spectrum(traceless=True)` of a Lindbladian.
 - `nh_gs_method="filter"`, `kpm_energy_truncate=True` and the DMRG head of the
   NRG (`ysr.get_stm_spectrum(submode="NRG", head="dmrg")`, `nrgclustermps`).

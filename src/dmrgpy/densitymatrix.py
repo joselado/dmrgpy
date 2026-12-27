@@ -214,11 +214,11 @@ def _general_dms(self,wf,i,j=None):
     fermions do not depend on the order of the modes in the chain."""
     from . import mpsinterop
     kind = mpsinterop.kind(wf)
-    if kind in ("python",3): A = mpsinterop.export_arrays(wf)
+    if kind in ("python",3,"julia_live"): A = mpsinterop.export_arrays(wf)
     elif kind is None and hasattr(wf,"v"): A = _ed_arrays(self,wf)
     else: raise NotImplementedError("the density matrix of a site of a "
-            +type(self).__name__+" needs a state of itensor_version=3 or "
-            "\"python\", or an ED state")
+            +type(self).__name__+" needs a state of itensor_version=3, "
+            "\"python\" or \"julia_live\", or an ED state")
     return _dms_of_arrays(self,A,i,j)
 
 
