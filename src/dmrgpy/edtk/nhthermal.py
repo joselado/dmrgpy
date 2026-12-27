@@ -126,6 +126,39 @@ class Ensemble():
         return out
 
 
+def state_correlator(ed, wf, name, delta=2e-2,
+                     es=np.linspace(-1.0, 10.0, 600)):
+    """(es, S(w)) of submode="ED" at T=0 for a non-Hermitian H and the state
+    wf of the ED object ed: i(G(w + i delta) - G(w - i delta))/(2 pi) with
+    G(z) = <wf|A (z + E_0 - H)^-1 B|wf>, E_0 = <wf|H|wf> and <wf| the conjugate
+    of wf, as the resolvent submodes have it. It is the sum over all the
+    levels with their right and left eigenvectors, and next to an exceptional
+    point the solve with the Schur form."""
+    from scipy.linalg import solve_triangular
+    es = np.asarray(es, dtype=float)
+    v = np.asarray(wf, dtype=np.complex128).reshape(-1)
+    v = v/np.linalg.norm(v)
+    e0 = np.vdot(v, ed.get_hamiltonian() @ v)
+    A, B = (ed.get_operator(x) for x in name)
+    bra, ket = np.conj(algebra.dagger(A) @ v), np.asarray(B @ v)
+    out = np.zeros(len(es), dtype=np.complex128)
+    for b in _blocks(ed):
+        x, y = bra[b.idx], ket[b.idx]
+        if not (np.any(x) and np.any(y)): continue
+        if b.good:
+            m, d = (x @ b.R)*(b.L @ y), b.e - e0
+            for k, w in enumerate(es):
+                out[k] += np.sum(m*(1./(w + 1j*delta - d)
+                                    - 1./(w - 1j*delta - d)))
+            continue
+        x, y, one = x @ b.q, b.q.conj().T @ y, np.eye(len(b.t))
+        for k, w in enumerate(es):
+            for s in (1., -1.):
+                z = w + s*1j*delta + e0
+                out[k] += s*(x @ solve_triangular(z*one - b.t, y))
+    return es, 0.5j*out/np.pi
+
+
 SUBMODES = ("ED", "INV", "CVM", "CVM_explicit", "KPM")
 
 
@@ -166,9 +199,11 @@ def _nhkpm(ens, ed, full, A, B, zs, E_max=None, n=200, kernel="jackson"):
     """The non-Hermitian KPM of the commutator with H, a matrix on the doubled
     space, from B e^{-H/(2T)} to A^dagger e^{-H^dagger/(2T)}"""
     from ..algebra import kpm
-    from ..nonhermitian.kpm import check_moments, require_e_max
-    require_e_max(E_max)
+    from ..nonhermitian.kpm import band_of_matrix, _bounded, check_moments
     h = sparse.csr_matrix(full.get_hamiltonian())
+    # H - H^T has the levels E_m - E_n, and twice the widths of H
+    E_max = _bounded(E_max, lambda: (2.*band_of_matrix(h)[0], 0.), zs, n,
+                     float(np.imag(zs[0])))
     h0 = sparse.csr_matrix(ed.get_hamiltonian())
     half = ens.matrix(0.5)
     ket = B @ half

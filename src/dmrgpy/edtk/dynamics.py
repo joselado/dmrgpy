@@ -128,6 +128,9 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
                         e_state,name=name,**kwargs)
             from ..nonhermitian.dynamics import dynamical_correlator_non_hermitian
             return dynamical_correlator_non_hermitian(self,name=name,**kwargs)
+        elif submode=="ED": # the exact sum over all the levels
+            from .nhthermal import state_correlator
+            return state_correlator(self,wf0,name,**kwargs)
         elif submode=="EX": # backend-agnostic, non-Hermitian-capable
             from .. import dcex
             with _holding(self,wf0): # EX reads the state from self
@@ -136,11 +139,7 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
             raise NotImplementedError(
                 "get_dynamical_correlator: submode=%r assumes a Hermitian "
                 "Hamiltonian and has no non-Hermitian implementation "
-                "(KPM/CVM/INV do, and EX is non-Hermitian-capable "
-                "already). It used to return the CVM-explicit resolvent "
-                "instead, silently -- including for submode='ED', whose "
-                "whole purpose is to be an exact independent "
-                "reference."%submode)
+                "(ED, KPM, CVM, INV and EX do)"%submode)
 #    print(wf0)
 #    print(np.round(wf0,2))
     # for Hermitian Hamiltonians, continue
@@ -175,24 +174,6 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
       # other submode here uses (edtk/timedependent.evolution_DC)
       return timedependent.dynamical_correlator(self,mode="ED",
               name=name,wf0=wf0,e0=e_state,**kwargs)
-    elif submode=="SECTOR":
-        # Named explicitly rather than left to the generic message below,
-        # because the two ways of arriving here look nothing alike to the
-        # caller: an explicit mode="ED", or mode.py's *silent* DMRG->ED
-        # fallback (extension not compiled, or itensor_version=3 on a
-        # <3-site chain), which turns a perfectly well-formed DMRG call
-        # into an ED one without anybody asking.
-        raise NotImplementedError(
-            "get_dynamical_correlator: submode='SECTOR' is DMRG-only -- it "
-            "sums a Lehmann representation over the eigenstates of one "
-            "conserved-quantum-number sector, and the ED backend has no "
-            "sector support (restricting ED to a sector is a submatrix "
-            "problem, not this method). This call reached ED either via "
-            "mode='ED' or via mode.py's fallback (the compiled extension "
-            "is missing, or itensor_version=3 on a chain with fewer than 3 "
-            "sites). Use mode='DMRG' with itensor_version=3 or "
-            "itensor_version='python'; compare against mode='ED', "
-            "submode='ED', which is the exact full Lehmann sum.")
     else:
         # A bare `raise` here (no active exception to re-raise) used to
         # crash with a confusing "RuntimeError: No active exception to

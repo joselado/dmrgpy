@@ -1781,6 +1781,8 @@ class Many_Body_Chain():
       if T==0.: kwargs.pop("T",None)
       elif kwargs.pop("wf0",None) is not None: raise ValueError(
           "get_dynamical_correlator: give a state wf0 or a temperature T")
+      from .nonhermitian.dynamics import resolvent_route
+      kwargs = resolvent_route(self,mode,kwargs) # of a non-Hermitian H
       if kwargs.pop("manifold",False):
           if T>0.: raise ValueError("get_dynamical_correlator: manifold=True "
                   "is the average at T=0; leave it out with T>0")
@@ -1831,6 +1833,11 @@ class Many_Body_Chain():
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)
       elif mode=="ED":
+          if submode=="SECTOR" and T==0.:
+              from . import sectordc # on a copy whose sectors ED solves
+              kwargs.pop("submode")
+              return sectordc.dynamical_correlator(
+                      sectordc.on_mode(self,{"mode":mode}),**kwargs)
           if kwargs.get("submode")=="maxent" and T==0. \
                   and self.is_hermitian(self.hamiltonian):
               from . import distribution # the moments of the ED state

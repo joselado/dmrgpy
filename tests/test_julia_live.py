@@ -70,11 +70,12 @@ def test_non_hermitian_blocks_kpm_but_not_excited_states():
 
     name = (sc.Sz[0], sc.Sz[0])
     # the non-Hermitian KPM route (nonhermitian/kpm.py), the one the
-    # session backends take: it refuses without E_max, and on a backend
-    # with no NH-KPM moments
-    with pytest.raises((NotImplementedError, ValueError)):
-        sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=name,
-                es=np.array([0.5]), delta=DELTA)
+    # session backends take, at its own bound of the norm of z-H
+    y = sc.get_dynamical_correlator(mode="DMRG", submode="KPM", name=name,
+            es=np.array([0.5]), delta=DELTA)[1]
+    ref = sc.get_dynamical_correlator(mode="ED", submode="KPM", name=name,
+            es=np.array([0.5]), delta=DELTA)[1]
+    assert np.max(np.abs(y - ref)) < 1e-4
 
     # The underlying non-Hermitian excited-states machinery itself must
     # work on julia_live (this is what the dispatch fix was meant to

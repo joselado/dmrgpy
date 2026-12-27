@@ -8771,11 +8771,16 @@ via cheap Chebyshev polynomial evaluation), NH-KPM's expansion operator
 depends on `z` itself, so `nonhermitian/kpm.py` rebuilds the MPO/matrix
 and recomputes the full moment recursion at *every* requested frequency
 point — mirroring the reference algorithm's own cost profile, not a
-missed optimization. `E_max` must be supplied by the caller: there is no
-automatic spectral-radius estimator yet for a non-Hermitian operator
-(`chain_session.h`'s `maximum_energy()`, used for the Hermitian case,
-runs ordinary variational DMRG on `-H` and is meaningless once `H` isn't
-Hermitian).
+missed optimization. `E_max` is by default `norm_bound`,
+$\lVert z-H\rVert\le\max_z|z-c|+W/2$, where $c$ and $W$ are the centre and the
+summed widths of the bands of the Hermitian and the anti-Hermitian part of
+$H$ (`mpsalgebra.general_band`, `band_of_matrix` on ED). The same bound is
+used on every backend, since the curve depends on `E_max` through the kernel.
+
+`nonhermitian/dynamics.py::resolvent_route` runs at the top of
+`Many_Body_Chain.get_dynamical_correlator`: for a non-Hermitian $H$ a call
+with no `submode`, or with one of `HERMITIAN_ONLY`, goes to `"CVM"` with a
+warning. `thermalmps.spectral_route` does the same for the spectral functions.
 
 Half of the recursion is enough when $H^T=H$ and the left vector is the
 conjugate of the right one, as for $A^T=B$ on a chain with an imaginary

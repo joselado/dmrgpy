@@ -174,26 +174,15 @@ def nh_chain(n=4, itensor_version=3):
     return sc
 
 
-@pytest.mark.parametrize("submode", ["TD"])
-def test_hermitian_only_submodes_raise_on_a_non_hermitian_hamiltonian(submode):
-    """...and the ones with no non-Hermitian implementation say so rather
-    than quietly answering with a different algorithm."""
+def test_hermitian_only_submodes_on_a_non_hermitian_hamiltonian():
+    """...and the ones with no non-Hermitian implementation give the
+    resolvent and warn, rather than changing the algorithm quietly."""
     sc = nh_chain()
-    with pytest.raises(NotImplementedError):
-        sc.get_dynamical_correlator(name=[sc.Sz[0], sc.Sz[0]],
-                                     submode=submode,
-                                     es=np.linspace(0.2, 3., 12), delta=0.1)
-
-
-def test_ed_lehmann_reference_is_not_substituted():
-    """The worst case of the same bug: mode="ED", submode="ED" is the
-    exact reference a user cross-validates against, and it silently became
-    the approximate resolvent -- agreeing with it bit for bit."""
-    sc = nh_chain()
-    with pytest.raises(NotImplementedError):
-        sc.get_dynamical_correlator(mode="ED", name=[sc.Sz[0], sc.Sz[0]],
-                                     submode="ED",
-                                     es=np.linspace(0.2, 3., 12), delta=0.1)
+    kw = dict(name=[sc.Sz[0], sc.Sz[0]], es=np.linspace(0.2, 3., 12), delta=0.1)
+    with pytest.warns(RuntimeWarning):
+        y = sc.get_dynamical_correlator(submode="TD", **kw)[1]
+    ref = sc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+    assert np.max(np.abs(y - ref)) < 1e-5
 
 
 # -------------------------------------------------- conserved-sector mode

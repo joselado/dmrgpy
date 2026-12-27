@@ -177,7 +177,8 @@ w, d = fc.get_dynamical_correlator(name=(fc.N[0], fc.N[0]), submode="KPM",
 ```
 
 - `E_max`: an upper bound on $\lVert z-H\rVert$ at every $z$ of the curve,
-  always needed. For $\omega$ inside the spectrum this is about its full width,
+  by default a bound that is computed from the edges of the Hermitian and the
+  anti-Hermitian part of $H$. For $\omega$ inside the spectrum this is about its full width,
   since $z$ starts at $E_0$. The largest $|E|$ alone can be too small, and
   the curve then diverges. A larger value does not change the weight of the
   density, only its resolution.
@@ -187,7 +188,11 @@ w, d = fc.get_dynamical_correlator(name=(fc.N[0], fc.N[0]), submode="KPM",
 `"CVM"`, `"CVM_explicit"` and `"EX"` also work. They give a density per
 unit of frequency along the real axis, as for a Hermitian $H$, with the
 conjugate of the right ground state $|\psi_R\rangle$ in the place of
-$\langle\psi_L|$. So their heights are not those of the KPM.
+$\langle\psi_L|$. So their heights are not those of the KPM. A call with no
+`submode` takes `"CVM"`, with a warning, and so do the submodes that need a
+Hermitian $H$. `get_spectral_function` and `get_spin_spectral_function` are
+made of the same resolvents. With `mode="ED"`, `submode="ED"` is the exact sum
+over all the levels.
 
 See `examples/non_hermitian/nhkpm_v3_VS_ED`.
 

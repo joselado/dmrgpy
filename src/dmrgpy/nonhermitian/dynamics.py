@@ -1,10 +1,66 @@
 
 
+import warnings
+
 import numpy as np
 from ..multioperatortk.staticoperator import symbolic
 
 
+# the submodes that need real levels, with the reason. Each one converges to
+# the Lorentzian density that the resolvent gives at every frequency.
+HERMITIAN_ONLY = {
+    "TD": "the real-time integral diverges once a level is more than delta "
+          "away from E_0 in its imaginary part",
+    "TDZ": "the contour needs the real-time integral, which diverges once a "
+           "level is more than delta away from E_0 in its imaginary part",
+    "TASK": "its Lanczos recursion needs a Hermitian H",
+    "ROOTN": "its Lanczos recursion needs a Hermitian H",
+    "CVMimag": "the levels are off the real axis, so the resolvent far above "
+               "it does not continue to the one at delta",
+    "SECTOR": "its Lehmann sum needs orthogonal eigenstates",
+}
+# the keywords that do not belong to one submode
+COMMON = ("name","es","delta","T","wf0","manifold","dex","submode","info")
+# those of the non-Hermitian KPM, which ask for it by name
+KPM_KEYWORDS = ("E_max","n","kernel")
 
+
+def resolvent_route(self,mode,kwargs):
+    """The keywords of a call of get_dynamical_correlator, with
+    submode="CVM", the resolvent, in place of a submode that has no
+    non-Hermitian version when H is not Hermitian, and in place of the
+    default one, whose KPM gives a density per area of the complex plane.
+    It warns naming the switch."""
+    submode,T = kwargs.get("submode"),kwargs.get("T",0.)
+    if submode is None:
+        if mode=="ED" and T>0.: return kwargs # the exact sum
+        if any(k in kwargs for k in KPM_KEYWORDS): return kwargs
+        reason = ("the default submode='KPM' gives a density per area of the "
+                  "complex plane there")
+    elif submode in HERMITIAN_ONLY: reason = HERMITIAN_ONLY[submode]
+    elif submode=="EX" and T>0.:
+        reason = "its thermal sum needs orthogonal eigenstates"
+    else: return kwargs
+    if self.hamiltonian is None: return kwargs # refused later, by name
+    from ..sectorpair import changes_charge,hermitian_beyond
+    if changes_charge(self,kwargs.get("name")): hermitian = hermitian_beyond(self)
+    else: hermitian = self.is_hermitian(self.hamiltonian)
+    if hermitian: return kwargs
+    if kwargs.get("return_poles"):
+        raise NotImplementedError("get_dynamical_correlator: submode=%r has no "
+                "poles to return for a non-Hermitian Hamiltonian: %s"
+                %(submode,reason))
+    out = {k:v for k,v in kwargs.items() if k in COMMON}
+    left = sorted(set(kwargs)-set(out))
+    out["submode"] = "CVM"
+    warnings.warn("get_dynamical_correlator: the Hamiltonian is not Hermitian "
+            "and %s, so submode='CVM', the resolvent at each frequency, is "
+            "used instead%s"%(reason if submode is None
+                              else "submode=%r has no version for it (%s)"
+                              %(submode,reason),
+            "" if not left else ", without the keyword(s) "+", ".join(left)),
+            RuntimeWarning,stacklevel=3)
+    return out
 
 
 def dynamical_correlator_cvm_explicit(self,name=None,

@@ -83,6 +83,12 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     # get_excited_states_dmrg's own default actually was, so this fix
     # doesn't change default behavior, only lets a caller-supplied
     # scale= finally take effect.
+    if _every_level(self,nex):
+        # the search for the levels of a non-Hermitian H wants a larger space
+        # than their number, and the sum over all of them is the resolvent
+        from .nonhermitian.dynamics import dynamical_correlator_non_hermitian
+        return dynamical_correlator_non_hermitian(self,
+                name=operatornames.str2MO(self,name,i=i,j=j),es=es,delta=delta)
     esex,wsex = get_cached_excited_states(self,n=nex,scale=scale,**kwargs)
     kept = self._dcex_excited_cache[2] # what depends on the basis and H only
     # normalize name= first: a documented string ("ZZ" with i=/j=) used to
@@ -127,6 +133,17 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     es,ret = dcex(eex,c2,c1,es=es,delta=-delta) # return correlator
     return es,1j*(adv-ret)/(2.*np.pi) # return correlator
 
+
+
+def _every_level(self,nex):
+    """Whether nex takes every level, or all but one, of a non-Hermitian H on
+    an MPS backend"""
+    from .edtk.edchain import EDchain
+    from .excited import space_dimension
+    if isinstance(self,EDchain) or self.is_hermitian(self.hamiltonian):
+        return False
+    dim = space_dimension(self)
+    return dim is not None and nex>dim-2
 
 
 def _warn_missing_weight(self,A,B,d,wfa,wfb,eex,es,delta):
