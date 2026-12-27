@@ -1105,8 +1105,9 @@ def lowest_state(couplings, maxdim, cutoff, tol, max_steps):
     A uniform state does not leave a false vacuum, since the overlap of two
     uniform states vanishes: an Ising chain in a small longitudinal field ended
     in the wrong one of its two ordered states in half of the calls. Each start
-    chooses one within some 20 steps, like a coin, so STARTS random states evolve at a small bond dimension first, and the one with the
-    lowest real part goes on."""
+    chooses one within some 20 steps, like a coin, so STARTS random states
+    evolve at a small bond dimension first, and the one with the lowest real
+    part goes on."""
     unit = max(couplings.spread, 1e-300)
     gates = couplings.gates(-MAX_ANGLE / unit)
 

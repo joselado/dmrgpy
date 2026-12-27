@@ -160,20 +160,20 @@ bond = ic.vev(ic.SxC[0]*ic.SxR[0] + ic.SyC[0]*ic.SyR[0] + ic.SzC[0]*ic.SzR[0])
 The static structure factor
 $S(q)=\sum_re^{iqr}(\langle A^\dagger_0A_r\rangle-\langle A^\dagger_0\rangle\langle A_r\rangle)$,
 measured by neutrons for a spin operator, sums the correlator over all
-distances. We take the Heisenberg chain on a two-site cell, since its state at
-a finite `maxm` has a small staggered moment, which a one-site cell shows as a
-false peak at $q=\pi$:
+distances. For the spin-1 Heisenberg chain it has a finite peak at $q=\pi$, of a
+width given by the correlation length of the Haldane phase:
 
 ```python
-ic2 = infinitechain.Infinite_Spin_Chain(["1/2", "1/2"])
-h2 = 0
-for op in ("Sx", "Sy", "Sz"):
-    a, b = [ic2.get_operator(op, i) for i in (0, 1)]
-    h2 = h2 + a*b + b*ic2.get_operator(op, 0, group=1)
-ic2.set_hamiltonian(h2)
+ic1 = infinitechain.Infinite_Spin_Chain(["1"])
+ic1.set_hamiltonian(ic1.SxC[0]*ic1.SxR[0] + ic1.SyC[0]*ic1.SyR[0]
+                    + ic1.SzC[0]*ic1.SzR[0])
 qs = np.linspace(0, np.pi, 50)            # radians per site
-S = ic2.get_structure_factor("Sz", qs)
+S = ic1.get_structure_factor("Sz", qs)
 ```
+
+The state of a gapless chain at a finite `maxm`, such as spin 1/2, has a small
+staggered moment. Take a cell of two sites there, since a cell of one site shows the
+moment as a false peak at $q=\pi$.
 
 With `"C"` on a fermionic chain it is the occupation $n(-q)$ of the
 momentum $-q$. `get_rdm(i, n)` gives the reduced density matrix of the `n`
