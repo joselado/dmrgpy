@@ -393,7 +393,9 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0,
             if j < ns: # (n - 1)/2 and c^dag_up c^dag_dn
                 ops["s%d_etaz" % j] = 0.5*(number(c[j]) - np.eye(dim))
                 ops["s%d_eta+" % j] = c[j][1].T @ c[j][-1].T
-                shift.update({"s%d_etaz" % j: (0, 0), "s%d_eta+" % j: (2, 0)})
+                # with a pairing the charge is known modulo two
+                shift.update({"s%d_etaz" % j: (0, 0),
+                              "s%d_eta+" % j: (0 if cmod else 2, 0)})
     elif model.levels is None:
         Sz, Sp = S[i]
         one = np.eye(dim)
@@ -529,12 +531,12 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
                pairs=ns_.spin_pairs(prefixes, sfx) or None)
     zs = [0.0] if model.hand is not None else [
         (model.z + x) % 1.0 for x in twists(nz)]
-    if model.gap > 0.0:
-        return _gapped_spectra(model, es, labels, prefixes, zs, run, T, b,
+    if model.gap > 0.0 and T == 0.0: # at T > 0 the kernel of a metal
+        return _gapped_spectra(model, es, labels, prefixes, zs, run, b,
                                omega0, keep, kind, delta_sub, charge, n_tail)
     if delta_sub is not None:
         raise ValueError("delta_sub is the width of the lines below a gap, "
-                         "and a lead of this chain is normal")
+                         "at T = 0 with every lead superconducting")
     res = [exact_poles(model, z, keep=keep, **run) for z in zs]
     cut_ratio = ns_._worst_cut(r.cut_ratio for r in res)
     ns_._warn_cut(cut_ratio, keep, "get_spin_spectrum", stacklevel=4)
@@ -609,25 +611,21 @@ def rotate_pairs(model, labels, *dicts):
                 d[i, j] = v
 
 
-def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
+def _gapped_spectra(model, es, labels, prefixes, zs, run, b, omega0, keep,
                     kind, delta_sub, charge, n_tail):
-    """spin_spectra on superconducting leads, as
+    """spin_spectra on superconducting leads at T = 0, as
     nrgpairing.gapped_spin_spectrum: a line between two bound states, and a
     continuum in the energy of its quasiparticle above the smallest gap."""
     from .. import nrgpairing as np_
     ns_, gap = nrgspectral, model.gap
-    if T != 0.0:
-        raise ValueError("the spin spectrum with a gap is at T = 0, got T = "
-                         "%r" % (T,))
-    if charge:
-        raise ValueError("charge=True needs a normal lead: with a gap the "
-                         "pair operator mixes with the condensate")
+    sfx = ns_.ETA if charge else ns_.SPIN
     if np.ptp(np.abs(model.delta)) > ns_.GAP_EDGE*gap:
         # each lead keeps a parity of its own, and the shells are labelled by
         # that of all: the lowest quasiparticle of one lead would set the edge
         # of the spin on the other
         raise NotImplementedError(
-            "get_spin_spectrum needs leads with one size of the gap, got %s"
+            "get_spin_spectrum at T = 0 needs leads with one size of the gap, "
+            "got %s; T > 0 takes any"
             % (np.abs(model.delta),))
     run = dict(run, stop_omega=np_.STOP_GAP*gap)
     if model.hand is None and n_tail is None:
@@ -639,11 +637,12 @@ def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
     def average(k):
         res = [exact_poles(model, z, keep=k, **run) for z in zs]
         views = [{(i, j): ((r, name[i]) if i == j else
-                           (ns_._PairView(r, name[i], name[j]), ""))
+                           (ns_._PairView(r, name[i], name[j], sfx), ""))
                   for i, j in pairs} for r in res]
         per = [np_._gapped_spin_curves(es, v, gap, kind, b, omega0,
                                        delta_sub, field=not model.symmetric,
-                                       smod=4 if any(model.E) else None)
+                                       smod=4 if any(model.E) else None,
+                                       sfx=sfx)
                for v in views]
         out = {p: {c: np.mean([x[0][p, c] for x in per], axis=0)
                    for c in ("zz", "pm", "mp", "total")} for p in pairs}
@@ -675,15 +674,19 @@ def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
     static, curie, elastic = {}, {}, {}
     for p in pairs:
         v = [x[p][0] for x in views]
-        static[p], curie[p] = ns_._static(v, views[0][p][1], 0.0,
+        static[p], curie[p] = ns_._static(v, views[0][p][1], 0.0, sfx,
                                           stacklevel=6, warn=p[0] == p[1])
-        elastic[p] = ns_._elastic(v, views[0][p][1])
-    rotate_pairs(model, labels, curves, static, curie, elastic)
+        elastic[p] = ns_._elastic(v, views[0][p][1], sfx)
+    if not charge:
+        rotate_pairs(model, labels, curves, static, curie, elastic)
     info = dict(results=res, z=zs, static=static, curie=curie,
                 elastic=elastic, kind=kind, background=back, Delta=gap,
                 keep_change=change, half_rules=max(
                     ns_._spin_half_check(res),
                     ns_._cross_half_check(res) if len(labels) > 1 else 0.0))
+    if charge: # the pair amplitude of each level
+        info["means"] = {i: float(np.mean([r.means[name[i] + sfx[1]]
+                                           for r in res])) for i in labels}
     for key in ("E_sub", "E_parity", "edge", "edges", "subgap"):
         info[key] = [p[1][key] for p in per]
     return es, curves, info

@@ -2288,9 +2288,13 @@ def get_spin_spectrum(fc, es, spins=None, T=0.0, charge=False, **kwargs):
     metalnrg.KEEP_TOL. With a DM vector the spectra of two different spins
     are complex, those of S_i^dagger and S_j in the axes of fc. On superconducting leads, with one size of the gap, the
     spectrum is that of
-    nrgpairing.gapped_spin_spectrum, at T = 0: info["subgap"] holds the
+    nrgpairing.gapped_spin_spectrum at T = 0: info["subgap"] holds the
     lines between bound states, drawn with the half width delta_sub when it
-    is given, and info["edges"] where each continuum begins."""
+    is given, and info["edges"] where each continuum begins, and with charge
+    info["means"] the mean of c^dag_up c^dag_dn. At T > 0, where the gaps may
+    differ, a curve with a gap has the broadening of a metal, b of the
+    energy, which smears the edges and the lines; static, curie and elastic
+    do not depend on it."""
     from .ysrtk import metalnrg
     return metalnrg.spin_spectra(fc, es, spins=spins, T=T, charge=charge,
                                  **kwargs)

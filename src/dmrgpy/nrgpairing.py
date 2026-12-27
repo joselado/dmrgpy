@@ -1636,13 +1636,16 @@ def _spin_threshold(e, ground, step, gap, tol, smod=None):
 
 
 def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub,
-                        field=False, smod=None):
+                        field=False, smod=None, sfx=nrgspectral.SPIN):
     """The curves {(pair, component): A} of the results views ({pair:
     (result, prefix)}) of one chain of gapped_spin_spectrum, component zz,
     pm, mp or total, and the record of the chain: E_parity, E_sub, edge,
     edges, subgap and background. field: whether the spins are in a field,
     where each component has a threshold of its own (the labels are then
-    (Q, 2S^z), with 2S^z modulo smod)."""
+    (Q, 2S^z), with 2S^z modulo smod). sfx names the pseudospin, ETA for a
+    charge, which leaves S^z as it is."""
+    steps = SPIN_STEP if tuple(sfx) == nrgspectral.SPIN else dict.fromkeys(
+        SPIN_STEP, 0)
     r = next(iter(views.values()))[0]
     e = r.levels[-1]
     low = {0: np.inf, 1: np.inf} # the lowest state of each parity
@@ -1656,23 +1659,23 @@ def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub,
     w0 = float(r.omega_n[-1]) if omega0 is None else omega0
     if field:
         reach = {m: _spin_threshold(e, ground, m, gap, cut, smod)
-                 for m in SPIN_STEP.values()}
+                 for m in steps.values()}
     else:
         lev = np.sort(np.concatenate([v for lab, v in e.items()
                                       if lab[1] % 2 == ground]))
-        reach = {m: (Es, lev) for m in SPIN_STEP.values()}
+        reach = {m: (Es, lev) for m in steps.values()}
     curves, sub, loose, top = {}, {}, 0.0, 1e-300
     for comp, (om, wt, _) in {
             (p, c): x for p, (v, pre) in views.items()
-            for c, x in nrgspectral._spin_poles(v, pre, kind,
-                                                False).items()}.items():
+            for c, x in nrgspectral._spin_poles(v, pre, kind, False,
+                                                sfx).items()}.items():
         far = np.abs(om) >= cut # the elastic weight is in info
         om, wt = om[far], wt[far]
         A, stray = np.zeros(len(es)), 0.0
         near = np.zeros(len(om), dtype=bool)
         for s in (1.0, -1.0): # each side in the energy of its quasiparticle
             # a pole at -w is the adjoint operator at w
-            Ec, lev = reach[int(s)*SPIN_STEP[comp[1]]]
+            Ec, lev = reach[int(s)*steps[comp[1]]]
             below = (Ec + gap)*(1.0 - nrgspectral.GAP_EDGE)
             sel = (np.sign(om) == s) & (np.abs(om) >= below)
             x = np.maximum(np.abs(om[sel]) - Ec, gap)
@@ -1696,7 +1699,7 @@ def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub,
     for p in views:
         curves[p, "total"] = curves[p, "zz"] + 0.5*(curves[p, "pm"]
                                                     + curves[p, "mp"])
-    edges = {c: reach[m][0] + gap for c, m in SPIN_STEP.items()}
+    edges = {c: reach[m][0] + gap for c, m in steps.items()}
     edges["total"] = min(edges.values())
     return curves, dict(E_parity=low[1] - low[0], E_sub=Es, edge=edge,
                         edges=edges, subgap=sub, background=loose/top)

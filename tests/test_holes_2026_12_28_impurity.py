@@ -98,6 +98,39 @@ def test_the_exact_nrg_with_spin_orbit_coupling_against_dense_ed(case):
         < 1e-10*np.max(np.abs(ref))
 
 
+@pytest.mark.parametrize("Delta, T", [(0.0, 0.11), ([0.2, 0.2], 0.0),
+                                      ([0.2, -0.1], 0.11)])
+def test_spin_spectra_with_spin_orbit_coupling_against_dense_ed(Delta, T):
+    """The static susceptibilities of two spins with a DM coupling between
+    them: those of two different spins are complex"""
+    e, h = BY_HAND[0][:1], BY_HAND[1][:0]
+    fc = ysr.spin_chain_on_metal(2, 1, site=[0, 1], JK=[0.6, 0.9], Js=0.3,
+                                 S=["1", "1/2"], E=[0.15, 0.0], DM=0.25,
+                                 B=0.05, Delta=Delta, wilson=(e, h), **METAL)
+    E, rotated = _dense_states(fc)
+    if T:
+        p = np.exp(-E/T)/np.sum(np.exp(-E/T))
+    else:
+        assert E[1] > 1e-3
+        p = np.where(np.arange(len(E)) == 0, 1.0, 0.0)
+    de = E[:, None] - E[None]
+    same = np.abs(de) < 1e-9
+    w = np.where(same, p[None]/T if T else 0.0,
+                 (p[None] - p[:, None])/np.where(same, 1, de))
+    ops = [dict(zz=rotated(fc.Sz[q]), pm=rotated(fc.Sx[q] + 1j*fc.Sy[q]))
+           for q in fc.spin_sites]
+    info = ysr.get_spin_spectrum(fc, [0.1, 0.4], T=T, nz=1, keep=None)[2]
+    for i, j in info["static"]:
+        for c in ("zz", "pm"):
+            a, b = ops[i][c], ops[j][c]
+            ref = np.sum(w*a.conj()*b)
+            if T:
+                ref -= (np.sum(p*np.diag(a).conj())*np.sum(p*np.diag(b)))/T
+            assert info["static"][(i, j)][c] == pytest.approx(
+                ref, rel=8e-3 if T else 1e-7, abs=1e-3 if T else 1e-8)
+    assert abs(np.imag(info["static"][0, 1]["pm"])) > 0.05
+
+
 @pytest.mark.parametrize("kw", [dict(DM=0.25, B=0.05), dict(E=[0.15, 0.0])])
 def test_thermodynamics_with_spin_orbit_coupling_against_dense_ed(kw):
     """The whole system minus the metal alone, with every state kept"""
@@ -122,6 +155,40 @@ def test_thermodynamics_with_spin_orbit_coupling_against_dense_ed(kw):
         m2 = np.sum(p*np.sum(np.abs(m)**2, axis=0)) - abs(
             np.sum(p*np.diag(m)))**2 - np.sum(f*(1 - f))
         assert r["Tchi_imp"][-1] == pytest.approx(m2, abs=1e-9)
+
+
+def test_the_spin_on_a_superconductor_at_low_temperature():
+    """With states cut, the static susceptibility of a screened spin below
+    the energy of its first excitation is that of T = 0, which is summed
+    from other poles"""
+    fc = ysr.kondo_chain(4, J=0.8, Delta=0.05, Lambda=4.0, mesh="zp",
+                         itensor_version="python")
+    a, b = (ysr.get_spin_spectrum(fc, [0.1], nz=1, keep=200, T=T)[2]
+            for T in (0.0, 0.002))
+    assert min(a["E_sub"]) > 0.02
+    assert b["static"][0, 0]["zz"] == pytest.approx(
+        a["static"][0, 0]["zz"], rel=0.01)
+
+
+@pytest.mark.parametrize("B", [0.0, 0.05])
+def test_the_charge_of_a_level_on_a_superconductor_against_dense_ed(B):
+    """The static susceptibilities of (n - 1)/2 and of c^dag_up c^dag_dn,
+    whose mean is the pair amplitude of the level"""
+    fc = ysr.anderson_spin_chain(1, 3, site=[0], ed=-0.2, U=0.5, tD=0.35, B=B,
+                                 Delta=0.2, wilson=BY_HAND, **METAL)
+    info = ysr.get_spin_spectrum(fc, [0.1, 0.4], nz=1, keep=None,
+                                 charge=True)[2]
+    E, rotated = _dense_states(fc)
+    assert E[1] > 1e-3
+    q = fc.spin_sites[0]
+    ops = dict(zz=rotated(0.5*(fc.Nup[q] + fc.Ndn[q])),
+               pm=rotated(fc.Cdagup[q]*fc.Cdagdn[q]))
+    for c, a in ops.items():
+        ref = np.sum((abs(a[1:, 0])**2 + abs(a[0, 1:])**2)/E[1:])
+        assert info["static"][0, 0][c] == pytest.approx(ref, abs=1e-8)
+    assert abs(info["means"][0]) == pytest.approx(abs(ops["pm"][0, 0]),
+                                                  abs=1e-8)
+    assert abs(ops["pm"][0, 0]) > 0.05
 
 
 def test_the_nrg_does_not_answer_for_another_hamiltonian():
