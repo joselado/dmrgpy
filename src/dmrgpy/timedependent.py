@@ -182,7 +182,7 @@ def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
         out = evolution_dmrg_DC(self,name=name,**kwargs)
         ends,self._quench_ends = self._quench_ends,None
         if ends is not None and _check:
-            _check_evolution(self,self.hamiltonian,ends[0],ends[1],
+            _check_evolution(self,symbolic(self.hamiltonian),ends[0],ends[1],
                              kwargs["nt"],kwargs["dt"],"evolution_DC")
         return out
     if mode=="ED": 

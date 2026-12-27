@@ -272,26 +272,25 @@ def test_switching_to_the_python_backend_keeps_the_sector():
     assert fc.vev(number).real == pytest.approx(nf, abs=1e-8)
 
 
-def test_dense_only_algorithms_refuse_instead_of_aborting():
+def test_tebd_in_a_sector_takes_tdvp():
     """TEBD assembles tensors by hand (bond gates summed before their
-    fluxes agree). Under QN indices ITensor does not fail cleanly there --
-    it calls abort() -- so it must refuse up front. TDVP, the default time-evolution method, does work."""
-    n = 6
-    sc, h, _ = heisenberg_chain(n)
+    fluxes agree). Under QN indices ITensor calls abort() there, so the
+    call takes TDVP, with a warning."""
+    sc, h, _ = heisenberg_chain(6)
     sc.set_hamiltonian(h)
     sc.set_conserved_sector(Sz=0)
-    sc.gs_energy()
 
-    sc.tevol_method = "TEBD"
-    with pytest.raises(ValueError, match="conserved-sector mode"):
-        sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]), submode="TD",
-                                    es=np.linspace(-1.0, 3.0, 8))
-
+    def curve():
+        return sc.get_dynamical_correlator(
+            name=(sc.Sz[0], sc.Sz[0]), submode="TD", nt=100, dt=0.05,
+            es=np.linspace(-1.0, 3.0, 8))[1]
     sc.tevol_method = "TDVP"
-    _, spectrum = sc.get_dynamical_correlator(name=(sc.Sz[0], sc.Sz[0]),
-                                              submode="TD", nt=50,
-                                              es=np.linspace(-1.0, 3.0, 8))
-    assert np.all(np.isfinite(spectrum))
+    reference = curve()
+    sc.tevol_method = "TEBD"
+    with pytest.warns(RuntimeWarning, match="TEBD"):
+        out = curve()
+    assert np.max(np.abs(reference)) > 0.05
+    assert np.max(np.abs(out - reference)) < 1e-6
 
 
 def test_sector_survives_a_clone():

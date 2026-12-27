@@ -348,3 +348,17 @@ def test_imaginary_time_of_a_start_in_three_charge_sectors(version):
     exact = np.sum(np.sort(lev)[:3])
     right = abs(e - exact) < 1e-3 and abs(c - 3) < 1e-3
     assert right or any("evolve_imaginary_time" in str(x.message) for x in w)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_correlator_in_time_of_a_hamiltonian_given_as_an_mpo(version):
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=version)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + 0.7*sc.Sz[i]*sc.Sz[i+1]
+            for i in range(3)) + 0.3*sc.Sx[0]
+    out = []
+    for H in (h, sc.toMPO(h)):
+        sc.set_hamiltonian(H)
+        out.append(timedependent.evolution_DC(
+            sc, name=(sc.Sz[1], sc.Sz[1]), nt=8, dt=0.1)[1])
+    assert np.max(np.abs(out[0] - out[0][0])) > 1e-3
+    assert np.max(np.abs(out[1] - out[0])) < 1e-6

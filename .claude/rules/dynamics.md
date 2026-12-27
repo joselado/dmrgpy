@@ -133,8 +133,9 @@ below.
   `::test_biorthogonal_evolution_with_loss`).
 - `tevol_method="AUTO"` goes straight to TDVP on v3 in a conserved sector,
   since `tebd.h` has no gates on quantum-number indices; `"TEBD"` by name
-  still raises there
-  (`test_audit_2026_12_23_cpp10.py::test_auto_integrator_in_a_sector`).
+  takes TDVP there too, with a warning, since 2026-12-27
+  (`test_audit_2026_12_23_cpp10.py::test_auto_integrator_in_a_sector`,
+  `test_sector_conservation.py::test_tebd_in_a_sector_takes_tdvp`).
 - A v3 TEBD gate goes through `tebd.h`'s `exact_bond_gate`, the trace as an
   exact phase and the rest by scaling and squaring; do NOT call a bare
   `BondGate` on a bond matrix, whose Taylor series fails once its norm times
