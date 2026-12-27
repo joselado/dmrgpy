@@ -531,25 +531,114 @@ _EPS = float(np.finfo(np.float64).eps)
 # The largest scale the stops of the local solves are relative to, inside
 # stop_scale_cap(), or None
 _SCALE_CAP = None
+# Whether the sweeps inside stop_scale_cap() take _LargeTermBases
+_LARGE_TERMS = False
 
 
 @contextmanager
-def stop_scale_cap(cap):
+def stop_scale_cap(cap, large_terms=False):
     """The local solves inside stop relative to at most cap (None: no
     limit). The diagonal of H holds large terms that no level feels, such as
     a penalty P (Sz-m)^2, and a residual of 1e-8 P is far from an eigenstate:
     at P = 1e7 next to couplings of 1 the excited levels of six spins were up
-    to 0.11 off, with sweeps that no longer moved."""
-    global _SCALE_CAP
-    old, _SCALE_CAP = _SCALE_CAP, cap
+    to 0.11 off, with sweeps that no longer moved. large_terms says that H
+    has such terms (_LargeTermBases)."""
+    global _SCALE_CAP, _LARGE_TERMS
+    old = _SCALE_CAP, _LARGE_TERMS
+    _SCALE_CAP, _LARGE_TERMS = cap, large_terms
     try:
         yield
     finally:
-        _SCALE_CAP = old
+        _SCALE_CAP, _LARGE_TERMS = old
 
 
 def _capped(scale):
     return scale if _SCALE_CAP is None else min(scale, _SCALE_CAP)
+
+
+class _LargeTermBases:
+    """Bond bases in which the large diagonal terms of H are diagonal.
+
+    The local solves take the diagonal of H_eff for its large part. This is
+    true when every bond state has one value of the charge that a penalty P
+    (Q-q)^2 fixes, as when the low states have one value of Q. With P Sz^2 on
+    an odd number of spins 1/2 both Sz = 1/2 and -1/2 pay the same, a
+    transverse field joins them, and the Schmidt states mix values of Q: P was
+    in the off-diagonal elements, and the levels of seven spins at P = 1e4 were
+    up to 0.2 off, with a warning. A bond basis is free, so after each split it
+    is turned to the eigenvectors of one combination of the block operators of
+    H, each with the weight of its partner on the other side."""
+
+    def __init__(self, H):
+        n, rng = H.length(), np.random.RandomState(5)
+        ws = []
+        for i in range(1, n + 1):
+            W, l, r = H.A(i), _link_at(H, i, i - 1), _link_at(H, i, i + 1)
+            s = [x for x in W.inds if x not in (l, r)]
+            order = ([l] if l is not None else []) + s + ([r] if r is not None else [])
+            ws.append(np.asarray(bk.to_host(W.transpose_to(order))).reshape(
+                l.dim if l is not None else 1, -1, r.dim if r is not None else 1))
+
+        def weights(G): # a random vector times the root of the Gram matrix
+            w, v = np.linalg.eigh((G + G.conj().T)/2)
+            root = (v*np.sqrt(np.maximum(w, 0)))@v.conj().T
+            return bk.asarray(rng.normal(size=len(w))@root)
+        self.coefs = {}
+        G = np.ones((1, 1))
+        for i in range(1, n): # the operators of the sites up to i
+            W = ws[i - 1]
+            G = np.einsum("asr,ast->rt", W.conj(), np.einsum("ab,bst->ast", G, W))
+            G = G/np.trace(G).real
+            self.coefs["right", i + 1] = weights(G)
+        G = np.ones((1, 1))
+        for i in range(n, 1, -1): # and of those from i on
+            W = ws[i - 1]
+            G = np.einsum("rsa,tsa->rt", W.conj(), np.einsum("tsb,ab->tsa", W, G))
+            G = G/np.trace(G).real
+            self.coefs["left", i - 1] = weights(G)
+
+    def turn(self, psi, i, env, side, block=None):
+        """Turn the bond of site i next to the environment env of its side
+        ("left" holds the sites up to i, "right" those from i on), in psi, in
+        env and in the center block next to it, when given. Returns env, or
+        (env, block)."""
+        xp = bk.xp()
+        E, bra = env
+        near = i + 1 if side == "left" else i - 1
+        ket = _link_at(psi, i, near)
+        a = next(x for x in E.inds if x not in (ket, bra))
+        T = E.transpose_to([ket, a, bra])
+        M = xp.einsum("lar,a->rl", T, self.coefs[side, i])
+        V = xp.linalg.eigh((M + M.conj().T)/2)[1]
+
+        def on_link(A, V):
+            rest = [x for x in A.inds if x != ket]
+            m = A.transpose_to(rest + [ket])
+            return ITensor(tuple(rest) + (ket,),
+                           (m.reshape(-1, ket.dim)@V).reshape(m.shape))
+        psi.set_A(i, on_link(psi.A(i), V))
+        psi.set_A(near, on_link(psi.A(near), V.conj()))
+        # one bond at a time: the three at once are a loop over D^4 elements
+        T = xp.einsum("lk,lar->kar", V, T)@V.conj()
+        env = ITensor((ket, a, bra), T), bra
+        return env if block is None else (env, on_link(block, V.conj()))
+
+
+def _bases_for(H):
+    """The _LargeTermBases of H inside stop_scale_cap(large_terms=True)"""
+    return _LargeTermBases(H) if _LARGE_TERMS and H.length() > 1 else None
+
+
+def _right_environments(H, psi, bases):
+    """_all_right_environments, with the bonds of psi turned by bases"""
+    if bases is None:
+        return _all_right_environments(H, psi)
+    n = psi.length()
+    env = {n + 1: (None, None)}
+    for i in range(n, 1, -1):
+        env[i] = bases.turn(psi, i, _extend_right(*env[i + 1], H, psi, i),
+                            "right")
+    return env
 
 
 def _heff_diagonal(L, Lbra, H, i, R, Rbra, order_in):
@@ -855,7 +944,7 @@ def _apply_local_update(ket, i, theta, cutoff, maxdim, direction,
 
 def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
                     noise=0.0, penalty=None, record=None, envs=None,
-                    shift=0.0):
+                    shift=0.0, bases=None):
     """One full right-then-left two-site ground-state sweep against a
     fixed H, mutating psi in place. Returns the last local bond's
     eigenvalue (dmrg()'s own returned-`energy` convention -- see its
@@ -876,7 +965,7 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
     links are other Index objects. The caller passes the same dict only
     while H, the penalty and psi stay as the last sweep left them, as
     dmrg() does (100-site Heisenberg chain at maxm 64: 7.75 s to 7.23 s
-    for the solve)."""
+    for the solve). bases is the _LargeTermBases of H, or None."""
     n = psi.length()
     energy = None
 
@@ -884,7 +973,7 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
         right_env = envs.pop("right")
         pright = envs.pop("pright", None)
     else:
-        right_env = _all_right_environments(H, psi)
+        right_env = _right_environments(H, psi, bases)
         pright = None
     left_env = {0: (None, None)}
     if penalty is not None:
@@ -905,6 +994,8 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
         if record is not None:
             record.append((energy, float(spec.truncerr)))
         left_env[i] = _extend_left(L, Lbra, H, psi, i)
+        if bases is not None:
+            left_env[i] = bases.turn(psi, i, left_env[i], "left")
         if penalty is not None:
             pleft[i] = _extend_left(pleft[i - 1][0], pleft[i - 1][1],
                                     penalty, psi, i)
@@ -926,6 +1017,8 @@ def _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, niter_floor=None,
         if record is not None:
             record.append((energy, float(spec.truncerr)))
         right_env[i + 1] = _extend_right(R, Rbra, H, psi, i + 1)
+        if bases is not None:
+            right_env[i + 1] = bases.turn(psi, i + 1, right_env[i + 1], "right")
         if penalty is not None:
             pright[i + 1] = _extend_right(pright[i + 2][0], pright[i + 2][1],
                                           penalty, psi, i + 1)
@@ -1031,7 +1124,7 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
     energy = None
     # the right environments one sweep leaves for the next (see
     # _dmrg_one_sweep): H, the penalty and psi are fixed between sweeps here
-    envs = {}
+    envs, bases = {}, _bases_for(H)
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
         floor = niter_floor
@@ -1043,7 +1136,7 @@ def dmrg(psi, H, sweeps, quiet=True, niter_floor=None, noisy_start=True,
         energy = _dmrg_one_sweep(psi, H, maxdim, cutoff, niter, floor,
                                  noise if noisy_start and sweep_i == 0 else 0.0,
                                  penalty, record=bonds, envs=envs,
-                                 shift=shift)
+                                 shift=shift, bases=bases)
         if record is not None and bonds:
             record.append(sweep_entry(energy, bonds, maxdim))
         if not quiet:
@@ -1520,7 +1613,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
     n = psi.length()
     k_states = len(penalty_states)
     charge_penalty = penalty
-    energy = None
+    energy, bases = None, _bases_for(H)
     schedule = _PenalizedSchedule(sweeps, stop_scale, record, slow)
     for sweep_i, maxdim, cutoff, noise, niter, budget in schedule:
         bonds = []
@@ -1538,7 +1631,7 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             # makes, so the forward half-sweep below reads (keys 3..n+1)
             # the same numbers. Only the dangling bra links have other
             # ids, and nothing contracted depends on an id's value.
-            right_env = _all_right_environments(H, psi)
+            right_env = _right_environments(H, psi, bases)
             right_ov = [_all_overlap_right(wk, psi) for wk in penalty_states]
             if charge_penalty is not None:
                 pright = _all_right_environments(charge_penalty, psi)
@@ -1561,6 +1654,8 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             _apply_local_update(psi, i, theta, cutoff, maxdim, "right",
                                    gram=_DMRG_SPLIT_GRAM)
             left_env[i] = _extend_left(L, Lbra, H, psi, i)
+            if bases is not None:
+                left_env[i] = bases.turn(psi, i, left_env[i], "left")
             if charge_penalty is not None:
                 pleft[i] = _extend_left(pleft[i - 1][0], pleft[i - 1][1],
                                         charge_penalty, psi, i)
@@ -1586,6 +1681,9 @@ def dmrg_excited(psi, H, penalty_states, weight, sweeps, quiet=True,
             _apply_local_update(psi, i, theta, cutoff, maxdim, "left",
                                    gram=_DMRG_SPLIT_GRAM)
             right_env[i + 1] = _extend_right(R, Rbra, H, psi, i + 1)
+            if bases is not None:
+                right_env[i + 1] = bases.turn(psi, i + 1, right_env[i + 1],
+                                              "right")
             if charge_penalty is not None:
                 pright[i + 1] = _extend_right(pright[i + 2][0],
                                               pright[i + 2][1],

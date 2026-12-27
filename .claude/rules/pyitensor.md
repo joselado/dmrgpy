@@ -23,6 +23,7 @@ paths:
   - "tests/test_audit_2026_12_23_levels18.py"
   - "tests/test_audit_2026_12_23_mpo19.py"
   - "tests/test_holes_2026_12_24.py"
+  - "tests/test_audit_2026_12_27_py.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -935,6 +936,16 @@ absolute coefficient and does not need it
 (`test_holes_2026_12_27_core.py::test_levels_under_a_large_penalty`,
 `::test_couplings_next_to_a_penalty_are_in_the_operator`).
 
+A site of more than four levels, or an operator of norm above `LARGE_NORM`,
+takes the rules of the cutoff once more with every term times the norms of its
+site operators, the terms of one site summed first, and with the terms on one
+site (`mpobuilder._large_site_ratio`). X^6 on 40 levels moves something and has
+the norm 1e6, so `_moving_ratio` is 1 there, and 0.05 Sz_i Sz_j or a field on
+another spin was cut out of the operator. Do NOT read the coefficients alone for
+such a chain. The bond dimension of plain chains, with couplings of long range
+too, is the same with it
+(`test_audit_2026_12_27_py.py::test_weak_terms_next_to_a_power_of_a_boson_are_in_the_operator`).
+
 The weight on the overlap with the states found before is at most ten times that
 scale too (`Chain.excited_states`, `first`), since a weight that follows the
 penalty slows the sweeps down: 1.6e-2 off at P = 4e3. A solve that ends in a state
@@ -950,6 +961,31 @@ and the lower one is kept (`Chain._low_superposition`,
 `sector.low_product_states`). The variance cannot replace this, since the states
 that skip a level are exact
 (`::test_no_level_is_skipped_between_the_blocks_of_a_penalty`).
+
+Whether a term moves something is read from the product of its operators on each
+site (`mpobuilder.term_moves`), not from their names: `Cdag[i]*C[i]` is a density.
+A penalty written with it set the scale of the stops itself, and the levels at
+P = 1e6 were up to 2e-4 off with no warning
+(`::test_levels_under_a_penalty_written_with_cdag_c`).
+
+The state-averaged solve of a stiff H starts from the same low states, a random
+sum of the lowest n + `nguard` of them (`Chain.excited_states_sa`). A random start
+kept one of the two blocks in 33 of 60 solves of six spins with 1e6
+(Sz_0 + Sz_5)^2, and the levels were up to 0.9 off with a warning. Its local solves
+have the same cap of the stops (`sadmrg._block_davidson`)
+(`test_audit_2026_12_27_py.py::test_levels_under_a_large_penalty`).
+
+The Davidson steps take the diagonal of H_eff for its large part. When two values
+of a penalized charge pay the same and H joins them (P Sz^2 on an odd number of
+spins 1/2 in a transverse field), the Schmidt states mix values of the charge on
+one side, and P is then off the diagonal: the ground state of seven spins was 4e-2
+off at P = 1e4, and the levels up to 0.2, with a warning. So every sweep of a stiff
+H turns each new bond to a basis where its large diagonal terms are diagonal
+(`dmrg._LargeTermBases`), which changes the gauge of the state and nothing else. It
+runs outside a sector, where the bases are those of the charges already. Do NOT
+raise the number of steps instead. v3 has no such turn and stays 5e-2 off at
+P = 1e6, with a warning
+(`::test_ground_state_with_two_values_of_a_penalized_charge`).
 
 State-averaged DMRG in a sector where H conserves one more charge looks for a
 missed level after the solve (`Chain._missed_level`) and goes on from the sum
