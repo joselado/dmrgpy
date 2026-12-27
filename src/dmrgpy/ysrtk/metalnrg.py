@@ -22,6 +22,7 @@ their hopping (nrgspectral.merge_chains), with a cut after each, so every
 site costs the four states it costs with one chain.
 """
 
+import copy
 import warnings
 
 import numpy as np
@@ -608,25 +609,80 @@ def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
     return es, curves, info
 
 
-def shell_rows(model, z, n, keep, beta_bar):
-    """The rows of nrgspectral._shell_thermo of model (a Metal) at the twist
-    z, with n sites per channel"""
+def shell_reader(model, z, n, keep):
+    """The shells of model (a Metal) at the twist z, with n sites per
+    channel, as a nrgspectral._ShellReader"""
     chains, eps, t, chan, _, _, paired = paired_chains(model, n, z)
     start = start_shell(model, [e[0] for e, _ in chains],
                         omega=model.omega(chains))
     su2 = getattr(start, "Sp", None) is not None
     if su2:
         start = nrgsu2.multiplets.__wrapped__(start)
-    return nrgspectral._shell_thermo(
-        start, chains, eps, t, chan, keep, beta_bar, su2=su2,
+    return nrgspectral._ShellReader(
+        start, chains, eps, t, chan, keep, su2=su2,
         step="pair" if chan is None else "interleaved",
         delta=paired.get("delta"), gaps=np.abs(model.delta))
 
 
-def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=1.5):
+def shell_rows(model, z, n, keep, beta_bar):
+    """The rows of shell_reader, every shell at omega_N/beta_bar"""
+    return shell_reader(model, z, n, keep).rows(beta_bar)
+
+
+def isolated(model):
+    """The impurity of model without the metal: a function of T that gives
+    its entropy, the variance of its S^z and its specific heat"""
+    alone = copy.copy(model)
+    alone.delta = [0.0]*model.K
+    if model.levels is None:
+        alone.J = [0.0]*len(model.J)
+    else:
+        alone.levels = [(ed, U, 0.0) for ed, U, _ in model.levels]
+    E = start_shell(alone, [0.0]*model.K).E # with K empty Wilson sites
+    e = np.concatenate([np.ravel(v) for v in E.values()])
+    sz = np.concatenate([np.full(np.size(v), 0.5*lab[1])
+                         for lab, v in E.items()])
+    e = e - np.min(e)
+
+    def values(T):
+        x = e/T
+        p = np.exp(-x)
+        Z = np.sum(p)
+        p = p/Z
+        return (np.log(Z) + p @ x - model.K*np.log(4.0),
+                p @ sz**2 - (p @ sz)**2 - model.K/8.0,
+                p @ x**2 - (p @ x)**2)
+    return values
+
+
+MESH_TOL = 0.02 # the error of the shells of a finite chain, in units of k_B,
+# above which thermodynamics warns
+
+
+def default_beta_bar(model):
+    """omega_N/T of the shell that carries the temperature T: 1.5, and more
+    below Lambda = 2.8, where the states cut enter C_imp (on a resonant
+    level at Lambda = 2 and keep 800, 0.033 off with 1.5 and 0.002 with 2.1).
+    More at a larger Lambda leaves the levels of the finite shell in the
+    curve."""
+    if model.hand is not None:
+        return 1.5
+    return max(1.5, 3.0*np.sqrt(2.0)/min(L for _, L, _ in model.bands))
+
+
+def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
     """The body of ysr.get_impurity_thermodynamics: the shells of
-    nrgspectral.channel_thermo on the start shell of a Metal, read at the
-    temperatures Ts and averaged over the twists."""
+    nrgspectral.channel_thermo on the start shell of a Metal, joined in
+    ln T on top of the isolated impurity (nrgspectral._ShellReader.curve) and
+    averaged over the twists.
+
+    The curve at beta_bar/sqrt(2) puts every temperature on shorter shells
+    and moves the points between which it is interpolated, so the change
+    between the two is the error of the finite shells: on a resonant level
+    within a factor 2.5 of the true one wherever that is above 0.02, for
+    Lambda = 2 to 4 and one to four twists. It holds the states cut too,
+    which cut_entropy and cut_heat measure, so twice those are taken off
+    it."""
     from ..nrgthermo import _warn_cut_entropy, _warn_cut_heat
     model = Metal(fc)
     Ts = np.atleast_1d(np.asarray(Ts, dtype=float))
@@ -634,41 +690,70 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=1.5):
         raise ValueError("the temperatures must be positive")
     if model.hand is not None and nz != 1:
         raise ValueError("a chain given by hand has one mesh: nz=1")
+    if beta_bar is None:
+        beta_bar = default_beta_bar(model)
+    short = beta_bar/np.sqrt(2.0)
     n = model.n
     if model.hand is None: # two periods of the shells below the lowest T
         for D, L, _ in model.bands:
-            n = max(n, 6 + int(np.ceil(2.0*np.log(D/(beta_bar*np.min(Ts)))
+            n = max(n, 6 + int(np.ceil(2.0*np.log(D/(short*np.min(Ts)))
                                        /np.log(L))))
-    period, rows = 2*model.K, []
+    period = 2*model.K
     zs = [0.0] if model.hand is not None else [
         (model.z + x) % 1.0 for x in twists(nz)]
+    rows, curves, near, cuts, ncuts = [], [], [], [], []
+    bare = isolated(model)
     for z in zs:
-        rows.append(shell_rows(model, z, n, keep, beta_bar))
-    worst = max(rows, key=lambda r: np.max(r["cut_entropy"]))
-    _warn_cut_entropy(worst["T"], worst["cut_entropy"], keep,
-                      "get_impurity_thermodynamics", stacklevel=4)
-    worst = max(rows, key=lambda r: np.max(r["cut_heat"]))
-    _warn_cut_heat(worst["T"], worst["cut_heat"], keep,
-                   "get_impurity_thermodynamics", stacklevel=4)
-    out = {}
-    for name in ("S_imp", "Tchi_imp", "C_imp"):
-        acc = []
-        for r in rows:
-            if len(r["T"]) < 2*period - 1:
-                raise ValueError("a chain given by hand needs %d shells for "
-                                 "a curve in T, and this one has %d"
-                                 % (2*period - 1, len(r["T"])))
-            order = np.argsort(-r["T"], kind="stable")
-            x, y = nrgspectral.shell_average(r["T"][order], r[name][order],
-                                             period)
-            if np.min(Ts) < x[-1] or np.max(Ts) > x[0]:
-                raise ValueError("the shells of this chain cover the "
-                                 "temperatures from %.3g to %.3g"
-                                 % (x[-1], x[0]))
-            acc.append(np.interp(np.log(Ts), np.log(x[::-1]), y[::-1]))
-        out[name] = np.mean(acc, axis=0)
-        out[name + "_z"] = np.array(acc)
-    return dict(out, T=Ts, results=rows)
+        r = shell_reader(model, z, n, keep)
+        om = r.scales()
+        if len(om) < 2*period - 1:
+            raise ValueError("a chain given by hand needs %d shells for "
+                             "a curve in T, and this one has %d"
+                             % (2*period - 1, len(om)))
+        lo, hi = om[-period]/beta_bar, om[period-1]/min(beta_bar, 1.5)
+        if np.min(Ts) < lo*(1 - 1e-9) or np.max(Ts) > hi*(1 + 1e-9):
+            raise ValueError("the shells of this chain cover the "
+                             "temperatures from %.3g to %.3g" % (lo, hi))
+        for bb, c, d in ((beta_bar, curves, cuts), (short, near, ncuts)):
+            x, y = r.curve(Ts, bb, period, bare)
+            c.append(x)
+            d.append(y)
+        rows.append(r.rows(beta_bar))
+    cut = np.max(cuts, axis=0)
+    _warn_cut_entropy(Ts, cut[:, 0], keep, "get_impurity_thermodynamics",
+                      stacklevel=4)
+    _warn_cut_heat(Ts, cut[:, 1], keep, "get_impurity_thermodynamics",
+                   stacklevel=4)
+    lost = 2.0*np.max(ncuts, axis=0)[:, [0, 0, 1]]
+    lost[:, 1] /= 4.0 # a moment of 1/4 goes with an entropy of ln 2
+    err = np.abs(np.mean(curves, axis=0) - np.mean(near, axis=0)) - lost
+    err = np.maximum(err, 0.0)
+    _warn_mesh(Ts, err, len(zs), model)
+    out = dict(T=Ts, results=rows, mesh_error={}, cut_entropy=cut[:, 0],
+               cut_heat=cut[:, 1])
+    for k, name in enumerate(("S_imp", "Tchi_imp", "C_imp")):
+        out[name + "_z"] = np.array([c[:, k] for c in curves])
+        out[name] = np.mean(out[name + "_z"], axis=0)
+        out["mesh_error"][name] = err[:, k]
+    return out
+
+
+def _warn_mesh(Ts, err, nz, model):
+    """The warning of the mesh_error of thermodynamics above MESH_TOL."""
+    bad = np.max(err, axis=1) > MESH_TOL
+    if not np.any(bad):
+        return
+    k = int(np.argmax(np.max(err, axis=0)))
+    warnings.warn("get_impurity_thermodynamics: the shells of a finite chain "
+                  "leave an error of about %.2g in %s (MESH_TOL %g) between "
+                  "T = %.3g and %.3g; %s"
+                  % (np.max(err), ("S_imp", "Tchi_imp", "C_imp")[k], MESH_TOL,
+                     np.min(Ts[bad]), np.max(Ts[bad]),
+                     "a chain given by hand is one mesh, whose curve "
+                     "oscillates in ln T" if model.hand is not None else
+                     "raise nz, the average over the twists of the mesh"
+                     if nz == 1 else "lower Lambda, or raise nz"),
+                  RuntimeWarning, stacklevel=4)
 
 
 def tip_contact(fc, model, imp):

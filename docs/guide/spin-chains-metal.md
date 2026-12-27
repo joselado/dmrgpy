@@ -176,7 +176,9 @@ print(didv[100]) # 0.135 at zero bias, and 0.579 with Js=0
 $\chi''_{ij}(\omega)/\pi$ for every two of them, and
 `ysr.get_impurity_thermodynamics(hc2, T)` the entropy, the moment
 $T\chi$ and the specific heat that the spins add to the metal. Both run the
-exact NRG on any chain of this page with at most two Wilson chains.
+exact NRG on any chain of this page with at most two Wilson chains. The
+thermodynamics is averaged over `nz=4` meshes. One mesh leaves an oscillation in
+$\ln T$, which `mesh_error` of the result estimates.
 
 The example is `examples/kondo/spin_dimer_two_metals`. The spectrum below
 the Kondo temperature is on

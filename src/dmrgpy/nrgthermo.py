@@ -303,16 +303,35 @@ def _step(shell, eps, t, coupling, keep, omega, need_sz, flip_symmetric):
     return new, full, e0
 
 
-FREE_CUT = 1e4 # single-particle levels kept below FREE_CUT*omega_N
+FREE_CUT = 1e4 # single-particle levels kept below FREE_CUT times the scale
+# of the shells that still read them
 
 
-def _free_chain_levels(eps, t):
+def _later_scales(t):
+    """The largest scale of the shells N, N+1, ... of a chain with the
+    hoppings t, for N = 0..n-1: the hopping before the site N, where a zero
+    one keeps the scale of the shell before (iterate). Infinite as long as
+    every hopping is zero, since the scale is then that of the start."""
+    om, last = [np.inf], np.inf
+    for x in np.abs(np.asarray(t, dtype=float)):
+        last = x if x > 0.0 else last
+        om.append(last)
+    return np.maximum.accumulate(np.array(om)[::-1])[::-1]
+
+
+def _free_chain_levels(eps, t, scale=None):
     """Single-particle levels of the free chains 0..N, N = 0..n-1, with
     relative precision: the chain is grown site by site in the eigenbasis
     of the shorter one, as the NRG does, dropping the levels above
-    FREE_CUT*omega_N, which are frozen and thermally empty at every later
+    FREE_CUT*scale[N], which are frozen and thermally empty at every later
     shell. A dense eigvalsh of the whole chain has an absolute error of
-    order 1e-16 D, larger than the signal below omega_N of about 1e-13 D."""
+    order 1e-16 D, larger than the signal below omega_N of about 1e-13 D.
+    scale[N] is the largest scale of the shells that read the levels N or
+    later ones (_later_scales of t by default): the hopping before the site
+    N alone is not enough on a chain given by hand, which can fall and rise
+    again or hold a zero."""
+    if scale is None:
+        scale = _later_scales(t)
     e, u = np.array([eps[0]]), np.array([1.0]) # levels, amplitude on site N
     out = [e]
     for N in range(1, len(eps)):
@@ -322,7 +341,7 @@ def _free_chain_levels(eps, t):
         h[m, :m] = t[N-1]*u
         w, V = np.linalg.eigh(h)
         out.append(w)
-        sel = np.abs(w) <= FREE_CUT*abs(t[N-1])
+        sel = np.abs(w) <= FREE_CUT*scale[N]
         e, u = w[sel], V[m, sel]
     return out
 
@@ -413,10 +432,11 @@ class _ShellCuts(object):
     what it misses is the thermal population at T_N of the states that they
     discarded. entropy(beta) is its largest effect: the entropy of one of
     those shells at beta with all its states minus that with the kept ones.
-    It follows both the hoppings and beta_bar, since T_N does."""
+    It follows both the hoppings and beta_bar, since T_N does. With before,
+    only the first shells added count, those before the shell that is read."""
 
     def __init__(self):
-        self.cuts = []
+        self.cuts, self.count = [], 0
 
     def add(self, blocks, nkept):
         """A shell: blocks [(degeneracy, energies above its ground
@@ -427,14 +447,19 @@ class _ShellCuts(object):
         e, g = e[o], g[o]
         k = int(np.searchsorted(np.cumsum(g), nkept + 0.5))
         if k < len(e):
-            self.cuts.append((e, g, k))
+            self.cuts.append((self.count, e, g, k))
+        self.count += 1
 
-    def entropy(self, beta):
+    def _read(self, beta, before):
+        """The cuts that count at beta: (energies, degeneracies, kept)"""
+        return [(e, g, k) for n, e, g, k in self.cuts
+                if beta*e[k] < 40.0 and (before is None or n < before)]
+
+    def entropy(self, beta, before=None):
         return max([abs(_entropy(e, g, beta) - _entropy(e[:k], g[:k], beta))
-                    for e, g, k in self.cuts if beta*e[k] < 40.0],
-                   default=0.0)
+                    for e, g, k in self._read(beta, before)], default=0.0)
 
-    def heat(self, beta):
+    def heat(self, beta, before=None):
         """The same for the specific heat, where a state counts with
         (beta E)^2, so it settles at a larger keep than the entropy"""
         def c(e, g):
@@ -442,7 +467,7 @@ class _ShellCuts(object):
             w = w/np.sum(w)
             return beta*beta*(np.sum(w*e*e) - np.sum(w*e)**2)
         return max([abs(c(e, g) - c(e[:k], g[:k]))
-                    for e, g, k in self.cuts if k and beta*e[k] < 40.0],
+                    for e, g, k in self._read(beta, before) if k],
                    default=0.0)
 
 

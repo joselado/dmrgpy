@@ -58,6 +58,7 @@ paths:
   - "src/dmrgpy/atomtk/**"
   - "tests/test_audit_2026_12_23_nrg14.py"
   - "tests/test_audit_2026_12_24_hunt.py"
+  - "tests/test_audit_2026_12_27_nrg.py"
   - "tests/test_kondo_task_space.py"
   - "tests/test_audit_2026_12_25_nrg.py"
   - "tests/test_audit_2026_12_25_esr.py"
@@ -96,10 +97,27 @@ below.
   occupied excited states lie; do NOT warn there by the T = 0 rule on the
   lowest point of es
   (`test_holes_thermal_nh_2026_12_24.py::test_second_order_didv_of_an_excited_sample`).
-- `ysr.get_impurity_thermodynamics` reads every shell at beta_bar = 1.5, with
-  `cut_heat` as the certificate of C_imp; do NOT go back to 0.75, which is 0.33 off
-  in C at Lambda = 2
+- `ysr.get_impurity_thermodynamics` is the isolated impurity at T itself
+  (`metalnrg.isolated`) plus what the metal adds, which goes through the shells,
+  each read at its own T_N with two derivatives in ln T
+  (`nrgspectral._ShellReader.curve`). Do NOT join the rows by lines, which smears
+  an activated curve over a factor Lambda in T, the same way on every twist, so
+  the spread over z does not show it
+  (`test_audit_2026_12_27_nrg.py::test_a_free_spin_brings_its_own_thermodynamics`).
+  Do NOT read the shells at T instead: above its T_N a shell misses the states
+  cut (0.03 of S_imp on a plateau with two chains and keep 2000), and below it
+  the levels of the finite chain freeze out (0.03 in C_imp at T_K and Lambda = 4)
+  (`::test_two_metals_keep_the_plateau`,
+  `::test_the_kondo_crossover_does_not_depend_on_lambda`).
+  beta_bar is 1.5, and 3 sqrt(2)/Lambda below Lambda = 2.8
+  (`metalnrg.default_beta_bar`). `cut_heat` is the certificate of the states
+  cut, and `mesh_error`, the change at beta_bar/sqrt(2), that of the finite
+  shells. Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
   (`test_holes_2026_12_27_imp.py::test_specific_heat_of_a_resonant_level`).
+- `nrgthermo._free_chain_levels` drops a level by the largest scale of the shells
+  that still read it (`scale=`), not by the hopping before the last site: a
+  chain given by hand can rise again
+  (`test_audit_2026_12_27_nrg.py::test_a_free_moment_on_a_chain_that_rises_again`).
 - `channel_thermo` takes beta_bar = 0.75 for one channel and 1.5 for two, and
   `cut_entropy` bounds the entropy at T_N that the discarded states of the
   shells before would add (`nrgthermo.CUT_ENTROPY_TOL` = 3e-3). Do NOT read it
@@ -206,8 +224,15 @@ below.
 - An NRG operator that keeps the fermion parity (a spin) takes the
   commutator, with its particle and hole halves kept apart, keyed on
   the parity of the charge of its shift and not on a flag of the shell;
-  do NOT form chi'' from S(w) by detailed balance
+  do NOT form chi'' from S(w) by detailed balance at every energy
   (`test_nrg_spin_spectrum.py::test_decoupled_tail_truncated_equals_short_chain`).
+- The exception is a pair of a kept and a discarded state with |w| < T, whose
+  commutator weight is (P + H) tanh(w/2T) (`nrgspectral._near_pairs`): the
+  difference P - H does not vanish with w there, and W/w was 65 percent too large
+  on a level at U = 0 and 44 percent on a level in a field of T/1000. Do NOT
+  replace this by a wider `zero_cut`
+  (`test_audit_2026_12_27_nrg.py::test_charge_susceptibility_of_a_free_level`,
+  `::test_spin_susceptibility_of_a_level_in_a_weak_field`).
 - A spin lives on a shell of spins only: `impurity_didv` and
   `stm_spectrum` refuse one, and the binned routes on multiplets and
   abelian are compared by raw poles or curves, never by binned poles
@@ -2483,7 +2508,8 @@ for bit (27 calls compared with `np.array_equal`, with
 runs). (2) chi''/pi is the particle half minus the hole half, formed
 pair by pair; do NOT build it from S(w) by the fluctuation-dissipation
 theorem, which the full density matrix holds only on the discarded
-pairs. (3) The halves have exact sums, Tr R0 O^dag O and Tr R0 O O^dag
+pairs. Since 2026-12-27 the kept-discarded pairs with |w| < T are the
+exception (`_near_pairs`), see the short rules. (3) The halves have exact sums, Tr R0 O^dag O and Tr R0 O O^dag
 on the start shell (`half_rules`), and `total` counts both, so the sum
 rule of the anticommutator stays the check. (4) On multiplets a spin is
 a component of a rank-1 tensor operator (`_reduced_rank1`,
