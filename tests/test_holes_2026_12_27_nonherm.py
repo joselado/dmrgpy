@@ -165,6 +165,10 @@ def test_loss_that_acts_only_in_the_sector_the_pair_reaches(mode, version):
     ref = [np.trace(rho @ a @ sla.expm(1j*t*H) @ b @ sla.expm(-1j*t*H))
            for t in ts]
     assert y == pytest.approx(np.array(ref), abs=1e-4)
+    if mode == "DMRG": # its real-time leg keeps the norm of B|phi>
+        with pytest.raises(ValueError):
+            c.metts_dynamical_correlator((c.C[1], c.Cdag[2]), T, nt=2,
+                                         nsamples=2)
 
 
 @pytest.mark.parametrize("version", ["python", 3])

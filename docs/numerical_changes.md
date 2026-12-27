@@ -8097,7 +8097,8 @@ the spin does not reach.
   `get_gr`, `evolution_DC(T=)` and, on ED, the correlator with `T=`, with
   `submode="ED"` and with `submode="EX"` took the Hermitian route there, and were wrong
   by the size of the curve, with no warning. They take the non-Hermitian route now, or
-  raise where it does not exist (`submode="ED"` at $T=0$, KPM without `E_max`).
+  raise where it does not exist (`submode="ED"` at $T=0$, KPM without `E_max`,
+  `metts_dynamical_correlator`).
 - `get_rdm(T=)` gives the density matrix of a site for a non-Hermitian $H$. It
   raised. The matrix is not Hermitian.
 - `submode="KPM"` with a non-Hermitian $H$ in a conserved sector takes a pair
@@ -8150,7 +8151,8 @@ the spin does not reach.
   sectors in them, with a second run when the truncation has moved it into a
   third one. 6 fermions with N = 4 plus 1e-3 of N = 3 end at the lowest level
   of N = 3. They ended at that of N = 2, with a warning.
-  A start in three sectors or more is not evolved again, and warns.
+  A start in three sectors or more is not evolved again, and warns. A start with a
+  weight below the cutoff in the others warns too, since it can be its own.
 
 ### julia_live, 2026-12-27
 

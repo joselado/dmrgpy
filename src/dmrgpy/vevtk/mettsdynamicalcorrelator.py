@@ -92,6 +92,11 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     if sector:
         from . import mettssector
         mettssector.check(MB, basis_ops, "metts_dynamical_correlator")
+        from ..sectorpair import hermitian_beyond
+        if not hermitian_beyond(MB):
+            raise ValueError("metts_dynamical_correlator: the Hamiltonian is "
+                             "not Hermitian outside of the conserved sector, "
+                             "where B|phi> can evolve; use evolution_DC(T=)")
     if basis_ops is None: basis_ops = ("Sz", "Sx")
     if MB.itensor_version not in ("python", 3, "julia_live"):
         raise NotImplementedError(
