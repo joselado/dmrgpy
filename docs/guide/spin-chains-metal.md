@@ -178,7 +178,8 @@ $\chi''_{ij}(\omega)/\pi$ for every two of them, and
 $T\chi$ and the specific heat that the spins add to the metal. Both run the
 exact NRG on any chain of this page with at most two Wilson chains. The
 thermodynamics is averaged over `nz=4` meshes. One mesh leaves an oscillation in
-$\ln T$, which `mesh_error` of the result estimates.
+$\ln T$. `mesh_error` of the result estimates this error together with that of
+the states cut by `keep`.
 
 The example is `examples/kondo/spin_dimer_two_metals`. The spectrum below
 the Kondo temperature is on
