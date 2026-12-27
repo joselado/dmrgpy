@@ -464,6 +464,9 @@ class EDchain():
     def state_given(self):
         """Whether the state that is measured was given with set_gs()"""
         return getattr(self,"_injected_state",False)
+    def level_matrix(self):
+        """The matrix whose lowest level is the ground state of this chain"""
+        return self.get_hamiltonian()
     def level_blocks(self):
         """The BlockEigen that holds the ground level submode="ED" averages
         over at T=0, for a Hermitian H; None when a state was given with
@@ -768,7 +771,9 @@ class State():
                         % (_sector_label(self.MBO.conserved_sector),
                            _sector_label(a.MBO.conserved_sector)))
             return type(self)(self.v + a.v,self.MBO)
-        else: raise TypeError("cannot add an object of type %s "
+        from ..mpssum import MPSSum
+        if isinstance(a,MPSSum): return NotImplemented # MPSSum.__radd__
+        raise TypeError("cannot add an object of type %s "
                 "to an ED State" % type(a).__name__)
     def get_fermionic_parity(self,**kwargs):
         from ..fermionicparity import get_fermionic_parity

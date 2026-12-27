@@ -532,6 +532,8 @@ def applyoperator_dmrg(self,A,wf):
         from .mpsjulialive.juliasession import Main
         return _julia_mps(self,Main.applyoperator(self.jlsites,
             _julia_mpo(self,A),wf.jlmps,int(self.maxm),float(self.cutoff)))
+    from .multioperatortk.staticoperator import StaticOperator
+    if isinstance(A,StaticOperator): return A.on_chain(self)*wf # built already
     self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
@@ -836,6 +838,10 @@ def operator_norm(self,op,ntries=5,simplify=True,mode=None):
 
 
 
+# An MPO with more terms than this is not written out by is_hermitian()
+WRITTEN_OUT_TERMS = 20000
+
+
 def is_hermitian(self,op):
     """Given a certain operator, check if it is Hermitian.
 
@@ -869,7 +875,15 @@ def is_hermitian(self,op):
     probed at a small, fixed bond dimension instead of self.maxm,
     restored immediately after via try/finally."""
     from . import multioperator
-    tol = 1e-4 # legacy absolute threshold, for an operator that is not a MultiOperator
+    from .multioperatortk.staticoperator import StaticOperator
+    tol = 1e-4 # legacy absolute threshold, for an operator of unknown scale
+    whole = None
+    if isinstance(op,StaticOperator):
+        # an MPO is judged by its terms, in the units of its coefficients: with
+        # the absolute threshold a loss of 1e-2 was dropped by gs_energy()
+        # (2026-12-27 hole hunt, finding 27)
+        if op.number_of_terms()<=WRITTEN_OUT_TERMS: op = op.multioperator()
+        else: whole = op # a product of long sums, judged as an MPO
     if isinstance(op,multioperator.MultiOperator):
         # Hermiticity does not depend on units, so decide it on op/cmax,
         # cmax the largest raw coefficient. The threshold below used to be
@@ -922,6 +936,10 @@ def is_hermitian(self,op):
             self.maxm = 1
             wf = self.random_mps()
             if wf is None: return True # no usable witness: treat as Hermitian
+        if whole is not None: # against its size on the witness, not the sum of
+            # its coefficients, which is orders of magnitude larger
+            size = whole*wf
+            tol = max(1e-20,100*float(self.cutoff))*size.dot(size).real
         wf = op*wf # apply the operator (the result is not normalized)
         # a witness that op-op^dagger annihilates is exactly what a
         # Hermitian op looks like here

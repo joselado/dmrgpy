@@ -74,6 +74,11 @@ below.
   (`test_audit_2026_12_23_ed.py::test_a_level_at_zero_is_not_lost_by_the_sparse_searches`,
   `::test_levels_above_a_large_gap`).
 
+- The Hermiticity of an MPO is judged on its terms (`StaticOperator.number_of_terms`,
+  `mpsalgebra.WRITTEN_OUT_TERMS`), relative to the coefficients. Do NOT go back to
+  the absolute 1e-4
+  (`test_audit_2026_12_27_lead.py::test_a_weak_loss_of_an_mpo_is_kept`).
+
 ## The rules in full
 
 - **Every threshold is relative to a scale of the problem it acts on.**

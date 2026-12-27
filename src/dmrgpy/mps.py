@@ -34,6 +34,8 @@ class MPS():
         return self.dot(M*b) # workaround
     def __radd__(self,x): return self + x
     def __add__(self,x):
+        from .mpssum import MPSSum
+        if isinstance(x,MPSSum): return NotImplemented # MPSSum.__radd__
         if x==0: return self # do nothing
         if self.MBO is not None: return self.MBO.summps(self,x)
         else: raise RuntimeError("MPS has no many-body object attached, cannot add MPS")

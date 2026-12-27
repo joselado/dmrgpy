@@ -231,6 +231,16 @@ class StaticOperator():
             if kind=="scale": return known[0] and complex(node[2]).imag==0.0
             return all(known) # a sum, a dagger
         return _walk(self._recipe,step)
+    def number_of_terms(self):
+        """How many terms multioperator() writes out, before equal ones are
+        collected"""
+        def step(node,n):
+            kind = node[0]
+            if kind=="terms": return len(node[1].op)
+            if kind=="product": return n[0]*n[1]
+            if kind=="sum": return n[0]+n[1]
+            return n[0] # a scale, a dagger
+        return _walk(self._recipe,step)
     def multioperator(self):
         """This operator as a MultiOperator, from its recipe: the exact
         operator, without the truncation of the MPO. A product of two sums
