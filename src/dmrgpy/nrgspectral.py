@@ -627,7 +627,10 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
     f of the last site of a second channel (StartShell.F2), or None.
     mod (2 on Route B of docs/nrg_pairing_plan.md): the labels are
     (Q mod 2, 2Sz) and are added by _shifted with it, and the shell
-    records it in info["charge_mod"], which iterate reads.
+    records it in info["charge_mod"], which iterate reads. mod may be the
+    pair of _shifted, (that or None, 4) for an impurity with a transverse
+    anisotropy, whose labels are (Q, 2Sz mod 4); the second one is
+    info["spin_mod"].
     dH (None by default): dH/dx in the same basis, the seed of the
     slopes (StartShell.D), rotated block by block as H; its part between
     two labels is dropped as that of H (info["off_block_dH"]).
@@ -649,8 +652,11 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
                            "diagonal in (Q, 2Sz): %.2e off the blocks" % off)
     info = {} if info is None else dict(info)
     info["off_block"] = off
-    if mod is not None:
-        info["charge_mod"] = mod
+    cmod, smod = mod if isinstance(mod, tuple) else (mod, None)
+    if cmod is not None:
+        info["charge_mod"] = cmod
+    if smod is not None:
+        info["spin_mod"] = smod
     E, V = {}, {}
     for lab, ix in idx.items():
         e, v = np.linalg.eigh(H[np.ix_(ix, ix)])
@@ -931,7 +937,7 @@ def _pair_times(cl, V, delta, a2):
 
 
 def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
-                  omega, flip, delta=None):
+                  omega, flip, delta=None, mod=None):
     """The slopes of the shell just built, for adaptive broadening. In the
     product basis dH/dx = BD + dek N + dtk Hop: BD the kept block DK of
     the previous shell on the diagonal components, N the charge of the new
@@ -960,7 +966,7 @@ def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
             old = {"E": {l: np.zeros(len(M)) for l, M in DK.items()},
                    "F": kF}
             Hop = _block_hamiltonian(old, cl, dim, 0.0, "hop", 1.0,
-                                     mod=None if delta is None else 2)
+                                     mod=mod)
             Z += (dek*nl)[:, None]*V + dtk*(Hop @ V)
         d[lab] = np.einsum("ij,ij->j", V, Z)
         M = V[:, :k].T @ Z[:, :k]
@@ -1103,17 +1109,19 @@ def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
 
 
 def _pairing_mod(start, eps, delta, device):
-    """The modulus of the first label entry for iterate: 2 with a pairing
-    (delta given), None without. Refuses a delta of the wrong length, the
+    """The modulus of the labels for iterate: 2 with a pairing (delta given),
+    None without, or the pair of it with info["spin_mod"] of the start shell
+    (_shifted). Refuses a delta of the wrong length, the
     device with it, a start shell whose labels are not
     (Q mod 2, 2Sz) with it, and such a shell without it."""
     marked = start.info.get("charge_mod") is not None
+    smod = start.info.get("spin_mod")
     if delta is None:
         if marked:
             raise ValueError("the start shell has the labels (Q mod 2, 2Sz) "
                              "of a pairing (Route B), so iterate needs delta=,"
                              " one pairing per added site (zeros for none)")
-        return None
+        return None if smod is None else (None, smod)
     if np.shape(delta) != np.shape(eps):
         raise ValueError("delta needs one pairing per added site, %d, got "
                          "shape %r" % (len(eps), np.shape(delta)))
@@ -1126,7 +1134,7 @@ def _pairing_mod(start, eps, delta, device):
                          "labels (Q mod 2, 2Sz) (_shell_from_dense with "
                          "mod=2, fermion_impurity_shell with parity=True)%s"
                          % ("; this one has Q = %s" % bad if bad else ""))
-    return 2
+    return 2 if smod is None else (2, smod)
 
 
 def _check_complex_route(start, pairs, adaptive, device):
@@ -1378,7 +1386,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             sl, DK, amb = _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk,
                                         deps[j], dts[j], nk_new, erel,
                                         omega, flip,
-                                        None if delta is None else delta[j])
+                                        None if delta is None else delta[j],
+                                        mod=mod)
         ops, carried = {}, {}
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
@@ -3636,6 +3645,8 @@ def _flip_symmetric(start, tol=1e-13):
     otherwise when every block of the start shell has the spectrum of its
     partner to tol relative to its largest energy, and the flip is a
     symmetry of the shell with its bath orbitals (_flip_defect)."""
+    if start.info.get("spin_mod") is not None:
+        return False # the labels hold 2Sz modulo 4, with no (Q, -2Sz)
     if "B" in start.info:
         return start.info["B"] == 0.0
     scale = max(1.0, max(float(np.max(np.abs(e))) for e in start.E.values()))

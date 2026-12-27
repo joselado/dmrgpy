@@ -490,7 +490,12 @@ below.
   checked at keep/2. Do NOT raise `MAX_CHANNELS` to 3 without a new
   measurement: with states cut the zero bias value of three uncoupled spins was
   2.53 for 1.62. A new builder of `ysr` records `lead_mesh` (z, mesh), or None
-  for a chain given by hand (`test_holes_2026_12_25_imp.py`).
+  for a chain given by hand (`test_holes_2026_12_25_imp.py`). A new term of H in
+  a builder of `ysr` is recorded on fc, and every reader of the record takes it
+  or refuses it (`metalnrg.Metal`, `nrgpairing.chain_model`,
+  `nrgmps.head_tail_poles`, `ysr.conserves_sz`), since
+  `check_built_hamiltonian` passes for a term of the builder itself
+  (`test_holes_2026_12_28_impurity.py`).
 - A warm sample on TASK is the sum over the occupied DMRG eigenstates, each
   with a tangent space of its own (`kondospectrumtk/thermaltask.py`), which
   `get_kondo_spectrum` takes when `taskkondo.WarmSample` is raised. Do NOT

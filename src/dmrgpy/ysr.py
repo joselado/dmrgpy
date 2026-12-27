@@ -149,17 +149,67 @@ def _spin_sizes(ns, S, levels=()):
     return out
 
 
-def _anisotropies(ns, Dz, levels=()):
-    """Dz of each of the ns spins of a chain on a metal, as _spin_sizes"""
+def _anisotropies(ns, Dz, levels=(), name="Dz"):
+    """Dz (or E, with name) of each of the ns spins of a chain on a metal, as
+    _spin_sizes"""
     if np.ndim(Dz) == 0:
         return [0.0 if i in levels else float(Dz) for i in range(ns)]
     if len(Dz) != ns:
-        raise ValueError("Dz must be a number or one value per spin of the "
-                         "chain, %d, got %d values" % (ns, len(Dz)))
+        raise ValueError("%s must be a number or one value per spin of the "
+                         "chain, %d, got %d values" % (name, ns, len(Dz)))
     if any(Dz[i] != 0.0 for i in levels):
-        raise ValueError("an Anderson level has no Dz (S^z)^2; Dz must be 0 "
-                         "on the spins of site")
+        raise ValueError("an Anderson level has no anisotropy; %s must be 0 "
+                         "on the spins of site" % name)
     return [float(x) for x in Dz]
+
+
+def _dm_vectors(ns, DM):
+    """The Dzyaloshinskii-Moriya vector of each of the ns-1 bonds of a chain
+    of spins: DM is a number (the vector (0, 0, DM) on every bond), one vector
+    for every bond, or one vector per bond, shape (ns-1, 3)."""
+    if np.iscomplexobj(DM):
+        raise ValueError("DM must be real, got %r" % (DM,))
+    d = np.asarray(DM, dtype=float)
+    if d.ndim == 0:
+        d = np.array([0.0, 0.0, float(d)])
+    if d.shape == (3,):
+        d = np.tile(d, (max(ns - 1, 0), 1))
+    if d.shape != (max(ns - 1, 0), 3):
+        raise ValueError("DM must be a number, a vector of three components, "
+                         "or one vector for each of the %d bonds, got the "
+                         "shape %s" % (ns - 1, d.shape))
+    return d
+
+
+def _anisotropic_terms(fc, spins, s2, E, DM):
+    """sum_i E_i ((S^x_i)^2 - (S^y_i)^2) + sum_i DM_i.(S_i x S_{i+1}) on the
+    sites spins of fc. The first is zero on a spin 1/2."""
+    h = 0
+    for p, s, x in zip(spins, s2, E):
+        if x != 0.0 and s > 1:
+            h = h + x*(fc.Sx[p]*fc.Sx[p] - fc.Sy[p]*fc.Sy[p])
+    for a, b, d in zip(spins, spins[1:], DM):
+        S, R = ((fc.Sx[a], fc.Sy[a], fc.Sz[a]), (fc.Sx[b], fc.Sy[b], fc.Sz[b]))
+        for k in range(3):
+            if d[k] != 0.0:
+                i, j = (k + 1) % 3, (k + 2) % 3
+                h = h + d[k]*(S[i]*R[j] - S[j]*R[i])
+    return h
+
+
+def _record_anisotropies(fc, s2, Dz, E, DM):
+    """fc.Dz, fc.E_aniso (one value per spin, or 0.0) and fc.DM (one vector
+    per bond, or None), which the NRG and the sector tools read"""
+    fc.Dz, fc.E_aniso = _recorded_Dz(s2, Dz), _recorded_Dz(s2, E)
+    fc.DM = np.array(DM) if np.any(DM) else None
+
+
+def conserves_sz(fc):
+    """Whether H of a chain of this module keeps the total S^z: no transverse
+    anisotropy, and every Dzyaloshinskii-Moriya vector along z"""
+    DM = getattr(fc, "DM", None)
+    return (np.all(np.asarray(getattr(fc, "E_aniso", 0.0)) == 0.0)
+            and (DM is None or not np.any(DM[:, :2])))
 
 
 def _metal_sites(nsites, spins, s2, kwargs, levels=()):
@@ -209,12 +259,14 @@ def impurity_spin(fc, imp=None):
 
 
 def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
-                Upen=None, S="1/2", Dz=0.0, JH=None, mesh="mean", **kwargs):
+                Upen=None, S="1/2", Dz=0.0, JH=None, mesh="mean", E=0.0,
+                **kwargs):
     """Kondo impurity of spin S, coupled by J S.s_0 to the first site of
     the Wilson chain of a BCS band, as a Spinful_Fermionic_Chain_Native.
     The impurity takes sites 0 to 2S-1 and the chain sites 2S to 2S+n-1.
 
-    H = J S.s_0 + Dz (S^z)^2 + B S^z - JH sum_{a<b} s_a.s_b
+    H = J S.s_0 + Dz (S^z)^2 + E ((S^x)^2 - (S^y)^2) + B S^z
+        - JH sum_{a<b} s_a.s_b
         + Upen sum_a (N_a - 1)^2
         + sum_n eps_n N_n + sum_n t_n (f^dag_n f_{n+1} + h.c.)
         + Delta sum_n (f^dag_{n up} f^dag_{n dn} + h.c.)
@@ -231,9 +283,11 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     with fc.wilson_params (Lambda, D, z, mesh); ysrtk.zaverage reads the
     first two. The band
     is flat on [-D, D], so rho = 1/(2D) and rho J is J/(2D). B is the field
-    on the impurity only and Dz the uniaxial anisotropy, both in energy
-    units (Dz (S^z)^2 is a constant for S=1/2). S is "1/2" (default), "1",
-    "3/2", "2", ... or a number. Upen (default 2(D+|J|+|B|+2S|Dz|)) only
+    on the impurity only, Dz the uniaxial and E the transverse anisotropy, all
+    in energy units (for S=1/2 Dz (S^z)^2 is a constant and the E term zero).
+    With E the total S^z is not conserved, only its parity (conserves_sz). S
+    is "1/2" (default), "1",
+    "3/2", "2", ... or a number. Upen (default 2(D+|J|+|B|+2S(|Dz|+|E|))) only
     has to push the empty and the doubly occupied impurity sites above the
     singly occupied ones; JH (default the same, for S > 1/2) puts the spin-S
     multiplet of the 2S sites lowest, since JH S is its gap to S-1 and no
@@ -255,6 +309,7 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
         Upen = 2.0*(D + abs(J) + abs(B))
         if Dz != 0.0:
             Upen = Upen + 2.0*ni*abs(Dz)
+        Upen = Upen + 2.0*ni*abs(E)
     if JH is None:
         JH = Upen
     fc = fermionchain.Spinful_Fermionic_Chain_Native(n+ni, **kwargs)
@@ -263,6 +318,8 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     h = h + B*Sz
     if Dz != 0.0:
         h = h + Dz*Sz*Sz
+    if E != 0.0 and ni > 1:
+        h = h + E*(Sx*Sx - Sy*Sy)
     for a in range(ni): # Hund coupling between the impurity sites
         for b in range(a+1, ni):
             h = h - JH*(fc.Sx[a]*fc.Sx[b] + fc.Sy[a]*fc.Sy[b]
@@ -294,6 +351,7 @@ def kondo_chain(n, J=0.2, Delta=0.0, Lambda=2.0, D=1.0, B=0.0, z=0.0,
     fc.wilson_params = dict(Lambda=Lambda, D=D, z=z, mesh=mesh)
     fc.band_scale = _band_scale(D)
     fc.Dz = Dz
+    fc.E_aniso = E if ni > 1 else 0.0
     fc.Upen, fc.JH = Upen, JH # read by nrgmps.twin_chain
     fc.B_imp = B
     fc.qp_gap = bath_quasiparticle_gap(eps, t, Delta)
@@ -410,7 +468,12 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
     flags it, with a warning. On a shorter chain there is no such bound:
     the lowest bath level is then strongly coupled to the impurity, and
     |E_ysr| can exceed Delta in the exact answer. Sectors of one parity are
-    split by Dz and B, so their differences are not bounded by Delta."""
+    split by Dz and B, so their differences are not bounded by Delta.
+
+    With a transverse anisotropy E, or a Dzyaloshinskii-Moriya coupling that
+    is not along z, H keeps the fermion parity only. The two sectors are then
+    those of the parity, under the keys 0 and 1 of 2Sz mod 2, sectors= is not
+    taken and "Sz_ground" is None."""
     import warnings
     several = on_metal_leads(fc)
     if several and not one_superconductor(fc):
@@ -438,7 +501,13 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
             "sector alone does not fix the state, and a solve stays at the "
             "particle number it started from")
     ni = int(2*getattr(fc, "spin", fractions.Fraction(1, 2)))
-    if sectors is None:
+    if not conserves_sz(fc):
+        if sectors is not None:
+            raise ValueError("H of this chain does not conserve S^z (E, or a "
+                             "DM vector not along z), so its only sectors are "
+                             "the two fermion parities; leave sectors=None")
+        sectors = [0, 1]
+    elif sectors is None:
         if getattr(fc, "Dz", 0.0) == 0.0 and getattr(fc, "B_imp", 0.0) == 0.0:
             sectors = [0, 1]
         else:
@@ -471,6 +540,8 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
     tie = 1e-10*max(1.0, abs(e0)) # a degenerate multiplet: smallest |2Sz|
     out["Sz_ground"] = min((s for s, e in ens.items() if e <= e0 + tie),
                            key=lambda s: (abs(s), s))
+    if not conserves_sz(fc):
+        out["Sz_ground"] = None
     if observables:
         out["vevs"] = vevs
     gap = getattr(fc, "qp_gap", 0.0)
@@ -480,6 +551,21 @@ def subgap_energies(fc, mode="DMRG", nrestart=1, sectors=None,
             "so one sector solve is not its ground state; raise maxm, "
             "nsweeps or nrestart" % (abs(out["E_ysr"]), gap))
     return out
+
+
+def _set_spin_sector(c, sz):
+    """The conserved sector 2S^z = sz of the chain c, or where H keeps only
+    the parity of 2S^z the sector of that parity, sz mod 2: that of the
+    electrons, since every electron and every spin 1/2 changes it."""
+    if conserves_sz(c):
+        c.set_conserved_sector(Sz=sz)
+        return
+    odd = 0 # the half-integer spins that are no electrons
+    if spins_are_sites(c):
+        level = set(getattr(c, "anderson", None) or ())
+        odd = sum(s for p, s in zip(c.spin_sites, c.two_spins)
+                  if p not in level)
+    c.set_conserved_sector(Pf=(sz - odd) % 2)
 
 
 def _sector_ground_energies(fc, sectors, mode, nrestart, observables, ni,
@@ -501,7 +587,7 @@ def _sector_ground_energies(fc, sectors, mode, nrestart, observables, ni,
         es, cs = [], []
         for _ in range(nrestart if mode == "DMRG" else 1):
             c = copy.deepcopy(fc)
-            c.set_conserved_sector(Sz=sz)
+            _set_spin_sector(c, sz)
             if mode == "DMRG" and (seed_always or
                     (ni > 1 and c.itensor_version == 3)):
                 _seed_impurity_charge(c, ni)
@@ -775,7 +861,7 @@ def island_spin_correlations(fc, mode="DMRG"):
 def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
                         B=0.0, z=0.0, Upen=None, mesh="mean", wilson=None,
                         order=None, Delta=0.0, shared=None, S="1/2", Dz=0.0,
-                        **kwargs):
+                        E=0.0, DM=0.0, **kwargs):
     """A Heisenberg chain of ns spins 1/2 on a normal metal: the spin
     site (any of 0..ns-1, default the end spin ns-1) is Kondo coupled by
     JK to the first site of a Wilson chain of n sites, the metal under
@@ -944,9 +1030,20 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     2S of every spin, fc.Dz the anisotropies when one is not zero, and
     fc.spin the sum of S. submode="NRG" runs its exact head there.
     spin_chain_on_metal(1, n, S=S, Dz=Dz) is kondo_chain(n, S=S, Dz=Dz)
-    with the spin on one site instead of 2S."""
+    with the spin on one site instead of 2S.
+
+    Spin-orbit coupling. E (a number or one per spin) adds the transverse
+    anisotropy sum_i E_i ((S^x_i)^2 - (S^y_i)^2), zero for S = 1/2, and DM
+    the Dzyaloshinskii-Moriya coupling sum_i DM_i.(S_i x S_{i+1}), with DM a
+    number (along z), one vector, or one vector per bond. H is then complex.
+    A DM along z keeps the total S^z. With E or another DM only the fermion
+    parity is left (conserves_sz), and subgap_energies then solves the two
+    parities. The NRG takes a DM along z between spins that have a metal
+    each, and E on one spin, or on several without a DM; it refuses the other
+    chains. fc.E_aniso and fc.DM hold them."""
     s2, Dzs = _spin_sizes(int(ns), S), _anisotropies(int(ns), Dz)
-    large = max(s2) > 1 or any(x != 0.0 for x in Dzs)
+    Es, DMs = _anisotropies(int(ns), E, name="E"), _dm_vectors(int(ns), DM)
+    large = (max(s2) > 1 or any(x != 0.0 for x in Dzs) or np.any(DMs))
     if shared is not None:
         if np.ndim(site) != 1:
             raise ValueError("shared= puts two spins on one metal: pass "
@@ -955,11 +1052,12 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
                                    Lambda=Lambda, D=D, z=z, Upen=Upen,
                                    mesh=mesh, wilson=wilson, JK=JK,
                                    kwargs=kwargs, Delta=Delta, shared=shared,
-                                   s2=s2, Dz=Dzs)
+                                   s2=s2, Dz=Dzs, E=Es, DM=DMs)
     if np.ndim(site) == 1:
         return _chain_on_metal(ns, n, site, order, Js=Js, B=B, Lambda=Lambda,
                                D=D, z=z, Upen=Upen, mesh=mesh, wilson=wilson,
-                               JK=JK, kwargs=kwargs, Delta=Delta, s2=s2, Dz=Dzs)
+                               JK=JK, kwargs=kwargs, Delta=Delta, s2=s2,
+                               Dz=Dzs, E=Es, DM=DMs)
     if np.any(np.asarray(Delta) != 0.0) or np.ndim(D) > 0 or \
             np.ndim(Lambda) > 0:
         raise ValueError("Delta, and D or Lambda per lead, need site as a "
@@ -975,7 +1073,7 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
         return _chain_on_metal(ns, n, [int(ns) - 1 if site is None else site],
                                "linear", Js=Js, B=B, Lambda=Lambda, D=D, z=z,
                                Upen=Upen, mesh=mesh, wilson=wilson, JK=JK,
-                               kwargs=kwargs, s2=s2, Dz=Dzs)
+                               kwargs=kwargs, s2=s2, Dz=Dzs, E=Es, DM=DMs)
     ns, n = int(ns), int(n)
     if ns < 1 or n < 1:
         raise ValueError("spin_chain_on_metal needs ns >= 1 spins and "
@@ -1044,7 +1142,7 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
 def anderson_spin_chain(ns, n, site=None, Js=0.5, ed=None, U=1.0, tD=0.2,
                         Lambda=2.0, D=1.0, B=0.0, z=0.0, Upen=None,
                         mesh="mean", wilson=None, order=None, Delta=0.0,
-                        S="1/2", Dz=0.0, **kwargs):
+                        S="1/2", Dz=0.0, E=0.0, DM=0.0, **kwargs):
     """A Heisenberg chain of ns spins 1/2 on a normal metal in which the
     spin site (default the end spin ns-1) is an Anderson level: an
     orbital d with energy ed, repulsion U and hopping tD onto the first
@@ -1087,15 +1185,18 @@ def anderson_spin_chain(ns, n, site=None, Js=0.5, ed=None, U=1.0, tD=0.2,
     fc.impurities, fc.bath_sites, fc.channels, fc.tip_spin), plus
     fc.anderson (the sites of the levels), fc.ed, fc.U_d and fc.tD (one
     value per level), fc.penalized (the charge-frozen spins) and
-    fc.J_chain = None. S and Dz are those of the spins other than the levels,
-    as in spin_chain_on_metal. Extra keywords go to the chain."""
+    fc.J_chain = None. S, Dz and E are those of the spins other than the
+    levels, and DM is the coupling of every bond, with the spin of the
+    electrons of a level, as in spin_chain_on_metal. Extra keywords go to the chain."""
     levels = _metal_contacts(int(ns), int(ns) - 1 if site is None else site)
     return _chain_on_metal(ns, n, ns - 1 if site is None else site, order,
                            Js=Js, B=B, Lambda=Lambda, D=D, z=z, Upen=Upen,
                            mesh=mesh, wilson=wilson, kwargs=kwargs,
                            anderson=dict(ed=ed, U=U, tD=tD), Delta=Delta,
                            s2=_spin_sizes(int(ns), S, levels),
-                           Dz=_anisotropies(int(ns), Dz, levels))
+                           Dz=_anisotropies(int(ns), Dz, levels),
+                           E=_anisotropies(int(ns), E, levels, "E"),
+                           DM=_dm_vectors(int(ns), DM))
 
 
 METAL_ORDERS = ("comb", "linear", "sides")
@@ -1167,7 +1268,7 @@ def _per_contact(name, x, nc):
 
 def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
                     wilson, kwargs, JK=None, anderson=None, Delta=0.0,
-                    s2=None, Dz=None):
+                    s2=None, Dz=None, E=None, DM=None):
     """The builder behind spin_chain_on_metal with a list of spins and
     behind anderson_spin_chain: ns spins 1/2, the spins of site on the
     metal, each with its own Wilson chain, Kondo coupled by JK or, with
@@ -1253,10 +1354,12 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
                       "at strong coupling; use order=\"sides\" (the "
                       "default)", RuntimeWarning, stacklevel=3)
     penalized = [p for p in spins if p not in andersons]
-    s2, Dz = s2 or [1]*ns, Dz or [0.0]*ns
+    s2, Dz, E = s2 or [1]*ns, Dz or [0.0]*ns, E or [0.0]*ns
+    DM = _dm_vectors(ns, 0.0) if DM is None else DM
     if Upen is None: # an empty spin site saves its Dz/4 too
         Upen = 2.0*(np.max(Dl) + scale + abs(Js) + abs(B)
-                    + np.max(np.abs(Dz)))
+                    + np.max(np.abs(Dz)) + np.max(np.abs(E))
+                    + np.max(np.linalg.norm(DM, axis=1), initial=0.0))
     fc = _metal_sites(ns + n*nc, spins, s2, kwargs, andersons)
     if max(s2) > 1: # spin sites hold no electron
         penalized = []
@@ -1280,6 +1383,7 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
             h = h + B*fc.Sz[p]
         if x != 0.0:
             h = h + x*fc.Sz[p]*fc.Sz[p]
+    h = h + _anisotropic_terms(fc, spins, s2, E, DM)
     for p in penalized: # one electron on every charge-frozen spin
         q = fc.Nup[p] + fc.Ndn[p] - 1
         h = h + Upen*q*q
@@ -1317,7 +1421,7 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, Pl[k])
                                for k, (e, x) in enumerate(chains)])
     fc.Delta_sc = float(np.max(np.abs(Pl)))
-    fc.Dz = _recorded_Dz(s2, Dz)
+    _record_anisotropies(fc, s2, Dz, E, DM)
     fc.B_imp = B
     if anderson is None:
         fc.J_chain = float(Jc[0]) if nc == 1 else Jc
@@ -1374,7 +1478,8 @@ def _shared_layout(ns, n, live, order):
 
 
 def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
-                        wilson, kwargs, JK, Delta, shared, s2=None, Dz=None):
+                        wilson, kwargs, JK, Delta, shared, s2=None, Dz=None,
+                        E=None, DM=None):
     """The builder behind spin_chain_on_metal(site=[a, b], shared=F): two
     spins on one metal, normal or superconducting, through its even and odd channels
     (docstring of spin_chain_on_metal; sharedbath for the split)."""
@@ -1438,10 +1543,12 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
             a = np.sqrt(weights[k]/2.0)
             orb[first[k]] = a if k == 0 else sign*a
         orbitals.append(orb)
-    s2, Dz = s2 or [1]*ns, Dz or [0.0]*ns
+    s2, Dz, E = s2 or [1]*ns, Dz or [0.0]*ns, E or [0.0]*ns
+    DM = _dm_vectors(ns, 0.0) if DM is None else DM
     if Upen is None: # an empty spin site saves its Dz/4 too
         Upen = 2.0*(D + np.max(np.abs(Jc)) + abs(Js) + abs(B)
-                    + np.max(np.abs(Dz)))
+                    + np.max(np.abs(Dz)) + np.max(np.abs(E))
+                    + np.max(np.linalg.norm(DM, axis=1), initial=0.0))
     fc = _metal_sites(ns + n*len(live), spins, s2, kwargs)
     penalized = [] if max(s2) > 1 else list(spins)
     def dot(a, s):
@@ -1458,6 +1565,7 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
             h = h + B*fc.Sz[p]
         if x != 0.0:
             h = h + x*fc.Sz[p]*fc.Sz[p]
+    h = h + _anisotropic_terms(fc, spins, s2, E, DM)
     for p in penalized: # one electron on every spin site
         q = fc.Nup[p] + fc.Ndn[p] - 1
         h = h + Upen*q*q
@@ -1498,7 +1606,7 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     fc.lead_qp_gap = np.array([bath_quasiparticle_gap(e, x, Delta)
                                for e, x in kept])
     fc.Delta_sc = abs(Delta)
-    fc.Dz = _recorded_Dz(s2, Dz)
+    _record_anisotropies(fc, s2, Dz, E, DM)
     fc.B_imp = B
     fc.J_chain = Jc
     fc.Js = Js
@@ -1800,7 +1908,8 @@ def stm_twins(fc, operators, U=0.0, mode="DMRG"):
             or fc.get_mode(mode=mode) == "ED"):
         return twins
     ph = U == 0.0 and bool(np.max(np.abs(wc[0])) <= 1e-12*fc.band_scale)
-    flip = fc.B_imp == 0.0 and fc.Dz == 0.0
+    flip = (fc.B_imp == 0.0 and fc.Dz == 0.0
+            and getattr(fc, "E_aniso", 0.0) == 0.0)
     if not (ph or flip):
         return twins
     try:
@@ -1888,7 +1997,7 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     is allowed there. The exact head also takes a spin S > 1/2 with its
     anisotropy, an Anderson level, and two Wilson chains, one per
     spin on the metal, or two spins on one metal (shared=): it is the only
-    head for two chains, and the default there, with
+    head for two chains and with E= or DM=, and the default there, with
     ysrtk.metalnrg.KEEP states kept, and the default on fewer than five
     Wilson sites, where a DMRG head has nothing to hand over. The tip is on fc.tip_spin and the
     first Wilson site, so site must be None, and so must imp unless
@@ -1954,6 +2063,8 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                 "stm.nrg", what="get_stm_spectrum(submode=\"NRG\")")
         nchains = len(getattr(fc, "bath_sites", None) or ())
         several = (nchains > 1 or spins_are_sites(fc)
+                   or getattr(fc, "DM", None) is not None
+                   or not conserves_sz(fc)
                    or getattr(fc, "shared_metal", None) is not None)
         if site is not None or (imp is not None and not several):
             raise ValueError("get_stm_spectrum: submode=\"NRG\" puts the tip "
@@ -1993,8 +2104,9 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                                  "default here, or submode=\"TASK\""
                                  % ("two spins on one metal" if getattr(
                                      fc, "shared_metal", None) is not None
-                                    else "%d, with 2S = %s" % (nchains,
-                                        fc.two_spins)))
+                                    else "%d, with 2S = %s" % (max(nchains,
+                                        1), getattr(fc, "two_spins",
+                                                    [int(2*fc.spin)]))))
             kwargs["imp"] = imp
         elif (len(fc.channels[0]) < 5 and kwargs.get("k0") is None
               and "m" not in kwargs):
@@ -2173,7 +2285,8 @@ def get_spin_spectrum(fc, es, spins=None, T=0.0, charge=False, **kwargs):
     static susceptibility}}), curie, elastic, comb, half_rules and reached
     as in nrgspectral.spin_correlations, and keep_change, the change of the
     curves of one mesh at keep/2 (when states were cut), warned above
-    metalnrg.KEEP_TOL. On superconducting leads, with one size of the gap, the
+    metalnrg.KEEP_TOL. With a DM vector the spectra of two different spins
+    are complex, those of S_i^dagger and S_j in the axes of fc. On superconducting leads, with one size of the gap, the
     spectrum is that of
     nrgpairing.gapped_spin_spectrum, at T = 0: info["subgap"] holds the
     lines between bound states, drawn with the half width delta_sub when it
@@ -2219,7 +2332,7 @@ def get_impurity_thermodynamics(fc, T, **kwargs):
     superconducting, in a field and with an anisotropy.
 
     Returns a dict with T, S_imp, Tchi_imp (the variance of the total S^z,
-    T chi/(g mu_B)^2) and C_imp, each the value of the whole system minus
+    T chi/(g mu_B)^2, nan with a transverse anisotropy E) and C_imp, each the value of the whole system minus
     that of the metal alone, averaged over nz twists of the mesh of fc (4)
     and over the even and odd shells. The levels of the isolated impurity
     enter at T itself, and what the metal adds is interpolated in ln T

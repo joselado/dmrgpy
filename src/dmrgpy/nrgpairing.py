@@ -1616,30 +1616,33 @@ def gapped_spin_spectrum(es, Delta, ns=1, n=None, nz=8, b=0.3, omega0=None,
 SPIN_STEP = {"zz": 0, "pm": 2, "mp": -2} # the change of 2S^z at w > 0
 
 
-def _spin_threshold(e, ground, step, gap, tol):
+def _spin_threshold(e, ground, step, gap, tol, smod=None):
     """(E, levels) of an operator that changes 2S^z by step, on the last
     shell e of a chain in a field with a ground state of parity ground (its
     states within tol): E the lowest state of the other parity from which one
     quasiparticle, of 2S^z = +-1, leads to the final 2S^z, at most gap, and
-    levels the states of the parity ground with the final 2S^z."""
+    levels the states of the parity ground with the final 2S^z. smod: the
+    labels hold 2S^z modulo smod."""
+    def at(m):
+        return m if smod is None else m % smod
     low = {lab[1] for lab, v in e.items()
            if lab[1] % 2 == ground and len(v) and v[0] <= tol}
-    final = {m + step for m in low}
+    final = {at(m + step) for m in low}
     E = min([float(v[0]) for lab, v in e.items() if len(v)
              and lab[1] % 2 != ground
-             and {lab[1] + 1, lab[1] - 1} & final] + [gap])
+             and {at(lab[1] + 1), at(lab[1] - 1)} & final] + [gap])
     return E, np.sort(np.concatenate([np.zeros(0)] + [
         v for lab, v in e.items() if lab[1] in final]))
 
 
 def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub,
-                        field=False):
+                        field=False, smod=None):
     """The curves {(pair, component): A} of the results views ({pair:
     (result, prefix)}) of one chain of gapped_spin_spectrum, component zz,
     pm, mp or total, and the record of the chain: E_parity, E_sub, edge,
     edges, subgap and background. field: whether the spins are in a field,
     where each component has a threshold of its own (the labels are then
-    (Q, 2S^z))."""
+    (Q, 2S^z), with 2S^z modulo smod)."""
     r = next(iter(views.values()))[0]
     e = r.levels[-1]
     low = {0: np.inf, 1: np.inf} # the lowest state of each parity
@@ -1652,7 +1655,7 @@ def _gapped_spin_curves(es, views, gap, kind, b, omega0, delta_sub,
     cut, tol = nrgspectral.zero_cut(r), 1e-3*gap
     w0 = float(r.omega_n[-1]) if omega0 is None else omega0
     if field:
-        reach = {m: _spin_threshold(e, ground, m, gap, cut)
+        reach = {m: _spin_threshold(e, ground, m, gap, cut, smod)
                  for m in SPIN_STEP.values()}
     else:
         lev = np.sort(np.concatenate([v for lab, v in e.items()
@@ -1859,11 +1862,13 @@ def chain_model(fc):
                          "pairing on every site; this chain does not have "
                          "that record: %s. Use mode=\"ED\" on a short chain"
                          % why)
-    from .ysr import check_built_hamiltonian, spins_are_sites
+    from .ysr import (check_built_hamiltonian, conserves_sz,
+                      spins_are_sites)
     check_built_hamiltonian(fc, "submode=\"NRG\" with a gap")
     if ((leads is not None and len(leads) != 1)
             or getattr(fc, "anderson", None)
             or getattr(fc, "shared_metal", None) is not None
+            or getattr(fc, "DM", None) is not None or not conserves_sz(fc)
             or spins_are_sites(fc)
             or (leads is None and getattr(fc, "spin", None) != 0.5)):
         from .ysrtk import metalnrg

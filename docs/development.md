@@ -10425,6 +10425,17 @@ chain at the same accuracy, so `keep` is 2000 by default and the first mesh
 is run again at keep/2 (`keep_check`), which warns above 5% of the peak. The
 start shell is capped at 2048 states.
 
+Spin-orbit coupling (`E=` and `DM=` of the builders, 2026-12-28; the record is
+`fc.E_aniso` and `fc.DM`, and `ysr.conserves_sz` reads it). With E the labels
+of the exact NRG hold 2Sz modulo 4 (`info["spin_mod"]` of the start shell, and
+the pair of moduli of `nrgthermo._shifted`). A DM vector along z is removed by a
+rotation of each spin together with its metal (`Metal.angle`), which leaves
+an XXZ bond, and `rotate_pairs` puts the phases back on the transverse cross
+spectra. `Metal` refuses the chains where no such rotation makes H real: a
+vector not along z, two spins on one metal, and E on several spins next to a
+DM. The sector tools solve the two fermion parities
+(`ysr._set_spin_sector`), and the NRG tail of a DMRG head refuses both terms.
+
 A chain with a spin above 1/2 (`spin_chain_on_metal` and
 `anderson_spin_chain` with `S=`, 2026-12-27) is a `Mixed_Spin_Fermion_Chain`
 with one site per spin and no penalty (`ysr.spins_are_sites`), on every order

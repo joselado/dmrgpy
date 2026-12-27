@@ -1322,7 +1322,8 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     is broadened. A chain without derivatives (a chain given by hand and
     no wilson_tail_dz) warns and every pole takes r = 1."""
     import warnings
-    from .ysr import check_built_hamiltonian, tunneling_operators
+    from .ysr import (check_built_hamiltonian, conserves_sz,
+                      tunneling_operators)
     from .ysrtk import zaverage
     from .mpsjulialive.twin import session_chain
     fc = session_chain(fc, "The DMRG head of the NRG")
@@ -1334,6 +1335,11 @@ def head_tail_poles(fc, m=4, k0=None, n_tail=None, keep=800, T=0.0, U=0.0,
     # the sector, the flip average and the tail come from the record
     check_built_hamiltonian(fc, "the NRG tail of a DMRG head "
                             "(head_tail_poles)")
+    if getattr(fc, "DM", None) is not None or not conserves_sz(fc):
+        raise ValueError("the NRG tail of a DMRG head does not take a "
+                         "Dzyaloshinskii-Moriya coupling or a transverse "
+                         "anisotropy; use submode=\"TASK\", or head=\"exact\" "
+                         "for a DM vector along z")
     if symmetric not in (True, False, "auto"):
         raise ValueError("symmetric must be True, False or \"auto\", got %r"
                          % (symmetric,))
@@ -1628,6 +1634,9 @@ def twin_chain(fc, z):
                       check_built_hamiltonian)
     check_built_hamiltonian(fc, "submode=\"NRG\" on twisted meshes "
                             "(twin_chain)")
+    if getattr(fc, "DM", None) is not None:
+        raise ValueError("twin_chain has no Dzyaloshinskii-Moriya coupling; "
+                         "use head=\"exact\"")
     ns, wil = _layout(fc)
     wp = getattr(fc, "wilson_params", None)
     if wp is None:
@@ -1643,7 +1652,8 @@ def twin_chain(fc, z):
     elif ns > 1 and not hasattr(fc, "tip_spin"): # one spin S on 2S sites
         del common["Js"]
         c = kondo_chain(len(wil), J=fc.J_chain, S=fc.spin, Dz=fc.Dz,
-                        Upen=fc.Upen, JH=fc.JH, **common)
+                        E=getattr(fc, "E_aniso", 0.0), Upen=fc.Upen,
+                        JH=fc.JH, **common)
     else:
         c = spin_chain_on_metal(ns, len(wil),
                                 site=getattr(fc, "tip_spin", ns - 1),

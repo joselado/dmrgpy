@@ -55,7 +55,7 @@ def needed(fc):
     from ..ysr import spins_are_sites
     if (getattr(fc, "anderson", None) or getattr(fc, "wilson_params", None)
             is None or getattr(fc, "shared_metal", None) is not None
-            or spins_are_sites(fc)):
+            or getattr(fc, "DM", None) is not None or spins_are_sites(fc)):
         return True
     if not hasattr(fc, "tip_spin") and getattr(fc, "spin", 0.5) > 0.5:
         return True # one spin S on 2S sites
@@ -71,9 +71,18 @@ class Metal(object):
     spin (0 for an Anderson level); contacts, the labels of those on the
     metal; J, one exchange per contact, or levels, one (ed, U, tD) per
     contact; Js, B; Dz, one per spin; a[c, k], the metal orbital under
-    contact c; and chains(n, z) of the K channels. hand holds the chains when they were
-    given by hand (wilson=). delta holds the pairing of each chain, all zero
-    on a normal metal."""
+    contact c; and chains(n, z) of the K channels. hand holds the chains when
+    they were given by hand (wilson=). delta holds the pairing of each chain, all zero
+    on a normal metal.
+
+    dm holds the Dzyaloshinskii-Moriya coupling of every bond, along z. With
+    the phase of Js + i dm the spin i + 1 turns around z against the spin i
+    (angle, one per spin), each spin together with its metal. This leaves the
+    transverse exchange |Js + i dm| next to Js S^z S^z, a real H. Only the
+    transverse spectra of two different spins see the angles (rotate_pairs).
+
+    E holds the transverse anisotropy of every spin, which couples two states
+    whose 2S^z differs by four: the labels hold 2S^z modulo 4 then."""
 
     def __init__(self, fc):
         ch = getattr(fc, "channels", None)
@@ -90,6 +99,13 @@ class Metal(object):
         # the real pairing on every site of each of the K chains
         self.delta = [float(x) for x in getattr(
             fc, "lead_Delta", [getattr(fc, "Delta_sc", 0.0)])]
+        DM = getattr(fc, "DM", None)
+        if DM is not None and np.any(DM[:, :2]):
+            raise ValueError(
+                "the exact NRG of a chain of ysr labels its states by S^z, "
+                "which a Dzyaloshinskii-Moriya coupling not along z does not "
+                "conserve; use submode=\"TASK\", or mode=\"ED\" on a short "
+                "chain")
         self.levels, self.J = None, None
         self.K = len(ch)
         self.sites = None # the site of fc of each contact
@@ -107,6 +123,8 @@ class Metal(object):
         self.tip = tip
         self.Dz = [float(x) for x in np.broadcast_to(
             getattr(fc, "Dz", 0.0), (len(self.spins),))]
+        self.E = [float(x) for x in np.broadcast_to(
+            getattr(fc, "E_aniso", 0.0), (len(self.spins),))]
         nc = len(self.contacts)
         if getattr(fc, "anderson", None):
             self.levels = [(float(e), float(u), float(t))
@@ -131,6 +149,27 @@ class Metal(object):
                 # two metals: the cut of the states cannot make an exchange
                 # between spins that rotate on their own
                 self.a, self.shared = np.eye(2), False
+        self.dm = [0.0]*(len(self.spins) - 1) if DM is None else [
+            float(x) for x in DM[:, 2]]
+        self.angle = np.append(0.0, np.cumsum(np.arctan2(self.dm, self.Js)
+                                              if DM is not None else self.dm))
+        turned = [i for i, x in enumerate(self.E) if x != 0.0]
+        if turned: # the axes of the first spin with an E stay
+            self.angle = self.angle - self.angle[turned[0]]
+            if np.max(np.abs(np.exp(2j*self.angle[turned]) - 1.0)) > 1e-12:
+                raise ValueError(
+                    "the exact NRG takes a transverse anisotropy E on one of "
+                    "the spins only next to a Dzyaloshinskii-Moriya coupling: "
+                    "with E on several no rotation of the spins makes H real; "
+                    "use submode=\"TASK\", or mode=\"ED\" on a short chain")
+        for w in self.a.T: # the spins on one channel turn together
+            x = [self.angle[c] for c, y in zip(self.contacts, w) if y != 0.0]
+            if len(x) > 1 and abs(np.exp(1j*(x[1] - x[0])) - 1.0) > 1e-12:
+                raise ValueError(
+                    "the exact NRG takes a Dzyaloshinskii-Moriya coupling "
+                    "between spins that have a metal each: on one metal "
+                    "(shared=) no rotation of the spins makes H real; use "
+                    "submode=\"TASK\", or mode=\"ED\" on a short chain")
         if hasattr(fc, "lead_chains"):
             lead = fc.lead_mesh
             D, Lambda = fc.lead_D, fc.lead_Lambda
@@ -174,8 +213,8 @@ class Metal(object):
         """Whether H keeps the total spin, read from the parameters and
         not from the spectrum: a small field still polarizes a free
         moment on a long chain."""
-        return self.B == 0.0 and not any(
-            x != 0.0 and s > 1 for x, s in zip(self.Dz, self.spins))
+        return self.B == 0.0 and not any(self.dm) and not any(self.E) and (
+            not any(x != 0.0 and s > 1 for x, s in zip(self.Dz, self.spins)))
 
     def default_sites(self, n_tail):
         """The Wilson sites per channel: n_tail, or for K > 1 those that
@@ -269,6 +308,9 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0,
     four times the anomalous one (nrgpairing.anomalous_spectrum)."""
     tip = model.tip if tip is None else tip
     mod = 2 if any(x != 0.0 for x in model.delta) else None
+    cmod = mod
+    if any(model.E):
+        mod = (cmod, 4)
     cl = nrgspectral._local_site()
     P4 = np.diag([1.0, -1.0, -1.0, 1.0])
     # (dimension, parity, [(Q, 2Sz)]) of every site
@@ -308,12 +350,19 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0,
     dim = int(np.prod(dims))
     H = np.zeros((dim, dim))
     for i in range(ns - 1):
-        if model.Js != 0.0:
+        if model.dm[i] != 0.0: # in the turned axes of Metal
+            H = H + model.Js*(S[i][0] @ S[i+1][0]) + np.hypot(
+                model.Js, model.dm[i])*(dot(S[i], S[i+1])
+                                        - S[i][0] @ S[i+1][0])
+        elif model.Js != 0.0:
             H = H + model.Js*dot(S[i], S[i+1])
     for i in range(ns):
         H = H + model.B*S[i][0]
         if model.Dz[i] != 0.0:
             H = H + model.Dz[i]*(S[i][0] @ S[i][0])
+        if model.E[i] != 0.0:
+            Sp2 = S[i][1] @ S[i][1]
+            H = H + 0.5*model.E[i]*(Sp2 + Sp2.T)
     psi = [{s: sum(x*f[k][s] for k, x in enumerate(row)) for s in (1, -1)}
            for row in model.a]
     for j, i in enumerate(model.contacts):
@@ -353,7 +402,7 @@ def start_shell(model, eps0, omega=1.0, tip=None, U=0.0, q=0.0,
     else:
         ops = {"up": c[i][1].T + q*w[1].T, "dn": c[i][-1].T + q*w[-1].T}
     if pair:
-        if mod is None or operators != "tip":
+        if cmod is None or operators != "tip":
             raise ValueError("pair= needs a gap and the vertices of a tip")
         ops = {"up": ops["up"] + pair*ops["dn"].T,
                "dn": ops["dn"] - pair*ops["up"].T}
@@ -528,12 +577,36 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
                            {k: v["total"] for k, v in curves.items()}, T,
                            floor, nz, b, "get_spin_spectrum", reached=reached
                            and not (change is not None and change > KEEP_TOL))
+    if not charge:
+        rotate_pairs(model, labels, curves, Az, static, curie, elastic)
     return es, curves, dict(
         results=res, z=zs, A_z=Az, comb=comb, static=static, curie=curie,
         elastic=elastic, cut_ratio=cut_ratio, reached=reached, kind=kind,
         keep_change=change, half_rules=max(
             ns_._spin_half_check(res),
             ns_._cross_half_check(res) if len(labels) > 1 else 0.0))
+
+
+def rotate_pairs(model, labels, *dicts):
+    """Turn the transverse parts of the cross spectra of two spins back to
+    the axes of the chain, in place: every dict of dicts holds {(i, j):
+    {"zz", "pm", "mp", "total"}}, or without the total. S^+_i of the chain
+    is exp(i angle_i) times that of the turned axes. A pair with an angle
+    comes out complex, as the spectrum of S_i^dag and S_j of a complex H."""
+    for i in labels:
+        for j in labels:
+            u = np.exp(1j*(model.angle[j] - model.angle[i]))
+            if i == j or abs(u - 1.0) < 1e-12:
+                continue
+            for d in dicts:
+                if (i, j) not in d:
+                    continue
+                v = dict(d[i, j])
+                v["pm"] = u*np.asarray(v["pm"])
+                v["mp"] = np.conj(u)*np.asarray(v["mp"])
+                if "total" in v:
+                    v["total"] = np.asarray(v["zz"]) + 0.5*(v["pm"] + v["mp"])
+                d[i, j] = v
 
 
 def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
@@ -569,7 +642,8 @@ def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
                            (ns_._PairView(r, name[i], name[j]), ""))
                   for i, j in pairs} for r in res]
         per = [np_._gapped_spin_curves(es, v, gap, kind, b, omega0,
-                                       delta_sub, field=not model.symmetric)
+                                       delta_sub, field=not model.symmetric,
+                                       smod=4 if any(model.E) else None)
                for v in views]
         out = {p: {c: np.mean([x[0][p, c] for x in per], axis=0)
                    for c in ("zz", "pm", "mp", "total")} for p in pairs}
@@ -604,6 +678,7 @@ def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
         static[p], curie[p] = ns_._static(v, views[0][p][1], 0.0,
                                           stacklevel=6, warn=p[0] == p[1])
         elastic[p] = ns_._elastic(v, views[0][p][1])
+    rotate_pairs(model, labels, curves, static, curie, elastic)
     info = dict(results=res, z=zs, static=static, curie=curie,
                 elastic=elastic, kind=kind, background=back, Delta=gap,
                 keep_change=change, half_rules=max(
@@ -764,7 +839,16 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
         longer, shorter, cut,
         np.max([r.cut(Ts, bars/root, period) for r in readers], axis=0),
         (nz == 1) & (Ts*bars*root <= first))
+    if any(model.E): # S^z is not conserved: its variance is not T chi
+        curves, err = np.array(curves), np.array(err)
+        curves[:, :, 1], err[:, 1] = np.nan, 0.0
+        warnings.warn("get_impurity_thermodynamics: a transverse anisotropy E "
+                      "does not conserve S^z, so Tchi_imp is not computed and "
+                      "comes back as nan; S_imp and C_imp are not affected",
+                      RuntimeWarning, stacklevel=4)
     _warn_mesh(Ts, err, held, len(zs), model, keep)
+    if any(model.E):
+        err[:, 1] = np.nan
     out = dict(T=Ts, results=[r.rows(top) for r in readers], mesh_error={},
                cut_entropy=cut[:, 0], cut_heat=cut[:, 1])
     for k, name in enumerate(("S_imp", "Tchi_imp", "C_imp")):

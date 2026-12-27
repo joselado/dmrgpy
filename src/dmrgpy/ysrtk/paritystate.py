@@ -213,6 +213,8 @@ def default_sectors(fc):
     ysr.subgap_energies for a kondo_chain and of surrogate.sector_energies
     for a surrogate chain."""
     from .. import ysr
+    if not ysr.conserves_sz(fc): # the two fermion parities are left
+        return [0, 1]
     B = getattr(fc, "B_imp", 0.0)
     if _is_surrogate(fc) or ysr.one_superconductor(fc):
         N = _number_of_spins(fc)
@@ -232,10 +234,10 @@ def default_sectors(fc):
 def _solve_sector(fc, sz, mode):
     """(copy of fc solved in the sector 2Sz = sz, its energy, whether it
     was solved by DMRG)."""
-    c = copy.deepcopy(fc)
-    c.set_conserved_sector(Sz=sz)
-    dmrg = c.get_mode(mode=mode) == "DMRG"
     from .. import ysr
+    c = copy.deepcopy(fc)
+    ysr._set_spin_sector(c, sz)
+    dmrg = c.get_mode(mode=mode) == "DMRG"
     if ysr.one_superconductor(fc): # several spins, every backend
         if dmrg:
             ysr._seed_impurity_charge(c, list(fc.penalized))
@@ -314,6 +316,9 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
     if sectors is None:
         sectors = default_sectors(fc)
     sectors = sorted(set(int(s) for s in sectors))
+    if not ysr.conserves_sz(fc) and sectors != [0, 1]:
+        raise ValueError("H of this chain does not conserve S^z, so sectors "
+                         "are the two parities, [0, 1]")
     if not any(s % 2 == 0 for s in sectors) or \
        not any(s % 2 == 1 for s in sectors):
         raise ValueError("sectors must contain both parities of 2Sz")
@@ -325,7 +330,8 @@ def parity_ground_state(fc, sectors=None, mode="DMRG"):
     tie = 1e-10*max(1.0, abs(e0)) # a degenerate multiplet: smallest |2Sz|
     szg = min((s for s, e in ens.items() if e <= e0 + tie),
               key=lambda s: (abs(s), s))
-    info = dict(sectors=ens, E0=ens[szg], Sz_ground=szg,
+    info = dict(sectors=ens, E0=ens[szg],
+                Sz_ground=szg if ysr.conserves_sz(fc) else None,
                 parity="even" if szg % 2 == 0 else "odd")
     def lowest(cond):
         v = [e for s, e in ens.items() if cond(s)]

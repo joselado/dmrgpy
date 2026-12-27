@@ -17,6 +17,113 @@ pytestmark = pytest.mark.filterwarnings(
     "ignore::dmrgpy.capabilities.ExperimentalWarning")
 
 
+def _skip(version):
+    if version == 3 and not cppext.available(3):
+        pytest.skip("no v3 extension")
+
+
+def _spin(s2):
+    m = 0.5*s2 - np.arange(s2 + 1)
+    p = np.diag(np.sqrt(0.5*s2*(0.5*s2 + 1) - m[1:]*(m[1:] + 1)), 1)
+    return [(p + p.T)/2, (p - p.T)/2j, np.diag(m)]
+
+
+def spin_levels(s2, Js, Dz, E, DM, B):
+    """The levels of a chain of spins s2 = 2S, from Kronecker products"""
+    d = [x + 1 for x in s2]
+    S = [[np.kron(np.kron(np.eye(int(np.prod(d[:i]))), o),
+                  np.eye(int(np.prod(d[i+1:])))) for o in _spin(x)]
+         for i, x in enumerate(s2)]
+    H = 0
+    for (x, y, z), a, b in zip(S, Dz, E):
+        H = H + B*z + a*z @ z + b*(x @ x - y @ y)
+    for a, b, v in zip(S, S[1:], DM):
+        H = H + Js*sum(x @ y for x, y in zip(a, b))
+        H = H + sum(v[k]*(a[k-2] @ b[k-1] - a[k-1] @ b[k-2])
+                    for k in range(3))
+    return np.linalg.eigvalsh(H)
+
+
+SPINS = {
+    "E and three vectors": (["1", "1/2", "3/2"], [0.2, 0.0, 0.1],
+                            [0.05, 0.0, -0.04],
+                            [[0.1, 0.2, 0.05], [0.0, 0.07, -0.1]]),
+    "along z": (["1/2"]*3, [0.0]*3, [0.0]*3, 0.15),
+    "one vector": (["1/2"]*3, [0.0]*3, [0.0]*3, [0.1, 0.0, 0.2]),
+}
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("case", SPINS)
+def test_the_spins_alone_against_dense_matrices(case, version):
+    """Without exchange with the metal the ground energy of the chain is that
+    of the spins, on ED and on DMRG"""
+    _skip(version)
+    S, Dz, E, DM = SPINS[case]
+    fc = ysr.spin_chain_on_metal(3, 1, JK=0.0, Js=0.3, S=S, Dz=Dz, E=E, DM=DM,
+                                 B=0.07, wilson=([0.4], []),
+                                 itensor_version=version)
+    v = np.broadcast_to(DM if np.ndim(DM) else [0.0, 0.0, DM], (2, 3))
+    ref = spin_levels([ysr.two_spin(x) for x in S], 0.3, Dz, E, v, 0.07)[0]
+    assert fc.gs_energy(mode="ED") == pytest.approx(ref, abs=1e-9)
+    assert fc.gs_energy(mode="DMRG") == pytest.approx(ref, abs=1e-6)
+
+
+CHAINS = {
+    # name: the chain, the contact under the tip, T
+    "E": (dict(ns=2, n=2, site=[1], JK=0.7, S=["1", "3/2"], Dz=[0.2, 0.1],
+               E=[0.05, 0.12], B=0.05), 0, 0.06),
+    "E and a gap": (dict(ns=2, n=2, site=[1], JK=0.7, S=["1", "3/2"],
+                         E=[0.05, 0.12], B=0.03, Delta=0.2), 0, 0.0),
+    "DM": (dict(ns=2, n=1, site=[0, 1], JK=[0.6, 0.9], S=["1", "1/2"],
+                DM=0.25, Dz=[0.2, 0.0], B=0.05), 1, 0.06),
+    "E on one spin and DM": (dict(ns=3, n=1, site=[0, 2], JK=[0.6, 0.9],
+                                  S=["1/2", "1", "1/2"], E=[0.0, 0.1, 0.0],
+                                  DM=[[0, 0, 0.2], [0, 0, -0.3]],
+                                  Delta=[0.2, -0.1]), 1, 0.0),
+}
+
+
+@pytest.mark.parametrize("case", CHAINS)
+def test_the_exact_nrg_with_spin_orbit_coupling_against_dense_ed(case):
+    """dI/dV with every state kept"""
+    kw, tip, T = CHAINS[case]
+    fc = ysr.spin_chain_on_metal(Js=0.3, **kw, **METAL)
+    model = metalnrg.Metal(fc)
+    model.hand = fc.lead_chains
+    r = metalnrg.exact_poles(model, 0.0, tip=tip, keep=None, T=T, U=0.2,
+                             bins_per_decade=None)
+    ref = dense_resolvent(fc, fc.impurities[tip], T, U=0.2)
+    assert np.max(np.abs(resolvent(r.omega, r.weight) - ref)) \
+        < 1e-10*np.max(np.abs(ref))
+
+
+@pytest.mark.parametrize("kw", [dict(DM=0.25, B=0.05), dict(E=[0.15, 0.0])])
+def test_thermodynamics_with_spin_orbit_coupling_against_dense_ed(kw):
+    """The whole system minus the metal alone, with every state kept"""
+    e, h = BY_HAND[0][:2], BY_HAND[1][:1]
+    fc = ysr.spin_chain_on_metal(2, 2, site=[0, 1], JK=[0.6, 0.9], Js=0.3,
+                                 S=["1", "1/2"], wilson=(e, h), **kw, **METAL)
+    E, rotated = _dense_states(fc)
+    r = metalnrg.shell_rows(metalnrg.Metal(fc), 0.0, None, None, 1.5)
+    T = r["T"][-1]
+    p = np.exp(-E/T)
+    Z, p = np.sum(p), p/np.sum(p)
+    S = np.log(Z) + np.sum(p*E)/T
+    C = (np.sum(p*E**2) - np.sum(p*E)**2)/T**2
+    x = np.linalg.eigvalsh(np.diag(e) + np.diag(h, 1) + np.diag(h, -1))/T
+    f = 1.0/(np.exp(x) + 1.0)
+    S = S + 4*np.sum(f*np.log(f) + (1 - f)*np.log(1 - f))
+    C = C - 4*np.sum(x*x*f*(1 - f))
+    assert [r[k][-1] for k in ("S_imp", "C_imp")] == (
+        pytest.approx([S, C], abs=1e-9))
+    if "DM" in kw:
+        m = rotated(sum(fc.Sz))
+        m2 = np.sum(p*np.sum(np.abs(m)**2, axis=0)) - abs(
+            np.sum(p*np.diag(m)))**2 - np.sum(f*(1 - f))
+        assert r["Tchi_imp"][-1] == pytest.approx(m2, abs=1e-9)
+
+
 def test_the_nrg_does_not_answer_for_another_hamiltonian():
     """A term added by hand is not in the record that the NRG reads"""
     fc = ysr.spin_chain_on_metal(2, 3, JK=0.4, Js=0.05, S=1, Lambda=4.0,
@@ -42,3 +149,32 @@ def test_the_nrg_of_a_short_chain():
         b = ysr.get_stm_spectrum(ysr.kondo_chain(4, **kw), es, submode="NRG",
                                  keep=150)[1]
     assert b == pytest.approx(a, rel=0.05)
+
+
+@pytest.mark.parametrize("version", ["python", 3])
+@pytest.mark.parametrize("Delta", [0.0, 0.2])
+def test_spin_orbit_coupling_on_dmrg(version, Delta):
+    """dI/dV by TASK against ED, and on a superconductor the lowest state of
+    each fermion parity, the sectors that are left"""
+    _skip(version)
+    es = np.linspace(-1.2, 1.2, 25)
+
+    def chain(v):
+        fc = ysr.spin_chain_on_metal(
+            2, 3, site=[1], JK=0.8, Js=0.3, S=["1", "1/2"], Dz=[0.2, 0.0],
+            E=[0.12, 0.0], DM=[0.15, 0.1, 0.2], B=0.05, Delta=Delta,
+            Lambda=2.5, itensor_version=v)
+        fc.maxm, fc.nsweeps = 80, 16
+        return fc
+    a = ysr.get_stm_spectrum(chain("python"), es, delta=0.06, U=0.2,
+                             mode="ED", submode="CVM")[1]
+    b = ysr.get_stm_spectrum(chain(version), es, delta=0.06, U=0.2,
+                             nkry=200)[1]
+    assert b == pytest.approx(a, abs=1e-6*np.max(a))
+    if Delta:
+        ref = ysr.subgap_energies(chain("python"), mode="ED")["sectors"]
+        c = chain("python")
+        assert min(ref.values()) == pytest.approx(c.gs_energy(mode="ED"),
+                                                  abs=1e-9)
+        out = ysr.subgap_energies(chain(version))["sectors"]
+        assert out == pytest.approx(ref, abs=1e-7)
