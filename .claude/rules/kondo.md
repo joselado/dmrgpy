@@ -95,6 +95,10 @@ below.
   occupied excited states lie; do NOT warn there by the T = 0 rule on the
   lowest point of es
   (`test_holes_thermal_nh_2026_12_24.py::test_second_order_didv_of_an_excited_sample`).
+- `ysr.get_impurity_thermodynamics` reads every shell at beta_bar = 1.5, with
+  `cut_heat` as the certificate of C_imp; do NOT go back to 0.75, which is 0.33 off
+  in C at Lambda = 2
+  (`test_holes_2026_12_27_imp.py::test_specific_heat_of_a_resonant_level`).
 - `channel_thermo` takes beta_bar = 0.75 for one channel and 1.5 for two, and
   `cut_entropy` bounds the entropy at T_N that the discarded states of the
   shells before would add (`nrgthermo.CUT_ENTROPY_TOL` = 3e-3). Do NOT read it

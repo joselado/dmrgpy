@@ -27,6 +27,7 @@ paths:
   - "tests/test_holes_2026_12_25_infnh.py"
   - "tests/test_audit_2026_12_25_burst.py"
   - "src/dmrgpy/nhpencil.py"
+  - "src/dmrgpy/sectorpair.py"
   - "src/dmrgpy/edtk/nhthermal.py"
   - "tests/test_holes_2026_12_27_nonherm.py"
 ---
@@ -46,6 +47,10 @@ Each durable rule of the hole hunts in one line, with the test that
 pins it. The rules in full, with the mechanism and the numbers, are
 below.
 
+- A pair that leaves the conserved sector asks `sectorpair.hermitian_beyond`, not
+  `is_hermitian`, whether H is Hermitian: a two-body loss is zero in the sector of
+  one particle and acts in the one that C^dag reaches
+  (`test_holes_2026_12_27_nonherm.py::test_loss_that_acts_only_in_the_sector_the_pair_reaches`).
 - `get_gr` of a non-Hermitian H has the left state as its bra, handed to
   `resolvent_correlator` as one state with an extra spin 1/2
   (`fermionchain._paired_chain`). Do NOT take the bra from the right state, and

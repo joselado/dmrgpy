@@ -33,7 +33,8 @@ def gs_energy_filter(self,**kwargs):
     this chain"""
     from ..groundstate import held_state,hold_state
     twin = python_twin(self,"nh_gs_method='filter'")
-    twin.gs_energy(**kwargs)
+    # the twin holds the state of the chain, which a solve does not return
+    twin.gs_energy(reconverge=True,**kwargs)
     hold_state(self,held_state(twin))
     for k in ("_nh_last_residual","_nh_last_backward","_nh_filter_info"):
         if hasattr(twin,k): setattr(self,k,getattr(twin,k))

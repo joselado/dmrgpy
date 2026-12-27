@@ -324,6 +324,25 @@ def test_filter_of_a_non_hermitian_ground_state(backend):
 
 
 @JL
+def test_filter_solves_again_after_a_state_was_set(backend):
+    """gs_energy(reconverge=True) returned <x|H|x> of the state x set before"""
+    c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=backend)
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + 0.7*c.Sz[i]*c.Sz[i+1]
+            for i in range(3))
+    h = h + sum(0.2*(i + 1)*c.Sx[i] for i in range(4))
+    h = h + 0.4j*c.Sz[0] - 0.3j*c.Sz[2]
+    c.set_hamiltonian(sum(c.Sz))
+    x = c.get_gs()
+    c.set_hamiltonian(h)
+    c.nh_gs_method = "filter"
+    c.set_gs(x)
+    e = np.linalg.eigvals(np.asarray(c.get_ED_obj().MO2matrix(h).todense()))
+    exact = e[np.argmin(e.real)]
+    assert abs(c.gs_energy() - exact) > 0.1
+    assert c.gs_energy(reconverge=True) == pytest.approx(exact, abs=1e-5)
+
+
+@JL
 def test_filtered_kpm_is_that_of_python(backend):
     out = []
     for b in (backend, "python"):
