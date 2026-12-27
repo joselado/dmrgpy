@@ -136,15 +136,14 @@ def require_cbe_session(self,what):
             %(what,))
 
 
-def require_two_site(self,where):
-    """Refuse dmrg_method="CBE" in a DMRG solve that has no CBE version
-    (excited states, the generalized and the non-Hermitian eigenproblem),
-    instead of running two-site DMRG under a setting that says CBE."""
+def warn_two_site(self,where,solver="two-site DMRG runs"):
+    """Say that a solve runs without controlled bond expansion under
+    dmrg_method="CBE" (excited states, the generalized and the non-Hermitian
+    eigenproblem)."""
     if getattr(self,"dmrg_method","TWO_SITE")=="CBE":
-        raise NotImplementedError(
-            "%s has no controlled-bond-expansion version: it runs two-site "
-            "DMRG only, and this chain sets dmrg_method=\"CBE\". Set "
-            "dmrg_method=\"TWO_SITE\" for this calculation."%(where,))
+        warnings.warn("%s has no version with controlled bond expansion "
+            "(dmrg_method=\"CBE\"): %s" % (where,solver),
+            RuntimeWarning,stacklevel=4)
 
 
 def method_key(self):
@@ -2214,7 +2213,6 @@ def gs_energy(self,**kwargs):
         else: raise NotImplementedError("gs_energy is not implemented for "
                 "itensor_version=%r" % (self.itensor_version,))
     else: # non-Hermitian excited states
-        require_two_site(self,"The non-Hermitian ground state (NH-DMRG)")
         # the name is checked before the backend branch: on julia_live a
         # mistyped one ran Julia's NH-DMRG silently
         method = getattr(self,"nh_gs_method","imaginary_time")
@@ -2243,6 +2241,8 @@ def gs_energy(self,**kwargs):
                 # state as given, as on the Hermitian route; NH-DMRG takes
                 # no start state, so set_initial_wf_guess() still re-solves
                 return _take_injected_state(self,self.wf0)
+            warn_two_site(self,"The non-Hermitian ground state",
+                    "nh_gs_method=%r runs" % (method,))
             if method=="imaginary_time":
                 from .nhlevels import gs_energy_imaginary_time
                 return gs_energy_imaginary_time(self,**kwargs)
@@ -2528,7 +2528,7 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
             "itensor_version=3, 'python' or 'julia_live' so far -- call "
             "chain.setup_cpp(version=3), chain.setup_python() or "
             "chain.setup_julia() first")
-    if not ed: require_two_site(self,"gs_energy_generalized()")
+    if not ed: warn_two_site(self,"gs_energy_generalized()")
     if self.hamiltonian is None:
         raise RuntimeError("gs_energy_generalized called before set_hamiltonian")
     from .multioperator import isnumber,obj2MO

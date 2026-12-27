@@ -5617,11 +5617,12 @@ a CBE request; it raises `ValueError` for an unknown name or a bad
 `cbe_delta` and `NotImplementedError` naming `"python"` on v2. In a
 conserved sector `mpsjulialive/cbe.jl` runs the same kernel on dense blocks,
 and `_cbe_graded` splits the new directions of a bond by their charge before
-they become states of its QN index; v3 raises there. On v3 `require_cbe_session` raises too when the extension is
+they become states of its QN index; v3 runs two-site DMRG there, with a warning. On v3 `require_cbe_session` raises too when the extension is
 missing or was built before `cbe.h` (no `set_dmrg_method`); the setter
 call in `_session_parameters` is `hasattr`-guarded like `set_bond_ramp`,
-so `"TWO_SITE"` still runs on such a build. The excited-state search and both non-Hermitian routes call
-`require_two_site` and raise too. `method_key` is part of `solver_key`
+so `"TWO_SITE"` still runs on such a build. The excited-state search, `gs_energy_generalized` and the
+non-Hermitian ground state run their own solver and say so
+(`groundstate.warn_two_site`). `method_key` is part of `solver_key`
 and `_send_key`, so switching `dmrg_method` re-solves. `"TWO_SITE"` and
 `"CBE"` are uppercase like `tevol_method`, and `"TDVP_CBE"` follows
 `"TDVP_GSE"`; a separate setting, rather than a new `tevol_method`-like

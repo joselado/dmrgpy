@@ -138,8 +138,8 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):
     The last _nextra of the n states are additions of the caller, and
     "python" returns fewer when it finds no state for them.
     """
-    from .groundstate import require_two_site
-    require_two_site(self,"The DMRG excited-state search")
+    from .groundstate import warn_two_site
+    warn_two_site(self,"The DMRG excited-state search")
     if self.itensor_version=="julia_live":
         from .mpsjulialive import excited as exjl
         energies,wfs = exjl.get_excited_states_dmrg(self,n=n,noise=noise,

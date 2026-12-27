@@ -102,8 +102,8 @@ e0 = sc.gs_energy()
 - `sc.dmrg_method` (default `"TWO_SITE"`): `"CBE"` for one-site updates
   with controlled bond expansion. Use it for chains with a large local
   dimension; for spin-1/2 chains the two-site update is usually faster. In a
-  conserved sector on `itensor_version=3` the two-site update runs, with a
-  warning.
+  conserved sector on `itensor_version=3`, for excited states and for a
+  non-Hermitian $H$, another update runs, with a warning.
 - `sc.cbe_delta` (default 0.1): each bond is expanded to $(1+\delta)$`maxm`
   states before the update, as in the paper.
 
