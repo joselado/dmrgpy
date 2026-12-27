@@ -452,3 +452,15 @@ def test_charge_gap_keeps_the_charges_an_electron_does_not_change(mode, version)
     fc.set_conserved_sector(Nf=1, Nb=2)
     assert fc.get_charge_gap(mode=mode) == pytest.approx(
         low(D, h, dict(Nf=2, Nb=2)) - low(D, h, dict(Nf=1, Nb=2)), abs=1e-6)
+
+
+@pytest.mark.parametrize("version", (3, "python"))
+def test_a_linear_solve_that_leaves_the_sector_is_refused(version):
+    """A small part of A that leaves the sector was dropped in silence"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=version)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] for i in range(3))
+    sc.set_hamiltonian(h)
+    sc.set_conserved_sector(Sz=0)
+    sc.inverse_solver = "sweep"
+    with pytest.raises(ValueError):
+        sc.applyinverse(3. + .5j - h - 1e-3*sc.Sx[0], sc.get_gs())

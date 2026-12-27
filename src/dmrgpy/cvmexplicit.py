@@ -34,7 +34,8 @@ What sets it apart from applyinverse, which this submode used before:
   integers >= 1; anything else raises ValueError before any solve, on
   every backend.
 
-A conserved sector ("julia_live" sweeps inside it), an operator given as
+A conserved sector with a non-Hermitian H ("julia_live" sweeps inside it, and
+a Hermitian H is solved on a copy without the sector), an operator given as
 toMPO() output, and v2 keep the route through applyinverse (the conjugate
 gradient for submode="CVM"), with a warning naming the switch.
 """

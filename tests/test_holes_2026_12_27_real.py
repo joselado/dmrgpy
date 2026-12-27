@@ -374,3 +374,17 @@ def test_a_chain_is_copied_after_a_quench():
     e = c.gs_energy()
     timedependent.evolution_dmrg_DC(c, name=(c.Sz[0], c.Sz[0]), nt=3, dt=0.1)
     assert c.copy().gs_energy() == pytest.approx(e, abs=1e-9)
+
+
+def test_the_lost_norm_of_a_drive_warns():
+    """The Taylor steps of "MPO" lose the norm slowly, and each step alone is
+    below the bound of the warning"""
+    c = spinchain.Spin_Chain(["S=1/2"]*5, itensor_version="python")
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + .5*c.Sz[i]*c.Sz[i+1]
+            for i in range(4)) + 2.*c.Sx[0]
+    c.set_hamiltonian(h - 3.*c.Sz[2])
+    c.tevol_method = "MPO"
+    for drive in (h, lambda t: h):
+        with pytest.warns(RuntimeWarning, match="conserves"):
+            timedependent.evolve_and_measure(c, operator=c.Sz[2], h=drive,
+                                             nt=100, dt=.05)

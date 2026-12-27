@@ -279,8 +279,8 @@ class Many_Body_Chain():
       self.cvm_solver = "direct" # CVM linear solver: "direct" (the
           # two-site sweeps of submode="CVM_explicit", cvmexplicit.py, on
           # "python", 3 and "julia_live"; the conjugate gradient on v2, and
-          # with a warning for compiled operators or in a conserved sector,
-          # where "julia_live" sweeps), "cg" (global conjugate gradient over whole-MPS
+          # with a warning for compiled operators or a non-Hermitian H in a
+          # conserved sector, where "julia_live" sweeps), "cg" (global conjugate gradient over whole-MPS
           # primitives, every backend) or "variational" (Jeckelmann's dynamical
           # DMRG: minimize <x|M|x>-2Re<b|x> by two-site sweeping, so the
           # truncation is part of the ansatz instead of an error injected

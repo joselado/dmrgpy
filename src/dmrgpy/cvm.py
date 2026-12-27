@@ -13,8 +13,9 @@ def dynamical_correlator(self,es=np.linspace(0.,10.0,100),
 
     - "direct" (the default): the two-site sweeps on (z-H) y = B|GS> of
       cvmexplicit.py, the solve of submode="CVM_explicit", with its
-      certificate and its warnings. On "python" and v3, without a
-      conserved sector, for operators given as MultiOperators. Any other
+      certificate and its warnings. On "python" and v3, for operators
+      given as MultiOperators. In a conserved sector it runs on a copy
+      without the sector, for a Hermitian H. Any other
       call takes the conjugate gradient, with a warning on "python" and
       v3 (cvmexplicit.applies).
     - "cg": the global conjugate gradient below, on every backend. Under
@@ -977,7 +978,8 @@ def dynamical_correlator_analytic_continuation(self,name=None,
     The inputs are the direct sweeps of CVM_explicit
     (session.resolvent_correlator: B|GS> applied exactly, bond dimension
     cvm_maxm, stop at a relative change of a tenth of CONTINUATION_TOL) on
-    "python" and v3 without a conserved sector, and applyinverse with
+    "python" and v3 (in a conserved sector on a copy without it, for a
+    Hermitian H), and applyinverse with
     delta=CONTINUATION_TOL elsewhere. A BiCGSTAB solve there warns, since
     its inputs are not accurate enough for the continuation.
 

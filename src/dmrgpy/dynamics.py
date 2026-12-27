@@ -236,6 +236,9 @@ def several_correlators(self,name,es=None,delta=None,**kwargs):
     import numpy as np
     if delta is not None: kwargs["delta"] = delta
     if es is not None: kwargs["es"] = es
+    for k in ("return_poles","info"): # one per call, with no place here
+        if kwargs.get(k): raise TypeError("get_dynamical_correlator: %s=True "
+                "is for one pair and one delta, call it for each"%k)
     if is_list_of_pairs(name):
         out = _td_of_pairs(self,name,**kwargs)
         if out is not None: return out

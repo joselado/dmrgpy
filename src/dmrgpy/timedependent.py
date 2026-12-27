@@ -913,10 +913,12 @@ def _python_tdvp_stepwise(self,h,dt,read):
     return loop
 
 
-def _evolve_session(self,h,wf,nt,dt,operator,read=None,return_wf=False):
+def _evolve_session(self,h,wf,nt,dt,operator,read=None,return_wf=False,
+        check_norm=True):
     """(values, final wf) of nt steps of the integrator of self.tevol_method
     under h from the session state wf, with the operator measured before each
-    step, or read(wf) in its place"""
+    step, or read(wf) in its place. check_norm=False leaves the check of the
+    norm after Taylor steps to the caller"""
     # two-site TDVP takes an expansion of the start when a term of h skips
     # a site, see _evolve_with_start_expansion; the CBE loops of both
     # sessions expand their own start by the same rule, since the "python"
@@ -1000,7 +1002,7 @@ def _evolve_session(self,h,wf,nt,dt,operator,read=None,return_wf=False):
     else:
         correlator,_wf = taylor_run(wf,nt)
         # nothing restores the norm in this loop, so it can be read off
-        n0 = _mps_norm(self._session,wf)
+        n0 = _mps_norm(self._session,wf) if check_norm else 0.0
         if n0 > 0.0 and self.is_hermitian(h):
             _check_taylor_drift(self,
                     (_mps_norm(self._session,_wf)/n0)**2-1.0,dt,5)
@@ -1154,6 +1156,9 @@ def _evolve_driven(self,h,wf,nt,dt,read):
     values,norm0 = [],_mps_norm(self._session,wf)
     st = _SplitState(wf,norm0,+1,None,[])
     one = multioperator.identity()
+    # whether the steps are Taylor steps of Hermitian operators, whose loss of
+    # norm is that of the run and not of one step
+    taylor = self.itensor_version==2 or self.tevol_method=="MPO"
     for k in range(int(nt)):
         values.append(read(st.psi))
         hk = symbolic(h((k+0.5)*dt))
@@ -1175,11 +1180,16 @@ def _evolve_driven(self,h,wf,nt,dt,read):
             K = expansion_operator(self,hk,st.psi)
             _split_stepper(self,K,dt,hk)(st)
         else:
-            st.psi = _evolve_session(self,hk,st.psi,1,dt,one)[1]
+            st.psi = _evolve_session(self,hk,st.psi,1,dt,one,
+                    check_norm=False)[1]
             st.k += 1
+            taylor = taylor and self.is_hermitian(hk)
     from .pyitensor.gse import warn_session_rejections
     if self.itensor_version in (3,"python"):
         warn_session_rejections(self._session,self.tevol_method)
+    if taylor and norm0 > 0.0:
+        _check_taylor_drift(self,
+                (_mps_norm(self._session,st.psi)/norm0)**2-1.0,dt,5)
     return values,st.psi
 
 

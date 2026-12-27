@@ -643,7 +643,10 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
     if solver=="sweep" and self.itensor_version in ("python",3) \
             and getattr(self,"conserved_sector",None):
         # the sweeps are dense only: on a copy without the sector, and the
-        # answer, which A keeps in the sector, comes back into it
+        # answer, which A keeps in the sector, comes back into it. A small
+        # term of A that leaves the sector would be lost there, so A is built
+        # in the sector first, which refuses it as BiCGSTAB does
+        self._session.build_operator(A.to_terms())
         full = self.clone()
         full.set_conserved_sector()
         return self.import_mps(full.applyinverse(A,full.import_mps(wf),

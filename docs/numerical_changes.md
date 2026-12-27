@@ -8026,8 +8026,8 @@ the spin does not reach.
 
 ### Sectors
 
-- `set_conserved_sector` takes any combination of the charges of a chain, on v3,
-  `"python"` and ED. `Pb` had to go alone, and `"python"` refused two charges
+- `set_conserved_sector` takes any combination of charges in which every site has at
+  least one of them, on v3, `"python"` and ED. `Pb` had to go alone, and `"python"` refused two charges
   modulo a number.
 - Two charges are new. `Ps` is the parity of the steps of the spins and of the up
   electrons, on every chain with `Sz`. `Nexc` is the number of excitations of a
@@ -8131,6 +8131,10 @@ the spin does not reach.
 
 ### Time evolution and correlators of a Hermitian chain
 
+- `return_poles=True` or `info=True` with a list of pairs, or with one `delta` for
+  each frequency, raises TypeError. They were dropped with no message.
+- `applyinverse` in a sector with `inverse_solver="sweep"` refuses an operator that
+  leaves the sector, as the default solver does.
 - A single number as `es` gives arrays of length 1 with every submode of
   `get_dynamical_correlator`. KPM and TD gave plain numbers, and most of the others
   raised.
