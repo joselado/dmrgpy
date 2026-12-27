@@ -373,6 +373,27 @@ def test_a_long_chain_in_a_sector_converges_in_a_few_sweeps(backend):
     assert c.vev(sum(c.N)) == pytest.approx(nf, abs=1e-8)
 
 
+@JL
+def test_weak_hopping_between_random_levels(backend):
+    """The sweeps stayed in a local minimum 0.047 above the ground state. The
+    lowest product state of the sector is below it, and starts a new solve"""
+    n, nf = 24, 9
+    v = np.random.default_rng(5).normal(size=(3, n))
+    for levels in v:
+        c = fermionchain.Fermionic_Chain(n, itensor_version=backend)
+        h = 0.05*sum(c.Cdag[i]*c.C[i+1] for i in range(n-1))
+        c.set_hamiltonian(h + h.get_dagger()
+                          + sum(levels[i]*c.N[i] for i in range(n)))
+        c.maxm, c.nsweeps, c.cutoff = 40, 8, 1e-9
+        c.set_conserved_sector(Nf=nf)
+        H = np.diag(levels) + 0.05*(np.eye(n, k=1) + np.eye(n, k=-1))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            e = c.gs_energy()
+        assert e == pytest.approx(np.sum(np.linalg.eigvalsh(H)[:nf]),
+                                  abs=1e-5)
+
+
 # -- bond expansion in a sector ----------------------------------------------
 
 @JL

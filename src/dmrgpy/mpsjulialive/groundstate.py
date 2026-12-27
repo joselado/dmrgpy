@@ -48,6 +48,42 @@ def _lowest_block(self,H):
     return best[1]
 
 
+def _below_product_state(self,H,e0,psi,record):
+    """(energy, state, sweep record) of a fresh solve in a sector, compared
+    with the lowest product state of the sector, a variational bound, as
+    groundstate.check_product_bound does on v3. A solve above it is in a local
+    minimum or in a wrong block: nine fermions with weak hoppings on 24 random
+    levels ended 0.047 too high, silently. It is solved again from that product
+    state, and the lower of the two states is kept."""
+    import warnings
+    from . import sector
+    from ..groundstate import _sector_product_bound,PRODUCT_BOUND_STATES
+    if (not sector.active(self) or not PRODUCT_BOUND_STATES
+            or getattr(self,"_no_block_probe",False)): return e0,psi,record
+    bound = _sector_product_bound(self)
+    if bound is None or not bound[0]<float(e0)-bound[2]: return e0,psi,record
+    from ..timedependent import terms_skip_a_site
+    noise = float(self.noise)
+    if terms_skip_a_site(list(self.hamiltonian.to_terms())):
+        noise = max(noise,1e-4) # it opens the bonds that such a term crosses
+    new = Mainjl.SweepRecord()
+    e,phi = Mainjl.get_gs_dmrg(H.jlmpo,
+        sector.random_state(self,[int(x)+1 for x in bound[1]],1),
+        nsweeps=int(self.nsweeps),cutoff=float(self.cutoff),
+        maxm=int(self.maxm),noise=noise,krylovdim=KRYLOVDIM,record=new)
+    better = float(e)<float(e0)-bound[2]
+    if not getattr(self,"_gs_seed",False):
+        warnings.warn("gs_energy: the solve in the sector ended at %.10g, "
+            "above the product state of the sector at %.10g: the sweeps "
+            "stayed in a local minimum. %s" % (float(e0),bound[0],
+            "Solved again from that product state, which gives %.10g, and "
+            "that state is returned" % float(e) if better else "A second "
+            "solve from that product state did not end lower, so this is not "
+            "the ground state; raise nsweeps or maxm"),
+            RuntimeWarning,stacklevel=6)
+    return (e,phi,new) if better else (e0,psi,record)
+
+
 def get_gs_dmrg(self,wf0=None):
     """The ground state of a Hermitian H by DMRG, from wf0 when given and from a
     random state otherwise. Always solves: whether a stored state answers
@@ -58,6 +94,7 @@ def get_gs_dmrg(self,wf0=None):
     chain raised instead of sweeping from x."""
     H = self.toMPO(self.hamiltonian) # get the Hamiltonian
     self._gs_sweep_record = [] # read by groundstate.check_gs_convergence
+    fresh = wf0 is None
     if wf0 is None:
         # a random MPS of link dimension above one, as v3 and "python"
         # start from, not the product state self.random_state() gives:
@@ -95,6 +132,7 @@ def get_gs_dmrg(self,wf0=None):
             cutoff=float(self.cutoff),maxm=int(self.maxm),
             noise=noise,krylovdim=KRYLOVDIM,record=record,
             **ramp)
+        if fresh: e0,wf0,record = _below_product_state(self,H,e0,wf0,record)
         self._gs_sweep_record = [tuple(float(x) for x in r)
                                  for r in record.rows]
     from .mps import MPS

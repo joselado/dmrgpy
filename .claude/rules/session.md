@@ -302,6 +302,9 @@ below.
   (`test_audit_2026_12_23_sector12.py::test_a_solve_that_starts_in_a_wrong_block_reaches_ed`,
   `::test_fields_only_in_a_sector_against_ed`,
   `::test_lowest_product_state_of_a_field_is_exact`).
+- `julia_live` makes the comparison with the lowest product state too
+  (`mpsjulialive/groundstate._below_product_state`,
+  `test_holes_2026_12_27_julia.py::test_weak_hopping_between_random_levels`).
 - After that comparison the blocks themselves are compared: short solves on a
   copy of the chain start from the lowest product state of the 6 blocks of
   lowest product energy (`groundstate.check_sector_blocks`,
