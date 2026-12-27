@@ -275,16 +275,6 @@ class SpinBoson_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
         if any(m is not None for m in self.maxnb):
             out["Pb"] = (2,self._excitations())
         return out
-    def _ed_only_quantum_numbers(self):
-        """On a chain with both kinds of sites, Nexc, and Nb or Sz alone on
-        julia_live, whose site set needs one of its own charges on every
-        site. The other backends give the charge zero to the other sites."""
-        if self.itensor_version in (3,"python"): return set()
-        both = {"Sz" if m is None else "Nb" for m in self.maxnb}
-        sector = getattr(self,"conserved_sector",None) or {}
-        if len(both)<2: return set()
-        if both<=set(sector): return {"Nexc"}
-        return both|{"Nexc"}
     def get_ED_obj(self):
         """Return the associated ED object"""
         # same caching protocol as Bosonic_Chain.get_ED_obj above

@@ -1,5 +1,5 @@
 """One sweep of a state for static profiles and two-point values on
-itensor_version=3 (correlator.sweep_vevs), in NumPy over the site arrays
+itensor_version=3 and "julia_live" (correlator.sweep_vevs), in NumPy over the site arrays
 of the MPS.
 
 The per-term route builds one AutoMPO per operator in C++ and contracts
@@ -48,14 +48,16 @@ def _served(code):
 
 
 def adapter(chain):
-    """The sweep adapter of a v3 chain, or None when this chain keeps the
-    per-term route (a site type outside SERVED_CODES, or a session with no
-    site-array export)."""
-    session = getattr(chain, "_session", None)
-    if session is None or not hasattr(session, "mps_site_arrays"):
-        return None
+    """The sweep adapter of a v3 or a julia_live chain, or None when this
+    chain keeps the per-term route (a site type outside SERVED_CODES, or a
+    session with no site-array export)."""
     codes = list(chain.sites)
     if not all(_served(int(c)) for c in codes):
+        return None
+    if chain.itensor_version == "julia_live":
+        return JuliaSweep(chain)
+    session = getattr(chain, "_session", None)
+    if session is None or not hasattr(session, "mps_site_arrays"):
         return None
     return V3Sweep(session, codes, chain._site_spins())
 
@@ -143,3 +145,25 @@ class V3Sweep:
                 ops, lambda: self._arrays(wf), ones, twos)
         self._norm = (wf, norm)
         return out1, out2
+
+
+class JuliaSweep(V3Sweep):
+    """The same surface on a julia_live chain, which has no session: a state
+    is the MPS object, read by mpsinterop.export_arrays (dense also in a
+    sector)"""
+
+    def __init__(self, chain):
+        V3Sweep.__init__(self, None, chain.sites, chain._site_spins())
+        self.sector = dict(chain.conserved_sector or {})
+
+    def _sector(self):
+        return sorted(self.sector.items())
+
+    def _arrays(self, wf):
+        from .mpsinterop import export_arrays
+        return [np.asarray(a, dtype=complex) for a in export_arrays(wf)]
+
+    def overlap(self, wf1, wf2):
+        if wf1 is wf2 and self._norm is not None and self._norm[0] is wf1:
+            return self._norm[1]
+        return wf1.dot(wf2)

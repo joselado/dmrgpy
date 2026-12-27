@@ -741,18 +741,6 @@ class Many_Body_Chain():
                       "of the spins, one with spins"
                       %(sorted(by_name-offered),sorted(offered)))
       return without_fixed(self,sector) if len(sector)>1 else sector
-  def _ed_only_quantum_numbers(self):
-      """Quantum numbers this chain's ED backend can target but its DMRG
-      site set cannot, so that set_conserved_sector knows not to try
-      pushing them onto the session (and not to report the session's
-      complaint as the answer).
-
-      Empty for almost every chain -- the two sides deliberately agree on
-      names and units. The exceptions are the chains that mix two kinds of
-      sites, where one quantity alone would leave some site without a
-      charge (SpinBoson_Chain, Mixed_Spin_Fermion_Chain).
-      """
-      return set()
   def _site_spins(self):
       """The spin of the electron that every site holds, +1 (up), -1
       (down) or 0 (no label), when the chain stores spinful fermions on
@@ -799,13 +787,6 @@ class Many_Body_Chain():
           # set, the dense self.jlsites_dense otherwise
           if not hasattr(self,"jlsites_dense"): return # no Julia sites
           # (a chain pinned to mode="ED" never builds them)
-          if self.conserved_sector and ed_only_ok \
-                  and len(set(self.conserved_sector)
-                          & (self._ed_only_quantum_numbers()
-                             | set(self.get_modular_charge_operators())))>0:
-              self.jlsites = self.jlsites_dense # see the session case below
-              self._jl_sector_plan = None
-              return
           from .mpsjulialive import sector as jlsector
           self._sector_on_session = jlsector.apply(self)
           return
@@ -826,18 +807,6 @@ class Many_Body_Chain():
                   "this compiled mpscpp3 extension predates conserved-sector "
                   "support -- rebuild it with 'python install.py "
                   "--itensor-version=3'")
-          return
-      if self.conserved_sector and ed_only_ok \
-              and len(set(self.conserved_sector) & self._ed_only_quantum_numbers())>0:
-          # A chain run through ED may legitimately ask for a quantum
-          # number its DMRG site set does not carry (Nf alone on a chain
-          # with spin and fermion sites). Leave the session sector-free
-          # in that case: the ED backend targets
-          # the sector by itself, and mode.py refuses DMRG on this chain
-          # rather than letting it answer with the global ground state.
-          # Only the quantum numbers named above skip the session -- every
-          # other request still goes through it, so an unreachable target
-          # is still reported here rather than at the first calculation.
           return
       qns = sorted((self.conserved_sector or {}).items())
       spins = self._site_spins()

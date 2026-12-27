@@ -278,6 +278,7 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
     """
     # experimental while its row of the capability table says so
     from . import capabilities
+    from .groundstate import coefficient_scale
     capabilities.warn_experimental("dynamical.cvm_variational",
                                    what="cvm_solver=\"variational\"")
     wf0 = self.get_gs() # ensure the ground state (and self.e0) exist
@@ -290,24 +291,37 @@ def dynamical_correlator_ddmrg(self,A,B,es=None,delta=1e-1,info=False):
         # No _cvm_sweep_params here: on julia_live it sets self.maxm, which
         # is part of the solved state's solver key, so any get_gs() inside
         # would re-solve at cvm_maxm and overwrite wf0/e0. Nothing in this
-        # route reads self.maxm (cvm_maxm, cutoff and mpomaxm go to
-        # ddmrg.jl explicitly), so the state is taken once, here.
+        # route reads self.maxm (cvm_maxm and cutoff go to ddmrg.jl
+        # explicitly), so the state is taken once, here.
         from .mpsjulialive import ddmrg as ddmrgjl
-        changes = []
+        sws = []
         es,out = ddmrgjl.dynamical_correlator_ddmrg(self,A,B,es,delta,
-                                    wf0=wf0,e0=self.e0,changes=changes)
+                                    wf0=wf0,e0=self.e0,sweeps=sws)
+        rep = {k:[None]*len(es) for k in keys}
+        floor = 1e-12*(coefficient_scale(B)[0] or 0.0)**2
+        rep["W"] = [[r["W"] for r in sw] for sw in sws]
+        rep["solves"] = [sum(r["solves"] for r in sw) for sw in sws]
+        rep["solves_at_cap"] = [sum(r["at_cap"] for r in sw) for sw in sws]
+        rep["solves_at_cap_last_sweep"] = [sw[-1]["at_cap"] if sw else 0
+                                           for sw in sws]
+        rep["max_residual"] = [sw[-1]["max_residual"] if sw else 0.0
+                               for sw in sws]
+        rep["truncation_loss"] = [_truncation_loss(sw) for sw in sws]
+        rep["b_norm_lost"] = [0.0]*len(es) # b is never truncated
+        rep["last_change"] = [_last_change(sw,floor) for sw in sws]
+        rep["converged"] = [c==0 and l<=float(self.cvm_weight_tol) and
+                            not _still_moving(self,m) for c,l,m in
+                            zip(rep["solves_at_cap_last_sweep"],
+                                rep["truncation_loss"],rep["last_change"])]
         _check_ddmrg_values(B,wf0,delta,es,out)
-        _warn_ddmrg_sweeps(self,es,dict(last_change=changes))
-        if info:
-            rep = {k:[None]*len(es) for k in keys}
-            rep["last_change"] = changes
-            rep["omega"] = list(np.asarray(es)); rep["backend"] = "julia_live"
-            return (es,out,rep)
-        return (es,out)
+        _warn_ddmrg_cap(es,rep,int(self.cvm_local_maxiter))
+        _warn_ddmrg_truncation(self,es,rep)
+        _warn_ddmrg_sweeps(self,es,rep)
+        rep["omega"] = list(np.asarray(es)); rep["backend"] = "julia_live"
+        return (es,out,rep) if info else (es,out)
     out,x = [],None
     rep = {k:[] for k in keys}
     nmax = int(self.cvm_local_maxiter)
-    from .groundstate import coefficient_scale
     # W is at most ||B|GS>||^2; one far below the square of the coefficients
     # of B is the rounding of a weight that vanishes
     floor = 1e-12*(coefficient_scale(B)[0] or 0.0)**2

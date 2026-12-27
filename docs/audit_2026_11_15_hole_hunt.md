@@ -128,7 +128,19 @@ product state.
 
 ### 2. `"julia_live"` converges to a wrong state in the Sz=0 sector from N=56 on, -48.09 for -49.26, and to positive energies from N=224
 
-`bug` &middot; severity **HIGH** &middot; OPEN &middot; found by the benchmark
+`bug` &middot; severity **HIGH** &middot; FIXED &middot; found by the benchmark
+
+**Status**: FIXED on 2026-12-27. The start of the solve was a random circuit
+on a domain wall, with all the down spins on one side, since
+`pysector.sector_state_plan` returns the first assignment that adds up. The
+circuit does not melt it, and a sweep moves charge over one or two bonds. So
+the number of sweeps grew with the length, and a longer chain stopped before it
+converged. `sector.even_plan` now spreads the charge along the chain. On
+the open Heisenberg chain with `maxm=40` and 10 sweeps, 120 sites give
+`-52.9903609` and 224 sites `-99.0768089`, 3e-8 and 2e-7 above v3; before, 120
+sites gave `-38.00` after 15 sweeps, with the convergence warning.
+Pinned by `test_a_long_chain_in_a_sector_converges_in_a_few_sweeps` in
+`tests/test_holes_2026_12_27_julia.py`.
 
 **Where**: `src/dmrgpy/mpsjulialive/sector.py`, `sites_qn.jl` and the
 QN-carrying DMRG call the sector route makes.

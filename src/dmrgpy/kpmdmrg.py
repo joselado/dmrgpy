@@ -253,14 +253,15 @@ def check_kpm_arguments(self,delta=1e-1,**kwargs):
         from .algebra import kpmextrapolate
         kpmextrapolate.check_extrapolation_mode(self.kpm_extrapolate_mode)
         kpmextrapolate.require_statsmodels()
-    if self.kpm_energy_truncate and self.itensor_version not in (3,"python"):
+    if self.kpm_energy_truncate and self.itensor_version==2:
         # only v3 (native method) and "python" (setter + internal branch)
-        # implement Holzner-style energy truncation; on itensor_version=2
+        # implement Holzner-style energy truncation, and julia_live goes
+        # through a copy on "python" (mpsjulialive/twin.py); on v2
         # the flag used to be accepted and then quietly do nothing, so the
         # run looked like a truncated one and was not
         raise NotImplementedError(
-            "kpm_energy_truncate is implemented for itensor_version=3 and "
-            "itensor_version='python' only (got "
+            "kpm_energy_truncate is not implemented for "
+            "itensor_version=2 (got "
             +repr(self.itensor_version)+"); it used to be silently ignored "
             "here.")
     if self.kpm_energy_truncate:
@@ -388,11 +389,18 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     # have run at all
     name = operatornames.str2MO(self,name,i=i,j=j,
             require_symbolic_for="submode='KPM'")
+    if self.itensor_version=="julia_live" and self.kpm_energy_truncate:
+        from .mpsjulialive.twin import python_twin
+        twin = python_twin(self,"kpm_energy_truncate=True")
+        out = dynamical_correlator_moments(twin,name=name,
+                delta=delta/self.kpm_extrapolate_factor
+                if self.kpm_extrapolate else delta)
+        self.kpm_window_certificate = twin.kpm_window_certificate
+        return out
     mi = name[1] # first operator
     mj = name[0].get_dagger() # second operator
     if self.itensor_version=="julia_live":
-        # kpm.jl's native recursions (energy truncation was refused by
-        # check_kpm_arguments above)
+        # kpm.jl's native recursions
         from .mpsjulialive import dynamics as dynamicsjl
         moments,emin,emax,scale,n = dynamicsjl.kpm_moments(self,mi,mj,
                 delta,n_scale)

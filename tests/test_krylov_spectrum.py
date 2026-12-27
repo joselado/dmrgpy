@@ -170,8 +170,7 @@ def test_julia_live_non_hermitian_lowest_levels_against_ed(version):
 @pytest.mark.parametrize("version", [julia_live_param()])
 def test_julia_live_random_starts_are_reproducible(version):
     """The starts come from a seeded generator, so the same seed gives the
-    same run; what julia_live does not run is refused."""
-    from dmrgpy.krylovspectrum import krylov_spectrum_dmrg
+    same run."""
     from dmrgpy.mpsjulialive import clik as jclik
     sc, h = _heisenberg(version=version)
     ops = jclik.Session(sc)
@@ -185,5 +184,3 @@ def test_julia_live_random_starts_are_reproducible(version):
     assert abs(fidelity(a[1], b[1]) - 1) < 1e-12
     assert fidelity(a[0], a[1]) < 0.99
     assert fidelity(a[0], c[0]) < 0.99
-    with pytest.raises(NotImplementedError):
-        krylov_spectrum_dmrg(sc, -1 * h, traceless=True)

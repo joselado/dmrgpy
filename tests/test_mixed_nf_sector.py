@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import bosonchain, cppext, mixedchain
+from _helpers import julia_live_param
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="needs the v3 extension"))]
@@ -63,7 +64,7 @@ def test_the_sector_does_not_fix_the_spin(bz, version):
         assert c.gs_energy() == pytest.approx(exact, abs=1e-6)
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", BACKENDS + [julia_live_param()])
 def test_spectra_of_an_electron_number(version):
     c = _kondo(version, cells=2)
     c.set_conserved_sector(Nf=1)
@@ -75,7 +76,7 @@ def test_spectra_of_an_electron_number(version):
         assert np.max(np.abs(got - exact)) < 1e-4
 
 
-@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("version", BACKENDS + [julia_live_param()])
 @pytest.mark.parametrize("sector", [{"Sz": 0}, {"Sz": 2}, {"Nb": 2}])
 def test_one_charge_of_a_chain_of_spins_and_bosons(sector, version):
     """Phonons coupled to S^z conserve S^z and not Nb. Bosons that hop in a

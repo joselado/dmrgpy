@@ -89,7 +89,7 @@ def check_dmrg_method(self):
     "CBE" (one-site DMRG with controlled bond expansion) exists on
     itensor_version="python" (pyitensor/cbe.py), 3 (mpscpp3/cbe.h,
     dense indices only, see _sector_method for a sector) and julia_live
-    (mpsjulialive/cbe.jl, dense indices too). v2 has no such solver, and quietly running their two-site DMRG, or the
+    (mpsjulialive/cbe.jl). v2 has no such solver, and quietly running their two-site DMRG, or the
     ED fallback of a missing extension, would answer a different question
     than the one asked (docs/development.md 4.10), so the request raises
     there. Called by Many_Body_Chain.gs_energy()/
@@ -2216,14 +2216,6 @@ def gs_energy(self,**kwargs):
         if method not in ("imaginary_time","filter","nhdmrg"):
             raise ValueError("nh_gs_method must be 'imaginary_time', "
                     "'filter' or 'nhdmrg' (got %r)" % (method,))
-        if self.itensor_version=="julia_live" and method=="filter":
-            # the filter needs the sketched sums of a session, and a setting
-            # asking for it must not run another route silently
-            from . import capabilities
-            raise capabilities.REFUSAL("nh_gs_method='filter' runs on "
-                    "itensor_version=3 and 'python' only (got "
-                    "'julia_live'); set nh_gs_method='imaginary_time' or "
-                    "'nhdmrg'")
         if self.itensor_version in (2,3,"python","julia_live"):
             if kwargs.get("wf0") is not None:
                 # NH-DMRG takes no start state, so an explicit wf0= can
@@ -2254,6 +2246,9 @@ def gs_energy(self,**kwargs):
                 from . import capabilities
                 capabilities.warn_experimental("nh.filter",
                         what="nh_gs_method='filter'",stacklevel=3)
+                if self.itensor_version=="julia_live": # no session here
+                    from .mpsjulialive import twin
+                    return twin.gs_energy_filter(self,**kwargs)
                 from .nhfilter import gs_energy_filter
                 return gs_energy_filter(self,**kwargs)
             from .nhdmrg import gs_energy_nhdmrg

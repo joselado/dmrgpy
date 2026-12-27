@@ -203,11 +203,8 @@ def _quantum_numbers(self, sector, conserve, state_charges=False):
     elif chain_sector:
         names = tuple(chain_sector.keys())
     else:
-        candidates = offered
-        if self.itensor_version == "julia_live" and not _on_ed(self):
-            candidates = chargetk.offered_qn_names(self) # additive only
         names = chargetk.independent_names(self, chargetk.conserved_qn_names(
-            self, self.hamiltonian, candidates))
+            self, self.hamiltonian, offered))
         if not names:
             raise ValueError(
                 "get_dynamical_correlator(submode=\"SECTOR\"): this "

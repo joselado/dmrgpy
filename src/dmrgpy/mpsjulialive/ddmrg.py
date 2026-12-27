@@ -28,45 +28,45 @@ def solver_scale(self):
 
 def correction_vector(self, B, omega, eta, x0=None, s=None, wf0=None,
                       e0=None):
-    """(value, x, change) at one frequency: the spectral weight -W_min/(pi*eta)
-    of <GS|B^dagger (z-H)^-1 B|GS> in dynamics.py's convention, and the
+    """(value, x, sweeps) at one frequency: the spectral weight -W_min/(pi*eta)
+    of <GS|B^dagger (z-H)^-1 B|GS> in dynamics.py's convention, the
     correction vector (a Julia MPS, in solver units) to warm start the
-    next frequency. change is the relative move of W in the last sweep, or
-    None when W had settled. The caller has checked A = B^dagger. wf0 and e0 are
-    the ground state and its energy; without them the chain's own are
-    taken (get_gs() also sets self.e0)."""
+    next frequency, and one dict per sweep with the keys that
+    pyitensor/ddmrg.py's correction_vector reports and ddmrg.jl knows. The
+    caller has checked A = B^dagger. wf0 and e0 are the ground state and its
+    energy; without them the chain's own are taken (get_gs() also sets
+    self.e0)."""
     if s is None: s = solver_scale(self)
     if wf0 is None: wf0 = self.get_gs()
     if e0 is None: e0 = self.e0
     K = self.toMPO(s*(self.hamiltonian - (e0 + omega)))
     S2 = self.toMPO(B)
     eta_s = s*eta
-    W, x, moved, settled = Mainjl.ddmrg_correction_vector(K.jlmpo, S2.jlmpo, wf0.jlmps,
+    x, rows = Mainjl.ddmrg_correction_vector(K.jlmpo, S2.jlmpo, wf0.jlmps,
             float(eta_s), float(-eta_s), correction_vector_maxm(self),
-            int(self.cvm_nsweeps), float(self.cutoff), int(self.mpomaxm), x0)
-    from ..groundstate import coefficient_scale
-    # a W far below the square of the coefficients of B is a vanishing weight
-    floor = 1e-12*(coefficient_scale(B)[0] or 0.0)**2
-    W, moved = float(W), float(moved)
-    change = None if settled or abs(W)<=floor else moved/abs(W)
-    return -W/(np.pi*eta), x, change
+            int(self.cvm_nsweeps), float(self.cutoff),
+            int(self.cvm_local_maxiter), x0)
+    sweeps = [dict(W=float(r[0]), loss=float(r[1]), at_cap=int(r[2]),
+                   solves=int(r[3]), max_residual=float(r[4])) for r in rows]
+    W = sweeps[-1]["W"] if sweeps else 0.0
+    return -W/(np.pi*eta), x, sweeps
 
 
 def dynamical_correlator_ddmrg(self, A, B, es, delta, wf0=None, e0=None,
-                               changes=None):
+                               sweeps=None):
     """Frequency sweep, each point warm started from the previous one's
     correction vector, as cvm.dynamical_correlator_ddmrg does on the
     session backends. The ground state is taken once, before the loop,
-    and the same wf0 and e0 serve every frequency. The list changes takes
-    the last change of each frequency."""
+    and the same wf0 and e0 serve every frequency. The list sweeps takes
+    the sweeps of each frequency."""
     s = solver_scale(self)
     if wf0 is None: wf0 = self.get_gs()
     if e0 is None: e0 = self.e0
     out, x = [], None
     for e in es:
-        o, x, change = correction_vector(self, B, e, delta, x0=x, s=s, wf0=wf0,
-                                         e0=e0)
-        if changes is not None: changes.append(change)
+        o, x, sw = correction_vector(self, B, e, delta, x0=x, s=s, wf0=wf0,
+                                     e0=e0)
+        if sweeps is not None: sweeps.append(sw)
         print("DDMRG in E = ", e, " value = ", o)
         out.append(o)
     return (es, np.array(out))

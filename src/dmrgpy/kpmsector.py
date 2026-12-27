@@ -151,6 +151,13 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1, es=None,
                                   kernel=kernel, **kwargs)
     if es is None: es = np.linspace(-1., 10, 500)
     n_scale = check_call(self, mode, delta, kwargs)
+    if self.kpm_energy_truncate and self.itensor_version == "julia_live":
+        from .mpsjulialive.twin import python_twin
+        twin = python_twin(self, "kpm_energy_truncate=True")
+        out = dynamical_correlator(twin, mode, name, chans, delta, es, kernel,
+                                   hodc_order, hodc_eta)
+        self.kpm_window_certificate = twin.kpm_window_certificate
+        return out
     names, pairs = chans
     es = np.asarray(es, dtype=float)
     e0, state = _reference_state(self, mode)
@@ -188,6 +195,12 @@ def moments(self, mode, chans, delta=1e-1, **kwargs):
             "the moments of the non-Hermitian KPM are different at every "
             "frequency")
     n_scale = check_call(self, mode, delta, kwargs)
+    if self.kpm_energy_truncate and self.itensor_version == "julia_live":
+        from .mpsjulialive.twin import python_twin
+        twin = python_twin(self, "kpm_energy_truncate=True")
+        out = moments(twin, mode, chans, delta)
+        self.kpm_window_certificate = twin.kpm_window_certificate
+        return out
     e0, state = _reference_state(self, mode)
     window = None
     if len(pairs) > 1:

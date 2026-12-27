@@ -56,7 +56,7 @@ def hubbard_chain(version, n=3):
 def test_sweep_matches_explicit_and_ed(build, version):
     fc = build(version)
     wf = fc.get_gs()
-    assert _four_correlation_tensor_default_ctmode(wf) == "sweep"
+    assert _four_correlation_tensor_default_ctmode(wf) == "batched"
     sweep = wf.get_four_correlation_tensor(ctmode="sweep")
     explicit = wf.get_four_correlation_tensor(ctmode="explicit")
     assert np.abs(sweep - explicit).max() < 1e-8

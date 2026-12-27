@@ -49,12 +49,7 @@ def get_gs_dmrg(self,wf0=None):
         # On a copy, so the caller's MPS is left as it is.
         psi0 = Mainjl.noprime(Mainjl.copy(wf0.jlmps),"Link")
     if getattr(self,"dmrg_method","TWO_SITE")=="CBE":
-        # one-site DMRG with controlled bond expansion (cbe.jl); dense
-        # indices only, so not in a conserved sector
-        if getattr(self,"conserved_sector",None):
-            raise NotImplementedError("dmrg_method='CBE' on julia_live "
-                    "does not run in a conserved sector; use "
-                    "dmrg_method=\"TWO_SITE\", or itensor_version=\"python\"")
+        # one-site DMRG with controlled bond expansion (cbe.jl)
         e0,wf0 = Mainjl.get_gs_cbe(H.jlmpo,psi0,nsweeps=self.nsweeps,
             cutoff=self.cutoff,maxm=self.maxm,noise=float(self.noise),
             delta=float(self.cbe_delta),fresh=wf0 is None)

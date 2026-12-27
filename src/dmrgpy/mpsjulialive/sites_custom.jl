@@ -113,24 +113,14 @@ DMRGPY_SITE_OPS[("Electron", "Sy")] = ComplexF64[0 0 0 0; 0 0 -0.5im 0;
 DMRGPY_SITE_OPS[("Electron", "S2")] = diagm(0 => [0.0, 0.75, 0.75, 0.0])
 DMRGPY_SITE_OPS[("Electron", "FermiPhase")] = diagm(0 => [1.0, -1.0, -1.0, 1.0])
 
-# the dimension of each site type, and the space of the new types (the
-# higher spins with an optional Sz quantum number in 2*Sz units)
+# the dimension of each site type, and the space of the new types (their
+# charges are given by sites_qn.jl)
 const DMRGPY_SITE_DIMS = Dict("S=1/2" => 2, "S=1" => 3, "S=3/2" => 4,
     "S=2" => 5, "S=5/2" => 6, "Z2" => 2, "Z3" => 3, "Z4" => 4,
     "Electron" => 4)
-for (tag, twoS) in (("S=3/2", 3), ("S=2", 4), ("S=5/2", 5))
+for tag in ("S=3/2", "S=2", "S=5/2", "Z2", "Z3", "Z4")
   st = typeof(SiteType(tag))
-  @eval function ITensors.space(::$st; conserve_qns=false,
-      conserve_sz=conserve_qns, qnname_sz="Sz")
-    if conserve_sz
-      return [QN(qnname_sz, $twoS - 2k) => 1 for k in 0:$twoS]
-    end
-    return $(twoS + 1)
-  end
-end
-for (tag, n) in (("Z2", 2), ("Z3", 3), ("Z4", 4))
-  st = typeof(SiteType(tag))
-  @eval ITensors.space(::$st) = $n
+  @eval ITensors.space(::$st) = $(DMRGPY_SITE_DIMS[tag])
 end
 
 # define every operator of the table that op() does not already know

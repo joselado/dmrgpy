@@ -280,13 +280,10 @@ Sectors on the mixed chain. `get_sector_charge_operators` gives total Sz in
 fermion location exists. On DMRG the modes of a fermion location carry Sz
 next to Nf through the spin labels of `_site_spins()` (§4.3a), and a spin
 site carries Sz, so Sz alone and (Nf, Sz) are sectors on every backend with
-sectors. Nf alone is one on v3 and `"python"`: a DMRG site set needs a charge
-on every site, and a spin site takes one block of charge zero there
-(`neutral_index` in `get_sites.h`, `SiteX._names_at`). On `julia_live`
-`Mixed_Spin_Fermion_Chain._ed_only_quantum_numbers` names that request, and
-`_apply_conserved_sector` refuses it with NotImplementedError unless the chain
-is pinned to `mode="ED"`; `set_conserved_sector`'s handler rolls the request
-back. `submode="SECTOR"` runs in (Nf, Sz) when H conserves both, and in Nf
+sectors. So is Nf alone: a DMRG site set needs a charge
+on every site, and a spin site takes one block of charge zero
+(`neutral_index` in `get_sites.h`, `SiteX._names_at`, `sites_qn.jl`).
+`submode="SECTOR"` runs in (Nf, Sz) when H conserves both, and in Nf
 when it conserves only that. Pinned by `tests/test_mixed_nf_sector.py`,
 `tests/test_mixed_chain_ed.py` and `tests/test_interleaved_sz_sector.py`;
 `tests/_dense_jw_reference.py` is the independent dense oracle, with a
@@ -343,9 +340,8 @@ The ED object of `bosonchain.SpinBoson_Chain` is
 the matrices of `edtk/mixededchain.spin_matrices`. It has the cap of
 `BosonChain`, 10000 states, applied to the sector when one is set. The chain
 has `Nb` on its boson sites and `Sz` on its spin sites. Both together are a
-sector on ED and on DMRG. One of them alone is a sector on ED, v3 and
-`"python"`, where the other sites take the charge zero, and not on
-`julia_live`, whose site set needs a charge on every site. A spin can also be written as a two-level boson
+sector on ED and on DMRG. So is one of them
+alone, where the other sites take the charge zero. A spin can also be written as a two-level boson
 site of a `Bosonic_Chain`, as `spin_boson_chain()` does (section 4.8e).
 
 ### 4.1b Infinite chains (`infinitechain.py`, `pyitensor/idmrg.py`)
@@ -357,9 +353,14 @@ a deliberately **independent** object, not a `Many_Body_Chain` subclass:
 machinery) assumes a *finite* chain throughout, and none of that has any
 meaning for a translationally-invariant, infinite unit-cell chain.
 `itensor_version="python"` (default) and `3` are supported, and
-`"julia_live"` since 2026-11-08 for the VUMPS ground state and its static
-observables only (`n_uc<=2` with nearest-cell couplings,
-`mpsjulialive/vumps.jl`; `gs_method="idmrg"` raises there). Constructing
+so is `"julia_live"`, whose own solver is a VUMPS for `n_uc<=2` with
+nearest-cell couplings (`mpsjulialive/vumps.jl`). `mpsjulialive/vumps.py`
+copies its state into the `VUMPSResult` of `pyitensor/vumps.py`: AL, AR, C and
+AC have the same index order there, and GL, GR and the energy per cell are
+solved again from them (`idmrg_excitations._state_environments`). All readers
+then take the branch of `"python"` (`Infinite_Many_Body_Chain._engine`). The
+other solves (`gs_method="idmrg"`, a longer reach, `n_uc>2`; `_julia_solves`)
+run on `"python"` with a RuntimeWarning. Constructing
 it on `2` raises `NotImplementedError`. The public surface is deliberately narrow: `set_hamiltonian`,
 `gs_energy` (energy *per site*, the physically meaningful quantity for an
 infinite system), static `vev`/`correlator`, and (via a finite-window
@@ -1275,8 +1276,8 @@ The gauge fixing behind this holds only for a state solved at a modest
 measurement of the old user guide; the docstring says that the isometry
 check can fail at every `maxdim` from `maxm=8` on). So apply such a
 gate to a small state. Backends: `"python"` under both `gs_method`
-values and v3 under `gs_method="vumps"`; v3 with `"idmrg"` raises
-`NotImplementedError`, and `julia_live` is refused.
+values, `julia_live`, and v3 under `gs_method="vumps"`; v3 with `"idmrg"`
+raises `NotImplementedError`.
 
 **Direct sum of two converged iMPS**: `idmrg.py` also implements
 `imps_sum(result_a, result_b, cutoff, maxdim)` — the periodic-chain
@@ -3160,9 +3161,11 @@ implementations:
 `multioperatortk/charge.py` reduces the charges of operators the same way, so
 C and Cdag carry the same charge 1 of `Pf`. A new reader adds charges with
 `charge.shifted` or `siteset.wrap`.
-v2 and `julia_live` raise NotImplementedError. Pinned by
-`tests/test_holes_2026_12_26_sector.py` and
-`tests/test_holes_2026_12_27_sector.py`.
+On `julia_live`, `sector.py` passes the charge of every basis state
+(`SiteX.state_charge`) and the moduli to `get_sites_qn`, which builds the QN
+indices of any charge from them. v2 raises NotImplementedError. Pinned by
+`tests/test_holes_2026_12_26_sector.py`,
+`tests/test_holes_2026_12_27_sector.py` and `tests/test_holes_2026_12_27_julia.py`.
 
 The direct build *refuses* an operator that does not commute with the
 charge. The check is not term by term: `Sx[i]*Sx[j]` alone changes Sz and
@@ -3194,17 +3197,7 @@ Two asymmetries against the DMRG backends, both deliberate:
   with, so `mode="ED"` answers in the full space afterwards.
 - **One quantity alone on a chain with two kinds of sites**
   (`Nb` or `Sz` on `SpinBoson_Chain`, `Nf` on `Mixed_Spin_Fermion_Chain`)
-  works on v3 and `"python"` since 2026-12-24, where the other sites take the
-  charge zero. On `julia_live` it is ED only, because its site set needs a
-  charge of its own on every site.
-  `Many_Body_Chain._ed_only_quantum_numbers()` names those requests
-  explicitly rather than having `_apply_conserved_sector` infer them from a
-  swallowed exception, which would have silently thrown away the session's
-  eager validation of *every* request, including unreachable targets on
-  ordinary chains. `_sector_on_session` records whether the session
-  actually carries the sector, and `get_mode()` refuses DMRG when it does
-  not, so an ED-only sector can never be answered by a session that is not
-  in it.
+  works on every backend with sectors. The other sites take the charge zero.
 
 **Sz on spinless modes.** `Spinful_Fermionic_Chain` stores orbital i as the
 spinless modes 2i (up) and 2i+1 (down), whose site type (code 0) carries only
@@ -3815,7 +3808,8 @@ Notable, deliberate implementation details (not bugs to "fix"):
   Julia site set (see "The parity surface on `julia_live`" in section
   4.6).
 - **Static profiles and pairs go through one NumPy sweep** (`v3sweep.py`,
-  reached from `correlator.sweep_vevs`, since 2026-12-06). The per-term
+  reached from `correlator.sweep_vevs`, since 2026-12-06, and on
+  `julia_live` since 2026-12-27, where `JuliaSweep` reads the arrays). The per-term
   route builds one AutoMPO per operator and contracts the chain twice per
   value. Here the site arrays of the state are read once
   (`mps_site_arrays`, after `promote_mps` in a sector), the right
@@ -3900,7 +3894,7 @@ Notable, deliberate implementation details (not bugs to "fix"):
 - `tevol_method="TDVP_CBE"` (`itensor_version="python"` and 3) runs
   one-site TDVP with controlled bond expansion before every local forward
   step (`pyitensor/cbe.py` and `mpscpp3/cbe.h`, see "Controlled bond
-  expansion" in section 4.5). v2 and `julia_live` raise
+  expansion" in section 4.5), and so does `julia_live` (`cbe.jl`). v2 raises
   `NotImplementedError` naming `"python"`, from
   `timedependent.check_tevol_method()`, which all three
   dispatch sites (`evolution_dmrg_DC`, `evolve_and_measure_dmrg`,
@@ -4265,7 +4259,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
 In this section we will now see the second route to the non-Hermitian
 ground pair, `nh_gs_method="filter"`, on `itensor_version=3` and
 `"python"`. It is experimental (row `nh.filter`), and the default stays
-`"imaginary_time"`. `julia_live` raises `NotImplementedError`.
+`"imaginary_time"`. On `julia_live` it runs on a copy
+of the chain on `"python"` (`mpsjulialive/twin.py`), with a warning, and the
+pair comes back to the chain.
 
 The question is the same as for imaginary time: how do we project a
 random state onto the level of smallest real part of a general
@@ -5413,10 +5409,9 @@ second start has most of its weight on the lowest product state of one block
 **Spectrum from time-evolved snapshots (`pyitensor/clik.py`,
 `krylovspectrum.py`).** `Many_Body_Chain.get_krylov_spectrum` is the
 eigensolver of arXiv:2509.07709 for any generator G (default `-H`), and is
-Phase 1 of `docs/clik_mps_lindblad_plan.md`. It exists on `"python"` and
-on `itensor_version=3`. v2 and `julia_live` raise `NotImplementedError`,
-and so does a conserved sector, since the random starts are not confined
-to it. `mode="ED"` is a
+Phase 1 of `docs/clik_mps_lindblad_plan.md`. It exists on `"python"`,
+`itensor_version=3` and `julia_live`, also in a conserved sector. v2 raises
+`NotImplementedError`. `mode="ED"` is a
 dense `eig` of G in the same order. The default time step is a first
 guess, 0.5 over `generator_unit`, which is read off the terms that move the
 state. The call checks it on the levels it finds
@@ -5593,8 +5588,10 @@ is reused unchanged: noise on the first sweep of a fresh start only.
 Dispatch: `groundstate.check_dmrg_method` runs in `gs_energy`/`get_gs`
 before `get_mode`, so the ED fallback of a missing extension cannot answer
 a CBE request; it raises `ValueError` for an unknown name or a bad
-`cbe_delta` and `NotImplementedError` naming `"python"` on v2 and
-`julia_live`. On v3 `require_cbe_session` raises too when the extension is
+`cbe_delta` and `NotImplementedError` naming `"python"` on v2. In a
+conserved sector `mpsjulialive/cbe.jl` runs the same kernel on dense blocks,
+and `_cbe_graded` splits the new directions of a bond by their charge before
+they become states of its QN index; v3 raises there. On v3 `require_cbe_session` raises too when the extension is
 missing or was built before `cbe.h` (no `set_dmrg_method`); the setter
 call in `_session_parameters` is `hasattr`-guarded like `set_bond_ramp`,
 so `"TWO_SITE"` still runs on such a build. The excited-state search and both non-Hermitian routes call
@@ -6581,7 +6578,7 @@ relative to the total.
 ### The four-point tensor as batched GEMMs (`pyitensor/fourpoint.py`)
 
 `ctmode="batched"` is a third implementation of the same tensor, and the
-default on `"python"` and on v3. On v3 it runs on the exported site arrays
+default on `"python"`, v3 and `julia_live`. On the last two it runs on the exported site arrays
 (`mpsinterop.export_arrays`, dense also in a sector), on chains whose sites
 are all spinless or all native spinful. `"sweep"` and `"fold"` stay as
 fallback and reference. It exists because both of the others are shaped
@@ -7253,16 +7250,19 @@ and `excited.jl` build on the right one without knowing about sectors.
 calls `mpsjulialive/sector.py::apply`, and `promote_to_dense()`/clearing
 the sector only point `jlsites` back at the dense set. ITensorMPS's
 `dmrg()` keeps the flux of its start state, so the confinement is
-structural, as on v3, and needs no penalty. The charge bookkeeping is
+structural, as on v3, and needs no penalty. The start is a random circuit on
+the product state of `sector.even_plan`, whose charge is spread evenly along
+the chain. A sweep moves charge over one or two bonds, so from a domain wall
+the number of sweeps grew with the length. The charge bookkeeping is
 pyitensor's (`pyitensor/sector.py`, run over a `SiteX` built from the
 same site codes and used for nothing else): every operator passes
 `sector.prepare_operator` first, which expands `Sx`/`Sy` into `S+`/`S-`
 and raises the same `ValueError` as `"python"` for a term that breaks the
 sector, and a fresh solve, an excited state or `random_state()` starts
 from a random MPS (link dimension up to 4 for `random_state()`) around
-pyitensor's in-sector product state. The two backends agree on units and
-on basis-state order for every site type with a QN version (S=1/2, S=1,
-`Fermion`, `Electron`, `Boson`; any other code raises), which is what
+pyitensor's in-sector product state. The charge of every basis state is
+pyitensor's too, so the two backends agree on units and on basis-state order
+for every site type, which is what
 makes `promote_mps` a relabelling: `dense(psi)` with the site indices
 replaced by the dense set. An MPO applied to an MPS on QN sites uses
 `apply()` with the naive contraction, since the identity-MPO trick of
@@ -10373,7 +10373,8 @@ store: `fc.wilson_chain = (eps, t)` and `fc.wilson_params` (Lambda, D, z,
 mesh), both added for this route, `fc.J_chain`, `fc.Js`, `fc.B_imp` and
 `fc.tip_spin`. A chain built with `wilson=` by hand has no
 `wilson_params` and takes `nz=1` only. Backends: "python" and 3 (the
-export and the sector solve); `julia_live` raises.
+export and the sector solve); a `julia_live` chain is copied to "python", with
+a warning (`twin.session_chain`).
 
 `head="exact"` on spins 1/2 with one Wilson chain is
 `nrgspectral.spin_cluster_shell`. Every other normal chain of ysr goes to
@@ -10436,8 +10437,8 @@ the Wilson site k0 through `nrgmps.Export`, and `tail_poles` and
 `head_tail_poles` run the tail, with TASK on the head above the
 hand-over. `cluster_poles` and `cluster_didv` are the public calls,
 parallel to `impurity_poles` and `impurity_didv`. Backends: v3 and
-"python", which have sectors; v2 and julia_live are refused with a
-ValueError before the chain is built. The forward pass of the tail can
+"python"; `julia_live` takes "python" with a warning, and v2, with no sectors,
+is refused before the chain is built. The forward pass of the tail can
 run on a device: `spectral_poles(device=)` and `iterate(device=)` take
 the object of `nrgdevice.get_device` (PyTorch, "torch" or "torch:cpu",
 float64), which does the eigh of the blocks, the products of `_carry`
@@ -12563,8 +12564,7 @@ cap and $W$ moved in it by at most the larger of $10^{-6}|W|$ and a tenth
 of the mean truncation loss of a half sweep. `cvm_nsweeps` (6) is the
 largest number of sweeps. Sweeps that end there with $W$ still moving by
 more than a tenth of `cvm_weight_tol` warn. `info` gives the change as
-`last_change`, and `converged` is False on v3 and `"python"` (`julia_live`
-does not report `converged`). The rule is written three times, in
+`last_change`, and `converged` is False. The rule is written three times, in
 `ddmrg._settled`, in `Chain::ddmrg_correction_vector` and in
 `mpsjulialive/ddmrg.jl`. The unit scale `hscale_up_` of the old v3 route is gone: no
 absolute threshold of ITensor is met here.
@@ -12610,8 +12610,10 @@ still folded into an MPO by a compressed sum:
 - the old Taylor routes `_custom_exp` and `_evoloperator`, which sum the
   identity, $H$ and the compressed $H^2$: a set of $I$, $H$ and $HH$
   would be exact, but these routes are kept as they are on purpose
-  (`.claude/rules/cpp-backend.md`, the reproduced quirks);
-- `mpsjulialive/ddmrg.jl`, which still squares a compressed MPO.
+  (`.claude/rules/cpp-backend.md`, the reproduced quirks).
+
+On `julia_live` (`mpsjulialive/ddmrg.jl`) the environments carry two layers of
+the MPO of $H-E_0-\omega$, which is the same operator without a compression.
 
 ### 4.14 The direct solve of the resolvent (`cvmexplicit.py`, `pyitensor/resolvent.py`, `Chain::resolvent_correlator`)
 
@@ -12911,7 +12913,9 @@ with its own truncation. The coupled cross-Gram scheme is not built.
 - The route follows the state (`wavefunction_mode`). An ED state goes
   through `EDchain.state_vector`, so a state of another sector is
   refused, and both vectors are evolved with `expm_multiply`.
-- `julia_live` and v2 raise `NotImplementedError`.
+- `julia_live` takes the two-site steps of `tdvp.jl`
+  (`mpsjulialive/timedependent.py::mps_stepper`), which also run
+  `evolution_DC` of a non-Hermitian H. v2 raises `NotImplementedError`.
 
 The measured checks are in `docs/biorthogonal_tdvp_plan.md`.
 

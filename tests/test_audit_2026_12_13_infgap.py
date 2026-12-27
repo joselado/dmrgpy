@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 import pytest
 
+from _helpers import julia_live_param
 from dmrgpy import capabilities, infinitechain
 
 
@@ -71,13 +72,3 @@ def _tfim(g, backend, gs_method):
     ic.set_hamiltonian(-4.0 * ic.SxC[0] * ic.SxR[0] - 2.0 * g * ic.SzC[0])
     ic.gs_energy()
     return ic
-
-
-def test_summps_on_julia_live_is_the_same_refusal():
-    """julia_live refuses before any Julia is started."""
-    assert capabilities.status("infinite.cat_state", "julia_live") == \
-        capabilities.NO
-    ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version="julia_live")
-    ic.set_hamiltonian(ic.SzC[0] * ic.SzR[0] + ic.SxC[0])
-    with pytest.raises(capabilities.REFUSAL):
-        ic.summps(ic)

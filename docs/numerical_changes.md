@@ -8138,3 +8138,45 @@ the spin does not reach.
   sectors in them, with a second run when the truncation has moved it into a
   third one. 6 fermions with N = 4 plus 1e-3 of N = 3 end at the lowest level
   of N = 3. They ended at that of N = 2, with a warning.
+
+### julia_live, 2026-12-27
+
+These raised on `itensor_version="julia_live"` and answer now, unless the
+entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
+
+- Every reader of an infinite chain: `excitation_energies`,
+  `spectral_weights`, `local_excitation_gap`, `kpm_finite`,
+  `td_dynamical_correlator`, `apply_operator`, `overlap`, `summps`, the
+  entanglement of a cut, the correlation length, the averages at `T=` and the
+  quench. The ground state is the one of the Julia VUMPS. For
+  `gs_method="idmrg"`, a cell of more than two sites or a coupling beyond the
+  next cell, the solver of `"python"` is used, with a warning.
+- `set_conserved_sector` with a charge modulo n (`Pf`, `Pb`, `T`), and with
+  `Nf`, `Nb` or `Sz` alone on a chain with two kinds of sites.
+  `submode="SECTOR"` takes such a charge too.
+- An operator whose terms cancel, such as `N[1]-N[1]`, and `(H-E)` applied to
+  an exact eigenstate in a sector. Both raised an error of Julia.
+- `evolve_and_measure_biorthogonal`, and `evolution_DC` with `submode="TD"`
+  for a non-Hermitian Hamiltonian.
+- For a non-Hermitian Hamiltonian, the averages at `T=` and
+  `evolve_imaginary_time`. In a sector, `get_charge_gap` too. The product of
+  an operator and a state is now truncated once, at the cutoff of the chain. A
+  second truncation at 1e-13 followed it before.
+- The entropies of a site and of a pair, and the mutual information, on a
+  chain of electron sites.
+- `get_krylov_spectrum(traceless=True)` of a Lindbladian.
+- `nh_gs_method="filter"`, `kpm_energy_truncate=True` and the DMRG head of the
+  NRG (`ysr.get_stm_spectrum(submode="NRG", head="dmrg")`, `nrgclustermps`).
+  They run on a copy of the chain on `"python"`, with a warning.
+- `dmrg_method="CBE"` in a conserved sector.
+- This one changes a number. The start of a solve in a conserved sector was a
+  random circuit on a domain wall, with all the charge on one side. On a long
+  chain it needed more sweeps than the schedule has, and `gs_energy` gave the
+  energy of a state that was not converged (-48.09 for -49.26 on the 56 sites
+  of finding 2 of `docs/audit_2026_11_15_hole_hunt.md`). The start now has its
+  charge spread evenly along the chain (`mpsjulialive/sector.py`,
+  `even_plan`).
+- This one changes a number. `cvm_solver="variational"` squared a compressed
+  MPO of $H-E_0-\omega$, which is not positive on a long chain, and gave a
+  wrong weight or raised. The square is now exact, and the route warns when
+  its truncations lose weight, as on the other backends.

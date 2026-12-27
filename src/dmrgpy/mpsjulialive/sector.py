@@ -42,8 +42,10 @@ def _bookkeeping_sites(MBO, names):
 
 def _spins(MBO, names):
     """The spin label of every site (Many_Body_Chain._site_spins), 0 for
-    none; read only when Sz is fixed"""
-    spins = MBO._site_spins() if "Sz" in names else None
+    none; read only when Sz or a charge that counts spin steps is fixed"""
+    from ..pyitensor.sites.siteset import LABELLED
+    spins = MBO._site_spins() if any(
+        k == "Sz" or k in LABELLED for k in names) else None
     return [0]*len(MBO.sites) if spins is None else [int(s) for s in spins]
 
 
@@ -70,32 +72,67 @@ def apply(MBO):
     if len(set(names)) != len(names):
         raise ValueError("set_conserved_sector: repeated quantum number "
                          "in %s" % (names,))
-    from ..multioperatortk.charge import names_by_name
-    modular = [k for k in names if k in names_by_name(MBO)]
-    if modular:
-        raise NotImplementedError(
-            "set_conserved_sector on itensor_version=\"julia_live\" has no "
-            "charge defined modulo n and no Nexc (%s); use itensor_version=3 or "
-            "\"python\", or mode=\"ED\"" % ", ".join(modular))
     sites = _bookkeeping_sites(MBO, names)
-    plan = pysector.sector_state_plan(sites, qns)  # ValueError if empty
-    for code in set(MBO.sites):
-        if not (code in (0, 1, 2, 3, 4, 5, 6) or 100 < code < 200):
-            raise NotImplementedError(
-                "set_conserved_sector on itensor_version=\"julia_live\" "
-                "supports spin sites up to S=5/2, spinless and spinful "
-                "fermion and boson sites; this chain has site code %s. Use "
-                "itensor_version=3 or \"python\", or mode=\"ED\"." % code)
+    plan = even_plan(sites, qns)  # ValueError if empty
     from juliacall import convert as jlconvert
     from .juliasession import Main, to_julia_strvec
     from .sites import sites_text
+    ints = lambda v: jlconvert(Main.Vector[Main.Int], [int(x) for x in v])
+    charges = [q for i in range(1, len(MBO.sites) + 1)
+               for st in range(1, sites.dim(i) + 1)
+               for q in sites.state_charge(i, st, names)]
     jl = Main.get_sites_qn(to_julia_strvec(sites_text(MBO)),
-                           "Nf" in names, "Sz" in names, "Nb" in names,
-                           jlconvert(Main.Vector[Main.Int], _spins(MBO, names)))
+                           to_julia_strvec(names), ints(sites.moduli(names)),
+                           ints(charges))
     MBO.jlsites = jl
     MBO._jl_sector_plan = [int(s) for s in plan]
     MBO._jl_sector_qns = qns
     return True
+
+
+EVEN_KEEP = 200  # partial charges per bond that even_plan() follows
+
+
+def even_plan(sites, qns):
+    """The product state (1-based state of every site) of the sector whose
+    charge is spread most evenly along the chain: of all of them, the one
+    with the least sum over the bonds of the squared distance between the
+    charge to the left and its share, target*i/N. Found bond by bond, keeping
+    the best path to each of the EVEN_KEEP most even partial charges.
+
+    The plan of pysector.sector_state_plan() is the first one that adds up,
+    which is a domain wall: at Sz=0 all the down spins stand on one side.
+    The random circuit of random_mps does not melt it, and every sweep of
+    dmrg() moves charge over one or two bonds only, so the number of sweeps
+    grew with the length: a Heisenberg chain of 56 sites at Sz=0 was 3 percent
+    above its ground state after nine sweeps. A charge modulo n has no share
+    and does not count in the distance."""
+    first = pysector.sector_state_plan(sites, qns)  # ValueError if empty
+    names, n = tuple(k for k, _ in qns), sites.length()
+    mod = sites.moduli(names)
+    target = pysector.wrap(tuple(v for _, v in qns), mod)
+    charges = [[sites.state_charge(i, st, names)
+                for st in range(1, sites.dim(i) + 1)] for i in range(1, n + 1)]
+    layers = [{(0,)*len(qns): (0., None, None)}]
+    for i, site in enumerate(charges):
+        layer = {}
+        for part, (cost, _, _) in layers[-1].items():
+            for st, c in enumerate(site):
+                new = pysector.wrap(tuple(a + b for a, b in zip(part, c)), mod)
+                d = cost + sum((x - t*(i + 1)/n)**2
+                               for x, t, m in zip(new, target, mod) if not m)
+                if new not in layer or d < layer[new][0]:
+                    layer[new] = (d, part, st + 1)
+        if len(layer) > EVEN_KEEP:
+            layer = dict(sorted(layer.items(), key=lambda x: x[1][0])[:EVEN_KEEP])
+        layers.append(layer)
+    if target not in layers[-1]:
+        return first
+    at, plan = target, []
+    for layer in reversed(layers[1:]):
+        _, at, st = layer[at]
+        plan.append(st)
+    return plan[::-1]
 
 
 def active(MBO):

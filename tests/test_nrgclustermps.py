@@ -484,14 +484,14 @@ def test_the_scan_states_join_the_basis_at_finite_temperature(version):
 
 
 def test_refusals():
-    """v2 and julia_live are refused before a chain is built, and so are a
+    """v2 is refused before a chain is built, and so are a
     cluster Hamiltonian with a complex coefficient (no real gauge), a
     complex coupling vector, a term outside the cluster and an order that
     is not a permutation. A Hund term written with Sy is real and passes."""
     model = CLUSTERS["dimer"]
     eps, t = wilson(3)
-    for version in (2, "julia_live"):
-        with pytest.raises(NotImplementedError, match="\"python\" or 3"):
+    for version in (2,):
+        with pytest.raises(NotImplementedError, match="\"python\", 3"):
             nrgclustermps.cluster_head_chain(hcluster(model), [1.0, 0.0],
                                              TD, eps, t,
                                              itensor_version=version)

@@ -314,8 +314,8 @@ def correlation_matrix_pairs(operators,wf,self):
     not serve this state or one of the operators, and the caller takes
     another route. Exact, without the truncated X_i*wf of the route
     "fast"."""
-    if getattr(wf,"cpp_handle",None) is None: return None # an ED state
-    from .. import correlator
+    from .. import correlator,mpsinterop
+    if mpsinterop.kind(wf) is None: return None # an ED state
     n = len(operators)
     # operators that are long sums (c_k of a chain) expand into many
     # products per pair, and there applying each one to the state is cheaper
@@ -734,20 +734,21 @@ def get_four_correlation_tensor_batched(wf, accelerate=True, **kwargs):
     Same applicability rule as `ctmode="fold"` -- any chain whose `C`/`Cdag`
     are single named operators on a single site -- and one site type on the
     whole chain. It is a pyitensor engine: a state of itensor_version=3
-    enters it through its site arrays, dense also in a sector."""
+    or julia_live enters it through its site arrays, dense also in a sector."""
     from .. import mpsinterop
     MBO = wf.MBO
     version = mpsinterop.kind(wf)
-    if version not in ("python", 3):
+    if version not in ("python", 3, "julia_live"):
         raise NotImplementedError("ctmode='batched' needs itensor_version="
-                                  "'python' or 3; use ctmode=None, the "
-                                  "fastest route of this backend")
+                                  "'python', 3 or 'julia_live'; use "
+                                  "ctmode=None, the fastest route of this "
+                                  "backend")
     cdag_ops = _single_factor_modes(MBO.Cdag)
     c_ops = _single_factor_modes(MBO.C)
     if cdag_ops is None or c_ops is None:
         raise ValueError("ctmode='batched': this chain's C/Cdag are not "
                           "single-site single-operator MultiOperators")
-    if version == 3:
+    if version != "python":
         from ..pyitensor.chain import Chain
         engine = Chain(list(MBO.sites))
         psi = engine.mps_from_site_arrays(mpsinterop.export_arrays(wf))
@@ -924,8 +925,8 @@ def get_four_correlation_tensor_sweep(wf,accelerate=True,**kwargs):
 def _four_correlation_tensor_default_ctmode(wf):
     """Pick the best available ctmode for get_four_correlation_tensor()
     when the caller didn't request one explicitly: "batched" whenever it
-    applies (itensor_version="python", and 3 on a chain of one fermionic
-    site type, spinless or native-spinful alike);
+    applies (itensor_version="python", and 3 and "julia_live" on a chain of
+    one fermionic site type, spinless or native-spinful alike);
     then "sweep" whenever it applies (itensor_version=3, non-native-
     spinful); for native-spinful, "fold" under itensor_version=3; else
     "full" whenever it applies (itensor_version in (2,3,"python"));
@@ -961,15 +962,14 @@ def _four_correlation_tensor_default_ctmode(wf):
             and _single_factor_modes(getattr(self,"C",[])) \
             and _single_factor_modes(getattr(self,"Cdag",[])):
         return "batched"
-    if itensor_version==3 and hasattr(session,"mps_site_arrays") \
+    if (itensor_version=="julia_live" or itensor_version==3 \
+            and hasattr(session,"mps_site_arrays")) \
             and set(str(s) for s in self.sites) in ({"0"},{"1"}) \
             and _single_factor_modes(getattr(self,"C",[])) \
             and _single_factor_modes(getattr(self,"Cdag",[])):
         return "batched"
     if not is_native_spinful and itensor_version in (3,"python") \
             and hasattr(session,"four_correlation_tensor_sweep"):
-        return "sweep"
-    if itensor_version=="julia_live" and _julia_sweep_applies(self):
         return "sweep"
     if is_native_spinful:
         # "fold" before "full": for native spinful sites the only previous
@@ -982,11 +982,7 @@ def _four_correlation_tensor_default_ctmode(wf):
             return "fold"
         if itensor_version==3 and hasattr(session,"four_correlation_tensor_spinful"):
             return "full"
-        if itensor_version=="julia_live": # gs_extra.jl, 0.35 s against
-            return "full"                  # 0.49 s for "explicit" at 3 sites
         return "explicit"
     if itensor_version in (2,3,"python") and hasattr(session,"four_correlation_tensor"):
-        return "full"
-    if itensor_version=="julia_live" and _julia_spinless_fermions(self):
         return "full"
     return "explicit"

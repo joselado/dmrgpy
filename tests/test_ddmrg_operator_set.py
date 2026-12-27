@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import capabilities, cppext, spinchain, ysr
+from _helpers import julia_live_param
 
 LAMBDA = 2.0
 JK = 2*0.15*ysr.lambda_factor(LAMBDA)
@@ -84,7 +85,7 @@ def _ed(ch, A, B, es, eta):
             submode="CVM")[1]))
 
 
-@pytest.mark.parametrize("version", [3, "python"])
+@pytest.mark.parametrize("version", [3, "python", julia_live_param()])
 def test_kondo_dimer_against_ed(version):
     """8 sites, cvm_maxm 16 is enough: the weight is ED's to the local
     solver tolerance"""
@@ -95,6 +96,7 @@ def test_kondo_dimer_against_ed(version):
     ref = _ed(fc, A, B, es, ETA)
     assert np.all(np.abs(ref - ED_DIMER[3]) < 1e-9*np.abs(ref))
     assert np.all(np.abs(y - ref) < 1e-5*np.abs(ref)), (y, ref)
+    if version == "julia_live": return  # it reports neither of these two
     assert max(abs(e) for e in info["operator_check"]) < 1e-6
     assert sum(info["negative_curvature"]) == 0
 

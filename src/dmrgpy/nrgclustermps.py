@@ -172,7 +172,8 @@ import numpy as np
 from . import nrgmps, nrgspectral
 from .multioperator import MultiOperator
 
-VERSIONS = ("python", 3) # the backends with conserved sectors
+VERSIONS = ("python", 3, "julia_live") # the backends with conserved sectors; the
+# head of julia_live is solved on "python" (_resolve_version)
 BASES = ("plain", "joined", "enriched")
 DEFAULT_BASIS = "joined" # the author's pick of 2026-12-11 (mps_gpu_plan.md
 # section 11, pick 2), with TASK on the head above w_join (head_tail_poles)
@@ -211,23 +212,29 @@ def _hop(fc, a, b):
 
 
 def _check_version(itensor_version):
-    """A backend without this route (v2, julia_live) raises
+    """A backend without this route (v2) raises
     NotImplementedError, the refusal of a "no" cell of the capability
     table (capabilities.REFUSAL)."""
     if itensor_version not in VERSIONS:
         raise NotImplementedError("nrgclustermps needs conserved sectors: "
-                         "itensor_version=\"python\" or 3, got %r"
+                         "itensor_version=\"python\", 3 or "
+                         "\"julia_live\", got %r"
                          % (itensor_version,))
 
 
 def _resolve_version(itensor_version):
     """The backend of a head chain: None is cppext.default_backend(), and
-    3 without its compiled extension falls back to "python" with a
-    warning (an ED fallback has no session for the hand-over)."""
+    3 without its compiled extension and "julia_live" fall back to
+    "python" with a warning (the hand-over needs a session)."""
     from . import cppext
     if itensor_version is None:
         itensor_version = cppext.default_backend()
     _check_version(itensor_version)
+    if itensor_version == "julia_live":
+        warnings.warn("nrgclustermps: the head of itensor_version="
+                      "\"julia_live\" runs on itensor_version=\"python\"",
+                      UserWarning, stacklevel=3)
+        itensor_version = "python"
     if itensor_version == 3 and not cppext.available(3):
         warnings.warn("nrgclustermps: the itensor_version=3 extension is not "
                       "compiled, so the head runs on itensor_version="
@@ -629,6 +636,8 @@ def sector_state(fc, Nf, Sz=None, maxm=None, nsweeps=None):
     the last two the certificate basis_change of head_tail_poles solves
     the same sector again at maxm//2, warm from this state
     (_half_state)."""
+    from .mpsjulialive.twin import session_chain
+    fc = session_chain(fc, "The DMRG head of the NRG")
     _check_version(fc.itensor_version)
     if Sz is None:
         Sz = Nf % 2
