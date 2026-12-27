@@ -272,3 +272,33 @@ def test_a_metric_that_is_not_positive_is_refused(itensor_version):
     sc.maxm, sc.nsweeps = 20, 8
     with pytest.raises(RuntimeError):
         sc.gs_energy_generalized(sc.Sz[0] + 0.5)
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_thermal_profiles_are_the_traces(mode, native):
+    """get_density, its fluctuation and get_magnetization with T= dropped the
+    imaginary part of Tr[rho O] of a non-Hermitian chain, that vev has"""
+    model = fermionchain.Spinful_Fermionic_Chain_Native if native \
+        else fermionchain.Spinful_Fermionic_Chain
+    fc = model(2, itensor_version="python")
+    h = 0
+    for i in range(2):
+        h = h + 2.*fc.Nup[i]*fc.Ndn[i] - (0.8 + 0.5j*i)*fc.Nup[i] \
+            - 0.4*fc.Ndn[i] + 0.3*fc.Sx[i]
+    h = h - fc.Cdagup[0]*fc.Cup[1] - 0.5*fc.Cdagup[1]*fc.Cup[0]
+    h = h - fc.Cdagdn[0]*fc.Cdn[1] - 0.5*fc.Cdagdn[1]*fc.Cdn[0]
+    fc.set_hamiltonian(h)
+    ed = fc.get_ED_obj()
+    mat = lambda o: np.asarray(ed.get_operator(o).todense())
+    w, v = np.linalg.eig(mat(h))
+    rho = v @ np.diag(np.exp(-(w - np.min(w.real))/0.7)) @ np.linalg.inv(v)
+    tr = lambda o: np.trace(rho @ mat(o))/np.trace(rho)
+    n = np.array([tr(N) for N in fc.Ntot])
+    n2 = np.array([tr(N*N) for N in fc.Ntot])
+    m = np.array([[tr(S[i]) for S in (fc.Sx, fc.Sy, fc.Sz)] for i in range(2)])
+    assert np.max(np.abs(n.imag)) > 1e-2
+    kw = dict(T=0.7, mode=mode)
+    assert fc.get_density(**kw) == pytest.approx(n, abs=1e-5)
+    assert fc.get_density_fluctuation(**kw) == pytest.approx(n2 - n**2, abs=1e-5)
+    assert fc.get_magnetization(**kw) == pytest.approx(m, abs=1e-5)

@@ -261,7 +261,7 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
   $\langle L|O|R\rangle/\langle L|R\rangle$ with two purified states, one of
   $H$ and one of $H^\dagger$. A warning gives the error when their overlap is
   small, which happens at low $T$ and strong non-reciprocity. The averages are
-  complex, and `get_density` gives their real part. For $T\to0$ it goes to $\langle\psi_L|O|\psi_R\rangle$, while
+  complex, also those of `get_density` and `get_magnetization`. For $T\to0$ it goes to $\langle\psi_L|O|\psi_R\rangle$, while
   `T=0` gives the average in the right ground state, so the two do not
   join. [METTS](metts.md#metts) needs a Hermitian $H$.
 - `get_krylov_spectrum()`

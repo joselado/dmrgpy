@@ -800,7 +800,8 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         # one sweep on "python" and v3, one vev per site otherwise
         # (correlator.profile_vevs)
         from . import correlator
-        return correlator.profile_vevs(self,self.Ntot,**kwargs).real
+        return correlator.real_averages(self,
+                correlator.profile_vevs(self,self.Ntot,**kwargs),**kwargs)
     def get_magnetization(self,**kwargs):
         """Return magnetization"""
         # in a conserved Sz sector <Sx> and <Sy> are exact zeros
@@ -808,7 +809,8 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         from . import correlator
         n = len(self.Sz)
         m = correlator.profile_vevs(self,list(self.Sx[:n])+list(self.Sy[:n])
-                +list(self.Sz[:n]),**kwargs).real
+                +list(self.Sz[:n]),**kwargs)
+        m = correlator.real_averages(self,m,**kwargs)
         return np.array([m[:n],m[n:2*n],m[2*n:]]).T # return magnetization
     def get_onsite_pairing(self,**kwargs):
         """
@@ -825,8 +827,8 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         from . import correlator
         d = self.get_density(**kwargs) # total density
         d2 = correlator.profile_vevs(self,[Ni*Ni for Ni in self.Ntot],
-                **kwargs).real # one sweep on "python" and v3
-        return d2 - d**2 # return density fluctuations
+                **kwargs) # one sweep on "python" and v3
+        return correlator.real_averages(self,d2,**kwargs) - d**2 # return density fluctuations
     def get_ED_obj(self):
         """
         Return the many body fermion object, built on the 2*n flat

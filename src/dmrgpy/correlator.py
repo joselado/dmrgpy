@@ -136,6 +136,15 @@ def _measured_parts(self, ops, kwargs):
     return kept
 
 
+def real_averages(self,out,T=0.,**kwargs):
+    """The averages out of Hermitian operators at the temperature T of the
+    call: real, but for the thermal state of a non-Hermitian H, whose
+    e^{-H/T} is not Hermitian, complex as those of vev(T=)"""
+    out = np.array(out)
+    if T and not self.is_hermitian(self.hamiltonian): return out
+    return out.real
+
+
 def profile_vevs(self, ops, **kwargs):
     """<op> for every operator of ops, by one sweep where sweep_vevs
     serves the list and by vev() otherwise. In a conserved sector each

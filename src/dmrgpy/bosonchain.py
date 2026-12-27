@@ -100,13 +100,13 @@ class Bosonic_Chain(Many_Body_Chain):
     def get_density(self,**kwargs):
         """Return the average boson occupation in each site"""
         out = correlator.profile_vevs(self,self.N[:self.ns],**kwargs) # "python" and v3
-        return np.array(out).real
+        return correlator.real_averages(self,out,**kwargs)
     def get_density_fluctuation(self,**kwargs):
         """Return the occupation-number fluctuations <N^2>-<N>^2 in each site"""
         d = self.get_density(**kwargs) # get the density
         d2 = correlator.profile_vevs(self,[self.N[i]*self.N[i]
                 for i in range(self.ns)],**kwargs) # one sweep on "python" and v3
-        return d2.real-d**2
+        return correlator.real_averages(self,d2,**kwargs)-d**2
     def get_charge_gap(self,**kwargs):
         """E0(N+d) - E0(N), the energy to add d bosons (d=1 by default) to
         the ground state, with the keywords of

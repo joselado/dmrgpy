@@ -211,12 +211,14 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
     def get_density(self,**kwargs):
         """The electron number of every location, zero at a spin"""
         from . import correlator
-        return correlator.profile_vevs(self,self.Ntot,**kwargs).real
+        return correlator.real_averages(self,
+                correlator.profile_vevs(self,self.Ntot,**kwargs),**kwargs)
     def get_density_fluctuation(self,**kwargs):
         """<N^2>-<N>^2 of the electrons of every location, zero at a spin"""
         from . import correlator
         d2 = correlator.profile_vevs(self,[N*N for N in self.Ntot],**kwargs)
-        return d2.real - self.get_density(**kwargs)**2
+        return correlator.real_averages(self,d2,**kwargs) \
+                - self.get_density(**kwargs)**2
     def get_onsite_pairing(self,**kwargs):
         """<c_{i up} c_{i dn}> of every location, zero at a spin"""
         from . import correlator
@@ -243,7 +245,8 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
         the electron spin of a fermion location, as an array (n,3)"""
         from . import correlator
         m = correlator.profile_vevs(self,self.Sx+self.Sy+self.Sz,**kwargs)
-        return m.real.reshape(3,len(self.Sx)).T
+        m = correlator.real_averages(self,m,**kwargs)
+        return m.reshape(3,len(self.Sx)).T
     def get_gr(self,**kwargs):
         """(es, G^R_ij(w)), the retarded Green's function of the electrons
         (fermionchain.get_gr). i and j count two modes per location, 2k the

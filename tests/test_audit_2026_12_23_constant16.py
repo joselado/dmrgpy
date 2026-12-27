@@ -82,7 +82,7 @@ def test_thermal_spin_profile_of_a_non_hermitian_chain(transverse):
         h = h - (a[0] * b[1] + 0.5 * a[1] * b[0])
     fc.set_hamiltonian(h)
     m = fc.get_magnetization(mode="ED", T=0.4)
-    exact = [[np.real(fc.vev(S[i], mode="ED", T=0.4))
+    exact = [[fc.vev(S[i], mode="ED", T=0.4)
               for S in (fc.Sx, fc.Sy, fc.Sz)] for i in range(2)]
     assert np.allclose(m, exact, atol=1e-10)
 

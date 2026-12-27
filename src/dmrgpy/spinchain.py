@@ -121,7 +121,7 @@ class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
                 **kwargs)
         mx,my,mz = list(m[:n]),list(m[n:2*n]),list(m[2*n:])
         np.savetxt("MAGNETIZATION.OUT",np.array([mx,my,mz]).T)
-        return np.array([mx,my,mz]).real
+        return correlator.real_averages(self,[mx,my,mz],**kwargs)
     def get_full_SS_correlator(self,**kwargs):
         """Return the full spin correlator"""
         from .dynamicstk import spincorrelators

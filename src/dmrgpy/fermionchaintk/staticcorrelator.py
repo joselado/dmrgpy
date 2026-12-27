@@ -27,9 +27,9 @@ def get_correlator_spinless(self,name="cdc",mode="DMRG",**kwargs):
 
 
 def get_density_spinless(self,**kwargs):
-    """Return the electronic density"""
+    """Return the electronic density, complex for T>0 and a non-Hermitian H"""
     out = correlator.profile_vevs(self,self.N[:self.ns],**kwargs) # "python" and v3
-    return np.array(out).real
+    return correlator.real_averages(self,out,**kwargs)
 
 
 
@@ -43,7 +43,7 @@ def get_density_fluctuation_spinless(self,**kwargs):
     d = self.get_density_spinless(**kwargs) # get the density
     d2 = correlator.profile_vevs(self,[self.N[i]*self.N[i]
             for i in range(self.ns)],**kwargs) # one sweep on "python" and v3
-    return d2.real-d**2 # return density fluctuations
+    return correlator.real_averages(self,d2,**kwargs)-d**2 # return density fluctuations
 
 
 
@@ -94,7 +94,8 @@ def get_magnetization_spinful(self,**kwargs):
         # averages are then not conjugate
         xd = np.array(self.get_correlator_spinless(
                 pairs=[(j,i) for (i,j) in pairsxc],name="cdc",**kwargs))
-        mx,my = ((xc+xd)/2.).real,((xd-xc)*0.5j).real
+        mx,my = [correlator.real_averages(self,x,**kwargs)
+                for x in ((xc+xd)/2.,(xd-xc)*0.5j)]
     ds = self.get_density_spinless(**kwargs) # get density
     mz = (np.array([ds[2*i]-ds[2*i+1] for i in range(len(ds)//2)]))/2.
     return np.array([mx,my,mz]).T # return magnetization
@@ -132,7 +133,7 @@ def get_density_fluctuation_spinful(self,**kwargs):
     """Return the electronic density"""
     d = self.get_density(**kwargs) # total density
     d2 = correlator.profile_vevs(self,[Ni*Ni for Ni in self.Ntot],
-            **kwargs).real # one sweep on "python" and v3
+            **kwargs) # one sweep on "python" and v3
 
-    return d2-d**2 # return density fluctuations
+    return correlator.real_averages(self,d2,**kwargs)-d**2 # return density fluctuations
 
