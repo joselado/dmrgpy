@@ -390,6 +390,9 @@ WEAK_TERM_TAU = 1e-5
 # The terms that move something also lower the cutoff when they are below this
 # fraction of the largest term (_moving_ratio). Above it nothing changes.
 MOVING_TAU = 0.1
+# A site operator above this norm (1 for the identity) makes _large_site_ratio
+# count the terms with their norms. S = 2 has 2.6 for Sz^2.
+LARGE_NORM = 4.0
 
 # The Jordan-Wigner string names product2jw writes. Each is diagonal with
 # entries +-1 on its site, so they commute and each squares to the identity.
@@ -458,8 +461,70 @@ def _bond_cutoff_factor(ampo):
             bmax[b] = max(bmax.get(b, 0.0), c)
         if c < WEAK_TERM_TAU*cmax:
             weak = min(weak, c/cmax)
-    m = min([weak] + [v/cmax for v in bmax.values()] + [_moving_ratio(ampo, merged)])
+    m = min([weak] + [v/cmax for v in bmax.values()]
+            + [_moving_ratio(ampo, merged), _large_site_ratio(ampo, merged)])
     return m*m
+
+
+def _site_matrix(site_type, names):
+    """The product of the site operators names, the last one acting first"""
+    mat = site_type.matrix(names[0]).T
+    for name in names[1:]:
+        mat = mat @ site_type.matrix(name).T
+    return mat
+
+
+def _matrix_norm(mat):
+    """The Frobenius norm, 1 for the identity"""
+    return float(np.linalg.norm(mat)/np.sqrt(mat.shape[0]))
+
+
+def _large_site_ratio(ampo, merged):
+    """The rules of _bond_cutoff_factor with every term counted with the norms
+    of its site operators, for a chain with a site of more than four levels or
+    an operator of norm above LARGE_NORM, and 1 for any other. X^6 on 40 levels
+    has the norm 1e6 and a ground state of energy 1: next to it a coupling
+    0.05 Sz_i Sz_j was cut out of the operator, and its coefficient alone does
+    not tell. The terms on one site are summed first, since a power of X is
+    written as many products, and they count too: a transverse field next to
+    X^6 was cut in the same way."""
+    sites = ampo.sites
+    dims = [sites.dim(i) for i in range(1, sites.length() + 1)]
+    if max(dims) <= 2:
+        return 1.0
+    onsite, cross, bonds, constant, cache = {}, [], {}, 0.0, {}
+    for ops, c in merged.items():
+        by_site = {}
+        for name, i in ops:
+            if name != "Id":
+                by_site.setdefault(i, []).append(name)
+        if not by_site:
+            constant += c
+            continue
+        w = abs(c)
+        for i, names in by_site.items():
+            key = (sites.site_type(i), tuple(names))
+            if key not in cache:
+                mat = _site_matrix(*key)
+                cache[key] = (mat, _matrix_norm(mat))
+            w = w*cache[key][1]
+        lo, hi = _span_start(ops), max(by_site)
+        if hi <= lo:
+            mat = cache[sites.site_type(hi), tuple(by_site[hi])][0]
+            onsite[hi] = onsite.get(hi, 0.0) + c*mat
+        else:
+            cross.append(w)
+            for b in range(lo, hi):
+                bonds[b] = max(bonds.get(b, 0.0), w)
+    if max(dims) <= 4 and not any(x > LARGE_NORM for _, x in cache.values()):
+        return 1.0
+    top = max([abs(constant)] + cross + [_matrix_norm(x) for x in onsite.values()])
+    # the trace of a term on one site is a constant, and stays in the operator
+    fields = [_matrix_norm(x - np.trace(x)/len(x)*np.eye(len(x)))
+              for x in onsite.values()]
+    low = [x for x in cross + fields if 1e-14*top < x < WEAK_TERM_TAU*top]
+    low += [x for x in bonds.values() if 1e-14*top < x < MOVING_TAU*top]
+    return min(low)/top if low else 1.0
 
 
 def _moving_ratio(ampo, merged):
@@ -479,13 +544,9 @@ def _moving_ratio(ampo, merged):
     cache = {}
 
     def norm(site, names):
-        t = sites.site_type(site)
-        key = (t, names)
+        key = (sites.site_type(site), names)
         if key not in cache:
-            mat = t.matrix(names[0]).T
-            for name in names[1:]:
-                mat = mat @ t.matrix(name).T
-            cache[key] = np.linalg.norm(mat)/np.sqrt(mat.shape[0])
+            cache[key] = _matrix_norm(_site_matrix(*key))
         return cache[key]
     moving, onsite, top, most = 0.0, [], 0.0, 0.0
     for ops, c in merged.items():

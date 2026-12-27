@@ -23,6 +23,7 @@ paths:
   - "tests/test_audit_2026_12_23_levels18.py"
   - "tests/test_audit_2026_12_23_mpo19.py"
   - "tests/test_holes_2026_12_24.py"
+  - "tests/test_audit_2026_12_27_py.py"
 ---
 
 # The pure-Python backend (`pyitensor/`)
@@ -934,6 +935,16 @@ is below `MOVING_TAU` = 0.1 of the largest term. svdMPO on v3 cuts at an
 absolute coefficient and does not need it
 (`test_holes_2026_12_27_core.py::test_levels_under_a_large_penalty`,
 `::test_couplings_next_to_a_penalty_are_in_the_operator`).
+
+A site of more than four levels, or an operator of norm above `LARGE_NORM`,
+takes the rules of the cutoff once more with every term times the norms of its
+site operators, the terms of one site summed first, and with the terms on one
+site (`mpobuilder._large_site_ratio`). X^6 on 40 levels moves something and has
+the norm 1e6, so `_moving_ratio` is 1 there, and 0.05 Sz_i Sz_j or a field on
+another spin was cut out of the operator. Do NOT read the coefficients alone for
+such a chain. The bond dimension of plain chains, with couplings of long range
+too, is the same with it
+(`test_audit_2026_12_27_py.py::test_weak_terms_next_to_a_power_of_a_boson_are_in_the_operator`).
 
 The weight on the overlap with the states found before is at most ten times that
 scale too (`Chain.excited_states`, `first`), since a weight that follows the

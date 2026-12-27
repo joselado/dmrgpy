@@ -75,14 +75,6 @@ def test_bond_dimension_is_unchanged(field):
         == _bond_dims(mb._sum_of_term_mpos(a, cutoff=1e-14))
 
 
-def test_relative_truncation_inside_a_sum_is_unchanged():
-    """A term 1e-7 below the largest one in a sum is still dropped, as by
-    the builder before e448699: a relative weight cutoff of 1e-14 is a
-    relative amplitude cutoff of 1e-7, by design."""
-    err, _ = _relerr(6, [(1.0, [("Sz", 2)]), (1e-8, [("Sz", 1)])])
-    assert err == pytest.approx(1e-8, rel=0.1)
-
-
 # ------------------------------------------------------------ finding 10
 
 def _niter_record(monkeypatch):

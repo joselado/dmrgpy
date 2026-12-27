@@ -3534,7 +3534,10 @@ takes the weakest multi-site coefficient below $10^{-5}$ of the largest
 one, whatever else crosses its bonds. A term crosses the bonds from its
 leftmost site that is not Jordan-Wigner strings cancelling in pairs to
 its last site (2026-11-21 record, findings 18 and 19;
-`tests/test_audit_2026_11_21_mpo_cutoff.py`). The strict xfails of
+`tests/test_audit_2026_11_21_mpo_cutoff.py`). On `"python"` the terms next to
+a penalty or to a high power of a boson operator lower the cutoff too, there
+counted with the norms of their site operators (`_moving_ratio`,
+`_large_site_ratio`, 2026-12-27). The strict xfails of
 `tests/test_audit_2026_09_25_scale.py` are plain tests now (2026-09-25
 record, small-units).
 
