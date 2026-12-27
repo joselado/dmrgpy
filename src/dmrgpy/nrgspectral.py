@@ -5472,7 +5472,6 @@ def _pair_spectra(es, res, prefixes, labels, kind, T, b, omega0, floor,
     return curves, Az, stat, cur, el
 
 
-@capabilities.experimental("stm.nrg_spin")
 def _refuse_tip_scattering(kwargs, where):
     """The potential scattering U belongs to the operators of the tip"""
     if kwargs.pop("U", 0.0) != 0.0:
@@ -5481,6 +5480,7 @@ def _refuse_tip_scattering(kwargs, where):
                         "contain it" % where)
 
 
+@capabilities.experimental("stm.nrg_spin")
 def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
                       mesh="mean", T=0.0, kind="chi", su2="auto", Delta=0.0,
                       delta_sub=None, **kwargs):
