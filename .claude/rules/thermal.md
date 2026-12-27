@@ -231,6 +231,11 @@ below.
   (H+H^dagger)/2
   (`test_audit_2026_12_25_nreaders.py::test_metts_does_not_depend_on_the_units_of_h`).
 
+- In a sector where H is Hermitian and outside of it is not, a pair that keeps the
+  charge takes (H+H^dagger)/2 on the doubled chain, which has no sector, and the KPM
+  of a pair that leaves it takes the non-Hermitian one
+  (`test_audit_2026_12_27_lead.py::test_thermal_kpm_with_a_loss_outside_of_the_sector`).
+
 ## The rules in full
 
 - **`Thermal_Spin_Chain.anneal()` is order-8 Taylor steps** of

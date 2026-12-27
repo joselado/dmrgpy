@@ -151,6 +151,8 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1, es=None,
         return charged_correlator(self, mode, name, delta=delta,
                                   kernel=kernel, **kwargs)
     if es is None: es = np.linspace(-1., 10, 500)
+    # the state that is measured, a keyword of every submode of ED
+    wf0 = kwargs.pop("wf0", None) if mode == "ED" else None
     n_scale = check_call(self, mode, delta, kwargs)
     if self.kpm_energy_truncate and self.itensor_version == "julia_live":
         from .mpsjulialive.twin import python_twin
@@ -161,14 +163,14 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1, es=None,
         return out
     names, pairs = chans
     es = np.asarray(es, dtype=float)
-    e0, state = _reference_state(self, mode)
+    e0, state = _reference_state(self, mode, wf0)
     total = np.zeros(len(es), dtype=np.complex128)
     certificates = []  # of the energy filter, one per channel
     for A, B, dq in pairs:
         self.kpm_window_certificate = None
         if not any(dq):
             _, y = _neutral_channel(self, mode, A, B, delta, es, kernel,
-                                    hodc_order, hodc_eta)
+                                    hodc_order, hodc_eta, wf0)
         else:
             y = _charged_channel(self, mode, names, A, B, dq, e0, state,
                                  delta, n_scale, es, kernel, hodc_order,
@@ -291,27 +293,34 @@ def _charged_channel(self, mode, names, A, B, dq, e0, state, delta,
 
 
 def _neutral_channel(self, mode, A, B, delta, es, kernel, hodc_order,
-                     hodc_eta):
+                     hodc_eta, wf0=None):
     """A channel of charge 0 of a split pair: the existing in-sector
     route on its two parts"""
     if mode == "ED":
+        given = dict() if wf0 is None else dict(wf0=wf0)
         return self.get_dynamical_correlator(
             mode="ED", submode="KPM", name=(A, B), delta=delta, es=es,
-            kernel=kernel, hodc_order=hodc_order, hodc_eta=hodc_eta)
+            kernel=kernel, hodc_order=hodc_order, hodc_eta=hodc_eta, **given)
     from . import kpmdmrg
     return kpmdmrg.get_dynamical_correlator(
         self, name=(A, B), delta=delta, kernel=kernel, es=es,
         hodc_order=hodc_order, hodc_eta=hodc_eta)
 
 
-def _reference_state(self, mode):
+def _reference_state(self, mode, wf0=None):
     """(E_0, state) of the chain's own sector: the ED object's ground
-    state on ED, the chain's current state (solved if needed, or the one
+    state, or the state wf0, on ED, the chain's current state (solved if needed, or the one
     a caller set) on DMRG, handed to the session as every correlator
     does"""
     if mode == "ED":
         obj = self._ed_reader()
-        v0 = np.asarray(obj.get_gs_array()).reshape(-1)
+        if wf0 is None:
+            v0 = obj.get_gs_array()
+        else:
+            from .edtk.edchain import State
+            from .groundstate import unit_copy
+            v0 = unit_copy(State(obj.state_vector(wf0, "wf0="), obj)).v
+        v0 = np.asarray(v0).reshape(-1)
         # <psi|H|psi>, which is E_0 for the solved ground state and the
         # energy of a state set with set_gs(), as on the other routes
         h = obj.get_hamiltonian()

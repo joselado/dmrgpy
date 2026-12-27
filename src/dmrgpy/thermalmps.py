@@ -850,11 +850,26 @@ def thermal_moments(self, name, T, **kwargs):
             "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: "
             "the moments of the non-Hermitian KPM are different at every "
             "frequency")
+    from . import sectorpair
+    if not sectorpair.changes_charge(self, tuple(name)) and \
+            not sectorpair.hermitian_beyond(self, _thermal_hamiltonian(self)):
+        self = _hermitian_part(self)
     chain = difference_chain(self, T, "get_dynamical_correlator_moments")
     out = chain.get_dynamical_correlator_moments(
         name=tuple(doubled_operator(require_symbolic(x, "T>0 on DMRG"))
                    for x in name), **kwargs)
     self.kpm_window_certificate = chain.kpm_window_certificate
+    return out
+
+
+def _hermitian_part(self):
+    """A copy of a chain in a sector with (H + H^dagger)/2, which is H in a
+    sector where H is Hermitian. The doubled chain has no sector, and there
+    a loss that needs two particles makes the H of one particle non-Hermitian"""
+    from .multioperatortk.staticoperator import symbolic
+    h = symbolic(self.hamiltonian)
+    out = self.clone()
+    out.set_hamiltonian(0.5*(h + h.get_dagger()))
     return out
 
 
@@ -878,8 +893,18 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     A, B = (require_symbolic(x, "T>0 on DMRG") for x in name)
     if not self.is_hermitian(_thermal_hamiltonian(self)):
         return nh_correlator(self, A, B, T, submode, **kwargs)
+    from . import sectorpair
+    if not sectorpair.hermitian_beyond(self, _thermal_hamiltonian(self)):
+        if not sectorpair.changes_charge(self, (A, B)):
+            out = _hermitian_part(self)
+            curve = thermal_correlator(out, (A, B), T, submode, **kwargs)
+            self.kpm_window_certificate = out.kpm_window_certificate
+            return curve
+        # the resolvents take the difference chain with a non-Hermitian H
+        if submode == "KPM":
+            return nh_correlator(self, A, B, T, submode, **kwargs)
     if submode == "EX": # the lowest states of the chain itself
-        from . import dcex, sectorpair
+        from . import dcex
         if sectorpair.changes_charge(self, (A, B)):
             return sectorpair.lowest_states(self, "DMRG", (A, B), T=T,
                                             **kwargs)
