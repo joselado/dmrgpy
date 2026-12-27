@@ -140,7 +140,7 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `metalnrg` severity **medium**, silent, CONFIRMED
 
-**Status**: FIXED (8656836d), NUMBERS CHANGE. `test_audit_2026_12_27_nrg.py::test_a_free_spin_brings_its_own_thermodynamics`.
+**Status**: FIXED (8656836d), NUMBERS CHANGE. `test_audit_2026_12_27_nrg.py::test_a_free_spin_brings_its_own_thermodynamics`. The second reader found that this repair was 0.08 off in S above T of 0.2 D, and that its `mesh_error` could stay silent. Both are repaired in 47f442f7.
 
 **Where**: `src/dmrgpy/ysrtk/metalnrg.py:662`
 

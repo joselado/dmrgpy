@@ -8288,7 +8288,8 @@ that were wrong with no warning (`tests/test_audit_2026_12_27_lead.py`).
   0.0402, and it was up to 0.17 off for free spins and dimers on one metal. At a Kondo
   crossover with Lambda=4 it moves by up to 0.025. With `nz=1` the oscillation of a
   single mesh shows now, up to 0.10 in the specific heat of a resonant level, with a
-  warning. Take `nz` of 2 or more. The result has `mesh_error`, `cut_entropy` and
+  warning. Take `nz` of 2 or more. The default curves at Lambda below 2.8 move slightly,
+  since the length of the chain at each T follows the cut of the states. The result has `mesh_error`, `cut_entropy` and
   `cut_heat`.
 - The spin, charge, orbital and cross susceptibilities and spectra of the exact NRG at
   T > 0 were too large when the cut of the states went through a multiplet, or a

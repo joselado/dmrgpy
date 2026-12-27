@@ -293,8 +293,9 @@ Left open on 2026-12-23, by part of the code:
   author; VUMPS on v3 for a state whose period is longer than a cell of one site
   does not converge and warns; the correlation length of an iDMRG state that did not
   converge has no warning of its own (8992 for 3.70 in a charge density wave with
-  complex hopping); the impurity thermodynamics where two spins on one metal are
-  coupled weakly and `keep` cuts (0.02 in S, 0.06 in C, no warning); `gs_energy()` on `"python"`
+  complex hopping); `mesh_error` of the impurity
+  thermodynamics missed errors of 0.022 to 0.026 in 3 cases (209 runs, and J = 0.8 at
+  `keep=500`), and is 5 to 9 times too large at `keep` of 500 to 600 above T of 0.2 D; `gs_energy()` on `"python"`
   with P Sz^2, P = 1e6 and transverse fields on 13 spins, 2e-5 off with no warning, and
   v3 5e-2 to 9e-2 off on 7 spins, warned; the Hermiticity of H in a sector on
   `julia_live` is still judged by one random state; `get_density(T=)` of a
