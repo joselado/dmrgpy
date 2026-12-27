@@ -348,6 +348,11 @@ def _sector_weights(self, wf, name):
     return {q: w/total for q, w in weights.items()}
 
 
+# the weight of a sector that rounding alone fills: 1e-37 and less in a sum of
+# product states, against 1e-15 where a truncation or a small tilt put it
+EMPTY_SECTOR = 1e-28
+
+
 def _held_sectors(weights, cutoff):
     """The sectors where a state of these weights has a part of its own:
     those above the cutoff, and from them on every next one with at least
@@ -379,13 +384,16 @@ class _SectorWatch():
     distribution of a long chain (_held_sectors)."""
     def __init__(self, chain, wf):
         self.chain, self.held = chain, {}
+        self.empty = True # no weight outside, to rounding
         if getattr(chain, "conserved_sector", None): return
         from .mpsinterop import in_sector_storage
         from .multioperatortk.charge import conserved_qn_names
         if in_sector_storage(wf): return
         for name in conserved_qn_names(chain, chain.hamiltonian):
-            self.held[name] = _held_sectors(
-                _sector_weights(chain, wf, name), chain.cutoff)
+            weights = _sector_weights(chain, wf, name)
+            self.held[name] = _held_sectors(weights, chain.cutoff)
+            if any(w > EMPTY_SECTOR for q, w in weights.items()
+                   if q not in self.held[name]): self.empty = False
 
     def leaks(self, wf):
         """Whether finish() warns"""
@@ -419,6 +427,20 @@ class _SectorWatch():
             X = (gap/min(out))*(Q[name] - a)*(Q[name] - b)
             W = X if W is None else W + X
         return W
+
+    def left_out(self, stacklevel=3):
+        """The warning of a run under penalty() from a start whose weight in
+        the other sectors can be its own: a product state tilted by 1e-4 ends
+        in the sector where all its spins are turned"""
+        if self.empty: return
+        import warnings
+        warnings.warn("evolve_imaginary_time: the start has weights below "
+                "cutoff=%.0e in sectors of %s where the energy is lower. They "
+                "were taken as the error of a truncation and kept out of the "
+                "evolution. If they belong to the state, evolve its part in "
+                "each sector alone, best with set_conserved_sector"
+                % (self.chain.cutoff, ", ".join(self.held)), RuntimeWarning,
+                stacklevel=stacklevel)
 
     def finish(self, wf, stacklevel=3):
         for name, held in self.held.items():
@@ -808,6 +830,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
                 nsweeps, tol, krylov, maxiter, mode, given_order, True)
             state = mpsinterop.native(self, state).copy()
             watch.finish(state, stacklevel=4)
+            watch.left_out(stacklevel=4)
             return taus, vals, state
     if follows: stepper.finish(self.maxm)
     if nexpand: # v3 counts the expansions its certificate refused

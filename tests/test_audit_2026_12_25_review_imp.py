@@ -49,7 +49,26 @@ def test_a_start_of_two_sectors_is_right_or_warns(backend, mix):
     exact = np.sum(levels[:3 if mix else 4])
     warned = any("in sectors of" in str(x.message) for x in w)
     right = abs(e[-1].real - exact) < 1e-4
-    assert right and not warned
+    # the truncated start has weights of 1e-15 at N=2, which can be its own
+    assert right and (not warned or mix == "entangled")
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_small_tilt_is_right_or_warns(backend):
+    """Six XX spins in a field, all tilted by 1e-4: the state of n turned spins
+    has a weight of 1e-8n, and the last one wins at long times. Its weight is
+    below the cutoff, and the run that holds two sectors dropped it silently"""
+    c = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=backend)
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] for i in range(5))
+    c.set_hamiltonian(h + 1.5*sum(c.Sz))
+    site = np.array([np.cos(1e-4), np.sin(1e-4)], dtype=complex)
+    wf = MPS(c, cpp_handle=c._session.mps_from_site_arrays(
+        [site.reshape(1, 2, 1)]*6)).copy()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _, m = c.evolve_imaginary_time_and_measure(sum(c.Sz), wf, 20., nsteps=4)
+    assert (abs(m[-1].real + 3.) < 1e-4
+            or any("in sectors of" in str(x.message) for x in w))
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
