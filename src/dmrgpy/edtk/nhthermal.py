@@ -55,6 +55,13 @@ def _blocks(ed):
             zip(parts, eigenblocks._dense_blocks(h, parts))]
 
 
+def _cols(ed):
+    """The indices of the states of ed in the whole space, all of them
+    without a conserved sector (the thermal chain of a Spinon_Chain)"""
+    if ed._sector_cols is not None: return ed._sector_cols
+    return np.arange(ed.get_hamiltonian().shape[0])
+
+
 class Ensemble():
     """The thermal state of the ED object ed at T. full is the ED object of
     the whole space when the operators leave the conserved sector of ed."""
@@ -64,7 +71,7 @@ class Ensemble():
         self.initial = _blocks(ed)
         self.final = self.initial if full is None else _blocks(full)
         self.dim = (ed if full is None else full).get_hamiltonian().shape[0]
-        cols = np.arange(self.dim) if full is None else ed._sector_cols
+        cols = np.arange(self.dim) if full is None else _cols(ed)
         self.places = [cols[b.idx] for b in self.initial]
         self.T = T
         # this checks that Z does not vanish
@@ -167,7 +174,7 @@ def _nhkpm(ens, ed, full, A, B, zs, E_max=None, n=200, kernel="jackson"):
     ket = B @ half
     # <L| = <1|e^{-H/(2T)}: the ket is its adjoint, on the same places
     left = np.zeros_like(half)
-    cols = np.arange(ens.dim) if full is ed else ed._sector_cols
+    cols = np.arange(ens.dim) if full is ed else _cols(ed)
     left[cols] = half[cols].conj().T
     bra = algebra.dagger(sparse.csr_matrix(A)) @ left
     L = (sparse.kron(h, sparse.identity(h0.shape[0]))
@@ -202,7 +209,7 @@ def evolve_and_measure(ed, h, operator, T, nt, dt, A=None, full=None):
     rho = density_matrix(ed, T)
     if full is not None:
         out = np.zeros((full.sector_dimension(),)*2, dtype=np.complex128)
-        out[np.ix_(ed._sector_cols, ed._sector_cols)] = rho
+        out[np.ix_(_cols(ed), _cols(ed))] = rho
         ed, rho = full, out
     if A is not None:
         a = ed.MO2matrix(A)
@@ -240,7 +247,7 @@ def evolution_DC(ed, name, T, nt=100, dt=0.01, full=None):
     cols = np.arange(len(h0))
     if full is not None:
         big = np.asarray(algebra.todense(full.get_hamiltonian()))
-        cols, ed = ed._sector_cols, full
+        cols, ed = _cols(ed), full
     a, b = (sparse.csr_matrix(ed.MO2matrix(x)) for x in name)
     row = np.asarray((rho @ a[cols].toarray()))
     y = b[:, cols].toarray()
