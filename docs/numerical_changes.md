@@ -8122,8 +8122,9 @@ the spin does not reach.
 - `gs_energy_generalized(A)` of a non-Hermitian $H$ with an $A$ that does not
   commute with it could return the second level without a warning, in 2 of 20
   random chains of 4 fermions (-0.7810 for -0.7833). It looks for a lower level
-  by imaginary time now, and none of 25 was missed. The call is about 1.4
-  times slower.
+  by imaginary time now, and none of 600 solves missed it. On v3 it also answers
+  when every start of NH-DMRG fails, where the call raised in about 1 of 40 solves of
+  one chain. The call is about 1.4 times slower.
 - `nh_gs_method="filter"` compares its level with the lowest product state, and
   asks the imaginary-time route when that is lower. It could return the second
   level of a chain whose ground state is the vacuum, without a warning.

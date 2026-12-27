@@ -34,10 +34,17 @@ B0 = 0.02     # its first b, in units of the mean of A over the unit of H
 B_MAX = 3.0   # the largest b there; above it a level far in Im gains nothing
 LONG = 14     # further steps at B_MAX
 NSNAP = 12    # states of the Rayleigh-Ritz
-CANDIDATES = 4  # Ritz values followed
+LOWEST = 2      # Ritz values followed by their real part
+CANDIDATES = 4  # and by how far below it their level can lie
 SOLVE_TOL = 1e-7  # relative residual of the linear solves
 COMMUTE_TOL = 1e-9  # ||[H,A]x|| of a random x over the coefficients of [H,A]
 CONVERGED = 1e-6  # relative residual of a level that is taken
+NEGATIVE = 1e-5  # an eigenvalue of A in the span, over the largest one, that is
+                 # not the rounding of the Gram matrices
+
+
+class _NotPositive(Exception):
+    """A has a negative average, so it is no metric"""
 
 
 def commutes(self, H, A):
@@ -77,6 +84,7 @@ def _rayleigh_ritz(snaps, H, A):
     S, M, N = _gram(snaps, snaps), _gram(snaps, Hs), _gram(snaps, As)
     hh, ha, aa = _gram(Hs, Hs), _gram(Hs, As), _gram(As, As)
     w, U = smalleig.eigh((N + N.conj().T)/2)
+    if w.min() < -NEGATIVE*abs(w).max(): raise _NotPositive()
     keep = w > GRAM_FLOOR*w.max()
     X = U[:, keep]/np.sqrt(w[keep])
     th, Y = smalleig.eig(X.conj().T @ M @ X)
@@ -121,6 +129,8 @@ def lower_pair(self, H, A, *args):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             return _lower_pair(self, H, A, *args)
+    except _NotPositive:
+        return None
     finally:
         self.inverse_solver = old
 
@@ -143,14 +153,20 @@ def _lower_pair(self, H, A, below, scale, unit, a_mean):
     def reach(p): return p[0].real - min(p[1]/a_mean, 0.3*unit)
     ritz = [p for p in _rayleigh_ritz(snaps, H, A)
             if reach(p) < below and p[1] < 0.3*scale(p[0])]
-    found = []
-    for p in sorted(ritz, key=reach)[:CANDIDATES]:
+    # the lowest values first: the high ones that have not converged have the
+    # longest reach, and would take every place
+    order = sorted(ritz, key=lambda p: p[0].real)[:LOWEST]
+    order += [p for p in sorted(ritz, key=reach)[:CANDIDATES]
+              if not any(p is q for q in order)]
+    found = None
+    for p in order:
+        if not reach(p) < below: continue # of the level found before
         theta, res, y = _follow(solver, _combine(self, snaps, p[2]), p[0],
                                 unit, scale)
         if res < 100*CONVERGED and theta.real < below:
-            found.append((theta, y))
-    if not found: return None
-    theta, psir = min(found, key=lambda f: f[0].real)
+            below, found = theta.real, (theta, y)
+    if found is None: return None
+    theta, psir = found
     # the left state from the right one, whose overlap with it cannot vanish
     # (nhlevels._left_state)
     Hd = H.get_dagger()

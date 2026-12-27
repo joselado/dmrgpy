@@ -100,6 +100,9 @@ repaired, each with a test.
   that a pair of operators reaches. It raises now.
 - A drive h(t) with `tevol_method="MPO"` lost its warning of the norm, 9e-3 off at
   dt = 0.05.
+- The search of `gs_energy_generalized` for a lower level followed the badly converged
+  high Ritz values first, and missed the lowest one in 5 of 98 solves of one chain.
+- `submode="TD"` with `mode="ED"` raised in a conserved sector.
 - `applyinverse` by sweeps in a sector dropped a part of the operator that leaves the
   sector, when it was small.
 - After `evolution_dmrg_DC` a v3 chain could not be copied.

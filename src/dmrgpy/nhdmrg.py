@@ -640,6 +640,20 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
         if self.verbose>0:
             print("nhdmrg_generalized attempt",i,"did not converge, "
                   "relative residual",resid)
+    def by_imaginary_time(below): # nhpencil.py, from a random state
+        from . import nhpencil
+        a_mean = abs(_residual_scale(terms_a)[1])
+        if not a_mean>1e-6*a_scale: a_mean = a_scale
+        low = nhpencil.lower_pair(self,H,A,below,
+                lambda l: rscale+abs(l-shift)*a_scale,
+                _max_abs_coef(H.to_terms()),a_mean)
+        if low is None: return None
+        resid = certificate(*low)
+        return (resid,)+tuple(low) if resid<tol else None
+    searched = False
+    if best is None and self.itensor_version!="julia_live":
+        best = by_imaginary_time(float("inf"))
+        searched = best is not None
     if best is None:
         # Same reasoning as nhdmrg()'s own all-attempts-failed message:
         # report the last attempt's actual error rather than asserting a
@@ -659,7 +673,8 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
     # leaves the charge that the first one chose, at the lambda of a random
     # start. Where A commutes with H, a cold solve at the lambda found goes to
     # a lower one if there is; for another A it is only one more try.
-    lowest = not best[0]<tol or self.itensor_version=="julia_live"
+    lowest = (not best[0]<tol or self.itensor_version=="julia_live"
+              or searched)
     draws = 0
     while not lowest and draws<GENERALIZED_DESCENTS*max(1,int(ntries)):
         draws += 1
@@ -678,23 +693,16 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
                 "lower lambda than %s was not settled in %d more solves; "
                 "raise ntries, nsweeps or maxm" % (best[1],draws),
                 RuntimeWarning,stacklevel=2)
-    if self.itensor_version!="julia_live":
+    if self.itensor_version!="julia_live" and not searched:
         # Where A does not commute with H the pair can be a higher one of the
         # same charge, which no solve at its lambda leaves (nhpencil.py)
         from . import nhpencil
         if not nhpencil.commutes(self,H,A):
-            a_mean = abs(_residual_scale(terms_a)[1])
-            if not a_mean>1e-6*a_scale: a_mean = a_scale
-            def size(l): return rscale+abs(l-shift)*a_scale
             # any level is better than a pair that is none
-            below = (best[1].real-tol*(rscale/a_scale
+            low = by_imaginary_time(best[1].real-tol*(rscale/a_scale
                      +min(abs(best[1]-shift),abs(best[1])))
                      if best[0]<tol else float("inf"))
-            low = nhpencil.lower_pair(self,H,A,below,size,
-                    _max_abs_coef(H.to_terms()),a_mean)
-            if low is not None:
-                resid = certificate(*low)
-                if resid<tol: best = (resid,)+tuple(low)
+            if low is not None: best = low
     truncated,lam,psil,psir = best
     resid = _generalized_exact(self,Hc,Hcd,A,lam*up,psil,psir)/(
             up*(rscale+abs(lam-shift)*a_scale))

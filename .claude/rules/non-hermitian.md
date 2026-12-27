@@ -76,6 +76,8 @@ below.
   the imaginary time of A^-1 H, one linear solve for each Cayley step. Do NOT take
   more starts at a fixed lambda in its place: they rest at the same pair
   (`test_holes_2026_12_27_nonherm.py::test_lowest_level_with_a_metric_that_does_not_commute`).
+  It follows the lowest Ritz values first; do NOT sort them by reach alone, since
+  high ones that have not converged then take every place.
 - The thermal correlator of a non-Hermitian H has the left states as bras, with
   the weights e^{-E_n/T}/Z, as `vev(T=)`. Do NOT write it with the conjugates of
   the right states, which breaks the sum rule
