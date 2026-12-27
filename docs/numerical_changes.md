@@ -7917,3 +7917,4 @@ the spin does not reach.
   `submode="KPM"` gives the old numbers.
 - `metts_vev` and `metts_dynamical_correlator` work in a conserved sector on v3
   and `"python"`, also for fermion chains. They raised `ValueError`.
+- `dex=` on ED averages over up to 512 states, and not 32.

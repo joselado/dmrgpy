@@ -17,6 +17,11 @@ import numpy as np
 # weights then count a part of the level twice
 OVERLAP_TOL = 1e-3
 
+# the most states below dex= that are searched on ED, where the solve of all
+# of them is one diagonalization. DMRG finds them one after another, each
+# against all the others, and stops at degeneracy.DEGENERACY_NMAX
+ED_NMAX = 512
+
 # {chain: (key, Hamiltonian, members)}, as thermalmps._kept
 _kept = weakref.WeakKeyDictionary()
 
@@ -27,7 +32,9 @@ def levels_below(chain, dex, mode):
     from ..degeneracy import DEGENERACY_NMAX
     from ..excited import space_dimension
     dim = space_dimension(chain, mode=mode)
-    cap = DEGENERACY_NMAX if dim is None else min(DEGENERACY_NMAX, dim)
+    cap = ED_NMAX if mode == "ED" else DEGENERACY_NMAX
+    if dim is not None:
+        cap = min(cap, dim)
     n = min(4, cap)
     while True:
         es, wfs = chain.get_excited_states(n=n, mode=mode)

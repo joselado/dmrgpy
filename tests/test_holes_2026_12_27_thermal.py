@@ -151,3 +151,16 @@ def test_dynamical_metts_in_a_sector(version):
                                           **kw)[1:]
     assert np.all(np.abs(y - ref) < 5*np.abs(err) + 1e-6)
     assert np.max(np.abs(err)) < 0.15
+
+
+def test_an_average_over_more_than_32_states_on_ed():
+    """Six free spins in a small field: 64 states below dex"""
+    c = spinchain.Spin_Chain(["1/2"]*6, itensor_version="python")
+    c.set_hamiltonian(1e-3*sum(c.Sz) + 1e-3*c.Sz[0]*c.Sz[1])
+    kw = dict(name=(c.Sx[0], c.Sx[0]), mode="ED", es=ES, delta=0.4, dex=1.)
+    ref = c.get_dynamical_correlator(submode="ED", **kw)[1]
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        y = c.get_dynamical_correlator(submode="CVM", **kw)[1]
+    assert not any("stops" in str(x.message) for x in w)
+    assert _off(y, ref) < 1e-6
