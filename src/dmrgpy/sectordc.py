@@ -161,7 +161,8 @@ def _check_backend(self):
             "with setup_cpp(version=3) or setup_python(), or use "
             "submode=\"KPM\"/\"TD\"/\"CVM\", which work on every backend."
             % repr(self.itensor_version))
-    if not self.is_hermitian(self.hamiltonian):
+    from .sectorpair import hermitian_beyond
+    if not hermitian_beyond(self):
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"SECTOR\") assumes a "
             "Hermitian Hamiltonian: it sums a Lehmann representation over "

@@ -133,6 +133,40 @@ def test_pair_that_changes_the_charge_in_a_sector(mode, version):
     assert y == pytest.approx(np.array(ref), abs=2e-4)
 
 
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_loss_that_acts_only_in_the_sector_the_pair_reaches(mode, version):
+    """A two-body loss is zero with one particle, where H is Hermitian, and
+    the added particle feels it"""
+    T, n = 0.7, 4
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    h = sum(c.Cdag[i]*c.C[i+1] + c.Cdag[i+1]*c.C[i] for i in range(n-1))
+    h = h + sum(0.3*i*c.N[i] for i in range(n))
+    h = h + sum((0.5 - 0.8j)*c.N[i]*c.N[i+1] for i in range(n-1))
+    c.set_hamiltonian(h)
+    H, a, b = dense(c, h, c.C[1], c.Cdag[2])
+    idx = np.flatnonzero(np.isclose(np.diag(dense(c, sum(c.N))[0]).real, 1))
+    block = np.ix_(idx, idx)
+    ground, rho = np.zeros_like(H), np.zeros_like(H)
+    v = np.linalg.eigh(H[block])[1][:, 0]
+    ground[block], rho[block] = np.outer(v, v.conj()), thermal(H[block], T)
+    c.set_conserved_sector(Nf=1)
+    for t, r in ((0.0, ground), (T, rho)):
+        ref = (resolvent(H, r, a, b, ES + 1j*DELTA)
+               - resolvent(H, r, b, a, -ES - 1j*DELTA))
+        _, y = c.get_gr(i=1, j=2, es=ES, delta=DELTA, T=t, mode=mode)
+        assert y == pytest.approx(ref, abs=1e-5)
+    ref = 0.5j/np.pi*(resolvent(H, rho, a, b, ES + 1j*DELTA)
+                      - resolvent(H, rho, a, b, ES - 1j*DELTA))
+    _, y = c.get_dynamical_correlator(name=(c.C[1], c.Cdag[2]), submode="CVM",
+                                      es=ES, delta=DELTA, T=T, mode=mode)
+    assert y == pytest.approx(ref, abs=1e-5)
+    ts, y = timedependent.evolution_DC(c, name=(c.C[1], c.Cdag[2]), T=T,
+                                       nt=3, dt=0.1, mode=mode)
+    ref = [np.trace(rho @ a @ sla.expm(1j*t*H) @ b @ sla.expm(-1j*t*H))
+           for t in ts]
+    assert y == pytest.approx(np.array(ref), abs=1e-4)
+
+
 @pytest.mark.parametrize("version", ["python", 3])
 def test_lowest_level_with_a_metric_that_does_not_commute(version):
     """The iteration over lambda rests at the second level, 4e-4 higher"""

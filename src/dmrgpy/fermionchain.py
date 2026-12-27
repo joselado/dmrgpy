@@ -256,17 +256,19 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
     A,B = C[int(i)],Cdag[int(j)]
     groundstate.require_hamiltonian(self)
     if not T>=0.: raise ValueError("get_gr: T must be >= 0, got %r"%(T,))
+    # c_j^dag and c_i lead to other sectors
+    from .sectorpair import hermitian_beyond
     if T>0.:
         if self.get_mode(mode=mode)=="ED":
             return (es,_gr_ed_thermal(self,es,delta,A,B,float(T)))
-        if not self.is_hermitian(self.hamiltonian):
+        if not hermitian_beyond(self):
             from .thermalmps import nh_green_function
             return (es,nh_green_function(self,es,delta,A,B,float(T)))
         from .thermalmps import difference_chain,doubled_operator
         chain,(A,B) = difference_chain(self,T,"get_gr"),(
                         doubled_operator(X) for X in (A,B))
         return (es,_gr_dmrg(chain,es,delta,A,B,e0=0.))
-    if not self.is_hermitian(self.hamiltonian):
+    if not hermitian_beyond(self):
         if self.get_mode(mode=mode)=="ED":
             return (es,_gr_ed_biorthogonal(self,es,delta,A,B))
         return (es,_gr_dmrg_biorthogonal(self,es,delta,A,B))
@@ -342,7 +344,7 @@ def _gr_ed_thermal(self,es,delta,A,B,T):
         out.set_conserved_sector()
         full,cols = out._ed_reader(),ed._sector_cols
     from .algebra import algebra
-    if not algebra.is_hermitian(ed.get_hamiltonian()):
+    if not algebra.is_hermitian(full.get_hamiltonian()):
         from .edtk import nhthermal
         return nhthermal.green_function(ed,es,delta,A,B,T,
                 full=None if full is ed else full)
@@ -367,8 +369,13 @@ def _gr_ed_biorthogonal(self,es,delta,A,B):
     from scipy.linalg import schur, solve_triangular
     from .algebra import algebra
     ed = self._ed_reader()
-    if getattr(ed,"_injected_state",False): raise RuntimeError(_NO_LEFT_STATE)
-    e0,vr,vl = algebra.biorthogonal_ground_state(ed.get_hamiltonian())
+    h = ed.get_hamiltonian()
+    if algebra.is_hermitian(h): # in the sector of the state
+        vr = vl = np.asarray(ed.get_gs_array()).ravel()
+        e0 = np.vdot(vr,h@vr).real/np.vdot(vr,vr).real
+    elif getattr(ed,"_injected_state",False):
+        raise RuntimeError(_NO_LEFT_STATE)
+    else: e0,vr,vl = algebra.biorthogonal_ground_state(h)
     vr,vl = (np.asarray(v,dtype=np.complex128).ravel() for v in (vr,vl))
     full = ed
     if getattr(self,"conserved_sector",None):
@@ -424,7 +431,8 @@ def _gr_dmrg_biorthogonal(self,es,delta,A,B):
     _check_gr_backend(self)
     e0 = self.gs_energy()
     psir,psil = self.wf0,getattr(self,"nh_left_wf",None)
-    if psil is None or getattr(self,"_nh_left_for",None) is not psir:
+    if self.is_hermitian(self.hamiltonian): psil = psir # in its sector
+    elif psil is None or getattr(self,"_nh_left_for",None) is not psir:
         raise RuntimeError(_NO_LEFT_STATE)
     chain,wf = _paired_chain(self,psil,psir)
     return _gr_dmrg(self,es,delta,A,B,e0=e0,pair=(chain,wf))/psil.dot(psir)

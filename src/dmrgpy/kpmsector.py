@@ -144,7 +144,8 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1, es=None,
     over channels of the KPM curve of each, measured from the energy of
     the state of the chain's own sector. A non-Hermitian H has no window per
     channel, and takes the non-Hermitian KPM outside of the sector."""
-    if not self.is_hermitian(self.hamiltonian):
+    from .sectorpair import hermitian_beyond
+    if not hermitian_beyond(self):
         from .nonhermitian.kpm import charged_correlator
         if es is not None: kwargs["es"] = es
         return charged_correlator(self, mode, name, delta=delta,
@@ -189,7 +190,8 @@ def moments(self, mode, chans, delta=1e-1, **kwargs):
     chain's sector, from which the frequencies are measured."""
     from .kpmdmrg import BandEdge
     names, pairs = chans
-    if not self.is_hermitian(self.hamiltonian):
+    from .sectorpair import hermitian_beyond
+    if not hermitian_beyond(self):
         raise NotImplementedError(
             "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: "
             "the moments of the non-Hermitian KPM are different at every "

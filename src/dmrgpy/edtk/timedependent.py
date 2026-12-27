@@ -302,7 +302,7 @@ def thermal_evolution_DC(self,name,T,nt=100,dt=0.01,full=None):
     When A and B leave the sector of this object, full is the ED object of
     the whole space, with the levels m."""
     from ..algebra import algebra
-    if not algebra.is_hermitian(self.get_hamiltonian()):
+    if not algebra.is_hermitian((full or self).get_hamiltonian()):
         from . import nhthermal
         return nhthermal.evolution_DC(self,name,T,nt=nt,dt=dt,full=full)
     (es,vs) = self.get_diagonalized_hamiltonian()

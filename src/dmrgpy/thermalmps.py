@@ -745,7 +745,7 @@ def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
     if A is None or B is None:
         raise capabilities.REFUSAL("evolution_DC: T>0 on DMRG takes sums of "
                                    "operators, not an MPO")
-    if not self.is_hermitian(self.hamiltonian):
+    if not sectorpair.hermitian_beyond(self):
         if self.itensor_version not in (3, "python"):
             raise capabilities.REFUSAL(
                 "evolution_DC: a non-Hermitian Hamiltonian needs "
@@ -774,16 +774,18 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     -1: the thermal correlators that a spectral function is made of. The
     lines are Lorentzians of width delta as in the sum over sectors of T=0:
     on DMRG by the KPM with the kernel of that shape"""
+    from .sectorpair import hermitian_beyond
+    def hermitian(): return hermitian_beyond(self, _thermal_hamiltonian(self))
     if self.get_mode(mode=mode) == "ED":
         kwargs.setdefault("submode", "ED")
     elif "submode" not in kwargs and "kernel" not in kwargs:
-        if self.is_hermitian(_thermal_hamiltonian(self)):
+        if hermitian():
             kwargs.update(kernel="hodc", hodc_order=1)
         else: # the KPM of such an H is a density in the complex plane
             kwargs["submode"] = "CVM"
     es, out = np.asarray(es, dtype=float), []
     if (kwargs.get("submode") == "KPM" and any(s < 0 for _, _, s in parts)
-            and not self.is_hermitian(_thermal_hamiltonian(self))):
+            and not hermitian()):
         # a density at the point w+i*delta of the complex plane, where the
         # part of s=-1 is needed at -(w+i*delta) and not at -w+i*delta
         raise capabilities.REFUSAL(

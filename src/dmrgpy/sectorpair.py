@@ -48,6 +48,20 @@ def changes_charge(self, name):
     return not all(keeps(op) for op in name)
 
 
+def hermitian_beyond(self, H=None):
+    """Whether H (default the Hamiltonian) is Hermitian also outside of the
+    conserved sector of the chain, where a pair can lead: a two-body loss is
+    zero in a sector with one particle and acts once a second one is added"""
+    if H is None: H = self.hamiltonian
+    if not self.is_hermitian(H): return False
+    if not getattr(self, "conserved_sector", None): return True
+    from .multioperator import MultiOperator
+    if isinstance(H, MultiOperator) and H.is_hermitian(): return True # proven
+    out = self.clone()
+    out.set_conserved_sector()
+    return out.is_hermitian(out.hamiltonian if H is self.hamiltonian else H)
+
+
 # the submodes of the direct sweeps of cvmexplicit.py
 RESOLVENT = ("CVM", "CVM_explicit", "CVMimag")
 
@@ -101,7 +115,7 @@ def lowest_states(self, mode, name, T=0., wf0=None, nex=20, delta=2e-2,
     from .cvm import check_delta
     check_delta(delta)
     es = np.asarray(es, dtype=float)
-    if not self.is_hermitian(self.hamiltonian):
+    if not hermitian_beyond(self):
         raise NotImplementedError(
             "get_dynamical_correlator(submode=\"EX\"): a pair that changes "
             "the conserved charge needs a Hermitian Hamiltonian")
@@ -184,10 +198,8 @@ def correlator(self, mode, **kwargs):
     """The correlator at T=0 of a pair that leaves the sector"""
     if mode == "ED" and kwargs.get("submode") == "ED" \
             and kwargs.get("wf0") is None:
-        from .algebra import algebra
-        ed = self._ed_reader()
-        if algebra.is_hermitian(ed.get_hamiltonian()) \
-                and ed.level_blocks() is not None:
+        if hermitian_beyond(self) \
+                and self._ed_reader().level_blocks() is not None:
             kw = {k: v for k, v in kwargs.items()
                   if k not in ("submode", "wf0")}
             return _lehmann_ed(self, **kw)
@@ -201,7 +213,7 @@ def correlator(self, mode, **kwargs):
         # the sum over the nex lowest states that the pair reaches is that
         # of SECTOR, which takes them from the sector of B|0>
         kw = {k: v for k, v in kwargs.items() if k not in ("submode", "wf0")}
-        if not self.is_hermitian(self.hamiltonian):
+        if not hermitian_beyond(self):
             return _nh_ex(self, mode, **kw)
         if mode == "ED":
             from . import sectordc
@@ -336,11 +348,10 @@ def thermal_ed(self, name, T, submode="ED", full=None, **kwargs):
     """The correlator at T>0 on ED of a pair that leaves the sector: the
     initial states and Z are those of the sector, the final states those of
     the full space, or those of the chain full (thermal_ensemble)"""
-    from .algebra import algebra
     from .cvm import check_delta
     from .edtk import thermaldynamics
     thermaldynamics.check_submode(submode)
-    if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
+    if not hermitian_beyond(self if full is None else full):
         from .edtk import nhthermal
         if full is None:
             full = self.clone()
@@ -367,11 +378,10 @@ def thermal_ed(self, name, T, submode="ED", full=None, **kwargs):
 def thermal_moments_ed(self, name, T, delta=1e-1, full=None):
     """dynamical_correlator_moments of ED at T>0 of a pair that leaves the
     sector"""
-    from .algebra import algebra
     from .cvm import check_delta
     from .edtk import thermaldynamics
     check_delta(delta)
-    if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
+    if not hermitian_beyond(self if full is None else full):
         raise NotImplementedError(
             "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: "
             "the moments of the non-Hermitian KPM are different at every "

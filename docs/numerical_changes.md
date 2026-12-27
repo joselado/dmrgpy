@@ -7965,6 +7965,8 @@ the spin does not reach.
   specific heat) and `ysr.get_anomalous_spectrum` are new, for the chains of
   `ysr` that had the dI/dV only. The spin spectrum needs leads with one size of the
   gap, and raises for two different ones.
+- `nrgspectral.channel_thermo` warns when the states that `keep` cuts hold more
+  than 0.05 of the specific heat of a shell (`cut_heat`), as it does for the entropy.
 - `get_stm_spectrum(submode="NRG")` of two spins on one metal (`shared=F`) runs
   its even and odd channel on one mesh. The exchange that one mesh gives to the
   two spins moved with `z` by 0.66 of its size at F = 0.1, and moves by 0.10
@@ -8090,6 +8092,12 @@ the spin does not reach.
   $T\to0$ has the left ground state as bra.
 - `evolve_and_measure(T=)` and `evolution_ABA(T=)` start from the thermal state
   of a non-Hermitian $H$ too. They raised.
+- An $H$ can be Hermitian in the conserved sector and not in the sector that the
+  pair reaches: a two-body loss is zero at `Nf=1` and acts on the second particle.
+  `get_gr`, `evolution_DC(T=)` and, on ED, the correlator with `T=`, with
+  `submode="ED"` and with `submode="EX"` took the Hermitian route there, and were wrong
+  by the size of the curve, with no warning. They take the non-Hermitian route now, or
+  raise where it does not exist (`submode="ED"` at $T=0$, KPM without `E_max`).
 - `get_rdm(T=)` gives the density matrix of a site for a non-Hermitian $H$. It
   raised. The matrix is not Hermitian.
 - `submode="KPM"` with a non-Hermitian $H$ in a conserved sector takes a pair
@@ -8149,6 +8157,8 @@ the spin does not reach.
 These raised on `itensor_version="julia_live"` and answer now, unless the
 entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
 
+- `gs_energy(reconverge=True)` with `nh_gs_method="filter"` returned the energy of the
+  state given with `set_gs()`. It solves now.
 - Every reader of an infinite chain: `excitation_energies`,
   `spectral_weights`, `local_excitation_gap`, `kpm_finite`,
   `td_dynamical_correlator`, `apply_operator`, `overlap`, `summps`, the
