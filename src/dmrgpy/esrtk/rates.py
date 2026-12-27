@@ -1,4 +1,4 @@
-"""Relaxation between eigenstates for the ESR-STM rate equation.
+"""Relaxation of the ESR-STM master equation.
 
 The rate from n to m is the Korringa rate of eq. 42 of arXiv:2606.27830,
 
@@ -20,6 +20,43 @@ and g is then fixed for a site of weight 1.
 Every coherence rho_nm decays at gamma_nm = (Gamma_n + Gamma_m)/2 +
 1/Tphi, Gamma_n the total rate out of n and Tphi the pure dephasing time,
 which the free spin fixes too: 1/T2 = 1/(2 T1) + 1/Tphi.
+
+These rates come from one jump operator for each site k and component a,
+
+    L_ka = sum_mn sqrt(g w_k phi(E_n - E_m)) c(E_n - E_m) <m|S^a_k|n> |m><n|,
+
+with nothing split between pairs of eigenstates (Relaxation). When S_k moves
+n to n' and m to m', the coherence rho_nm goes to rho_n'm' at the rate
+sum_ka L_ka[n', n] L_ka[m', m]^*. This transfer matters when the two lines
+are closer than their width: for a tip spin next to a spin it is not coupled
+to, the flip of the neighbour moves the coherence of the tip spin to its
+partner line at the same frequency, and nothing is lost. Taking each jump
+between one pair of eigenstates counted it as a loss, which lowered the line
+of a free spin next to four others to 0.596 of the Bloch value
+(docs/audit_2026_12_27_hole_hunt.md, finding 21). For lines split by
+delta >> gamma the transfer averages out as (gamma/delta)^2, and what is left
+is the rate equation of eq. 42. Three properties hold for any spectrum:
+
+- The density matrix stays positive, since this is a Lindblad form.
+- The Gibbs state is stationary. phi(-x) = exp(-x/kT) phi(x) makes the
+  transfer obey detailed balance between coherences too, and the coherent
+  term B of Relaxation.decay (of the size of a rate, between levels m, m'
+  only through tanh((E_m - E_m')/4kT)) cancels what is left.
+- It is the full Redfield equation of the same Korringa kernel (no Lamb
+  shift) with sqrt(phi(x) phi(x')) for (phi(x) + phi(x'))/2: the two agree to
+  1e-7 of the peak on two spins, and the second one is not positive.
+
+A window on x - x' (a partial secular form) was measured too: it brings
+nothing, and costs 1e-3 of the peak when it is 30 widths wide.
+
+c(x)^2 = 1 - exp(-x^2/2 w0^2) removes the jumps at zero frequency, w0 the
+width h/(pi T2) of a free-spin line. T2 is an input and holds the dephasing
+by S^z_k of a free spin, so the diagonal elements of S^a_k do not enter
+L_ka. Inside a level the diagonal and the off-diagonal elements of S^z_k are
+the same noise in two bases, so both must go together, or two equal spins
+with a vanishing exchange (eigenstates S and T0) would not give the line of
+one free spin. The pure dephasing of rho_nm is (1/Tphi) c(E_n - E_m)^2 for
+the same reason. For levels split by more than a few widths c = 1.
 
 Rates are in 1/ns when T1 and T2 are in ns.
 """
@@ -72,6 +109,55 @@ def rate_matrix(e, K, g, kT):
     G = g*K*phi(x, kT).T # Gamma[m, n] = g K[m, n] phi(E_n - E_m)
     np.fill_diagonal(G, 0.)
     return G
+
+
+class Relaxation():
+    """The relaxation of the density matrix in the basis of the kept
+    eigenstates of spec (spectrum.ESRSpectrum), for the scale g, the pure
+    dephasing rate gphi and w0, the width in energy below which two levels
+    are not resolved:
+
+        D[rho] = sum_j L_j rho L_j^dag - E rho - rho E^dag - deph*rho,
+
+    L_j the jump operators of the header. Gamma[m, n] = sum_j |L_j[m, n]|^2
+    are the rates between the populations, out the total rate out of each
+    state, deph[n, m] the pure dephasing and gam[n, m] the decay rate of
+    rho_nm."""
+    def __init__(self, spec, g, gphi, kT, w0):
+        self.spec, self.g, self.kT = spec, g, kT
+        e = spec.e
+        self.x = e[None, :] - e[:, None] # x[m, n] = E_n - E_m
+        far = -np.expm1(-0.5*(self.x/w0)**2) # c^2, exactly 1 for x >> w0
+        self.Gamma = rate_matrix(e, spec.K, g, kT)*far
+        self.out = self.Gamma.sum(axis=0)
+        self.deph = gphi*far
+        self.gam = 0.5*(self.out[:, None] + self.out[None, :]) + self.deph
+        self._far = far
+        self._E = None
+
+    def jumps(self):
+        """The jump operators L_j, one at a time: S^z_k, S^+_k and S^-_k of
+        every site that relaxes, the last two with 1/sqrt(2), since
+        sum_{a=x,y} S^a rho S^a = (S^+ rho S^- + S^- rho S^+)/2"""
+        amp = np.sqrt(self.g*phi(self.x, self.kT)*self._far)
+        for w, z, p in self.spec.site_operators():
+            yield (np.sqrt(w)*amp)*z
+            a = np.sqrt(0.5*w)*amp
+            yield a*p
+            yield a*(p.conj().T if np.iscomplexobj(p) else p.T)
+
+    def decay(self):
+        """E = N/2 + i B, N = sum_j L_j^dag L_j and B the Hermitian matrix
+        B[m, n] = (i/2) tanh((E_m - E_n)/4kT) N[m, n], with which the Gibbs
+        state is exactly stationary. At kT = 0 it is stationary without B."""
+        if self._E is None:
+            N = 0.
+            for L in self.jumps():
+                N = N + (L.conj().T if np.iscomplexobj(L) else L.T) @ L
+            self._E = 0.5*N
+            if self.kT > 0.:
+                self._E = self._E*(1. + np.tanh(self.x/(4.*self.kT)))
+        return self._E
 
 
 def generator(Gamma):

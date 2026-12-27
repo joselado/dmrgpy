@@ -11,7 +11,9 @@ the matrix element of the collapse operators between eigenstates of eq. 42
 of arXiv:2606.27830 (from Broekhoven et al., npj Quantum Inf. 10, 92). It
 is built per site from S^z_k and S^+_k, since
 |S^x_mn|^2 + |S^y_mn|^2 = (|S^+_mn|^2 + |S^+_nm|^2)/2, and for real
-eigenvectors both are real matrices.
+eigenvectors both are real matrices. The matrices themselves, which the
+transfer of a coherence between two lines needs (rates.Relaxation), are
+read from site_operators() of the spectrum.
 
 ed_spectrum diagonalizes the whole Hamiltonian up to algebra.maxsize states
 and takes the lowest eigenpairs of the sparse H above it. mps_spectrum takes
@@ -86,6 +88,9 @@ DENSE_MAX = 16384
 DROP_TOL = 1e-9
 # The Ritz vectors are formed and tested in chunks of this many columns
 CHUNK = 64
+# The matrices of the spin operators between the kept states are stored up to
+# this size on ED (_ed_site_matrices)
+KEEP_BYTES = 256*2**20
 # submode="KRYLOV" on DMRG: directions of the common basis with an overlap
 # eigenvalue below OVERLAP_CUT of the largest are dropped (two populated
 # states reaching one final state give two nearly parallel Ritz vectors)
@@ -196,13 +201,19 @@ class ESRSpectrum():
     routes set it to 0 for relaxation partners, so that it takes part in the
     degeneracy rule and the position warning for the lines that are read
     only; sigma_measured keeps the measured one for every state, which
-    return_poles reports."""
-    def __init__(self, e, V, D, K, sigma=None, route="ED", reached=None):
+    return_poles reports. ops gives (w_k, S^z_k, S^+_k) in the same basis
+    for every site that relaxes, a list or a function that makes them one
+    at a time (_ed_site_matrices), and K is formed from them."""
+    def __init__(self, e, V, D, ops, sigma=None, route="ED", reached=None):
         self.e = np.asarray(e, dtype=float)
         self.dim = len(self.e)
         self.V = np.asarray(V)
         self.D = np.asarray(D)
-        self.K = np.asarray(K, dtype=float)
+        self._ops = ops
+        self.K = np.zeros((self.dim, self.dim))
+        for w, z, p in self.site_operators():
+            p2 = np.abs(p)**2
+            self.K += w*(np.abs(z)**2 + 0.5*(p2 + p2.T))
         self.sigma = None if sigma is None else np.asarray(sigma, dtype=float)
         self.sigma_measured = self.sigma
         self.route = route
@@ -213,6 +224,23 @@ class ESRSpectrum():
         self.complete = False
         # their _Charges, on a chain with a charge no spin operator moves
         self.charges = None
+
+    def site_operators(self):
+        """(w_k, S^z_k, S^+_k) of every site that relaxes, in the basis of
+        the kept states"""
+        return iter(self._ops() if callable(self._ops) else self._ops)
+
+
+def _ed_site_matrices(ops, U):
+    """The ops of ESRSpectrum on ED: (w_k, S^z_k, S^+_k) in the basis U, from
+    ops, the list of (w_k, S^z_k, S^+_k) on the full space. They are kept
+    when they take less than KEEP_BYTES, and formed again each time they are
+    read otherwise (2000 states of 11 spins are 0.7 GB)."""
+    size = 2*len(ops)*U.shape[1]**2*(16 if np.iscomplexobj(U) else 8)
+    def make():
+        for w, z, p in ops:
+            yield w, _transform(z, U), _transform(p, U)
+    return list(make()) if size <= KEEP_BYTES else make
 
 
 def site_operators(chain):
@@ -305,15 +333,11 @@ def ed_spectrum(chain, V, D, emax, site_weights=None):
     U = np.ascontiguousarray(vs[:, keep])
     Vm = _transform(edobj.get_operator(V), U)
     Dm = _transform(edobj.get_operator(D), U)
-    K = np.zeros((U.shape[1], U.shape[1]))
     Sz, Sp = site_operators(chain)
-    for k in range(len(w)):
-        if w[k] == 0.: continue
-        z = _transform(edobj.get_operator(Sz[k]), U)
-        p = _transform(edobj.get_operator(Sp[k]), U)
-        p2 = np.abs(p)**2
-        K += w[k]*(np.abs(z)**2 + 0.5*(p2 + p2.T))
-    return ESRSpectrum(e[keep], Vm, Dm, K, route="ED", reached=e[-1])
+    ops = [(w[k], edobj.get_operator(Sz[k]), edobj.get_operator(Sp[k]))
+           for k in range(len(w)) if w[k] != 0.]
+    return ESRSpectrum(e[keep], Vm, Dm, _ed_site_matrices(ops, U), route="ED",
+                       reached=e[-1])
 
 
 # The pair traces live in mpssum.py, where MPSBasis reads the Gram matrix
@@ -606,17 +630,11 @@ def _states_spectrum(chain, ws, e, V, D, site_weights=None, route="DMRG",
 
     Vm = matrix(V)
     Dm = matrix(D)
-    K = np.zeros((n, n))
-    site_matrices = []
-    for k in range(len(w)):
-        if w[k] == 0.: continue
-        z = matrix(Sz[k])
-        p = matrix(Sp[k], herm=False)
-        site_matrices.append((k, z, p))
-        p2 = np.abs(p)**2
-        K += w[k]*(np.abs(z)**2 + 0.5*(p2 + p2.T))
-    spec = ESRSpectrum(e, Vm, Dm, K, sigma=sigma, route=route,
-                       reached=reached)
+    site_matrices = [(k, matrix(Sz[k]), matrix(Sp[k], herm=False))
+                     for k in range(len(w)) if w[k] != 0.]
+    spec = ESRSpectrum(e, Vm, Dm,
+                       [(w[k], z, p) for k, z, p in site_matrices],
+                       sigma=sigma, route=route, reached=reached)
     # the normalized states and <a|S^z_k|b>, <a|S^+_k|b> between them, for
     # the closure guard of the Krylov route (_mps_guard)
     spec.states = ws
@@ -788,15 +806,8 @@ def _sum_spectrum(chain, basis, Cf, e, e0, V, D, Hop, site_weights=None,
     Vm = matrix(V)
     Dm = matrix(D)
     Sz, Sp = site_operators(chain)
-    K = np.zeros((n, n))
-    site_matrices = []
-    for k in range(len(w)):
-        if w[k] == 0.: continue
-        z = matrix(Sz[k])
-        p = matrix(Sp[k], herm=False)
-        site_matrices.append((k, z, p))
-        p2 = np.abs(p)**2
-        K += w[k]*(np.abs(z)**2 + 0.5*(p2 + p2.T))
+    site_matrices = [(k, matrix(Sz[k]), matrix(Sp[k], herm=False))
+                     for k in range(len(w)) if w[k] != 0.]
     sigma, dsig = _sum_sigma(chain, basis, C, e0,
                              basis.matrix(Hop, hermitian=True))
     states = _ContractedStates(chain, basis, C)
@@ -806,8 +817,9 @@ def _sum_spectrum(chain, basis, Cf, e, e0, V, D, Hop, site_weights=None,
     for j in fall:
         sigma[j] = np.sqrt(max(np.real(vev.energy_variance(
             chain, H, wf=states[j])), 0.))
-    spec = ESRSpectrum(e, Vm, Dm, K, sigma=sigma, route=route,
-                       reached=reached)
+    spec = ESRSpectrum(e, Vm, Dm,
+                       [(w[k], z, p) for k, z, p in site_matrices],
+                       sigma=sigma, route=route, reached=reached)
     spec.states = states
     spec.site_matrices = site_matrices
     spec.sigma_fallback = len(fall)
@@ -1785,16 +1797,11 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
             _check_finals(need, res, ritz_tol, nkry)
         del Q2
         Dm = _transform(Dop, U)
-        K = np.zeros((len(e), len(e)))
-        for _, wk, z, p, _ in ops:
-            zk = _transform(z, U)
-            pk = _transform(p, U)
-            p2 = np.abs(pk)**2
-            K += wk*(np.abs(zk)**2 + 0.5*(p2 + p2.T))
         lowk = e <= ecut
         sigma = np.where(need | popm | lowk, res, 0.)
-        out = ESRSpectrum(e, Vm, Dm, K, sigma=sigma, route="KRYLOV",
-                          reached=theta[-1] - theta[0])
+        out = ESRSpectrum(e, Vm, Dm, _ed_site_matrices(
+            [(wk, z, p) for _, wk, z, p, _ in ops], U), sigma=sigma,
+                          route="KRYLOV", reached=theta[-1] - theta[0])
         out.sigma_measured = res
         out.emax = emax
         out.complete = len(e) == dim
@@ -1818,5 +1825,5 @@ def ed_krylov_spectrum(chain, V, D, emax, epop, window, kT, nkry, ritz_tol,
             Vm = _transform(Vs, U)
             popm, need = _ed_lines(e, Vm, res, epop, kT, window, carry)
         rest = _residuals(Hs, U, theta[cand], res, ritz_tol)
-    _ed_guard(Hs, Vs, ops, U, e, theta[cand[0]], K, need, emax, kT)
+    _ed_guard(Hs, Vs, ops, U, e, theta[cand[0]], out.K, need, emax, kT)
     return out

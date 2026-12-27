@@ -4,7 +4,7 @@
 What is pinned: on mode="ED" the kept states follow the drive, so the state
 a second photon reaches from the upper state of a driven line is kept (a
 spin 1 in a field at 0 and 50 mK equals a window that keeps all three
-levels and a hand-written three-level rate equation); the band kept above
+levels and a hand-written three-level Lindblad equation); the band kept above
 the window is counted in the power-broadened width of the strongest line,
 so a saturated line just above a window at T = 0 is the Bloch line there;
 the DMRG eigenstate route, which does not grow its band, warns when the
@@ -23,53 +23,32 @@ F0, TH, T1, T2 = 20.0, 0.7, 100., 50.
 TIP = [np.sin(TH), 0., np.cos(TH)]
 
 
-def rate_eq(f, T, rabi, nlev, d=0.):
-    """The rate equation of a spin 1 in a field F0 (plus h d Sz^2) with its
-    lowest nlev levels, written out by hand: Korringa eq. 42 as in
-    esrtk/rates.py, the drive rates of esrtk/lineshape.py, and the DC
-    readout through D = V = m.S (the repro of finding 3, verbatim)"""
-    ms = np.array([-1., 0., 1.])[:nlev]
-    E = H*(F0*ms + d*ms**2)
-    E = E - np.min(E)
-    kT = KB*T
-    n = nlev
-    Sp = np.zeros((n, n))
-    for i in range(n - 1): # <m+1|S+|m> of a spin 1
-        Sp[i + 1, i] = np.sqrt(2. - ms[i]*(ms[i] + 1.))
-    Sx = 0.5*(Sp + Sp.T)
-    Sz = np.diag(ms)
-    K = 0.5*(Sp**2 + (Sp**2).T) # |Sx|^2 + |Sy|^2, Sz has no off-diagonal
-    eps0 = H*F0
-    c = 1. if kT == 0. else 1./np.tanh(eps0/(2.*kT))
-    g = 2./(T1*eps0*c)
-    def phi(x):
-        if kT == 0.: return max(x, 0.)
-        return x/(-np.expm1(-x/kT))
-    Gam = np.zeros((n, n)) # Gam[m, k]: rate from k to m
-    for m in range(n):
-        for k in range(n):
-            if m != k: Gam[m, k] = g*K[m, k]*phi(E[k] - E[m])
-    out = Gam.sum(axis=0)
-    gphi = 1./T2 - 0.5/T1
-    V = np.sin(TH)*Sx + np.cos(TH)*Sz
-    Om = 4.*np.pi*rabi
-    w = 2.*np.pi*f
-    R = Gam.copy()
-    R[np.diag_indices(n)] = -out
-    for l in range(n - 1):
-        u = l + 1
-        gam = 0.5*(out[u] + out[l]) + gphi
-        wul = 2.*np.pi*(E[u] - E[l])/H
-        W = 0.5*Om**2*V[u, l]**2*gam/((w - wul)**2 + gam**2)
-        R[u, l] += W; R[l, u] += W; R[u, u] -= W; R[l, l] -= W
-    A = np.vstack([R, np.ones(n)])
-    b = np.zeros(n + 1); b[-1] = 1.
-    p = np.linalg.lstsq(A, b, rcond=None)[0]
-    if kT == 0.:
-        p0 = np.zeros(n); p0[0] = 1.
-    else:
-        p0 = np.exp(-E/kT); p0 /= p0.sum()
-    return float(np.sum((p - p0)*np.diag(V)))
+def ladder(f, T, rabi, nlev):
+    """The DC part of a spin 1 in a field F0 with its lowest nlev levels: the
+    Lindblad equation in the rotating frame, written out by hand. The two
+    lines are at one frequency, so each jump operator S^-, S^+ takes both of
+    them at once (the 2026-12-27 hunt, finding 21), with the Korringa rates
+    of esrtk/rates.py, and every coherence dephases at 1/T2 - 1/(2 T1)"""
+    m = np.array([-1., 0., 1.])[:nlev]
+    Sm = np.diag(np.sqrt(2. - m[1:]*(m[1:] - 1.)), 1) # <m-1|S-|m>
+    kT, eps = KB*T, H*F0
+    down = 2./T1 if T == 0. else 2./(T1*np.tanh(eps/(2.*kT))
+                                     * -np.expm1(-eps/kT))
+    up = 0. if T == 0. else down*np.exp(-eps/kT)
+    I = np.eye(nlev)
+    Hr = 2.*np.pi*((F0 - f)*np.diag(m)
+                   + rabi*np.sin(TH)*0.5*(Sm + Sm.T))
+    L = -1j*(np.kron(Hr, I) - np.kron(I, Hr.T))
+    for g, A in ((down, Sm), (up, Sm.T)):
+        N = 0.5*g*A.T @ A
+        L = L + 0.5*g*np.kron(A, A) - 0.5*(np.kron(N, I) + np.kron(I, N))
+    L = L - (1./T2 - 0.5/T1)*np.diag((1. - I).ravel())
+    b = np.zeros(nlev**2 + 1)
+    b[-1] = 1.
+    rho = np.linalg.lstsq(np.vstack([L, I.ravel()]), b, rcond=None)[0]
+    p0 = np.where(m == -1., 1., 0.) if T == 0. else np.exp(-eps*m/kT)
+    p = np.real(np.diag(rho.reshape(nlev, nlev)))
+    return float(np.cos(TH)*np.sum((p - p0/np.sum(p0))*m))
 
 
 def bloch(f, T, rabi, r=0., phase=0., T1=T1, T2=T2):
@@ -110,7 +89,7 @@ def test_spin1_ladder_keeps_the_second_rung(T, rabi):
     4.3e-2 low at the default drive, 50% at rabi=0.05). The kept band
     follows the drive now: window A keeps both rungs, equals window C, which
     keeps all three levels anyway, on the rates and on the Floquet route,
-    and is the three-level rate equation, not the two-level one"""
+    and is the three-level steady state, not the two-level one"""
     sc = spin1()
     kw = dict(tip=TIP, T=T, T1=T1, T2=T2, f_ref=F0, rabi=rabi)
     _, a, pa = sc.get_esr_spectrum(FA, return_poles=True, **kw)
@@ -120,8 +99,8 @@ def test_spin1_ladder_keeps_the_second_rung(T, rabi):
     pk = np.max(np.abs(c))
     assert np.max(np.abs(a - c)) < 1e-12*pk
     i = int(np.argmin(np.abs(FA - F0)))
-    assert a[i] == pytest.approx(rate_eq(FA[i], T, rabi, 3), rel=1e-8)
-    assert abs(a[i] - rate_eq(FA[i], T, rabi, 2)) > 1e-2*abs(a[i])
+    assert a[i] == pytest.approx(ladder(FA[i], T, rabi, 3), rel=1e-8)
+    assert abs(a[i] - ladder(FA[i], T, rabi, 2)) > 1e-2*abs(a[i])
     _, qa = sc.get_esr_spectrum(FA, method="floquet", nharm=3, **kw)
     _, qc = sc.get_esr_spectrum(FC, method="floquet", nharm=3, **kw)
     qc = qc[:len(FA)]

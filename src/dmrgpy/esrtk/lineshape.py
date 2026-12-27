@@ -39,13 +39,20 @@ and the readout of the current, in units of G_j a V_DC, is
 
     dI = sum_k (p_k - p0_k) D_kk + (V_RF/V_DC) Re[e^{i phase} sum rho_nm D_mn].
 
+Two lines closer than their width are not independent: the relaxation moves
+the coherence of one to the other. Lines looks for such pairs, and when there
+is one the steady state is that of coupled.py, which solves the coherences,
+the populations and the readout above as one linear system. Without the
+transfer the line of a free spin next to four others was 0.596 of the Bloch
+value.
+
 Frequencies f are in GHz and angular frequencies w = 2 pi f in rad/ns.
 """
 import warnings
 
 import numpy as np
 
-from . import rates
+from . import coupled, rates
 
 # A pair is driven only when |V_nm|^2 is above V_TOL of the largest one.
 V_TOL = 1e-20
@@ -177,9 +184,13 @@ class Lines():
         self.f_ref = float(f_ref)
         self.g = rates.korringa_scale(T1, h*self.f_ref, kT, weight=tip_weight)
         self.gphi = rates.dephasing_rate(T1, T2)
-        self.Gamma = rates.rate_matrix(e, spec.K, self.g, kT)
+        # two levels closer than the width of a free-spin line are not
+        # resolved (rates.py, the header)
+        self.rel = rates.Relaxation(spec, self.g, self.gphi, kT,
+                                    h/(np.pi*self.T2))
+        self.Gamma = self.rel.Gamma
         self.R = rates.generator(self.Gamma)
-        self.out = self.Gamma.sum(axis=0) # total rate out of each state
+        self.out = self.rel.out # total rate out of each state
         self.p0 = rates.stationary(e, kT)
         self.w_n = 2.*np.pi*e/h # angular frequency of each level, rad/ns
         self.Omega = 4.*np.pi*rabi # Omega_R = Omega |V_nm|
@@ -199,7 +210,7 @@ class Lines():
         self.degp = degp
         v2 = np.abs(spec.V[u, l])**2
         vmax = np.max(v2) if len(v2) else 0.
-        gam = 0.5*(self.out[u] + self.out[l]) + self.gphi
+        gam = self.rel.gam[u, l]
         fp = (e[u] - e[l])/h
         marg = MARGIN*gam/np.pi # MARGIN full widths, in GHz
         inwin = (fp >= np.min(f) - marg) & (fp <= np.max(f) + marg)
@@ -251,15 +262,56 @@ class Lines():
             # broadening, 2 gamma sqrt(1 + s) with the saturation parameter
             # s = -w_p K_pp (xi^2 of the Bloch formula for one spin), and the
             # width the homodyne taper counts in: never below a free spin's
-            sres = np.maximum(-0.5*self.Omega**2*self.v2/self.gam*self.Kdiag,
-                              0.)
-            self.sres = sres
-            self.hom_unit = np.maximum(2.*self.gam*np.sqrt(1. + sres),
-                                       2./self.T2)
+            # (a line can be several pairs, coupled by the relaxation of a
+            # spin that is not under the tip: coupled.Coupled.near)
+            self.coupled = coupled.Coupled(self)
+            self.gam_line = self.coupled.gam_line
+            wres = 0.5*self.Omega**2*self.v2/self.gam_line
+            own = np.maximum(-wres*self.Kdiag, 0.)
+            p, q = self.coupled.near
+            o = p != q
+            p, q = p[o], q[o]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                s = -wres[q]*self.y0[q]/self.y0[p]*(
+                    G[self.u[p], self.u[q]] - G[self.u[p], self.l[q]]
+                    - G[self.l[p], self.u[q]] + G[self.l[p], self.l[q]])
+            s = np.where(np.isfinite(s), s, 0.)
+            self.sres = np.maximum(
+                own + np.bincount(p, s, minlength=self.npairs), own)
+            self.hom_unit = np.maximum(
+                2.*self.gam_line*np.sqrt(1. + self.sres), 2./self.T2)
         self.population = self._carrying()
         self.carry = self.population > p_cut
         # the energy of the highest of them, relative to the lowest state
         self.carry_top = float(np.max(e[self.carry]))
+
+    @property
+    def shift(self):
+        """-pi 1^T on every block, R1 - R (rates.shifted_generator)"""
+        return self.R1 - self.R
+
+    def secular(self, w):
+        """R1 + W(w), the matrix of the populations with the driven rates of
+        the pairs at the angular frequency w"""
+        wp = self.driven_rates(w)
+        A = self.R1.copy()
+        A[self.u, self.l] += wp # each pair of states is there once
+        A[self.l, self.u] += wp
+        i = np.arange(len(self.p0))
+        A[i, i] -= (np.bincount(self.u, wp, minlength=len(i))
+                    + np.bincount(self.l, wp, minlength=len(i)))
+        return A
+
+    def taper_unit(self):
+        """The width homodyne_taper counts in, for the coherence between
+        every two states: hom_unit for a driven pair, a free spin's 2/T2
+        otherwise"""
+        n = len(self.p0)
+        unit = np.full((n, n), 2./self.T2)
+        if self.npairs:
+            unit[self.u, self.l] = self.hom_unit
+            unit[self.l, self.u] = self.hom_unit
+        return unit
 
     def _carrying(self):
         """The population that every kept state can carry under the drive,
@@ -274,7 +326,7 @@ class Lines():
         if self.npairs:
             dw = 2.*np.pi*np.maximum(np.maximum(self.fmin - self.f_p,
                                                 self.f_p - self.fmax), 0.)
-            s = self.sres*self.gam**2/(self.gam**2 + dw**2)
+            s = self.sres*self.gam_line**2/(self.gam_line**2 + dw**2)
             t = 0.5*s/(1. + s)
             # a product of factors below 1/2 along each path, so this ends
             # after at most one pass per state
@@ -439,6 +491,8 @@ class Lines():
         hom = np.zeros(len(f))
         if self.npairs == 0:
             return dc, hom
+        if not self.coupled.trivial:
+            return self.coupled.signal(f, vrf_over_vdc, phase)
         ph = np.exp(1j*phase)
         for i, fi in enumerate(f):
             w = 2.*np.pi*fi
@@ -461,7 +515,8 @@ class Lines():
                    lower=self.l.copy(), weight=self.v2.copy(),
                    form_factor=D[self.u] - D[self.l],
                    population_difference=-self.y0,
-                   width=self.gam/np.pi) # FWHM in GHz at weak drive
+                   width=(self.gam_line if self.npairs
+                          else self.gam)/np.pi) # FWHM in GHz at weak drive
         s = getattr(self.spec, "sigma_measured", self.spec.sigma)
         if s is not None: # the measured errors, partners included
             out["position_bound"] = (s[self.u] + s[self.l])/h
@@ -484,7 +539,7 @@ class Lines():
         strength = strength*near
         if not np.any(strength > 0.): return
         strong = strength > WARN_WEIGHT*np.max(strength)
-        hw = 0.5*self.gam/np.pi
+        hw = 0.5*self.gam_line/np.pi
         bad = strong & (bound > hw)
         if np.any(bad):
             i = np.flatnonzero(bad)[np.argmax((bound/hw)[bad])]

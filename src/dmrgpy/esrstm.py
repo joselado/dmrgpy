@@ -7,7 +7,9 @@ drive, as a function of the RF frequency. The drive is Omega V cos(w t),
 V = m.S_tip by default (exchange-type driving, m the tip moment), and the
 readout is the magnetoresistance of the tip site, D = m.S_tip. The steady
 state is that of the rate equation between eigenstates with the Korringa
-relaxation of eq. 42 of arXiv:2606.27830 (esrtk/rates.py), and the current
+relaxation of eq. 42 of arXiv:2606.27830 (esrtk/rates.py), with the
+coherences of lines closer than their width solved together
+(esrtk/coupled.py), and the current
 has a DC part, the change of the populations read through D, and a homodyne
 part, the coherence of the driven transition read through the RF modulation
 of the conductance (esrtk/lineshape.py). For one spin 1/2 it is the Bloch
@@ -442,10 +444,12 @@ class ESRSpectrumMixin():
               axis, as it does with the tip moment along the field). On DMRG
               a state that only a second photon reaches is left out, with a
               warning.
-          method: "rates" (the rate equation, default) or "floquet" (the
-              driven Lindblad equation in the same eigenbasis without the
-              secular and rotating-wave approximations, nharm harmonics,
-              mode="ED" and up to 64 kept states, as a reference).
+          method: "rates" (default: the rate equation, and one linear system
+              for the coherences of lines that the relaxation couples, in
+              the rotating-wave approximation) or "floquet" (the same master
+              equation on the whole density matrix without the rotating-wave
+              approximation, nharm harmonics, mode="ED" and up to 64 kept
+              states, as a reference).
           p_cut: relative population below which a state is empty, from
               the temperature or from the drive, and so
               roughly the relative accuracy of the DC part (1e-6 by
@@ -456,7 +460,8 @@ class ESRSpectrumMixin():
           return_poles: also return the driven transitions: frequency
               (GHz), upper and lower state, weight |V_nm|^2, form_factor
               D_nn - D_mm, population_difference p_m - p_n, width (FWHM in
-              GHz at weak drive) and, on mode="DMRG", position_bound (GHz).
+              GHz at weak drive, that of the common line for pairs whose
+              lines coincide) and, on mode="DMRG", position_bound (GHz).
 
         Two states degenerate within the kept spectrum and coupled by V, D or
         the relaxation raise, since their populations depend on the basis
