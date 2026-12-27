@@ -235,11 +235,14 @@ below.
   (`test_sector_pair.py::test_correction_vector_of_one_particle`).
 - `submode="CVM"` takes the direct solve of `CVM_explicit` by default
   (`cvm_solver="direct"`) wherever `cvmexplicit.applies`: v3 and
-  `"python"`, outside a sector, for operators given as terms. The
+  `"python"`, for operators given as terms. In a sector the sweeps run on a
+  copy without the sector that holds its state (`sectorpair.dense_resolvent`),
+  for `CVM_explicit` and `CVMimag` too. The
   conjugate gradient runs only by name (`"cg"`) or as the warned fallback,
   and `cvm_tol` belongs to it; do NOT make it the default again
   (`test_audit_2026_12_23_resolvent.py::test_cvm_default_is_accurate_at_a_truncated_bond`,
-  `::test_cvm_in_a_sector_takes_the_conjugate_gradient_and_says_so`).
+  `::test_cvm_in_a_sector_takes_the_direct_sweeps`,
+  `test_holes_2026_12_27_sector.py::test_resolvent_of_a_pair_inside_a_sector`).
 - `submode="ROOTN"` grows its Krylov dimension until the complex G agrees
   at two dimensions, and warns at its cap; it takes one pass where
   conjugation proves the second. Do NOT judge it by the norm of the

@@ -301,8 +301,8 @@ class Many_Body_Chain():
           # "bicgstab" (global BiCGSTAB over whole-MPS primitives, every
           # backend) or "sweep" (two-site sweeps with local GMRES,
           # pyitensor/implicit.py's linear_solve, itensor_version="python",
-          # 3 (Chain::apply_inverse_sweep, since 2026-12-02) and
-          # "julia_live", without a conserved sector);
+          # 3 (Chain::apply_inverse_sweep, since 2026-12-02) and, without
+          # a conserved sector, "julia_live");
           # None takes "sweep" on "python" and "julia_live" without a
           # conserved sector for
           # an operator not proven Hermitian (a resolvent z-H off the real
@@ -1562,8 +1562,8 @@ class Many_Body_Chain():
           itensor_version="python" and "julia_live" without a conserved
           sector when A is not proven Hermitian, such as the resolvent z-H
           off the real axis, and BiCGSTAB otherwise; "bicgstab" or "sweep"
-          forces one ("sweep" on itensor_version=3, "python" and
-          "julia_live", without a conserved sector). The sweeps warn when
+          forces one ("sweep" on itensor_version=3, "python" and, without
+          a conserved sector, "julia_live"). The sweeps warn when
           the residual stays above delta, as it can for an A with
           eigenvalues of both signs.
       inverse_nsweeps: the largest number of sweeps of "sweep" (default
@@ -1844,8 +1844,10 @@ class Many_Body_Chain():
                                                     **kw)
       # the other submodes, on the same state without the sector
       from . import sectorpair
-      if kwargs.get("submode","KPM") not in sectorpair.OWN_ROUTE \
-              and sectorpair.changes_charge(self,name):
+      submode = kwargs.get("submode","KPM")
+      if (submode not in sectorpair.OWN_ROUTE
+              and sectorpair.changes_charge(self,name)) \
+              or sectorpair.dense_resolvent(self,mode,submode,name):
           return sectorpair.correlator(self,mode,**kwargs)
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)

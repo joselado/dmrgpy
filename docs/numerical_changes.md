@@ -7932,5 +7932,11 @@ the spin does not reach.
   0.9 of the weight. It raised an error.
 - `Mixed_Spin_Fermion_Chain` takes boson sites, `"B"` or `"B6"`, on v3, `"python"`
   and ED, for Holstein and similar models. It raised an error for the label.
+- `submode="CVM"`, `"CVM_explicit"` and `"CVMimag"` in a sector on v3 and
+  `"python"` take the direct sweeps for every pair of a Hermitian $H$, as they do
+  outside a sector. A pair that keeps the charge took the conjugate gradient or
+  BiCGSTAB, with a warning.
+- `inverse_solver="sweep"` works in a sector on v3 and `"python"`. It raised an
+  error.
 - `get_charge_gap` in a sector keeps every charge that an added electron does not
   change, as `Nb` on a chain of electrons and bosons.

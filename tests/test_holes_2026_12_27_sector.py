@@ -337,6 +337,47 @@ def test_bond_expansion_in_a_sector():
 
 # -- resolvents in a sector ---------------------------------------------------
 
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("submode", ["CVM", "CVM_explicit"])
+def test_resolvent_of_a_pair_inside_a_sector(version, submode):
+    """The hopping between two orbitals against a spin, with complex weights,
+    from the lowest state of a sector: the exact Lehmann sum in the sector"""
+    fc, D, H, h, sectors = electrons_and_spins(version)
+    sector = sectors[0]
+    solve(fc, H, sector)
+    e, u = la.eigh(D.block(h, sector))
+    a = D.block(dag(D.lower(0))@D.lower(3), sector)
+    b = D.block(D.at(2, spin(3)[0]), sector)
+    es, delta = np.linspace(.3, 3., 4), .2
+    w = (u[:, 0].conj()@a@u)*(u.conj().T@b@u[:, 0])
+    ref = np.array([np.sum(w*delta/np.pi/((x - e + e[0])**2 + delta**2))
+                    for x in es])
+    assert np.abs(ref.imag).max() > .05*np.abs(ref).max()
+    y = fc.get_dynamical_correlator(name=(fc.Cdagup[0]*fc.Cup[2], fc.Sz[1]),
+                                    es=es, delta=delta, submode=submode)[1]
+    assert np.abs(y - ref).max() < 1e-5*np.abs(ref).max()
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_linear_solve_by_sweeps_in_a_sector(version):
+    """<x|S^z|x>/<b|b> of x = (z - H)^-1 b, b = S^z|0>, in a sector"""
+    fc, D, H, h, sectors = electrons_and_spins(version)
+    sector = sectors[1]
+    solve(fc, H, sector)
+    m = D.block(h, sector)
+    e, u = la.eigh(m)
+    sz = D.block(D.at(2, spin(3)[0]), sector)
+    b, z = sz@u[:, 0], e[0] + 1. + .2j
+    x = la.solve(z*np.eye(len(m)) - m, b)
+    fc.inverse_solver = "sweep"
+    B = fc.Sz[1]*fc.get_gs()
+    X = fc.applyinverse(z - H, B, delta=1e-9)
+    assert B.dot(X) == pytest.approx(b.conj()@x, abs=1e-6)
+    assert X.aMb(fc.Sz[1], X) == pytest.approx(x.conj()@sz@x, abs=1e-6)
+
+
+# -- EX from a given state ---------------------------------------------------
+
 @pytest.mark.parametrize("mode,version", SOLVERS)
 def test_lowest_states_seen_from_an_excited_state(mode, version):
     """<C_1 ... Cdag_1> with submode="EX" from the first excited state of

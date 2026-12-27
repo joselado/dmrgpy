@@ -566,7 +566,7 @@ def push_compress_method(self):
 def resolve_inverse_solver(self,A=None):
     """The solver applyinverse() takes on DMRG for the operator A:
     inverse_solver as set ("sweep" exists on itensor_version="python", 3
-    and "julia_live", without a conserved sector), or for None (the
+    and "julia_live", there without a conserved sector), or for None (the
     default) "sweep" on
     itensor_version="python" and "julia_live" without a conserved sector when A is not
     proven Hermitian (MultiOperator.is_hermitian(), the symbolic one-sided
@@ -599,10 +599,8 @@ def resolve_inverse_solver(self,A=None):
         raise NotImplementedError("inverse_solver='sweep' is implemented "
                 "for itensor_version='python', 3 and 'julia_live' only (got "
                 "itensor_version=%r)"%(self.itensor_version,))
-    if solver=="sweep" and self.itensor_version in (3,"julia_live") and \
+    if solver=="sweep" and self.itensor_version=="julia_live" and \
             getattr(self,"conserved_sector",None):
-        # the "python" session refuses the same in its apply_inverse_sweep,
-        # and v3's Chain::apply_inverse_sweep is dense only
         raise ValueError("conserved-sector mode (%s): inverse_solver='sweep' "
                 "works on dense sites only; clear the sector with "
                 "set_conserved_sector() or take inverse_solver='bicgstab'"
@@ -642,6 +640,14 @@ def applyinverse_dmrg(self,A,wf,delta=None,maxn=None):
     solver = resolve_inverse_solver(self,A)
     norm = np.sqrt(abs(wf.dot(wf).real)) # ||wf||, the scale of the residual
     if norm==0.: return wf.copy() # A^-1 0 = 0
+    if solver=="sweep" and self.itensor_version in ("python",3) \
+            and getattr(self,"conserved_sector",None):
+        # the sweeps are dense only: on a copy without the sector, and the
+        # answer, which A keeps in the sector, comes back into it
+        full = self.clone()
+        full.set_conserved_sector()
+        return self.import_mps(full.applyinverse(A,full.import_mps(wf),
+                                                 delta=delta,maxn=maxn))
     if _is_julia(wf):
         from .mpsjulialive.juliasession import Main
         if solver=="sweep": # mpsjulialive/implicit.jl, the same sweeps

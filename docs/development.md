@@ -5758,7 +5758,8 @@ r|r\rangle$ from the full contraction is a cancellation of terms of order
 $\lVert\psi\rVert^2$ and floors near $10^{-8}\lVert\psi\rVert$, which
 stopped the sweeps early and warned for nothing below that tolerance
 ($8.5\times10^{-9}$ against $3.9\times10^{-14}$ on a converged 6-site
-solve). `applyinverse` takes it with `inverse_solver="sweep"`, and by
+solve). `applyinverse` takes it with `inverse_solver="sweep"`, in a sector on a
+copy without it, and by
 default (`None`, `mpsalgebra.resolve_inverse_solver`) on `"python"`
 without a conserved sector when $A$ is not proven Hermitian
 (`MultiOperator.is_hermitian()`, the symbolic proof): for $z-H$ with
@@ -12682,8 +12683,9 @@ zeros with `converged=True`), and `cvm_maxm` `None` or an integer of at
 least 1 (0 meant no cap on `"python"` and raised on v3). A frequency with
 no sweep is `converged` only when its right-hand side or its bra has zero
 norm. `submode="CVM"` takes this solve by default (`cvm_solver="direct"`)
-wherever `cvmexplicit.applies`. v2, `julia_live`, a conserved sector and
-compiled operators take the global conjugate gradient, with a warning on
+wherever `cvmexplicit.applies`. In a conserved sector of v3 and `"python"` it
+runs on a copy without the sector (`sectorpair.dense_resolvent`). v2,
+`julia_live` and compiled operators take the global conjugate gradient, with a warning on
 `"python"` and v3, and `cvm_solver="cg"` asks for it by name. `cvm_solver`
 is checked the same way (`"direct"`, `"cg"` or `"variational"`), and the
 variational route warns once per chain when it hands a pair it cannot take
