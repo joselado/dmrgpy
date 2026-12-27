@@ -151,6 +151,10 @@ def bdg_correlation_matrix(chain, h, delta):
         raise RuntimeError("get_gaussian_state: %d filled quasiparticles "
                            "for %d modes" % (Wo.shape[1], N))
     G = Wo.conj() @ Wo.T
+    # eigh mixes the states at E and -E by about eps*|M|/E, which breaks the
+    # particle-hole symmetry X G^* X = 1 - G of two nearly degenerate modes
+    pair = np.arange(2*N) ^ 1  # X swaps rows 2i and 2i+1
+    G = 0.5*(G + np.eye(2*N) - G.conj()[np.ix_(pair, pair)])
     _check_purity(G, "the BdG ground state")
     return G
 

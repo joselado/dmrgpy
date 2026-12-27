@@ -23,7 +23,12 @@ def _hermitian_correlation_matrix(self,**kwargs):
     The thermal average of a non-Hermitian H gives a matrix that is not
     Hermitian, whose orbitals and occupations between 0 and 1 do not
     exist; eigh would read its lower triangle only."""
-    cm = np.asarray(get_correlation_matrix(self,**kwargs))
+    return _with_natural_occupations(get_correlation_matrix(self,**kwargs))
+
+
+def _with_natural_occupations(cm):
+    """The matrix cm, refused when it is not Hermitian"""
+    cm = np.asarray(cm)
     if np.max(np.abs(cm-cm.conj().T),initial=0.)>1e-6:
         raise ValueError("the correlation matrix is not Hermitian (the "
                 "thermal average of a non-Hermitian Hamiltonian), so it "
@@ -131,8 +136,10 @@ def get_correlated_density(self,n=4,**kwargs):
 def get_second_order_correlation_entropy(self,**kwargs):
     """Return the second_order correlation entropy"""
     from .entropytk.correlationentropy import get_highorder_correlation_matrix
-    cm = get_highorder_correlation_matrix(self,**kwargs)
-#    print(np.sum(np.abs(cm-np.conjugate(cm.T))))
+    # its entropy depended on the order of the sites for a non-Hermitian H
+    # at T>0 (2026-12-27 hole hunt, finding 22)
+    cm = _with_natural_occupations(
+            get_highorder_correlation_matrix(self,**kwargs))
     vs = lg.eigvalsh(cm) # return eigenvalues
     # see get_correlation_entropy_density's comment: use the symmetric
     # -[v*log(v) + (1-v)*log(1-v)] formula, not just -v*log(v)

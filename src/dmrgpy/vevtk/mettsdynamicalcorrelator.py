@@ -36,7 +36,7 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
                                 basis_ops=None, seed=None, niter=30,
                                 tdvp_cutoff=None, tdvp_maxdim=None,
                                 tdvp_niter=50, njobs=1, itime=None,
-                                itime_options=None):
+                                itime_options=None, i=None, j=None):
     """Real-time dynamical correlator C_AB(t) = <A(t)B>_T at temperature T
     via dynamical METTS sampling (arXiv:2405.18484, Sec. II).
 
@@ -45,7 +45,7 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
         MB.set_hamiltonian(...).
     name: the (A,B) operator pair, in the same format
         operatornames.str2MO() accepts elsewhere in this codebase -- a
-        string like "ZZ" (site indices given via i=/j= kwargs), or an
+        string like "ZZ" with the site indices i= and j= (default 0), or an
         explicit (MultiOperator,MultiOperator) tuple/list. A and B are
         used exactly as resolved (no dagger applied to either), matching
         edtk/dynamics.py's dynamical_correlator_ED/dynamical_correlator_kpm
@@ -127,7 +127,11 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     if not sector:
         _check_basis(MB, basis_ops, caller="metts_dynamical_correlator")
 
-    resolved = operatornames.str2MO(MB, name,
+    if not isinstance(name, str) and not (i is None and j is None):
+        raise TypeError("metts_dynamical_correlator: i= and j= are the sites "
+                        "of a name given as a string; an operator pair "
+                        "carries its own sites")
+    resolved = operatornames.str2MO(MB, name, i=i or 0, j=j or 0,
             require_symbolic_for="the METTS dynamical correlator")
     A, B = resolved[0], resolved[1]
 
