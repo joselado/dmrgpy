@@ -4023,7 +4023,18 @@ Notable, deliberate implementation details (not bugs to "fix"):
   on v3 and `"python"`. At the first and at the final state it compares one
   step of `dt` with two of `dt/2`, and with one at 1.25 `maxm` when a bond is
   full. The step errors are added in phase, so `step_error` is an upper
-  estimate. The truncation errors are added in square. `STEP_TOL` and
+  estimate. The truncation errors are added in square.
+  Under an `h(t)`, `_DriveScan` reads the coefficients of h at the five Gauss
+  nodes of every step before the run. It gives each step a scale for the error
+  of the integrator, |c|^2 dt^2, and one for that of the midpoint rule, from
+  the integral of h(t) over the step and from its commutator with the first
+  moment. The run keeps the states at the heaviest step of at most three pieces
+  of equal weight. There a step of `dt` is compared with two of `dt/2` under
+  the same h, and these with the two exponentials of the fourth-order Magnus
+  step. In between the errors follow the two scales. The part of the midpoint
+  rule has its own bound, `DRIVE_TOL`: on 630 random drives of 4 sites it was 2
+  to 27 times the largest error of the state, and below it only for a jump
+  closer than dt/20 to the end of a step. `STEP_TOL` and
   `TRUNCATION_TOL` were read from random quenches against ED. `submode="TD"` reads the truncation only, on the state after the
   time that the damping leaves (`_marked_truncation`), and warns above
   `SERIES_TRUNCATION_TOL`. TDZ takes no check, and
@@ -5774,6 +5785,15 @@ state would have grown by more than $e^{23}$ (`ED_GROWTH`), the start holds
 none, and the run is done from the eigenvectors without the levels that
 the start holds only at rounding. It warns when a symmetry block is too
 large for that.
+
+A non-Hermitian H on DMRG has no damped steps (`_evolve_general`), so an error
+on a level below those of the start grows until it takes over. At the end
+`_check_lowest_level` reads the amplitude of the lowest level with its left
+state, and the norms of the steps give back what it was in the start. It warns
+when this is below 1e-4 (`LEVEL_START`) and the state stood on another level in
+between. The lower edge of the Hermitian part of H, which is known from the
+band, excludes most short runs. The others take one `gs_energy()`, which the
+chain keeps: 0.1 to 0.6 s of 1 to 3 s on 4 to 6 sites, and 3.6 s of 16 s on 12.
 
 METTS takes the same steps through `metts_plan`, which hands the session's
 METTS loop the list of factors of every step of the grid to $\beta/2$:

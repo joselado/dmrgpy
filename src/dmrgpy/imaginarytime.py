@@ -668,6 +668,78 @@ def _ed(self, wf, steps, operators):
     return State(v, ed), np.array(vals)
 
 
+# The amplitude on the lowest level above which the end of a run under a
+# non-Hermitian H is compared with what the start held of it, and the amplitude
+# in the start below which this is the size of its errors: a ground state of
+# DMRG has 1e-5 and less of the levels of another parity
+LEVEL_LEAK, LEVEL_START = 1e-3, 1e-4
+
+
+def _lowest_pair(self):
+    """(Re E0, <L|, |R>), the lowest level of a non-Hermitian H with its left
+    and right states, None for a left state that the solve did not give. The
+    chain keeps a state that the caller set."""
+    from . import groundstate, mpsinterop
+    chain = self
+    if groundstate.state_supplied(self) or \
+            getattr(self, "lam_generalized", None) is not None:
+        chain = self.clone()
+        chain.set_hamiltonian(self.hamiltonian)
+    e0 = float(np.real(chain.gs_energy()))
+    left = getattr(chain, "nh_left_wf", None)
+    if left is None or getattr(chain, "_nh_left_for", None) is not chain.wf0:
+        return e0, None, None
+    return (e0, mpsinterop.native(self, left),
+            mpsinterop.native(self, chain.wf0))
+
+
+def _check_lowest_level(self, psi, steps, logs, mid, low):
+    """Warns when the evolution of a non-Hermitian H ends with a part on the
+    lowest level that is an error of the arithmetic and not of the start, as
+    for a start of another reflection parity than that level.
+
+    logs has the log of the norm that each step of e^{-tau (H-mid)} leaves, so
+    the lowest level grows against the state by e^gain, with
+    gain = -tau (E0-mid) - sum(logs). Its amplitude a at the end, read with the
+    left state, was a e^{-gain} in the start. Below LEVEL_START this counts as
+    an error when the state stood still on another level for a growth of
+    e^STOOD_GAIN, as in _GroundShift, which a product state of a long chain
+    does not do. low is a lower bound of Re E0, from the Hermitian part of H.
+    With it most short runs need no solve; the others take one ground state."""
+    steps, logs = np.asarray(steps), np.asarray(logs)
+    taus = np.cumsum(steps)
+    if taus[-1]*(mid - low) - np.sum(logs) < -np.log(LEVEL_START): return
+    import warnings
+    try:
+        with warnings.catch_warnings(): # a check, not the result of the call
+            warnings.simplefilter("ignore")
+            e0, left, right = _lowest_pair(self)
+    except (RuntimeError, ValueError, NotImplementedError): return
+    if left is None: return
+    gains = taus*(mid - e0) - np.cumsum(logs)
+    amplitude = abs(left.dot(psi))/abs(left.dot(right))
+    if not amplitude > LEVEL_LEAK: return
+    held = amplitude*np.exp(-gains[-1]) # in the start
+    if held > LEVEL_START: return
+    energy = mid - logs/steps # the mean over each step. It can also rise, as
+    # for two levels of one real part, whose norm oscillates
+    drop = taus[1:]*np.maximum(-np.diff(energy), 0.)
+    drop /= 0.5*(steps[1:] + steps[:-1])
+    still = drop <= STILL*(energy[1:] - e0)
+    if np.sum(np.diff(gains)[still]) < STOOD_GAIN: return
+    # the amplitude follows the gain, back to where it was LEVEL_LEAK
+    good = gains <= gains[-1] - np.log(amplitude/LEVEL_LEAK)
+    warnings.warn("evolve_imaginary_time: the final state has an amplitude of "
+            "%.1e on the lowest level of H, Re E = %.6g, which was %.0e in the "
+            "start and grew by e^%.0f. So small a part is most often an error "
+            "of the start, of the truncation or of rounding, and then the "
+            "state leaves the levels that the start holds, for instance those "
+            "of its reflection parity. The states up to tau = %.3g are not "
+            "affected" % (amplitude, e0, held, gains[-1],
+                          np.max(taus[good], initial=0.)),
+            RuntimeWarning, stacklevel=5)
+
+
 def _evolve_general(self, wf, steps, taus, operators):
     """evolve() for a non-Hermitian H on DMRG. The implicit steps need a real
     spectrum bounded below, so each interval of the grid is taken by the
@@ -676,23 +748,34 @@ def _evolve_general(self, wf, steps, taus, operators):
     cost grows as tau and not as log(tau)."""
     from .mpsalgebra import exponential_general, general_band
     H = _symbolic(self)
-    width, mid = general_band(self, H)
+    # the Hermitian and the anti-Hermitian part on their own, since the lower
+    # edge of the first one is below the real part of every level
+    (width, middle), (other, shift) = [general_band(self, 0.5*(H + x))
+                                       for x in (H.get_dagger(),
+                                                 -1.*H.get_dagger())]
+    low = np.real(middle) - 0.5*width
+    width, mid = width + other, middle + shift
     norm = wf.norm()
     if not norm > 0.:
         raise ValueError("evolve_imaginary_time: the initial state is zero")
     psi = wf*(1./norm)
     def measure(): return [psi.aMb(op, psi) for op in operators]
     vals = [measure()]
-    watch = _SectorWatch(self, psi)
+    watch, logs = _SectorWatch(self, psi), []
     for dt in steps:
         # a norm between e^{-GENERAL_GROWTH} and e^{GENERAL_GROWTH} in each
         parts = max(1, int(np.ceil(dt*width/GENERAL_GROWTH)))
+        logs.append(0.)
         for _ in range(parts):
             psi = exponential_general(self, H - complex(mid), psi,
                                       dt=-dt/parts, band=(width, 0.))
-            psi = psi*(1./psi.norm())
+            norm = psi.norm()
+            logs[-1] += float(np.log(norm))
+            psi = psi*(1./norm)
         vals.append(measure())
     watch.finish(psi, stacklevel=5)
+    if not watch.leaks(psi): # another level of the sectors of the start
+        _check_lowest_level(self, psi, steps, logs, float(np.real(mid)), low)
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, psi
 

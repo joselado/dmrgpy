@@ -220,6 +220,12 @@ below.
   (`imaginarytime._GroundShift`). Do NOT go back to the growth alone, since the
   overlap of any product state falls exponentially with the length
   (`test_audit_2026_12_25_review_imp.py::test_many_free_spins_reach_their_ground_state`).
+- Imaginary time of a non-Hermitian H warns when the lowest level grew at the
+  end from less than 1e-4 in the start while the state stood on another level
+  (`imaginarytime._check_lowest_level`), read with the left state of the lowest
+  level. Do NOT warn on the growth alone: a start that holds this level only
+  weakly, as a product state of a long chain, passes it too
+  (`test_audit_2026_12_27_time.py::test_a_level_that_the_start_does_not_hold`).
 - The sector watch of imaginary time judges a weight below the cutoff against
   the sector next to it (`imaginarytime._held_sectors`), since the charge
   distribution of a long chain ends far below the cutoff and a field moves it

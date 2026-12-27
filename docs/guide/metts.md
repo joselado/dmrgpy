@@ -58,8 +58,12 @@ of the energy. The number of steps then grows as $\tau$. In a
 the state keeps its charge, and long times give the lowest level of the
 sector. For a start that mixes several sectors, evolve the part in each
 sector alone: the truncation of a mixed state leaks into other sectors, and at
-long times the state can end in a lower level there, which gives a warning. See
-`examples/finite_temperature/imaginary_time_log_grid`.
+long times the state can end in a lower level there, which gives a warning.
+A symmetry without a conserved charge, such as a reflection, is not held at
+long times for a non-Hermitian $H$. The small errors of the state on a lower
+level of the other parity grow as $e^{\tau\Delta E}$, with $\Delta E$ the
+distance between the two levels, and a warning says from which $\tau$ they
+count. See `examples/finite_temperature/imaginary_time_log_grid`.
 
 ## METTS
 

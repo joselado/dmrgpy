@@ -770,15 +770,20 @@ class StartExpansion(object):
         return wf
 
 
-def expansion_operator(self,h,wf):
-    """h - <h> on the session state wf, as the MPO of an expansion: a large
-    constant in h hides the new directions of h|wf> below the cutoff"""
+def _without_average(self,h,wf):
+    """(MPO of h - <h>, <h>) on the session state wf"""
     from . import mps
     state = mps.MPS(self,cpp_handle=wf)
     norm2 = state.dot(state).real
-    if not norm2>0.0: return self.toMPO(h).cpp_handle
-    return self.toMPO(h - complex(self.toMPO(h).aMb(state,state))/norm2
-                      ).cpp_handle
+    if not norm2>0.0: return self.toMPO(h).cpp_handle,0.0
+    e = complex(self.toMPO(h).aMb(state,state))/norm2
+    return self.toMPO(h - e).cpp_handle,e
+
+
+def expansion_operator(self,h,wf):
+    """h - <h> on the session state wf, as the MPO of an expansion: a large
+    constant in h hides the new directions of h|wf> below the cutoff"""
+    return _without_average(self,h,wf)[0]
 
 
 def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route,one_site=None):
@@ -1019,6 +1024,11 @@ WIDE_BOND = 1.25
 # against ED a local observable was off by about 1e-2 there. The step one is
 # far above the error of the observables, since it adds the steps in phase
 STEP_TOL,TRUNCATION_TOL = 0.4,0.08
+# The one of the midpoint rule under an h(t). On 630 pulses, ramps, periodic
+# drives and jumps of 4 sites the estimate was 2 to 27 times the largest error
+# of the state during the run, and at 0.15 a local observable was off by 1e-3
+# to 4e-2
+DRIVE_TOL = 0.15
 # The estimate of _marked_truncation above which submode="TD" warns: on 30
 # chains of 8 and 10 sites against ED the curve was off by 0.7e-2 to 0.4 of its
 # peak above it, and by 1e-2 or less below but in one case (2.7e-2)
@@ -1076,60 +1086,152 @@ def _warn_series_truncation(self):
             stacklevel=_caller_stacklevel())
 
 
-def _step_errors(self,evolve,psi,dt):
-    """(e,w) of one step of dt from the session state psi, with
-    evolve(psi,n,dt) the state after n steps: e is the distance to two steps
-    of dt/2, and w what the truncation to maxm takes off the state, read from
-    a step at WIDE_BOND*maxm when a bond is full"""
-    s = self._session
-    one = evolve(psi,1,dt)
-    w = _truncation_step(self,evolve,psi,dt,one)
-    return _distance(s,one,evolve(psi,2,dt/2)),w
+# Where the certificate looks at h(t) inside a step, as parts of dt from the
+# middle, which is the third one, and the weights (Gauss-Legendre)
+DRIVE_NODES,DRIVE_WEIGHTS = [x/2. for x in np.polynomial.legendre.leggauss(5)]
+# the most states that a run under h(t) keeps for its certificate
+DRIVE_STATES = 3
 
 
-def evolution_errors(self,h,start,final,nt,dt):
-    """(step, truncation): estimates of the distance of the state after nt
-    steps of dt under h to the exact one, from the time step and from the
-    bond dimension. The rate of each is read on the session states `start` and
-    `final`, the first and the last one, by _step_errors, and the errors of
+class _DriveScan(object):
+    """How h(t) changes in each of nt steps, from its coefficients alone,
+    before the run. For step k
+
+    size[k] is |c|^2 dt^2, with c the coefficients of h in the middle of the
+        step, without the constants: a scale of the error of the integrator
+    drive[k] is a scale of what the midpoint rule leaves out: the integral of
+        h(t) over the step minus dt h(middle), and the commutator of this
+        integral with the first moment of h(t), the next term of the Magnus
+        series. Only terms that share a site count in the commutator.
+
+    keep is a dictionary for the states before the steps that evolution_errors
+    needs. The run is cut in at most DRIVE_STATES pieces of equal weight, and
+    each one gives its heaviest step. An h(t) that does not change needs none."""
+    def __init__(self,h,nt,dt):
+        nt = int(nt)
+        self.size,self.drive,self.keep = np.zeros(nt),np.zeros(nt),{}
+        index,where = {},([],[]) # the terms met so far, and their sites
+        def read(t):
+            ht,c = symbolic(h(t)),{}
+            if multioperator.isnumber(ht): return c
+            for term in ht.op:
+                ops = tuple([tuple(f) for f in term[1:] if f[0]!="Id"])
+                if not ops: continue
+                if ops not in index:
+                    for i in {f[1] for f in ops}:
+                        where[0].append(len(index))
+                        where[1].append(i)
+                    index[ops] = len(index)
+                c[index[ops]] = c.get(index[ops],0.) + complex(term[0])
+            return c
+        w,x = DRIVE_WEIGHTS,DRIVE_NODES
+        for k in range(nt):
+            cs = [read((k+0.5+d)*dt) for d in x]
+            c = np.zeros((len(cs),len(index)),dtype=np.complex128)
+            for row,ci in zip(c,cs): row[list(ci)] = list(ci.values())
+            middle,mean,first = c[2],w@c,(w*x)@c
+            self.size[k] = (dt*np.linalg.norm(middle))**2
+            if not np.max(np.abs(c-middle),initial=0.) \
+                    > 1e-12*np.linalg.norm(c): continue
+            term,site = np.array(where[0]),np.array(where[1])
+            def on_sites(v): return np.bincount(site,weights=v[term])
+            cross = np.conjugate(mean)*first
+            com = (on_sites(np.abs(mean)**2)*on_sites(np.abs(first)**2)
+                   - on_sites(cross.real)**2 - on_sites(cross.imag)**2)
+            self.drive[k] = (abs(dt)*np.linalg.norm(mean-middle)
+                             + dt**2*np.sqrt(np.sum(np.maximum(com,0.))))
+        weight = sum([v/np.sum(v) for v in (self.size,self.drive)
+                      if np.sum(v) > 0.],np.zeros(nt))
+        if not np.any(self.drive) and \
+                np.ptp(self.size) <= 1e-9*np.max(self.size,initial=0.): return
+        n = min(DRIVE_STATES,1 + (nt >= 10) + (nt >= 40))
+        part = np.cumsum(weight) - 0.5*weight
+        part = np.minimum((n*part/np.sum(weight)).astype(int),n-1)
+        for p in set(part):
+            ks = np.nonzero(part==p)[0]
+            ks = ks[weight[ks] >= 0.99*np.max(weight[ks])]
+            self.keep[int(ks[len(ks)//2])] = None
+
+
+def evolution_errors(self,h,start,final,nt,dt,scan=None):
+    """(step, drive, truncation): estimates of the distance of the state after
+    nt steps of dt under h to the exact one, from the time step of the
+    integrator, from the midpoint rule for an h(t), and from the bond
+    dimension. The rate of each is read on the session states `start` and
+    `final`, the first and the last one, from the distance of one step to two
+    of dt/2 and to one at WIDE_BOND*maxm (_truncation_step), and the errors of
     the steps add up. Both are needed: on a product state a step of TDVP is off
     since its bonds are closed, and once the bonds of a short chain hold the
     whole space a step is exact. It takes three to five steps more for each
-    state. h may be an h(t)."""
+    state.
+
+    For an h(t) scan is the _DriveScan of the run, with the states in its
+    keep, and the rates are read on these too. There the midpoint rule is
+    compared with the two exponentials of h(t) that are right to the next
+    order (Blanes and Moan, Appl. Numer. Math. 56, 1519 (2006)), which see all
+    of the step. In between the rates follow scan.size and scan.drive."""
     one = multioperator.identity()
-    def rates(psi,t0):
-        def evolve(psi,n,d):
-            if driven_hamiltonian(h):
-                return _evolve_driven(self,lambda t: h(t0+t),psi,n,d,
-                                      lambda psi: None)[1]
-            return _evolve_session(self,h,psi,n,d,one)[1]
-        return _step_errors(self,evolve,psi,dt)
-    import warnings
     nt = int(nt)
+    states = {0:start,nt-1:final}
+    if scan is not None: states.update({k:psi for k,psi in scan.keep.items()
+                                        if k > 0 and psi is not None})
+    def evolve(g,psi,n,d): # g is an operator or a function of the time
+        if driven_hamiltonian(g):
+            return _evolve_driven(self,g,psi,n,d,lambda psi: None)[1]
+        return _evolve_session(self,g,psi,n,d,one)[1]
+    def inside(k): # the two exponentials for step k
+        hs = [symbolic(h((k+0.5+x)*dt)) for x in DRIVE_NODES]
+        a,b = [multioperator.obj2MO(sum(w*(1.+s*4.*x)*g for w,x,g in
+                    zip(DRIVE_WEIGHTS,DRIVE_NODES,hs))).simplify()
+               for s in (-1.,1.)]
+        return lambda t: a if abs(t) < abs(dt)/2. else b
+    step,drive,cut = {},{},{}
+    import warnings
     with warnings.catch_warnings(): # those of the run were given already
         warnings.simplefilter("ignore")
-        a,b = rates(start,0.),rates(final,(nt-1)*dt)
-    return (STEP_FACTOR*nt*(a[0]+b[0])/2.,
-            np.sqrt(nt*(a[1]**2+b[1]**2)/2.))
+        for k,psi in states.items():
+            g = h
+            if scan is not None:
+                hk = h((k+0.5)*dt)
+                g = lambda t: hk
+            full,half = evolve(g,psi,1,dt),evolve(g,psi,2,dt/2)
+            step[k] = _distance(self._session,full,half)
+            cut[k] = _truncation_step(self,lambda *a: evolve(g,*a),psi,dt,
+                                      full)**2
+            if scan is not None and k in scan.keep and scan.drive[k] > 0.:
+                drive[k] = _distance(self._session,half,
+                                     evolve(inside(k),psi,2,dt/2))
+    def total(rate,weight): # over the steps, linear in between per weight
+        ks = [k for k in sorted(rate) if weight[k] > 0.]
+        if not ks: return 0.
+        return float(np.sum(weight*np.interp(np.arange(nt),ks,
+                                    [rate[k]/weight[k] for k in ks])))
+    ones = np.ones(nt)
+    return (STEP_FACTOR*total(step,ones if scan is None else scan.size),
+            STEP_FACTOR*total(drive,scan.drive) if drive else 0.,
+            np.sqrt(total(cut,ones)))
 
 
 # the certificate of an evolution with no error of these two kinds
 EXACT_EVOLUTION = {"step_error":0.,"truncation_error":0.,"converged":True}
 
 
-def _check_evolution(self,h,start,final,nt,dt,caller):
+def _check_evolution(self,h,start,final,nt,dt,caller,scan=None):
     """The certificate of an evolution of nt steps, evolution_errors as a dict
     {"step_error","truncation_error","converged"}, with a warning that names
-    dt or maxm when one is above STEP_TOL or TRUNCATION_TOL."""
-    if int(nt) < 2 or dt==0: step,cut = 0.,0.
-    else: step,cut = evolution_errors(self,h,start,final,nt,dt)
-    info = {"step_error":step,"truncation_error":cut,
-            "converged":bool(step <= STEP_TOL and cut <= TRUNCATION_TOL)}
+    dt or maxm when one is above STEP_TOL, DRIVE_TOL or TRUNCATION_TOL. The
+    step error is the one of the integrator plus the one of the midpoint rule
+    under an h(t)."""
+    if int(nt) < 2 or dt==0: step,drive,cut = 0.,0.,0.
+    else: step,drive,cut = evolution_errors(self,h,start,final,nt,dt,scan)
+    info = {"step_error":step+drive,"truncation_error":cut,
+            "converged":bool(step <= STEP_TOL and drive <= DRIVE_TOL
+                             and cut <= TRUNCATION_TOL)}
     parts = []
     # the steps of "MPO" have their own warning, _check_taylor_drift
-    if step > STEP_TOL and self.tevol_method!="MPO":
+    if drive > DRIVE_TOL or step > STEP_TOL and self.tevol_method!="MPO":
         parts.append("the time step dt=%.3g by about %.1g at most, which a "
-                "smaller dt reduces"%(dt,step))
+                "smaller dt reduces"%(dt,step+drive))
     if cut > TRUNCATION_TOL:
         parts.append("the bond dimension maxm=%s by about %.1g, which a "
                 "larger maxm reduces"%(self.maxm,cut))
@@ -1147,13 +1249,17 @@ def driven_hamiltonian(h):
     return callable(h) and not isinstance(h,multioperator.MultiOperator)
 
 
-def _evolve_driven(self,h,wf,nt,dt,read):
+def _evolve_driven(self,h,wf,nt,dt,read,keep={}):
     """(values, final wf) of nt steps under a Hamiltonian h(t) from the
     session state wf, with read(wf) before each step. Step k is one step of
     the integrator of self.tevol_method under h((k+1/2)dt), the midpoint rule,
-    whose error is of order dt^2 as that of the integrators."""
+    whose error is of order dt^2 as that of the integrators. The numbers that
+    are taken out of h(t), <h> before a TDVP step and an h(t) that is a
+    constant, are a phase of the final state. keep gets the states before the
+    steps that it has as keys (_DriveScan)."""
     from .groundstate import coefficient_scale
     values,norm0 = [],_mps_norm(self._session,wf)
+    phase = 0.0 # the time integral of these numbers
     st = _SplitState(wf,norm0,+1,None,[])
     one = multioperator.identity()
     # whether the steps are Taylor steps of Hermitian operators, whose loss of
@@ -1161,9 +1267,13 @@ def _evolve_driven(self,h,wf,nt,dt,read):
     taylor = self.itensor_version==2 or self.tevol_method=="MPO"
     for k in range(int(nt)):
         values.append(read(st.psi))
+        if k in keep: keep[k] = st.psi
         hk = symbolic(h((k+0.5)*dt))
-        if multioperator.isnumber(hk) or coefficient_scale(hk)[0]==0.:
-            st.k += 1 # a constant changes the phase only
+        if multioperator.isnumber(hk): size,const = 0.,complex(hk)
+        else: size,const = coefficient_scale(hk)
+        if size==0.: # a constant changes the phase only
+            phase += dt*const.real
+            st.k += 1
             continue
         if self.itensor_version in (3,"python") and \
                 self.tevol_method not in ("TEBD","MPO") \
@@ -1177,7 +1287,8 @@ def _evolve_driven(self,h,wf,nt,dt,read):
                     start.low,start.next = st.start.low,st.start.next
                     start.failed = st.start.failed
                 st.start = start
-            K = expansion_operator(self,hk,st.psi)
+            K,e = _without_average(self,hk,st.psi)
+            phase += dt*complex(e).real
             _split_stepper(self,K,dt,hk)(st)
         else:
             st.psi = _evolve_session(self,hk,st.psi,1,dt,one,
@@ -1190,6 +1301,8 @@ def _evolve_driven(self,h,wf,nt,dt,read):
     if taylor and norm0 > 0.0:
         _check_taylor_drift(self,
                 (_mps_norm(self._session,st.psi)/norm0)**2-1.0,dt,5)
+    if phase!=0.0:
+        st.psi = self._session.scale_mps(st.psi,complex(np.exp(-1j*phase)))
     return values,st.psi
 
 
@@ -1306,9 +1419,12 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         if return_wf: out += (wf.copy(),)
         if info: out += (dict(EXACT_EVOLUTION),)
         return out
+    scan = None
     if driven:
+        if self.itensor_version in (3,"python"): scan = _DriveScan(h,nt,dt)
         correlator,_wf = _evolve_driven(self,h,wf.cpp_handle,nt,dt,
-                read if many else _reader(self,[operator]))
+                read if many else _reader(self,[operator]),
+                {} if scan is None else scan.keep)
         if not many: correlator = [x[0] for x in correlator]
     else:
         correlator,_wf = _evolve_session(self,h,wf.cpp_handle,nt,dt,operator,
@@ -1323,7 +1439,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         out += (mpsmod.MPS(self,cpp_handle=_wf).copy(),)
     if self.itensor_version in (3,"python"):
         check = _check_evolution(self,h,wf.cpp_handle,_wf,nt,dt,
-                                 "real-time evolution")
+                                 "real-time evolution",scan)
         if info: out += (check,)
     elif info: raise NotImplementedError("evolve_and_measure: info=True needs "
             "itensor_version=3 or \"python\", or mode=\"ED\"")

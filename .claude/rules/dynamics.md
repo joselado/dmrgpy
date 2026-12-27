@@ -131,6 +131,17 @@ below.
   (`test_audit_2026_12_23_sectors14.py::test_strong_loss_in_real_time`,
   `test_audit_2026_12_23_cpp10.py::test_strong_loss_in_real_time`,
   `::test_biorthogonal_evolution_with_loss`).
+- The step error of a run under h(t) is read where h(t) changes most
+  (`timedependent._DriveScan`), against the two exponentials of the whole step
+  and not against two midpoint steps, which see a drive of a period of dt/2 at
+  one phase. Do NOT go back to the first and the last step alone, and keep the
+  nodes inside the step: at its ends they would count a jump between two steps,
+  which the steps follow exactly
+  (`test_audit_2026_12_27_time.py::test_the_step_error_of_a_drive_inside_the_run`).
+- `timedependent._evolve_driven` adds up the numbers it takes out of h(t),
+  <h> before a TDVP step and an h(t) that is a constant, and puts them back as
+  the phase of the final state, which `return_wf=True` returns
+  (`test_audit_2026_12_27_time.py::test_the_phase_of_the_state_after_a_drive`).
 - `tevol_method="AUTO"` goes straight to TDVP on v3 in a conserved sector,
   since `tebd.h` has no gates on quantum-number indices; `"TEBD"` by name
   takes TDVP there too, with a warning, since 2026-12-27

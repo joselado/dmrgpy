@@ -105,9 +105,12 @@ drive = lambda t: h1 + 0.5*np.cos(2*t)*Mx
 ```
 
 Every step uses $H$ in the middle of the step, so the error goes as $dt^2$
-and `dt` has to be short compared with the period of the drive. With
-`mode="ED"` the steps are converged, and only the times of the output
-depend on `dt`.
+and `dt` has to be short compared with the period of the drive. The
+`step_error` of `info=True` includes this error. For it we look at $H(t)$ at
+five times in every step, and repeat up to three steps inside the run, where
+$H(t)$ changes most. A pulse much shorter than `dt` can still fall between
+these times. With `mode="ED"` the steps are converged, and only the times of
+the output depend on `dt`.
 
 ## Local quench
 
