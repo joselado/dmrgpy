@@ -8983,20 +8983,24 @@ weight is missing (finding 14).
 `order="LL"` (2026-11-06) is the leading-log resummation of
 `kondospectrumtk/leadinglog.py`, a method new in dmrgpy whose
 derivation, references and measured checks are in
-`docs/new_methods/kondo_leading_log/README.md`. The dispatch is
-deliberately narrow: the ED branch only, where `mode="DMRG"` raises
-`NotImplementedError` before any work. Since 2026-11-12 it runs at any
+`docs/new_methods/kondo_leading_log/README.md`. `mode="DMRG"`
+goes to `leadinglogmps.py`, described below. Since 2026-11-12 it runs at any
 `T`: at `T>0` `leading_log_dIdV` builds a `thermalkernel.ThermalKernel`,
 the cutoff kernel averaged over the thermal window of the third order, and
 hands it to `_joint_flow` as an argument, so the `T=0` path is the same
-code as before (README, section 8). The DMRG
-refusal is not a missing wire-up: the flow sums over every intermediate
-state and multiplies spin operators, and the TASK Krylov space built
-from `S_k|GS>` does not hold `S^a S^b|GS>`, so feeding it the
-`TaskKondoSpectrum` would return a silently truncated result. The module
-takes any `KondoSpectrum`-shaped object (`e, p, dim, Sx, Sy, Sz, T`), so
-a DMRG route plugs in at that interface once a space that closes under
-those products exists. `tests/test_kondo_leading_log.py`.
+code as before (README, section 8).
+
+The flow sums over every intermediate state and multiplies spin operators. The
+TASK Krylov space built from `S_k|GS>` does not hold `S^a S^b|GS>`, so the flow
+cannot run on a `TaskKondoSpectrum`. `leadinglogmps.leading_log_dIdV_mps` runs
+it on the lowest `nstates` DMRG eigenstates (`KeptStates`, an object of the
+shape of `KondoSpectrum`), and adds the third order of TASK minus the third
+order on the same kept states. So the result is exact at third order, and the
+states left out enter only through the logarithms beyond it. The certificate is
+the growth of the couplings times the part of the vertex that the kept states
+miss, and that part follows from S x S = iS without the states. It warns above
+`leadinglog.CUT_TOL` and names `nstates`. v3 and `"python"`;
+`tests/test_kondo_leading_log.py`, `tests/test_holes_2026_12_27_imp.py`.
 
 The flow has a device route since 2026-11-12. `_joint_flow` hands it to
 `leadinglog_device.joint_flow` when the array backend of pyitensor is JAX
@@ -9852,9 +9856,9 @@ adds the later sites with `delta=` per site and
 `env_logz=site_log_partition(eps, delta)`, on the interleaved step for
 K = 2. This serves a spin S > 1/2 with `Dz`, an Anderson level
 (`anderson_spin_chain(Delta=)`), two leads with a gap each, and two spins on
-one superconductor (`shared=F` with `Delta`). Several spins S > 1/2 in a
-chain on one superconductor have no builder in `ysr`; `pairing_spectrum`,
-`pairing_poles` and `routeb_poles` take `S` and `Dz` for them, through
+one superconductor (`shared=F` with `Delta`), and the chains with a spin
+above 1/2 of `spin_chain_on_metal(S=, Dz=)`. `pairing_spectrum`,
+`pairing_poles` and `routeb_poles` take `S` and `Dz` too, through
 `nrgspectral._heisenberg_cluster`. `chain_model` returns the
 `Metal` for these and the keywords of `pairing_spectrum` for spins 1/2 on
 one lead, which stay on Route A. An s-wave pairing sum_r c^dag_{r up}
@@ -9866,8 +9870,11 @@ continuum read the smallest gap. One normal lead next to a superconducting
 one has no gap, so `ysr.get_stm_spectrum` sends it to the route of a metal
 (`metalnrg.exact_poles`, logarithmic broadening), where the sites of the
 second lead carry their pairing and its chain ends at `GAP_STOP` = 0.02 of
-its gap. The bound states below that gap are found by
-the total parity: with different gaps a level between the two gaps is part
+its gap. The adaptive widths go through the pairing: the slope of a level with
+the mesh holds only the change of the energies and the hoppings, so the
+constant pairing term is taken off (`nrgspectral._pair_times`), and a YSR line
+next to a normal metal keeps a narrow width. The bound states below that gap
+are found by the total parity: with different gaps a level between the two gaps is part
 of the continuum. The average over twists is `_twist_average`, shared with
 `pairing_spectrum` (`tests/test_holes_2026_12_26_imp.py`).
 
@@ -10279,6 +10286,19 @@ stop rule: each chain ends at 1e-12 D. Such a run costs much more than one
 chain at the same accuracy, so `keep` is 2000 by default and the first mesh
 is run again at keep/2 (`keep_check`), which warns above 5% of the peak. The
 start shell is capped at 2048 states.
+
+A chain with a spin above 1/2 (`spin_chain_on_metal` and
+`anderson_spin_chain` with `S=`, 2026-12-27) is a `Mixed_Spin_Fermion_Chain`
+with one site per spin and no penalty (`ysr.spins_are_sites`), on every order
+and every kind of lead. `metalnrg.py` also has two more readers of the same
+start shell, for every chain it takes. `spin_spectra`
+(`ysr.get_spin_spectrum`) puts S^z and S^+ of each spin, or the charge
+pseudospin of each level, in the place of the tip vertices and assembles the
+curves of `nrgspectral.spin_correlations`, or on superconducting leads those of
+`nrgpairing.gapped_spin_spectrum`. `thermodynamics`
+(`ysr.get_impurity_thermodynamics`) reads the shells with
+`nrgspectral._shell_thermo`, the body of `channel_thermo`, minus the free
+chains, whose levels are sqrt(xi^2 + Delta^2) with a pairing.
 
 Why the hand-over is cut from a sector state. The labels of the tail are
 the eigenvalues of N and S^z of the block in the left basis, which are

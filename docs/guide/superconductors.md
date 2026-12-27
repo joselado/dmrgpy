@@ -232,10 +232,11 @@ slower. When only one of the two leads is a superconductor
 (`Delta=[0.02, 0]`), the spectrum has no gap, and the keywords are those of a
 normal metal. A lead given by hand (`wilson=(eps, t)`, its
 onsite energies and hoppings) may have an asymmetric band and runs once, on
-one mesh. A chain of larger spins with its end spin on the superconductor is
-`nrgpairing.pairing_spectrum(es, ns=2, S=1, Dz=0.0, Js=0.05, JK=0.4, Delta=0.01)`,
-with `S` and `Dz` one value or one per spin. For other models, ED of a short
-chain is the reference.
+one mesh. A chain with larger spins on the superconductor is
+`spin_chain_on_metal(2, 5, site=[0], S=["1", "1/2"], Dz=[0.1, 0], Delta=0.02)`.
+`ysr.get_anomalous_spectrum(hc, es)` gives the anomalous part of the same
+vertices, where a pair tunnels. It has a sign on each YSR line. For other
+models, ED of a short chain is the reference.
 
 ## A ground state of definite parity
 

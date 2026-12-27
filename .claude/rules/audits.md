@@ -194,16 +194,18 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   states found before by the bandwidth, a penalty in H included. The levels are
   2.6e-5 off at P = 3e3 (five mixed spins) and the sweeps are slow. `"python"` caps
   the weight since 2026-12-27; the same change in C++ is not made.
-- **Kondo.** TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
+- **Kondo.** TASK on two superconducting leads is right but slow: 9 s on 8 sites of
+  v3 and 39 s on 10, and 12 did not finish in 200 s. TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
   warning, since the work limit stops the rounds before the flip reaches the
-  ends of the chain. `submode="KRYLOV"` with `tol=` stops on the states below
-  max|eV| also at order=3 (by reading). The tip of `fermion_impurity_shell`
-  given by hand is spin up only, and `nrgspectral.stm_spectrum(Lambda=1)`
-  raises ZeroDivisionError.
+  ends of the chain. With 6 directions per bond in a round of `taskdmrg._enlarge`
+  instead of 16 it is 0.009 off, in a third of the time; the smaller sizes were
+  not measured, so the default is still 16. The transverse anisotropy E and a Dzyaloshinskii-Moriya
+  coupling have no keyword in the builders of `ysr`, and the NRG refuses them,
+  since its labels need S^z.
 - **The exact head on two metals** keeps 2000 states: the first moments are 3
   to 4 percent too large and the shoulder of the Hubbard peak is 18 percent
-  low. Three metals need a better truncation. A spin larger than 1/2 or a level
-  on a superconductor has no NRG route.
+  low. Three metals need a better truncation. The DMRG routes refuse two spins
+  on one superconductor.
 - **The evolution of a density matrix** can miss a truncation error of about
   1e-3 with no warning (8 fermions with loss at maxm 24), and its cost on 12
   sites was not measured. Two-time correlators of an open system and a thermal
@@ -212,11 +214,12 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   see one vector of a degenerate eigenvalue, so their degeneracy test is not
   certain; `summps` does not rely on it any more. `get_correlation_length` of
   an ordered Ising chain from iDMRG is 1e9 where the branch has 1.38.
-- **Two spins on one metal in the NRG** (`shared=F`): the even and odd channels
-  have different twists, so at F = 0 a false exchange of up to about 6e-6 of
-  the half bandwidth is left at J = 0.15, and one mesh is 25 percent off at F =
-  0.1. `impurity_didv` on two baths was far from free fermions at `keep=150`,
-  not settled.
+- **Two spins on one metal in the NRG** (`shared=F`): the cut of the states
+  still moves the curve of one mesh by 0.015 of its peak at F = 0.1 and
+  `keep=2000`.
+  `impurity_didv` with several baths needs a large `keep`: a free dimer on two
+  metals is 0.33 of its peak off at `keep=1000` and 0.05 at 2000, and the check of
+  one mesh at keep/2 warns.
 - **Starts of a time evolution.** METTS expands the start twice only. An
   electron on an empty interleaved chain is 1 to 2 percent off with the default
   `TDVP` and with `TDVP_CBE` at dt = 0.1, linear in dt and with no warning;

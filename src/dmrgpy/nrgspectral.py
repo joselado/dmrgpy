@@ -915,8 +915,23 @@ def _flip_slopes(d, DK):
                     np.fill_diagonal(DK[lab], avg[:k])
 
 
+def _pair_times(cl, V, delta, a2):
+    """The pairing delta (c^dag_up c^dag_dn + h.c.) of the site just added
+    times the matrix V of a block with the components cl: delta times the
+    identity between the components (l, 0) and (l, a2) of every old state,
+    a2 the doubly occupied site (3 here, 2 on multiplets)."""
+    out = np.zeros_like(V)
+    where = {(l, a): o for l, a, o, k in cl}
+    for l, a, o, k in cl:
+        if a == 0 and (l, a2) in where:
+            o2 = where[(l, a2)]
+            out[o2:o2+k] = delta*V[o:o+k]
+            out[o:o+k] = delta*V[o2:o2+k]
+    return out
+
+
 def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
-                  omega, flip):
+                  omega, flip, delta=None):
     """The slopes of the shell just built, for adaptive broadening. In the
     product basis dH/dx = BD + dek N + dtk Hop: BD the kept block DK of
     the previous shell on the diagonal components, N the charge of the new
@@ -926,7 +941,8 @@ def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
     product of the size of the block. Returns d = {lab: diag(U^T dH/dx U)}
     for all states, the kept block U_K^T dH/dx U_K for the next shell,
     both centered on the ground state, and the slope ambiguity of the
-    shell (_ambiguity)."""
+    shell (_ambiguity). A pairing delta of the site does not depend on x, so
+    it only leaves the hopping, tk Hop = H - diag(h0) - pairing."""
     d, DKn, amb = {}, {}, 0.0
     for lab, (cl, dim) in comps.items():
         V, ev, k = U[lab], raw[lab], nk_new[lab]
@@ -939,10 +955,12 @@ def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
             h0 = np.concatenate([kE[l] + ek*_NLOC[a] for l, a, o, kk in cl])
             w = dek*nl - c*h0
             Z += V*(w[:, None] + c*ev[None, :]) # Z = dH/dx V
+            if delta: Z -= c*_pair_times(cl, V, delta, 3)
         else: # a decoupled site: Hop is not in H, so it is built
             old = {"E": {l: np.zeros(len(M)) for l, M in DK.items()},
                    "F": kF}
-            Hop = _block_hamiltonian(old, cl, dim, 0.0, "hop", 1.0)
+            Hop = _block_hamiltonian(old, cl, dim, 0.0, "hop", 1.0,
+                                     mod=None if delta is None else 2)
             Z += (dek*nl)[:, None]*V + dtk*(Hop @ V)
         d[lab] = np.einsum("ij,ij->j", V, Z)
         M = V[:, :k].T @ Z[:, :k]
@@ -1084,10 +1102,10 @@ def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
     return [j % 2 for j in range(n)], [j % 2 == 1 for j in range(n)]
 
 
-def _pairing_mod(start, eps, delta, dz, device):
+def _pairing_mod(start, eps, delta, device):
     """The modulus of the first label entry for iterate: 2 with a pairing
     (delta given), None without. Refuses a delta of the wrong length, the
-    slopes and the device with it, a start shell whose labels are not
+    device with it, a start shell whose labels are not
     (Q mod 2, 2Sz) with it, and such a shell without it."""
     marked = start.info.get("charge_mod") is not None
     if delta is None:
@@ -1099,10 +1117,6 @@ def _pairing_mod(start, eps, delta, dz, device):
     if np.shape(delta) != np.shape(eps):
         raise ValueError("delta needs one pairing per added site, %d, got "
                          "shape %r" % (len(eps), np.shape(delta)))
-    if dz is not None:
-        raise ValueError("the slopes (dz) are not carried with a pairing "
-                         "(delta): they read H as the diagonal plus the "
-                         "hopping")
     if device is not None:
         raise ValueError("a pairing (delta) runs on the host only, got "
                          "device=%r" % (device,))
@@ -1257,7 +1271,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     fermion_impurity_shell with parity=True, which record
     info["charge_mod"]), and such a shell needs delta (zeros for no
     pairing). With delta None the pass is the one of the labels (Q, 2Sz),
-    bit for bit. The slopes (dz) and the device are refused with delta.
+    bit for bit. The device is refused with delta.
 
     A pairing with a phase. delta may be complex, delta[k] =
     |Delta_k| exp(i phi_k), the term delta[k] c^dag_up c^dag_dn +
@@ -1271,7 +1285,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
     for bit, and so does a start shell of real blocks with a real delta."""
     if len(eps) != len(t):
         raise ValueError("iterate needs one hopping per added site")
-    mod = _pairing_mod(start, eps, delta, dz, device)
+    mod = _pairing_mod(start, eps, delta, device)
     delta, cplx = _pairing_values(delta)
     cplx = cplx or _complex_start(start)
     if cplx and device is not None:
@@ -1363,7 +1377,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         if dz is not None:
             sl, DK, amb = _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk,
                                         deps[j], dts[j], nk_new, erel,
-                                        omega, flip)
+                                        omega, flip,
+                                        None if delta is None else delta[j])
         ops, carried = {}, {}
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
@@ -1538,22 +1553,23 @@ def _even(shift):
     return int(dq) % 2 == 0
 
 
-def _check_even_route(gap, bound, delta, info):
+def _check_even_route(gap, bound, delta, info, shifts=()):
     """The refusals of spectral_poles for an operator that keeps the
-    fermion parity (a spin or a charge): its spectrum is offered on a
-    normal metal
-    only, not on the gapped bath of nrgpairing (gap, bound, the pairing
-    delta of Route B, or a start shell in the rotated frame of Route A or
-    with the labels of Route B)."""
+    fermion parity (a spin or a charge). It takes a normal metal and a chain
+    with a pairing on every site (delta, Route B of nrgpairing) as long as no
+    operator changes the charge (shifts), which is known modulo two there. It
+    does not take the gapped mesh and the bound states of nrgpairing (gap,
+    bound) or a start shell in the rotated frame of Route A."""
     info = info or {}
+    paired = delta is not None or info.get("charge_mod") is not None
     if ((gap is not None and float(gap) > 0.0) or bound is not None
-            or delta is not None or "frame" in info
-            or info.get("charge_mod") is not None):
+            or "frame" in info or (paired and any(
+                (x if np.ndim(x) == 0 else x[0]) != 0 for x in shifts))):
         raise ValueError("the spectrum of an operator that keeps the fermion "
                          "parity (a spin or a charge) is offered on a normal "
-                         "metal only, "
-                         "not on a gapped bath (gap=, bound=, delta=, or a "
-                         "shell of nrgpairing)")
+                         "metal, and for a spin with a pairing on every site "
+                         "(delta=), not on the gapped mesh or the rotated "
+                         "frame of nrgpairing (gap=, bound=)")
 
 
 def _sums(ops, shift):
@@ -2997,7 +3013,8 @@ def spectral_poles(start, eps, t, keep=400, T=0.0, flip=None,
                          "kernel, not with adaptive=True")
     even = [name for name in start.ops if _even(start.shift[name])]
     if even:
-        _check_even_route(gap, bound, delta, getattr(start, "info", None))
+        _check_even_route(gap, bound, delta, getattr(start, "info", None),
+                          [start.shift[name] for name in even])
         if device is not None:
             warnings.warn("spectral_poles: the spectra of operators that keep "
                           "the fermion parity (%s) are summed on the host, so "
@@ -3413,7 +3430,8 @@ CUT_RATIO_MIN = 3.0 # every cut of a shell discards only states above this
 # times the largest hopping after it (_cut_ratio). It is the bound of
 # nrgclustermps.ECUT_NEXT_MIN, where a tail was 11% off at 2.1 and 1.7% at 3.0.
 # It is an alarm and not a certificate: free impurities of narrow lines were 0.2
-# to 1.3 of the peak off at ratios from 3.3 to 4.4. keep_check=True compares.
+# to 1.3 of the peak off at ratios from 3.3 to 4.4. keep_check=True compares, and
+# impurity_didv compares one mesh by default with several baths.
 _CUT_MESSAGE = ".*discards states from" # the message of _warn_cut
 
 
@@ -3967,13 +3985,14 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
     """Thermodynamics of the impurity of channel_spin_shell on K = 1 or 2
     Wilson chains, as nrgthermo.kondo_nrg does it for one spin: at each
     NRG step N (one site of every chain) the temperature
-    T_N = omega_N/beta_bar, the entropy and T chi of the whole shell from
-    all its states, grand canonical at mu = 0, and the impurity parts
-    S_imp = S - S_free and T chi_imp = T chi - T chi_free, the free part
-    being that of the K chains alone (nrgthermo._free_chain_levels). The
-    spins of the impurity count in T chi through the 2Sz of the labels.
-    Returns a dict of arrays N, T, omega, S_imp, Tchi_imp, and levels, the
-    energies of the last step over its omega, by label.
+    T_N = omega_N/beta_bar, the entropy, T chi and the specific heat of the
+    whole shell from all its states, grand canonical at mu = 0, and the
+    impurity parts S_imp = S - S_free and T chi_imp = T chi - T chi_free,
+    the free part being that of the K chains alone
+    (nrgthermo._free_chain_levels). The spins of the impurity count in
+    T chi through the 2Sz of the labels. Returns a dict of arrays N, T,
+    omega, S_imp, Tchi_imp, C_imp, and levels, the energies of the last step
+    over its omega, by label.
 
     beta_bar=None is 0.75 for one channel, as in kondo_nrg, and 1.5 for
     two, whose shells are cut harder at the same keep: at 0.75 the entropy
@@ -3998,8 +4017,7 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
 
     cut_entropy is the certificate of keep of every row, that of
     nrgthermo.kondo_nrg: it warns above nrgthermo.CUT_ENTROPY_TOL."""
-    from .nrgthermo import (_free_chain_levels, _free_thermo, _ShellCuts,
-                            _warn_cut_entropy)
+    from .nrgthermo import _warn_cut_entropy
     K = len(spins)
     if beta_bar is None:
         beta_bar = 0.75 if K == 1 else 1.5
@@ -4018,23 +4036,46 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
             raise ValueError("su2=True needs an impurity with the spin "
                              "symmetry: Hc or the spins break it")
         conv = None
-    if conv is None:
+    out = _shell_thermo(start if conv is None else conv, chains, eps, t, chan,
+                        keep, beta_bar, flip=flip, step=step,
+                        su2=conv is not None)
+    _warn_cut_entropy(out["T"], out["cut_entropy"], keep, "channel_thermo",
+                      stacklevel=4)
+    return out
+
+
+def _shell_thermo(start, chains, eps, t, chan, keep, beta_bar, flip=False,
+                  step="pair", su2=False, delta=None, gaps=None):
+    """The rows of channel_thermo for a start shell (nrgspectral.StartShell,
+    or with su2 the SU2Start of its multiplets) that holds the first site of
+    each chain. C_imp is the specific heat, the variance of the energy over
+    T^2, minus that of the free chains. delta is the pairing of every site
+    after the first ones (iterate) and gaps that of each chain, whose free
+    part has the levels sqrt(xi^2 + gap^2)."""
+    from .nrgthermo import (_free_chain_levels, _free_heat, _free_thermo,
+                            _ShellCuts)
+    K, n = len(chains), len(chains[0][0])
+    if not su2:
         shells = iterate(start, eps, t, keep=keep, flip=flip,
-                         _lean=_Lean(0.0), step=step, channels=chan)
+                         _lean=_Lean(0.0), step=step, channels=chan,
+                         delta=delta)
         nkept = [sum(sh.nk.values()) for sh in shells]
 
         def by_label(sh):
             return sh.e
     else:
         from . import nrgsu2
-        shells = nrgsu2.iterate(conv, eps, t, keep=keep, step=step,
-                                channels=chan, _lean=nrgsu2._Lean(0.0))
+        shells = nrgsu2.iterate(start, eps, t, keep=keep, step=step,
+                                channels=chan, _lean=nrgsu2._Lean(0.0),
+                                delta=delta)
         nkept = [sum(k*(lab[1] + 1) for lab, k in sh.nk.items())
                  for sh in shells]
 
         def by_label(sh):
             return nrgsu2.member_levels(sh.e)
-    free = [_free_chain_levels(e, tt) for e, tt in chains]
+    gaps = [0.0]*K if gaps is None else gaps
+    free = [[np.sqrt(x*x + g*g) for x in _free_chain_levels(e, tt)]
+            for (e, tt), g in zip(chains, gaps)]
     if chan is None: # one channel or the pair step: one row per step
         plan = [(K*N, [N]*K, -1) for N in range(n)]
     else: # every shell, with the length of each chain in it
@@ -4043,17 +4084,17 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
             cnt[c] += 1
             plan.append((j + 1, list(cnt), c))
     rows = {k: [] for k in ("N", "T", "omega", "S_imp", "Tchi_imp",
-                            "channel", "cut_entropy")}
+                            "C_imp", "channel", "cut_entropy")}
     cuts, seen = _ShellCuts(), 0
     for N, lengths, c in plan:
         sh = shells[N]
         beta = beta_bar/sh.omega
         while seen < N: # the shells before this one
-            cuts.add([(1 if conv is None else lab[1] + 1, e)
+            cuts.add([(lab[1] + 1 if su2 else 1, e)
                       for lab, e in shells[seen].e.items()], nkept[seen])
             seen += 1
         rows["cut_entropy"].append(cuts.entropy(beta))
-        Z = m1 = m2 = eav = 0.0
+        Z = m1 = m2 = eav = e2 = 0.0
         for lab, e in by_label(sh).items():
             w = np.exp(-beta*e)
             sz = 0.5*lab[1]
@@ -4061,21 +4102,22 @@ def channel_thermo(Hc, labels, spins, J, n=40, Lambda=4.0, D=1.0, z=0.0,
             m1 += sz*np.sum(w)
             m2 += sz*sz*np.sum(w)
             eav += np.sum(w*e)
-        m1, m2, eav = m1/Z, m2/Z, eav/Z
+            e2 += np.sum(w*e*e)
+        m1, m2, eav, e2 = m1/Z, m2/Z, eav/Z, e2/Z
         th = [_free_thermo(lev[L], beta) for lev, L in zip(free, lengths)]
         rows["N"].append(N)
         rows["T"].append(sh.omega/beta_bar)
         rows["omega"].append(sh.omega)
         rows["S_imp"].append(beta*eav + np.log(Z) - sum(x[1] for x in th))
         rows["Tchi_imp"].append(m2 - m1*m1 - sum(x[0] for x in th))
+        rows["C_imp"].append(beta*beta*(e2 - eav*eav) - sum(
+            _free_heat(lev[L], beta) for lev, L in zip(free, lengths)))
         rows["channel"].append(c)
     out = {k: np.array(v) for k, v in rows.items()}
     last = shells[-1]
     out["levels"] = {lab: e/last.omega for lab, e in by_label(last).items()}
     out["nkept"] = np.array(nkept[::K] if chan is None else nkept)
-    out["chains"], out["step"], out["su2"] = chains, step, conv is not None
-    _warn_cut_entropy(out["T"], out["cut_entropy"], keep, "channel_thermo",
-                      stacklevel=4)
+    out["chains"], out["step"], out["su2"] = chains, step, su2
     return out
 
 
@@ -4767,6 +4809,8 @@ def adaptive_route(adaptive, nz, kwargs, where="adaptive_route"):
 def _alpha(b, nz, Lambda):
     """alpha = b nz/ln(Lambda): the width of a pole that follows the mesh
     in units of the spacing of the twists."""
+    if not Lambda > 1.0: # read before any chain is built
+        raise ValueError("Lambda must be larger than 1, got %r" % (Lambda,))
     return float(b*nz/np.log(float(Lambda)))
 
 
@@ -5983,6 +6027,28 @@ def _as_blocks(blocks):
             np.asarray(M, dtype=float) for (lo, up), M in blocks.items()}
 
 
+def _other_spin(blocks, Sp, s):
+    """The blocks of the annihilator of the spin -s, from those of the spin s
+    and the total S^+ (Sp of fermion_impurity_shell): c_dn = [c_up, S^+] and
+    c_up = [c_dn, S^-], for any sum of orbitals and also in a field."""
+    raising = {} # {in: (out, matrix)} of S^+ or S^-
+    for (lo, up), M in Sp.items():
+        lo, up = (tuple(int(x) for x in lab) for lab in (lo, up))
+        M = np.asarray(M, dtype=float)
+        raising[lo if s == 1 else up] = (up, M) if s == 1 else (lo, M.T)
+    lowered = {up: (lo, M) for (lo, up), M in blocks.items()}
+    out = {}
+    def add(lo, up, M):
+        out[(lo, up)] = out[(lo, up)] + M if (lo, up) in out else M
+    for lab, (mid, M) in raising.items():
+        if mid in lowered: # c S
+            add(lowered[mid][0], lab, lowered[mid][1] @ M)
+    for lab, (mid, M) in lowered.items():
+        if mid in raising: # -S c
+            add(raising[mid][0], lab, -raising[mid][1] @ M)
+    return out
+
+
 class ClusterEnergies(dict):
     """The energies of a cluster by (Ne, 2Sz), a dict, that also carry
     the total S^+ between its eigenstates: Sp {(lab, up): <up|S^+|lab>},
@@ -6548,6 +6614,12 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
             F, F2, F3 = F
         elif v2 is not None:
             F, F2 = F
+    if ops is not None and Sp is not None and frame is None and not any(
+            np.isfinite(c) for c in (ceiling or {}).values()):
+        for name, spec in ops.items(): # a tip given by hand
+            if name not in down and int(spec[0]) in (1, -1):
+                down[name] = _other_spin(_as_blocks(spec[1]), Sp,
+                                         int(spec[0]))
     ceiling = {} if ceiling is None else {
         (int(k[0]), int(k[1])): float(c) for k, c in ceiling.items()}
     floor = {} if floor is None else {int(k): float(x)
@@ -6689,19 +6761,22 @@ def fermion_impurity_shell(E, F, ops=None, mu=0.0, window=None, qref=0,
         # joins the baths in the same check
         baths = [Fx for Fx in (Fs, Fs2, Fs3) if Fx is not None]
         for name in ops:
-            if name not in down or shift[name] != (1, 1):
+            if name not in down:
                 continue
-            tip = {1: {(lo, up): M.T for (up, lo), M in opsb[name].items()},
-                   -1: {(lab_of(lo), lab_of(up)): M for (lo, up), M
-                        in cutb(_as_blocks(down[name]), -1).items()}}
+            s = shift[name][1]
+            tip = {s: {(lo, up): M.T for (up, lo), M in opsb[name].items()},
+                   -s: {(lab_of(lo), lab_of(up)): M for (lo, up), M
+                        in cutb(_as_blocks(down[name]), -s).items()}}
             if _flip_defect(Es, [tip] + baths) > FLIP_BATH_TOL:
                 broken = True
                 break
     if broken and frame is None and not even_ops:
         partner = {name: ({(lab_of(up), lab_of(lo)): M.T for (lo, up), M
-                           in cutb(_as_blocks(down[name]), -1).items()},
-                          (1, -1), None if anti is None else anti[name])
-                   for name in ops if name in down and shift[name] == (1, 1)}
+                           in cutb(_as_blocks(down[name]),
+                                   -shift[name][1]).items()},
+                          (1, -shift[name][1]),
+                          None if anti is None else anti[name])
+                   for name in ops if name in down}
     for name, (spec, comps) in even_ops.items():
         _spin_shell_ops(name, spec, E, nk, lab_of, opsb, shift, anti, comps)
     out = {} if info is None else dict(info)
@@ -7352,7 +7427,7 @@ def _with_down(start, factors):
         if name not in start.down:
             continue
         blocks, dq, a = start.down[name]
-        partner[name] = dn = name + " (spin down)"
+        partner[name] = dn = "%s (other spin)" % (name,)
         ops[dn], shift[dn] = blocks, dq
         if anti is not None:
             anti[dn] = a
@@ -7381,7 +7456,7 @@ def _both_spin_poles(r, name, partner, adaptive):
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                   spin_factor=None, su2="auto", adaptive="auto", b_min=B_MIN,
-                  keep_check=False, **kwargs):
+                  keep_check="auto", **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
     the metal at 0; Gamma a pair or a triple for a start of two or three
@@ -7396,12 +7471,12 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     (info["spin_factor"], {name: factor}). When the cluster
     breaks the spin flip, as in a magnetic field, the sum of a factor 2 is
     taken over the two spectra, and the name of the spin-up operator holds
-    it; an operator whose spin-down partner is not known (ops given by
-    hand) warns. A number is the factor of every operator: 2 the sum over
-    spin on each name, another one that spectrum alone. Extra keywords
-    go to impurity_poles (n, Lambda, D, mesh, keep, ...). su2 is the
-    route of impurity_poles, decided once for all twists (one conversion
-    to multiplets, one warning of a fall-back); info["su2"] is the route
+    it; the other spin of an operator given by hand (ops) comes from the
+    total S^+ of the shell, and without one it warns. A number is the factor
+    of every operator: 2 the sum over spin on each name, another one that
+    spectrum alone. Extra keywords go to impurity_poles (n, Lambda, D, mesh,
+    keep, ...). su2 is the route of impurity_poles, decided once for all
+    twists (one conversion to multiplets, one warning of a fall-back); info["su2"] is the route
     taken. With several baths the chains have the twists
     channel_twists(z, K) on the interleaved step, so every chain sees the
     same set of meshes when nz is a multiple of 2K (4 for two baths, 6
@@ -7453,7 +7528,10 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     keep_check=True runs everything again at keep/2 and gives
     info["keep_change"] ({name: the largest change of the curve over its
     peak}), reported and not warned (as in
-    nrgpairing.pairing_spectrum). info["alpha"] is b nz/ln(Lambda).
+    nrgpairing.pairing_spectrum). "auto", the default, does it for the first
+    twist with several baths, whose shells are cut harder, and warns above
+    metalnrg.KEEP_TOL. False runs no check. info["alpha"] is
+    b nz/ln(Lambda).
 
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
@@ -7488,20 +7566,40 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     _warn_cut(cut_ratio, res[0].keep, "impurity_didv", stacklevel=4)
     reached = _chain_reaches(res, T, "impurity_didv", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
-    out, Az = {}, {}
-    for name in names:
-        Az[name] = []
-        for r in res:
-            om, wt, sn = _both_spin_poles(r, name, partner.get(name), adaptive)
-            Az[name].append(factors[name]*curve(
-                es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
-                floor=floor, sens=sn, b_min=b_min))
-        out[name] = np.mean(Az[name], axis=0)
+
+    def of_mesh(r, name):
+        om, wt, sn = _both_spin_poles(r, name, partner.get(name), adaptive)
+        return factors[name]*curve(
+            es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
+            floor=floor, sens=sn, b_min=b_min)
+
+    def change(a, c): # over the peak of a
+        top = float(np.max(np.abs(a), initial=0.0))
+        return float(np.max(np.abs(a - c)))/top if top > 0.0 else None
+
+    Az = {name: [of_mesh(r, name) for r in res] for name in names}
+    out = {name: np.mean(Az[name], axis=0) for name in names}
     Lambda = kwargs.get("Lambda", _keep_default(impurity_poles, "Lambda"))
     extra = dict(alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
-    if keep_check:
+    keep = _keep_arg(impurity_poles, kwargs)
+    if keep_check == "auto":
+        if certify and keep is not None and len(_baths(start)) > 1:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                r = impurity_poles(start, Gamma, z=zs[0], T=T, su2=route,
+                                   **dict(pkw, keep=max(1, keep//2)))
+            extra["keep_change"] = {name: change(Az[name][0], of_mesh(r, name))
+                                    for name in names}
+            worst = max((x for x in extra["keep_change"].values()
+                         if x is not None), default=0.0)
+            from .ysrtk.metalnrg import KEEP_TOL
+            if worst > KEEP_TOL:
+                warnings.warn("impurity_didv: the curve of one mesh changes "
+                              "by %.2g of its peak between keep=%d and %d; "
+                              "raise keep" % (worst, keep//2, keep),
+                              RuntimeWarning, stacklevel=3)
+    elif keep_check:
         extra["keep_change"] = None
-        keep = _keep_arg(impurity_poles, kwargs)
         if keep is not None:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -7510,11 +7608,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                                      su2=su2, adaptive=adaptive, b_min=b_min,
                                      _certify=False,
                                      **dict(kwargs, keep=max(1, keep//2)))[1]
-            extra["keep_change"] = {
-                name: (float(np.max(np.abs(out[name] - half[name])))
-                       /float(np.max(np.abs(out[name])))
-                       if np.max(np.abs(out[name]), initial=0.0) > 0.0
-                       else None) for name in out}
+            extra["keep_change"] = {name: change(out[name], half[name])
+                                    for name in out}
     if not certify:
         comb = None
     elif adaptive:

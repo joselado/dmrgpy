@@ -123,6 +123,8 @@ does not.
   positive. On the default mesh, `JK*ysr.lambda_factor(Lambda)` stands for
   the continuum $J_K$.
 - `B`: a field on the spins only.
+- `S`, `Dz`: the spin, 1/2 by default, and its anisotropy $D_z (S^z)^2$, one
+  value or one per spin, for example `S=["1", "1/2"], Dz=[0.1, 0]`.
 - `Lambda`, `D`, `mesh`, `z`: the Wilson chain, as in `kondo_chain`.
 - `nkry` (in `get_stm_spectrum`): the Krylov space of TASK. By default it
   grows until the spectrum is converged at `delta`.
@@ -169,6 +171,12 @@ print(didv[100]) # 0.135 at zero bias, and 0.579 with Js=0
   `site` and take `order="linear"`. TASK is on
   [Choosing a correlator method](correlator-methods.md). Check the
   result against a larger value.
+
+`ysr.get_spin_spectrum(hc2, es)` gives the spectral function of the spins,
+$\chi''_{ij}(\omega)/\pi$ for every two of them, and
+`ysr.get_impurity_thermodynamics(hc2, T)` the entropy, the moment
+$T\chi$ and the specific heat that the spins add to the metal. Both run the
+exact NRG on any chain of this page with at most two Wilson chains.
 
 The example is `examples/kondo/spin_dimer_two_metals`. The spectrum below
 the Kondo temperature is on

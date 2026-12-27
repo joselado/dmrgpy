@@ -259,8 +259,6 @@ def test_get_kondo_spectrum_order_LL():
                                    order="LL")
     ref = leadinglog.leading_log_dIdV(KondoSpectrum(sc, 0, 1.0), eVs, -0.05, U=0.25)
     assert np.max(np.abs(got - ref)) < 1e-12*np.max(np.abs(ref))
-    with pytest.raises(NotImplementedError):
-        sc.get_kondo_spectrum(eVs, site=0, Jrho_s=-0.05, T=0., order="LL", mode="DMRG")
     with pytest.raises(ValueError):
         sc.get_kondo_spectrum(eVs, site=0, order=4)
 

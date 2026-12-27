@@ -123,7 +123,12 @@ class KondoSpectrumMixin():
               kondospectrumtk/conductance.py's module docstring.
               "LL" sums the leading logs (Jrho_s)^n ln^n to all orders
               (kondospectrumtk/leadinglog.py); its first order in Jrho_s is
-              exactly order=3 at the same T. mode="ED" only; at T>0
+              exactly order=3 at the same T. On mode="DMRG" (backends 3
+              and "python") the flow runs on the nstates lowest DMRG
+              eigenstates (default 16) and the states above them enter in
+              the third order, by TASK; the call warns when what they add
+              beyond it is above 1e-2 of the peak, and a larger nstates
+              cures it (kondospectrumtk/leadinglogmps.py). At T>0
               the cutoff kernel is thermally averaged with the weight of
               the third order (kondospectrumtk/thermalkernel.py); see
               docs/new_methods/kondo_leading_log/README.md. mem_gb
@@ -331,19 +336,15 @@ class KondoSpectrumMixin():
         Returns (eV, dIdV)."""
         if order not in (2, 3, "LL"):
             raise ValueError("order must be 2, 3 or \"LL\"")
+        if (0 <= site < len(self.Sx)
+                and isinstance(self.Sx[site], (int, float))): # a boson
+            raise ValueError("site %d has no spin, so no tip can read it"
+                             % site)
         eV = np.asarray(eV, dtype=float)
         # the mode is validated before anything qualifies it: a mistyped
         # name must not be told that LL is unsupported on it
         if mode not in ("ED", "DMRG"):
             raise ValueError("mode must be \"ED\" or \"DMRG\"")
-        if order == "LL" and mode != "ED":
-            # the flow sums over every intermediate state and needs
-            # products of spin operators that the TASK Krylov space built
-            # from S_k|GS> does not hold, so a DMRG spectrum would be a
-            # silently truncated one
-            raise NotImplementedError(
-                "order=\"LL\" is implemented on mode=\"ED\" only; see "
-                "docs/new_methods/kondo_leading_log/README.md")
         if mode == "ED":
             # The ED route reads nothing beyond the named parameters, and
             # a bare **kwargs used to swallow the rest silently: since the
@@ -408,9 +409,40 @@ class KondoSpectrumMixin():
         elif mode == "DMRG":
             if not T >= 0.:
                 raise ValueError("T must be >= 0, got %r" % (T,))
+            if order == "LL":
+                return self._get_kondo_spectrum_ll_dmrg(eV, site, Jrho_s, U,
+                                                         T0, omega0, Gamma0,
+                                                         T, kB, **kwargs)
             return self._get_kondo_spectrum_dmrg(eV, site, Jrho_s, U, T0,
                                                   omega0, Gamma0, order,
                                                   T=T, kB=kB, **kwargs)
+    def _get_kondo_spectrum_ll_dmrg(self, eV, site, Jrho_s, U, T0, omega0,
+                                    Gamma0, T, kB, submode=None, nstates=None,
+                                    nkry=100, n_gs=1, p_cut=None, **kwargs):
+        from ..taskdmrg import BACKENDS
+        from . import leadinglogmps
+        if p_cut is not None and not T > 0.: kwargs["p_cut (at T=0)"] = p_cut
+        if kwargs:
+            raise TypeError("get_kondo_spectrum(mode=\"DMRG\", order=\"LL\") "
+                            "takes nstates, nkry, n_gs and, at T>0, p_cut "
+                            "only; got " + ", ".join(sorted(kwargs)))
+        if (submode not in (None, "TASK") or self.itensor_version == "julia_live"
+                or self.itensor_version not in BACKENDS):
+            raise NotImplementedError(
+                "get_kondo_spectrum(mode=\"DMRG\", order=\"LL\") runs with "
+                "submode=\"TASK\" on itensor_version=3 and \"python\" (got "
+                "submode=%r, itensor_version=%r)" % (submode, self.itensor_version))
+        if (isinstance(n_gs, bool) or not isinstance(n_gs, (int, np.integer))
+                or n_gs < 1):
+            raise ValueError("n_gs must be a positive integer, got %r" % (n_gs,))
+        if self.get_mode(mode="DMRG") != "DMRG": # a chain too short (mode.py)
+            return self._get_kondo_spectrum_ed(eV, site, Jrho_s, U, T, T0,
+                                               omega0, Gamma0, "LL", kB)
+        out, _ = leadinglogmps.leading_log_dIdV_mps(
+            self, eV, site, Jrho_s, U=U, T=T, T0=T0, omega0=omega0,
+            Gamma0=Gamma0, kB=kB, nkry=nkry, n_gs=n_gs, p_cut=p_cut,
+            nstates=leadinglogmps.NSTATES if nstates is None else nstates)
+        return eV, out
     def _check_thermal_correlator_route(self, order, submode, n_gs):
         """What T>0 takes on the correlator route: the second order, from
         the thermal correlator of the purified state (thermalmps.py)"""
@@ -564,6 +596,13 @@ class KondoSpectrumMixin():
                                                order=order, Fb=Fb)
             split_tol = Gamma0 # no broadening: the F kernel's own width
         else:
+            grids = [k for k, v in (("dt2", dt2), ("n_t2_half", n_t2_half),
+                     ("dtau", dtau), ("n_tau_half", n_tau_half))
+                     if v is not None]
+            if order == 2 and grids:
+                raise TypeError(
+                    "get_kondo_spectrum(order=2) has no two-time Kondo term, "
+                    "so %s would not be read" % ", ".join(grids))
             short = self.get_mode(mode="DMRG") != "DMRG"
             if T != 0.:
                 self._check_thermal_correlator_route(order, submode, n_gs)

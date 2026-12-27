@@ -414,6 +414,7 @@ _ROWS_SINCE_GATE = (
                           "nrgspectral:channel_poles",
                           "nrgspectral:channel_thermo",
                           "nrgspectral:channel_critical_coupling",
+                          "ysr:get_impurity_thermodynamics",
                           # two contacts on one metal, even and odd channels
                           "sharedbath:even_odd_shell",
                           "sharedbath:shared_bath_poles",
@@ -471,6 +472,8 @@ _ROWS_SINCE_GATE = (
                      "test_free_cluster_is_its_single_particle_problem",
                      "tests/test_shared_bath_nrg.py::"
                      "test_chains_give_the_continuum_of_the_shared_metal",
+                     "tests/test_holes_2026_12_27_imp.py::"
+                     "test_spin_spectra_and_thermodynamics_against_dense_ed",
                      # three baths, interleaved, with a length per chain
                      "tests/test_impurity_cluster_nrg_three_bath.py::"
                      "test_three_baths_against_block_ed",
@@ -546,6 +549,7 @@ _ROWS_SINCE_GATE = (
     # Anderson level, two leads, and two spins on one superconductor.
     Capability("stm.nrg_pairing", 4, (_A, _A, _A),
                functions=("nrgpairing:pairing_poles",
+                          "ysr:get_anomalous_spectrum",
                           "nrgpairing:pairing_spectrum",
                           "nrgpairing:cluster_pairing_poles",
                           "nrgpairing:chain_stm_spectrum",
@@ -588,7 +592,11 @@ _ROWS_SINCE_GATE = (
                      "test_two_spins_on_one_superconducting_lattice",
                      "tests/test_holes_2026_12_26_imp.py::"
                      "test_two_leads_with_no_exchange_between_their_"
-                     "spins")),
+                     "spins",
+                     "tests/test_holes_2026_12_27_imp.py::"
+                     "test_large_spins_on_a_metal_against_dense_ed",
+                     "tests/test_holes_2026_12_27_imp.py::"
+                     "test_the_anomalous_spectrum_against_dense_ed")),
     # 4. The same cluster with an MPS head in place of the exact first
     # shell (nrgclustermps.py): DMRG in (Nf, 2Sz) sectors on the cluster
     # and the first Wilson sites, handed over to the NRG tail. Needs
@@ -632,7 +640,8 @@ _ROWS_SINCE_GATE = (
     Capability("stm.nrg_spin", 4, (_A, _A, _A),
                functions=("nrgspectral:spin_spectrum",
                           "nrgspectral:impurity_spin_spectrum",
-                          "nrgspectral:spin_correlations"),
+                          "nrgspectral:spin_correlations",
+                          "ysr:get_spin_spectrum"),
                experimental=True,
                gate=("tests/test_nrg_spin_spectrum.py::"
                      "test_spin_cluster_against_dense_ed",
@@ -651,6 +660,8 @@ _ROWS_SINCE_GATE = (
                      "test_the_curve_of_chi_at_finite_temperature",
                      "tests/test_nrg_spin_spectrum.py::"
                      "test_korringa_shiba_relation_of_the_anderson_level",
+                     "tests/test_holes_2026_12_27_imp.py::"
+                     "test_spin_spectra_on_superconductors_against_dense_ed",
                      # the cross spectra of two spins (pairs=)
                      "tests/test_nrg_spin_correlations.py::"
                      "test_cross_spectra_against_dense_ed",

@@ -1277,7 +1277,6 @@ def _cut_error_second_order(ks, kept, eVs, Jrho_s, U, T0, omega0, Gamma0, p_cut)
     the biases. dG is formed only on the rows of the occupied and the open
     final states, the ones the third order reads, and filled in by its
     Hermiticity; the dropped states are summed in chunks."""
-    import copy
     from . import conductance
     from .stepfunctions import cached_fbuilder
     e = np.asarray(ks.e, dtype=float)
@@ -1304,9 +1303,21 @@ def _cut_error_second_order(ks, kept, eVs, Jrho_s, U, T0, omega0, Gamma0, p_cut)
             j, k = (l+1) % 3, (l+2) % 3
             acc[l] = acc[l] + (A[k] @ (B[j]*Fcy) + (A[k]*Fxc) @ B[j]
                                - A[j] @ (B[k]*Fcy) - (A[j]*Fxc) @ B[k])
+    return _dressed_vertex_error(kept, acc, rows, eVs, Jrho_s, U, T0, omega0,
+                                 Gamma0, p_cut, Fb)
+
+
+def _dressed_vertex_error(kept, acc, rows, eVs, Jrho_s, U, T0, omega0, Gamma0,
+                          p_cut, Fb):
+    """The change of the third order on the states kept, to first order in
+    dG^l = -(i/2) Jrho_s acc[l] added to S^l on the rows given (and on the
+    columns, by its Hermiticity): its largest value over the biases"""
+    import copy
+    from . import conductance
+    n = len(kept.e)
     dG = []
     for l in range(3):
-        d = np.zeros((len(keep), len(keep)), dtype=complex)
+        d = np.zeros((n, n), dtype=complex)
         d[:, rows] = (-0.5j*Jrho_s*acc[l]).conj().T
         d[rows, :] = -0.5j*Jrho_s*acc[l]
         dG.append(d)

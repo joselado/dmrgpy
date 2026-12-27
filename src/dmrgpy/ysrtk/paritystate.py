@@ -199,8 +199,9 @@ def _is_surrogate(fc):
 
 def _number_of_spins(fc):
     from .. import ysr
-    return len(fc.spin_sites if ysr.one_superconductor(fc)
-               else fc.impurities)
+    # a spin S counts as the 2S spins 1/2 that make its parity of 2Sz
+    return (int(2*fc.spin) if ysr.one_superconductor(fc)
+            else len(fc.impurities))
 
 
 def _is_island(fc):
@@ -215,7 +216,10 @@ def default_sectors(fc):
     B = getattr(fc, "B_imp", 0.0)
     if _is_surrogate(fc) or ysr.one_superconductor(fc):
         N = _number_of_spins(fc)
-        return [0, 1] if B == 0.0 else list(range(-(N + 1), N + 2))
+        if B == 0.0:
+            return ([0, 1] if getattr(fc, "Dz", 0.0) == 0.0
+                    else list(range(0, N + 2)))
+        return list(range(-(N + 1), N + 2))
     ni = int(2*getattr(fc, "spin", fractions.Fraction(1, 2)))
     if getattr(fc, "Dz", 0.0) == 0.0 and B == 0.0:
         return [0, 1]

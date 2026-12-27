@@ -111,7 +111,7 @@ cond-mat/0408506; Rosch, Costi, Paaske, Wölfle, cond-mat/0301106). The
 renormalized tip vertex then goes into the second-order formula. To first
 order in $J\rho_s$ this is exactly `order=3`, also at $T>0$, where the
 cutoff of each logarithm is averaged over the thermal window of the
-electrodes. It runs with `mode="ED"` only, at any temperature:
+electrodes. It runs at any temperature:
 
 ```python
 h0 = 0*sc.Sz[0]                           # the same spin, without a field
@@ -251,7 +251,10 @@ eV, dIdV = sc8.get_kondo_spectrum(eV, site=1, Jrho_s=-0.05, U=0.2, T=1.0,
   that of the ground state are dropped (default $10^{-8}$), and $dI/dV$
   changes by about that much.
 
-The route is third order, since `order="LL"` needs every eigenstate. See
+The route is third order. `order="LL"` with `mode="DMRG"` sums the leading
+logarithms on the lowest `nstates` eigenstates of the chain (16) and takes
+the third order from all of them. It warns when the states left out matter,
+and a larger `nstates` is then needed. See
 `examples/kondo/kondo_krylov_thermal_VS_ED`.
 
 ## Hubbard chains

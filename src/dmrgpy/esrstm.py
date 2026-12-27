@@ -215,6 +215,10 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
                          % (nstates,))
     if method not in ("rates", "floquet"):
         raise ValueError("method must be \"rates\" or \"floquet\"")
+    if method == "rates" and nharm != 2:
+        raise ValueError("nharm= is the number of harmonics of "
+                         "method=\"floquet\" and is not read with "
+                         "method=\"rates\"; leave it out")
     if method == "floquet" and mode != "ED":
         raise ValueError("method=\"floquet\" is the reference of small "
                          "systems and runs on mode=\"ED\" only")
@@ -225,6 +229,8 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
     if not 0 <= site < len(chain.Sx):
         raise ValueError("site must be in [0, %d), got %r"
                          % (len(chain.Sx), site))
+    if isinstance(chain.Sx[site], (int, float)): # a boson
+        raise ValueError("site %d has no spin, so no tip can read it" % site)
     if not T >= 0.:
         raise ValueError("T must be >= 0, got %r" % (T,))
     if not rabi >= 0.:

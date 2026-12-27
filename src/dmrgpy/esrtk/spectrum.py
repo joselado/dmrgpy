@@ -224,8 +224,10 @@ def site_operators(chain):
 
 def _weights(chain, site_weights):
     n = len(chain.Sx)
+    # a boson site has no spin (its Sx is the number 0) and relaxes nothing
+    spin = np.array([not isinstance(x, (int, float)) for x in chain.Sx])
     if site_weights is None:
-        return np.ones(n)
+        return np.where(spin, 1., 0.)
     w = np.asarray(site_weights, dtype=float)
     if w.shape != (n,):
         raise ValueError("site_weights must have one entry per site (%d), "
@@ -233,6 +235,9 @@ def _weights(chain, site_weights):
     if np.any(w < 0.) or not np.any(w > 0.):
         raise ValueError("site_weights must be non-negative with at least "
                          "one positive entry")
+    if np.any(w[~spin] > 0.):
+        raise ValueError("site_weights: the sites %s have no spin, so their "
+                         "weight must be 0" % np.flatnonzero(~spin).tolist())
     return w
 
 
