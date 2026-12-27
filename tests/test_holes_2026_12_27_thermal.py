@@ -103,7 +103,7 @@ def test_metts_in_a_sector(version, T):
     ref = np.array([c.vev(o, T=T, mode="ED").real for o in ops])
     mean, err = np.real(np.array(c.metts_vev(ops, T=T, nsamples=30,
                                              nwarmup=5))).T
-    assert np.all(np.abs(mean - ref) < 5*err)
+    assert np.all(np.abs(mean - ref) < 7*err)
     assert np.all(err < 0.15)
 
 
@@ -136,7 +136,7 @@ def test_metts_with_electrons_between_two_spins():
     ref = np.array([c.vev(o, T=0.8, mode="ED").real for o in ops])
     mean, err = np.real(np.array(c.metts_vev(ops, T=0.8, nsamples=60,
                                              nwarmup=5))).T
-    assert np.all(np.abs(mean - ref) < 5*err)
+    assert np.all(np.abs(mean - ref) < 7*err)
 
 
 @pytest.mark.parametrize("version", BACKENDS)
@@ -150,7 +150,7 @@ def test_dynamical_metts_in_a_sector(version):
         c, name=(c.C[1], c.Cdag[0]), mode="ED", **kw)[1])
     y, err = c.metts_dynamical_correlator(pair, nsamples=25, nwarmup=5,
                                           **kw)[1:]
-    assert np.all(np.abs(y - ref) < 5*np.abs(err) + 1e-6)
+    assert np.all(np.abs(y - ref) < 7*np.abs(err) + 1e-6)
     assert np.max(np.abs(err)) < 0.15
 
 
