@@ -5473,6 +5473,14 @@ def _pair_spectra(es, res, prefixes, labels, kind, T, b, omega0, floor,
 
 
 @capabilities.experimental("stm.nrg_spin")
+def _refuse_tip_scattering(kwargs, where):
+    """The potential scattering U belongs to the operators of the tip"""
+    if kwargs.pop("U", 0.0) != 0.0:
+        raise TypeError("%s: U is the potential scattering of the tip of "
+                        "stm_spectrum, and the operators of the spins do not "
+                        "contain it" % where)
+
+
 def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
                       mesh="mean", T=0.0, kind="chi", su2="auto", Delta=0.0,
                       delta_sub=None, **kwargs):
@@ -5500,7 +5508,7 @@ def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     pairs - <S^z_i><S^z_j>)/T), curie, elastic, half_rules (the sum rules
     of the halves of the spins and of the pairs, _spin_half_check and
     _cross_half_check, the larger) and su2. Extra keywords go to
-    chain_poles (site, Js, JK, B, S, Dz, U, keep, ...); adaptive is not
+    chain_poles (site, Js, JK, B, S, Dz, keep, ...); adaptive is not
     offered. A nonzero Delta makes the metal a superconductor, at T = 0, as
     in spin_spectrum.
     n and the stop of the chain at T > 0 are those of spin_spectrum, and
@@ -5512,6 +5520,7 @@ def spin_correlations(es, ns=2, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     for key in ("operators", "adaptive", "pairs"):
         if key in kwargs:
             raise TypeError("spin_correlations does not take %s=" % key)
+    _refuse_tip_scattering(kwargs, "spin_correlations")
     if Delta != 0.0:
         from .nrgpairing import gapped_spin_spectrum
         return gapped_spin_spectrum(es, Delta, ns=ns, n=n, nz=nz, b=b,
@@ -5633,7 +5642,7 @@ def spin_spectrum(es, ns=1, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     given. n=None (the default) is 40 sites, or more when the chain needs
     them to get there; a chain that ends above CHAIN_END_TOL T warns
     (info["reached"]). Extra keywords go to chain_poles (site, Js, JK, B, S,
-    Dz, U, keep, ...), S and Dz a spin above 1/2 and its anisotropy. A
+    Dz, keep, ...), S and Dz a spin above 1/2 and its anisotropy. A
     nonzero Delta makes the metal a superconductor with that gap, at T = 0
     (nrgpairing.gapped_spin_spectrum, which describes delta_sub and what
     info holds there). su2 is the route of chain_poles, "auto" on spin
@@ -5664,6 +5673,7 @@ def spin_spectrum(es, ns=1, n=None, nz=8, b=0.3, omega0=None, Lambda=4.0,
     if "operators" in kwargs:
         raise TypeError("spin_spectrum takes the operators of the spin, so "
                         "it does not take operators=")
+    _refuse_tip_scattering(kwargs, "spin_spectrum")
     if Delta != 0.0:
         from .nrgpairing import gapped_spin_spectrum
         if adaptive:

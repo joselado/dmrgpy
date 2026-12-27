@@ -7946,6 +7946,8 @@ the spin does not reach.
 
 ## Impurity methods, the night of 2026-12-27
 
+- `nrgspectral.spin_spectrum` and `spin_correlations` refuse a nonzero `U`, the
+  potential scattering of the tip, which had no effect there.
 - `get_kondo_spectrum(submode="KRYLOV", tol=...)` at `order=3` waits also until
   the Kondo logarithms of the intermediate states settle. It stopped on the
   states below the largest bias: up to 1.4e-5 of the curve off at `tol=1e-4` and

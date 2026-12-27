@@ -283,9 +283,7 @@ Left open on 2026-12-23, by part of the code:
   longer one needs a window that grows with the time (at `nt=1200` the error was the
   same, 0.29 of the peak, without the warning); `summps` takes two states of overlap
   above 1-1e-7 per cell as one, 1.8e-5 off in an average; the spin spectrum of an NRG
-  chain at a small `keep` warns of the twists and not of `keep`; `delta_sub` of
-  `get_anomalous_spectrum` acts at T = 0 only; `U` in `nrgspectral.spin_spectrum` has no
-  effect.
+  chain at a small `keep` warns of the twists and not of `keep`.
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24
   (`GS_TRUNCATION_TOL`), and the lowest state of that `maxm` is still not
