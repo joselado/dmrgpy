@@ -1889,7 +1889,8 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
     anisotropy, an Anderson level, and two Wilson chains, one per
     spin on the metal, or two spins on one metal (shared=): it is the only
     head for two chains, and the default there, with
-    ysrtk.metalnrg.KEEP states kept. The tip is on fc.tip_spin and the
+    ysrtk.metalnrg.KEEP states kept, and the default on fewer than five
+    Wilson sites, where a DMRG head has nothing to hand over. The tip is on fc.tip_spin and the
     first Wilson site, so site must be None, and so must imp unless
     two spins are on the metal. See nrgmps.get_stm_spectrum,
     which also describes the keywords symmetric, su2 and join of the
@@ -1995,6 +1996,10 @@ def get_stm_spectrum(fc, es, delta=None, imp=None, site=None, U=0.0, q=0.0,
                                     else "%d, with 2S = %s" % (nchains,
                                         fc.two_spins)))
             kwargs["imp"] = imp
+        elif (len(fc.channels[0]) < 5 and kwargs.get("k0") is None
+              and "m" not in kwargs):
+            # too short to hand over 4 sites before its end, the default m
+            kwargs.setdefault("head", "exact")
         from . import nrgmps
         return nrgmps.get_stm_spectrum(fc, es, U=U, q=q, **kwargs)
     from .pyitensor.task import auto_rounds

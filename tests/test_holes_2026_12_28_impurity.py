@@ -27,3 +27,18 @@ def test_the_nrg_does_not_answer_for_another_hamiltonian():
                                                         keep=100)):
         with pytest.raises(ValueError):
             run()
+
+
+def test_the_nrg_of_a_short_chain():
+    """The metal of the NRG is continued beyond the sites of fc, so dI/dV of
+    a chain too short for a DMRG head is that of a longer one with it"""
+    es = np.array([-0.1, 0.01, 0.05])
+    kw = dict(J=0.5, Lambda=4.0, mesh="zp", itensor_version="python")
+    long = ysr.kondo_chain(8, **kw)
+    long.maxm, long.nsweeps = 40, 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        a = ysr.get_stm_spectrum(long, es, submode="NRG", keep=150)[1]
+        b = ysr.get_stm_spectrum(ysr.kondo_chain(4, **kw), es, submode="NRG",
+                                 keep=150)[1]
+    assert b == pytest.approx(a, rel=0.05)
