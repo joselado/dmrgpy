@@ -1667,7 +1667,7 @@ VACUUM_TOL = 1e-6
 
 def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
                              cutoff, maxdim, niter=50, x_values=None,
-                             connected=True, p_i=0):
+                             connected=True, p_i=0, background=None):
     """Real-time dynamical correlator `S(x,t) = <psi|A_x e^{-iHt}B_0|psi>`
     for `x` in `x_values` and `t = 0, dt, 2dt, ..., (nt-1)*dt`, from a
     *single* window evolution -- Sec. V.1 of arXiv:1804.09163, simplified
@@ -1726,7 +1726,10 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
     `connected=False` returns the raw, uncorrected value instead (e.g. for
     comparing directly against `snapshot_correlator`'s own t=0 value
     against `two_point_correlator`, which is *not* itself
-    background-subtracted).
+    background-subtracted). `background(site, x)`, when given, takes the place
+    of `<A><B>`, with `site` that of `B`, counted from 0 at the start of a
+    cell: in a superposition of ordered states the background is the mean of
+    the products `<A><B>` of the states, not the product of the means.
 
     `x_values` defaults to `range(-n_window*n_uc//4, n_window*n_uc//4 +
     1)` -- a conservative margin so `center+x` stays well inside
@@ -1793,8 +1796,8 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
     center = _default_center(window_B.n_window, n_uc, p_i)
     apply_local_operator(window_B, result, center, opname_B)
 
+    of_states, background = background, {}
     if connected:
-        background = {}
         if ferm:
             # A parity-odd operator has <O> = 0 identically (its own
             # Jordan-Wigner string cannot close on a single site, which is
@@ -1804,6 +1807,8 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
             # compute.
             for x in xs:
                 background[x] = 0.0
+        elif of_states is not None:
+            background = {x: of_states(center - 1, x) for x in xs}
         else:
             # positions of the tiled cell, not of the unit cell: at n_uc=1
             # the cell has two sites, and they differ in a state of period 2
@@ -1845,7 +1850,8 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
 def dynamical_correlator_komega(result, n_window, opname_A, opname_B, dt, nt,
                                  cutoff, maxdim, niter=50, x_values=None,
                                  ks=None, es=None, delta=5e-2, window=[-1, 10],
-                                 factor=1, connected=True, p_i=0):
+                                 factor=1, connected=True, p_i=0,
+                                 background=None):
     """`S(k,omega)` from `dynamical_correlator_td`'s own `S(x,t)`, via
     `timedependent.sxt_to_skomega`: a spatial DFT (`S(k,t) = sum_x
     e^{-ikx} S(x,t)`), conjugated after the sum, followed by the *same*
@@ -1871,12 +1877,13 @@ def dynamical_correlator_komega(result, n_window, opname_A, opname_B, dt, nt,
     (`connected=True`, the default, is not optional in practice: the raw,
     disconnected-background-included correlator produces a spurious,
     dominant k=0 contribution that swamps the genuine dispersion, see
-    `dynamical_correlator_td`'s own docstring). Returns `(ks, es, Skw)`
+    `dynamical_correlator_td`'s own docstring), and so is `background`.
+    Returns `(ks, es, Skw)`
     with `Skw` shaped `(len(ks), len(es))`."""
     from ..timedependent import sxt_to_skomega
     ts, xs, S = dynamical_correlator_td(result, n_window, opname_A, opname_B,
                                          dt, nt, cutoff, maxdim, niter=niter,
                                          x_values=x_values, connected=connected,
-                                         p_i=p_i)
+                                         p_i=p_i, background=background)
     return sxt_to_skomega(ts, xs, S, dt, ks=ks, es=es, window=window,
                            delta=delta, factor=factor)

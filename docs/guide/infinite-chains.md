@@ -42,8 +42,9 @@ icj.set_hamiltonian(h1)
 ```
 
 At $J_2=0.4$ this chain is dimerized, so its ground state has a period of
-two sites. A one-site cell cannot hold it and the solver does not
-converge. Use the same couplings on a two-site cell for this phase.
+two sites. A one-site cell can hold only the superposition of its two
+dimerized states, and the solver often does not converge there. Use the same
+couplings on a two-site cell for this phase.
 
 A term can act on any number of sites, such as the chirality
 $\mathbf S_0\cdot(\mathbf S_1\times\mathbf S_2)$ or a hopping that depends on
@@ -148,7 +149,11 @@ first of the two sites of a Néel state there. Take a two-site cell then.
 
 In a phase with a broken symmetry the ground state is degenerate. VUMPS
 gives one of the ordered states, and iDMRG a superposition of them, where
-an order parameter averages to zero. A warning says so.
+an order parameter averages to zero. VUMPS gives a superposition too when the
+order has a longer period than the cell, such as a Néel state on a one-site
+cell. An average is then the mean over the ordered states, and the structure
+factor and the correlation length are those of each one. A warning says so.
+A cell with the period of the order gives a single state.
 
 `vev` also takes a sum of operators, where each term can act on any number
 of sites, for example the exchange energy of one bond:
@@ -172,8 +177,8 @@ S = ic1.get_structure_factor("Sz", qs)
 ```
 
 The state of a gapless chain at a finite `maxm`, such as spin 1/2, has a small
-staggered moment. Take a cell of two sites there, since a cell of one site shows the
-moment as a false peak at $q=\pi$.
+staggered moment. Take a cell of two sites there. A cell of one site holds the two
+states of this moment together, so each of them has only a part of `maxm`.
 
 With `"C"` on a fermionic chain it is the occupation $n(-q)$ of the
 momentum $-q$. `get_rdm(i, n)` gives the reduced density matrix of the `n`

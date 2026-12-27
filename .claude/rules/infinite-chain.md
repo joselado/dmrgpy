@@ -686,6 +686,21 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
 - A state is split into its ordered states by a random Hermitian matrix of the
   commutant of its tensors (`branches.split`), never by a threshold on the
   Schmidt values.
+- **A static reader goes over the period of the state (`_state_period`,
+  `_ordered_states`), never over the cell.** A one-site cell holds a Neel state,
+  and VUMPS gives the superposition of both there, with transfer eigenvalues 1
+  and -1. Its C can hold one of them only, so the weights come from the cycle
+  (`branches.closed_cycle`). Do NOT read C C^dagger there
+  (`test_audit_2026_12_27_inf.py::test_superposition_of_translates`,
+  `::test_neel_state_on_the_one_site_cell_of_idmrg`).
+  The state of a non-Hermitian H can differ on every block of its solve, so its
+  period is all of them (`_solve_non_hermitian`): with the period of the cell a
+  coupling to the second neighbor gave the energy -2.79 for -3.13
+  (`::test_non_hermitian_chain_with_a_far_coupling`).
+- `idmrg._dominant_fixed_point` asks for more eigenvalues until the positive one is
+  among those of largest modulus. A state of period three has three, and two
+  of them gave a matrix that is no density matrix
+  (`::test_superposition_of_translates`).
 - At T = 0 the string of a pure state of definite parity is a gauge
   transformation, so `itebd.correlation_radius` takes the radius of the transfer
   with the string only where it is below 1 (a state that breaks the parity). The

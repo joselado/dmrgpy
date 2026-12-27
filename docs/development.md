@@ -415,6 +415,13 @@ bond space. `summps` goes the other way and writes the ordered states of two
 chains as the blocks of one cell (`branches.join`), in mixed gauge for VUMPS, so
 the ordinary readers of both backends take it.
 
+A state can also repeat only after several cells. VUMPS on a one-site cell gives
+an antiferromagnet as the superposition of its two Néel states: the bond space
+is a cycle of two blocks, and the transfer matrix has the eigenvalues 1 and -1.
+`branches.ordered` repeats the cell until each ordered state has a block of its
+own. `Infinite_Many_Body_Chain._state_period` is the resulting period, and the
+static readers go over it and not over the cell, by `_ordered_states`.
+
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`
 rather than falling back silently (there's no ED oracle for an infinite

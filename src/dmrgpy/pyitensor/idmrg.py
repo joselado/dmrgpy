@@ -2623,6 +2623,15 @@ def _dominant_fixed_point(Es, side, caller, message, sites=None):
             ncv = min(n, max(2 * 2 + 2, _ARPACK_NCV))
             w, v = eigs(op, k=2, which="LM", tol=0, maxiter=10000, v0=v0,
                         ncv=ncv)
+            # A state of period p has p eigenvalues of the same modulus, and
+            # only the positive one belongs to the density matrix. The two
+            # that came can both be others.
+            k = 4
+            while (np.max(np.real(w)) < (1 - _PERRON_TIE_RTOL)
+                   * np.max(np.abs(w)) and k <= 16 and 2 * k + 2 <= n):
+                w, v = eigs(op, k=k, which="LM", tol=0, maxiter=10000, v0=v0,
+                            ncv=min(n, max(2 * k + 2, _ARPACK_NCV)))
+                k *= 2
         except (ArpackError, ValueError):
             # Non-convergence/too-small-for-k: fall through to the dense
             # route rather than failing the caller's whole calculation.

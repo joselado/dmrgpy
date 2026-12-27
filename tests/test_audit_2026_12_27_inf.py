@@ -126,6 +126,154 @@ def _on_a_shorter_cell(long, short):
     return short._derived_chain(state, "summps")
 
 
+# -- finding 4: one ordered state on the two-site cell of iDMRG ------------
+
+CANTED = [(3.0, [("Sz", 0), ("Sz", 1)]), (-0.5, [("Sx", 0)]),
+          (0.5, [("Sz", 0), ("Sx", 1)]), (-0.5, [("Sx", 0), ("Sz", 1)])]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_neel_state_on_the_one_site_cell_of_idmrg(version):
+    """S(q) runs over both sites of the Neel state. The readers of one block
+    give that of the first site, like vev and correlator, and an operator the
+    mean over the cells, each with a warning."""
+    ic = _chain([2], CANTED, version, 12, "idmrg")
+    ic.maxiter = 60
+    m = ic.vev("Sz", 0).real
+    assert abs(m) > 0.4                     # one ordered state
+    ring = _Ring(SPIN_HALF, CANTED, 10, 2, "Sz")
+    qs = 2 * np.pi * np.arange(5) / 10
+    for name in ("S+", "Sx"):
+        assert ic.get_structure_factor(name, qs) == pytest.approx(
+            ring.structure_factor(name, qs), abs=1e-5)
+    with pytest.warns(RuntimeWarning):
+        rho = ic.get_rdm(0, 1)
+    assert np.trace(rho @ SPIN_HALF["Sz"]).real == pytest.approx(m, abs=1e-6)
+    with pytest.warns(RuntimeWarning):
+        x, P = ic.get_counting_statistics("Sz", 1)
+    assert x @ P == pytest.approx(m, abs=1e-6)
+    with pytest.warns(RuntimeWarning):
+        mean = ic.vev(ic.get_operator("Sz", 0))
+    assert abs(mean) < 1e-6
+
+
+# -- finding 6: the superposition of the translates on a short cell --------
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_dimerized_chain_on_a_one_site_cell(version):
+    """The Majumdar-Ghosh chain has two dimerized ground states, which are
+    products of singlets. A one-site cell holds their superposition."""
+    terms = [(J, [(a, 0), (a, r)]) for a in ("Sx", "Sy", "Sz")
+             for r, J in ((1, 1.0), (2, 0.5))]
+    long = _chain([2, 2], _long(terms, 2), version, 2)
+    assert long.gs_energy() == pytest.approx(-0.375, abs=1e-8)
+    ic = _on_a_shorter_cell(long, _chain([2], terms, version, 4))
+    qs = np.linspace(0, np.pi, 5)
+    assert ic.get_structure_factor("Sz", qs) == pytest.approx(
+        (1 - np.cos(qs)) / 4, abs=1e-6)
+    assert ic.get_correlation_length() < 0.1
+    assert ic.correlator("Sz", 0, "Sz", 1) == pytest.approx(-0.125, abs=1e-6)
+    assert ic.get_bond_entropy() == pytest.approx(1.5 * np.log(2), abs=1e-5)
+
+
+def _clock(g):
+    """Spin 1 with the bonds (+,0), (0,-) and (-,+) favored, so that the state
+    repeats after three sites, and a field g(X+X^+) that shifts the states."""
+    P = [[(0.5, ["Sz", "Sz"]), (0.5, ["Sz"])],
+         [(1.0, []), (-1.0, ["Sz", "Sz"])],
+         [(0.5, ["Sz", "Sz"]), (-0.5, ["Sz"])]]
+    out = [(-a * b, [(x, 0) for x in A] + [(y, 1) for y in B] or [("Id", 0)])
+           for k in range(3) for a, A in P[k] for b, B in P[(k + 1) % 3]]
+    for name in ("S+", "S-"):
+        out += [(-g / np.sqrt(2), [(name, 0)]), (-g / 2, [(name, 0)] * 2)]
+    return out
+
+
+def _wave(V, phi=0.3):
+    """Fermions with a complex hopping and a repulsion V at half filling"""
+    z = np.exp(1j * phi)
+    return [(-z, [("Cdag", 0), ("C", 1)]),
+            (-np.conj(z), [("Cdag", 1), ("C", 0)]),
+            (V, [("N", 0), ("N", 1)]), (-V, [("N", 0)])]
+
+
+def _long(terms, m):
+    return [(c, [(name, s + k) for name, s in f])
+            for c, f in terms for k in range(m)]
+
+
+@pytest.mark.parametrize("version,kind,terms,m,maxm,names,ring", [
+    ("python", 3, _clock(0.1), 3, 6, ("Sz", "S+"),
+     (SPIN_ONE, 9, "Sz", None)),
+    pytest.param(3, 0, _wave(10.0), 2, 8, ("N", "C"), (FERMION, 10, "N", 5),
+                 marks=VERSIONS[1].marks)])
+def test_superposition_of_translates(version, kind, terms, m, maxm, names,
+                                     ring):
+    """A period of three and a charge density wave on a one-site cell. The
+    averages are the means over the ordered states, and the connected
+    correlators and xi are those of each one."""
+    local, L, order, number = ring
+    long = _chain([kind] * m, _long(terms, m), version, maxm)
+    long.gs_energy()
+    cat = _on_a_shorter_cell(long, _chain([kind], terms, version, m * maxm))
+    exact = _Ring(local, terms, L, m, order, number=number)
+    qs = 2 * np.pi * np.arange(5) / L
+    for name in names:
+        S = exact.structure_factor(name, qs)
+        assert long.get_structure_factor(name, qs) == pytest.approx(
+            S, abs=1e-4)
+        for ic in (cat, cat.summps(cat)):
+            assert ic.get_structure_factor(name, qs) == pytest.approx(
+                S, abs=1e-4)
+    assert cat.get_correlation_length() == pytest.approx(
+        long.get_correlation_length(), rel=0.01)
+    a = names[0]
+    assert cat.vev(a, 0) == pytest.approx(
+        np.mean([long.vev(a, i) for i in range(m)]), abs=1e-6)
+    assert np.abs(cat.get_rdm(0, 2) - np.mean(
+        [long.get_rdm(i, 2) for i in range(m)], axis=0)).max() < 1e-6
+    # a quench: the density-density correlator of two neighbors
+    pair = [long.get_operator(a, i) * long.get_operator(
+        a, (i + 1) % m, group=(i + 1) // m) for i in range(m)]
+    field = [(0.5, [(a, 0), (a, 1)])] + (
+        [(0.7, [("Sx", 0)])] if kind else _wave(0.0)[:2])
+    kw = dict(nt=2, dt=0.1, maxdim=24)
+    y = long.evolve_and_measure(pair, h=_cell(long, _long(field, m)), **kw)[1]
+    x = cat.evolve_and_measure(
+        cat.get_operator(a, 0) * cat.get_operator(a, 0, group=1),
+        h=_cell(cat, field), **kw)[1]
+    assert np.abs(x - y.mean(axis=0)).max() < 1e-5
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_uniform_state_on_two_cells(version):
+    """A state without order gives the same numbers on both cells."""
+    a, b = (_chain([2] * n, _long(_tfim(2.0), n), version, 4) for n in (1, 2))
+    a.etol = b.etol = 1e-8
+    qs = np.linspace(0, np.pi, 4)
+    assert a.get_structure_factor("Sx", qs) == pytest.approx(
+        b.get_structure_factor("Sx", qs), abs=1e-4)
+    assert a.get_correlation_length() == pytest.approx(
+        b.get_correlation_length(), rel=0.03)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        a.get_rdm(0, 2)
+        a.vev(a.get_operator("Sx", 0))
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_window_correlator_of_a_superposition(version):
+    """The connected S(k, w) of an ordered Ising chain has no peak at zero
+    frequency from the order, whether the solver gives one of the ordered
+    states (VUMPS) or their superposition (iDMRG)."""
+    kw = dict(n_window=6, dt=0.2, nt=8, maxdim=16, x_values=range(-2, 3),
+              ks=[0.0, 1.0], es=np.linspace(-1, 5, 7), delta=1.0)
+    S = [_ising(0.5, 1, version, method).td_dynamical_correlator(
+        "Sx", 0, "Sx", **kw)[2] for method in METHODS]
+    assert np.abs(S[0]).max() > 1e-3
+    assert np.abs(S[0] - S[1]).max() < 1e-5
+
+
 # -- finding 5: the correlation length of non-Hermitian fermions -----------
 
 def _longest(*polynomials):
