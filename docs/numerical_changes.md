@@ -8040,7 +8040,9 @@ the spin does not reach.
 - `submode="CVM"`, `"CVM_explicit"` and `"CVMimag"` in a sector on v3 and
   `"python"` take the direct sweeps for every pair of a Hermitian $H$, as they do
   outside a sector. A pair that keeps the charge took the conjugate gradient or
-  BiCGSTAB, with a warning.
+  BiCGSTAB, with a warning. A frequency costs about what it costs outside a
+  sector: more than five times the old time on 20 spins, where the old solve did not
+  converge.
 - `inverse_solver="sweep"` works in a sector on v3 and `"python"`. It raised an
   error.
 - `get_charge_gap` in a sector keeps every charge that an added electron does not
