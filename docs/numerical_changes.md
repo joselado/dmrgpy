@@ -8125,6 +8125,9 @@ the spin does not reach.
   by imaginary time now, and none of 600 solves missed it. On v3 it also answers
   when every start of NH-DMRG fails, where the call raised in about 1 of 40 solves of
   one chain. The call is about 1.4 times slower.
+  The 600 solves have an $A$ that is well conditioned. When $A$ does not commute with
+  $H$ and is not positive definite, the call raises `RuntimeError`, as on ED. It
+  returned a wrong level in silence before (-3.146 for -34.55). A nearly singular $A$ warns.
 - `nh_gs_method="filter"` compares its level with the lowest product state, and
   asks the imaginary-time route when that is lower. It could return the second
   level of a chain whose ground state is the vacuum, without a warning.

@@ -69,6 +69,11 @@ def _residual_scale(terms):
     return (min(1.0,cnon) if cnon>0.0 else 1.0),e_id
 
 
+# Lowest eigenvalue of a metric A over its scale, below which the search for the
+# lowest level of (H, A) missed it: 20 of 24 solves at 0.001, none of 72 at 0.02
+NEARLY_SINGULAR = 1e-2
+
+
 def _generalized_residual_scale(terms_h,terms_a):
     """(c_H, shift, s_A) for nhdmrg_generalized()'s certificate, which
     divides by c_H + |lambda - shift|*s_A; see its docstring."""
@@ -644,6 +649,18 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
         from . import nhpencil
         a_mean = abs(_residual_scale(terms_a)[1])
         if not a_mean>1e-6*a_scale: a_mean = a_scale
+        # NH-DMRG meets a vector in the kernel of A only by chance, and the
+        # evolution does not see one
+        a_min = complex(self.lowest_eigenvalue(A)).real
+        if not a_min>1e-6*a_scale:
+            raise RuntimeError("nhdmrg_generalized: the lowest eigenvalue "
+                    "of A is %g, so A is not positive definite"%a_min)
+        if a_min<NEARLY_SINGULAR*a_scale:
+            import warnings
+            warnings.warn("nhdmrg_generalized: A is nearly singular, its "
+                    "lowest eigenvalue is %g, so a lower level can be "
+                    "missed; compare with mode='ED' on a small chain"%a_min,
+                    RuntimeWarning,stacklevel=3)
         low = nhpencil.lower_pair(self,H,A,below,
                 lambda l: rscale+abs(l-shift)*a_scale,
                 _max_abs_coef(H.to_terms()),a_mean)

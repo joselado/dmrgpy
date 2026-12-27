@@ -259,3 +259,16 @@ def test_evolution_that_the_bond_dimension_cuts_warns(version):
         assert log["converged"] == (off < 1e-3) == (maxm == 16)
         assert log["converged"] or any(
             issubclass(w.category, EvolutionWarning) for w in seen)
+
+
+@pytest.mark.parametrize("itensor_version", [3, "python"])
+def test_a_metric_that_is_not_positive_is_refused(itensor_version):
+    """A = Sz_0 + 1/2 has a kernel, and the levels found for it were often not
+    the lowest ones"""
+    from dmrgpy import spinchain
+    sc = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=itensor_version)
+    h = sum(sc.Sx[i]*sc.Sx[i+1] + 0.6*sc.Sz[i]*sc.Sz[i+1] for i in range(3))
+    sc.set_hamiltonian(h + 0.3j*sc.Sz[1] + 0.4*sum(sc.Sx))
+    sc.maxm, sc.nsweeps = 20, 8
+    with pytest.raises(RuntimeError):
+        sc.gs_energy_generalized(sc.Sz[0] + 0.5)
