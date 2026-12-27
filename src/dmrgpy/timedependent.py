@@ -770,15 +770,20 @@ class StartExpansion(object):
         return wf
 
 
-def expansion_operator(self,h,wf):
-    """h - <h> on the session state wf, as the MPO of an expansion: a large
-    constant in h hides the new directions of h|wf> below the cutoff"""
+def _without_average(self,h,wf):
+    """(MPO of h - <h>, <h>) on the session state wf"""
     from . import mps
     state = mps.MPS(self,cpp_handle=wf)
     norm2 = state.dot(state).real
-    if not norm2>0.0: return self.toMPO(h).cpp_handle
-    return self.toMPO(h - complex(self.toMPO(h).aMb(state,state))/norm2
-                      ).cpp_handle
+    if not norm2>0.0: return self.toMPO(h).cpp_handle,0.0
+    e = complex(self.toMPO(h).aMb(state,state))/norm2
+    return self.toMPO(h - e).cpp_handle,e
+
+
+def expansion_operator(self,h,wf):
+    """h - <h> on the session state wf, as the MPO of an expansion: a large
+    constant in h hides the new directions of h|wf> below the cutoff"""
+    return _without_average(self,h,wf)[0]
 
 
 def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route,one_site=None):
@@ -1151,9 +1156,12 @@ def _evolve_driven(self,h,wf,nt,dt,read):
     """(values, final wf) of nt steps under a Hamiltonian h(t) from the
     session state wf, with read(wf) before each step. Step k is one step of
     the integrator of self.tevol_method under h((k+1/2)dt), the midpoint rule,
-    whose error is of order dt^2 as that of the integrators."""
+    whose error is of order dt^2 as that of the integrators. The numbers that
+    are taken out of h(t), <h> before a TDVP step and an h(t) that is a
+    constant, are a phase of the final state."""
     from .groundstate import coefficient_scale
     values,norm0 = [],_mps_norm(self._session,wf)
+    phase = 0.0 # the time integral of these numbers
     st = _SplitState(wf,norm0,+1,None,[])
     one = multioperator.identity()
     # whether the steps are Taylor steps of Hermitian operators, whose loss of
@@ -1162,8 +1170,11 @@ def _evolve_driven(self,h,wf,nt,dt,read):
     for k in range(int(nt)):
         values.append(read(st.psi))
         hk = symbolic(h((k+0.5)*dt))
-        if multioperator.isnumber(hk) or coefficient_scale(hk)[0]==0.:
-            st.k += 1 # a constant changes the phase only
+        if multioperator.isnumber(hk): size,const = 0.,complex(hk)
+        else: size,const = coefficient_scale(hk)
+        if size==0.: # a constant changes the phase only
+            phase += dt*const.real
+            st.k += 1
             continue
         if self.itensor_version in (3,"python") and \
                 self.tevol_method not in ("TEBD","MPO") \
@@ -1177,7 +1188,8 @@ def _evolve_driven(self,h,wf,nt,dt,read):
                     start.low,start.next = st.start.low,st.start.next
                     start.failed = st.start.failed
                 st.start = start
-            K = expansion_operator(self,hk,st.psi)
+            K,e = _without_average(self,hk,st.psi)
+            phase += dt*complex(e).real
             _split_stepper(self,K,dt,hk)(st)
         else:
             st.psi = _evolve_session(self,hk,st.psi,1,dt,one,
@@ -1190,6 +1202,8 @@ def _evolve_driven(self,h,wf,nt,dt,read):
     if taylor and norm0 > 0.0:
         _check_taylor_drift(self,
                 (_mps_norm(self._session,st.psi)/norm0)**2-1.0,dt,5)
+    if phase!=0.0:
+        st.psi = self._session.scale_mps(st.psi,complex(np.exp(-1j*phase)))
     return values,st.psi
 
 

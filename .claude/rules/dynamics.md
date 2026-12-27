@@ -131,6 +131,10 @@ below.
   (`test_audit_2026_12_23_sectors14.py::test_strong_loss_in_real_time`,
   `test_audit_2026_12_23_cpp10.py::test_strong_loss_in_real_time`,
   `::test_biorthogonal_evolution_with_loss`).
+- `timedependent._evolve_driven` adds up the numbers it takes out of h(t),
+  <h> before a TDVP step and an h(t) that is a constant, and puts them back as
+  the phase of the final state, which `return_wf=True` returns
+  (`test_audit_2026_12_27_time.py::test_the_phase_of_the_state_after_a_drive`).
 - `tevol_method="AUTO"` goes straight to TDVP on v3 in a conserved sector,
   since `tebd.h` has no gates on quantum-number indices; `"TEBD"` by name
   takes TDVP there too, with a warning, since 2026-12-27
