@@ -16,30 +16,20 @@ function conj_mps(psi)
 end
 
 function applyoperator(sites,A,psi0,maxdim,cutoff; alg = "densitymatrix")
-	iden_op = identity_mpo(sites) # identity operator
-	psi1 = contract(A,psi0,maxdim=maxdim,cutoff=cutoff,alg = alg)
-	psi1 = contract(iden_op,psi1,maxdim=maxdim,alg = alg) # this fixes a bug
-	return psi1
+	# one contraction, truncated once at cutoff. It was followed by one with
+	# the identity, to remove a prime, whose own cutoff was the 1e-13 of
+	# contract(): the thermal averages of a non-Hermitian chain, which ask for
+	# 1e-16, came out wrong
+	return apply_op(A,psi0,maxdim,cutoff;alg=alg)
 end
 
 
 function apply_op(A,psi0,maxdim,cutoff;alg="densitymatrix")
-	# Deliberately apply() rather than this file's own applyoperator():
-	# applyoperator() does contract(A,psi0) *plus* a second contraction
-	# against an identity MPO ("this fixes a bug" -- a Site/Link-index
-	# priming issue, see applyoperator()'s and tdvp.jl's apply_clean()'s
-	# own notes), i.e. two truncated MPO-MPS contractions per call.
-	# apply() is ITensorMPS's own higher-level MPO-application function
-	# (the thing applyoperator()'s contract() is the lower-level
-	# primitive for) and needs only one -- confirmed correctness-safe and
-	# cheaper (measured directly on a 30-site Heisenberg chain, warm: the
-	# KPM dynamical correlator went from ~34.5s to ~28.4s, ~18% faster).
-	# Shared by kpm.jl's Chebyshev recursion (no orthogonality
-	# requirement -- its output only ever feeds more apply_op()/inner()/
-	# summps() calls) and tdvp.jl's apply_clean() (which additionally
-	# orthogonalizes its result, since tdvp()/dmrg() require a
-	# well-defined orthogonality center on their input) -- one primitive
-	# instead of two independently-written near-duplicates.
+	# apply() contracts and removes the prime of the site and link indices
+	# in one step, truncated once. Shared by applyoperator, by kpm.jl's
+	# Chebyshev recursion and by tdvp.jl's apply_clean(), which also
+	# orthogonalizes the result, since tdvp() and dmrg() need an
+	# orthogonality center on their input.
 	# On QN sites a result that is zero to rounding, such as (H-E) on an
 	# eigenstate, has a density matrix without blocks, and "densitymatrix"
 	# raises: apply_qn (sites_qn.jl) takes it.
