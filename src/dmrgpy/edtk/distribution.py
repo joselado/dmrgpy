@@ -84,7 +84,7 @@ def distribution_moments(self,X=None,wf=None,T=0.,scale=None,delta=1e-1,
     extrapolate = getattr(self,"kpm_extrapolate",False)
     if extrapolate: delta = delta*self.kpm_extrapolate_factor
     scale,shift = _band_window(X,scale,delta)
-    n = int(3*scale/delta) # number of polynomials, that of DMRG
+    n = kpm.polynomials_of_distribution(scale,delta)
     A,B = [None if O is None else self.get_operator(O) for O in (A,B)]
     M = X/scale
     if shift!=0.:
@@ -150,7 +150,7 @@ def distribution_kpm(self,X,xs=None,kernel="jackson",hodc_order=6,
     if getattr(self,"kpm_extrapolate",False): # the grid of those computed
         n = int(n/self.kpm_extrapolate_factor)
     x,y = kpm.profile_of_moments(mus,scale=scale,x=xs,npol=n,kernel=kernel,
-            hodc_order=hodc_order,hodc_eta=hodc_eta)
+            hodc_order=hodc_order,hodc_eta=hodc_eta,cut=0.99) # as on DMRG
     return x + shift*scale,y
 
 

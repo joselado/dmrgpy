@@ -618,11 +618,19 @@ def polynomials_for_broadening(half_width,delta,n_scale=1,nmin=16):
     return max(int(nmin),npol*n_scale)
 
 
+def polynomials_of_distribution(scale,delta):
+  """The number of moments of get_distribution, 3*scale/delta. The scale comes
+  from two band edges with an error of the eigensolver, so an integer is not
+  cut to the one below it, which moved the curve by 1/n from call to call."""
+  return int(3*scale/delta*(1.+1e-6))
+
+
 def profile_of_moments(mus,scale=10.,x=None,npol=None,kernel="jackson",
-        hodc_order=6,hodc_eta=None):
+        hodc_order=6,hodc_eta=None,cut=0.95):
   """(x, y), the density <vj|delta(E-m)|vi> from the moments of
-  get_moments_vivj(m/scale,vi,vj), on a grid spanning [-0.95,0.95]*scale
-  or at the energies x if given. npol sets the grid, by default the number
+  get_moments_vivj(m/scale,vi,vj), on a grid spanning [-cut,cut]*scale
+  or at the energies x if given, where it is zero outside of that interval.
+  npol sets the grid, by default the number
   of moments. kernel, hodc_order and hodc_eta are those of generate_profile,
   with hodc_eta in the rescaled units of m/scale."""
   mus = np.asarray(mus)
@@ -630,21 +638,21 @@ def profile_of_moments(mus,scale=10.,x=None,npol=None,kernel="jackson",
               hodc_eta=hodc_eta)
   if x is None:
     if npol is None: npol = len(mus)
-    xs = np.linspace(-1.0,1.0,npol*10,endpoint=True)*0.95 # energies
+    xs = np.linspace(-1.0,1.0,npol*10,endpoint=True)*cut # energies
     ysr,ysi = generate_profile_pair(mus.real,mus.imag,xs,**opts)
     return scale*xs,(ysr + 1j*ysi)/scale
   # Evaluate the Chebyshev reconstruction directly at the caller's
   # requested frequencies instead of building a dense npol*10-point
-  # grid (spanning the full [-0.95,0.95]*scale domain, regardless of
+  # grid (spanning the full [-cut,cut]*scale domain, regardless of
   # how few/localized the requested points are) and interpolating
   # down to `x` afterwards -- for the common case (x has a few
   # hundred/thousand points, npol in the thousands) this used to be
   # the dominant cost of the whole KPM dynamical correlator. Points
-  # outside the KPM-valid domain [-0.95,0.95]*scale are set to 0,
+  # outside the KPM-valid domain [-cut,cut]*scale are set to 0,
   # matching the previous interp1d(...,fill_value=0.0) behavior.
   x = np.asarray(x,dtype=float)
   xr = x/scale
-  valid = np.abs(xr)<=0.95
+  valid = np.abs(xr)<=cut
   yout = np.zeros(x.shape,dtype=np.complex128)
   if np.any(valid):
     ysr,ysi = generate_profile_pair(mus.real,mus.imag,xr[valid],**opts)

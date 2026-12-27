@@ -518,7 +518,7 @@ def general_kpm_moments(self,X=None,A=None,B=None,
     # extrapolate
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
     X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta,scale=scale)
-    num_p = int(3*scale/delta) # number of polynomials
+    num_p = kpm.polynomials_of_distribution(scale,delta)
     if wf is None: wf = self.get_gs() # no wavefunction provided
     # compute the wavefunctions; on julia_live as A*wf, the MPO product
     # mpsjulialive's MPS supports, rather than the session's applyoperator
@@ -694,7 +694,7 @@ def kpm_moments_wfa_wfb(self,X=None,wfa=None,wfb=None,
     # extrapolate
     if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
     X,scale,shift = scale_operator(self,X,a=a,b=b,delta=delta,scale=scale)
-    num_p = int(3*scale/delta) # number of polynomials
+    num_p = kpm.polynomials_of_distribution(scale,delta)
     if wfa is None or wfb is None:
         raise TypeError("Wavefunctions must be provided (wfa= and wfb=)")
     mus = general_kpm_moments_cpp_ext(self,X,wfa,wfb,num_p,False)[:num_p]
