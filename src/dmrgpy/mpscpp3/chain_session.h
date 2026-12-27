@@ -3283,12 +3283,14 @@ class Chain
     // bond expansion (cbe.h's tdvp_cbe_step), as pyitensor/chain.py's
     // quench_tdvp_cbe()/evolve_and_measure_tdvp_cbe(). The bond grows at
     // every step, up to maxm, unlike TDVP_GSE, which expands only during
-    // its first tdvp_gse_sweeps steps. Dense indices only (cbe.h).
+    // its first tdvp_gse_sweeps steps. Dense indices only (cbe.h): in a
+    // conserved sector the two-site step runs, and Python warns
+    // (timedependent.check_tevol_method).
     MPS
     tdvp_cbe_step(MPO const& H, MPS psi, Cplx dt) const
         {
         require_sites(H,psi,"tdvp_cbe_step");
-        reject_sector("tevol_method='TDVP_CBE'");
+        if (has_sector_) return tdvp_step(H,psi,dt);
         cbe::tdvp_cbe_step(psi,H,dt,cutoff_,maxm_,cbe_delta_,50,true,
                            cbe::mpo_is_hermitian(H));
         return psi;
@@ -3312,7 +3314,7 @@ class Chain
                     std::vector<MOTerm> const& terms_j,
                     int nt, double dt)
         {
-        reject_sector("tevol_method='TDVP_CBE'");
+        if (has_sector_) return quench_tdvp(terms_h,terms_i,terms_j,nt,dt);
         if (!have_wf0_) gs_energy();
         auto H = mpo_from_terms(terms_h);
         auto args = Args("Cutoff",cutoff_,"MaxDim",maxm_);
@@ -3350,7 +3352,7 @@ class Chain
                                 std::vector<MOTerm> const& terms_op,
                                 MPS const& wf, int nt, double dt)
         {
-        reject_sector("tevol_method='TDVP_CBE'");
+        if (has_sector_) return evolve_and_measure_tdvp(terms_h,terms_op,wf,nt,dt);
         require_sites(wf,"evolve_and_measure_tdvp_cbe");
         auto H = mpo_from_terms(terms_h);
         auto A = mpo_from_terms(terms_op);

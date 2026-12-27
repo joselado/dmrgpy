@@ -101,7 +101,10 @@ from .tensor import ITensor
 # a genuinely small term does not.
 _COMBINE_TOL = 1e-12
 _ELEMENT_TOL = 1e-12  # "this matrix element is nonzero", as in op_charge()
-MAX_XY_FACTORS = 4  # 2^4 = 16 expanded terms worst case, as in mo_terms.h
+# 2^4 = 16 expanded strings; a term with more takes reduce_spin_terms, which
+# leaves the factors of electrons as they are (as in mo_terms.h)
+MAX_XY_FACTORS = 4
+MAX_XY_ELECTRONS = 16
 # A Schmidt value of the start state below this, relative to the largest of
 # its bond, is a zero of the factorization (sector_mps).
 _START_ZERO = 1e-14
@@ -147,6 +150,12 @@ def expand_xy_terms(sites, terms):
     clock operators, where "Sy" is not a spin ladder operator in the first
     place), pass through verbatim.
     """
+    from ..multioperatortk.charge import _crowded, reduce_spin_terms
+    terms = list(terms)
+    if any(_crowded(sites, factors) for _, factors in terms):
+        # every spin site as one matrix, so that equal operators of any
+        # length are spelled the same
+        terms = reduce_spin_terms(sites, terms)
     out = []
     for coef, factors in terms:
         factors = list(factors)
@@ -155,11 +164,11 @@ def expand_xy_terms(sites, terms):
         if not xy_pos:
             out.append((complex(coef), list(factors)))
             continue
-        if len(xy_pos) > MAX_XY_FACTORS:
+        if len(xy_pos) > MAX_XY_ELECTRONS:
             raise ValueError(
-                "conserved-sector mode: a term carries %d Sx/Sy factors, more "
-                "than the %d this expansion supports -- write it with S+/S- "
-                "instead" % (len(xy_pos), MAX_XY_FACTORS))
+                "conserved-sector mode: a term carries %d Sx/Sy factors of "
+                "electrons, more than the %d this expansion supports -- write "
+                "it with S+/S- instead" % (len(xy_pos), MAX_XY_ELECTRONS))
         for mask in range(1 << len(xy_pos)):
             c = complex(coef)
             new = list(factors)

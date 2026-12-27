@@ -8541,7 +8541,10 @@ on ED). `mode="ED", submode="ED"` is the exception, since it averages over the
 ground level: its initial states are the levels of the sector below `dex`, or
 the thermal ensemble of the sector at T>0, and its final states those of the
 full space (`sectorpair._lehmann_ed`). A state given with `set_gs()` is
-measured alone. `EDchain.level_blocks()` says which levels the average runs
+measured alone. `submode="EX"` of a given state, or at T>0 for a pair that leaves
+the sector, takes its states from the chain with no sector too
+(`sectorpair.lowest_states`): the final states are the `nex` lowest ones
+above the state, and a warning names `nex` when they miss weight. `EDchain.level_blocks()` says which levels the average runs
 over, or None for a given state; on a `Spinon_Chain` they are those of P H P.
 On `"python"` the block routes of 4.17 find the charge again by
 themselves.

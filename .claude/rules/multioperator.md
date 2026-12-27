@@ -65,7 +65,8 @@ its own "dagger". See `docs/development.md` 4.2a,
   what cancels between terms cancels exactly
   (`::test_charge_components_of_a_long_product`,
   `::test_charge_of_a_sum_whose_long_terms_do_not_conserve`). A DMRG session in
-  a sector still refuses such a term.
+  a sector does the same (`mo_terms.h`, `pyitensor/sector.py`,
+  `test_holes_2026_12_27_sector.py::test_long_products_of_spins_in_a_sector`).
 - In a sector an operator of `toMPO()` that changes the charge has no MPO, only
   its recipe, and a product or a sum with it is built from all the terms of the
   whole recipe when it is read (`staticoperator._build`). Do NOT refuse it when

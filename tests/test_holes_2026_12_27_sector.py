@@ -252,6 +252,28 @@ def test_parities_of_an_ising_chain(version, field):
 
 # -- long products of Sx and Sy ----------------------------------------------
 
+@pytest.mark.parametrize("version", BACKENDS)
+def test_long_products_of_spins_in_a_sector(version):
+    """(S_i.S_j)^3 of spins 3/2 holds up to six factors Sx and Sy"""
+    ds = [4, 3, 4]
+    fc = spinchain.Spin_Chain(["S=3/2", "S=1", "S=3/2"],
+                              itensor_version=version)
+    D = Dense([("s", d) for d in ds])
+    H, h = 0, 0
+    for (i, j), (a, b) in (((0, 1), (.3, .2)), ((1, 2), (-.5, .1))):
+        X = fc.Sx[i]*fc.Sx[j] + fc.Sy[i]*fc.Sy[j] + fc.Sz[i]*fc.Sz[j]
+        flip = D.at(i, spin(ds[i])[1])@D.at(j, spin(ds[j])[1].T)
+        x = (flip + flip.T)/2 \
+            + D.at(i, spin(ds[i])[0])@D.at(j, spin(ds[j])[0])
+        H = H + X + a*X*X + b*X*X*X
+        h = h + x + a*x@x + b*x@x@x
+    for sz in (0, 4):
+        assert solve(fc, H, dict(Sz=sz)) == pytest.approx(
+            la.eigvalsh(D.block(h, dict(Sz=sz)))[0], abs=1e-6)
+
+
+# -- the moments of Sx in a sector of Sz -------------------------------------
+
 @pytest.mark.parametrize("mode,version", SOLVERS)
 def test_moments_of_a_pair_of_two_charges(mode, version):
     """<Sx_1 T_k(H) Sx_2> of a chain in a field: the sectors above and below
@@ -286,3 +308,70 @@ def test_moments_of_a_pair_of_two_charges(mode, version):
 
 
 # -- one-site sweeps in a sector ---------------------------------------------
+
+def test_bond_expansion_in_a_sector():
+    """dmrg_method="CBE" and tevol_method="TDVP_CBE" with three fermions on
+    twelve sites, and a quench of the first site"""
+    n = 12
+    for version in BACKENDS:
+        fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+        t = [np.exp(.2j*i) for i in range(n - 1)]
+        H = sum(t[i]*fc.Cdag[i]*fc.C[i+1] for i in range(n - 1))
+        H = H + H.get_dagger() + sum(.3*(-1)**i*fc.N[i] for i in range(n))
+        h = np.diag(t, 1) + np.diag(np.conj(t), -1) \
+            + np.diag(.3*(-1.)**np.arange(n))
+        fc.dmrg_method, fc.tevol_method = "CBE", "TDVP_CBE"
+        nt, dt = 11, .1
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            e = solve(fc, H, dict(Nf=3))
+            _, n1 = timedependent.evolve_and_measure(
+                fc, operator=fc.N[1], nt=nt, dt=dt, h=H + 2*fc.N[0])
+        levels, orb = la.eigh(h)
+        assert e == pytest.approx(levels[:3].sum(), abs=1e-6)
+        h[0, 0] += 2
+        exact = [(np.abs(la.expm(-1j*k*dt*h)[1]@orb[:, :3])**2).sum()
+                 for k in range(nt)]
+        assert np.abs(np.real(n1) - exact).max() < 1e-4
+
+
+# -- resolvents in a sector ---------------------------------------------------
+
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_lowest_states_seen_from_an_excited_state(mode, version):
+    """<C_1 ... Cdag_1> with submode="EX" from the first excited state of
+    three fermions on six sites, and at T > 0 from all of them"""
+    n = 6
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    H = sum(np.exp(.3j*i)*fc.Cdag[i]*fc.C[i+1] for i in range(n - 1))
+    H = H + H.get_dagger() + sum(.2*i*fc.N[i] for i in range(n)) \
+        + 1.5*sum(fc.N[i]*fc.N[i+1] for i in range(n - 1))
+    fc.set_hamiltonian(H)
+    D = Dense(["u"]*n)
+    c = [D.lower(i) for i in range(n)]
+    h = sum(np.exp(.3j*i)*c[i].T@c[i+1] for i in range(n - 1))
+    h = h + h.conj().T + sum(.2*i*c[i].T@c[i] for i in range(n)) \
+        + 1.5*sum(c[i].T@c[i]@c[i+1].T@c[i+1] for i in range(n - 1))
+    fc.set_conserved_sector(Nf=3)
+    q3, q4 = D.q["Nf"] == 3, D.q["Nf"] == 4
+    e3, v3 = la.eigh(h[np.ix_(q3, q3)])
+    e4, v4 = la.eigh(h[np.ix_(q4, q4)])
+    w = np.abs(v4.conj().T@c[1].T[np.ix_(q4, q3)]@v3)**2
+    es, delta = np.linspace(-2, 6, 40), .2
+
+    def exact(p):
+        return sum(p[a]*w[b, a]*delta/np.pi/((es - e4[b] + e3[a])**2
+                                             + delta**2)
+                   for a in range(len(p)) for b in range(len(e4)))
+    kw = dict(name=(fc.C[1], fc.Cdag[1]), submode="EX", mode=mode, es=es,
+              delta=delta, nex=20)
+    if mode == "ED" or version == "python":  # 20 states of 20
+        p = np.exp(-(e3 - e3[0])/.8)
+        _, y = fc.get_dynamical_correlator(T=.8, **kw)
+        assert np.abs(y - exact(p/p.sum())).max() < 1e-4
+    fc.set_gs(fc.get_excited_states(n=2, mode=mode)[1][1])
+    _, y = fc.get_dynamical_correlator(**kw)
+    assert np.abs(y - exact([0., 1.])).max() < 1e-4
+
+
+# -- the charge gap in a sector of several charges ---------------------------

@@ -679,7 +679,8 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     if submode == "EX": # the lowest states of the chain itself
         from . import dcex, sectorpair
         if sectorpair.changes_charge(self, (A, B)):
-            sectorpair._refuse_ex()
+            return sectorpair.lowest_states(self, "DMRG", (A, B), T=T,
+                                            **kwargs)
         return dcex.thermal_correlator(self, (A, B), T, **kwargs)
     chain = difference_chain(self, T)
     out = chain.get_dynamical_correlator(

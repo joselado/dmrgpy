@@ -1,5 +1,6 @@
 from __future__ import print_function
 from . import operatornames
+import warnings
 import numpy as np
 from .multioperatortk.staticoperator import symbolic
 from . import multioperator
@@ -63,6 +64,12 @@ def check_tevol_method(self):
     if self.tevol_method=="TDVP_CBE":
         from .groundstate import require_cbe_session
         require_cbe_session(self,"tevol_method='TDVP_CBE'")
+        if self.itensor_version==3 and self.conserved_sector:
+            # cbe.h has dense indices only; the session takes this step too
+            warnings.warn("tevol_method=\"TDVP_CBE\" of itensor_version=3 "
+                "has no version with quantum numbers: two-site TDVP evolves "
+                "the state in the sector %s (tevol_method=\"TDVP\")"
+                %(dict(self.conserved_sector),),RuntimeWarning,stacklevel=3)
 
 
 def _is_tebd_nn_error(exc):

@@ -88,7 +88,7 @@ def check_dmrg_method(self):
 
     "CBE" (one-site DMRG with controlled bond expansion) exists on
     itensor_version="python" (pyitensor/cbe.py), 3 (mpscpp3/cbe.h,
-    dense indices only, so not in a conserved sector) and julia_live
+    dense indices only, see _sector_method for a sector) and julia_live
     (mpsjulialive/cbe.jl, dense indices too). v2 has no such solver, and quietly running their two-site DMRG, or the
     ED fallback of a missing extension, would answer a different question
     than the one asked (docs/development.md 4.10), so the request raises
@@ -1366,7 +1366,21 @@ def _session_parameters(self):
     # working on a v3 extension built before cbe.h; check_dmrg_method has
     # refused "CBE" on such a build
     if self.itensor_version in CBE_BACKENDS and hasattr(self._session,"set_dmrg_method"):
-        self._session.set_dmrg_method(self.dmrg_method,self.cbe_delta)
+        self._session.set_dmrg_method(_sector_method(self),self.cbe_delta)
+
+
+def _sector_method(self,warn=False):
+    """The ground-state solver of the session. The CBE of v3 has dense
+    indices only, so in a conserved sector two-site DMRG runs there, whose
+    space of a bond holds that of CBE; warn says so, at the solve."""
+    if self.dmrg_method!="CBE" or self.itensor_version!=3 or \
+            not self.conserved_sector:
+        return self.dmrg_method
+    if warn: warnings.warn("dmrg_method=\"CBE\" of itensor_version=3 has no version "
+            "with quantum numbers: two-site DMRG solves the sector %s "
+            "(dmrg_method=\"TWO_SITE\", the same at a higher cost)"
+            %(dict(self.conserved_sector),),RuntimeWarning,stacklevel=3)
+    return "TWO_SITE"
 
 
 def _on_session(self):
@@ -1800,6 +1814,7 @@ def gs_energy_single(self,wf0=None,reconverge=None,maxde=None,maxdepth=5):
         if (mode is None and reconverge is not True
                 and generalized_state(self) and _warm_start(self) is None):
             self._session.clear_wavefunction() # no start for H, see above
+        if not skip: _sector_method(self,warn=True)
         out = self._session.gs_energy(skip_dmrg=skip)
         self.e0 = out # store ground state energy
         self.sites_from_file = True

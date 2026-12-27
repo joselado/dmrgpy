@@ -7918,8 +7918,17 @@ the spin does not reach.
   other charge. It raised an error for the XYZ chain and for a Jaynes-Cummings
   chain. The parity of the ground state is read by one contraction of the state,
   so the limit on the length of a spin-1 or boson chain is gone there.
+- A Hamiltonian or an operator with more than four factors $S^x$ or $S^y$ in one
+  term, such as $(S_i\cdot S_j)^3$, is taken in a sector on v3 and `"python"`. It
+  raised an error.
 - `get_dynamical_correlator_moments` in a sector takes a pair with parts of
   different charge, such as $S^x_i$ and $S^x_j$ at fixed `Sz`. The parts share one
   window, that of all the sectors they reach. It raised an error.
+- `dmrg_method="CBE"` and `tevol_method="TDVP_CBE"` in a sector on v3 run the
+  two-site method, with a warning. They raised an error.
+- `submode="EX"` in a sector takes a pair that changes the charge from a state
+  given with `wf0=` or `set_gs()`, and at T > 0. It sums over the `nex` lowest
+  states of every sector that the pair reaches, and warns when they hold less than
+  0.9 of the weight. It raised an error.
 - `Mixed_Spin_Fermion_Chain` takes boson sites, `"B"` or `"B6"`, on v3, `"python"`
   and ED, for Holstein and similar models. It raised an error for the label.
