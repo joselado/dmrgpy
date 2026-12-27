@@ -59,7 +59,8 @@ def get_boson_site(dim):
                 "dim": dim,
                 "_states": {str(k): k + 1 for k in range(dim)},
                 "_QN": {"Nb": tuple(range(dim))},
-                "_MODQN": {"Pb": (2, tuple(k % 2 for k in range(dim)))},
+                "_MODQN": {"Pb": (2, tuple(k % 2 for k in range(dim))),
+                           "Nexc": (0, tuple(range(dim)))},
                 "_OPS": _boson_ops(dim),
             },
         )

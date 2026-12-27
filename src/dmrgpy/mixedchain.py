@@ -13,9 +13,18 @@ def is_fermion_label(label):
     return label in _fermion_labels
 
 
+def boson_levels(label):
+    """The levels of a mode "B" (4) or "B6" (6), None for another label"""
+    if label=="B": return 4 # as on SpinBoson_Chain
+    if isinstance(label,str) and label[:1]=="B" and label[1:].isdigit() \
+            and 2<=int(label[1:])<=99: return int(label[1:])
+    return None
+
+
 def get_site_label(label):
-    """Classify a mixed-chain site label as "spin" or "fermion" """
+    """Classify a mixed-chain site label as "spin", "fermion" or "boson" """
     if is_fermion_label(label): return "fermion"
+    elif boson_levels(label) is not None: return "boson"
     elif label in label2site: return "spin"
     else: raise ValueError("Unrecognized mixed-chain site label "+str(label))
 
@@ -30,8 +39,9 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
     fermionchain.Spinful_Fermionic_Chain/spinfermionchain.py).
 
     `sitesin` is a list with one entry per logical location, each either
-    a spin label recognized by spinchain.label2site ("1/2","1","3/2",...)
-    or a fermion marker ("F"/"f"/"fermion"). A fermion location is built,
+    a spin label recognized by spinchain.label2site ("1/2","1","3/2",...),
+    a fermion marker ("F"/"f"/"fermion") or a boson mode ("B" with 4 levels,
+    "B6" with 6), for electrons or spins coupled to phonons or photons. A fermion location is built,
     exactly like fermionchain.Spinful_Fermionic_Chain, as a pair of
     physical spinless-fermion (type-code 0) sites for the up/down
     channels; a spin label is a single physical site of the
@@ -50,6 +60,10 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
     Cdagdn/Nup/Ndn/Ntot/Delta) are only meaningful at fermion locations
     and are set to the literal int 0 at spin locations (same masking
     pattern bosonchain.py::SpinBoson_Chain uses for its boson/spin mix).
+    With a boson location the chain has N, A, Adag and the quadratures
+    X = A + Adag and P = i(Adag - A) too, zero at the other locations. The
+    Jordan-Wigner string is the identity on a boson, as on a spin. The
+    itensor_version is then 3 or "python".
 
     For itensor_version=3, a Jordan-Wigner string that has to cross a
     spin location (e.g. a hopping term between two fermion locations
@@ -84,7 +98,9 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
     Nf (_site_spins), and a spin site carries Sz, so Sz alone and Nf with
     Sz are sectors on every backend with sectors. Nf alone is a sector on
     itensor_version=3 and "python", where a spin site takes the charge
-    zero, and on mode="ED"; julia_live refuses it.
+    zero, and on mode="ED"; julia_live refuses it. With bosons Nb is a
+    sector too, and so are the number of excitations Nexc and its parity Pb
+    (SpinBoson_Chain; an up electron counts as one excitation).
 
     The Hamiltonian is built directly from
     Cup/Cdagup/Cdn/Cdagdn/Nup/Ndn/Ntot/Delta and Sx/Sy/Sz, as
@@ -104,6 +120,10 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
                     "site and hard-aborts the process (see this class's "
                     "docstring)")
         kinds = [get_site_label(s) for s in sitesin]
+        if "boson" in kinds and itensor_version=="julia_live":
+            raise NotImplementedError("Mixed_Spin_Fermion_Chain with boson "
+                    "locations runs on itensor_version 3 and \"python\" and "
+                    "with mode=\"ED\", not on \"julia_live\"")
         phys_types = [] # flat physical type-code list
         phys_index = [] # per logical location: int (spin) or (up,dn) tuple (fermion)
         for label, kind in zip(sitesin, kinds):
@@ -112,12 +132,15 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
                 phys_types.append(0)
                 phys_types.append(0)
                 phys_index.append((up, up+1))
+            elif kind=="boson": # type code 100 + the number of levels
+                phys_index.append(len(phys_types))
+                phys_types.append(100+boson_levels(label))
             else: # spin
                 i = len(phys_types)
                 phys_types.append(label2site[label])
                 phys_index.append(i)
         Many_Body_Chain.__init__(self, phys_types, **kwargs)
-        self.kind = kinds # "spin" or "fermion" per logical location
+        self.kind = kinds # "spin", "fermion" or "boson" per location
         self.phys_index = phys_index
         # orbitals per logical location, for the one-sweep correlators
         self.site_cells = tuple(2 if k=="fermion" else 1 for k in kinds)
@@ -154,6 +177,9 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
                 self.Sx[loc] = self.get_operator("Sx",i)
                 self.Sy[loc] = self.get_operator("Sy",i)
                 self.Sz[loc] = self.get_operator("Sz",i)
+            elif kinds[loc]=="boson":
+                self.Sx[loc],self.Sy[loc],self.Sz[loc] = [0*self.Id
+                                                          for _ in range(3)]
             else: # fermion
                 up,dn = phys_index[loc]
                 self.Cup[loc] = Cp[up]
@@ -168,6 +194,10 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
                 self.Sy[loc] = -0.5*1j*Cdagp[up]*Cp[dn] + 1j*0.5*Cdagp[dn]*Cp[up]
                 self.Sz[loc] = 0.5*Np[up] - 0.5*Np[dn]
         self.Si = [self.Sx, self.Sy, self.Sz]
+        if "boson" in kinds:
+            for name in ("N","A","Adag","X","P"):
+                setattr(self,name,[self.get_operator(name,p) if k=="boson"
+                        else 0*self.Id for k,p in zip(kinds,phys_index)])
         # up and down of each fermion location, the default operators of the
         # correlation matrices (fermionchain.electron_modes)
         up_dn = lambda up,dn: [o for k in range(n) if kinds[k]=="fermion"
@@ -220,6 +250,11 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
         up and 2k+1 the down electron of the fermion location k"""
         from .fermionchain import get_gr
         return get_gr(self,**kwargs)
+    def setup_julia(self,**kwargs):
+        if "boson" in self.kind:
+            raise NotImplementedError("Mixed_Spin_Fermion_Chain with boson "
+                    "locations does not run on \"julia_live\"")
+        return Many_Body_Chain.setup_julia(self,**kwargs)
     def setup_cpp(self,version=3):
         """Switch the C++ DMRG backend -- only version=3 is supported
         here (see this class's docstring)."""
@@ -243,13 +278,34 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
     def get_sector_charge_operators(self):
         """Total Sz in 2*Sz units (2 Sz on a spin site, Nup-Ndn on a fermion
         location) and, when the chain has a fermion location, the electron
-        number Nf. Both are diagonal in the ED product basis."""
+        number Nf. With a boson location also the boson number Nb and the
+        number of excitations Nexc. All are diagonal in the ED product
+        basis."""
         sz = 0*self.Id
         for loc in range(len(self.kind)):
             if self.kind[loc]=="spin": sz = sz + 2*self.Sz[loc]
-            else: sz = sz + self.Nup[loc] + (-1)*self.Ndn[loc]
-        out = {"Sz":sz}
+            elif self.kind[loc]=="fermion":
+                sz = sz + self.Nup[loc] + (-1)*self.Ndn[loc]
+        out = {"Sz":sz} if set(self.kind)!={"boson"} else dict()
         if "fermion" in self.kind: out["Nf"] = sum(self.Ntot)
+        if "boson" in self.kind:
+            out["Nb"] = sum(self.N)
+            if len(out)>1: out["Nexc"] = self._excitations()
+        return out
+    def _excitations(self):
+        """The bosons, the steps of every spin from its lowest state and the
+        up electrons"""
+        steps = sum(self.N)
+        for k,p in enumerate(self.phys_index):
+            if self.kind[k]=="fermion": steps = steps + self.Nup[k]
+            elif self.kind[k]=="spin":
+                steps = steps + self.Sz[k] + 0.5*(self.sites[p]-1)*self.Id
+        return steps
+    def get_modular_charge_operators(self):
+        """Pf and Ps as on every chain, and with a boson location the parity
+        Pb of the number of excitations"""
+        out = Many_Body_Chain.get_modular_charge_operators(self)
+        if "boson" in self.kind: out["Pb"] = (2,self._excitations())
         return out
     def _site_spins(self):
         """+1 and -1 on the up and down mode of every fermion location, 0

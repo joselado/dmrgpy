@@ -62,6 +62,7 @@ import numpy as np
 from . import backend as bk
 from .index import Index
 from .mpscontainer import _link_at
+from .sites.siteset import key_modulus
 from .svd import _truncate, thin_svd
 from .tensor import ITensor
 
@@ -177,9 +178,9 @@ class Grading:
     quantities in mixed radix, wide enough that sums and differences of
     labels stay distinct), so that grouping is a comparison of
     integers. A quantity defined modulo n (the parity Pf) is reduced to
-    0..n-1 in every label and key; it is the last digit of the key, so
-    that keys add up modulo key_mod (qndmrg.py), 0 with no such
-    quantity."""
+    0..n-1 in every label and key. These are the last digits of the key,
+    and keys add up modulo key_mod (qndmrg.py): 0 with no such quantity, an
+    integer with one and a siteset.KeyModulus with several."""
 
     def __init__(self, sites, sector):
         self.names = tuple(k for k, _ in sector)
@@ -195,15 +196,12 @@ class Grading:
         qmax = int(sum(np.max(np.abs(q)) for q in self.site_q)
                    + np.max(np.abs(self.target), initial=0))
         cyclic = [k for k in range(nq) if self.moduli[k]]
-        if len(cyclic) > 1:
-            raise NotImplementedError("a sector of two charges modulo n: %s"
-                                      % ", ".join(self.names))
         order = [k for k in range(nq) if not self.moduli[k]] + cyclic
         self._strides = np.zeros(nq, dtype=np.int64)
         self._order, self._base = order, 4*qmax + 3
         self._strides[order] = self._base**np.arange(nq, dtype=np.int64)
-        self.key_mod = (int(self._strides[cyclic[0]])*self.moduli[cyclic[0]]
-                        if cyclic else 0)
+        self.key_mod = key_modulus([(self._base, self.moduli[k])
+                                    for k in order])
         # the weight the last grade() removed, or would have (it refused)
         self.last_loss = 0.0
 

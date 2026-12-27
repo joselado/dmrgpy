@@ -242,7 +242,7 @@ this — the site-construction layer (`mpscppN/get_sites.h`'s
 already accepts an arbitrary, heterogeneous per-site type-code list.
 `bosonchain.py::SpinBoson_Chain` and `mixedchain.py::Mixed_Spin_Fermion_Chain`
 are the two model classes that build such a heterogeneous list directly
-(spin+boson and spin+spinful-fermion respectively), each following the
+(spin+boson, and spin+spinful-fermion+boson respectively), each following the
 same pattern: build every operator that could be meaningful at *any*
 site, then mask the invalid combinations to the literal int `0` per
 site. `Mixed_Spin_Fermion_Chain` represents a spinful-fermion location as
@@ -343,8 +343,9 @@ The ED object of `bosonchain.SpinBoson_Chain` is
 the matrices of `edtk/mixededchain.spin_matrices`. It has the cap of
 `BosonChain`, 10000 states, applied to the sector when one is set. The chain
 has `Nb` on its boson sites and `Sz` on its spin sites. Both together are a
-sector on ED and on DMRG. One of them alone is a sector on ED only, since a
-DMRG site set needs a charge on every site. A spin can also be written as a two-level boson
+sector on ED and on DMRG. One of them alone is a sector on ED, v3 and
+`"python"`, where the other sites take the charge zero, and not on
+`julia_live`, whose site set needs a charge on every site. A spin can also be written as a two-level boson
 site of a `Bosonic_Chain`, as `spin_boson_chain()` does (section 4.8e).
 
 ### 4.1b Infinite chains (`infinitechain.py`, `pyitensor/idmrg.py`)
@@ -3091,11 +3092,18 @@ Three pieces:
 **A charge modulo n.** With pairing H conserves the parity of the fermions
 only, and a parafermion chain only its clock charge modulo Z.
 `get_modular_charge_operators()` returns `{"Pf": (2, Nf)}` for every chain
-with a fermion number and `{"T": (Z, sum(N))}` for the parafermions, and
+with a fermion number and `{"T": (Z, sum(N))}` for the parafermions, the
+parity `Ps` of the steps of the spins and of the up electrons for every chain
+with `Sz`, and the parity `Pb` of the excitations for a chain with bosons. It
 stays apart from the additive list so that a reader of the latter never adds
-such a charge as an integer. A sector holds at most one of them, alone or
-next to additive ones, with a target in 0,...,n-1. `Pf` next to `Nf` is
-dropped when they agree and refused when they do not. The three
+such a charge as an integer. The number of excitations `Nexc` of a chain of
+spins and bosons adds up, so it is in the additive list, but it is asked for by
+name too: `charge.offered_qn_names` leaves it out, since `Nb` and `Sz` fix it.
+A sector holds any number of these charges next to the additive ones (four in
+all on v3, the size of a QN), with a target in 0,...,n-1.
+`charge.without_fixed` drops a charge that the others fix on every state, as
+`Nf` does with `Pf`, and raises ValueError when they disagree. It decides by
+the integer lattice of the charge differences of the site states. The three
 implementations:
 
 - On ED the charge table is the additive one, and `sector_states` lists the
@@ -3104,7 +3112,8 @@ implementations:
   every sum of charges goes through `siteset.wrap`. In `Grading` the charge
   modulo n is the last digit of the packed integer key, so that keys add
   modulo `Grading.key_mod`, and the block route (`qndmrg.py`) takes that
-  number as the `mod` of its layouts. The penalty is lambda (1-P), P the
+  number as the `mod` of its layouts. With several such charges `key_mod` is
+  a `siteset.KeyModulus`, which reduces every digit in `key % key_mod`. The penalty is lambda (1-P), P the
   projector (1/n) sum_j exp(2 pi i j (Q-q)/n), an MPO of bond n. A state in
   another sector costs lambda, as one unit away of an additive charge does.
   `extra_charge` compares the lattice of the moves of H with the kernel of
@@ -3112,15 +3121,18 @@ implementations:
   known to hold a further charge.
 - On v3 the site indices carry `QN({"Pf",q,-2})`, the label and the
   fermionic flag of ITensor's own fermion and electron sites, and
-  `QN({"T",q,n})`. ITensor reduces the sums itself. Only the choice of the
+  `QN({"T",q,n})`. A sector with `Ps`, `Nexc`, or `Pb` next to another charge
+  takes `named_index()` of `get_sites.h`, one block per run of site states
+  with equal charges, from the table `site_charge()`. ITensor reduces the sums itself. Only the choice of the
   start states (`sector_state_plan`, `sector_uniform_arrangements`) adds
   charges as integers, and takes them modulo n.
 
 `multioperatortk/charge.py` reduces the charges of operators the same way, so
 C and Cdag carry the same charge 1 of `Pf`. A new reader adds charges with
-`charge.shifted` or `siteset.wrap`, or refuses with `charge.refuse_modular`.
+`charge.shifted` or `siteset.wrap`.
 v2 and `julia_live` raise NotImplementedError. Pinned by
-`tests/test_holes_2026_12_26_sector.py`.
+`tests/test_holes_2026_12_26_sector.py` and
+`tests/test_holes_2026_12_27_sector.py`.
 
 The direct build *refuses* an operator that does not commute with the
 charge. The check is not term by term: `Sx[i]*Sx[j]` alone changes Sz and

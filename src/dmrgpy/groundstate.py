@@ -1326,9 +1326,10 @@ def _has_neutral_sites(self):
                                           modular_names_of_site)
     types = list(self.sites)
     # of every site on its own, the additive charges and those modulo n
-    return any(not (set(own)|set(modular_names_of_site(t)))
-               &set(self.conserved_sector) for own,t in
-               zip(offered_qn_names(types,self._site_spins()),types))
+    spins = self._site_spins()
+    return any(not (set(own)|set(modular_names_of_site(t,s)))
+               &set(self.conserved_sector) for own,t,s in
+               zip(offered_qn_names(types,spins),types,spins or [0]*len(types)))
 
 
 def sweep_noise(self):

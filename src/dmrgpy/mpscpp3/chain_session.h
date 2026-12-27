@@ -1283,10 +1283,9 @@ class Chain
         std::set<std::string> names;
         for (auto const& q : qns)
             {
-            if (q.first!="Nf" && q.first!="Sz" && q.first!="Nb"
-                && q.first!="Pf" && q.first!="T" && q.first!="Pb")
+            if (q.first!="Nf" && q.first!="Sz" && q.first!="Nb" && !is_named_charge(q.first))
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: unknown quantum "
-                      "number \"%s\" (known: Nf, Sz, Nb, Pf, T, Pb)",q.first));
+                      "number \"%s\" (known: Nf, Sz, Nb, Pf, T, Ps, Pb, Nexc)",q.first));
             if (!names.insert(q.first).second)
                 throw std::invalid_argument(tinyformat::format("Chain::set_conserved_sector: quantum number "
                       "\"%s\" given twice",q.first));
@@ -1307,14 +1306,17 @@ class Chain
         if (names.count("Pf") && names.count("Nf"))
             throw std::invalid_argument("Chain::set_conserved_sector: Nf fixes the "
                   "fermion parity Pf, so give Nf alone");
-        if (names.count("Pb"))
+        if (names.count("Pb") || names.count("Nexc"))
             {
             bool boson = false;
             for (int t : site_types_) if (t>100) boson = true;
-            if (!boson || names.size()>1)
-                throw std::invalid_argument("Chain::set_conserved_sector: the parity Pb "
-                      "goes alone, on a chain with bosons");
+            if (!boson)
+                throw std::invalid_argument("Chain::set_conserved_sector: Nexc and its "
+                      "parity Pb need a chain with bosons");
             }
+        if (names.size()>4)
+            throw std::invalid_argument("Chain::set_conserved_sector: a sector holds at "
+                  "most four quantum numbers here");
         // Every site must conserve something: ITensor has no SiteSet
         // mixing QN-carrying and dense indices, so a request that would
         // leave some site dense is rejected here rather than failing deep
@@ -1324,9 +1326,9 @@ class Chain
         std::set<std::string> offered;
         for (size_t k=0;k<site_types_.size();++k)
             {
-            auto own = site_qn_names(site_types_.at(k),spins.empty() ? 0 : spins[k]);
-            auto mod = site_modular_name(site_types_.at(k));
-            if (!mod.empty()) own.push_back(mod);
+            int spin = spins.empty() ? 0 : spins[k];
+            auto own = site_qn_names(site_types_.at(k),spin);
+            for (auto const& nm : site_named_charges(site_types_.at(k),spin)) own.push_back(nm);
             bool any = false;
             for (auto const& nm : own) if (names.count(nm)) { any = true; offered.insert(nm); }
             if (!any && !can_be_neutral(site_types_.at(k)))
@@ -5485,10 +5487,10 @@ class Chain
         // given QN block"); an Nf sector alone is fine, and so is
         // four_correlation_tensor_fold in both.
         for (auto const& sq : sector_)
-            if (sq.first=="Sz")
+            if (sq.first=="Sz" || sq.first=="Ps" || sq.first=="Pb" || sq.first=="Nexc")
                 throw std::invalid_argument(tinyformat::format(
                     "Chain::four_correlation_tensor_spinful (ctmode=\"full\") "
-                    "does not support a sector that conserves Sz (%s); use "
+                    "does not support a sector that conserves a charge of the spin (%s); use "
                     "ctmode=\"fold\" (the default here)",sector_string()));
         int Ns = sites_.length(); // number of physical (Electron) sites
         int N = 2*Ns; // number of flat fermionic modes
@@ -8775,7 +8777,11 @@ class Chain
     int
     modulus_of(std::string const& name) const
         {
-        for (int t : site_types_) if (site_modular_name(t)==name) return site_modulus(t);
+        for (int t : site_types_)
+            {
+            int m = charge_modulus(name,t);
+            if (m>0) return m;
+            }
         return 0;
         }
 
@@ -8945,20 +8951,15 @@ class Chain
             if (std::find(names.begin(),names.end(),nm)==names.end()) names.push_back(nm);
         int nq = int(names.size());
         mod.resize(nq,0);
-        // the additive charges are read off a site set that conserves all of
-        // them, and one defined modulo n, which may not stand next to them
-        // there, off the site type; parafermion sites have only the latter
-        auto full = all.empty() ? dense_sites_ : SpinX(site_types_,all,sector_spins_);
+        // read off the site types, since a site index holds the charges of
+        // the sector only
         std::vector<std::vector<std::vector<int>>> charges(N+1);
         for (int i=1;i<=N;i++)
-            for (int st=1;st<=int(dim(full(i)));++st)
+            for (int st=1;st<=int(dim(sites_(i)));++st)
                 {
-                auto q = all.empty() ? QN() : qn(full(i)(st));
                 std::vector<int> c;
                 for (int k=0;k<nq;k++)
-                    c.push_back(mod[k]>0 ? (site_modular_name(site_types_.at(i-1))==names[k] ?
-                                            site_modular_charge(site_types_.at(i-1),st) : 0)
-                                         : q.val(names[k]));
+                    c.push_back(site_charge(site_types_.at(i-1),site_spin(i-1),names[k],st));
                 charges[i].push_back(c);
                 }
         auto add = [nq,&mod](std::vector<int> const& a, std::vector<int> const& b)

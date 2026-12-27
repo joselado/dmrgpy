@@ -94,7 +94,7 @@ def test_spectrum_that_changes_the_parity(version):
 def test_where_the_parity_is_no_charge():
     from dmrgpy import spinchain
     c = _rabi("python")
-    with pytest.raises(ValueError):
-        c.set_conserved_sector(Pb=0, Nb=2)
+    with pytest.raises(ValueError): # 2 bosons and 2 steps of the spins
+        c.set_conserved_sector(Pb=1, Nb=2, Sz=1)
     with pytest.raises(ValueError):
         spinchain.Spin_Chain(["S=1/2"]*4).set_conserved_sector(Pb=0)

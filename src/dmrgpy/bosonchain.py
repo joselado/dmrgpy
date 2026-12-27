@@ -247,31 +247,41 @@ class SpinBoson_Chain(Many_Body_Chain):
         return Many_Body_Chain.initialize(self,**kwargs)
     def get_sector_charge_operators(self):
         """The total boson number Nb of the boson sites and the total Sz of
-        the spin sites, in 2*Sz units, each when the chain has such sites"""
+        the spin sites, in 2*Sz units, each when the chain has such sites,
+        and with both kinds of sites the number of excitations Nexc, the
+        bosons and the steps of the spins from their lowest state. The
+        exchange S+ A + S- Adag conserves only this one."""
         out = dict()
         if any(m is not None for m in self.maxnb):
             out["Nb"] = multioperator.msum(self.N)
         if any(m is None for m in self.maxnb):
             out["Sz"] = 2*multioperator.msum(self.Sz)
+        if len(out)==2: out["Nexc"] = self._excitations()
         return out
-    def get_modular_charge_operators(self):
-        """The parity Pb of the number of excitations: the bosons, and the
-        steps of every spin from its lowest state. A coupling Sx (A+Adag)
-        conserves it, where neither Nb nor Sz is conserved."""
-        if all(m is None for m in self.maxnb): return dict()
-        steps = [self.N[i] if m is not None
+    def _excitations(self):
+        """The number of excitations: the bosons, and the steps of every
+        spin from its lowest state"""
+        return multioperator.msum([self.N[i] if m is not None
                  else self.Sz[i] + 0.5*(self.sites[i]-1)*self.Id
-                 for i,m in enumerate(self.maxnb)]
-        return {"Pb":(2,multioperator.msum(steps))}
+                 for i,m in enumerate(self.maxnb)])
+    def get_modular_charge_operators(self):
+        """The parity Pb of the number of excitations. A coupling Sx (A+Adag)
+        conserves it, where neither Nb nor Sz is conserved. Ps is that of the
+        spins alone."""
+        out = Many_Body_Chain.get_modular_charge_operators(self)
+        if any(m is not None for m in self.maxnb):
+            out["Pb"] = (2,self._excitations())
+        return out
     def _ed_only_quantum_numbers(self):
-        """On a chain with both kinds of sites, Nb or Sz alone on
+        """On a chain with both kinds of sites, Nexc, and Nb or Sz alone on
         julia_live, whose site set needs one of its own charges on every
         site. The other backends give the charge zero to the other sites."""
         if self.itensor_version in (3,"python"): return set()
         both = {"Sz" if m is None else "Nb" for m in self.maxnb}
         sector = getattr(self,"conserved_sector",None) or {}
-        if len(both)<2 or both<=set(sector): return set()
-        return both
+        if len(both)<2: return set()
+        if both<=set(sector): return {"Nexc"}
+        return both|{"Nexc"}
     def get_ED_obj(self):
         """Return the associated ED object"""
         # same caching protocol as Bosonic_Chain.get_ED_obj above
