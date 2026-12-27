@@ -162,14 +162,16 @@ def _anisotropies(ns, Dz, levels=()):
     return [float(x) for x in Dz]
 
 
-def _metal_sites(nsites, spins, s2, kwargs):
+def _metal_sites(nsites, spins, s2, kwargs, levels=()):
     """The chain of _chain_on_metal and _shared_metal_chain: native spinful
     sites, and with a spin above 1/2 a Mixed_Spin_Fermion_Chain, which holds
-    every spin i (on the site spins[i], 2S = s2[i]) as a spin site."""
+    every spin i (on the site spins[i], 2S = s2[i]) as a spin site, except the
+    Anderson levels, the sites levels, which hold electrons."""
     if max(s2) == 1:
         return fermionchain.Spinful_Fermionic_Chain_Native(nsites, **kwargs)
     from .mixedchain import Mixed_Spin_Fermion_Chain
-    label = dict(zip(spins, [str(fractions.Fraction(x, 2)) for x in s2]))
+    label = {p: str(fractions.Fraction(x, 2)) for p, x in zip(spins, s2)
+             if p not in levels}
     return Mixed_Spin_Fermion_Chain([label.get(i, "F") for i in range(nsites)],
                                     **kwargs)
 
@@ -182,8 +184,8 @@ def _recorded_Dz(s2, Dz):
 
 
 def spins_are_sites(fc):
-    """True when the spins of a chain on a metal are spin sites, which hold no
-    electrons (_metal_sites with a spin above 1/2)."""
+    """True when the spins of a chain on a metal other than its Anderson levels
+    are spin sites, which hold no electrons (_metal_sites with a spin above 1/2)."""
     return max(getattr(fc, "two_spins", None) or [1]) > 1
 
 
@@ -1254,7 +1256,7 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
     if Upen is None:
         Upen = 2.0*(np.max(Dl) + scale + abs(Js) + abs(B))
     s2, Dz = s2 or [1]*ns, Dz or [0.0]*ns
-    fc = _metal_sites(ns + n*nc, spins, s2, kwargs)
+    fc = _metal_sites(ns + n*nc, spins, s2, kwargs, andersons)
     if max(s2) > 1: # spin sites hold no electron
         penalized = []
     def dot(a, b):

@@ -199,6 +199,22 @@ def test_large_spins_on_a_metal_against_dense_ed(case):
         < 1e-10*np.max(np.abs(ref))
 
 
+@pytest.mark.parametrize("Delta,T", [(0.0, 0.0), (0.2, 0.06)])
+def test_a_level_next_to_a_large_spin_against_dense_ed(Delta, T):
+    """An Anderson level that holds electrons, coupled to a spin 1 with an
+    anisotropy, with the direct tunneling of the tip"""
+    fc = ysr.anderson_spin_chain(2, 2, site=1, ed=-0.3, U=0.8, tD=0.35, Js=0.3,
+                                 S=[1, "1/2"], Dz=[0.2, 0.0], B=0.05,
+                                 Delta=Delta, **METAL)
+    model = metalnrg.Metal(fc)
+    model.hand = fc.lead_chains
+    r = metalnrg.exact_poles(model, 0.0, keep=None, T=T, q=0.3,
+                             bins_per_decade=None)
+    ref = dense_resolvent(fc, fc.tip_spin, T, q=0.3)
+    assert np.max(np.abs(resolvent(r.omega, r.weight) - ref)) \
+        < 1e-10*np.max(np.abs(ref))
+
+
 def test_a_large_spin_on_a_metal_is_the_kondo_chain():
     """One spin 1 with its anisotropy on one site, against the two spin 1/2
     sites of kondo_chain: the NRG with states cut and the ED spectrum, on a
