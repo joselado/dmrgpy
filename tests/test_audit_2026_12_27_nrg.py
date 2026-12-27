@@ -50,6 +50,19 @@ def static(r, prefix, sfx):
     return np.array([s["zz"], s["pm"]])
 
 
+# finding 11: the default penalty of an anisotropy on spins 1/2
+
+@pytest.mark.parametrize("kw", [dict(ns=1, n=2, JK=0.5),
+                                dict(ns=2, n=1, JK=0.5, Js=0.3, site=[0, 1]),
+                                dict(ns=2, n=1, JK=0.5, Js=0.3, site=[0, 1],
+                                     shared=0.4)])
+def test_a_large_anisotropy_is_a_constant_for_spins_one_half(kw):
+    """(S^z)^2 = 1/4. One spin gave 2.87 for 3.84: the spin site was empty."""
+    e0, e = (ysr.spin_chain_on_metal(Dz=x, **kw, **PY).gs_energy(mode="ED")
+             for x in (0.0, 20.0))
+    assert e == pytest.approx(e0 + kw["ns"]*20.0/4, abs=1e-8)
+
+
 # finding 12: an operator named by a tuple or a number
 
 @pytest.mark.parametrize("name", [("x", 1), 1])

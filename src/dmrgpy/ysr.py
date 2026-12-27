@@ -809,7 +809,7 @@ def spin_chain_on_metal(ns, n, site=None, Js=0.5, JK=0.5, Lambda=2.0, D=1.0,
     coupling on the chain, as J in kondo_chain: on mesh="mean" pass
     JK*lambda_factor(Lambda) to stand for JK in the continuum, on
     mesh="zp" pass it bare (fc.dos_factor is the factor that applies).
-    Upen (default 2(D + |JK| + |Js| + |B|)) only has to exceed the
+    Upen (default 2(D + |JK| + |Js| + |B| + |Dz|)) only has to exceed the
     magnetic binding of a spin site, since no term moves charge on or off
     it. Extra keywords go to the chain.
 
@@ -1253,9 +1253,10 @@ def _chain_on_metal(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
                       "at strong coupling; use order=\"sides\" (the "
                       "default)", RuntimeWarning, stacklevel=3)
     penalized = [p for p in spins if p not in andersons]
-    if Upen is None:
-        Upen = 2.0*(np.max(Dl) + scale + abs(Js) + abs(B))
     s2, Dz = s2 or [1]*ns, Dz or [0.0]*ns
+    if Upen is None: # an empty spin site saves its Dz/4 too
+        Upen = 2.0*(np.max(Dl) + scale + abs(Js) + abs(B)
+                    + np.max(np.abs(Dz)))
     fc = _metal_sites(ns + n*nc, spins, s2, kwargs, andersons)
     if max(s2) > 1: # spin sites hold no electron
         penalized = []
@@ -1437,9 +1438,10 @@ def _shared_metal_chain(ns, n, site, order, Js, B, Lambda, D, z, Upen, mesh,
             a = np.sqrt(weights[k]/2.0)
             orb[first[k]] = a if k == 0 else sign*a
         orbitals.append(orb)
-    if Upen is None:
-        Upen = 2.0*(D + np.max(np.abs(Jc)) + abs(Js) + abs(B))
     s2, Dz = s2 or [1]*ns, Dz or [0.0]*ns
+    if Upen is None: # an empty spin site saves its Dz/4 too
+        Upen = 2.0*(D + np.max(np.abs(Jc)) + abs(Js) + abs(B)
+                    + np.max(np.abs(Dz)))
     fc = _metal_sites(ns + n*len(live), spins, s2, kwargs)
     penalized = [] if max(s2) > 1 else list(spins)
     def dot(a, s):
