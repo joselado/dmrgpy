@@ -79,8 +79,8 @@ def without_cbe_in_a_sector(evolve):
     quantum numbers"""
     @functools.wraps(evolve)
     def out(self,*args,**kwargs):
-        if not (getattr(self,"conserved_sector",None) # not on an ED object
-                and self.itensor_version==3
+        if not (getattr(self,"itensor_version",None)==3 # not an ED object
+                and self.conserved_sector
                 and self.tevol_method=="TDVP_CBE"):
             return evolve(self,*args,**kwargs)
         from .taskdmrg import _caller_stacklevel
