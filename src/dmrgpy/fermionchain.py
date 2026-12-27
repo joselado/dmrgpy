@@ -431,7 +431,9 @@ def _gr_dmrg_biorthogonal(self,es,delta,A,B):
     _check_gr_backend(self)
     e0 = self.gs_energy()
     psir,psil = self.wf0,getattr(self,"nh_left_wf",None)
-    if self.is_hermitian(self.hamiltonian): psil = psir # in its sector
+    h = (self._level_hamiltonian() if hasattr(self,"_level_hamiltonian")
+         else self.hamiltonian) # P H P of spinons can be Hermitian alone
+    if self.is_hermitian(h): psil = psir # in its sector
     elif psil is None or getattr(self,"_nh_left_for",None) is not psir:
         raise RuntimeError(_NO_LEFT_STATE)
     chain,wf = _paired_chain(self,psil,psir)

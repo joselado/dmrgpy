@@ -840,6 +840,10 @@ def operator_norm(self,op,ntries=5,simplify=True,mode=None):
 
 # An MPO with more terms than this is not written out by is_hermitian()
 WRITTEN_OUT_TERMS = 20000
+# The mean of ||(O-O^dagger)m||^2 over the states m of a sector below which O is
+# Hermitian, over the sum of the squared coefficients of O-O^dagger. The rounding
+# of a zero that is not proven gives about 1e-16 of it on v3
+SECTOR_HERMITIAN_TOL = 1e-13
 
 
 def is_hermitian(self,op):
@@ -877,6 +881,7 @@ def is_hermitian(self,op):
     from . import multioperator
     from .multioperatortk.staticoperator import StaticOperator
     tol = 1e-4 # legacy absolute threshold, for an operator of unknown scale
+    cutoff = max(1e-16,float(self.cutoff)) # the error of a truncated MPO
     whole = None
     if isinstance(op,StaticOperator):
         # an MPO is judged by its terms, in the units of its coefficients: with
@@ -906,6 +911,18 @@ def is_hermitian(self,op):
         # of the largest coefficient.
         tol = 1e-20
     op = op - op.get_dagger()
+    if getattr(self,"conserved_sector",None) and \
+            self.itensor_version in (3,"python"):
+        # by the norm over the whole sector. A random state of a long chain is
+        # one product state here, and a loss on one site annihilates most of
+        # them: with one electron on 40 sites the loss was missed in 19 of 20
+        # calls (2026-12-27 hole hunt, review of finding 27)
+        if whole is not None:
+            return not op.sector_norm2()>cutoff*whole.sector_norm2()
+        op = op.simplify()
+        size = sum(abs(t[0])**2 for t in op.op)
+        return not toMPO(self,op).sector_norm2()>toMPO(self,1.).sector_norm2()\
+                *max(1e-20,SECTOR_HERMITIAN_TOL*size)
     old_maxm = self.maxm
     self.maxm = min(old_maxm, 8)
     # ...and a bond dimension of 1 outright on a long chain: the witness is
@@ -939,7 +956,7 @@ def is_hermitian(self,op):
         if whole is not None: # against its size on the witness, not the sum of
             # its coefficients, which is orders of magnitude larger
             size = whole*wf
-            tol = max(1e-20,100*float(self.cutoff))*size.dot(size).real
+            tol = cutoff*size.dot(size).real
         wf = op*wf # apply the operator (the result is not normalized)
         # a witness that op-op^dagger annihilates is exactly what a
         # Hermitian op looks like here

@@ -137,6 +137,32 @@ def _sector_trace(chain,arrays):
     return 0j if out is None else complex(out[0])
 
 
+def _sector_norm2(chain,arrays):
+    """sum_m ||A|m>||^2 over the product states |m> of the conserved sector of
+    the chain, from the site arrays of the MPO A, as _sector_trace"""
+    import numpy as np
+    from .charge import chain_sites,moduli
+    from ..pyitensor.sites.siteset import wrap
+    items = sorted(chain.conserved_sector.items())
+    names = tuple(name for name,_ in items)
+    mod = moduli(chain,names)
+    sites = chain_sites(chain)
+    envs = {(0,)*len(names):np.ones((1,1),dtype=np.complex128)}
+    for i,W in enumerate(arrays,1):
+        W,new = np.asarray(W),{}
+        for s in range(W.shape[2]):
+            dq = sites.state_charge(i,s+1,names)
+            Ws = W[:,:,s,:]
+            for q,v in envs.items():
+                k = wrap(tuple(a+b for a,b in zip(q,dq)),mod)
+                x = np.tensordot(np.tensordot(v,Ws,axes=(1,0)),np.conj(Ws),
+                                 axes=((0,1),(0,1))).T
+                new[k] = new[k]+x if k in new else x
+        envs = new
+    out = envs.get(tuple(int(q) for _,q in items))
+    return 0. if out is None else float(out[0,0].real)
+
+
 def symbolic(h):
     """h as a MultiOperator, also when it is an MPO of toMPO(). For a route
     that reads the terms of H or shifts H by a number."""
@@ -380,6 +406,13 @@ class StaticOperator():
                 return _sector_trace(self.MBO,mpo_arrays(A))
             return _sector_trace(self.MBO,session.mpo_site_arrays(A))
         return session.trace_operator(A)
+    def sector_norm2(self):
+        """sum_m ||A|m>||^2 over the product states of the conserved sector"""
+        if self.MBO.itensor_version=="python":
+            from ..pyitensor.task import mpo_arrays
+            return _sector_norm2(self.MBO,mpo_arrays(self.cpp_handle))
+        return _sector_norm2(self.MBO,
+                session_of(self.MBO).mpo_site_arrays(self.cpp_handle))
     def aMb(self,wf1,wf2):
         from .. import mpsinterop
         A = self.cpp_handle

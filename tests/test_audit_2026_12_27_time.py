@@ -245,3 +245,33 @@ def test_a_level_that_the_start_does_not_hold(version):
             right = abs(y - np.vdot(psi, mO @ psi)) < 1e-5
             assert right != leaves
             assert any("lowest level" in str(x.message) for x in w) == leaves
+
+
+@pytest.mark.parametrize("loss", [0., 0.4])
+def test_correlator_in_a_given_state_on_a_chain_that_never_solved(loss):
+    """The origin of the energy of evolution_DC on ED is E0 also after
+    set_gs(), with the imaginary part of E0 under a loss"""
+    def chain():
+        sc = spinchain.Spin_Chain(["S=1/2"]*3)
+        h = 0.35*sc.Sz[0] + 0.2*sc.Sx[2] - 1j*loss*(sc.Sz[1] + 0.5)
+        for i in range(2):
+            h = h + (1. + 0.3*i)*(sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1]
+                                  + sc.Sz[i]*sc.Sz[i+1])
+        sc.set_hamiltonian(h)
+        return sc, h
+    other, _ = chain()
+    other.set_hamiltonian(other.Sx[0]*other.Sx[1] + 0.4*other.Sz[1]
+                          + other.Sx[1]*other.Sx[2] + 0.1*other.Sz[0])
+    w = other.get_gs(mode="ED")
+    sc, h = chain()
+    sc.set_gs(w)
+    ts, cs = timedependent.evolution_DC(sc, name=(sc.Sx[0], sc.Sy[2]),
+                                        mode="ED", wf0=w, nt=8, dt=0.1)
+    ed = sc.get_ED_obj()
+    H, A, B = [np.asarray(ed.MO2matrix(o).todense())
+               for o in (h, sc.Sx[0], sc.Sy[2])]
+    es = np.linalg.eigvals(H)
+    v = ed.state_vector(w, "w").reshape(-1)
+    H = H - es[np.argmin(es.real)]*np.eye(8)
+    exact = [v.conj() @ A @ expm(1j*t*H) @ B @ v for t in ts]
+    assert np.max(np.abs(cs - exact)) < 1e-8

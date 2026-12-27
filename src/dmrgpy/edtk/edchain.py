@@ -483,7 +483,8 @@ class EDchain():
         if self.e0 is not None: return self.e0
         if getattr(self,"_lowest_energy",None) is None:
             (es,ws) = algebra.lowest_states(self.get_hamiltonian(),n=1)
-            self._lowest_energy = float(np.real(es[0]))
+            e0 = complex(es[0]) # complex for a non-Hermitian H, as self.e0
+            self._lowest_energy = e0 if e0.imag else e0.real
         return self._lowest_energy
     def vev(self,op,T=0.,npow=1,wf=None,**kwargs):
         """Return a vacuum expectation value <GS|op^npow|GS>, or

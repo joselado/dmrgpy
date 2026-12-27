@@ -78,6 +78,12 @@ below.
   `mpsalgebra.WRITTEN_OUT_TERMS`), relative to the coefficients. Do NOT go back to
   the absolute 1e-4
   (`test_audit_2026_12_27_lead.py::test_a_weak_loss_of_an_mpo_is_kept`).
+- In a sector the Hermiticity of H is judged by the norm of H-H^dagger over the
+  whole sector (`StaticOperator.sector_norm2`), against the coefficients of
+  H-H^dagger, since the rounding follows these. Do NOT go back to a random state:
+  above 24 sites it is one product state, which a loss on one site annihilates.
+  `julia_live` still has the random state
+  (`test_audit_2026_12_27_lead.py::test_a_loss_on_one_site_of_a_long_chain_in_a_sector`).
 
 ## The rules in full
 

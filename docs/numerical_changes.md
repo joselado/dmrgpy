@@ -8265,9 +8265,41 @@ that were wrong with no warning (`tests/test_audit_2026_12_27_lead.py`).
   $3\,$`scale/delta` is an integer, from call to call. The peak moved by up to
   1.3 percent. It is the integer now.
 
+- In a conserved sector of a chain above 24 sites a loss on few sites could count as
+  zero, on v3 and `"python"`. One electron on 40 sites with a loss of 0.3 on one of
+  them was taken as Hermitian in 19 of 20 calls, and `gs_energy()` gave -1.98635
+  for -1.98623-0.01048i. The test goes over the whole sector now.
+- The structure factor of an infinite chain whose state repeats after more than one
+  cell is taken over the whole period. For the Heisenberg chain of spin 1/2 on one
+  site, VUMPS on `"python"` at `maxm=16`, the largest $S(\pi)$ was 513.7 and is
+  1.2. With iDMRG it was 1.6195 and is 1.7082 (1.7160 on two sites).
+- `get_correlation_length` of such a VUMPS state was infinite. It is the one of
+  one ordered state now. `vev`, `correlator`, `get_rdm`,
+  `get_counting_statistics` and `get_bond_entropy` give the mean over the ordered
+  states, with a warning.
+- The connected `td_dynamical_correlator` of an iDMRG state that is a
+  superposition loses a false weight, 0.28 at most in an ordered Ising chain.
+- `evolve_and_measure(h=h(t), return_wf=True)` gives the final state with its exact
+  phase. TDVP lost the phase of $\langle H\rangle$, and every integrator that of a
+  constant h(t). Overlaps with this state change, averages do not.
+- The `step_error` of `evolve_and_measure(h=h(t))` on v3 and `"python"` sees a change
+  of h(t) inside the run. A pulse in the middle was 5.5e-2 off with a `step_error`
+  of 4e-7. It is larger now for most drives, and some runs warn that did not. The
+  averages do not change.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` of a non-Hermitian
+  $H$ on DMRG warn when the state falls to a level that the start does not hold. The
+  numbers do not change.
+
 These raised and answer now.
 
 - `Spinon_Chain.get_gr()` at $T=0$ for a non-Hermitian $H$.
+- `timedependent.evolution_DC(mode="ED", wf0=)` after `set_gs()` on a chain that
+  never solved.
+- `gs_energy_generalized(c)` with a number `c` as the metric.
+- `get_correlation_length` of a non-Hermitian infinite chain of fermions, and every
+  reader of a non-Hermitian infinite chain with couplings beyond first neighbors.
+- `apply_operator` on an infinite state that is a superposition. A state with a
+  smaller norm per cell is dropped.
 - `get_gaussian_state(h=, delta=)` of a superconducting chain whose end modes
   split by 1e-10 to 1e-6 of the hopping.
 - `get_dynamical_correlator(T=, submode="KPM")` on DMRG in a sector, for an $H$ that

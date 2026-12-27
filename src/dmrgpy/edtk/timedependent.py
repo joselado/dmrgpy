@@ -423,7 +423,7 @@ def evolution_DC(self,h=None,name=None,nt=100,dt=0.01,wf0=None,e0=None,**kwargs)
     elif isinstance(wf0,State): # refused when it is of another sector
         wf0 = self.state_vector(wf0,"wf0=")
     wf0 = np.asarray(wf0).reshape(-1)
-    if e0 is None: e0 = self.e0 # +E_0, the ground-state energy
+    if e0 is None: e0 = self.lowest_energy() # +E_0, also after set_gs()
     wf = wf0.copy() # copy wavefunction
     wf = Aop@wf # apply operator
     wfc = np.conjugate(wf0) # conjugate wavefunction

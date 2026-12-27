@@ -190,8 +190,8 @@ def test_entropy_of_a_matrix_that_is_not_hermitian():
         entanglement.get_second_order_correlation_entropy(f, T=.5, mode="ED")
 
 
-def spinons(c, cd, g):
-    h = (.9+g)*cd[0]@c[2]+(.9-g)*cd[2]@c[0]+.9*cd[1]@c[3]+.9*cd[3]@c[1]
+def spinons(c, cd, g, k):
+    h = (.9+k)*cd[0]@c[2]+(.9-k)*cd[2]@c[0]+.9*cd[1]@c[3]+.9*cd[3]@c[1]
     h = h+(.4+g)*cd[0]@c[1]@cd[3]@c[2]+.4*cd[2]@c[3]@cd[1]@c[0]
     return h+.7*cd[0]@c[0]@cd[3]@c[3]-.6*cd[0]@c[0]-cd[2]@c[2] \
         - 1.1*cd[1]@c[1]-.8*cd[3]@c[3]+.2*cd[0]@c[1]+.2*cd[1]@c[0]
@@ -208,25 +208,27 @@ class Product:
 
 @pytest.mark.parametrize("version,mode", [(3, "ED"), (3, "DMRG"),
                                           ("python", "DMRG")])
-def test_green_function_of_spinons_with_a_non_reciprocal_exchange(version,
-                                                                  mode):
-    g, delta, es = .3, .3, np.linspace(-3., 3., 5)
+@pytest.mark.parametrize("g,k", [(.3, .3), (0., .25)])
+def test_green_function_of_non_reciprocal_spinons(version, mode, g, k):
+    """g is in the exchange, k in the hopping, which leaves the space of one
+    fermion per site, so the ground state is that of a Hermitian H for g=0"""
+    delta, es = .3, np.linspace(-3., 3., 5)
     c = fermions(4)
-    H = spinons(c, [x.T for x in c], g)
+    H = spinons(c, [x.T for x in c], g, k)
     n = [np.diag(x.T@x) for x in c]
     one = np.flatnonzero((n[0]+n[1] == 1) & (n[2]+n[3] == 1))
     w, R = eig(H[np.ix_(one, one)])
-    k = np.argmin(w.real)
+    m = np.argmin(w.real)
     r, l = np.zeros(16, complex), np.zeros(16, complex)
-    r[one], l[one] = R[:, k], np.linalg.inv(R)[k]
+    r[one], l[one] = R[:, m], np.linalg.inv(R)[m]
     A, B = c[2], c[1].T
-    ref = [l@A@np.linalg.solve((x+1j*delta+w[k])*np.eye(16)-H, B@r)
-           - l@B@np.linalg.solve((w[k]-x-1j*delta)*np.eye(16)-H, A@r)
+    ref = [l@A@np.linalg.solve((x+1j*delta+w[m])*np.eye(16)-H, B@r)
+           - l@B@np.linalg.solve((w[m]-x-1j*delta)*np.eye(16)-H, A@r)
            for x in es]
     f = fermionchain.Spinon_Chain(2, itensor_version=version)
     f.maxm = 20
     f.set_hamiltonian(spinons([Product(x) for x in f.C],
-                              [Product(x) for x in f.Cdag], g).x)
+                              [Product(x) for x in f.Cdag], g, k).x)
     y = f.get_gr(i=2, j=1, es=es, delta=delta, mode=mode)[1]
     assert np.max(np.abs(y-ref)) < 1e-4
 
@@ -345,3 +347,29 @@ def test_sites_of_a_named_pair_in_metts():
         a = c.metts_dynamical_correlator("ZZ", i=1, j=2, **kw)[1]
         b = c.metts_dynamical_correlator((c.Sz[1], c.Sz[2]), **kw)[1]
     assert np.max(np.abs(a-b)) < 1e-10
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_a_loss_on_one_site_of_a_long_chain_in_a_sector(version):
+    """One electron on 40 sites with a loss on one of them: the energy is the
+    level of the one-particle matrix, and the probe sees the loss every time"""
+    n = 40
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+    fc.set_conserved_sector(Nf=1)
+    h = -0.3j*fc.N[n//2]
+    for i in range(n-1):
+        h = h + fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i]
+    assert not any(fc.is_hermitian(h) for _ in range(5))
+    assert fc.is_hermitian(h + 0.3j*fc.N[n//2])
+    # a loss that needs two electrons is zero in this sector
+    assert fc.is_hermitian(h + 0.3j*fc.N[n//2] - 0.3j*fc.N[0]*fc.N[5])
+
+
+def test_a_number_as_the_metric():
+    sc = spinchain.Spin_Chain(["S=1/2"]*4)
+    h = 0.3*sc.Sz[0]
+    for i in range(3):
+        h = h + sc.Sx[i]*sc.Sx[i+1] + sc.Sy[i]*sc.Sy[i+1] + sc.Sz[i]*sc.Sz[i+1]
+    sc.set_hamiltonian(h)
+    e = sc.gs_energy(mode="ED")
+    assert sc.gs_energy_generalized(2.0) == pytest.approx(e/2, abs=1e-6)
