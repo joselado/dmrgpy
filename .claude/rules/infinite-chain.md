@@ -701,6 +701,9 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   among those of largest modulus. A state of period three has three, and two
   of them gave a matrix that is no density matrix
   (`::test_superposition_of_translates`).
+- `apply_operator` on a superposition acts on each ordered state by itself, and
+  only those of the largest norm per cell stay (`_apply_to_parts`)
+  (`::test_operator_on_a_superposition`).
 - At T = 0 the string of a pure state of definite parity is a gauge
   transformation, so `itebd.correlation_radius` takes the radius of the transfer
   with the string only where it is below 1 (a state that breaks the parity). The

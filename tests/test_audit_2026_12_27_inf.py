@@ -222,7 +222,8 @@ def test_superposition_of_translates(version, kind, terms, m, maxm, names,
         S = exact.structure_factor(name, qs)
         assert long.get_structure_factor(name, qs) == pytest.approx(
             S, abs=1e-4)
-        for ic in (cat, cat.summps(cat)):
+        for ic in (cat, cat.summps(cat),
+                   cat.apply_operator(cat.get_operator("Id", 0))):
             assert ic.get_structure_factor(name, qs) == pytest.approx(
                 S, abs=1e-4)
     assert cat.get_correlation_length() == pytest.approx(
@@ -355,3 +356,38 @@ def test_non_hermitian_chain_with_a_far_coupling():
     h = (-4 * np.kron(np.kron(X, X), one) - 2 * np.kron(np.kron(X, one), X)
          - (6 + 0.8j) * np.kron(Z, np.eye(4)))
     assert np.trace(ic.get_rdm(0, 3) @ h) == pytest.approx(e, abs=1e-5)
+
+
+# -- finding 9: an operator on a superposition -----------------------------
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("method", METHODS)
+def test_operator_on_a_superposition(version, method):
+    """The operator acts on each ordered state. The weights stay when it is
+    unitary, and the state of the largest norm is left when it is not."""
+    up, dn = (_ising(0.5, 1, version, method, h=h) for h in (0.02, -0.02))
+    cat = up.summps(dn, weights=(1, 3))
+    x = up.vev("Sx", 0).real
+    Id, Sx = (up.get_operator(name, 0) for name in ("Id", "Sx"))
+    flip = 2 * up.get_operator("Sz", 0)
+    same, flipped = cat.apply_operator(Id), cat.apply_operator(flip)
+    assert same.eta == pytest.approx(1, abs=1e-6)
+    assert flipped.eta == pytest.approx(1, abs=1e-6)
+    assert same.vev("Sx", 0) == pytest.approx(-x / 2, abs=1e-5)
+    assert flipped.vev("Sx", 0) == pytest.approx(x / 2, abs=1e-5)
+    for new in (same, flipped):
+        for name, r in (("Sx", 3), ("Sz", 1)):
+            assert abs(new.correlator(name, 0, name, r)
+                       - cat.correlator(name, 0, name, r)) < 1e-5
+        assert new.get_bond_entropy() == pytest.approx(
+            cat.get_bond_entropy(), abs=1e-5)
+    tilted = cat.apply_operator(Id + 0.4 * Sx)    # larger on the up state
+    alone = up.apply_operator(Id + 0.4 * Sx)
+    assert tilted.eta == pytest.approx(alone.eta, abs=1e-5)
+    assert tilted.vev("Sx", 0) == pytest.approx(alone.vev("Sx", 0), abs=1e-5)
+    # the solver's own superposition, or its ordered state
+    own = _ising(0.5, 1, version, method)
+    m = own.vev("Sx", 0)
+    assert own.apply_operator(Id).vev("Sx", 0) == pytest.approx(m, abs=1e-5)
+    assert own.apply_operator(flip).vev("Sx", 0) == pytest.approx(
+        -m, abs=1e-5)

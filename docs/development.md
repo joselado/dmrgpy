@@ -420,7 +420,8 @@ an antiferromagnet as the superposition of its two Néel states: the bond space
 is a cycle of two blocks, and the transfer matrix has the eigenvalues 1 and -1.
 `branches.ordered` repeats the cell until each ordered state has a block of its
 own. `Infinite_Many_Body_Chain._state_period` is the resulting period, and the
-static readers go over it and not over the cell, by `_ordered_states`.
+static readers go over it and not over the cell, by `_ordered_states`. An
+operator acts on each part of the state by itself (`_apply_to_parts`).
 
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`

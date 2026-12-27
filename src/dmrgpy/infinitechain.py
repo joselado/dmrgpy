@@ -2503,6 +2503,12 @@ class Infinite_Many_Body_Chain:
         cell, 1/4 for Sz on a spin-1/2 site). An operator that annihilates
         the state raises ValueError.
 
+        In a superposition of ordered states (iDMRG in an ordered phase,
+        `summps`) the operator acts on each of them, and they keep their
+        weights. When it changes their norms differently, only those of the
+        largest norm per cell are left, as in any infinite chain, and `.eta` is
+        theirs.
+
         `op` is a MultiOperator built from this chain's own central-cell
         operators: `2*ic.SxC[0]`, `ic.SzC[0]*ic.SzC[1]`, a sum of such
         terms, `ic.get_operator("Id", 0)` for a multiple of the identity.
@@ -2547,6 +2553,10 @@ class Infinite_Many_Body_Chain:
             cutoff = self.cutoff
         if maxdim is None:
             maxdim = self.maxm
+        if len(self._state_branches("apply_operator")) > 1:
+            new, eta = self._apply_to_parts(W_bulk, opnorm, cutoff, maxdim)
+            new.eta = eta
+            return self._derived_chain(new, "apply_operator")
         # The per-unit-cell squared norm of W|psi>, measured before the
         # operator is applied: the state handed to apply_mpo must come out
         # normalized (see _cell_norm), so the operator is divided by its
@@ -2844,6 +2854,11 @@ class Infinite_Many_Body_Chain:
                  for part in chain._branch_tensors("summps")]
         return self._derived_chain(self._joined_state(parts), "summps")
 
+    def _branch_state(self, cell, tensors):
+        """One part of `_branch_tensors` as the state that the kernels of
+        pyitensor.idmrg and pyitensor.vumps take."""
+        return self._joined_state([(1.0, cell, tensors)], arrays=True)
+
     def _joined_state(self, parts, arrays=False):
         """The block-diagonal state of `parts`, a list like that of
         `_branch_tensors` (pyitensor.branches), with the parts that are one
@@ -2876,6 +2891,43 @@ class Infinite_Many_Body_Chain:
             return vumps.UniformMPS(
                 sites_uc, self.n_uc, D, d_g, AL, AR, C,
                 np.tensordot(AL, C, axes=([2], [0])), 1.0)
+
+    def _apply_to_parts(self, W_bulk, opnorm, cutoff, maxdim):
+        """(state, eta) of `apply_operator` on a superposition of ordered
+        states. No local operator joins them, so the operator acts on each
+        one, and each one gets its own norm. In an infinite chain a state of
+        smaller norm per cell has no weight against the others."""
+        from .pyitensor import branches, idmrg, vumps
+        from .pyitensor.tensor import ITensor
+        kernel = idmrg if self.gs_method == "idmrg" else vumps
+        done = []
+        for p, cell, tensors in self._branch_tensors("apply_operator"):
+            part = self._branch_state(cell, tensors)
+            try:
+                norm, own = self._cell_norm(part, W_bulk, opnorm)
+            except ValueError: # the operator annihilates this one
+                continue
+            done.append((norm / own, p, part, norm))
+        if not done:
+            raise ValueError("apply_operator: the operator annihilates the "
+                             "stored state, so there is no state to return")
+        eta = max(x[0] for x in done)
+        parts = []
+        for own, p, part, norm in done:
+            if own < (1 - self._CAT_TIE_RTOL) * eta:
+                continue
+            W = [ITensor(W_bulk[0].inds, W_bulk[0].array / np.sqrt(norm))]
+            new = self._canonicalized("apply_operator", kernel.apply_mpo,
+                                      (part, W + W_bulk[1:]), cutoff, maxdim)
+            if self.gs_method == "idmrg":
+                parts.append((p, branches.Cell(
+                    [idmrg._as_lpr(A) for A in new.cell_list],
+                    np.diag(new.schmidt**2).astype(complex)), None))
+            else:
+                C = np.asarray(new.C) / np.linalg.norm(new.C)
+                parts.append((p, branches.Cell([new.AL], C @ C.conj().T),
+                              (new.AL, new.AR, C)))
+        return self._joined_state(parts), eta
 
     def _get_excitation_environment(self):
         """Lazily build (or reuse) the pyitensor.idmrg_excitations.
