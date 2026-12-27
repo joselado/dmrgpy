@@ -174,7 +174,8 @@ def test_get_kondo_spectrum_dmrg_combines_terms_correctly(monkeypatch):
     assert np.allclose(dIdV, 1.0 + 4*np.pi*T0**2*Jrho_s*2.0 + 3.0)
 
     _, dIdV = sc._get_kondo_spectrum_dmrg(eVs, 0, Jrho_s, 0.3, T0, 20e-3,
-                                           5e-6, order=2, **common)
+                                           5e-6, order=2, submode="KPM",
+                                           es=common["es"])
     assert np.allclose(dIdV, 1.0) # order=2: no third-order terms at all
 
 
