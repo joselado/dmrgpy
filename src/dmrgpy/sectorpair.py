@@ -25,6 +25,9 @@ from .multioperatortk import charge as chargetk
 
 # the submodes that serve such a pair themselves
 OWN_ROUTE = ("KPM", "SECTOR")
+# two eigenvalues of H and H^dagger are one level within this part of the
+# spread of the levels
+LEVEL_MATCH = 1e-3
 
 
 def changes_charge(self, name):
@@ -198,6 +201,8 @@ def correlator(self, mode, **kwargs):
         # the sum over the nex lowest states that the pair reaches is that
         # of SECTOR, which takes them from the sector of B|0>
         kw = {k: v for k, v in kwargs.items() if k not in ("submode", "wf0")}
+        if not self.is_hermitian(self.hamiltonian):
+            return _nh_ex(self, mode, **kw)
         if mode == "ED":
             from . import sectordc
             # on a copy whose sectors ED solves
@@ -209,6 +214,95 @@ def correlator(self, mode, **kwargs):
     wf0 = kwargs.pop("wf0", None) if mode == "ED" else None
     return without_sector(self, mode, wf0=wf0
                           ).get_dynamical_correlator(mode=mode, **kwargs)
+
+
+def _nh_ex(self, mode, name, delta=2e-2, nex=20,
+           es=np.linspace(-1.0, 10.0, 1000)):
+    """submode="EX" for a non-Hermitian H and a pair that leaves the sector:
+    <GS|A (z-H)^-1 B|GS>, as dcex._non_hermitian has it, over the nex levels
+    of smallest real part of each sector that B|GS> reaches, with their right
+    and left eigenvectors"""
+    from .dcex import dcex
+    from .kpmsector import _target
+    residues = _nh_residues_ed if mode == "ED" else _nh_residues_dmrg
+    names = tuple(sorted(self.conserved_sector))
+    out = np.zeros(len(es), dtype=np.complex128)
+    pairs = chargetk.homogeneous_pairs(self, name[0], name[1], names,
+                                       "submode=\"EX\"")
+    sums = []
+    for A, B, dq in pairs:
+        target = _target(self, names, dq)
+        dim = chargetk.sector_dimension(self, target)
+        if mode != "ED" and 0 < dim <= int(nex) + 2:
+            # every level: the resolvent itself, and the search for excited
+            # states wants a larger space than its number of states
+            out += without_sector(self, mode).get_dynamical_correlator(
+                name=(A, B), submode="CVM_explicit", es=es, delta=delta)[1]
+        elif dim:
+            sums.append((A, B, target, min(int(nex), dim)))
+    for x, c1, c2 in residues(self, sums):
+        out += 0.5j/np.pi*(dcex(x, c1, c2, es=es, delta=delta)[1]
+                           - dcex(x, c1, c2, es=es, delta=-delta)[1])
+    return es, out
+
+
+def _nh_residues_ed(self, pairs):
+    """(E_n - E_0, <GS|A|R_n>, <L_n|B|GS>) of each (A, B, sector, number of
+    levels) on ED"""
+    from .algebra import algebra
+    from .kpmsector import _ed_block, _ed_target
+    obj = self._ed_reader()
+    v = np.asarray(obj.get_gs_array(), dtype=np.complex128).reshape(-1)
+    v = v/np.linalg.norm(v)
+    e0 = np.vdot(v, obj.get_hamiltonian() @ v)
+    for A, B, target, n in pairs:
+        to = _ed_target(self, target)
+        e, R = np.linalg.eig(np.asarray(algebra.todense(
+            to.get_hamiltonian())))
+        kept = algebra.eigen_order(e)[:n]
+        bra = _ed_block(obj, to, A.get_dagger()) @ v # its conjugate is <GS|A
+        yield (e[kept] - e0, np.conjugate(bra) @ R[:, kept],
+               np.linalg.solve(R, _ed_block(obj, to, B) @ v)[kept])
+
+
+def _nh_residues_dmrg(self, pairs):
+    """_nh_residues_ed on an MPS backend. The left states are those of
+    H^dagger in the same sector, and the matrix of <L_m|R_n> joins the two
+    sets. A level found by one of the two searches only is left out."""
+    import warnings
+    dense = without_sector(self, "DMRG")
+    gs = dense.get_gs()
+    gs = gs*(1.0/np.sqrt(gs.dot(gs).real))
+    H = self.hamiltonian
+    e0 = gs.dot(H*gs)
+    for A, B, target, n in pairs:
+        sets = []
+        for h in (H, H.get_dagger()):
+            c = self.clone()
+            c.set_conserved_sector(**target)
+            c.set_hamiltonian(h)
+            e, wfs = c.get_excited_states(n=n)
+            sets.append((np.asarray(e), [dense.import_mps(w) for w in wfs]))
+        (e, right), (el, left) = sets
+        near = np.abs(np.conj(el)[:, None] - e[None, :])
+        tol = LEVEL_MATCH*max(np.max(np.abs(e - np.mean(e))), abs(e0 - e[0]),
+                              1e-12)
+        r = np.flatnonzero(np.min(near, axis=0) < tol)
+        l = np.flatnonzero(np.min(near, axis=1) < tol)
+        if len(r) < len(e):
+            warnings.warn("submode='EX': %d of %d levels of the sector %s have "
+                          "no left state in the search under H^dagger and are "
+                          "left out; raise nex or maxm (now %d)"
+                          % (len(e) - len(r), len(e), target, self.maxm),
+                          RuntimeWarning, stacklevel=5)
+        if not len(r):
+            continue
+        Ags, Bgs = dense.applyoperator(A.get_dagger(), gs), \
+            dense.applyoperator(B, gs)
+        M = np.array([[left[i].dot(right[k]) for k in r] for i in l])
+        c2 = np.array([left[i].dot(Bgs) for i in l])
+        yield (e[r] - e0, np.array([Ags.dot(right[k]) for k in r]),
+               np.linalg.lstsq(M, c2, rcond=1e-10)[0])
 
 
 def _lehmann_ed(self, name, T=0., dex=1e-5, delta=2e-2,
@@ -247,8 +341,13 @@ def thermal_ed(self, name, T, submode="ED", full=None, **kwargs):
     from .edtk import thermaldynamics
     thermaldynamics.check_submode(submode)
     if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
-        raise NotImplementedError("get_dynamical_correlator: T>0 is not "
-                                  "implemented for non-Hermitian Hamiltonians")
+        from .edtk import nhthermal
+        if full is None:
+            full = self.clone()
+            full.set_conserved_sector()
+        return nhthermal.correlator(self._ed_reader(), name, T,
+                                    submode=submode, full=full._ed_reader(),
+                                    **kwargs)
     if "dex" in kwargs: # the levels of T=0
         raise TypeError("get_dynamical_correlator: dex= is the width of the "
                         "ground level at T=0 and has no meaning at T>0")
@@ -273,8 +372,10 @@ def thermal_moments_ed(self, name, T, delta=1e-1, full=None):
     from .edtk import thermaldynamics
     check_delta(delta)
     if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
-        raise NotImplementedError("get_dynamical_correlator_moments needs a "
-                                  "Hermitian Hamiltonian")
+        raise NotImplementedError(
+            "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: "
+            "the moments of the non-Hermitian KPM are different at every "
+            "frequency")
     ens, A, B = thermal_ensemble(self, name, T, full=full)
     return thermaldynamics.thermal_moments(ens, A, B, self, delta)
 

@@ -26,6 +26,9 @@ def get_distribution(self,X=None,wf=None,method="KPM",T=0.,**kwargs):
             {k:v for k,v in kwargs.items() if k not in _METHOD_KEYWORDS[method]})
     if method=="KPM": return distribution_kpm(self,X,wf=wf,T=T,**kwargs)
     X = _operator(self,X)
+    if T>0. and not algebra.is_hermitian(self.get_hamiltonian()):
+        from .nhthermal import distribution
+        return distribution(self,X,T,**kwargs)
     if T>0.: # the average over the eigenstates, of the sector if one is set
         out = 0.
         for us in _thermal_vectors(self,T):
@@ -57,9 +60,6 @@ _COLUMNS = 128
 def _thermal_vectors(self,T):
     """Blocks of the vectors sqrt(p_n)|n>, whose averages add up to the
     thermal one, of the sector if one is set"""
-    if not algebra.is_hermitian(self.get_hamiltonian()):
-        raise NotImplementedError("get_distribution: T>0 is implemented for "
-                                  "a Hermitian H only")
     from .eigenblocks import all_pairs
     be = all_pairs(self)
     p = np.exp(-(be.e-np.min(be.e))/T)
@@ -91,9 +91,18 @@ def distribution_moments(self,X=None,wf=None,T=0.,scale=None,delta=1e-1,
         one = sp.identity(X.shape[0],format="csr")
         M = M - shift*(one if sp.issparse(M) else one.toarray())
     mus,na,nb = 0.,0.,0.
-    for v in ([_vector(self,wf).reshape((-1,1))] if not T>0.
-              else _thermal_vectors(self,T)):
-        va,vb = [v if O is None else np.asarray(O@v) for O in (A,B)]
+    if not T>0.:
+        v = _vector(self,wf).reshape((-1,1))
+        pairs = [(v,v)]
+    elif algebra.is_hermitian(self.get_hamiltonian()):
+        pairs = ((v,v) for v in _thermal_vectors(self,T))
+    else: # sum_s <s|rho B^dagger T_k A|s> over the basis states s
+        from .nhthermal import density_matrix
+        rho = density_matrix(self,T)
+        pairs = [(np.eye(len(rho)),np.conjugate(rho).T)]
+    for v,w in pairs:
+        va = v if A is None else np.asarray(A@v)
+        vb = w if B is None else np.asarray(B@w)
         na,nb = na+np.linalg.norm(va)**2,nb+np.linalg.norm(vb)**2
         mus = mus + kpm.get_moments_vivj(M,va,vb,n=n)
     if extrapolate:

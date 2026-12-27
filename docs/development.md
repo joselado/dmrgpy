@@ -4351,6 +4351,11 @@ returned is a `RuntimeWarning`. The cases, in order:
   than 10 times its residual: its state may mix with that level (on the
   6-site PT chain in a field 5e-5, <Sz_total> = -0.91 to -0.998 for -1 at
   certificates of 2e-5 to 9e-5).
+- The pair is certified and no Ritz value lies below it, but the lowest
+  product state does (`_sector_product_bound`): the random starts can miss a
+  level that lives in a few states, as the vacuum of fermions. The
+  imaginary-time route is asked, and its pair is kept when it is certified and
+  lower.
 - The pair misses the certificate with both runs stalled on one level and
   `maxm` truncating: the pair is kept, and the warning says that `maxm`
   truncates the states and that raising it may lower the residual.
@@ -5057,6 +5062,13 @@ faster than pyitensor here — NH-DMRG's per-bond cost already pays for
 narrowing the compiled-vs-pure-Python gap relative to plain ground-state
 DMRG's single local diagonalization per bond.
 
+An A that does not commute with H lets the iteration over $\lambda$ rest at a
+higher pair, whatever the start is. For such an A (`nhpencil.commutes`) the
+certified pair is compared with the imaginary time of $K=A^{-1}H$
+(`nhpencil.lower_pair`): Cayley steps, each one linear solve with $A+b(H-sA)$, a
+Rayleigh-Ritz step of the pencil, and resolvents at its lowest values. A lower
+pair is taken when its certificate is below the tolerance.
+
 What the chain stores after either generalized solve is decided above
 the backends, in `groundstate.gs_energy_generalized` and
 `nhdmrg.gs_energy_generalized_nhdmrg`, and is the same on every backend:
@@ -5462,7 +5474,10 @@ neighbors on the doubled chain, which two-site TDVP does not reach from a
 product state, so a global subspace expansion comes before every TDVP step.
 The trace does not see that error, so the number of steps is chosen by
 comparing the states of n and 2n steps at times that double, and by the change
-of the trace in every `dt`. The thermal start (`T=`) is
+of the trace in every `dt`. The trace also misses part of an error of the
+truncation, so an evolution that cuts a bond runs again at two thirds of `maxm`
+(`EVOLVE_CHECK_MAXM`) with the same steps, and the difference of the values is
+"truncation" in the log. The thermal start (`T=`) is
 `thermalmps.purified_state` at T/2, whose vector on the doubled chain is
 e^{-H/T} on the identity.
 
@@ -13500,9 +13515,28 @@ and $|L\rangle=e^{-H^\dagger/2T}|I\rangle$, two evolutions. The steps are those 
 minus its center. The state $e^{-H/T}|I\rangle$ against $|I\rangle$ needs one
 evolution, but that overlap falls exponentially with the size. The certificate
 is the amplitude cut from the two states over their overlap: the errors are of
-first order here, where a Hermitian H gives second order. Spectra, the density
-matrix of a site and quenches still need the thermal state itself
-(`purified_state`), and refuse.
+first order here, where a Hermitian H gives second order. The density matrix of
+a site is $\mathrm{Tr}_\mathrm{rest}|R\rangle\langle L|$, from the four Hermitian ones of
+$|R\rangle+i^k|L\rangle$ (`densitymatrix._nh_thermal_dms`). It is not Hermitian, so
+the mutual information at T>0 refuses a non-Hermitian H.
+
+**Spectra and quenches of a non-Hermitian H at T>0.** The correlator is
+$G(z)=\mathrm{Tr}[\rho A(z-[H,\cdot])^{-1}B]
+=\langle L|A(z-\mathcal L)^{-1}B|R\rangle/\langle L|R\rangle$ with
+$\mathcal L=H-H^T$. It is the Hermitian one for a Hermitian H, it obeys the sum
+rule of `vev(A*B, T=T)`, and for T to 0 its bra is the left ground state, that
+of `get_gr` and of the KPM at T=0. CVM and EX at T=0 take the conjugate of the
+right ground state, so they do not join, as the averages. The two states go to
+the methods as one, $|W\rangle=|R\rangle|\uparrow\rangle+|L\rangle|\downarrow\rangle$
+on a chain with one spin 1/2 more (`nh_pair`, the construction of
+`fermionchain._paired_chain`), where $\langle L|X|R\rangle=\langle W|XS^-|W\rangle$.
+The resolvent of a v3 chain runs on a `"python"` chain, whose sweeps use the
+charge blocks of $\mathcal L$.
+A quench evolves W under h, so $\rho(t)=e^{-iht}\rho\,e^{ih^\dagger t}$, with its
+trace kept. On ED `edtk/nhthermal.py` sums over the eigenstates of the symmetry
+blocks, and solves a Sylvester equation in the Schur basis for a block next to an
+exceptional point. The moments of `get_dynamical_correlator_moments` stay
+refused, since the non-Hermitian KPM has other ones at each frequency.
 
 **Spectra at T>0** (`thermal_correlator`). The purified state is a zero mode
 of $L=H-H^T$, with $H^T$ on the ancillas, and $L$ is $E_m-E_n$ on

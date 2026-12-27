@@ -13,8 +13,8 @@ and P[b] from the overlap environments <y|b> (implicit._galerkin_sweep with
 a0 = z, c0 = -1). Nothing builds an MPO of z - H, and b enters only through
 P[b], so b is used as it is, exactly applied and never compressed. For a
 Hermitian H the local problem is solved by Lanczos (implicit.lanczos_fom),
-and GMRES stays for a non-Hermitian H, in cycles of 30 vectors that get
-longer when they gain little (implicit.gmres). Measured on 12 sites of a Kondo
+and GMRES stays for a non-Hermitian H, in cycles of GMRES_CYCLE vectors that
+get longer when they gain little (implicit.gmres). Measured on 12 sites of a Kondo
 chain at cvm_maxm 32 and 48, at equal weights: near a pole (omega 0.3)
 Lanczos took 190 products with H_eff per local solve and 23 s and 28 s,
 GMRES(30) 252 products and 34 s and 40 s; away from it (omega 0) Lanczos
@@ -69,6 +69,10 @@ DISCARDED_FACTOR = 100.0
 LOCAL_TOL = 1e-8
 LOCAL_TOL_RATIO = 1e-6
 LOCAL_TOL_GMRES = 1e-10
+# The vectors of one cycle of that GMRES. On the thermal correlator of 4 sites
+# with loss cycles of 100 took 5760 products for a frequency, and cycles of 30
+# took 8424, for the same value to 1e-11.
+GMRES_CYCLE = 100
 
 
 def local_tolerance(tol, hermitian):
@@ -112,7 +116,7 @@ def _norm(mps):
 
 def resolvent_solve(H, b, a, z, maxdim, cutoff, nsweeps, tol, hermitian,
                     monitor="imag", local_tol=None, maxiter=None,
-                    krylov=30, min_sweeps=2, y0=None, expand=None,
+                    krylov=GMRES_CYCLE, min_sweeps=2, y0=None, expand=None,
                     charges=None, cache=None, widen=None):
     """y solving (z - H) y = b by two-site sweeps, and the record of the
     solve. b and a are MPS on the sites of the MPO H; a may be b itself.

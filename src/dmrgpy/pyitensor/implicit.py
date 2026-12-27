@@ -194,7 +194,8 @@ def gmres(matvec, rhs, x0, tol=1e-10, krylov=10, maxiter=100):
     matrix-vector products. A restart loses the Krylov space, and for a
     shift inside the spectrum the short cycles then stand still at a finite
     residual. A cycle that gains less than GMRES_GAIN therefore doubles the
-    length of the next one, as long as its vectors fit in FOM_BASIS_BYTES.
+    length of the next one, as long as its vectors fit in FOM_BASIS_BYTES,
+    which also caps a first cycle above 30.
     Returns (x, relative residual)."""
     xp = bk.xp()
     bnorm = _norm(rhs)
@@ -205,6 +206,7 @@ def gmres(matvec, rhs, x0, tol=1e-10, krylov=10, maxiter=100):
     beta = _norm(r)
     nmv = 1
     longest = FOM_BASIS_BYTES // (int(r.size) * np.dtype(r.dtype).itemsize)
+    krylov = min(krylov, max(30, longest))
     while beta > tol * bnorm and nmv < maxiter:
         V, ls, k, _, _ = gmres_cycle(matvec, r, beta, tol*bnorm,
                                      min(krylov, maxiter - nmv))

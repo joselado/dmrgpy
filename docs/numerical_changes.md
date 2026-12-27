@@ -8073,3 +8073,33 @@ the spin does not reach.
   for its full spectrum sums the `n` lowest states, and raises when they are too
   few for that temperature. It always raised `NotImplementedError`.
 - `dex=` on ED averages over up to 512 states, and not 32.
+
+## Non-Hermitian and open chains, 2026-12-27
+
+- `get_dynamical_correlator(T=)` with `submode="CVM"`, `"CVM_explicit"` and
+  `"KPM"` (and `"ED"`, `"INV"` on ED), `get_gr(T=)`, `get_distribution(T=)`,
+  `get_distribution_moments(T=)`, `get_spectral_function(T=)` and
+  `evolution_DC(T=)` take a non-Hermitian $H$, on ED, v3 and `"python"`. They raised. The correlator is the sum over
+  left and right eigenstates with the weights $e^{-E_n/T}/Z$, whose limit
+  $T\to0$ has the left ground state as bra.
+- `evolve_and_measure(T=)` and `evolution_ABA(T=)` start from the thermal state
+  of a non-Hermitian $H$ too. They raised.
+- `get_rdm(T=)` gives the density matrix of a site for a non-Hermitian $H$. It
+  raised. The matrix is not Hermitian.
+- `submode="KPM"` with a non-Hermitian $H$ in a conserved sector takes a pair
+  that changes the charge, and so does `submode="EX"`. Both raised.
+- `gs_energy_generalized(A)` of a non-Hermitian $H$ with an $A$ that does not
+  commute with it could return the second level without a warning, in 2 of 20
+  random chains of 4 fermions (-0.7810 for -0.7833). It looks for a lower level
+  by imaginary time now, and none of 25 was missed. The call is about 1.4
+  times slower.
+- `nh_gs_method="filter"` compares its level with the lowest product state, and
+  asks the imaginary-time route when that is lower. It could return the second
+  level of a chain whose ground state is the vacuum, without a warning.
+- `Lindblad_Chain.evolve_and_measure` repeats the evolution at two thirds of
+  `maxm` when a bond is cut, and warns when the values move. The densities of 8
+  fermions with loss were 7e-4 off at `maxm=24` with no warning. No value
+  changes. A `maxm` that holds every state gives no warning, also in
+  `two_time_correlator`.
+- `vev(O, T=T)` of a non-Hermitian $H$ on `julia_live` gives the thermal
+  average. It raised `AttributeError`.

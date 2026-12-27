@@ -154,6 +154,10 @@ def thermal_evolve_and_measure(self,h,operator,T,nt,dt,A=None,full=None):
     where the states of the sector are placed. A list of operators O gives
     one column for each."""
     from ..algebra import algebra
+    if not algebra.is_hermitian(self.get_hamiltonian()):
+        from . import nhthermal
+        return nhthermal.evolve_and_measure(self,h,operator,T,nt,dt,A=A,
+                                            full=full)
     (es,vs) = self.get_diagonalized_hamiltonian()
     p = np.exp(-(es-np.min(es))/T) # Boltzmann weights
     p = p/np.sum(p)
@@ -199,6 +203,10 @@ def thermal_evolution_DC(self,name,T,nt=100,dt=0.01,full=None):
 
     When A and B leave the sector of this object, full is the ED object of
     the whole space, with the levels m."""
+    from ..algebra import algebra
+    if not algebra.is_hermitian(self.get_hamiltonian()):
+        from . import nhthermal
+        return nhthermal.evolution_DC(self,name,T,nt=nt,dt=dt,full=full)
     (es,vs) = self.get_diagonalized_hamiltonian()
     es,vs = np.asarray(es),np.asarray(vs)
     p = np.exp(-(es-np.min(es))/T) # Boltzmann weights

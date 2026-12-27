@@ -205,6 +205,26 @@ Green's function of the non-Hermitian hopping matrix:
 w, G = fc.get_gr(i=0, j=0, delta=0.3, es=np.linspace(-3., 3., 21))
 ```
 
+At finite temperature the state is $\rho=e^{-H/T}/\mathrm{Tr}\,e^{-H/T}$, and
+the correlator is the sum over pairs of levels
+
+$$G_{AB}(z)=\sum_{nm}\frac{e^{-E_n/T}}{Z}\,
+\frac{\langle L_n|A|R_m\rangle\langle L_m|B|R_n\rangle}{z-E_m+E_n},$$
+
+with the left and right eigenstates. `submode="CVM"` and `"CVM_explicit"`
+give its density along the real axis, `"KPM"` the density in the complex plane,
+and `get_gr(T=T)` the retarded Green's function, which for free fermions is
+$[(z-T)^{-1}]_{ij}$ at every temperature:
+
+```python
+w, d = fc.get_dynamical_correlator(name=(fc.N[0], fc.N[0]), submode="CVM",
+                                   T=0.5, delta=0.3, es=omegas, mode="ED")
+```
+
+For $T\to0$ the bra is the left ground state, as in `get_gr`. With
+`mode="DMRG"` each frequency is two linear solves on a chain of twice the
+length, and a smaller `fc.cvm_maxm` makes them faster.
+
 ## Calls of the other pages
 
 These calls of the Hermitian pages also take a non-Hermitian $H$:
@@ -221,8 +241,9 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
 - `timedependent.evolve_and_measure` ([Real-time evolution](real-time.md)):
   the normalized no-jump trajectory, as in
   [Real-time evolution](#real-time-evolution) above. With `T=` it starts from
-  the thermal state of the Hermitian Hamiltonian of the chain, and `h=` is the
-  non-Hermitian one of the evolution.
+  the thermal state of the Hamiltonian of the chain, and `h=` is the one of
+  the evolution. Each of the two can be non-Hermitian. The state is
+  $e^{-iht}\rho\,e^{ih^\dagger t}$ divided by its trace.
 - `timedependent.evolution_DC(sc, name=(A,B))`: the correlator
   $\langle\psi_R|A\,e^{i(H-E_0)t}B|\psi_R\rangle$ in time, with the right
   ground state. It grows with $t$ when a level has

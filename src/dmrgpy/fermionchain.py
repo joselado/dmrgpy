@@ -231,6 +231,8 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
 
     T>0 gives the thermal average of the same two terms, with every state in
     place of |GS> and its energy in place of E0, in a sector over its states.
+    For a non-Hermitian H the average is Tr[e^{-H/T} ...]/Tr e^{-H/T}, that of
+    vev(O, T=T), with the left states as the bras again.
     On DMRG it is solved on the purified state (thermalmps.py)."""
     from .cvm import check_delta
     from . import groundstate
@@ -255,10 +257,11 @@ def get_gr(self,delta=0.002,es=np.linspace(-10.0,10.0,800),i=0,j=0,
     groundstate.require_hamiltonian(self)
     if not T>=0.: raise ValueError("get_gr: T must be >= 0, got %r"%(T,))
     if T>0.:
-        if not self.is_hermitian(self.hamiltonian): raise NotImplementedError(
-            "get_gr: T>0 is implemented for a Hermitian H only")
         if self.get_mode(mode=mode)=="ED":
             return (es,_gr_ed_thermal(self,es,delta,A,B,float(T)))
+        if not self.is_hermitian(self.hamiltonian):
+            from .thermalmps import nh_green_function
+            return (es,nh_green_function(self,es,delta,A,B,float(T)))
         from .thermalmps import difference_chain,doubled_operator
         chain,(A,B) = difference_chain(self,T,"get_gr"),(
                         doubled_operator(X) for X in (A,B))
@@ -338,6 +341,11 @@ def _gr_ed_thermal(self,es,delta,A,B,T):
         out = self.clone()
         out.set_conserved_sector()
         full,cols = out._ed_reader(),ed._sector_cols
+    from .algebra import algebra
+    if not algebra.is_hermitian(ed.get_hamiltonian()):
+        from .edtk import nhthermal
+        return nhthermal.green_function(ed,es,delta,A,B,T,
+                full=None if full is ed else full)
     be = all_pairs(ed)
     e0 = np.min(be.e)
     p = np.exp(-(be.e-e0)/T)
@@ -384,16 +392,17 @@ def _gr_ed_biorthogonal(self,es,delta,A,B):
             - resolvent(b,a,-es-1j*delta))/np.vdot(vl,vr)
 
 
-def _paired_chain(self,psil,psir):
+def _paired_chain(self,psil,psir,version=None):
     """The states |R> and |L> as one state of the chain with one spin 1/2
     more, |W> = |R>|up> + |L>|dn>, and that chain. An operator B P with P
     the projection on up gives B|R>|up>, and A^dagger S+ gives
     A^dagger|L>|up>, so <L|A f(H) B|R> is an element of f(H) on |W> alone,
-    the form that the session's resolvent_correlator takes."""
+    the form that the session's resolvent_correlator takes. The chain is on
+    the backend version, or on that of self."""
     from . import mpsinterop
     from .manybodychain import Many_Body_Chain
     out = Many_Body_Chain(list(self.sites)+[2],
-                          itensor_version=self.itensor_version)
+                          itensor_version=version or self.itensor_version)
     for name in ("maxm","cutoff","mpomaxm","verbose","compress_method",
                  "nsweeps","noise"):
         setattr(out,name,getattr(self,name))

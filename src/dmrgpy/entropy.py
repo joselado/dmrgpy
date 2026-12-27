@@ -202,6 +202,11 @@ def mutual_information(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
     if T:
         if wf is not None: raise ValueError("get_mutual_information takes a "
                 "state or a temperature, not both")
+        if not self.is_hermitian(self.hamiltonian):
+            from .capabilities import REFUSAL
+            raise REFUSAL("get_mutual_information at T>0 needs a Hermitian "
+                    "Hamiltonian: the density matrix of a non-Hermitian one "
+                    "is not Hermitian and has no entropy")
         di,dj,dij = thermal_dms(self,T,i,j,mode=mode)
         return entropy_dm(di) + entropy_dm(dj) - entropy_dm(dij)
     if wf is None: wf = self.get_gs(mode=mode)

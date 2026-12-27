@@ -331,18 +331,24 @@ def _evolution_dmrg_DC_nh(self,name,nt,dt,**kwargs):
     if self.itensor_version not in (3,"python"):
         raise NotImplementedError("evolution_DC: a non-Hermitian Hamiltonian "
             "needs itensor_version=3 or \"python\", or mode=\"ED\"")
-    from .biorthogonalevolution import mps_stepper
     A,B = operatornames.str2MO(self,name,
             require_symbolic_for="submode='TD'",**kwargs)
     gs = self.get_gs()
     gs = gs*(1./gs.norm())
-    bra,ket = A.get_dagger()*gs,B*gs
+    H = symbolic(self.hamiltonian)
+    return nh_series(self,A.get_dagger()*gs,H - complex(gs.aMb(H,gs)),B*gs,
+                     nt,dt)
+
+
+
+def nh_series(self,bra,H,ket,nt,dt):
+    """(ts, <bra|e^{iHt}|ket>) on DMRG for a non-Hermitian H"""
+    from .biorthogonalevolution import mps_stepper
     nt = int(nt)
     out = np.zeros(nt,dtype=np.complex128)
     log = 0.0
     if bra.norm()>0. and ket.norm()>0.:
-        H = symbolic(self.hamiltonian)
-        h = -1*(H - complex(gs.aMb(H,gs)))
+        h = -1*H
         step = mps_stepper(self,self.toMPO(h),h,dt,ket,[bra],
                 route="evolution_DC")
         for k in range(nt):

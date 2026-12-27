@@ -42,6 +42,19 @@ def check_moments(mu_n,na,nb,E_max,z):
                 "full width of the spectrum" % (z,E_max))
 
 
+NO_LEFT = ("the non-Hermitian KPM correlator needs the left eigenvector that "
+    "pairs with the ground state, and a state given with set_gs() or "
+    "gs_energy(wf0=...) has none; restart() and solve it with gs_energy()")
+
+
+def require_e_max(E_max):
+    """Refuse a call without the bound of the norm of z-H"""
+    if E_max is None:
+        raise ValueError("E_max (an upper bound for the norm of z-H, about "
+                "the full width of the spectrum) must be provided for the "
+                "non-Hermitian KPM dynamical correlator")
+
+
 def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson"):
     """NH-KPM dynamical correlator for the DMRG backends (itensor_version
@@ -58,15 +71,11 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     gs_energy(wf0=...) this raises rather than pairing it with the left
     state of an earlier solve."""
     if name is None: raise ValueError("name=(A,B) must be provided")
-    if E_max is None:
-        raise ValueError("E_max (an upper bound for the norm of z-H, about "
-                "the full width of the spectrum) must be provided for the "
-                "non-Hermitian KPM dynamical correlator")
+    require_e_max(E_max)
     if self.itensor_version not in (3,"python","julia_live"):
         raise NotImplementedError("NH-KPM dynamical correlator is only "
                 "implemented for itensor_version 3, \"python\" or "
                 "\"julia_live\" so far, got "+str(self.itensor_version))
-    from .. import multioperator
     # routes to NH-DMRG and sets self.wf0/self.nh_left_wf, or returns the
     # stored pair
     e0 = self.gs_energy()
@@ -92,6 +101,13 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     # convention here rather than assuming it still holds.
     norm = psil.dot(psir)
     psil = (1.0/np.conjugate(norm))*psil
+    return es,nhkpm_curve(self,e0,psil,psir,name,delta,es,E_max,n,kernel)
+
+
+def nhkpm_curve(self,e0,psil,psir,name,delta,es,E_max,n,kernel):
+    """<psi_L|A delta^2(z-H) B|psi_R> at z = e0+es+1j*delta, for the
+    Hamiltonian of the chain and two states of it"""
+    from .. import multioperator
     mi = name[1] # applied to the right ground state
     mj = name[0].get_dagger() # applied to the left ground state
     wfa = mi*psir
@@ -139,26 +155,57 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
         check_moments(mu_n,na,nb,E_max,z)
         out[i] = kpm.spec_from_moments_nh(np.array(mu_n),E_max,
                                           kernel=kernel)
-    return es,out
+    return out
+
+
+def charged_correlator(self,mode,name,delta=1e-1,es=np.linspace(0.,5.0,300),
+        E_max=None,n=200,kernel="jackson"):
+    """The NH-KPM density in a conserved sector for a pair that changes the
+    charge: the pair of left and right states of the sector, with H and the
+    two operators on the space without it (sectorpair.py)."""
+    require_e_max(E_max)
+    es = np.asarray(es)
+    if mode=="ED":
+        ed = self._ed_reader()
+        if getattr(ed,"_injected_state",False): raise RuntimeError(NO_LEFT)
+        out = self.clone()
+        out.set_conserved_sector()
+        full = out._ed_reader()
+        e0,vr,vl = algebra.biorthogonal_ground_state(ed.get_hamiltonian())
+        pair = np.zeros((full.sector_dimension(),2),dtype=np.complex128)
+        for k,v in enumerate((vr,vl)):
+            pair[ed._sector_cols,k] = np.asarray(v).reshape(-1)
+        return dynamical_correlator_nhkpm_ed(full,name=name,delta=delta,es=es,
+                E_max=E_max,n=n,kernel=kernel,state=(e0,pair[:,0],pair[:,1]))
+    e0 = self.gs_energy()
+    psir,psil = self.wf0,getattr(self,"nh_left_wf",None)
+    if psil is None or getattr(self,"_nh_left_for",None) is not psir:
+        raise RuntimeError(NO_LEFT)
+    from ..mpsalgebra import push_sweep_params
+    from ..sectorpair import without_sector
+    out = without_sector(self,"DMRG")
+    psir,psil = out.import_mps(psir),out.import_mps(psil)
+    psil = (1.0/np.conjugate(psil.dot(psir)))*psil
+    push_sweep_params(out)
+    return es,nhkpm_curve(out,e0,psil,psir,name,delta,es,E_max,n,kernel)
 
 
 def dynamical_correlator_nhkpm_ed(self,name=None,delta=1e-1,
-        es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson"):
+        es=np.linspace(0.,5.0,300),E_max=None,n=200,kernel="jackson",
+        state=None):
     """NH-KPM dynamical correlator for the ED backend. self is an EDchain
     (as passed in by edtk/dynamics.py). Computes the same density as
     dynamical_correlator_nhkpm with (psi_L,psi_R) the biorthogonal ED ground
     state (algebra.biorthogonal_ground_state), and like it takes no state set
-    by hand (refused in edtk/dynamics.py)."""
+    by hand (refused in edtk/dynamics.py). state is (E0,psi_R,psi_L) when the
+    pair is that of a sector (charged_correlator)."""
     if name is None: raise ValueError("name=(A,B) must be provided")
-    if E_max is None:
-        raise ValueError("E_max (an upper bound for the norm of z-H, about "
-                "the full width of the spectrum) must be provided for the "
-                "non-Hermitian KPM dynamical correlator")
+    require_e_max(E_max)
     from ..edtk.edchain import EDOperator
     A = EDOperator(name[0],self).SO
     B = EDOperator(name[1],self).SO
     h = self.get_hamiltonian()
-    e0,vr,vl = algebra.biorthogonal_ground_state(h)
+    e0,vr,vl = state or algebra.biorthogonal_ground_state(h)
     wfa = B@vr
     wfb = algebra.dagger(A)@vl
     out = np.zeros(len(es),dtype=np.complex128)
