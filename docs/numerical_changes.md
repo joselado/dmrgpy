@@ -7928,3 +7928,7 @@ the spin does not reach.
   because no more rounds fit in its work, warns. It was silent up to 0.1. On one
   magnon in 39 random chains the largest error without a warning goes from 0.15
   to 0.06 of the peak.
+- `submode="EX"` warns when the states beyond the `nex` of its sum carry more than
+  0.1 of the spectral weight and the frequencies reach them. The curve can be
+  0.5 of the peak off there, and it was silent for a Hermitian H. The values do
+  not change.

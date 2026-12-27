@@ -255,6 +255,50 @@ def test_the_errors_of_the_last_state_are_estimated(version):
     assert info["truncation_error"] > info["step_error"]
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_time_correlator_cut_by_the_bond_dimension_warns(version):
+    """<Sz(t) Sz> of a Heisenberg chain against ED"""
+    n = 8
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    sc.set_hamiltonian(4.*sum(S[i]*S[i+1] for i in range(n-1)
+                              for S in (sc.Sx, sc.Sy, sc.Sz)))
+    kw = dict(name=(sc.Sz[3], sc.Sz[3]), dt=.05, nt=60)
+    for maxm, good in ((40, True), (5, False)):
+        sc.maxm = maxm
+        sc.set_hamiltonian(sc.hamiltonian)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            y = timedependent.evolution_DC(sc, **kw)[1]
+        error = np.max(np.abs(y - timedependent.evolution_DC(
+            sc, mode="ED", **kw)[1]))
+        assert (error < 1e-4) == good
+        assert any("maxm" in str(x.message) for x in w) != good
+
+
+@pytest.mark.parametrize("version,mode", [(3, "DMRG"), ("python", "DMRG"),
+                                          ("python", "ED")])
+def test_a_sum_over_few_excited_states_warns(version, mode):
+    """EX against the Lehmann sum over all the states: right with all of them
+    and below the highest state of a short sum, and warned above it"""
+    n = 4
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    h = sum(S[i]*S[i+1] for i in range(n-1) for S in (sc.Sx, sc.Sy, sc.Sz))
+    sc.set_hamiltonian(h + .4*(sc.Sx[0]*sc.Sy[2] - .7*sc.Sy[1]) + .3*sc.Sz[3])
+    for nex, top, good in ((2**n, 4., True), (5, 4., False), (5, .3, True)):
+        kw = dict(name=(sc.Sz[0], sc.Sz[0]), delta=.05,
+                  es=np.linspace(0, top, 41))
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            y = sc.get_dynamical_correlator(mode=mode, submode="EX", nex=nex,
+                                            **kw)[1]
+        ed = sc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+        error = np.max(np.abs(y - ed))
+        peak = np.max(np.abs(sc.get_dynamical_correlator(
+            mode="ED", submode="ED", **dict(kw, es=np.linspace(0, 4, 201)))[1]))
+        assert (error < .05*peak) == good
+        assert any("spectral weight" in str(x.message) for x in w) != good
+
+
 def test_a_correlator_cut_by_the_bond_dimension_warns():
     """TD on a Hubbard chain against ED: no curve is more than 5 percent off
     without a warning, and a good one gives none"""
