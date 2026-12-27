@@ -7,7 +7,8 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, spinchain, timedependent
+from dmrgpy import (cppext, entanglement, fermionchain, spinchain,
+                    timedependent)
 
 BACKENDS = ["python", 3]
 ES = np.linspace(-4, 4, 41)
@@ -151,6 +152,79 @@ def test_dynamical_metts_in_a_sector(version):
                                           **kw)[1:]
     assert np.all(np.abs(y - ref) < 5*np.abs(err) + 1e-6)
     assert np.max(np.abs(err)) < 0.15
+
+
+# -- spinons --------------------------------------------------------------
+
+def _spinons(version, hopping):
+    _need(version)
+    c = fermionchain.Spinon_Chain(3, itensor_version=version)
+    h = sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + 0.7*c.Sz[i]*c.Sz[i+1]
+            for i in range(2)) + 0.5*c.Sz[0] + 0.4*c.Sx[2]
+    h = h + 0.3*(c.Sx[0]*c.Sy[1] - c.Sy[0]*c.Sx[1])
+    if hopping: # H leaves the space of one particle per site
+        k = 0.3j*(c.Cdagup[0]*c.Cup[1] + c.Cdagdn[0]*c.Cdn[1])
+        h = h + k + k.get_dagger() + 1.5*sum(c.Nup[i]*c.Ndn[i]
+                                             for i in range(3))
+    c.set_hamiltonian(h)
+    return c
+
+
+def _by_hand(c, T, A, B, delta):
+    """(S_AB, G^R) of the thermal states of P H P that evolve with H"""
+    full = fermionchain.Spinful_Fermionic_Chain(3)
+    m = lambda o: np.asarray(full.get_ED_obj().get_operator(o).todense())
+    H, D = m(c.hamiltonian), len(m(c.hamiltonian))
+    counts = [np.diag(m(full.Nup[i] + full.Ndn[i])).real for i in range(3)]
+    k = np.nonzero(np.all(np.abs(np.array(counts) - 1) < 1e-9, axis=0))[0]
+    e, v = np.linalg.eigh(H[np.ix_(k, k)])
+    V = np.zeros((D, len(k)), dtype=complex)
+    V[k] = v
+    E, W = np.linalg.eigh(H)
+    p = np.exp(-(e - e[0])/T)
+    p = (p/np.sum(p))[:, None]
+    d = E[None, :] - e[:, None]
+    M = p*(V.conj().T@m(A)@W)*(W.conj().T@m(B)@V).T
+    N = p*(V.conj().T@m(B)@W)*(W.conj().T@m(A)@V).T
+    z = ES + 1j*delta
+    return (np.array([np.sum(M*delta/np.pi/((x - d)**2 + delta**2))
+                      for x in ES]),
+            np.array([np.sum(M/(x - d)) + np.sum(N/(x + d)) for x in z]))
+
+
+@pytest.mark.parametrize("version,hopping", [("python", True), (3, False)])
+def test_spinons_at_finite_temperature(version, hopping):
+    c = _spinons(version, hopping)
+    c.maxm = c.cvm_maxm = 60
+    # without the hopping no electron goes from one site to another
+    j = 2 if hopping else 1
+    A, B = c.C[0], c.Cdag[j]
+    S, G = _by_hand(c, 0.5, A, B, 0.4)
+    kw = dict(es=ES, delta=0.4, T=0.5)
+    assert _off(c.get_gr(i=0, j=j, mode="ED", **kw)[1], G) < 1e-8
+    assert _off(c.get_dynamical_correlator(name=(A, B), mode="ED", **kw)[1],
+                S) < 1e-8
+    if version == 3:
+        assert _off(c.get_dynamical_correlator(name=(A, B), submode="TDZ",
+                                               **kw)[1], S) < 1e-2
+    few = dict(kw, es=ES[::8])
+    assert _off(c.get_gr(i=0, j=j, **few)[1], G[::8]) < 1e-3
+
+
+def test_correlation_entropy_of_spinons():
+    """The functions of the module average over one particle per site too"""
+    c = _spinons("python", False)
+    for mode in ("ED", "DMRG"):
+        s = entanglement.get_correlation_entropy_density(c, T=0.4, mode=mode)
+        assert np.sum(s) == pytest.approx(
+            c.get_correlation_entropy(T=0.4, mode="ED"), abs=1e-4)
+    from dmrgpy.entropytk.correlationentropy import (
+        get_highorder_correlation_matrix)
+    for mode in ("ED", "DMRG"):
+        pairs = get_highorder_correlation_matrix(c, T=0.4, mode=mode)
+        # <n_up n_dn> of one site vanishes with one particle per site
+        assert abs(pairs[0, 0]) < 1e-6
+        assert np.trace(pairs).real == pytest.approx(3, abs=1e-4)
 
 
 def test_an_average_over_more_than_32_states_on_ed():

@@ -257,6 +257,8 @@ def purified_state(self, T):
     """(doubled chain, normalized purified state) of the chain at T"""
     from . import mpsinterop, thermal
     from .manybodydos import _pairs
+    if hasattr(self, "_thermal_chain"): # a Spinon_Chain, on its own space
+        return purified_state(self._thermal_chain(T), T)
     h = _thermal_hamiltonian(self)
     if not self.is_hermitian(h):
         raise capabilities.REFUSAL(
@@ -437,11 +439,15 @@ def _own_settings(self, doubled, wf):
 
 def difference_chain(self, T, caller="get_dynamical_correlator"):
     """The doubled chain with L = H - H^T set and the thermal state |Psi> of
-    this chain as its ground state, L|Psi> = 0 (thermal_correlator)"""
+    this chain as its ground state, L|Psi> = 0 (thermal_correlator). On a
+    Spinon_Chain L = H - H'^T, with H' the projected Hamiltonian that gives
+    the states of its thermal average their energies"""
     from .multioperatortk.staticoperator import symbolic
     chain, wf = _own_settings(self, *purified_state(self, T))
-    h = symbolic(self.hamiltonian)
-    chain.set_hamiltonian(doubled_operator(h) - _mirrored(self, h, caller))
+    h = below = symbolic(self.hamiltonian)
+    if hasattr(self, "_thermal_chain"):
+        below = symbolic(self._level_hamiltonian())
+    chain.set_hamiltonian(doubled_operator(h) - _mirrored(self, below, caller))
     chain.set_gs(wf)
     return chain
 
@@ -490,6 +496,21 @@ def spectral_route(self, kwargs, caller):
     for key in ("nex", "weight_tol", "quiet"):  # of the sum over states
         kwargs.pop(key, None)
     return True
+
+
+def _ed_spaces(self, T, leaves):
+    """(the ED object of the thermal states, that of the space they evolve
+    in), the second None when it is the same one. leaves is whether an
+    operator leaves the conserved sector. The states of a Spinon_Chain are
+    those of its thermal chain, and evolve with H in the whole space."""
+    if hasattr(self, "_thermal_chain"):
+        return self._thermal_chain(T).get_ED_obj(), \
+            self._evolution_chain().get_ED_obj()
+    if not leaves:
+        return self.get_ED_obj(), None
+    full = self.clone()
+    full.set_conserved_sector()
+    return self.get_ED_obj(), full.get_ED_obj()
 
 
 def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
@@ -541,12 +562,8 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
                                  if A is None else "evolution_ABA: h=")
     if mode == "ED":
         from .edtk.timedependent import thermal_evolve_and_measure
-        ed = self.get_ED_obj()
-        full = None
-        if A is not None and sectorpair.changes_charge(self, (A, *Os)):
-            full = self.clone()
-            full.set_conserved_sector()
-            full = full.get_ED_obj()
+        ed, full = _ed_spaces(self, T, A is not None and
+                              sectorpair.changes_charge(self, (A, *Os)))
         return thermal_evolve_and_measure(ed, h, Os if many else Os[0], T, nt,
                                           dt, A=A, full=full)
     chain, wf = _own_settings(self, *purified_state(self, T))
@@ -580,13 +597,8 @@ def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
             raise capabilities.REFUSAL("evolution_DC: T>0 needs a Hermitian "
                                        "Hamiltonian")
         from .edtk.timedependent import thermal_evolution_DC
-        full = None
-        if sectorpair.changes_charge(self, name):
-            full = self.clone()
-            full.set_conserved_sector()
-            full = full.get_ED_obj()
-        return thermal_evolution_DC(self.get_ED_obj(), name, T, full=full,
-                                    **grid)
+        ed, full = _ed_spaces(self, T, sectorpair.changes_charge(self, name))
+        return thermal_evolution_DC(ed, name, T, full=full, **grid)
     A, B = (symbolic(x) for x in name)
     if A is None or B is None:
         raise capabilities.REFUSAL("evolution_DC: T>0 on DMRG takes sums of "
@@ -598,7 +610,9 @@ def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
 
 def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     """[S_AB(s w)] on the frequencies es for the (A, B, s) of parts, s = 1 or
-    -1: the thermal correlators that a spectral function is made of"""
+    -1: the thermal correlators that a spectral function is made of. The
+    lines are Lorentzians of width delta as in the sum over sectors of T=0:
+    on DMRG by the KPM with the kernel of that shape"""
     if self.get_mode(mode=mode) == "ED":
         kwargs.setdefault("submode", "ED")
     elif "submode" not in kwargs and "kernel" not in kwargs:

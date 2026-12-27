@@ -7917,4 +7917,14 @@ the spin does not reach.
   `submode="KPM"` gives the old numbers.
 - `metts_vev` and `metts_dynamical_correlator` work in a conserved sector on v3
   and `"python"`, also for fermion chains. They raised `ValueError`.
+- `get_gr`, `get_spectral_function` and `get_dynamical_correlator` with `T=` on a
+  `Spinon_Chain` take operators and a Hamiltonian that leave the space of one
+  particle per site. They raised `NotImplementedError`.
+- `entanglement.get_correlation_entropy_density(chain, T=T)`,
+  `get_second_order_correlation_entropy(chain, T=T)` and the matrices behind
+  them gave the average over the whole space on a `Spinon_Chain`, and not the one
+  over one particle per site, without a warning.
+- `get_highorder_correlation_matrix(T=T, mode="ED")` of a Hamiltonian too large
+  for its full spectrum sums the `n` lowest states, and raises when they are too
+  few for that temperature. It always raised `NotImplementedError`.
 - `dex=` on ED averages over up to 512 states, and not 32.

@@ -204,6 +204,10 @@ below.
   doubling identity of the vector that the recursion applies H to
   (`pyitensor.chain.PairGap`), and warns naming `kpmmaxm`
   (`test_holes_2026_12_27_thermal.py::test_kpm_of_a_pair_checks_its_truncation`).
+- A `Spinon_Chain` at T > 0 has the states of its thermal chain, and they evolve
+  with H in the whole space (`thermalmps.difference_chain`,
+  `Spinon_Chain._evolution_chain`)
+  (`test_holes_2026_12_27_thermal.py::test_spinons_at_finite_temperature`).
 - A start that mixes charge sectors leaks into other sectors at each
   truncation, up to the cutoff, since its Schmidt vectors have no definite
   charge. `evolve_imaginary_time` compares the sectors of the end with those of

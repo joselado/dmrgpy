@@ -58,8 +58,6 @@ def test_spectra_are_those_of_the_spin_chain():
     a, b = [x.get_kondo_spectrum(es, site=0, T=2e3, order=2)[1]
             for x in (s, c)]
     assert np.max(np.abs(a - b)) < 1e-8*np.max(np.abs(a))
-    with pytest.raises(NotImplementedError):
-        c.get_gr(T=0.5)
 
 
 @pytest.mark.parametrize("version", BACKENDS)
