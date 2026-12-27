@@ -7909,12 +7909,15 @@ the spin does not reach.
   2.8e-3 off at $P=10^6$ and up to 0.36 off at $P=10^7$, in every solve and with no
   warning. They are 3e-9 and 4e-8 off now. The local solves stopped relative to the
   penalty. v3 with `purify=False` has the same repair.
-- `get_excited` on `"python"` weights the overlap with the states found before by the
-  terms of $H$ that move something, not by the penalty. For five mixed spins at
-  $P=4\times10^3$ a level was 3.5e-3 to 1.6e-2 off. The check of the variance of
+- `get_excited` on v3 and `"python"` weights the overlap with the states found before
+  by the terms of $H$ that move something, not by the penalty. For five mixed spins at
+  $P=4\times10^3$ a level was 3.5e-3 to 1.6e-2 off on `"python"`, and up to 2.6e-5 off
+  on v3, where such a call takes a third of the time now. The check of the variance of
   the levels has the same scale on v3 and `"python"`, so more calls warn.
 - `gs_energy` on `"python"` cut couplings of order 1 out of the operator next to a
   penalty of $10^4$: 3.4e-4 off for eight spins, with no warning, and below 1e-6 now.
+  A transverse field of order 1 on sites that a penalty of $10^6$ leaves out was cut
+  too, 0.58 off.
   A boson hopping of 2e-5 next to $N_i^2N_j^2$ (10 levels) was cut to zero, and the
   energy of one particle was 0 for $-\sqrt2$ times the hopping.
 - `gs_energy` of very anharmonic bosons on `"python"`, two sites with $N^4-N^3$,
@@ -7960,7 +7963,8 @@ the spin does not reach.
   holds 0.78 now.
 - `ysr.get_spin_spectrum`, `ysr.get_impurity_thermodynamics` (entropy and
   specific heat) and `ysr.get_anomalous_spectrum` are new, for the chains of
-  `ysr` that had the dI/dV only.
+  `ysr` that had the dI/dV only. The spin spectrum needs leads with one size of the
+  gap, and raises for two different ones.
 - `get_stm_spectrum(submode="NRG")` of two spins on one metal (`shared=F`) runs
   its even and odd channel on one mesh. The exchange that one mesh gives to the
   two spins moved with `z` by 0.66 of its size at F = 0.1, and moves by 0.10

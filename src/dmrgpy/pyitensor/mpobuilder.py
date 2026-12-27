@@ -469,7 +469,10 @@ def _moving_ratio(ampo, merged):
     level feels, a penalty P (Sz-m)^2 or a high power of a boson number, sets
     that norm: at P = 1e4 the couplings of order 1 were cut at 1e-3. On sites
     of more than four levels a term counts with the norms of its site
-    operators, which reach 2e5 for N^4 on 30 levels."""
+    operators, which reach 2e5 for N^4 on 30 levels. When no term that moves
+    something is of the size of the largest one, the weakest term on one site
+    counts too: a transverse field of order 1 on sites that a penalty of 1e6
+    leaves out was cut, 0.58 off in the energy of eight spins."""
     sites = ampo.sites
     n = sites.length()
     norms = max(sites.dim(i) for i in range(1, n + 1)) > 4
@@ -484,7 +487,7 @@ def _moving_ratio(ampo, merged):
                 mat = mat @ t.matrix(name).T
             cache[key] = np.linalg.norm(mat)/np.sqrt(mat.shape[0])
         return cache[key]
-    moving, top = 0.0, 0.0
+    moving, onsite, top, most = 0.0, [], 0.0, 0.0
     for ops, c in merged.items():
         w = abs(c)
         if norms:
@@ -494,9 +497,17 @@ def _moving_ratio(ampo, merged):
             for i, names in by_site.items():
                 w = w*norm(i, tuple(names))
         top = max(top, w)
-        if (len(ops) > 1 and max(i for _, i in ops) > _span_start(ops)
-                and not all(is_diagonal(x[0]) for x in ops)):
-            moving = max(moving, w)
+        moves = not all(is_diagonal(x[0]) for x in ops)
+        if moves:
+            most = max(most, w)
+        if len(ops) > 1 and max(i for _, i in ops) > _span_start(ops):
+            if moves:
+                moving = max(moving, w)
+        elif any(x[0] != "Id" for x in ops):
+            onsite.append(w)
+    if most < MOVING_TAU*top:  # the fields too, each on its own site
+        moving = min([x for x in onsite + [moving] if x > 1e-14*top],
+                     default=0.0)
     return moving/top if 1e-14*top < moving < MOVING_TAU*top else 1.0
 
 

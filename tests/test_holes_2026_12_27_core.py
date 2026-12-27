@@ -74,6 +74,23 @@ def test_couplings_next_to_a_penalty_are_in_the_operator():
 
 
 @pytest.mark.parametrize("version", ["python", V3])
+def test_fields_on_the_sites_that_a_penalty_leaves_out(version):
+    """No term moves anything between two sites, and the fields of order 1 were
+    cut from the operator of "python" at P = 1e6: 0.58 off. The last two spins
+    are free, and the others have total Sz = 0."""
+    n, P = 6, 1e6
+    r = np.random.default_rng(1)
+    hx, hz = r.normal(size=n), .3*r.normal(size=n)
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    q = sum(c.Sz[:4])
+    c.set_hamiltonian(P*q*q + hx[4]*c.Sx[4] + hx[5]*c.Sx[5]
+                      + sum(hz[i]*c.Sz[i] for i in range(n)))
+    z = np.sort(hz[:4])
+    exact = .5*(z[:2].sum() - z[2:].sum()) - .5*sum(np.hypot(hx[4:], hz[4:]))
+    assert c.gs_energy() == pytest.approx(exact, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", ["python", V3])
 def test_conjugate_gradient_next_to_a_large_constant(version):
     """omega + E0 - H holds the couplings next to a constant of 1e7 in H. The
     curve of v3 was off by its own peak."""
@@ -171,7 +188,8 @@ def test_the_certificate_is_that_of_the_state_returned(version, monkeypatch):
     assert c.gs_certificate["converged"]
 
 
-def test_a_level_under_a_penalty_is_right_or_warns():
+@pytest.mark.parametrize("version", ["python", V3])
+def test_a_level_under_a_penalty_is_right_or_warns(version):
     """Mixed spins under P = 3.6e3: the second level of "python" was 3.5e-3 to
     1.6e-2 off with no warning. The weight on the states found before followed
     the penalty, and so did the check of the variance."""
@@ -179,7 +197,7 @@ def test_a_level_under_a_penalty_is_right_or_warns():
         r, n = np.random.RandomState(102), 5
         kinds = ["S=1/2", "S=1", "S=3/2"]
         c = spinchain.Spin_Chain([kinds[k] for k in r.randint(0, 3, size=n)],
-                                 itensor_version="python")
+                                 itensor_version=version)
         P, h = 10**r.uniform(2, 5), 0
         for i in range(n-1):
             a, b, _ = r.normal(size=3)
