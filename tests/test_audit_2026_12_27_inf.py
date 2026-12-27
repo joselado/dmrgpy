@@ -340,3 +340,18 @@ def test_string_correlator_of_a_product_point(version, h):
     f = (1 - abs(x)**2) / (1 + abs(x)**2)
     assert ic.get_correlation_length() == pytest.approx(
         -1 / np.log(abs(f)), rel=1e-3)
+
+
+def test_non_hermitian_chain_with_a_far_coupling():
+    """The readers of a state that the solver holds on blocks of several
+    sites: the energy as an average, and the density matrix of three sites."""
+    terms = [(x, [("Sx", 0), ("Sx", r)]) for r, x in ((1, -4), (2, -2))]
+    terms.append((-6 - 0.8j, [("Sz", 0)]))
+    ic = _chain([2], terms, "python", 4)
+    ic.etol = 1e-8
+    e = ic.gs_energy()
+    assert ic.vev(ic.hamiltonian) == pytest.approx(e, abs=1e-5)
+    X, Z, one = SPIN_HALF["Sx"], SPIN_HALF["Sz"], np.eye(2)
+    h = (-4 * np.kron(np.kron(X, X), one) - 2 * np.kron(np.kron(X, one), X)
+         - (6 + 0.8j) * np.kron(Z, np.eye(4)))
+    assert np.trace(ic.get_rdm(0, 3) @ h) == pytest.approx(e, abs=1e-5)

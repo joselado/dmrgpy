@@ -823,16 +823,17 @@ class State:
             dims, rest = b.site_dims[k * b.w:(k + 1) * b.w], B
             tensors, values = [], []
             for i in range(b.w - 1, 0, -1):
-                D, _d, _q, c = rest.shape
+                D, _d, q, c = rest.shape
                 d = dims[i]
-                M = rest.reshape(D, -1, d, rest.shape[2] // d, d, c).transpose(
+                e = 1 if q == 1 else d       # a pure state has no copy
+                M = rest.reshape(D, -1, d, q // e, e, c).transpose(
                     0, 1, 3, 2, 4, 5)        # left, i.., q.., i, q, right
                 left = M.shape[:3]
-                M = M.reshape(-1, d * d * c)
+                M = M.reshape(-1, d * e * c)
                 scale = np.repeat(s, left[1] * left[2])[:, None]
                 _, x, Vh = _svd(scale * M)
                 m = max(1, int(np.count_nonzero(x > 1e-14 * x[0])))
-                tensors.insert(0, Vh[:m].reshape(m, d, d, c))
+                tensors.insert(0, Vh[:m].reshape(m, d, e, c))
                 values.insert(0, x[:m] / np.linalg.norm(x[:m]))
                 rest = (M @ Vh[:m].conj().T).reshape(left + (m,))
             out.B += [rest] + tensors
