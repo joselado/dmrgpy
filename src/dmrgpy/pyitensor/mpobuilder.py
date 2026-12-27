@@ -474,6 +474,31 @@ def _site_matrix(site_type, names):
     return mat
 
 
+def term_moves(sites, ops, cache):
+    """Whether a product of site operators ((name, site), ...) moves something.
+    The operators of one site count together: Cdag C is a density, and a
+    charge penalty written with it took part in the scale of the terms that
+    move, so the levels under P = 1e6 were up to 2e-4 off with no warning.
+    cache is a dict that the caller keeps for the terms of one operator."""
+    if all(is_diagonal(name) for name, _ in ops):
+        return False
+    by_site = {}
+    for name, i in ops:
+        by_site.setdefault(i, []).append(name)
+    for i, names in by_site.items():
+        if all(is_diagonal(name) for name in names):
+            continue
+        if len(names) == 1:
+            return True
+        key = (sites.site_type(i), tuple(names))
+        if key not in cache:
+            mat = _site_matrix(*key)
+            cache[key] = bool(np.any(mat - np.diag(np.diag(mat))))
+        if cache[key]:
+            return True
+    return False
+
+
 def _matrix_norm(mat):
     """The Frobenius norm, 1 for the identity"""
     return float(np.linalg.norm(mat)/np.sqrt(mat.shape[0]))
@@ -548,7 +573,7 @@ def _moving_ratio(ampo, merged):
         if key not in cache:
             cache[key] = _matrix_norm(_site_matrix(*key))
         return cache[key]
-    moving, onsite, top, most = 0.0, [], 0.0, 0.0
+    moving, onsite, top, most, kinds = 0.0, [], 0.0, 0.0, {}
     for ops, c in merged.items():
         w = abs(c)
         if norms:
@@ -558,7 +583,7 @@ def _moving_ratio(ampo, merged):
             for i, names in by_site.items():
                 w = w*norm(i, tuple(names))
         top = max(top, w)
-        moves = not all(is_diagonal(x[0]) for x in ops)
+        moves = term_moves(sites, ops, kinds)
         if moves:
             most = max(most, w)
         if len(ops) > 1 and max(i for _, i in ops) > _span_start(ops):

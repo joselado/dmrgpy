@@ -94,8 +94,8 @@ import numpy as np
 
 from . import backend as bk
 from . import kernels
-from .dmrg import (two_site_heff, one_site_heff, _heff_diagonal,
-                   _extend_left, _extend_right, _all_right_environments)
+from .dmrg import (two_site_heff, one_site_heff, _heff_diagonal, _capped, _EPS,
+                   _extend_left, _extend_right, _right_environments, _bases_for)
 from .index import Index
 from .mpscontainer import MPS, _link_at
 from .mpsalgebra import _fresh_link_copy, inner
@@ -111,8 +111,8 @@ SA_DAVIDSON_NITER = 4
 SA_DAVIDSON_NITER_FINAL = 8
 SA_FULL_SWEEPS = 2
 # Per-root residual stop, relative to the operator's scale (the larger of
-# max|theta| and max|diag H_eff|), and the Ritz-value stop: the values of
-# _davidson_ground_state's ground-state solve.
+# max|theta| and max|diag H_eff|, at most the cap of dmrg.stop_scale_cap), and
+# the Ritz-value stop: the values of _davidson_ground_state's ground-state solve.
 SA_DAVIDSON_RTOL = 1e-12
 SA_DAVIDSON_VTOL = 1e-14
 # The Davidson subspace is restarted onto the current Ritz vectors once it
@@ -307,11 +307,14 @@ def _block_davidson(op, V0, diag, nroots, niter, rtol, vtol, stats):
         Rm = AX - X * bk.asarray(theta)[None, :]
         rn = np.asarray(bk.to_host(xp.linalg.norm(Rm, axis=0)), dtype=float)
         scale = max(float(np.max(np.abs(theta))), dscale)
-        todo = [j for j in range(nroots) if rn[j] > rtol * scale]
+        # as in _davidson_ground_state: a penalty in H does not loosen them
+        stop, rounding = _capped(scale), 10.0 * _EPS * scale
+        todo = [j for j in range(nroots) if rn[j] > max(rtol * stop, rounding)]
         if step == niter - 1 or not todo:
             break
         if (vtol is not None and theta_prev is not None
-                and float(np.max(np.abs(theta - theta_prev))) < vtol * scale):
+                and float(np.max(np.abs(theta - theta_prev)))
+                < max(vtol * stop, rounding)):
             break
         theta_prev = theta
         if Vm.shape[1] + len(todo) > max_space:
@@ -509,7 +512,8 @@ def dmrg_state_averaged(psi, H, k, sweeps, quiet=True, nguard=0, weights=None,
     work = psi.copy()
     work.position(1)
     block = None
-    right_env = _all_right_environments(H, work)
+    bases = _bases_for(H) # for a penalty in H, see dmrg._LargeTermBases
+    right_env = _right_environments(H, work, bases)
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
         budget = max(niter, _sa_budget(sweep_i, sweeps.nsweep))
@@ -524,6 +528,9 @@ def dmrg_state_averaged(psi, H, k, sweeps, quiet=True, nguard=0, weights=None,
                                             cutoff, budget, nz, rng, stats)
             terr = max(terr, te)
             left_env[i] = _extend_left(L, Lbra, H, work, i)
+            if bases is not None:
+                left_env[i], C = bases.turn(work, i, left_env[i], "left", block[0])
+                block = (C, block[1])
         right_env = {n + 1: (None, None)}
         for i in range(n - 1, 0, -1):
             L, Lbra = left_env[i - 1]
@@ -533,6 +540,10 @@ def dmrg_state_averaged(psi, H, k, sweeps, quiet=True, nguard=0, weights=None,
                                             cutoff, budget, nz, rng, stats)
             terr = max(terr, te)
             right_env[i + 1] = _extend_right(R, Rbra, H, work, i + 1)
+            if bases is not None:
+                right_env[i + 1], C = bases.turn(work, i + 1, right_env[i + 1],
+                                                 "right", block[0])
+                block = (C, block[1])
         stats["truncerr"].append(terr)
         stats["sweep_ritz"].append([float(x) for x in theta])
         if not quiet:

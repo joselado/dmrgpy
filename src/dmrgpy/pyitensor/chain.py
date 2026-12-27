@@ -20,7 +20,7 @@ import numpy as np
 
 from .autompo import AutoMPO
 from .dmrg import dmrg, dmrg_excited, dmrg_generalized, stop_scale_cap
-from .mpobuilder import to_mpo
+from .mpobuilder import term_moves, to_mpo
 from .mpsalgebra import applyMPO, inner, nmultMPO, BatchedBras
 from .mpsalgebra import sum as mps_sum
 from .mpsalgebra import randomMPS, traceC, mpo_dagger, mpo_is_hermitian
@@ -744,10 +744,14 @@ def kpm_doubling_gap(doubled, direct):
 
 def _stops_on_moving_terms(solve):
     """The local solves of this method of Chain stop relative to the terms of
-    H that move something (Chain._stop_scale)."""
+    H that move something (Chain._stop_scale), in the bond bases of a penalty
+    in H (dmrg._LargeTermBases; a sector keeps the bases of its charges)."""
     @wraps(solve)
     def run(self, *args, **kwargs):
-        with stop_scale_cap(self._stop_scale() if self.have_H else None):
+        with stop_scale_cap(self._stop_scale() if self.have_H else None,
+                            self.have_H and not self.sector
+                            and _bk.pad_bonds() is None
+                            and self._has_large_terms()):
             return solve(self, *args, **kwargs)
     return run
 
@@ -1491,10 +1495,20 @@ class Chain:
         of the terms that move something, as in groundstate.sweep_tolerance.
         None for a diagonal H."""
         from ..groundstate import MOVING_SHARE
-        from ..multioperatortk.canonical import is_diagonal
-        moving = sum(abs(complex(c)) for c, f in self._h_terms
-                     if not all(is_diagonal(x[0]) for x in f))
+        moving = self._term_scales()[1]
         return MOVING_SHARE*moving if moving > 0 else None
+
+    def _term_scales(self):
+        """(diagonal, moving): the sums of the magnitudes of the coefficients
+        of the terms of H that are diagonal, the constants left out, and of
+        those that move something (mpobuilder.term_moves)."""
+        out, cache = [0.0, 0.0], {}
+        for c, f in self._h_terms:
+            if term_moves(self.sites, f, cache):
+                out[1] += abs(complex(c))
+            elif any(x[0] != "Id" for x in f):
+                out[0] += abs(complex(c))
+        return tuple(out)
 
     def set_hamiltonian(self, terms):
         ampo = self._ampo(terms)
@@ -1951,6 +1965,12 @@ class Chain:
             wavefunctions.append(wf)
         return energies, fluctuations, wavefunctions
 
+    def _has_large_terms(self):
+        """Whether the diagonal terms of H are far larger than those that move
+        something, more than MOVING_SHARE times (a charge penalty)"""
+        cap = self._stop_scale()
+        return cap is not None and cap < self._term_scales()[0]
+
     def _low_superposition(self):
         """(plans, V): the product states of low energy
         (sector.low_product_states) and the eigenvectors of H between them,
@@ -1961,29 +1981,24 @@ class Chain:
         it. Two sites at a time do not cross them, and a random start ended
         in any of the low blocks: a level was skipped with no warning, in
         states that are all exact, for one random model in about fifteen."""
-        from ..multioperatortk.canonical import is_diagonal
-        cap = self._stop_scale()
-        large = sum(abs(complex(c)) for c, f in self._h_terms
-                    if any(x[0] != "Id" for x in f)
-                    and all(is_diagonal(x[0]) for x in f))
-        if cap is None or large <= cap or _bk.pad_bonds() is not None:
+        if not self._has_large_terms() or _bk.pad_bonds() is not None:
             return None
         plans, H = sectortk.low_product_states(
             self.sites, self.sector or [], self._ampo(self._h_terms),
-            LOW_PRODUCT_STATES, cap)
+            LOW_PRODUCT_STATES, self._stop_scale())
         if len(plans) < 2:
             return None
         if not np.any(H.imag):
             H = H.real
         return plans, np.linalg.eigh(H)[1]
 
-    def _low_start(self, low, wfs, real):
-        """A random superposition of the lowest len(wfs)+1 vectors of
+    def _low_start(self, low, wfs, real, k=None):
+        """A random superposition of the lowest len(wfs)+1 (or k) vectors of
         _low_superposition(), without its part along the states wfs: one of
         them is not in the span of wfs. A small part of the others is in it,
         since a start with a symmetry of H keeps it."""
         plans, V = low
-        k = min(len(wfs) + 1, V.shape[1])
+        k = min(k or len(wfs) + 1, V.shape[1])
         x = np.random.normal(size=V.shape[1])
         x[k:] *= .1*np.sqrt(k/V.shape[1])
         coefs = V@x
@@ -2044,7 +2059,11 @@ class Chain:
         # the sweeps go on from their sum
         search = self._has_extra_charge()
         self._excited_open = False
-        start = None
+        # Under a penalty in H a random start could keep one of two blocks of
+        # low states that no sweep joins: it starts from all of them
+        start, low = None, self._low_superposition()
+        if low is not None:
+            start = self._low_start(low, [], real, n + nguard)
         for attempt in range(SA_TRIES):
             with _bk.real_arithmetic(real):
                 _, wfs = dmrg_state_averaged(

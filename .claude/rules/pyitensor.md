@@ -962,6 +962,31 @@ and the lower one is kept (`Chain._low_superposition`,
 that skip a level are exact
 (`::test_no_level_is_skipped_between_the_blocks_of_a_penalty`).
 
+Whether a term moves something is read from the product of its operators on each
+site (`mpobuilder.term_moves`), not from their names: `Cdag[i]*C[i]` is a density.
+A penalty written with it set the scale of the stops itself, and the levels at
+P = 1e6 were up to 2e-4 off with no warning
+(`::test_levels_under_a_penalty_written_with_cdag_c`).
+
+The state-averaged solve of a stiff H starts from the same low states, a random
+sum of the lowest n + `nguard` of them (`Chain.excited_states_sa`). A random start
+kept one of the two blocks in 33 of 60 solves of six spins with 1e6
+(Sz_0 + Sz_5)^2, and the levels were up to 0.9 off with a warning. Its local solves
+have the same cap of the stops (`sadmrg._block_davidson`)
+(`test_audit_2026_12_27_py.py::test_levels_under_a_large_penalty`).
+
+The Davidson steps take the diagonal of H_eff for its large part. When two values
+of a penalized charge pay the same and H joins them (P Sz^2 on an odd number of
+spins 1/2 in a transverse field), the Schmidt states mix values of the charge on
+one side, and P is then off the diagonal: the ground state of seven spins was 4e-2
+off at P = 1e4, and the levels up to 0.2, with a warning. So every sweep of a stiff
+H turns each new bond to a basis where its large diagonal terms are diagonal
+(`dmrg._LargeTermBases`), which changes the gauge of the state and nothing else. It
+runs outside a sector, where the bases are those of the charges already. Do NOT
+raise the number of steps instead. v3 has no such turn and stays 5e-2 off at
+P = 1e6, with a warning
+(`::test_ground_state_with_two_values_of_a_penalized_charge`).
+
 State-averaged DMRG in a sector where H conserves one more charge looks for a
 missed level after the solve (`Chain._missed_level`) and goes on from the sum
 of the states; after `SA_TRIES` solves it warns
