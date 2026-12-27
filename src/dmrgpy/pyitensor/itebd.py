@@ -157,12 +157,16 @@ def is_hermitian(terms, sites_uc, n_uc, tol=1e-10):
 
 class Blocks:
     """The period cut into blocks of w sites: `n` blocks, an even number, on
-    `n_sites` sites, the smallest number that is whole cells too and that has
-    at least `least` blocks."""
+    `n_sites` sites, the smallest number that is whole periods of the state
+    too and that has at least `least` blocks. `period` is the number of sites
+    after which the state repeats, a multiple of the cell, and the cell itself
+    by default. A state that breaks the translation by one cell has a longer
+    one."""
 
-    def __init__(self, sites_uc, n_uc, w=1, least=2):
+    def __init__(self, sites_uc, n_uc, w=1, least=2, period=None):
         self.sites_uc, self.n_uc, self.w = sites_uc, n_uc, w
-        self.n_sites = math.lcm(n_uc, 2 * w)
+        self.period = n_uc if period is None else period
+        self.n_sites = math.lcm(self.period, 2 * w)
         self.n_sites *= -(-least * w // self.n_sites)
         self.n = self.n_sites // w
         self.site_dims = [sites_uc.dim(p % n_uc + 1)
@@ -219,8 +223,9 @@ def _touched(terms, n_uc, w):
     return most, far
 
 
-def blocks_for(terms, sites_uc, n_uc):
-    """The Blocks on which the evolution under `terms` runs: the smallest ones
+def blocks_for(terms, sites_uc, n_uc, period=None):
+    """The Blocks on which the evolution under `terms` runs, for a state with
+    the given `period` in sites (one cell by default): the smallest ones
     that hold every coupling on two neighbors, or, where these have more
     than NEAR_BLOCK_DIM states, the smallest ones where every term acts on at
     most two blocks, at any distance."""
@@ -241,14 +246,15 @@ def blocks_for(terms, sites_uc, n_uc):
         w = smallest(lambda w: _touched(terms, n_uc, w)[0] <= 2,
                      MAX_BLOCK_DIM)
         if w is not None:
-            return Blocks(sites_uc, n_uc, w, _touched(terms, n_uc, w)[1] + 1)
+            return Blocks(sites_uc, n_uc, w, _touched(terms, n_uc, w)[1] + 1,
+                          period)
         w = smallest(near, MAX_BLOCK_DIM)
     if w is None:
         raise NotImplementedError(
             "the evolution of an infinite chain puts every term of H on two "
             "blocks of at most {} states each, and one of the terms acts on "
             "sites that are too far apart for this".format(MAX_BLOCK_DIM))
-    return Blocks(sites_uc, n_uc, w)
+    return Blocks(sites_uc, n_uc, w, period=period)
 
 
 def runs_on(terms, blocks):
@@ -263,11 +269,14 @@ class Couplings:
     blocks k and k+r of the period, r >= 1: the terms that act on the two, and
     for r = 1 half of those inside each of them. A term can touch any number
     of sites of its two blocks. The blocks are `blocks`, by default those of
-    `blocks_for` with the terms of `also` too."""
+    `blocks_for` with the terms of `also` too, for a state of the given
+    `period`."""
 
-    def __init__(self, terms, sites_uc, n_uc, blocks=None, also=()):
+    def __init__(self, terms, sites_uc, n_uc, blocks=None, also=(),
+                 period=None):
         if blocks is None:
-            blocks = blocks_for(list(terms) + list(also), sites_uc, n_uc)
+            blocks = blocks_for(list(terms) + list(also), sites_uc, n_uc,
+                                period)
         elif not runs_on(terms, blocks):
             raise ValueError("a coupling does not fit on the blocks")
         self.terms, self.blocks = terms, blocks
@@ -619,16 +628,28 @@ def _largest_modulus(action, D, start):
     return float(np.abs(w).max()) * norm
 
 
+# The leading eigenvalue of the transfer with the string is one within this
+# in a state of definite fermion parity.
+BROKEN = 1e-6
+
+
 def correlation_radius(state, parity=None):
     """The factor by which the slowest connected correlator of the physical
     sites decays over the period of `state`: the largest eigenvalue below
     the leading one of the transfer matrix.
 
-    `parity` is the diagonal of the fermion parity F of every block. The even
-    operators then see the matrices X that commute with the parity P of the
-    bond states, and the odd ones the matrices that anticommute with it, with
-    F on every site between them. P is the fixed point of the transfer with F
-    on the block and on its copy, reached from the identity, which is even."""
+    `parity` is the diagonal of the fermion parity F of every block. In a
+    pure state of definite parity F is a gauge transformation, F B = P B P with
+    P the parity of the bond states, so the transfer with the string has the
+    eigenvalues of the one without it. In one that breaks the parity (a
+    topological superconductor) the leading one with the string is below one,
+    and the odd correlators decay with it.
+
+    In a purified state, which has a copy of the block, the string acts on the
+    block only. The even operators then see the matrices X that commute with P,
+    and the odd ones the matrices that anticommute with it, with F on every
+    site between them. P is the fixed point of the transfer with F on the block
+    and on its copy, reached from the identity, which is even."""
     D, n = len(state.s[0]), len(state.B)
     rng = np.random.default_rng(0)
     X0 = rng.normal(size=(D, D)) + 1j * rng.normal(size=(D, D))
@@ -650,10 +671,17 @@ def correlation_radius(state, parity=None):
 
     def connected(X, k):
         return X - np.sum(squares[k] * np.diag(X)) * np.eye(len(X))
+    pure = all(B.shape[2] == 1 for B in state.B)
+    if parity is None or pure:
+        radius = _largest_modulus(
+            lambda X: transfer(X, state.B, connected), D, X0)
     if parity is None:
-        return _largest_modulus(lambda X: transfer(X, state.B, connected),
-                                D, X0)
+        return radius
     physical = [f[None, :, None, None] * B for f, B in zip(parity, state.B)]
+    if pure:
+        string = _largest_modulus(
+            lambda X: transfer(X, physical, lambda X, k: X), D, X0)
+        return max(radius, string) if string < 1.0 - BROKEN else radius
     both = [f[None, None, :, None] * K for f, K in zip(parity, physical)]
     P = np.eye(D, dtype=complex)
     for _ in range(10000):
@@ -789,21 +817,23 @@ class State:
         b = self.blocks
         if b.w == 1:
             return self
-        out = State([], [], Blocks(b.sites_uc, b.n_uc, 1, b.n_sites))
+        out = State([], [], Blocks(b.sites_uc, b.n_uc, 1, b.n_sites,
+                                   b.period))
         for k, (B, s) in enumerate(zip(self.B, self.s)):
             dims, rest = b.site_dims[k * b.w:(k + 1) * b.w], B
             tensors, values = [], []
             for i in range(b.w - 1, 0, -1):
-                D, _d, _q, c = rest.shape
+                D, _d, q, c = rest.shape
                 d = dims[i]
-                M = rest.reshape(D, -1, d, rest.shape[2] // d, d, c).transpose(
+                e = 1 if q == 1 else d       # a pure state has no copy
+                M = rest.reshape(D, -1, d, q // e, e, c).transpose(
                     0, 1, 3, 2, 4, 5)        # left, i.., q.., i, q, right
                 left = M.shape[:3]
-                M = M.reshape(-1, d * d * c)
+                M = M.reshape(-1, d * e * c)
                 scale = np.repeat(s, left[1] * left[2])[:, None]
                 _, x, Vh = _svd(scale * M)
                 m = max(1, int(np.count_nonzero(x > 1e-14 * x[0])))
-                tensors.insert(0, Vh[:m].reshape(m, d, d, c))
+                tensors.insert(0, Vh[:m].reshape(m, d, e, c))
                 values.insert(0, x[:m] / np.linalg.norm(x[:m]))
                 rest = (M @ Vh[:m].conj().T).reshape(left + (m,))
             out.B += [rest] + tensors
@@ -928,6 +958,18 @@ class State:
         return float(-sum(np.sum(x * np.log(x)) for x in p) / len(p))
 
 
+def split_cell(A, dims):
+    """The left-canonical tensors of the sites, with the dimensions `dims`,
+    of the left-canonical tensor (left, physical, right) of a grouped cell."""
+    out = []
+    for d in dims[:-1]:
+        U, s, Vh = _svd(A.reshape(A.shape[0] * d, -1))
+        k = max(1, int(np.count_nonzero(s > 1e-12 * s[0])))
+        out.append(U[:, :k].reshape(A.shape[0], d, k))
+        A = (s[:k, None] * Vh[:k]).reshape(k, -1, A.shape[2])
+    return out + [A]
+
+
 def _root(r):
     """X and its inverse with r = X X^dagger."""
     w, V = np.linalg.eigh(r)
@@ -949,13 +991,20 @@ def _gauge(L, B, R):
 
 class Observable:
     """The mean over the cells of a sum of operator terms, each on any
-    number of sites."""
+    number of sites. `by_cell` gives its value on each cell of the period of
+    the state."""
 
     def __init__(self, terms, blocks):
         self.cells = blocks.n_sites // blocks.n_uc
         self.terms = [blocks.place(term, cell)
                       for term, _ in anchored_terms(terms, blocks.n_uc)
                       for cell in range(self.cells)]
+
+    def by_cell(self, state):
+        b, out = state.blocks, np.zeros(self.cells, dtype=complex)
+        for i, (coef, first, mats) in enumerate(self.terms):
+            out[i % self.cells] += coef * state.expectation(first, mats)
+        return out[:b.period // b.n_uc]
 
     def __call__(self, state):
         return sum((coef * state.expectation(first, mats)
@@ -977,8 +1026,9 @@ def structure_factor(state, name, qs):
 
         S(q) = 1/L sum_{ij} e^{i q (j-i)} (<A_i^dagger A_j> - <A_i>^* <A_j>)
 
-    with the Jordan-Wigner string between two fermionic operators. The sum
-    over the distance runs until the correlator has decayed."""
+    with the Jordan-Wigner string between two fermionic operators. The site i
+    runs over the whole period of the state, which can be longer than the
+    cell. The sum over the distance runs until the correlator has decayed."""
     blocks, n = state.blocks, state.blocks.n
     kinds = [blocks.sites_uc.site_type(p % blocks.n_uc + 1) for p in range(n)]
     A = [np.asarray(t.matrix(name), dtype=complex) for t in kinds]
@@ -988,7 +1038,7 @@ def structure_factor(state, name, qs):
     qs = np.asarray(qs, dtype=float)
     S, converged = np.zeros(len(qs)), True
     rho = [np.diag(x**2).astype(complex) for x in state.s]
-    for p in range(blocks.n_uc):
+    for p in range(blocks.period):
         adj = A[p].conj().T                  # M[in, out] of the adjoint
         on_site = np.real(state.expectation(p, [A[p] @ adj])
                           - abs(means[p])**2)
@@ -1013,7 +1063,7 @@ def structure_factor(state, name, qs):
                 converged = False
                 break
             x = _push_right(x, state.B[k], M=F[k])
-    return S / blocks.n_uc, converged
+    return S / blocks.period, converged
 
 
 def counting(state, projectors, first, n):

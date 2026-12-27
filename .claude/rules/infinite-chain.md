@@ -22,6 +22,7 @@ paths:
   - "tests/test_audit_2026_12_23_infinite14.py"
   - "tests/test_audit_2026_12_23_parity18.py"
   - "tests/test_audit_2026_12_25_infinite.py"
+  - "tests/test_audit_2026_12_27_inf.py"
   - "tests/test_holes_2026_12_25_infnh.py"
   - "src/dmrgpy/pyitensor/itebd.py"
 ---
@@ -685,6 +686,29 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
 - A state is split into its ordered states by a random Hermitian matrix of the
   commutant of its tensors (`branches.split`), never by a threshold on the
   Schmidt values.
+- **A static reader goes over the period of the state (`_state_period`,
+  `_ordered_states`), never over the cell.** A one-site cell holds a Neel state,
+  and VUMPS gives the superposition of both there, with transfer eigenvalues 1
+  and -1. Its C can hold one of them only, so the weights come from the cycle
+  (`branches.closed_cycle`). Do NOT read C C^dagger there
+  (`test_audit_2026_12_27_inf.py::test_superposition_of_translates`,
+  `::test_neel_state_on_the_one_site_cell_of_idmrg`).
+  The state of a non-Hermitian H can differ on every block of its solve, so its
+  period is all of them (`_solve_non_hermitian`): with the period of the cell a
+  coupling to the second neighbor gave the energy -2.79 for -3.13
+  (`::test_non_hermitian_chain_with_a_far_coupling`).
+- `idmrg._dominant_fixed_point` asks for more eigenvalues until the positive one is
+  among those of largest modulus. A state of period three has three, and two
+  of them gave a matrix that is no density matrix
+  (`::test_superposition_of_translates`).
+- `apply_operator` on a superposition acts on each ordered state by itself, and
+  only those of the largest norm per cell stay (`_apply_to_parts`)
+  (`::test_operator_on_a_superposition`).
+- At T = 0 the string of a pure state of definite parity is a gauge
+  transformation, so `itebd.correlation_radius` takes the radius of the transfer
+  with the string only where it is below 1 (a state that breaks the parity). The
+  state of a non-Hermitian H has no ancilla and goes the same way
+  (`::test_correlation_length_of_non_hermitian_fermions`).
 - `idmrg._lowest_two_eigenvalues` solves an operator in small units in units of
   its own spectral spread, since its shift and the stops of the Lanczos hold
   absolute numbers of order one

@@ -250,6 +250,11 @@ def _window_hamiltonian(h_intra, h_inter, n_uc, n_window):
     return _wrap_terms(terms, "h_window")
 
 
+def _largest(terms):
+    """The largest coefficient of a list of terms, the scale of its average"""
+    return max([abs(complex(t[0])) for t in terms] + [1e-300])
+
+
 def _transfer_spectral_radius(Es):
     """The spectral radius of the unit-cell transfer matrix of `Es`, a
     `pyitensor.idmrg._TransferChain` (the self-overlap chain or the mixed
@@ -548,7 +553,7 @@ class Infinite_Many_Body_Chain:
                                     # every method that reads the solver's
                                     # own environments refuse it, see
                                     # _require_ground_state
-        self._branches = None  # of the stored state, see _state_branches
+        self._branches = {}  # of the stored state, see _state_branches
         self._cell_asymmetry = None  # gs_method="idmrg", n_uc=1 only:
                                       # (L1 distance, S_0, S_1) between the
                                       # Schmidt spectra of the two bonds of
@@ -678,7 +683,7 @@ class Infinite_Many_Body_Chain:
         self.eta = None
         self._state_origin = None
         self._cell_asymmetry = None
-        self._branches = None
+        self._branches = {}
         self._excitation_env = None
         self._session3 = None
         self._session3_has_vumps = False
@@ -856,7 +861,7 @@ class Infinite_Many_Body_Chain:
                         self.maxiter))
         self._excitation_env = None  # about to rebuild self._result; see __init__'s own comment
         self._cell_asymmetry = None
-        self._branches = None
+        self._branches = {}
         if self._non_hermitian:
             return self._solve_non_hermitian()
         if self.itensor_version == "julia_live" and not self._julia_solves():
@@ -962,6 +967,7 @@ class Infinite_Many_Body_Chain:
                                     self._pyitensor_sites(), self.n_uc)
         state, e0, change, done = itebd.lowest_state(
             couplings, self.maxm, self.cutoff, self.etol, 20 * self.maxiter)
+        state.blocks.period = state.blocks.n_sites  # an order can fill it
         self._evolved_state = state
         self.e0, self.converged = complex(e0), done
         self._solve_key = self._solve_settings()
@@ -1008,7 +1014,7 @@ class Infinite_Many_Body_Chain:
         bond energy of the cell equals the energy density to the
         truncation error."""
         self._cell_asymmetry = None
-        self._branches = None
+        self._branches = {}
         try:
             if self._engine == "python":
                 from .pyitensor import idmrg
@@ -1231,6 +1237,8 @@ class Infinite_Many_Body_Chain:
             self._warn_superposition("vev")
             from .pyitensor import idmrg
             return idmrg.onsite_expectation(self._result, opname, p)
+        if self.gs_method == "vumps" and self._is_superposed():
+            return self._average(self.get_operator(opname, p))
         if self._engine == "python" and self.gs_method == "vumps":
             self._ensure_ground_state()
             self._warn_unconverged_vumps_state("vev")
@@ -1300,11 +1308,12 @@ class Infinite_Many_Body_Chain:
                 "({!r}, {!r}) has odd total fermion parity -- its "
                 "Jordan-Wigner string cannot be closed".format(
                     opname_i, opname_j))
-        if T != 0 or self._non_hermitian:
+        if (T != 0 or self._non_hermitian
+                or (self.gs_method == "vumps" and self._is_superposed())):
             cell, p_j = divmod(p_i + r, self.n_uc)
             return self._average(self.get_operator(opname_i, p_i)
                                  * self.get_operator(opname_j, p_j, group=cell),
-                                 T=T)
+                                 T=T, caller="correlator")
         if self._engine == "python" and self.gs_method == "idmrg":
             self._ensure_ground_state()
             if self._cell_is_dimerized():
@@ -1399,8 +1408,9 @@ class Infinite_Many_Body_Chain:
             raise ValueError("evolve_and_measure: T must be >= 0")
         thermal = 0.0           # the weight dropped on the way down to T
         if T == 0:
-            couplings = itebd.Couplings(terms, sites_uc, n_uc)
-            state = self._itebd_state(couplings.blocks)
+            couplings = itebd.Couplings(terms, sites_uc, n_uc,
+                                        period=self._state_period())
+            state = self._itebd_state(couplings.blocks, "evolve_and_measure")
         else:
             state = self._itebd_thermal(T, maxdim, cutoff, terms).copy()
             couplings = itebd.Couplings(terms, sites_uc, n_uc, state.blocks)
@@ -1408,6 +1418,10 @@ class Infinite_Many_Body_Chain:
         start = state.copy()
         blocks = state.blocks
         observables = [itebd.Observable(o, blocks) for o in operators]
+        for o, op in zip(observables, operators):
+            self._warn_inequivalent_cells("evolve_and_measure",
+                                          o.by_cell(state), "mean",
+                                          _largest(op))
         n = couplings.substeps(dt)
         gates = couplings.gates(-1j * dt / n)
         n_sites = blocks.n_sites
@@ -1457,37 +1471,87 @@ class Infinite_Many_Body_Chain:
             return None
         return blocks.diagonals("F")
 
-    def _itebd_state(self, blocks):
-        """The ground state as an itebd.State on the blocks `blocks`."""
+    def _state_period(self):
+        """The number of sites after which the stored state repeats, or, for a
+        superposition of ordered states, after which each of them does. It is
+        a multiple of the cell, and longer than the cell in a state that breaks
+        the translation by one cell. Every reader that goes over a cell has to
+        go over this period instead."""
+        self._ensure_ground_state()
+        if self._non_hermitian:
+            return self._evolved_state.blocks.period
+        if self.gs_method == "vumps" and not self._is_superposed():
+            return self.n_uc
+        n = len(self._state_branches("evolve_and_measure")[0][1].tensors)
+        return n if self.gs_method == "idmrg" else n * self.n_uc
+
+    def _site_blocks(self):
+        """The blocks of one site on the period of the stored state"""
+        from .pyitensor import itebd
+        return itebd.Blocks(self._pyitensor_sites(), self.n_uc,
+                            period=self._state_period())
+
+    def _itebd_state(self, blocks, caller):
+        """The ground state as an itebd.State on the blocks `blocks`, whose
+        period has to be `_state_period()`."""
         from .pyitensor import itebd
         if self._non_hermitian:
             self._ensure_ground_state()
             return self._evolved_state.regrouped(blocks)
-        if self.gs_method == "idmrg":
-            self._warn_superposition("evolve_and_measure")
-        return itebd.State.superposition(
-            self._ordered_states("evolve_and_measure", blocks))
+        self._warn_superposition(caller)
+        return itebd.State.superposition(self._ordered_states(caller, blocks))
 
     def _ordered_states(self, caller, blocks):
         """[(weight, itebd.State)] on `blocks` of the ordered states that the
         stored state is a superposition of. Each one is brought to its
         canonical form by itself: the transfer matrix of the whole has one
         leading eigenvalue per state, and no solver tells them apart."""
-        from .pyitensor import itebd
+        from .pyitensor import branches, itebd
+        parts = self._state_branches(caller)
+        dims = blocks.site_dims[:self.n_uc]
         out = []
-        for weight, cell, tensors in self._branch_tensors(caller):
-            if tensors is None:
-                state = itebd.State.from_sites(cell.tensors, blocks,
-                                               rho=cell.rho)
+        for weight, cell, _Q in parts:
+            if self.gs_method == "vumps" and len(parts) == 1:
+                state = self._python_state(caller)
+                C = np.asarray(state.C)
+                state = itebd.State.from_mixed_gauge(
+                    np.asarray(state.AR), C / np.linalg.norm(C), blocks)
             else:
-                state = itebd.State.from_mixed_gauge(tensors[1], tensors[2],
-                                                     blocks)
+                tensors = cell.tensors
+                if self.gs_method == "vumps": # grouped cells
+                    tensors = [B for A in tensors
+                               for B in itebd.split_cell(A, dims)]
+                state = itebd.State.from_sites(tensors, blocks, rho=cell.rho)
             out.append((weight, state))
         if self.gs_method == "vumps" and self._state_origin is None:
             self._warn_unconverged_vumps_state(caller)
         elif self._cell_is_dimerized():
             self._warn_dimerized_cell(caller)
         return out
+
+    def _warn_inequivalent_cells(self, caller, values, returned, scale=1.0):
+        """Warn when `values`, the numbers that a reader would give on each
+        cell of the period of the state, differ: the state breaks the
+        translation by one cell (a Neel state on a one-site cell). `returned`
+        says what the reader gives, the "mean" or the "first"."""
+        values = np.asarray(values)
+        if self._cell_is_dimerized():
+            return                        # warned already
+        spread = max(float(np.max(np.abs(v - values[0]))) for v in values)
+        if spread <= self._CELL_ASYMMETRY_TOL * scale:
+            return
+        shown = (" ({})".format(", ".join("{:.4g}".format(complex(v).real)
+                                          for v in values))
+                 if values.ndim == 1 else "")
+        warnings.warn(
+            "Infinite chain {}: the state repeats only after {} cells (for "
+            "instance a Neel state on a one-site cell), and the result differs "
+            "between them by up to {:.3g}{}. {} is returned. Use a cell {} "
+            "times as long to see each one.".format(
+                caller, len(values), spread, shown,
+                "The mean over them" if returned == "mean"
+                else "That of the first one", len(values)),
+            RuntimeWarning, stacklevel=3)
 
     def _itebd_thermal(self, T, maxdim, cutoff, terms=()):
         """The thermal state of the chain's own Hamiltonian at T > 0 as an
@@ -1528,17 +1592,19 @@ class Infinite_Many_Body_Chain:
                 .format(T), RuntimeWarning, stacklevel=3)
         return state
 
-    def _average(self, op, T=0.):
+    def _average(self, op, T=0., caller="vev"):
         """<op> for a MultiOperator on the cells of the chain, each term on
         any number of sites, in the stored state or in the thermal state."""
         from .pyitensor import itebd
         if T < 0:
             raise ValueError("vev: T must be >= 0")
         state = (self._itebd_thermal(T, self.maxm, self.cutoff) if T > 0
-                 else self._itebd_state(itebd.Blocks(
-                     self._pyitensor_sites(), self.n_uc)))
-        return itebd.Observable(multioperator.obj2MO(op).op,
-                                state.blocks)(state)
+                 else self._itebd_state(self._site_blocks(), caller))
+        terms = multioperator.obj2MO(op).op
+        observable = itebd.Observable(terms, state.blocks)
+        self._warn_inequivalent_cells(
+            caller, observable.by_cell(state), "mean", _largest(terms))
+        return complex(observable(state))
 
     # -- readers of the state: profiles, entanglement, correlation length --
 
@@ -1724,13 +1790,26 @@ class Infinite_Many_Body_Chain:
         from .pyitensor import itebd
         if T < 0:
             raise ValueError("{}: T must be >= 0".format(caller))
-        blocks = itebd.Blocks(self._pyitensor_sites(), self.n_uc)
         if T > 0:
             state = self._itebd_thermal(T, self.maxm, self.cutoff)
             return [(1.0, state.on_sites())]
         if self._non_hermitian:
-            return [(1.0, self._itebd_state(blocks))]
-        return self._ordered_states(caller, blocks)
+            return [(1.0, self._itebd_state(self._site_blocks(), caller))]
+        return self._ordered_states(caller, self._site_blocks())
+
+    def _first_cell(self, caller, T, read):
+        """The weighted mean over the ordered states of read(state, c), an
+        array read from the cell c of the period on, for c = 0. It warns when
+        the other cells give another one, and when the state is a
+        superposition."""
+        states = self._branch_states(caller, T)
+        if T == 0 and not self._non_hermitian:
+            self._warn_superposition(caller)
+        blocks = states[0][1].blocks
+        values = [sum(weight * read(state, c) for weight, state in states)
+                  for c in range(blocks.period // self.n_uc)]
+        self._warn_inequivalent_cells(caller, values, "first")
+        return values[0]
 
     def get_structure_factor(self, name, qs, T=0.):
         """The static structure factor of the operator `name` of the sites,
@@ -1740,7 +1819,9 @@ class Infinite_Many_Body_Chain:
         in the ground state or, with T > 0, in the thermal state, for the
         wave vectors `qs` in radians per site (a number gives a number).
         S(q) is real and >= 0. The Bragg peaks of a state with an order are
-        in <A_i^+><A_j> and are not part of it.
+        in <A_i^+><A_j> and are not part of it. The sites i run over the whole
+        period of the state, also when this is longer than the cell, and a
+        superposition of ordered states gives the mean over them.
 
         A fermionic operator carries its Jordan-Wigner string, so S(q) of
         "C" is the occupation n(-q) of the momentum -q, and that of "Cdag"
@@ -1772,8 +1853,11 @@ class Infinite_Many_Body_Chain:
 
         -Tr(rho log rho) is the entanglement entropy of a block of n sites.
         The matrix has the dimension of the block, at most 4096. In a
-        superposition of ordered states it is the mean over them. Both
-        `gs_method`, on "python" and v3."""
+        superposition of ordered states it is the mean over them, with a
+        warning. In a state whose period is longer than the cell (a Neel
+        state on a one-site cell) it is that of the block that starts in the
+        first cell, with a warning too. Both `gs_method`, on "python" and
+        v3."""
         from .pyitensor import itebd
         if n < 1 or int(n) != n:
             raise ValueError("get_rdm: n must be a positive integer")
@@ -1783,8 +1867,9 @@ class Infinite_Many_Body_Chain:
         if dim > 4096:
             raise ValueError("get_rdm: {} sites have {} states, above 4096"
                              .format(n, dim))
-        return sum(weight * itebd.density_matrix(state, i, n)
-                   for weight, state in self._branch_states("get_rdm", T))
+        return self._first_cell(
+            "get_rdm", T,
+            lambda state, c: itebd.density_matrix(state, i + c * self.n_uc, n))
 
     def get_counting_statistics(self, name, n, i=0, T=0.):
         """The full counting statistics (m, P) of the operator `name` summed
@@ -1794,8 +1879,9 @@ class Infinite_Many_Body_Chain:
         state. "N" gives the number of particles in a block, "Sz" its
         magnetization. The mean of m over n is the density, and its variance
         over n goes to S(q=0) for a long block. The operator has to be
-        Hermitian and local, without a Jordan-Wigner string. Both
-        `gs_method`, on "python" and v3."""
+        Hermitian and local, without a Jordan-Wigner string. Superpositions
+        and long periods are read as in `get_rdm`. Both `gs_method`, on
+        "python" and v3."""
         from .pyitensor import itebd
         if n < 1 or int(n) != n:
             raise ValueError("get_counting_statistics: n must be a positive "
@@ -1811,12 +1897,16 @@ class Infinite_Many_Body_Chain:
             projectors.append([
                 (x, V[:, abs(e - x) < 1e-9] @ V[:, abs(e - x) < 1e-9].conj().T)
                 for x in np.unique(np.round(e, 9))])
-        total = {}
-        for weight, state in self._branch_states("get_counting_statistics", T):
-            for m, x in itebd.counting(state, projectors, i, int(n)).items():
-                total[m] = total.get(m, 0.0) + weight * x
-        m = np.array(sorted(total))
-        return m, np.array([total[x] for x in m])
+        m = {0.0}                       # every value of the sum
+        for j in range(i, i + int(n)):
+            m = {round(a + x, 8) + 0.0 for a in m
+                 for x, _P in projectors[j % self.n_uc]}
+        m = sorted(m)
+
+        def read(state, c):
+            P = itebd.counting(state, projectors, i + c * self.n_uc, int(n))
+            return np.array([P.get(x, 0.0) for x in m])
+        return np.array(m), self._first_cell("get_counting_statistics", T, read)
 
     def _require_site_operator(self, caller, name, p):
         """Raise ValueError when site p of the cell has no operator `name`."""
@@ -1846,6 +1936,11 @@ class Infinite_Many_Body_Chain:
             else:
                 from .pyitensor import idmrg
                 w = idmrg.cell_bond_weights(self._result)[p]
+        elif self._is_superposed():
+            self._warn_superposition(caller)
+            blocks = self._site_blocks()
+            w = np.concatenate([x * state.s[(p + 1) % blocks.n]**2 for x, state
+                                in self._ordered_states(caller, blocks)])
         else:
             self._warn_unconverged_vumps_state(caller)
             state = (self._v3_tensors() if self.itensor_version == 3
@@ -1906,43 +2001,95 @@ class Infinite_Many_Body_Chain:
             env = idmrg._correlator_env(state)
             return branches.Cell([idmrg._as_lpr(A) for A in env.cell],
                                  env.rho_after[env.n_cell - 1])
+        raw = (self._v3_tensors() if self.itensor_version == 3
+               else self._vumps_result)
+        if not isinstance(raw.AL, (list, tuple)):
+            # C can hold one of the states of a cycle, and the next iteration
+            # the other one, with a gauge mismatch of order one. AL has them
+            # all.
+            cell = branches.closed_cycle([raw.AL], raw.C)
+            if cell is not None:
+                return cell
         C = np.asarray(state.C)
         return branches.Cell([state.AL], C @ C.conj().T)
 
+    def _state_parts(self, caller):
+        """[(weight, Cell, Q)] of the parts of the stored state that no local
+        operator joins, on the cell of the state (pyitensor.branches.split).
+        A part can still be the superposition of states that a translation by
+        one cell exchanges (`_state_branches`)."""
+        self._ensure_ground_state()
+        if "parts" not in self._branches:
+            from .pyitensor import branches
+            self._branches["parts"] = branches.split(self._state_cell(caller))
+        return self._branches["parts"]
+
     def _state_branches(self, caller):
         """[(weight, Cell, Q)] of the ordered states that the stored state is
-        a superposition of (pyitensor.branches.split), one for an ordinary
-        state."""
-        self._ensure_ground_state()
-        if self._branches is None:
+        a superposition of (pyitensor.branches.ordered), one for an ordinary
+        state. The Cells hold the whole period of the ordered states, which is
+        longer than the cell of the state when they break its translation:
+        VUMPS on a one-site cell gives an antiferromagnet as the superposition
+        of its two Neel states. Every reader that needs the ordered states
+        takes them from here."""
+        parts = self._state_parts(caller)
+        if "ordered" not in self._branches:
             from .pyitensor import branches
-            self._branches = branches.split(self._state_cell(caller))
-        return self._branches
+            self._branches["ordered"] = branches.ordered(None, parts)
+        return self._branches["ordered"]
+
+    def _is_superposed(self):
+        """Whether the stored state is a superposition of ordered states. On a
+        VUMPS state the number of eigenvalues of modulus one of the transfer
+        matrix answers first, on the tensors of the sites as they are stored,
+        since `_state_branches` groups the whole cell."""
+        self._ensure_ground_state()
+        if "superposed" not in self._branches:
+            from .pyitensor import branches
+            one = False
+            if self.gs_method == "vumps":
+                AL = (self._v3_tensors() if self.itensor_version == 3
+                      else self._vumps_result).AL
+                AL = list(AL) if isinstance(AL, (list, tuple)) else [AL]
+                one = len(branches.peripheral(
+                    [np.asarray(A) for A in AL])[0]) == 1
+            self._branches["superposed"] = (
+                not one and len(self._state_branches("vev")) > 1)
+        return self._branches["superposed"]
 
     def _warn_superposition(self, caller):
         """Warn when a solved state is a superposition of ordered states,
-        which iDMRG gives in a phase with a broken symmetry. The two states
-        that the fermion parity exchanges are one state of the fermions."""
+        which iDMRG gives in a phase with a broken symmetry, and VUMPS on a
+        cell shorter than the period of the order. The two states that the
+        fermion parity exchanges are one state of the fermions."""
         if self._state_origin is not None:
             return
         try:
+            if not self._is_superposed():
+                return
             parts = self._state_branches(caller)
         except RuntimeError: # no cell yet, which the reader itself reports
             return
-        if len(parts) > 1:
-            from .pyitensor import branches
-            parts = branches.merge(
-                parts, self._cell_parities(len(parts[0][1].tensors)))
-        if len(parts) > 1:
-            warnings.warn(
-                "Infinite_Many_Body_Chain.{}: the ground state is degenerate, "
-                "and gs_method=\"{}\" ended in a superposition of {} ordered "
-                "states, with weights {}. An average is the mean over them, so "
-                "an order parameter can vanish. gs_method=\"vumps\" gives one "
-                "of the ordered states.".format(
-                    caller, self.gs_method, len(parts),
-                    ", ".join("{:.3f}".format(p[0]) for p in parts)),
-                RuntimeWarning, stacklevel=3)
+        from .pyitensor import branches
+        parts = branches.merge(
+            parts, self._cell_parities(len(parts[0][1].tensors)))
+        if len(parts) == 1:
+            return
+        longer = (len(parts[0][1].tensors)
+                  // len(self._state_parts(caller)[0][1].tensors))
+        advice = ("gs_method=\"vumps\" gives one of the ordered states."
+                  if longer == 1 else
+                  "They repeat only after {} cells of the state, so the "
+                  "translation exchanges them: a unit cell {} times as long "
+                  "gives one of them.".format(longer, longer))
+        warnings.warn(
+            "Infinite_Many_Body_Chain.{}: the ground state is degenerate, "
+            "and gs_method=\"{}\" ended in a superposition of {} ordered "
+            "states, with weights {}. An average is the mean over them, so "
+            "an order parameter can vanish. {}".format(
+                caller, self.gs_method, len(parts),
+                ", ".join("{:.3f}".format(p[0]) for p in parts), advice),
+            RuntimeWarning, stacklevel=3)
 
     def _parity_transfer_radius(self, cell):
         """The spectral radius of the transfer of the state against its
@@ -1980,7 +2127,8 @@ class Infinite_Many_Body_Chain:
         -n/log|lambda|, with n the sites of the cell and lambda the largest
         eigenvalue of its transfer matrix below the leading one, relative to
         it. 0 for a product state. For a superposition of ordered states (iDMRG
-        in an ordered phase, `summps`) it is the longest of theirs, since the
+        in an ordered phase, VUMPS on a cell shorter than the period of the
+        order, `summps`) it is the longest of theirs, since the
         long-range part of its correlators is their different order
         parameters. On a fermionic chain
         whose state breaks the fermion parity, the correlators of odd
@@ -2001,16 +2149,15 @@ class Infinite_Many_Body_Chain:
         if T > 0 or self._non_hermitian:
             from .pyitensor import itebd
             state = (self._itebd_thermal(T, self.maxm, 1e-4 * self.cutoff)
-                     if T > 0 else self._itebd_state(itebd.Blocks(
-                         self._pyitensor_sites(), self.n_uc)))
+                     if T > 0 else self._itebd_state(
+                         self._site_blocks(), "get_correlation_length"))
             ratio = itebd.correlation_radius(
                 state, self._block_parities(state.blocks))
             return (0.0 if ratio == 0.0 else float("inf") if ratio >= 1.0
                     else float(-state.blocks.n_sites / np.log(ratio)))
         parts = self._state_branches("get_correlation_length")
         self._warn_superposition("get_correlation_length")
-        n_sites = (len(parts[0][1].tensors) if self.gs_method == "idmrg"
-                   else self.n_uc)
+        n_sites = self._state_period()
         if self.gs_method == "vumps":
             self._warn_unconverged_vumps_state("get_correlation_length")
         elif self._cell_is_dimerized():
@@ -2197,7 +2344,7 @@ class Infinite_Many_Body_Chain:
         new.converged = None  # neither converged nor unconverged: not a solve
         new._gauge_mismatch = None
         new._cell_asymmetry = None
-        new._branches = None
+        new._branches = {}
         new._excitation_env = None
         if self.itensor_version != 3:
             new._session3 = None
@@ -2356,6 +2503,12 @@ class Infinite_Many_Body_Chain:
         cell, 1/4 for Sz on a spin-1/2 site). An operator that annihilates
         the state raises ValueError.
 
+        In a superposition of ordered states (iDMRG in an ordered phase,
+        `summps`) the operator acts on each of them, and they keep their
+        weights. When it changes their norms differently, only those of the
+        largest norm per cell are left, as in any infinite chain, and `.eta` is
+        theirs.
+
         `op` is a MultiOperator built from this chain's own central-cell
         operators: `2*ic.SxC[0]`, `ic.SzC[0]*ic.SzC[1]`, a sum of such
         terms, `ic.get_operator("Id", 0)` for a multiple of the identity.
@@ -2400,6 +2553,10 @@ class Infinite_Many_Body_Chain:
             cutoff = self.cutoff
         if maxdim is None:
             maxdim = self.maxm
+        if len(self._state_branches("apply_operator")) > 1:
+            new, eta = self._apply_to_parts(W_bulk, opnorm, cutoff, maxdim)
+            new.eta = eta
+            return self._derived_chain(new, "apply_operator")
         # The per-unit-cell squared norm of W|psi>, measured before the
         # operator is applied: the state handed to apply_mpo must come out
         # normalized (see _cell_norm), so the operator is divided by its
@@ -2490,15 +2647,15 @@ class Infinite_Many_Body_Chain:
         return SiteX(list(self.site_types))
 
     def _cell_parities(self, n_cell):
-        """The diagonals of the fermion parity on the tensors of a
-        cell, or None on a chain without fermionic sites: of the whole
-        grouped cell under gs_method="vumps", of each of the n_cell sites
-        under gs_method="idmrg"."""
+        """The diagonals of the fermion parity on the n_cell tensors of a
+        state, or None on a chain without fermionic sites: a tensor is a
+        whole grouped cell under gs_method="vumps", and a site under
+        gs_method="idmrg"."""
         from .pyitensor.idmrg_excitations import cell_parity
         sites_uc = self._pyitensor_sites()
         whole = cell_parity(sites_uc, self.n_uc)
         if whole is None: return None
-        if self.gs_method == "vumps": return [whole]
+        if self.gs_method == "vumps": return [whole] * n_cell
         return [np.real(np.diag(sites_uc.site_type(k % self.n_uc + 1)
                                 .matrix("F"))) for k in range(n_cell)]
 
@@ -2665,11 +2822,12 @@ class Infinite_Many_Body_Chain:
         return abs(norms[0] - norms[1]) <= self._CAT_TIE_RTOL * max(norms)
 
     def _branch_tensors(self, caller):
-        """[(weight, Cell, (AL, AR, C))] of the ordered states of the stored
-        state (`_state_branches`), in mixed gauge for gs_method="vumps" and
-        with None in place of the tensors for "idmrg"."""
+        """[(weight, Cell, (AL, AR, C))] of the parts of the stored state
+        (`_state_parts`), in mixed gauge for gs_method="vumps" and with None in
+        place of the tensors for "idmrg". They stay on the cell of the state,
+        which is what a sum or an operator needs."""
         from .pyitensor import branches
-        parts = self._state_branches(caller)
+        parts = self._state_parts(caller)
         if self.gs_method == "idmrg":
             # the basis where the density matrix of the outer bond is
             # diagonal, which the Schmidt values of a PeriodicMPS assume
@@ -2690,11 +2848,23 @@ class Infinite_Many_Body_Chain:
 
     def _superposition(self, other, w):
         """`summps` of two states of the same norm: the block-diagonal state
-        that holds the ordered states of both chains (pyitensor.branches)."""
-        from .pyitensor import branches, idmrg, vumps
+        that holds the ordered states of both chains."""
         parts = [(x * part[0],) + part[1:]
                  for x, chain in zip(w, (self, other)) if x > 0
                  for part in chain._branch_tensors("summps")]
+        return self._derived_chain(self._joined_state(parts), "summps")
+
+    def _branch_state(self, cell, tensors):
+        """One part of `_branch_tensors` as the state that the kernels of
+        pyitensor.idmrg and pyitensor.vumps take."""
+        return self._joined_state([(1.0, cell, tensors)], arrays=True)
+
+    def _joined_state(self, parts, arrays=False):
+        """The block-diagonal state of `parts`, a list like that of
+        `_branch_tensors` (pyitensor.branches), with the parts that are one
+        state taken once. A PeriodicMPS, or a UniformMPS, as a _V3Uniform on
+        v3 unless `arrays`."""
+        from .pyitensor import branches, idmrg, vumps
         sites_uc = self._pyitensor_sites()
         parts = branches.merge(
             parts, self._cell_parities(len(parts[0][1].tensors)))
@@ -2708,21 +2878,56 @@ class Infinite_Many_Body_Chain:
                                 links[(k + 1) % n]), A)
                        for k, A in enumerate(cell.tensors)]
             schmidt = np.sqrt(np.maximum(np.diag(cell.rho).real, 0.0))
-            state = idmrg.PeriodicMPS(sites_uc, self.n_uc, tensors, 1.0,
-                                      schmidt)
+            return idmrg.PeriodicMPS(sites_uc, self.n_uc, tensors, 1.0,
+                                     schmidt)
         else:
             AL, AR = (branches.block_diagonal([p[2][k] for p in parts])
                       for k in (0, 1))
             C = branches.block_diagonal(
                 [np.sqrt(p[0]) * p[2][2] for p in parts])
             D, d_g = C.shape[0], AL.shape[1]
-            if self.itensor_version == 3:
-                state = _V3Uniform(sites_uc, self.n_uc, D, d_g, AL, AR, C, 1.0)
+            if self.itensor_version == 3 and not arrays:
+                return _V3Uniform(sites_uc, self.n_uc, D, d_g, AL, AR, C, 1.0)
+            return vumps.UniformMPS(
+                sites_uc, self.n_uc, D, d_g, AL, AR, C,
+                np.tensordot(AL, C, axes=([2], [0])), 1.0)
+
+    def _apply_to_parts(self, W_bulk, opnorm, cutoff, maxdim):
+        """(state, eta) of `apply_operator` on a superposition of ordered
+        states. No local operator joins them, so the operator acts on each
+        one, and each one gets its own norm. In an infinite chain a state of
+        smaller norm per cell has no weight against the others."""
+        from .pyitensor import branches, idmrg, vumps
+        from .pyitensor.tensor import ITensor
+        kernel = idmrg if self.gs_method == "idmrg" else vumps
+        done = []
+        for p, cell, tensors in self._branch_tensors("apply_operator"):
+            part = self._branch_state(cell, tensors)
+            try:
+                norm, own = self._cell_norm(part, W_bulk, opnorm)
+            except ValueError: # the operator annihilates this one
+                continue
+            done.append((norm / own, p, part, norm))
+        if not done:
+            raise ValueError("apply_operator: the operator annihilates the "
+                             "stored state, so there is no state to return")
+        eta = max(x[0] for x in done)
+        parts = []
+        for own, p, part, norm in done:
+            if own < (1 - self._CAT_TIE_RTOL) * eta:
+                continue
+            W = [ITensor(W_bulk[0].inds, W_bulk[0].array / np.sqrt(norm))]
+            new = self._canonicalized("apply_operator", kernel.apply_mpo,
+                                      (part, W + W_bulk[1:]), cutoff, maxdim)
+            if self.gs_method == "idmrg":
+                parts.append((p, branches.Cell(
+                    [idmrg._as_lpr(A) for A in new.cell_list],
+                    np.diag(new.schmidt**2).astype(complex)), None))
             else:
-                state = vumps.UniformMPS(
-                    sites_uc, self.n_uc, D, d_g, AL, AR, C,
-                    np.tensordot(AL, C, axes=([2], [0])), 1.0)
-        return self._derived_chain(state, "summps")
+                C = np.asarray(new.C) / np.linalg.norm(new.C)
+                parts.append((p, branches.Cell([new.AL], C @ C.conj().T),
+                              (new.AL, new.AR, C)))
+        return self._joined_state(parts), eta
 
     def _get_excitation_environment(self):
         """Lazily build (or reuse) the pyitensor.idmrg_excitations.
@@ -2762,6 +2967,7 @@ class Infinite_Many_Body_Chain:
         self._require_ground_state("excitation_energies")
         self._ensure_ground_state()
         self._warn_unconverged_vumps_state("excitation_energies")
+        self._warn_superposition("excitation_energies")
         if self._excitation_env is None:
             from .pyitensor import idmrg_excitations
             terms = list(self._h_intra.op) + list(self._h_inter.op)
@@ -3103,6 +3309,7 @@ class Infinite_Many_Body_Chain:
         if self.gs_method == "vumps":
             from .pyitensor import idmrg_window
             state = self._mixed_gauge_state("local_excitation_gap")
+            self._warn_superposition("local_excitation_gap")
             return idmrg_window.local_gap(state, window=window, niter=niter)
         self._ensure_ground_state()
         from .pyitensor import idmrg
@@ -3119,6 +3326,24 @@ class Infinite_Many_Body_Chain:
             if v3 else self._result.local_superblock)
         return idmrg.local_excitation_gap_windowed(
             superblock, self.n_uc, window=window, niter=niter)
+
+    def _background_of_states(self, opname_i, opname_j):
+        """background(site, x): the mean over the ordered states of the stored
+        state of <opname_i>(site + x) <opname_j>(site)."""
+        blocks = self._site_blocks()
+        kinds = [blocks.sites_uc.site_type(k % self.n_uc + 1)
+                 for k in range(blocks.n)]
+        states = [
+            (weight, [[state.expectation(k, [np.asarray(
+                t.matrix(name), dtype=complex)]) for k, t in enumerate(kinds)]
+                for name in (opname_i, opname_j)])
+            for weight, state in self._ordered_states(
+                "td_dynamical_correlator", blocks)]
+
+        def background(site, x):
+            return sum(w * a[(site + x) % blocks.n] * b[site % blocks.n]
+                       for w, (a, b) in states)
+        return background
 
     def _mixed_gauge_state(self, caller):
         """The VUMPS ground state of either backend as the MixedGaugeState
@@ -3449,7 +3674,8 @@ class Infinite_Many_Body_Chain:
         `dynamical_correlator_td`'s own docstring); must stay within the
         causal cone for `nt*dt`, same spirit as `n_window` itself.
         `connected=True` (default) subtracts the disconnected background
-        `<opname_i><opname_j>` -- confirmed directly to matter (see
+        `<opname_i><opname_j>`, in a superposition of ordered states that of
+        each state -- confirmed directly to matter (see
         `dynamical_correlator_td`'s own docstring): without it, the
         spatial Fourier transform is dominated by a spurious k=0
         contribution with no discernible dispersion structure.
@@ -3476,20 +3702,26 @@ class Infinite_Many_Body_Chain:
                 self.n_uc)
         elif self.gs_method == "vumps":
             result = self._mixed_gauge_state("td_dynamical_correlator")
+            self._warn_superposition("td_dynamical_correlator")
         else:
             self._ensure_ground_state()
+            self._warn_superposition("td_dynamical_correlator")
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("td_dynamical_correlator")
             self._warn_sublattice_order("td_dynamical_correlator", opname_i,
                                         opname_j)
             if self._engine == "python":
                 result = self._result
+        background = None
+        if (T == 0 and connected and not is_fermionic(opname_i)
+                and not is_fermionic(opname_j) and self._is_superposed()):
+            background = self._background_of_states(opname_i, opname_j)
         if result is not None:
             from .pyitensor import idmrg_window
             return idmrg_window.dynamical_correlator_komega(
                 result, n_window, opname_i, opname_j, dt, nt,
                 cutoff=cutoff, maxdim=maxdim, niter=niter, x_values=x_values,
-                connected=connected, p_i=p_i, **kwargs)
+                connected=connected, p_i=p_i, background=background, **kwargs)
         # Same default margin idmrg_window.py's own dynamical_correlator_td
         # uses -- computed here since the v3 binding needs a concrete list
         # (no Python-side IDMRGResult to read n_uc off of on this path).
@@ -3513,7 +3745,10 @@ class Infinite_Many_Body_Chain:
                     n_asked, n_window), RuntimeWarning, stacklevel=2)
         ts, xs, S = self._session3.td_dynamical_correlator_window(
             n_window, opname_i, opname_j, dt, nt, xs_in, maxdim, cutoff,
-            niter, connected, p_i)
+            niter, connected and background is None, p_i)
+        if background is not None:
+            S = np.asarray(S) - np.array([background(center - 1, x)
+                                          for x in xs])[None, :]
         ks = kwargs.pop("ks", None)
         es = kwargs.pop("es", None)
         delta = kwargs.pop("delta", 5e-2)

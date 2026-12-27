@@ -9,9 +9,18 @@ transfer matrix is the identity, and the right one has the density matrix of
 each branch times its weight. `join` builds this cell and `split` finds the
 branches of a given one.
 
+A branch can have a period of its own that is longer than the cell: a one-site
+cell holds an antiferromagnet as the superposition of its two Neel states,
+which the translation by one site exchanges. The bond space is then a cycle of
+p blocks, and the transfer matrix has the p eigenvalues exp(2 pi i k/p) of
+modulus one. `ordered` repeats the cell until each of the ordered states has a
+block of its own.
+
 A state is a `Cell`: left-canonical tensors (l, d, r) of one period, and the
 density matrix `rho` [ket, bra] of its outer bond, the right fixed point that
 the state has."""
+
+import math
 
 import numpy as np
 
@@ -79,18 +88,81 @@ def leading_eigenvectors(tensors, k, bra=None):
     return w[order], [v[:, i].reshape(db, dk) for i in order]
 
 
-def spectrum(cell):
-    """(leading eigenvalue, modulus of the next one relative to it, number of
-    eigenvalues that are the leading one within `TIE`)."""
-    k = 4
+def peripheral(tensors):
+    """(eigenvalues, eigenvectors [bra, ket], radius): the eigenvalues of the
+    transfer of one period whose modulus is the spectral radius within `TIE`.
+    The radius itself is always one of them."""
+    k, n = 4, tensors[0].shape[0]**2
     while True:
-        w, _v = leading_eigenvectors(cell.tensors, k)
-        tied = int(np.count_nonzero(np.abs(w - w[0]) <= TIE * abs(w[0])))
-        if tied < len(w) or len(w) == cell.dim**2:
+        w, v = leading_eigenvectors(tensors, k)
+        radius = np.abs(w).max()
+        near = np.abs(w) >= (1 - TIE) * radius
+        if not near.all() or len(w) == n:
             break
         k *= 2
-    next_one = abs(w[1] / w[0]) if len(w) > 1 else 0.0
-    return w[0], float(next_one), tied
+    keep = np.flatnonzero(near)
+    return w[keep], [v[i] for i in keep], float(radius)
+
+
+def period(cell):
+    """The number p of cells after which a cell with one fixed point, as
+    `split` gives it, repeats. Its eigenvalues of modulus one are then the p
+    roots of one. A cell that keeps directions of no weight can have others,
+    and counts as p = 1."""
+    w, _v, radius = peripheral(cell.tensors)
+    p = len(w)
+    roots = np.exp(2j * np.pi * np.arange(p) / p)
+    far = np.abs(w[:, None] / radius - roots[None, :])
+    return p if max(far.min(axis=0).max(), far.min(axis=1).max()) < 1e-3 else 1
+
+
+def repeated(cell, m):
+    """The cell written m times. Its density matrix is the mean over the m
+    positions of the start of the cell, since a state of a cell is the
+    same on every cell and holds its translates with equal weights."""
+    mean = rho = cell.rho
+    for _ in range(m - 1):
+        rho = _act_right(cell.tensors, rho)
+        mean = mean + rho
+    return Cell(cell.tensors * m, mean)
+
+
+def _act_right(tensors, rho):
+    """sum_s A_s rho A_s^dagger through the period, with trace one"""
+    for A in reversed(tensors):
+        rho = np.tensordot(np.tensordot(A, rho, axes=([2], [0])),
+                           A.conj(), axes=([1, 2], [1, 2]))
+    return rho / np.trace(rho)
+
+
+# The largest number of states of a cycle that `closed_cycle` looks for, and
+# how well the density matrix has to come back.
+LONGEST_CYCLE = 12
+CLOSED = 1e-3
+
+
+def closed_cycle(tensors, C):
+    """The Cell of left-canonical tensors whose bond matrix C does not give
+    their fixed point, C C^dagger, but comes back after 2 or more cells: C
+    holds the states of the cycle with unequal weights. The density matrix is
+    the mean over the cycle, and the bond is cut to it. None when C gives the
+    fixed point, or when nothing comes back."""
+    tensors = [np.asarray(A) for A in tensors]
+    C = np.asarray(C)
+    first = C @ C.conj().T
+    first = first / np.trace(first)
+    rho, mean = first, 0.0
+    for m in range(1, LONGEST_CYCLE + 1):
+        mean = mean + rho
+        rho = _act_right(tensors, rho)
+        if np.linalg.norm(rho - first) < CLOSED * np.linalg.norm(first):
+            break
+    else:
+        return None
+    if m == 1:
+        return None
+    p, V = np.linalg.eigh(mean / m)
+    return cut(Cell(tensors, mean), V[:, p > 1e-14 * p[-1]])[1]
 
 
 def cut(cell, Q):
@@ -123,13 +195,8 @@ def _bisect(cell, seed):
     points. The fixed points of the left action are the matrices that commute
     with every tensor, so the eigenspaces of a random Hermitian one are
     invariant."""
-    k = 4
-    while True:
-        w, v = leading_eigenvectors(cell.tensors, k)
-        near = np.abs(w - w[0]) <= TIE * abs(w[0])
-        if not near.all() or len(w) == cell.dim**2:
-            break
-        k *= 2
+    w, v, radius = peripheral(cell.tensors)
+    near = np.abs(w - radius) <= TIE * radius
     if near.sum() < 2:
         return None
     rng = np.random.default_rng(seed)
@@ -163,6 +230,25 @@ def split(cell):
                 todo.append((p * weight, sub, Q @ q))
     if len(out) == 1:
         return [(1.0, cell, np.eye(cell.dim, dtype=complex))]
+    return merge(out)
+
+
+def ordered(cell, parts=None):
+    """`split(cell)`, or its result `parts`, with every branch cut further
+    into the ordered states that a translation by one cell exchanges. All the
+    cells then hold the same number of periods of `cell`, the smallest one
+    after which every ordered state repeats."""
+    parts = split(cell) if parts is None else parts
+    periods = [period(c) for _p, c, _Q in parts]
+    m = math.lcm(*periods)
+    if m == 1:
+        return parts
+    out = []
+    for (p, c, Q), own in zip(parts, periods):
+        if own == 1:
+            out.append((p, Cell(c.tensors * m, c.rho), Q))
+        else:
+            out += [(p * x, sub, Q @ q) for x, sub, q in split(repeated(c, m))]
     return merge(out)
 
 
