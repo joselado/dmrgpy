@@ -176,14 +176,14 @@ def test_cvmimag_warns_on_inputs_the_continuation_cannot_bear(version,
 
 
 @pytest.mark.parametrize("version", [_backend("python")])
-def test_cvmimag_warns_when_its_inputs_come_from_bicgstab(version):
+def test_cvmimag_in_a_sector(version):
     sc = _heisenberg(version, n=4)
     sc.set_conserved_sector(Sz=0)
-    es = np.linspace(-0.5, 3, 30)
-    with pytest.warns(RuntimeWarning, match="BiCGSTAB"):
-        sc.get_dynamical_correlator(submode="CVMimag",
-                                    name=(sc.Sz[0], sc.Sz[0]), es=es,
-                                    delta=0.05)
+    kw = dict(name=(sc.Sz[0], sc.Sz[0]), es=np.linspace(-0.5, 3, 30),
+              delta=0.05)
+    y = sc.get_dynamical_correlator(submode="CVMimag", **kw)[1]
+    ref = sc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+    assert np.max(np.abs(y-ref)) < 1e-4*np.max(np.abs(ref))
 
 
 # Finding 3: one solve by conjugation for a pair of a real model, with the

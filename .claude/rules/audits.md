@@ -101,6 +101,9 @@ sector and site type that raised or were ignored. It has the wrong numbers
 found on the way and what is open; the tests are `test_holes_2026_12_26_*.py`.
 `docs/compatibility_holes_2026_12_27.md` is the record of the second such night,
 with the tests `test_holes_2026_12_27_*.py`.
+`docs/audit_2026_12_27_hole_hunt.md` is the hunt of the morning after it, 42 areas
+read in 50 minutes, with 34 findings. All are repaired but finding 6, which is open
+on v3. The tests are `test_audit_2026_12_27_{lead,time,inf,nrg,esr,py}.py`.
 
 ## Out of scope by construction
 
@@ -277,13 +280,26 @@ Left open on 2026-12-23, by part of the code:
   `evolve_and_measure` of a non-Hermitian H is not their T = 0 value, which takes the
   conjugate of the right state where T > 0 takes the left states (`get_gr` and KPM do
   join), a question for the author; CVMimag up to 0.09 of the peak off below its
-  bound of 0.1, from the height of its grid and not from `maxm`; a drive whose period
-  is dt/2 is sampled at one phase by the step and its halves, with no warning; the
+  bound of 0.1, from the height of its grid and not from `maxm`; a jump of h(t)
+  closer than dt/20 to the end of a step is not seen by `step_error`; the
   default `nt` of the infinite `td_dynamical_correlator` stops before 1/delta, and a
   longer one needs a window that grows with the time (at `nt=1200` the error was the
   same, 0.29 of the peak, without the warning); `summps` takes two states of overlap
   above 1-1e-7 per cell as one, 1.8e-5 off in an average; the spin spectrum of an NRG
   chain at a small `keep` warns of the twists and not of `keep`.
+- **The morning of 2026-12-27** (`docs/audit_2026_12_27_hole_hunt.md`). The dephasing of
+  coupled spins in `get_esr_spectrum`, 10 to 20 percent in a peak, and its cost of 13
+  to 19 s at 9 spins, both with a tried form in `docs/esr_stm_plan.md`, a question for the
+  author; VUMPS on v3 for a state whose period is longer than a cell of one site
+  does not converge and warns; the correlation length of an iDMRG state that did not
+  converge has no warning of its own (8992 for 3.70 in a charge density wave with
+  complex hopping); the impurity thermodynamics where two spins on one metal are
+  coupled weakly and `keep` cuts (0.02 in S, 0.06 in C, no warning); `gs_energy()` on `"python"`
+  with P Sz^2, P = 1e6 and transverse fields on 13 spins, 2e-5 off with no warning, and
+  v3 5e-2 to 9e-2 off on 7 spins, warned; the Hermiticity of H in a sector on
+  `julia_live` is still judged by one random state; `get_density(T=)` of a
+  non-Hermitian chain returns the real part only, where `vev(N_i,T=)` has an imaginary
+  part of up to 0.09 on 4 sites, a question for the author.
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24
   (`GS_TRUNCATION_TOL`), and the lowest state of that `maxm` is still not

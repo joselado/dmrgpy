@@ -389,6 +389,9 @@ class ESRSpectrumMixin():
               scale of the Korringa rates of every pair of states, through
               every site with the weights site_weights, and 1/T2 - 1/(2 T1)
               is the pure dephasing of every coherence.
+              For coupled spins the same dephasing on every coherence is an
+              approximation, 10 to 20 percent in the peaks of two spins in
+              equal fields with an exchange above the width.
           site_weights: the weight of each site in the relaxation, one
               non-negative entry per site (equal by default). The scale is
               divided by the weight of the tip site, so only the ratios

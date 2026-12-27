@@ -590,3 +590,27 @@ These are the decisions to take before writing code, one at a time:
 - Reina-Galvez et al., arXiv:1904.08183, arXiv:2108.01011, arXiv:2303.09944, arXiv:2503.24046
 - Maiellaro et al., arXiv:2312.07147 (local structure factor of spin-1 chains)
 - TimeESR, github.com/qphensurf/TimeESR; PyESRSTM, github.com/qphensurf/PyESRSTM
+
+## The dephasing of coupled spins (2026-12-27, open)
+
+A second reader compared the equation above with a dense Redfield equation of
+its own. The jumps leave out the part of the bath at zero frequency, and a
+constant $1/T_\phi$ on every coherence stands for it. For one spin 1/2 this is
+exact. For two spins with equal fields, a Korringa bath only (T1 = 100 ns,
+T2 = 102.6 ns, 1.2 K), the DC peak is 0.989 of the exact one at J of 0.1 width, 0.89
+at one width and 0.81 from 16 to 200 widths. The first version had 0.50 to
+0.62. With T2 = 50 ns the answer depends on the noise that shortens T2: against
+local $S^z$ noise the error is 0.21 at half a width and 0.10 at large J.
+
+A repair in principle is one jump operator that holds its part at zero
+frequency, with no dephasing apart,
+$|L|^2=\phi(x)[g c^2+\frac{2}{T_\phi kT}(1-c^2)]$. It was exact to 3e-8 in the case
+with the Korringa bath only, and it keeps the Gibbs state. It changes the results
+with a short T2 at large J, and T = 0 needs a form of its own. The choice of
+the noise behind T2 is a question for the author.
+
+The cost is open too. With 201 points the call takes 7 s for 8 spins and 13 to
+19 s for 9, where the first version took 0.3 and 1.5 s, also when all lines are
+well separated. A test for the DC part solved only the coherences
+within 100 widths of each frequency together: 4 times faster per point, and
+2e-4 off.

@@ -78,6 +78,14 @@ the tip next to a spin it is not coupled to. A flip of the neighbor takes
 the line of the tip spin to its partner line at the same frequency, so
 nothing is lost, and the result is the line of one free spin.
 
+The pure dephasing is the same for every coherence, which is an
+approximation when several spins are coupled. For two spins 1/2 with equal
+fields and only the relaxation of `T1`, the peak is right without an exchange
+and up to 20 percent too low for an exchange above the width. A shorter `T2` that
+comes from local noise gives errors of 10 to 20 percent. Above 256 states the
+weak couplings between lines are left out, which changes the peaks by about
+0.2 percent.
+
 For the single spin, `dI` is a Lorentzian at 20 GHz of full width 6.6 MHz
 and height 0.0101. At `rabi=1e-3` and $|V_{nm}|=0.3$ the drive barely
 broadens it, and the weak-drive width is $1/(\pi T_2)=6.4$ MHz. It is

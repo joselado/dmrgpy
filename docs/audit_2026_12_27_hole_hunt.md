@@ -1,12 +1,14 @@
 # Audit, 2026-12-27: a hunt of 42 areas
 
-Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner executed them, and 8 second readers tried to refute the claims. Backends: v3, `"python"` and ED. `julia_live` and v2 were left out. Nothing is repaired yet.
+Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner executed them, and 8 second readers tried to refute the claims. Backends: v3, `"python"` and ED. `julia_live` and v2 were left out. The repairs were made on the same day, and each finding has its **Status** line.
 
 ## Findings
 
 ### 1. The certificate of evolve_and_measure under a drive h(t) misses a pulse in the middle of the run: step_error 4e-7 and converged=True, while <Sy_1> is 5.6e-3 off at the last time and the worst observable is 5.5e-2 off during the run, with no warning
 
 `drive` severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (3856ad5e), NUMBERS CHANGE (`step_error`). `test_audit_2026_12_27_time.py::test_the_step_error_of_a_drive_inside_the_run`. A jump of h(t) closer than dt/20 to the end of a step is still not seen.
 
 **Where**: `src/dmrgpy/timedependent.py:1111`
 
@@ -28,6 +30,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `edref` severity **low**, loud, CONFIRMED
 
+**Status**: FIXED (4f9df2e1). `test_audit_2026_12_27_time.py::test_correlator_in_a_given_state_on_a_chain_that_never_solved`.
+
 **Where**: `src/dmrgpy/edtk/timedependent.py:426`
 
 **Call**: sc=Spin_Chain(["S=1/2"]*3); sc.set_hamiltonian(h); sc.set_gs(w0) with w0 an ED state of another chain; timedependent.evolution_DC(sc,name=(A,B),mode="ED",wf0=w0,nt=12,dt=.1)
@@ -47,6 +51,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 3. submode="KPM" on ED refuses wf0= as an unknown keyword for a pair that changes the charge of a conserved sector, while the other submodes have a route for it
 
 `edref` severity **low**, loud, NARROWED
+
+**Status**: FIXED (140dc420). `test_audit_2026_12_27_lead.py::test_kpm_of_a_given_state_in_a_sector`.
 
 **Where**: `src/dmrgpy/kpmsector.py:0`
 
@@ -68,6 +74,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `infread` severity **low**, silent, NARROWED
 
+**Status**: FIXED (e464cdb6), NUMBERS CHANGE. `test_audit_2026_12_27_inf.py::test_neel_state_on_the_one_site_cell_of_idmrg`.
+
 **Where**: `src/dmrgpy/infinitechain.py:1471`
 
 **Call**: ic = Infinite_Spin_Chain(["1/2"]), itensor_version "python" or 3, gs_method="idmrg", maxm=12, maxiter=60, H = 3 Sz Sz' - 0.5 Sx + 0.5 (Sz Sx' - Sx Sz') (model of finding 190 of audit_2026_12_23). Calls: ic.get_rdm(0,1), ic.get_counting_statistics("Sz",n), ic.get_structure_factor("S+",qs), ic.vev(ic.SzC[0])
@@ -87,6 +95,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 5. get_correlation_length() of a non-Hermitian fermionic infinite chain raises ValueError 'shape-mismatch for sum', where the other static readers of the same state are right to 1e-6
 
 `infnh` severity **medium**, loud, CONFIRMED
+
+**Status**: FIXED (3434cfc1). `test_audit_2026_12_27_inf.py::test_correlation_length_of_non_hermitian_fermions`.
 
 **Where**: `src/dmrgpy/pyitensor/itebd.py:657`
 
@@ -108,6 +118,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `infnh` severity **medium**, silent, CONFIRMED
 
+**Status**: FIXED on `"python"`, PARTIAL on v3 (e464cdb6), NUMBERS CHANGE. `test_audit_2026_12_27_inf.py::test_superposition_of_translates`. VUMPS of v3 does not converge on this cell and warns; two of three solves gave the right curve.
+
 **Where**: `src/dmrgpy/pyitensor/branches.py:129`
 
 **Call**: ic=Infinite_Spin_Chain(["1/2"],itensor_version="python"); maxm=8; gs_method="vumps"; H = +4 Sx_i Sx_{i+1} - 2*0.5 Sz_i; ic.get_correlation_length(); also ic.get_structure_factor("Sx",qs)
@@ -127,6 +139,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 7. get_impurity_thermodynamics smears the curves in T: for a spin fully decoupled from the metal (J=0) at Lambda=4, C_imp is up to 33% off at its peak, and S_imp and Tchi_imp are 2 and 3 times too large at T = B/5, with no warning
 
 `metalnrg` severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (8656836d), NUMBERS CHANGE. `test_audit_2026_12_27_nrg.py::test_a_free_spin_brings_its_own_thermodynamics`.
 
 **Where**: `src/dmrgpy/ysrtk/metalnrg.py:662`
 
@@ -148,6 +162,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `metts` severity **low**, loud, CONFIRMED
 
+**Status**: FIXED (929ecdea). `test_audit_2026_12_27_lead.py::test_sites_of_a_named_pair_in_metts`.
+
 **Where**: `src/dmrgpy/vevtk/mettsdynamicalcorrelator.py:48`
 
 **Call**: Spin_Chain(3 sites, Heisenberg, itensor_version=3 or "python").metts_dynamical_correlator("ZZ", 1., i=1, j=2, nt=2, dt=.1, nsamples=2, nwarmup=1)
@@ -167,6 +183,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 9. apply_operator refuses the superposition of two ordered states (a summps result, or an ordered chain under gs_method="idmrg"), even for the identity, although its own error text and the readers list it as supported. From reading only, not run.
 
 `idmrg` severity **low**, loud, CONFIRMED
+
+**Status**: FIXED (f0ff66d5). `test_audit_2026_12_27_inf.py::test_operator_on_a_superposition`.
 
 **Where**: `src/dmrgpy/infinitechain.py:2344`
 
@@ -188,6 +206,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `nrgthermo` severity **low**, silent, CONFIRMED
 
+**Status**: FIXED (0c895d8e), NUMBERS CHANGE. `test_audit_2026_12_27_nrg.py::test_a_free_moment_on_a_chain_that_rises_again`.
+
 **Where**: `src/dmrgpy/nrgthermo.py:325`
 
 **Call**: nrgspectral.channel_thermo(np.zeros((2,2)), [1,-1], [(Sz,Sp)], [0.0], n=4, wilson=(eps,t), keep=None), spin 1/2 decoupled from the bath (J=0), eps=[0.1,-0.2,0.3,0.4], t=[0.5,0,0] and t=[0.5,1e-5,0.2]
@@ -207,6 +227,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 11. spin_chain_on_metal with S=1/2 and a very large Dz: the default penalty does not count Dz, so an empty spin site drops below the one-electron states (4.0 in place of 4.625 at Dz=20 D)
 
 `ysr` severity **low**, silent, CONFIRMED
+
+**Status**: FIXED (03ae2a91), NUMBERS CHANGE. `test_audit_2026_12_27_nrg.py::test_a_large_anisotropy_is_a_constant_for_spins_one_half`.
 
 **Where**: `src/dmrgpy/ysr.py:1257`
 
@@ -228,6 +250,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `nrgbroad` severity **low**, loud, CONFIRMED
 
+**Status**: FIXED (666afd51). `test_audit_2026_12_27_nrg.py::test_didv_of_an_operator_whose_name_is_not_a_string`.
+
 **Where**: `src/dmrgpy/nrgsu2.py:679`
 
 **Call**: nrgspectral.impurity_didv(es, nrgspectral.fermion_impurity_shell(E, F, {("x", 1): (1, F2[1], 1.0)}), 0.05, 0.02, nz=1, b=0.3, n=3, D=1.0, Lambda=2.0, keep=5000, stop_omega=1e-9), with E, F, F2 from dense_cluster_blocks of a two-orbital Hubbard cluster (U=(0.6,0.4), e=(-0.25,-0.1), hopping 0.15) without a field
@@ -247,6 +271,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 13. From reading, not run: on DMRG at T>0, submode="KPM" raises for a charge-changing pair when H is Hermitian in the conserved sector and non-Hermitian outside of it. mode="ED" serves the same call.
 
 `nhthermal` severity **low**, loud, CONFIRMED
+
+**Status**: FIXED (140dc420). `test_audit_2026_12_27_lead.py::test_thermal_kpm_with_a_loss_outside_of_the_sector`.
 
 **Where**: `src/dmrgpy/thermalmps.py:879`
 
@@ -268,6 +294,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `nhlevels` severity **medium**, silent, CONFIRMED
 
+**Status**: FIXED (71bea94a), NUMBERS CHANGE (raises). `test_audit_2026_12_27_lead.py::test_a_metric_that_commutes_with_h_and_is_not_positive`. The check runs on `julia_live` too, and was not run there.
+
 **Where**: `src/dmrgpy/nhdmrg.py:717`
 
 **Call**: fc.gs_energy_generalized(3.5-sum(fc.N)) and fc.gs_energy_generalized(-1.3+sum(fc.N)), Fermionic_Chain of 4 sites, H = sum 1.3 Cdag_i C_i+1 + 0.6 Cdag_i+1 C_i + 0.8 N_i N_i+1 + sum (0.2 i - 0.5 + 0.4j (-1)^i) N_i, itensor_version=3 and "python", maxm=16, nsweeps=6
@@ -287,6 +315,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 15. get_nh_levels(H=h) raises AttributeError on DMRG when the chain has no Hamiltonian set, although H is given in the call
 
 `nhlevels` severity **low**, loud, CONFIRMED
+
+**Status**: FIXED (71bea94a). `test_audit_2026_12_27_lead.py::test_levels_of_a_hamiltonian_given_in_the_call`.
 
 **Where**: `src/dmrgpy/nhlevels.py:201`
 
@@ -308,6 +338,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `charges` severity **high**, silent, CONFIRMED
 
+**Status**: FIXED (f3dd5c13), NUMBERS CHANGE. `test_audit_2026_12_27_lead.py::test_boson_number_of_a_chain_with_electrons_and_bosons`.
+
 **Where**: `src/dmrgpy/multioperatortk/charge.py:515`
 
 **Call**: Mixed_Spin_Fermion_Chain(["B4","S=1/2","B4"], itensor_version=3 or "python", or mode="ED") with an H that conserves Nb, then get_dynamical_correlator(name=(f.A[0],f.Adag[0]), submode="SECTOR") with no sector= and no conserved sector on the chain. The same holds with ["F","B4","F","B4"].
@@ -327,6 +359,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 17. The "python" MPO builder drops a weak diagonal coupling completely when a large boson term that moves (X^4, X^6) is on one site and an O(1) diagonal coupling crosses the bonds: the energy of a product state is 1.25e-2 off (100 per cent of J/4 at J=0.05)
 
 `mpo` severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (b5ab3023), NUMBERS CHANGE. `test_audit_2026_12_27_py.py::test_weak_terms_next_to_a_power_of_a_boson_are_in_the_operator`.
 
 **Where**: `src/dmrgpy/pyitensor/mpobuilder.py:508`
 
@@ -348,6 +382,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `mpo` severity **low**, loud, CONFIRMED
 
+**Status**: FIXED (4e950c89). `test_audit_2026_12_27_lead.py::test_a_state_and_a_sum_of_states`.
+
 **Where**: `src/dmrgpy/mps.py:36`
 
 **Call**: wf - ch.mps_sum(wfs,c) and wf + ch.mps_sum(wfs,c), itensor_version=3 and "python"; the same with ED states
@@ -367,6 +403,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 19. From reading only, not run: after get_gs(best=True) the chain counts its own solve as a state set by hand, so dex= of get_dynamical_correlator is dropped without a word and gs_certificate is lost
 
 `gs` severity **low**, silent, CONFIRMED
+
+**Status**: FIXED (f3dd5c13), NUMBERS CHANGE. `test_audit_2026_12_27_lead.py::test_best_of_several_solves_is_a_solve`.
 
 **Where**: `src/dmrgpy/groundstate.py:57`
 
@@ -388,6 +426,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `imag` severity **medium**, silent, NARROWED
 
+**Status**: FIXED (87d7c993). `test_audit_2026_12_27_time.py::test_a_level_that_the_start_does_not_hold`. It is a warning; the numbers do not change.
+
 **Where**: `src/dmrgpy/imaginarytime.py:687`
 
 **Call**: Spin_Chain(['S=1/2']*4), maxm=20, H = sum(SxSx+SySy+0.6 SzSz) + 0.37 sum Sx + 0.3i (Sz[0]+Sz[3]), which is symmetric under reflection. The start is (Sz[0]-Sz[3]+0.3(Sx[1]-Sx[2]))|gs>, odd under reflection. sc.evolve_imaginary_time_and_measure(ops, wf, 60.) with itensor_version='python' and 3, all other keywords at default
@@ -407,6 +447,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 21. get_esr_spectrum broadens the line of the tip spin by the relaxation of spins that are not coupled to it: at the default T1, T2 and rabi, 4 free spins next to it lower the DC peak to 0.596 of the Bloch value (0.844 with one), and method="floquet", the documented reference for close lines, gives the same low number
 
 `esr` severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (8800b499), NUMBERS CHANGE. `test_audit_2026_12_27_esr.py::test_free_neighbours_leave_the_bloch_line`.
 
 **Where**: `src/dmrgpy/esrtk/lineshape.py:202`
 
@@ -428,6 +470,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `entropy` severity **low**, silent, CONFIRMED
 
+**Status**: FIXED (929ecdea), NUMBERS CHANGE (raises). `test_audit_2026_12_27_lead.py::test_entropy_of_a_matrix_that_is_not_hermitian`.
+
 **Where**: `src/dmrgpy/entanglement.py:136`
 
 **Call**: dmrgpy.entanglement.get_second_order_correlation_entropy(fc, T=T, mode="ED") or mode="DMRG", with fc a Fermionic_Chain whose Hamiltonian is not Hermitian (for instance complex onsite energies or unequal left and right hoppings). It is a module function, not a chain method.
@@ -447,6 +491,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 23. Spinon_Chain.get_gr() at T=0 with a non-Hermitian H always raises RuntimeError on ED, "python" and v3, after a normal solve, while the same call at T=0.8 agrees with the dense matrix to 4e-9 or better
 
 `fermion` severity **low**, loud, CONFIRMED
+
+**Status**: FIXED (a45c139c). `test_audit_2026_12_27_lead.py::test_green_function_of_non_reciprocal_spinons`. A second reader found that a loss in the hopping alone still raised on DMRG; repaired in 4f9df2e1.
 
 **Where**: `src/dmrgpy/fermionchain.py:376`
 
@@ -468,6 +514,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `gauss` severity **medium**, loud, CONFIRMED
 
+**Status**: FIXED (929ecdea). `test_audit_2026_12_27_lead.py::test_gaussian_state_of_nearly_degenerate_majorana_modes`.
+
 **Where**: `src/dmrgpy/gaussianmps.py:237`
 
 **Call**: Fermionic_Chain(n).get_gaussian_state(h=h, delta=D) with h[i,i+1]=-1, D[i,i+1]=1, D[i+1,i]=-1, h[i,i]=+-mu, open ends. Raises on mode='ED' and 'python' at n=6 (mu=0.10, 0.06), on 'python' at n=12 (mu=0.5) and n=16 (mu=0.6), on itensor_version=3 at n=20 (mu=0.8) and n=30 (mu=1.2)
@@ -487,6 +535,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 25. get_distribution(mode="ED", scale=s) accepts a window whose edge is on its own output cut: with max|X| just below 0.95*s about half of the weight of a value at the edge is missing, with no warning (estimated integral 0.55 for an exact 1)
 
 `kpm` severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (cd7e7b66), NUMBERS CHANGE. `test_audit_2026_12_27_lead.py::test_weight_of_a_distribution_at_the_edge_of_its_window`.
 
 **Where**: `src/dmrgpy/distribution.py:40`
 
@@ -508,6 +558,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `kpm` severity **low**, silent, NARROWED
 
+**Status**: FIXED (cd7e7b66), NUMBERS CHANGE. `test_audit_2026_12_27_lead.py::test_weight_of_a_distribution_at_the_edge_of_its_window`.
+
 **Where**: `src/dmrgpy/algebra/kpm.py:647`
 
 **Call**: same polarized chain; sc.get_distribution(X=sc.Sz[0], mode="ED") with the default delta=0.1
@@ -527,6 +579,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 27. A non-Hermitian H set as an MPO (sc.toMPO) is taken as Hermitian when its anti-Hermitian part is below about 1e-2 in absolute size, so gs_energy() drops the whole decay rate: Im E = -0.42 of the unit of H comes back as 0 when H is written in units of 1e-3
 
 `algebra` severity **high**, loud, CONFIRMED
+
+**Status**: FIXED (4e950c89), NUMBERS CHANGE. `test_audit_2026_12_27_lead.py::test_a_weak_loss_of_an_mpo_is_kept`. The second reader found an older hole next to it: in a sector above 24 sites the random state is one product state, and a loss on one site was missed in 19 of 20 calls. Repaired in 4f9df2e1 (`::test_a_loss_on_one_site_of_a_long_chain_in_a_sector`), not on `julia_live`.
 
 **Where**: `src/dmrgpy/mpsalgebra.py:872`
 
@@ -548,6 +602,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `algebra` severity **low**, loud, CONFIRMED
 
+**Status**: FIXED (4e950c89). `test_audit_2026_12_27_lead.py::test_an_mpo_applied_to_a_state`.
+
 **Where**: `src/dmrgpy/mpsalgebra.py:539`
 
 **Call**: 4-site S=1/2 chain, itensor_version=3 and "python": sc.applyoperator(sc.toMPO(A), sc.get_gs()) with A = (1+2j)*Sx[0]*Sy[2]+0.4*Sz[1]+0.9
@@ -567,6 +623,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 29. On v3, gs_energy(reconverge=True) after gs_energy_generalized returns the lowest level of another Sz block, 0.119 above the ground state, with no warning
 
 `state` severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (f3dd5c13), NUMBERS CHANGE. `test_audit_2026_12_27_lead.py::test_ground_state_after_a_generalized_solve`.
 
 **Where**: `src/dmrgpy/groundstate.py:2586`
 
@@ -588,6 +646,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `tdvp` severity **medium**, silent, CONFIRMED
 
+**Status**: FIXED (7f79ece4), NUMBERS CHANGE. `test_audit_2026_12_27_time.py::test_the_phase_of_the_state_after_a_drive`.
+
 **Where**: `src/dmrgpy/timedependent.py:1180`
 
 **Call**: timedependent.evolve_and_measure(sc, operator=sc.Sz[0], wf=wf, h=lambda t: H+7., nt=8, dt=0.05, return_wf=True), then wf.dot(out[2]). H is the 5-site XXZ chain (Jz=0.7) with 0.4*Sx[0], wf is a product state, maxm=32, itensor_version=3 and "python"
@@ -607,6 +667,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 31. get_distribution(X, delta) takes one Chebyshev moment more or less by round-off, so the curve of the same operator moves by 0.4 to 1.3 per cent of its peak under X -> cX, between backends and between two calls
 
 `covariance` severity **low**, silent, NARROWED
+
+**Status**: FIXED (cd7e7b66), NUMBERS CHANGE. `test_audit_2026_12_27_lead.py::test_number_of_moments_does_not_follow_the_rounding`.
 
 **Where**: `src/dmrgpy/kpmdmrg.py:521`
 
@@ -628,6 +690,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `guide` severity **medium**, silent, CONFIRMED
 
+**Status**: FIXED (dc6e718e), NUMBERS CHANGE. `test_audit_2026_12_27_nrg.py::test_charge_susceptibility_of_a_free_level`.
+
 **Where**: `src/dmrgpy/nrgspectral.py:5277`
 
 **Call**: nrgspectral.impurity_charge_spectrum(es, st, 0.005, 0.004, D=1.0, Lambda=3.0, nz=2, b=0.3, keep=300) with st = fermion_impurity_shell(*dense_cluster_blocks(ed*(nu+nd), [cu], [cd], v=0, charges={'d':0})) at ed=0, U=0. impurity_spin_spectrum gives the same numbers.
@@ -648,6 +712,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 
 `guide` severity **low**, silent, CONFIRMED
 
+**Status**: FIXED (68f176a0). No test: the formula of the guide was compared with a dense Lindbladian of 3 fermions (3.5e-16 on ED).
+
 **Where**: `docs/guide/open-systems.md:120`
 
 **Call**: Lindblad_Chain(fc, [0.8*fc.C[0], 0.6*fc.Cdag[2], 0.5*fc.N[1]]).two_time_correlator((fc.C[0], fc.Cdag[1]), nt=6, dt=0.2, mode='ED'), 3 sites, itensor_version='python'; the same on DMRG with itensor_version=3, and get_dynamical_correlator of the same pair
@@ -667,6 +733,8 @@ Commit a36c9a16. 42 agents read one area each and wrote scripts, one runner exec
 ### 34. `get_excited()` on `"python"` under a penalty of 1e6 misses levels more often than before the night, up to 0.91 off, with a warning
 
 `pyexc` severity **medium**, loud, CONFIRMED by the lead, no second reader
+
+**Status**: FIXED (1728dca4), NUMBERS CHANGE. `test_audit_2026_12_27_py.py::test_levels_under_a_large_penalty`. No commit of the night made it worse: 33 and 40 of 60 solves were wrong before and after it.
 
 **Call**: six spins 1/2 with random exchange, `h + 1e6*(Sz[0]+Sz[5])**2`, `get_excited(n=5, method="state_averaged")`, maxm=32, nsweeps=12.
 

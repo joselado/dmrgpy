@@ -8269,6 +8269,36 @@ that were wrong with no warning (`tests/test_audit_2026_12_27_lead.py`).
   zero, on v3 and `"python"`. One electron on 40 sites with a loss of 0.3 on one of
   them was taken as Hermitian in 19 of 20 calls, and `gs_energy()` gave -1.98635
   for -1.98623-0.01048i. The test goes over the whole sector now.
+- `get_esr_spectrum`: a spin that is not coupled to the tip spin no longer broadens
+  its line. With four free spins next to it the peak was 0.596 of the Bloch value, on
+  every route and with `method="floquet"`. Lines closer than their width are
+  solved together. Two spins with J = 1 GHz in a uniform field had 0.197 for 0.233
+  of the one-spin peak, and a free spin 1 moves by 3 percent at 50 mK and 30 percent
+  at 1.2 K. Chains of 4 to 6 spins with an exchange of 30 GHz move by up to 7e-3
+  (DC) and 2.5e-2 (homodyne). `width` of `return_poles=True` is that of the common line
+  for pairs whose lines coincide.
+- `"python"`, excited levels under a large charge penalty in $H$: up to 0.9 too high with
+  `method="state_averaged"` at a penalty of 1e6, and 6e-4 with `method="penalty"` when
+  the charge is written as `Cdag*C`. With two allowed values of the charge the ground
+  state was up to 4e-2 too high at a penalty of 1e4.
+- `"python"`, weak couplings and fields next to a high power of a boson operator were
+  left out of $H$. Energies move by up to a quarter of the coupling.
+- `ysr.get_impurity_thermodynamics`: the curves are not smeared in T any more. A free
+  spin 1/2 in a field of 0.01 at T=0.002 and Lambda=2 had an entropy of 0.0525 for
+  0.0402, and it was up to 0.17 off for free spins and dimers on one metal. At a Kondo
+  crossover with Lambda=4 it moves by up to 0.025. With `nz=1` the oscillation of a
+  single mesh shows now, up to 0.10 in the specific heat of a resonant level, with a
+  warning. Take `nz` of 2 or more. The result has `mesh_error`, `cut_entropy` and
+  `cut_heat`.
+- The spin, charge, orbital and cross susceptibilities and spectra of the exact NRG at
+  T > 0 were too large when the cut of the states went through a multiplet, or a
+  doublet in a weak field: 36.42 for 22.08 in the static charge susceptibility of a
+  level at U=0 and T=0.02. T = 0 does not change.
+- The thermodynamics on a Wilson chain given by hand that falls and rises again, or
+  has a zero hopping: an entropy of 1.87 for ln 2.
+- `spin_chain_on_metal` with spins 1/2 and a large positive `Dz` had empty spin sites
+  in the ground state, 2.866 for an energy of 3.840 at `Dz=20`. The default `Upen`
+  counts `Dz` now.
 - The structure factor of an infinite chain whose state repeats after more than one
   cell is taken over the whole period. For the Heisenberg chain of spin 1/2 on one
   site, VUMPS on `"python"` at `maxm=16`, the largest $S(\pi)$ was 513.7 and is
@@ -8296,6 +8326,7 @@ These raised and answer now.
 - `timedependent.evolution_DC(mode="ED", wf0=)` after `set_gs()` on a chain that
   never solved.
 - `gs_energy_generalized(c)` with a number `c` as the metric.
+- `ysr.impurity_didv` at B=0 with operator names that are not strings.
 - `get_correlation_length` of a non-Hermitian infinite chain of fermions, and every
   reader of a non-Hermitian infinite chain with couplings beyond first neighbors.
 - `apply_operator` on an infinite state that is a superposition. A state with a
