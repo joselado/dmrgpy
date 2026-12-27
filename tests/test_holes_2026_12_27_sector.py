@@ -375,3 +375,39 @@ def test_lowest_states_seen_from_an_excited_state(mode, version):
 
 
 # -- the charge gap in a sector of several charges ---------------------------
+
+@pytest.mark.parametrize("mode,version", SOLVERS)
+def test_charge_gap_keeps_the_charges_an_electron_does_not_change(mode, version):
+    """Electrons over a mode that feels their number: an added electron
+    leaves the number of bosons as it is. Where it can go up or down it
+    changes the parity Pb or not, and the lower one counts."""
+    def low(D, h, sector):
+        return la.eigvalsh(D.block(h, sector))[0]
+    fc, D, H, h, _ = electrons_and_phonons(version)
+    fc.set_hamiltonian(H)
+    # the parity alone: N is that of the lowest level
+    levels = [low(D, h, dict(Nf=n, Pb=1)) for n in range(5)]
+    n = int(np.argmin(levels))
+    added = min(low(D, h, dict(Nf=n + 1, Pb=p)) for p in (0, 1))
+    for sector in (dict(Nf=n, Pb=1), dict(Pb=1)):
+        fc.set_conserved_sector(**sector)
+        assert fc.get_charge_gap(mode=mode) == pytest.approx(
+            added - levels[n], abs=1e-6)
+
+    def ham(up, dn, a):
+        h = sum(np.exp(.4j)*mul(dag(c[0]), c[1]) for c in (up, dn))
+        h = h + .3*mul(dag(a[0]), a[1])
+        h = h + dag(h)
+        for i in (0, 1):
+            nu, nd = mul(dag(up[i]), up[i]), mul(dag(dn[i]), dn[i])
+            nb = mul(dag(a[i]), a[i])
+            h = h + 1.5*mul(nu, nd) - (.3 + .2*i)*mul(nu + nd, nb) + nb
+        return h
+    h = ham([D.lower(0), D.lower(3)], [D.lower(1), D.lower(4)],
+            [D.lower(2), D.lower(5)])
+    fc.set_conserved_sector()
+    fc.set_hamiltonian(ham([fc.Cup[0], fc.Cup[2]], [fc.Cdn[0], fc.Cdn[2]],
+                           [fc.A[1], fc.A[3]]))
+    fc.set_conserved_sector(Nf=1, Nb=2)
+    assert fc.get_charge_gap(mode=mode) == pytest.approx(
+        low(D, h, dict(Nf=2, Nb=2)) - low(D, h, dict(Nf=1, Nb=2)), abs=1e-6)

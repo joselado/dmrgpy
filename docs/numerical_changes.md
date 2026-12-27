@@ -7932,3 +7932,5 @@ the spin does not reach.
   0.9 of the weight. It raised an error.
 - `Mixed_Spin_Fermion_Chain` takes boson sites, `"B"` or `"B6"`, on v3, `"python"`
   and ED, for Holstein and similar models. It raised an error for the label.
+- `get_charge_gap` in a sector keeps every charge that an added electron does not
+  change, as `Nb` on a chain of electrons and bosons.
