@@ -511,7 +511,11 @@ def charge_operator(chain, name):
     2*Sz convention throughout the sector API, so the operator returned
     here is 2*sum(Sz), not sum(Sz).
     """
-    if name in ("Nf", "Nb"):
+    if name in ("Nb", "Nexc"):
+        # not the first of Ntot and N: Ntot is the electron density on a chain
+        # with electrons and bosons
+        return chain.get_sector_charge_operators().get(name)
+    if name == "Nf":
         for attr in ("Ntot", "N"):
             ops = getattr(chain, attr, None)
             if ops is not None and len(ops) > 0:
@@ -522,8 +526,6 @@ def charge_operator(chain, name):
         if ops is not None and len(ops) > 0:
             return 2 * sum(ops)
         return None
-    if name == "Nexc":
-        return chain.get_sector_charge_operators().get(name)
     if name in chain.get_modular_charge_operators():
         n = moduli(chain, (name,))[0]
         return sum(q*modular_projector(chain, name, q) for q in range(1, n))

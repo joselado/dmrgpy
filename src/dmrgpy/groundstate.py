@@ -52,9 +52,13 @@ def best_gs(sc,n=1,**kwargs):
         if best is None or rank<best: # it improves on the best so far
             best = rank
             wf0 = sc.wf0
-            solve = {k:getattr(sc,k,None) for k in _NH_SOLVE}
+            if hermitian: solve = held_state(sc)
+            else: solve = {k:getattr(sc,k,None) for k in _NH_SOLVE}
     if wf0 is None: return # no solve was asked for
-    if hermitian: sc.set_initial_wf(wf0) # set the wavefunction
+    # the state with the energy, the certificate and the warnings of its solve.
+    # Do not call a public setter: the state is no state of the caller, whose
+    # correlators then drop dex= (2026-12-27 hole hunt, finding 19)
+    if hermitian: hold_state(sc,solve)
     else:
         for k in _NH_SOLVE: setattr(sc,k,solve[k])
         sc.computed_gs = True
@@ -2584,6 +2588,7 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
     self._gs_injected = None
     self._gs_supplied = False
     self._gs_generalized = wf0 # see generalized_state()
+    self._gs_block_open = True # A chose its block, see check_sector_blocks()
     self.computed_gs = True
     self._gs_solver_key = solver_key(self) # see gs_is_current
     # no mark_lower_edge(): e0 is the state's energy, not H's lower edge, so

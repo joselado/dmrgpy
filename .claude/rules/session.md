@@ -504,6 +504,16 @@ below.
   (`correlator._measured_parts`,
   `test_audit_2026_12_25_nstatic.py::test_a_profile_refuses_a_state_from_outside_the_sector`).
 
+- The state of `gs_energy_generalized` has a block that A chose, so it sets
+  `_gs_block_open`; `get_gs(best=True)` hands its state over with `hold_state`. Do
+  NOT use a public setter there: the correlators then take it for a state of the
+  caller and drop `dex=`
+  (`test_audit_2026_12_27_lead.py::test_ground_state_after_a_generalized_solve`,
+  `::test_best_of_several_solves_is_a_solve`).
+- `charge_operator(chain, "Nb")` comes from `get_sector_charge_operators`. Do NOT
+  look for the first of `Ntot` and `N`: a chain can have both
+  (`::test_boson_number_of_a_chain_with_electrons_and_bosons`).
+
 ## The rules in full
 
 - **`restart()` is a cold start on every backend.** It calls the session's
