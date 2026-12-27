@@ -369,11 +369,11 @@ def _gr_ed_biorthogonal(self,es,delta,A,B):
     from scipy.linalg import schur, solve_triangular
     from .algebra import algebra
     ed = self._ed_reader()
-    h = ed.get_hamiltonian()
+    h = ed.level_matrix()
     if algebra.is_hermitian(h): # in the sector of the state
         vr = vl = np.asarray(ed.get_gs_array()).ravel()
         e0 = np.vdot(vr,h@vr).real/np.vdot(vr,vr).real
-    elif getattr(ed,"_injected_state",False):
+    elif ed.state_given():
         raise RuntimeError(_NO_LEFT_STATE)
     else: e0,vr,vl = algebra.biorthogonal_ground_state(h)
     vr,vl = (np.asarray(v,dtype=np.complex128).ravel() for v in (vr,vl))
@@ -1031,13 +1031,16 @@ class _SpinonED(mbfermion.MBFermion):
         return self.wf0
     def state_given(self):
         return self.get_gs_array() is not getattr(self,"_solved_wf",None)
+    def level_matrix(self):
+        """The matrix of P H P, whose lowest level is the ground state"""
+        return self.get_operator(
+                _spinon_hamiltonian(self.hamiltonian,self.n//2))
     def level_blocks(self):
         """The levels of P H P, whose ground level the average runs over"""
         if self.state_given():
             return None # a state given with set_gs()
         from .edtk.eigenblocks import matrix_pairs
-        return matrix_pairs(self.get_operator(
-                _spinon_hamiltonian(self.hamiltonian,self.n//2)))
+        return matrix_pairs(self.level_matrix())
     def gs_energy(self):
         """The lowest eigenvalue of P H P, also after set_gs()"""
         if not self.computed_gs: self.get_gs_array()
@@ -1263,10 +1266,15 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
         certificate = self.gs_certificate
         unconverged = getattr(self,"_gs_sweeps_unconverged",None)
         wf = self.wf0
+        # the left state of a non-Hermitian P H P goes with it
+        left = (self.nh_left_wf if not supplied
+                and getattr(self,"_nh_left_for",None) is wf else None)
         # the state on the session next to H itself, which every correlator
         # evolves with, unswept and with its energy <wf|H|wf>
         groundstate.mark_injected(self,wf,supplied=supplied)
         e = super().gs_energy(mode=mode)
+        if left is not None:
+            self.nh_left_wf,self._nh_left_for = left,self.wf0
         self.gs_certificate = certificate
         self._gs_supplied = supplied
         if unconverged is not None and unconverged[0] is wf:
