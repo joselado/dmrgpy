@@ -12439,8 +12439,7 @@ cap and $W$ moved in it by at most the larger of $10^{-6}|W|$ and a tenth
 of the mean truncation loss of a half sweep. `cvm_nsweeps` (6) is the
 largest number of sweeps. Sweeps that end there with $W$ still moving by
 more than a tenth of `cvm_weight_tol` warn. `info` gives the change as
-`last_change`, and `converged` is False on v3 and `"python"` (`julia_live`
-does not report `converged`). The rule is written three times, in
+`last_change`, and `converged` is False. The rule is written three times, in
 `ddmrg._settled`, in `Chain::ddmrg_correction_vector` and in
 `mpsjulialive/ddmrg.jl`. The unit scale `hscale_up_` of the old v3 route is gone: no
 absolute threshold of ITensor is met here.
@@ -12486,8 +12485,10 @@ still folded into an MPO by a compressed sum:
 - the old Taylor routes `_custom_exp` and `_evoloperator`, which sum the
   identity, $H$ and the compressed $H^2$: a set of $I$, $H$ and $HH$
   would be exact, but these routes are kept as they are on purpose
-  (`.claude/rules/cpp-backend.md`, the reproduced quirks);
-- `mpsjulialive/ddmrg.jl`, which still squares a compressed MPO.
+  (`.claude/rules/cpp-backend.md`, the reproduced quirks).
+
+On `julia_live` (`mpsjulialive/ddmrg.jl`) the environments carry two layers of
+the MPO of $H-E_0-\omega$, which is the same operator without a compression.
 
 ### 4.14 The direct solve of the resolvent (`cvmexplicit.py`, `pyitensor/resolvent.py`, `Chain::resolvent_correlator`)
 

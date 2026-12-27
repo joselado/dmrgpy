@@ -5,8 +5,8 @@ weights near a pole are a lower bound that converges slowly in `cvm_maxm`,
 by the construction of the functional (below); since 2026-12-02 the route
 reports how much weight its truncations lose and warns naming `cvm_maxm`,
 and it stays experimental. `submode="CVM_explicit"` is the working route
-at one frequency. `julia_live` still builds the compressed MPO and is not
-fixed. Guarded on 2026-11-27 (`tests/test_ddmrg_operator_guard.py`),
+at one frequency. `julia_live` has the exact operator since 2026-12-27.
+Guarded on 2026-11-27 (`tests/test_ddmrg_operator_guard.py`),
 fixed by the operator set (`tests/test_ddmrg_operator_set.py`,
 `tests/test_operator_set.py`).
 
@@ -190,7 +190,7 @@ dimensions, and the two backends stop about 2% apart, each a lower bound
 of the exact weight of its own ground state. A Heisenberg chain of 16 sites at cvm_maxm 32 is converged,
 and there the two agree to 1e-6.
 
-Also open: `julia_live` (`mpsjulialive/ddmrg.jl`) still squares a
-compressed MPO and has no operator check, so it fails as the old route
-did from about 16 sites (its capability cell is "partial"); v2 has no
-variational route.
+`julia_live` (`mpsjulialive/ddmrg.jl`) squared a compressed MPO until
+2026-12-27. Its environments now carry two layers of the uncompressed MPO of
+H-E0-omega, and it reports the same truncation loss. v2 has no variational
+route.

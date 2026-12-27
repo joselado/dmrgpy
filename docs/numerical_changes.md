@@ -7933,3 +7933,7 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
   of finding 2 of `docs/audit_2026_11_15_hole_hunt.md`). The start now has its
   charge spread evenly along the chain (`mpsjulialive/sector.py`,
   `even_plan`).
+- This one changes a number. `cvm_solver="variational"` squared a compressed
+  MPO of $H-E_0-\omega$, which is not positive on a long chain, and gave a
+  wrong weight or raised. The square is now exact, and the route warns when
+  its truncations lose weight, as on the other backends.
