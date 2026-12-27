@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from dmrgpy import fermionchain, spinchain, timedependent
+from dmrgpy import fermionchain, mpsinterop, spinchain, timedependent
 
 VERSIONS = [3, "python"]
 SX = np.array([[0, 1], [1, 0]], dtype=complex)/2
@@ -115,6 +115,79 @@ def test_the_phase_of_the_state_after_a_drive(version, method):
             assert abs(wf.dot(out[2]) - exact) < 1e-4
 
 
+def _vector(wf):
+    """The dense vector of an MPS"""
+    out = np.ones((1, 1), dtype=complex)
+    for a in mpsinterop.export_arrays(wf):
+        out = np.tensordot(out, a, axes=(1, 0)).reshape(-1, a.shape[2])
+    return out[:, 0]
+
+
+def _drives(h, x, z, dt):
+    """{name: (h(t), whether the steps dt are good enough)} on 0 < t < 3,
+    each one with a change of h(t) that is over before the last step or
+    begins after the first one"""
+    def bell(t, t0, s): return np.exp(-((t-t0)/s)**2)
+    inside = 10.77*dt  # a quarter of a step after the middle of a step
+    slow = 2*np.pi/3.
+    return {
+        "pulse": (lambda t: h + 5.*bell(t, 1.5, .25)*np.cos(12.*t)*x
+                  + 5.*bell(t, 1.5, .25)*np.sin(5.*t)*z, dt < .1),
+        "short pulse": (lambda t: h + 20.*bell(t, inside, .1*dt)*x, False),
+        "period of half a step": (
+            lambda t: h + .8*np.cos(4.*np.pi*t/dt)*x, False),
+        "steps": (lambda t: h + (.6*x if .9 < t < 2.1 else 0.*x), True),
+        "slow": (lambda t: h + .3*np.sin(slow*t)*x + .1*t*z, True),
+        "constant": (lambda t: h + 0.*x, True)}
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("kind", ["spin", "fermion"])
+def test_the_step_error_of_a_drive_inside_the_run(version, kind):
+    """The estimate is above the error of the state, and a run with a
+    changing h(t) that the steps do not follow is not converged (finding 1)"""
+    n, dt = 4, .15
+    if kind == "spin":
+        sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+        ops, mats, model = (sc.Sx, sc.Sy, sc.Sz), _spins(n), _spin_model
+    else:
+        sc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+        ops, mats, model = (sc.C, sc.Cdag), _fermions(n), _fermion_model
+
+    def parts(S):  # H, a term that does not commute with it, another one
+        h, v, p = model(*S)
+        if kind == "spin": return h, sum(S[0]), sum(S[2]), p
+        hop = sum(1j*S[1][i]*S[0][i+1] for i in range(n-1))
+        return h, hop + hop.get_dagger(), v, p
+    (h, x, z, p), (mh, mx, mz, mp) = parts(ops), parts(mats)
+    sc.set_hamiltonian(p)
+    wf = sc.get_gs()
+    g = np.linalg.eigh(mp.m)[1][:, 0]
+    O, mO = ops[0][0]*ops[1][0], mats[0][0]*mats[1][0]
+    runs = [(name, dt) for name in _drives(h, x, z, dt)] + [("pulse", dt/4)]
+    if version == "python": runs = runs[:3] + runs[4:5]  # slower
+    for name, d in runs:
+        nt = int(round(3./d))
+        (ht, good), (mt, _) = [_drives(*a, d)[name]
+                               for a in ((h, x, z), (mh, mx, mz))]
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            _, y, state, info = timedependent.evolve_and_measure(
+                sc, operator=O, wf=wf, h=ht, nt=nt, dt=d, return_wf=True,
+                info=True)
+        m = 40 if d == dt else 10  # the exact evolution, in m parts a step
+        exact, ref = g, []
+        for k in range(nt):
+            ref.append(np.vdot(exact, mO.m @ exact))
+            exact = _product(lambda t: mt(k*d + t), exact, m, d/m)
+        error = np.sqrt(max(0., 2. - 2.*abs(np.vdot(exact, _vector(state)))))
+        assert error < info["step_error"] + 1e-5, name
+        assert info["converged"] == good, name
+        assert bool(w) != good, name
+        if good: assert np.max(np.abs(y - ref)) < 6e-3, name
+        elif d == dt: assert max(error, np.max(np.abs(y - ref))) > 1e-2, name
+
+
 def _late(H, psi, tau):
     """e^{-tau H} psi, normalized, from the levels that psi holds"""
     e, v = np.linalg.eig(H)
@@ -157,7 +230,7 @@ def test_a_level_that_the_start_does_not_hold(version):
             (fc, fermions, Fs, Fm, one, [(120., True)])]:
         if version == "python":  # slower, one run
             if A is not odd: continue
-            runs = runs[1:]
+            runs = [(70., True)]
         c.set_hamiltonian(h(*S, False))
         wf = A(*S)*c.get_gs()
         g = A(*M).m @ np.linalg.eigh(h(*M, False).m)[1][:, 0]
