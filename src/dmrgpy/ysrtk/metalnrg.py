@@ -444,8 +444,10 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
                  delta_sub=None):
     """The body of ysr.get_spin_spectrum: nrgspectral.spin_correlations on
     the start shell of a Metal."""
+    from ..ysr import check_built_hamiltonian
     ns_ = nrgspectral
     ns_._check_kind(kind)
+    check_built_hamiltonian(fc, "get_spin_spectrum")
     model = Metal(fc)
     if T < 0.0:
         raise ValueError("T must be >= 0, got %r" % (T,))
@@ -506,11 +508,8 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
                 {**{k: ns_._elastic(results, p, sfx)
                     for k, p in diag.items()}, **e2})
     curves, Az, static, curie, elastic = spectra(res)
-    comb = ns_._fixed_comb(es, {k: v["total"] for k, v in Az.items()},
-                           {k: v["total"] for k, v in curves.items()}, T,
-                           floor, nz, b, "get_spin_spectrum", reached=reached)
     change = None
-    if model.K > 1 and keep is not None: # the cut matters (keep_check)
+    if keep is not None and cut_ratio is not None: # some shell was cut
         half = spectra([exact_poles(model, zs[0], keep=max(1, keep//2),
                                     **run)])[1]
         change = max(float(np.max(np.abs(half[k]["total"][0]
@@ -523,6 +522,12 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
                           "by %.2g of their peak between keep=%d and %d; "
                           "raise keep" % (change, keep//2, keep),
                           RuntimeWarning, stacklevel=4)
+    # the twists cut different states, so a small keep shows in their comb
+    # too: the warning above has then named what to raise
+    comb = ns_._fixed_comb(es, {k: v["total"] for k, v in Az.items()},
+                           {k: v["total"] for k, v in curves.items()}, T,
+                           floor, nz, b, "get_spin_spectrum", reached=reached
+                           and not (change is not None and change > KEEP_TOL))
     return es, curves, dict(
         results=res, z=zs, A_z=Az, comb=comb, static=static, curie=curie,
         elastic=elastic, cut_ratio=cut_ratio, reached=reached, kind=kind,
@@ -711,6 +716,8 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
     mesh_error compares the curve with those at beta_bar/sqrt(2) and at
     beta_bar sqrt(2) (_mesh_error)."""
     from ..nrgthermo import _warn_cut_entropy, _warn_cut_heat
+    from ..ysr import check_built_hamiltonian
+    check_built_hamiltonian(fc, "get_impurity_thermodynamics")
     model = Metal(fc)
     Ts = np.atleast_1d(np.asarray(Ts, dtype=float))
     if np.any(Ts <= 0.0):

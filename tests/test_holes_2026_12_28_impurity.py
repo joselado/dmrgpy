@@ -1,0 +1,29 @@
+"""Impurities on metals and superconductors: the transverse anisotropy and
+the Dzyaloshinskii-Moriya coupling of the builders of ysr, and what the exact
+NRG answers with them, against dense matrices."""
+
+import warnings
+
+import numpy as np
+import pytest
+
+from dmrgpy import cppext, ysr
+from dmrgpy.ysrtk import metalnrg
+
+from test_holes_2026_12_25_imp import dense_resolvent, resolvent
+from test_holes_2026_12_27_imp import BY_HAND, METAL, _dense_states
+
+pytestmark = pytest.mark.filterwarnings(
+    "ignore::dmrgpy.capabilities.ExperimentalWarning")
+
+
+def test_the_nrg_does_not_answer_for_another_hamiltonian():
+    """A term added by hand is not in the record that the NRG reads"""
+    fc = ysr.spin_chain_on_metal(2, 3, JK=0.4, Js=0.05, S=1, Lambda=4.0,
+                                 itensor_version="python")
+    fc.set_hamiltonian(fc.hamiltonian + 0.2*fc.Sz[0])
+    for run in (lambda: ysr.get_spin_spectrum(fc, [0.01], nz=1, keep=100),
+                lambda: ysr.get_impurity_thermodynamics(fc, [0.01], nz=1,
+                                                        keep=100)):
+        with pytest.raises(ValueError):
+            run()
