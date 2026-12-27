@@ -350,10 +350,11 @@ ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
   ([Thermal averages](#thermal-averages)), and `ict.maxm` is the bond
   dimension of that state. The spectrum then has weight at negative
   $\omega$ too, smaller by $e^{-|\omega|/T}$.
-- `ks, es, A = fc.get_spectral_function(delta=0.2)`: the spectral function
+- `ks, es, A = fc.get_spectral_function(delta=0.5)`: the spectral function
   $A(k,\omega)$ of a fermionic chain, the added particle at $\omega>0$ and the
   removed one, which ARPES measures, at $\omega<0$. It is the sum of two such
-  window runs per site of the cell, on the momentum per site.
+  window runs per site of the cell, on the momentum per site. The time and the
+  window grow as $1/\delta$.
 
 See `examples/idmrg/td_dynamical_correlator` for both.
 
