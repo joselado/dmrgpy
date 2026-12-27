@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import atom, entanglement, fermionchain, infinitechain, spinchain
-from dmrgpy.esrtk import lineshape, spectrum
+from dmrgpy.esrtk import floquet, lineshape, spectrum
 from dmrgpy.pyitensor import dmrg
 from dmrgpy.pyitensor import idmrg_excitations as ie
 from dmrgpy.pyitensor import kpm_energy_truncation as ket
@@ -188,6 +188,13 @@ def test_the_iterated_steady_state_is_the_dense_null_vector(
         with monkeypatch.context() as m:
             m.setattr(lineshape, "ITER_NEAR", np.inf)
             assert lines.iterate_states(2.*np.pi*f[-3]) is None
+    if rabi < 1.: # the signal, with the lines that the relaxation couples:
+        # the rate equation alone is 6e-3 off on the electrons
+        full = floquet.signal(lines, f)[0]
+        assert np.max(np.abs(lines.signal(f)[0] - full)) \
+            < 1e-3*np.max(np.abs(full))
+    # the rate equation, which signal() solves when no lines are coupled
+    monkeypatch.setattr(lines.coupled, "trivial", True)
     tol = 1e-8 if rabi < 1. else 1e-6
     for got, exact in zip(lines.signal(f, vrf_over_vdc=0.3, phase=0.4), ref):
         assert np.max(np.abs(got - exact)) < tol*np.max(np.abs(exact))

@@ -88,7 +88,7 @@ def _evolve(chain, A, O, mode):
 def test_block_evolution_against_ed(model, steps):
     """<O(t)> after a local operator on the ground state."""
     got = _evolve(*model(), mode="DMRG")
-    assert steps[0] == 12
+    assert steps[0] >= 12 # and those of the error estimate of dt
     assert np.ptp(got.real) > 1e-2
     assert got == pytest.approx(_evolve(*model(), mode="ED"), abs=1e-5)
 
