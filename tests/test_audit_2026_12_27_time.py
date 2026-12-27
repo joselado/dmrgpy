@@ -82,7 +82,7 @@ def _fermion_model(C, D):
 
 
 @pytest.mark.parametrize("version,method", [
-    (3, "TDVP"), ("python", "TDVP"), (3, "TDVP_CBE"), ("python", "TDVP_GSE"),
+    (3, "TDVP"), ("python", "TDVP"), (3, "TDVP_CBE"), (3, "TDVP_GSE"),
     (3, "TEBD")])
 def test_the_phase_of_the_state_after_a_drive(version, method):
     """<psi(0)|psi(T)> after a ramp with a constant in h(t), with some steps
@@ -113,3 +113,62 @@ def test_the_phase_of_the_state_after_a_drive(version, method):
             exact = np.vdot(g, _product(mt, g, nt, dt))
             assert abs(np.angle(exact)) > .1
             assert abs(wf.dot(out[2]) - exact) < 1e-4
+
+
+def _late(H, psi, tau):
+    """e^{-tau H} psi, normalized, from the levels that psi holds"""
+    e, v = np.linalg.eig(H)
+    c = np.linalg.solve(v, psi)
+    keep = np.abs(c) > 1e-10*np.max(np.abs(c))
+    e, v, c = e[keep], v[:, keep], c[keep]
+    psi = v @ (c*np.exp(-tau*(e - np.min(e.real))))
+    return psi/np.linalg.norm(psi)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_level_that_the_start_does_not_hold(version):
+    """Imaginary time of a non-Hermitian H, from starts that are odd under
+    the reflection or the fermion parity, and from one with all the levels:
+    the state is the exact one, or the call says that it is not (finding 20)"""
+    n = 4
+    sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    fc = fermionchain.Fermionic_Chain(n, itensor_version=version)
+
+    def spins(X, Y, Z, g):
+        h = sum(X[i]*X[i+1] + Y[i]*Y[i+1] + .6*Z[i]*Z[i+1]
+                for i in range(n-1)) + .37*sum(X)
+        return h + .3j*(Z[0] + Z[n-1]) if g else h + .2*sum(Z)
+
+    def fermions(C, D, g):
+        a = sum(np.exp(.3j)*D[i]*C[i+1] for i in range(n-1)) + .25*C[0]*C[1]
+        h = a + a.get_dagger() + sum(.8*D[i]*C[i]*D[i+1]*C[i+1]
+                                     for i in range(n-1))
+        return h + .4j*D[0]*C[0] if g else h
+
+    def odd(X, Y, Z): return Z[0] - Z[n-1] + .3*(X[1] - X[n-2])
+    def tilt(X, Y, Z): return .4*X[0] + .7*Z[1] + 1.
+    def one(C, D): return C[1] + D[1] + .3*C[0]
+    Ss, Sm, Fs, Fm = (sc.Sx, sc.Sy, sc.Sz), _spins(n), (fc.C, fc.Cdag), \
+        _fermions(n)
+    # chain, H, operators, matrices, start, [(tau, whether it leaves)]
+    for c, h, S, M, A, runs in [
+            (sc, spins, Ss, Sm, odd, [(25., False), (100., True)]),
+            (sc, spins, Ss, Sm, tilt, [(100., False)]),
+            (fc, fermions, Fs, Fm, one, [(120., True)])]:
+        if version == "python":  # slower, one run
+            if A is not odd: continue
+            runs = runs[1:]
+        c.set_hamiltonian(h(*S, False))
+        wf = A(*S)*c.get_gs()
+        g = A(*M).m @ np.linalg.eigh(h(*M, False).m)[1][:, 0]
+        O, mO = S[1][1]*S[0][1], (M[1][1]*M[0][1]).m
+        if c is sc: O, mO = S[0][1], M[0][1].m
+        c.set_hamiltonian(h(*S, True))
+        for tau, leaves in runs:
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                y = c.evolve_imaginary_time_and_measure(O, wf, tau)[1][-1]
+            psi = _late(h(*M, True).m, g, tau)
+            right = abs(y - np.vdot(psi, mO @ psi)) < 1e-5
+            assert right != leaves
+            assert any("lowest level" in str(x.message) for x in w) == leaves
