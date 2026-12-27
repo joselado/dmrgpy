@@ -7932,8 +7932,16 @@ the spin does not reach.
 - `get_excited(method="state_averaged")` on `"python"` in a sector looks for a
   level that the block of states missed, solves again and warns when it does not
   find a complete set. It missed the ground state in 1 of 121 random solves.
+  With a free charge the call takes up to 80 percent longer.
 - `gs_certificate` after a second solve that did not end lower is that of the
   state returned. It described the solve that was dropped, or was `None`.
+- `get_excited` on `"python"` under a penalty that joins its low states only through
+  states that pay it, such as two penalties that share a spin: a level was skipped with
+  no warning in 3 of 48 random models of seven spins, up to 0.36 off, with all the
+  states returned exact. It was in none of 34 after the repair. When the diagonal
+  terms of $H$ are more than ten times the others, every level is solved a second time
+  from the product states of low energy and the lower solve is kept, so such a call
+  takes up to twice the time.
 
 ## Impurity methods, the night of 2026-12-27
 

@@ -556,6 +556,10 @@ def _lowest_field_state(sites, sector, field):
 SWEEP_STATES = 4096
 SWEEP_TIE = 1e-12
 SWEEP_TIE_BLOCK = 64
+# partial states of low_product_states(), and its number of products of terms
+# and states over which it keeps fewer
+LOW_STATES = 4096
+LOW_STATES_WORK = 10**8
 
 
 def _lowest_diagonal_state(sites, sector, terms, resolved, spans):
@@ -932,6 +936,134 @@ def lowest_product_states_by_block(sites, sector, ampo, k, nblocks, seed=0,
     return list(best.values())
 
 
+def low_product_states(sites, sector, ampo, k, window):
+    """(plans, H): the up to k product states of the sector (0-based site
+    states, one per row) of lowest <p|H|p>, lowest first and at most window
+    above the first, and the matrix of the operator of ampo between them,
+    without its constants. Under a charge penalty they are the states that
+    pay nothing, also those that H joins only through states that pay.
+
+    One sweep over the sites. Of the partial states that every later term
+    reads in the same way (the same sums of coefficient times factors on the
+    sites so far, the partial charge for a penalty) the k lowest are kept,
+    which loses nothing. Above LOW_STATES partial states in all, the lowest
+    of each kind are kept, and a low state can be absent."""
+    from .mpobuilder import _resolve_terms
+    n = sites.length()
+    names = tuple(name for name, _ in sector)
+    mod = sites.moduli(names)
+    target = wrap(tuple(v for _, v in sector), mod)
+    terms = [t for t in ampo.terms if t.coef != 0]
+    resolved, spans = _resolve_terms(terms, sites)
+    # cross[i]: what the terms that go on after site i read up to it, as one
+    # sum with a random number for each kind of rest
+    ends, cross = [[] for _ in range(n)], [{} for _ in range(n)]
+    moving, scale, kinds, rng = [], 0.0, {}, np.random.RandomState(99)
+    for t, mats, (first, last) in zip(terms, resolved, spans):
+        ms = [(first - 1 + j, np.asarray(m))
+              for j, m in enumerate(mats[first - 1:last])]
+        if any(np.any(m - np.diag(np.diag(m))) for _, m in ms):
+            moving.append((t.coef, ms))
+        c, fs = t.coef, []
+        for j, m in ms:
+            x = np.diag(m).astype(complex)
+            if np.all(x == x[0]):
+                c = c*x[0]
+            else:
+                fs.append((j, x))
+        if c == 0 or not fs:
+            continue
+        scale = max(scale, abs(c))
+        ends[fs[-1][0]].append((c, fs))
+        names_of = [(j, x.tobytes()) for j, x in fs]
+        for i in range(fs[0][0], fs[-1][0]):
+            m = sum(j <= i for j, _ in fs)
+            rest = tuple(names_of[m:])
+            if rest not in kinds:
+                kinds[rest] = complex(*rng.uniform(1, 2, size=2))
+            was = cross[i].get(tuple(names_of[:m]), (0, None))[0]
+            cross[i][tuple(names_of[:m])] = (was + c*kinds[rest], fs[:m])
+
+    def product(c, fs, ps):
+        w = np.full(len(ps), c, dtype=complex)
+        for j, x in fs:
+            w *= x[ps[:, j]]
+        return w
+    cap = max(k, min(LOW_STATES, LOW_STATES_WORK//(1 + sum(map(len, cross)))))
+    plans, e = np.zeros((1, 0), dtype=np.int64), np.zeros(1)
+    charge = np.zeros((1, len(names)), dtype=np.int64)
+    qs = [np.array([sites.state_charge(i, st, names)
+                    for st in range(1, sites.dim(i) + 1)], dtype=np.int64
+                   ).reshape(sites.dim(i), len(names)) for i in range(1, n + 1)]
+    fixed = np.array([not m for m in mod], dtype=bool)
+    for i in range(n):
+        q, d = qs[i], len(qs[i])
+        new = np.tile(np.arange(d), len(plans))
+        plans = np.concatenate([np.repeat(plans, d, axis=0), new[:, None]],
+                               axis=1)
+        charge = np.repeat(charge, d, axis=0) + q[new]
+        for a, m in enumerate(mod):
+            if m:
+                charge[:, a] %= m
+        e = np.repeat(e, d)
+        left = np.array(target, dtype=np.int64) - charge
+        ok = np.all((left >= sum((x.min(axis=0) for x in qs[i + 1:]), 0*q[0]))
+                    & (left <= sum((x.max(axis=0) for x in qs[i + 1:]), 0*q[0])),
+                    axis=1, where=fixed)
+        plans, charge, e = plans[ok], charge[ok], e[ok]
+        if len(plans) == 0:
+            return plans, np.zeros((0, 0))
+        for c, fs in ends[i]:
+            e = e + product(c, fs, plans).real
+        if i == n - 1:
+            break
+        # what the later sites see of a partial state, as one number
+        seen = charge@rng.uniform(1, 2, size=len(names))
+        for c, past in cross[i].values():
+            seen = seen + product(c, past, plans).real/scale
+        seen = np.floor(seen*1e8 + .377)
+        order = np.lexsort((e, seen))
+        starts = np.flatnonzero(np.append(True, np.diff(seen[order]) != 0))
+        rank = np.arange(len(order)) - np.repeat(
+            starts, np.diff(np.append(starts, len(order))))
+        keep, rank = order[rank < k], rank[rank < k]
+        if len(keep) > cap:
+            keep = keep[np.lexsort((e[keep], rank))[:cap]]
+        plans, charge, e = plans[keep], charge[keep], e[keep]
+    keep = np.flatnonzero(np.all(charge == np.array(target, dtype=np.int64),
+                                 axis=1))
+    keep = keep[np.argsort(e[keep], kind="stable")[:k]]
+    if len(keep) == 0:
+        return plans[:0], np.zeros((0, 0))
+    keep = keep[e[keep] <= e[keep[0]] + window]
+    plans, e = plans[keep], e[keep]
+    # the terms that move something, from every state to those they reach
+    H, ns = np.diag(e).astype(complex), len(plans)
+    code = [rng.randint(1, 2**62, size=sites.dim(i + 1), dtype=np.int64)
+            for i in range(n)]
+    with np.errstate(over="ignore"):
+        key = sum(code[i][plans[:, i]] for i in range(n))
+        order = np.argsort(key)
+        for c, ms in moving:
+            col, w, to = np.arange(ns), np.full(ns, c, dtype=complex), key
+            for j, m in ms:
+                s = plans[col, j]
+                if not np.any(m - np.diag(np.diag(m))):
+                    w = w*np.diag(m)[s]
+                    continue
+                d = len(m)
+                w = (w[:, None]*m[:, s].T).reshape(-1)
+                to = (to[:, None] - code[j][s][:, None]
+                      + code[j][None, :]).reshape(-1)
+                col, on = np.repeat(col, d), w != 0
+                col, w, to = col[on], w[on], to[on]
+            at = np.minimum(np.searchsorted(key[order], to), ns - 1)
+            row = order[at]
+            hit = (key[row] == to) & (row != col) # the diagonal is in e
+            np.add.at(H, (row[hit], col[hit]), w[hit])
+    return plans, (H + H.conj().T)/2
+
+
 def sector_product_mps(sites, states):
     """A bond-dimension-1 product MPS from a per-site basis-state
     assignment (1-based states). Boundary sites carry no trivial edge link,
@@ -1022,14 +1154,23 @@ def sector_mps(sites, sector, m, seed=0, cutoff=0.0, real=False, first=()):
     if len(first):
         nf = sum(tuple(p) in {tuple(q) for q in first} for p in unique)
         coefs[:nf] = 3*np.sqrt((np.sum(np.abs(coefs[nf:])**2) + 1e-300)/nf)
+    return superposition_mps(sites, sector, np.array(unique) - 1, coefs, m,
+                             cutoff, real)
+
+
+def superposition_mps(sites, sector, states, coefs, m, cutoff=0.0, real=False):
+    """The normalized sum_k coefs[k] |states[k]> with at most m states per
+    bond, graded in a sector (see sector_mps). states holds different product
+    states, one per row, counted from 0."""
     arrays, labels, g = _compress_product_states(
-        sites, sector, np.array(unique) - 1, coefs, m, cutoff, real)
+        sites, sector, states, coefs, m, cutoff, real)
     # under backend.set_pad_bonds every bond is padded with zeros, as by svd()
     n, pad = sites.length(), bk.pad_bonds() or 0
     links = []
     for j, q in enumerate(labels):
         tags = "Link,l={}".format(j + 1)
-        links.append(Index(pad, tags=tags) if len(q) < pad
+        links.append(Index(max(pad, len(q)), tags=tags)
+                     if len(q) < pad or not sector
                      else g._link(q, tags))
     tensors = []
     for i, A in enumerate(arrays):

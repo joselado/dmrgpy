@@ -210,3 +210,54 @@ def test_a_level_under_a_penalty_is_right_or_warns(version):
         warnings.simplefilter("always")
         e = chain().get_excited(n=3)
     assert np.abs(e - exact).max() < 1e-5 or len(w) > 0
+
+
+def test_no_level_is_skipped_between_the_blocks_of_a_penalty():
+    """Seven spins in random fields with two penalties. The states that pay
+    nothing are joined only by flips of three spins that pay on the way, and
+    a random start stayed in one of those blocks: a level was skipped with no
+    warning, in some of the solves."""
+    def h(x, z, mul, one):
+        r = np.random.default_rng(0)
+        P, out = 10**r.uniform(3.5, 5.5), 0
+        for i in range(7):
+            out = out + r.normal()*x[i]
+            out = out + .5*r.normal()*z[i]
+        a, b = z[0] + z[1] + z[2] - .5*one, z[1] + z[6]
+        return out + P*mul(a, a) + P*mul(b, b)
+    x, _, z = spins(7)
+    exact = np.linalg.eigvalsh(h(x, z, np.matmul, np.eye(128)))[:4]
+    for seed in range(5):
+        np.random.seed(seed)
+        c = spinchain.Spin_Chain(["S=1/2"]*7, itensor_version="python")
+        c.set_hamiltonian(h(c.Sx, c.Sz, lambda a, b: a*b, 1.))
+        assert c.get_excited(n=4) == pytest.approx(exact, abs=1e-5)
+
+
+def test_the_low_product_states_of_a_penalty():
+    """The states and the matrix of H between them, against ED for
+    three electronic sites in a sector and the energy of an MPS."""
+    from dmrgpy import fermionchain
+    from dmrgpy.pyitensor import sector
+    from dmrgpy.pyitensor.mpsalgebra import inner
+    r = np.random.default_rng(3)
+    c = fermionchain.Spinful_Fermionic_Chain(3, itensor_version="python")
+    h = 0
+    for i in range(3):
+        h = h + 200*c.Nup[i]*c.Ndn[i] + r.normal()*c.Nup[i]
+        for j in range(i):
+            t = r.normal() + 1j*r.normal()
+            for d, a in ((c.Cdagup, c.Cup), (c.Cdagdn, c.Cdn)):
+                h = h + t*d[i]*a[j] + np.conj(t)*d[j]*a[i]
+    c.set_hamiltonian(h)
+    c.set_conserved_sector(Nf=3)
+    c.get_gs()
+    s = c._session
+    plans, H = sector.low_product_states(s.sites, s.sector,
+                                         s._ampo(s._h_terms), 100, 1e9)
+    exact = c.get_excited(n=4, mode="ED")
+    assert np.linalg.eigvalsh(H)[:4] == pytest.approx(exact, abs=1e-8)
+    x = r.normal(size=len(H)) + 1j*r.normal(size=len(H))
+    x = x/np.linalg.norm(x)
+    psi = sector.superposition_mps(s.sites, s.sector, plans, x, 100)
+    assert inner(psi, s.H, psi) == pytest.approx(np.vdot(x, H@x), abs=1e-7)

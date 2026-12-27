@@ -5400,6 +5400,10 @@ Since 2026-12-27 both comparisons also run outside a sector when H is stiff
 (`groundstate.is_stiff`), that is when its diagonal terms are more than ten
 times those that move something. A random start then holds states of very
 different diagonal energy, and the first sweeps can keep a wrong one.
+For the same reason every excited level of a stiff H on `"python"` has a second
+solve, from a superposition of the lowest eigenvectors of H between its product
+states of low energy (`Chain._low_superposition`, `sector.low_product_states`), and
+the lower of the two solves is kept.
 NH-DMRG has no such bound, so with a further charge it compares four
 certified pairs from fresh starts and takes the smallest real part
 (`nhdmrg.NH_BLOCK_STARTS`, `tests/test_audit_2026_12_23_levels17.py`). Every
