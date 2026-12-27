@@ -207,6 +207,43 @@ def test_correlator_in_time_of_a_non_hermitian_chain(backend):
     assert np.max(np.abs(out[0] - out[1])) < 1e-4
 
 
+# -- averages of a non-Hermitian chain ---------------------------------------
+
+@JL
+def test_averages_of_a_non_hermitian_electron_chain(backend):
+    """At a temperature, after an imaginary time, the entropy of two sites
+    and the energy to add an electron"""
+    out = []
+    for b in (backend, "ED"):
+        c = _set(fermionchain.Spinful_Fermionic_Chain_Native(3), b)
+        h = sum(c.Cdagup[i]*c.Cup[i+1] + (0.8+0.3j)*c.Cdagdn[i]*c.Cdn[i+1]
+                for i in range(2))
+        h = h + h.get_dagger() + 0.2*sum(c.Cdagup[i]*c.Cup[i+1]
+                                         for i in range(2))
+        h = h + 2.*sum(c.Nup[i]*c.Ndn[i] for i in range(3))
+        c.set_hamiltonian(h - (1.+0.2j)*c.Nup[0] - 0.5*c.Ndn[2])
+        c.set_conserved_sector(Nf=2, Sz=0)
+        wf = c.get_gs()
+        psi = c.evolve_imaginary_time(c.Nup[1]*wf + 0.5*wf, 0.7)
+        out.append([c.vev(c.Nup[0], T=0.8), c.vev(c.Nup[0], wf=psi),
+                    c.get_pair_entropy(wf, 0, 2), c.get_charge_gap()])
+    assert np.max(np.abs(np.subtract(*out))) < 1e-5
+
+
+@JL
+def test_thermal_average_of_a_strongly_non_hermitian_chain(backend):
+    """The left and the right state have an overlap of 4e-3, so the average
+    asks for a truncation below the usual cutoffs"""
+    out = []
+    for b in (backend, "ED"):
+        c = _set(fermionchain.Fermionic_Chain(4), b)
+        c.set_hamiltonian(sum(
+            8*np.exp(0.3j)*c.Cdag[i]*c.C[i+1] + 0.4*c.Cdag[i+1]*c.C[i]
+            + 0.6*c.N[i]*c.N[i+1] for i in range(3)) + 0.3j*c.N[1])
+        out.append(c.vev(c.N[1] + c.Cdag[1]*c.C[0], T=0.5))
+    assert out[0] == pytest.approx(out[1], abs=1e-3)
+
+
 # -- the Krylov spectrum of a Lindbladian ------------------------------------
 
 @JL

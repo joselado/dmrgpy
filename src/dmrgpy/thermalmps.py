@@ -230,8 +230,8 @@ def thermal_pair(self, T):
         while True:
             L = evolved(h.get_dagger(), np.conj(center))
             R = evolved(h, center)
-            cut = max(cut_weight(doubled._session.mps_site_arrays(
-                x.cpp_handle), self.maxm) for x in (L, R))
+            cut = max(cut_weight(mpsinterop.export_arrays(x), self.maxm)
+                      for x in (L, R))
             # the cutoff is relative to the states, and the averages to their
             # overlap; where maxm cuts more, a lower one does not help
             goal = (PAIR_TOL*abs(L.dot(R)))**2

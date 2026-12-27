@@ -7921,6 +7921,10 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
   an exact eigenstate in a sector. Both raised an error of Julia.
 - `evolve_and_measure_biorthogonal`, and `evolution_DC` with `submode="TD"`
   for a non-Hermitian Hamiltonian.
+- For a non-Hermitian Hamiltonian, the averages at `T=` and
+  `evolve_imaginary_time`. In a sector, `get_charge_gap` too. The product of
+  an operator and a state is now truncated once, at the cutoff of the chain. A
+  second truncation at 1e-13 followed it before.
 - The entropies of a site and of a pair, and the mutual information, on a
   chain of electron sites.
 - `get_krylov_spectrum(traceless=True)` of a Lindbladian.

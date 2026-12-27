@@ -424,4 +424,4 @@ def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge="Nf"):
         c = ground_state_clone(self)
         c.set_conserved_sector(**t)
         energies.append(_solve(c,mode))
-    return float(np.real(min(energies)-e0))
+    return float(np.real(min(energies,key=np.real)-e0))

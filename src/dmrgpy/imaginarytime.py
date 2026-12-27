@@ -469,12 +469,6 @@ def _check_dmrg(self):
                 "itensor_version=%r session, which is not available here "
                 "(is the extension compiled?); use itensor_version='python' "
                 "or mode='ED'" % (self.itensor_version,))
-    if self.itensor_version == "julia_live" \
-            and not self.is_hermitian(self.hamiltonian):
-        raise ValueError("evolve_imaginary_time needs a Hermitian "
-                "Hamiltonian on julia_live: A-stability of the implicit "
-                "steps rests on a real spectrum bounded below. "
-                "itensor_version=3 and 'python' take a non-Hermitian one")
 
 
 def _ground_energy(self):
