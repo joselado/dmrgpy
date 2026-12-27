@@ -1086,25 +1086,52 @@ def overlap_per_period(state, start, parity=None):
     return value
 
 
+# The random starts of lowest_state(), their bond dimension, their largest number
+# of steps, and how much the density matrix of a block may still move at its end
+STARTS = 12
+START_DIM = 8
+START_STEPS = 60
+MOVED_TOL = 1e-2
+
+
 def lowest_state(couplings, maxdim, cutoff, tol, max_steps):
     """(state, energy per site, change, converged): the state that
     exp(-tau H) leaves at large tau from a random one. For any H, Hermitian
     or not, it is the right eigenstate with the lowest real part of the
     energy. The energy is <psi|H|psi> per site, and `change` is how much it
     moved in the last third of the evolution, which ends when this is below
-    `tol` in units of the largest term of H."""
-    state = State.random(couplings.blocks, min(4, maxdim))
+    `tol` in units of the largest term of H and the state itself is still.
+
+    A uniform state does not leave a false vacuum, since the overlap of two
+    uniform states vanishes: an Ising chain in a small longitudinal field ended
+    in the wrong one of its two ordered states in half of the calls. Each start
+    chooses one within some 20 steps, like a coin, so STARTS random states evolve at a small bond dimension first, and the one with the
+    lowest real part goes on."""
     unit = max(couplings.spread, 1e-300)
     gates = couplings.gates(-MAX_ANGLE / unit)
-    done, chunk, energy = 0, 10, None
-    while True:
-        state.discarded = 0.0
-        state.step(gates, chunk, cutoff, maxdim, False)
-        done += chunk
-        last, energy = energy, couplings.energy(state)
-        change = np.inf if last is None else abs(energy - last)
-        if change <= tol * unit or done >= max_steps:
-            break
-        chunk = max(10, min(done // 2, max_steps - done))
-    state.discarded /= chunk
-    return state, energy, change, bool(change <= tol * unit)
+
+    def evolve(state, maxdim, tol, max_steps):
+        done, chunk, energy, rho = 0, 10, None, None
+        while True:
+            state.discarded = 0.0
+            state.step(gates, chunk, cutoff, maxdim, False)
+            done += chunk
+            last, energy = energy, couplings.energy(state)
+            before, rho = rho, density_matrix(state, 0, 1)
+            change = np.inf if last is None else abs(energy - last)
+            # the energy of two states with one real part is conserved while
+            # they turn into each other, so the state has to be still too
+            still = (before is not None
+                     and np.max(np.abs(rho - before)) < MOVED_TOL)
+            settled = bool(change <= tol * unit and still)
+            if settled or done >= max_steps:
+                break
+            chunk = max(10, min(done // 2, max_steps - done))
+        state.discarded /= chunk
+        return state, energy, change, settled
+
+    first = [evolve(State.random(couplings.blocks, min(4, maxdim)),
+                    min(START_DIM, maxdim), max(tol, 1e-4),
+                    min(START_STEPS, max_steps)) for _ in range(STARTS)]
+    best = min(first, key=lambda x: np.real(x[1]))[0]
+    return evolve(best, maxdim, tol, max_steps)

@@ -351,3 +351,26 @@ def _power(F, n):
     for _ in range(n):
         out = np.kron(out, F)
     return out
+
+
+@pytest.mark.parametrize("version", [3, "python"])
+def test_non_hermitian_ground_state_is_not_the_false_vacuum(version):
+    """The Ising chain of two ordered states whose energies differ by 2e-3 in
+    the real part, against a ring of 10 sites. Half of the random starts end in
+    the higher one."""
+    g, h, n = 0.5, -1e-3 + 0.2j, 10
+    sx, sz = np.array([[0, 1.], [1, 0]]), np.diag([1., -1.])
+
+    def op(m, i):
+        return np.kron(np.kron(np.eye(2**i), m), np.eye(2**(n-i-1)))
+    X = [op(sx, i) for i in range(n)]
+    ring = -sum(X[i]@X[(i+1) % n] + h*X[i] + g*op(sz, i) for i in range(n))
+    e = np.linalg.eigvals(ring)/n
+    e = e[np.argmin(e.real)]
+    for _ in range(2):
+        ic = infinitechain.Infinite_Spin_Chain(["1/2"], itensor_version=version)
+        ic.maxm = 10
+        ic.set_hamiltonian(-4*ic.SxC[0]*ic.SxR[0] - 2*g*ic.SzC[0]
+                           - 2*h*ic.SxC[0])
+        assert abs(ic.gs_energy() - e) < 3e-4
+        assert (2*ic.vev("Sx", 0)).real < -0.9

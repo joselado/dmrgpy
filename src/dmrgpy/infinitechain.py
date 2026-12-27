@@ -969,7 +969,7 @@ class Infinite_Many_Body_Chain:
             warnings.warn(
                 "Infinite chain gs_energy: the evolution in imaginary time under "
                 "the non-Hermitian Hamiltonian did not settle within {} "
-                "steps (the energy still moves by {:.1e}): raise maxiter. Two "
+                "steps (the energy moves by {:.1e} at the end): raise maxiter. Two "
                 "states with the same real part of the energy never "
                 "settle.".format(20 * self.maxiter, change),
                 RuntimeWarning, stacklevel=3)
