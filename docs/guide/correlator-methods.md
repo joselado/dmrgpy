@@ -30,9 +30,7 @@ es = np.linspace(-0.5, 3.5, 60)   # the frequencies; CVM solves once per frequen
   sweeps at each frequency, for any pair, with an estimate of its own
   error. It is accurate at each $\omega$, and the cost grows with the
   number of points in `es`. For a narrow window or a sharp peak.
-- `"CVM_explicit"`: the same solve under its older name. In a conserved
-  sector the two take different iterative solvers, without the error
-  estimate, and a warning says so.
+- `"CVM_explicit"`: the same solve under its older name.
 - `"ROOTN"`: the root-$N$ Krylov correction vector of Nocera and Alvarez
   ([arXiv:2204.03165](https://arxiv.org/abs/2204.03165)), the resolvent in
   `N` smaller steps. For high frequencies; the most expensive method.

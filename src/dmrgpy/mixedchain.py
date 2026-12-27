@@ -98,7 +98,8 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
     Nf (_site_spins), and a spin site carries Sz, so Sz alone and Nf with
     Sz are sectors on every backend with sectors. So is Nf alone, where a
     spin site takes the charge zero. With bosons Nb is a
-    sector too, and so are the number of excitations Nexc and its parity Pb
+    sector too, on DMRG next to Nf or Pf when there are electrons, and so are
+    the number of excitations Nexc and its parity Pb
     (SpinBoson_Chain; an up electron counts as one excitation).
 
     The Hamiltonian is built directly from

@@ -99,6 +99,8 @@ fixed on 2026-12-06 and one open (see "Left open" below).
 2026-12-26, which filled combinations of feature, backend, mode, temperature,
 sector and site type that raised or were ignored. It has the wrong numbers
 found on the way and what is open; the tests are `test_holes_2026_12_26_*.py`.
+`docs/compatibility_holes_2026_12_27.md` is the record of the second such night,
+with the tests `test_holes_2026_12_27_*.py`.
 
 ## Out of scope by construction
 
@@ -204,14 +206,10 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   to 4 percent too large and the shoulder of the Hubbard peak is 18 percent
   low. Three metals need a better truncation. The DMRG routes refuse two spins
   on one superconductor.
-- **The evolution of a density matrix** can miss a truncation error of about
-  1e-3 with no warning (8 fermions with loss at maxm 24), and its cost on 12
-  sites was not measured. Two-time correlators of an open system and a thermal
-  start are holes whose pieces exist.
+- **The evolution of a density matrix.** Its cost on 12 sites was not measured.
 - **Infinite chains.** `vx_dominant_pair` and `ic_dominant_fixed_point` of v3
   see one vector of a degenerate eigenvalue, so their degeneracy test is not
-  certain; `summps` does not rely on it any more. `get_correlation_length` of
-  an ordered Ising chain from iDMRG is 1e9 where the branch has 1.38.
+  certain; `summps` does not rely on it any more.
 - **Two spins on one metal in the NRG** (`shared=F`): the cut of the states
   still moves the curve of one mesh by 0.015 of its peak at F = 0.1 and
   `keep=2000`.
@@ -220,8 +218,8 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   one mesh at keep/2 warns.
 - **Starts of a time evolution.** METTS expands the start twice only. An
   electron on an empty interleaved chain is 1 to 2 percent off with the default
-  `TDVP` and with `TDVP_CBE` at dt = 0.1, linear in dt and with no warning;
-  `TDVP_GSE` is 1e-4 off at up to 10 times the cost.
+  `TDVP` and with `TDVP_CBE` at dt = 0.1, linear in dt, with a warning since
+  2026-12-27; `TDVP_GSE` is 1e-4 off at up to 10 times the cost.
 - **Non-Hermitian levels.** `nh_gs_method="filter"` returned the second level in 3
   of 24 runs.
 - **`julia_live`** was not run on the changes of 2026-12-25.
@@ -261,10 +259,10 @@ Left open on 2026-12-23, by part of the code:
 - **Thermal and non-Hermitian.** The T = 0 average of a non-Hermitian H is
   not the limit T to 0 of the thermal one (a question for the author);
   METTS runs in reals on `"python"` only, for static averages on plain TDVP
-  steps (`.claude/rules/thermal.md`); in imaginary time a start that mixes two
-  sectors can end in the ground state of a third one (0.25 off in energy at
-  tau = 100 on 6 fermions), with a warning since 2026-12-25; the repair would
-  evolve each sector alone, and a parity is not watched; a start with a small
+  steps (`.claude/rules/thermal.md`); in imaginary time a start that mixes three
+  or more sectors can end in the ground state of another one, with a warning
+  (two sectors are held by a penalty since 2026-12-27; three need an operator of
+  fourth order in the charge), and a parity is not watched; a start with a small
   admixture of a lower level on each of many sites stops at a level in between
   with no warning (0.25 per site off for 8 free spins at an amplitude of 0.01),
   and a reset of the growth cures it and breaks the starts of another sector;
@@ -284,8 +282,7 @@ Left open on 2026-12-23, by part of the code:
 - **NRG certificates.** `cut_ratio` does not separate good curves from bad
   ones. A run at keep/2 of the twist with the smallest ratio would, at about 2
   percent of a call with `nz=8` by a count of states, not measured.
-- **Infinite chains.** The window refuses the topological phase, its sign
-  test on v3 is indirect and its vacuum branch doubles the cost
+- **Infinite chains.** The sign test of the window on v3 is indirect and its vacuum branch doubles the cost
   (`.claude/rules/infinite-chain.md`, "Open").
 - **Others.** the value of `VARIANCE_ROUND_TOL`; an MPO builder
   that compresses from both sides; the entropies and the density matrices
