@@ -106,6 +106,45 @@ def test_cross_spectra_of_two_spins_in_a_weak_field():
         assert np.max(np.abs(a - b)) < 0.01*np.max(np.abs(a))
 
 
+# finding 10: a chain given by hand whose hopping falls and rises
+
+@pytest.mark.parametrize("t", [[0.5, 1e-5, 0.3, 0.25], [0.5, 0.0, 0.3, 0.25]])
+def test_a_free_moment_on_a_chain_that_rises_again(t):
+    """ln 2 and 1/4. S_imp was 1.87."""
+    eps = np.array([0.1, -0.2, 0.3, 0.4, 0.05])
+    fc = ysr.spin_chain_on_metal(1, 5, JK=1e-9, wilson=(eps, np.array(t)),
+                                 **PY)
+    r = ysr.get_impurity_thermodynamics(fc, [0.2, 0.22], nz=1)
+    ref = [[np.log(2)]*2, [0.25]*2, [0.0]*2]
+    assert np.max(np.abs(curves(r) - ref)) < 1e-6
+
+
+def test_a_kondo_spin_on_a_chain_with_a_zero_hopping():
+    """The two sites after the zero hopping are a metal of their own, so the
+    spin has the thermodynamics of its own site (dense, 8 states). S_imp was
+    3.12 at the last shell."""
+    J, e0 = 0.3, 0.1
+    sz, sp = np.diag([0.5, -0.5]), np.array([[0.0, 1.0], [0.0, 0.0]])
+    r = nrgspectral.channel_thermo(
+        np.zeros((2, 2)), [1, -1], [(sz, sp)], [J], n=3, keep=None,
+        wilson=(np.array([e0, -0.2, 0.3]), np.array([0.0, 0.3])))
+    T = r["T"][-1]
+    # empty, up, down, full
+    Sz, Sp = np.diag([0, 0.5, -0.5, 0]), np.zeros((4, 4))
+    Sp[1, 2] = 1.0
+    H = (e0*np.kron(np.eye(2), np.diag([0.0, 1, 1, 2])) + J*np.kron(sz, Sz)
+         + 0.5*J*(np.kron(sp, Sp.T) + np.kron(sp.T, Sp)))
+    M = np.kron(sz, np.eye(4)) + np.kron(np.eye(2), Sz)
+    E, V = np.linalg.eigh(H)
+    p = np.exp(-(E - E[0])/T)
+    p = p/np.sum(p)
+    e = p @ E
+    ref = np.array([-p @ np.log(p), p @ np.diag(V.T @ M @ M @ V),
+                    (p @ E**2 - e**2)/T**2]) - one_fermion(np.array([e0]), T)
+    got = [r[k][-1] for k in ("S_imp", "Tchi_imp", "C_imp")]
+    assert got == pytest.approx(ref, abs=1e-10)
+
+
 # finding 11: the default penalty of an anisotropy on spins 1/2
 
 @pytest.mark.parametrize("kw", [dict(ns=1, n=2, JK=0.5),
