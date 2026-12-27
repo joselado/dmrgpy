@@ -201,18 +201,12 @@ tolerance and jump to the pair form above it: they are 2.2e-2 off at J = 30
 MHz, which is 4.7 widths. So a window or a tolerance only adds an error, and we use one jump
 operator per site and component, with no parameter.
 
-Two points on the jumps at zero frequency. The time T2 is an input, and it
-holds the dephasing of a free spin by $S^z_k$, so the diagonal elements of
-$S^a_k$ stay out of L, as before. Inside a level the diagonal and the
-off-diagonal elements of $S^z_k$ are the same noise in two bases. Two spins in
-the same field with $J\to0$ have the eigenstates S and $T_0$, and $S^z_k$ is
-off-diagonal there. We therefore multiply L by c, with
-$c^2=1-e^{-x^2/2w_0^2}$ and $w_0$ the width of a free-spin line, and the pure
-dephasing of $\rho_{nm}$ by $c^2$ too. With this the line of the tip spin is
-the Bloch line also for $J\to0$ between equal spins. Between levels split by
-more than a few widths c = 1 and nothing changes. In between, at J of the
-order of the width, the result depends on this choice, since T1 and T2 of one
-spin do not say how the noise acts on S and $T_0$.
+The jumps at zero frequency need a strength of their own, since T2 is an input.
+We separate them with $c^2=1-e^{-x^2/2w_0^2}$, $w_0$ the width of a free-spin
+line. Inside a level the diagonal and the off-diagonal elements of $S^z_k$ are
+the same noise in two bases: two spins in the same field with $J\to0$ have the
+eigenstates S and $T_0$, and $S^z_k$ is off-diagonal there. Both parts are in the
+same jump operator, see "The dephasing of coupled spins".
 
 The rate equation is the limit of resolved lines and is still what is solved
 when no two lines are coupled. Otherwise `esrtk/coupled.py` solves the
@@ -591,26 +585,47 @@ These are the decisions to take before writing code, one at a time:
 - Maiellaro et al., arXiv:2312.07147 (local structure factor of spin-1 chains)
 - TimeESR, github.com/qphensurf/TimeESR; PyESRSTM, github.com/qphensurf/PyESRSTM
 
-## The dephasing of coupled spins (2026-12-27, open)
+## The dephasing of coupled spins (2026-12-27)
 
-A second reader compared the equation above with a dense Redfield equation of
-its own. The jumps leave out the part of the bath at zero frequency, and a
-constant $1/T_\phi$ on every coherence stands for it. For one spin 1/2 this is
-exact. For two spins with equal fields, a Korringa bath only (T1 = 100 ns,
-T2 = 102.6 ns, 1.2 K), the DC peak is 0.989 of the exact one at J of 0.1 width, 0.89
-at one width and 0.81 from 16 to 200 widths. The first version had 0.50 to
-0.62. With T2 = 50 ns the answer depends on the noise that shortens T2: against
-local $S^z$ noise the error is 0.21 at half a width and 0.10 at large J.
+What is the noise behind T2 when several spins are coupled? The first version
+had the same $1/T_\phi$ on every coherence. This is exact for one spin 1/2. For
+two spins with equal fields and only the Korringa bath (T1 = 100 ns, T2 = 102.6 ns,
+1.2 K) the DC peak was 0.989 of the exact one at J of 0.1 width, 0.89 at one
+width and 0.81 from 16 to 200 widths.
 
-A repair in principle is one jump operator that holds its part at zero
-frequency, with no dephasing apart,
-$|L|^2=\phi(x)[g c^2+\frac{2}{T_\phi kT}(1-c^2)]$. It was exact to 3e-8 in the case
-with the Korringa bath only, and it keeps the Gibbs state. It changes the results
-with a short T2 at large J, and T = 0 needs a form of its own. The choice of
-the noise behind T2 is a question for the author.
+We take the noise as local, one source on each spin, with the operators
+$S^a_k$ of the Korringa bath (decided on 2026-12-27). In an STM the tunneling electrons
+and the field of the tip act on single spins. The bath itself has such a part at
+zero frequency, so one jump operator can hold both,
 
-The cost is open too. With 201 points the call takes 7 s for 8 spins and 13 to
-19 s for 9, where the first version took 0.3 and 1.5 s, also when all lines are
-well separated. A test for the DC part solved only the coherences
-within 100 widths of each frequency together: 4 times faster per point, and
-2e-4 off.
+$$|L|^2=g\,\phi(x)\,c^2+\frac{2}{T_\phi}\,h(x)\,(1-c^2),\qquad
+h(x)=\frac{2}{1+e^{-x/kT}},$$
+
+with the diagonal elements of $S^a_k$ in it, and no dephasing apart. The factor
+h keeps detailed balance and is finite at T = 0. When $T_\phi$ is that of the
+bath, $|L|^2=g\phi(x)$, and this is the Redfield equation of the bath. A
+coherence dephases at $\frac{1}{2}\sum_{ka}|L_{nn}-L_{mm}|^2$, which is
+$1/T_\phi$ for one spin 1/2 and $1/2T_\phi$ between $T_0$ and $T_+$ of two.
+
+Against a dense Redfield equation of our own, for two spins with equal fields
+and with fields of 20 and 23 GHz, the DC part is 1e-4 to 3e-4 of its peak off,
+for J from 0.01 to 200 widths on the Floquet route. This holds with the bath alone and with
+T2 = 50 ns, where slow $S^z$ noise on each spin gives the rest. The rate equation
+is within 4e-4 at equal fields. At 20 and 23 GHz with J of 200 widths it is up to
+6e-3 off, also through the counter-rotating terms that it leaves out.
+
+Three points came from a second reader. The coherence between two levels about a
+width apart is fed by the dephasing, so the rate equation must keep it (it was
+1.8e-2 of the peak off with equal weights). At T below the width (0.3 mK at
+T2 = 50 ns), h takes the width for kT, but for the levels next to the lowest one, or
+two equal spins lose 0.18 of the peak at T = 0. The kept band is $(2S)^2$ times
+wider for a spin S, since a line can be.
+
+What is not in the model: noise that is common to several spins, and noise that is
+fast on the scale of the exchange. A site with `site_weights` 0 neither relaxes
+nor dephases.
+
+The cost is open. With 101 points the call takes about 20 s for 8 and for 9
+spins on one core, as before this change. A test for the DC part solved only the
+coherences within 100 widths of each frequency together: 4 times faster per
+point, and 2e-4 off.

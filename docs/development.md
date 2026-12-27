@@ -11846,18 +11846,18 @@ The pieces:
   A block of another origin (a site with `site_weights` 0 that is
   decoupled from the others) is not separated.
 - `esrtk/rates.py`: the Korringa rates, their scale from `T1` (a free spin
-  1/2 at `f_ref`), the pure dephasing from `T2`, the relaxation of the
+  1/2 at `f_ref`), the pure dephasing rate from `T2`, the relaxation of the
   whole density matrix (`Relaxation`), and the
   resolvent G of the relaxation of the populations. `Relaxation` has one
   jump operator per site and spin component, L[m, n] =
-  sqrt(g w_k phi(E_n - E_m)) c(E_n - E_m) <m|S^a_k|n>, not split between
+  sqrt(w_k s(E_n - E_m)) <m|S^a_k|n>, not split between
   pairs of eigenstates, so a flip of another spin moves the coherence of the
   tip spin to its partner line and does not end it. It is a Lindblad form
   (positive), a coherent term of the size of a rate keeps the Gibbs state
   exactly stationary, and it agrees with the full Redfield equation to 1e-7
-  on two spins, for an exchange from zero to 100 line widths. c is 1 except
-  between levels closer than a few line widths, where it removes the
-  zero-frequency noise that T2 already holds. `ESRSpectrum.site_operators`
+  on two spins, for an exchange from zero to 100 line widths. s(x) is
+  g phi(x), and between levels closer than a few line widths, the diagonal
+  included, it is the local noise at zero frequency that gives T2. `ESRSpectrum.site_operators`
   gives the matrices of S^z_k and S^+_k it needs. G is block diagonal over
   the blocks the
   relaxation connects (`rates.blocks`): S does not move charge, so the

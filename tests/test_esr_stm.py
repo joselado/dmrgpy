@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import cppext, fermionchain, spinchain
-from dmrgpy.esrtk import lineshape, spectrum
+from dmrgpy.esrtk import coupled, lineshape, spectrum
 from _helpers import julia_live_param
 
 H = 4.135667696e-6 # eV/GHz
@@ -309,9 +309,9 @@ def test_saturated_solve_against_the_dense_rate_equation():
     V = 0.5*sc.Sx[0] + 0.866*sc.Sz[0]
     emax = H*(30. + 30/(np.pi*2.)) + 2*KB*0.05*np.log(1e4)
     spec = spectrum.ed_spectrum(sc, V, V, emax)
-    # rabi = 1 GHz: the Korringa T1 of these states is short, and a test of
+    # rabi = 2 GHz: the Korringa T1 of these states is short, and a test of
     # the linear algebra needs saturated pairs next to first-order ones
-    lines = lineshape.Lines(spec, F, H, KB*0.05, 100., 2., 1.0, 1e-4, 20.)
+    lines = lineshape.Lines(spec, F, H, KB*0.05, 100., 2., 2.0, 1e-4, 20.)
     n = spec.dim
     for fi in (18.0, 20.76, 21.83, 24.0):
         w = 2*np.pi*fi
@@ -381,22 +381,25 @@ def test_zero_field_raises_on_dmrg():
                             nstates=16)
 
 
-def test_homodyne_part_does_not_depend_on_the_window():
+def test_homodyne_part_does_not_depend_on_the_window(monkeypatch):
     """The dispersive tail of a line falls only as 1/detuning, so each
     coherence is cut between 15 and 30 free-spin widths from its resonance;
     without the cut, zooming the window onto the strongest line moved the
     homodyne part by 1e-2 of the DC line on this chain, since the kept
-    states change with the window (measured 1.2e-11 with it). The DC part
-    moves by the DC tails of the lines past the margin (1.8e-5)"""
+    states change with the window (measured 1.2e-11 with it, and 2.5e-4 by
+    the coupled lines further than LINK_MARGIN from the window). The DC part
+    moves by the DC tails of the lines past the margin (5.4e-5)"""
     sc = chain(6)
     kw = dict(KW, p_cut=1e-8, return_parts=True)
-    _, _, a = sc.get_esr_spectrum(F, **kw)
-    k = np.argmax(np.abs(a["dc"]))
-    fb = np.array([F[k] - 0.02, F[k], F[k] + 0.02])
-    _, _, b = sc.get_esr_spectrum(fb, **kw)
-    pk = np.max(np.abs(a["dc"]))
-    assert abs(b["homodyne"][1] - a["homodyne"][k]) < 1e-8*pk
-    assert abs(b["dc"][1] - a["dc"][k]) < 1e-4*pk
+    for margin, tol in ((coupled.LINK_MARGIN, 1e-3), (1000., 1e-8)):
+        monkeypatch.setattr(coupled, "LINK_MARGIN", margin)
+        _, _, a = sc.get_esr_spectrum(F, **kw)
+        k = np.argmax(np.abs(a["dc"]))
+        fb = np.array([F[k] - 0.02, F[k], F[k] + 0.02])
+        _, _, b = sc.get_esr_spectrum(fb, **kw)
+        pk = np.max(np.abs(a["dc"]))
+        assert abs(b["homodyne"][1] - a["homodyne"][k]) < tol*pk
+        assert abs(b["dc"][1] - a["dc"][k]) < 1e-4*pk
 
 
 def test_krylov_route_matches_ed():

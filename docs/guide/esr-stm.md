@@ -68,8 +68,8 @@ $\Gamma_{n\to m}\propto\sum_k\sum_a|\langle m|S^a_k|n\rangle|^2\,
 \epsilon_{nm}/(1-e^{-\epsilon_{nm}/kT})$ with $\epsilon_{nm}=E_n-E_m$.
 It obeys detailed balance, so
 $p^0$ is the Boltzmann distribution. Its scale is set by `T1` at the
-frequency `f_ref`, and every coherence also decays by pure dephasing, set
-by `T2`.
+frequency `f_ref`. The rest of `T2` is pure dephasing, from slow noise that
+acts on every spin on its own.
 
 The rate $W_{nm}$ above is for lines split by more than their width. When
 two lines are closer, the relaxation also moves the coherence from one to the
@@ -78,11 +78,14 @@ the tip next to a spin it is not coupled to. A flip of the neighbor takes
 the line of the tip spin to its partner line at the same frequency, so
 nothing is lost, and the result is the line of one free spin.
 
-The pure dephasing is the same for every coherence, which is an
-approximation when several spins are coupled. For two spins 1/2 with equal
-fields and only the relaxation of `T1`, the peak is right without an exchange
-and up to 20 percent too low for an exchange above the width. A shorter `T2` that
-comes from local noise gives errors of 10 to 20 percent. Above 256 states the
+`T1` and `T2` are those of a free spin 1/2, and a line of coupled spins has a
+width of its own. A line dephases by the change of $\langle S^a_k\rangle$ between
+its two states, summed over the spins. For two spins 1/2 with an exchange above
+the width, the lines between the triplet states dephase at half the rate of a
+free spin. A line between two states $m$ and $m'$ of one large spin dephases
+$(m-m')^2$ times faster, so `T2` is not the measured width of such a line, but
+that of a spin 1/2 with the same noise. Noise that is common to all the spins, as that of a global field,
+is not in this model. Above 256 states the
 weak couplings between lines are left out, which changes the peaks by about
 0.2 percent.
 

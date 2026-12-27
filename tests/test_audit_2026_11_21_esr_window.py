@@ -28,7 +28,8 @@ def ladder(f, T, rabi, nlev):
     Lindblad equation in the rotating frame, written out by hand. The two
     lines are at one frequency, so each jump operator S^-, S^+ takes both of
     them at once (the 2026-12-27 hunt, finding 21), with the Korringa rates
-    of esrtk/rates.py, and every coherence dephases at 1/T2 - 1/(2 T1)"""
+    of esrtk/rates.py, and S^z noise of the spin dephases rho_mm' at
+    (m - m')^2 (1/T2 - 1/(2 T1))"""
     m = np.array([-1., 0., 1.])[:nlev]
     Sm = np.diag(np.sqrt(2. - m[1:]*(m[1:] - 1.)), 1) # <m-1|S-|m>
     kT, eps = KB*T, H*F0
@@ -42,7 +43,7 @@ def ladder(f, T, rabi, nlev):
     for g, A in ((down, Sm), (up, Sm.T)):
         N = 0.5*g*A.T @ A
         L = L + 0.5*g*np.kron(A, A) - 0.5*(np.kron(N, I) + np.kron(I, N))
-    L = L - (1./T2 - 0.5/T1)*np.diag((1. - I).ravel())
+    L = L - (1./T2 - 0.5/T1)*np.diag(((m[:, None] - m[None, :])**2).ravel())
     b = np.zeros(nlev**2 + 1)
     b[-1] = 1.
     rho = np.linalg.lstsq(np.vstack([L, I.ravel()]), b, rcond=None)[0]
@@ -228,9 +229,9 @@ def dimer():
 def test_only_the_ratios_of_the_weights_matter():
     """Finding 5 on two spins: [0.5, 0.5] is the default (it was 1.20 of the
     default's peak off) and [2, 0.5] is [1, 0.25]. A tip site of weight 0
-    keeps the scale of a site of weight 1, so weights c*w at (T1, T2) are
-    w at T1/c and 1/T2' = 1/T2 - 1/(2 T1) + c/(2 T1), the identity every
-    weight obeyed before"""
+    keeps the scale of a site of weight 1, and the weight scales both the
+    relaxation and the dephasing of a site, so weights c*w at (T1, T2) are w
+    at (T1/c, T2/c)"""
     sd = dimer()
     f = np.linspace(5., 45., 2001)
     kw = dict(tip=TIP, T=1.2, f_ref=25., rabi=1e-3)
@@ -242,6 +243,5 @@ def test_only_the_ratios_of_the_weights_matter():
     b = dI([1.0, 0.25])
     assert np.max(np.abs(dI([2.0, 0.5]) - b)) < 1e-12*np.max(np.abs(b))
     c = 2.0
-    t2p = 1./(1./T2 - 0.5/T1 + 0.5*c/T1)
-    a0 = dI([0.0, 1.0], t1=T1/c, t2=t2p)
+    a0 = dI([0.0, 1.0], t1=T1/c, t2=T2/c)
     assert np.max(np.abs(dI([0.0, c]) - a0)) < 1e-12*np.max(np.abs(a0))

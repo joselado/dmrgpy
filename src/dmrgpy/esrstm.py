@@ -23,6 +23,7 @@ import numpy as np
 
 from . import capabilities
 from .esrtk import floquet, lineshape, spectrum
+from .multioperator import obj2MO
 
 H_EV_GHZ = 4.135667696e-6 # Planck's constant in eV/GHz
 KB_EV_K = 8.617333262e-5 # Boltzmann's constant in eV/K
@@ -79,8 +80,23 @@ def _mps_operator_norm(chain, V, spec):
     return float(np.max(Vm)) if Vm.size else 0.
 
 
+def _widest_line(chain, weights, tip_weight):
+    """The width of the widest line over that of a free spin: the noise
+    behind T2 dephases two states of a spin S by up to (2S)^2 times the rate of
+    a spin 1/2, at the weight of its site"""
+    out = 1.
+    for k, w in enumerate(weights):
+        if w == 0.: continue
+        i = {f[1] for _, fs in obj2MO(chain.Sz[k]).to_terms() for f in fs}
+        d = int(chain.sites[i.pop() - 1]) if len(i) == 1 else 2
+        # a code below 2 is a fermion, of spin 1/2
+        out = max(out, w/(tip_weight if tip_weight > 0. else 1.)
+                  *max(d - 1, 1)**2)
+    return out
+
+
 def _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
-             ethermal, site_weights):
+             ethermal, site_weights, widest):
     """(spec, lines) on mode="ED" with the kept band following the drive.
     The first cut keeps the states up to h(f_max + band) above the
     populated ones (ethermal above the lowest), band the power-broadened
@@ -94,7 +110,8 @@ def _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
     per photon. It ends:
     each pass needs a higher state of the spectrum, and it stops once every
     state the builder solved for is kept."""
-    band = lineshape.band_margin(T1, T2, rabi, _ed_operator_norm(chain, V))
+    band = widest*lineshape.band_margin(T1, T2, rabi,
+                                        _ed_operator_norm(chain, V))
     fmax = float(np.max(f))
     emax = h*(fmax + band) + ethermal
     while True:
@@ -113,7 +130,7 @@ def _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
 
 
 def _mps_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
-              emax, solved, site_weights):
+              emax, solved, site_weights, widest):
     """(spec, lines, emax) on mode="DMRG", submode=None: the solved states
     up to emax, and up to what the drive needs (the band of _ed_band) as far
     as the solved states (spectrum.SolvedStates) reach. More states than
@@ -127,8 +144,8 @@ def _mps_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut, f_ref, tip_weight,
                                 tip_weight=tip_weight)
         if spec.complete:
             break
-        band = lineshape.band_margin(T1, T2, rabi,
-                                     _mps_operator_norm(chain, V, spec))
+        band = widest*lineshape.band_margin(
+            T1, T2, rabi, _mps_operator_norm(chain, V, spec))
         need = min(lines.carry_top + h*(float(np.max(f)) + band), top)
         if not need > emax + lines.deg:
             break
@@ -285,8 +302,11 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
     # T1 and T2 are those of the tip spin: the Korringa scale is divided by
     # the weight of the tip site (rates.korringa_scale); this also checks
     # site_weights
-    tip_weight = float(spectrum._weights(chain, site_weights)[site])
-    margin = lineshape.WINDOW_MARGIN/(np.pi*T2)
+    weights = spectrum._weights(chain, site_weights)
+    tip_weight = float(weights[site])
+    # a line of a spin above 1/2 is wider than that of a free spin 1/2
+    widest = _widest_line(chain, weights, tip_weight)
+    margin = widest*lineshape.WINDOW_MARGIN/(np.pi*T2)
     emax = h*(np.max(f) + margin)
     if kT > 0.:
         emax += kT*np.log(1./p_cut)
@@ -298,7 +318,8 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
         epop = kT*np.log(1./p_cut) if kT > 0. else 0.
         ritz_tol = RITZ_TOL*h/(2.*np.pi*T2)
         window = (h*(np.min(f) - margin), h*(np.max(f) + margin))
-        band = lineshape.band_margin(T1, T2, rabi, _ed_operator_norm(chain, V))
+        band = widest*lineshape.band_margin(T1, T2, rabi,
+                                            _ed_operator_norm(chain, V))
         def follow(spec): # the band of _ed_band
             lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut, f_ref,
                                     tip_weight=tip_weight)
@@ -315,7 +336,7 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
         spec, lines = _ed_band(chain, V, D, f, h, kT, T1, T2, rabi, p_cut,
                                f_ref, tip_weight,
                                kT*np.log(1./p_cut) if kT > 0. else 0.,
-                               site_weights)
+                               site_weights, widest)
     else:
         if submode == "KRYLOV":
             spectrum.check_mps_krylov(chain)
@@ -326,9 +347,9 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
         if submode is None or solved.complete:
             spec, lines, emax = _mps_band(chain, V, D, f, h, kT, T1, T2, rabi,
                                           p_cut, f_ref, tip_weight, emax,
-                                          solved, site_weights)
+                                          solved, site_weights, widest)
         else:
-            rm = lineshape.READ_MARGIN/(2.*np.pi*T2)
+            rm = widest*lineshape.READ_MARGIN/(2.*np.pi*T2)
             epop = kT*np.log(1./p_cut) if kT > 0. else 0.
             ritz_tol = RITZ_TOL*h/(2.*np.pi*T2)
             window = (h*(np.min(f) - margin), h*(np.max(f) + margin))
@@ -338,7 +359,7 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
             lines = lineshape.Lines(spec, f, h, kT, T1, T2, rabi, p_cut,
                                     f_ref, tip_weight=tip_weight)
     if mode == "DMRG":
-        _warn_band(spec, lines, emax, f, h, lineshape.band_margin(
+        _warn_band(spec, lines, emax, f, h, widest*lineshape.band_margin(
             T1, T2, rabi, _mps_operator_norm(chain, V, spec)), submode)
         if spec.charges is not None:
             spec.charges.warn()
@@ -388,10 +409,12 @@ class ESRSpectrumMixin():
               whatever the weight of that site in site_weights. T1 fixes the
               scale of the Korringa rates of every pair of states, through
               every site with the weights site_weights, and 1/T2 - 1/(2 T1)
-              is the pure dephasing of every coherence.
-              For coupled spins the same dephasing on every coherence is an
-              approximation, 10 to 20 percent in the peaks of two spins in
-              equal fields with an exchange above the width.
+              is its pure dephasing, by slow noise that acts on every site
+              on its own, with the same weights. A line of coupled spins
+              then has a dephasing of its own (esrtk/rates.py), and a line
+              between two states m, m' of one spin the one of a spin 1/2
+              times (m - m')^2. So T2 is not the measured width of such a
+              line, but that of a spin 1/2 with the same noise.
           site_weights: the weight of each site in the relaxation, one
               non-negative entry per site (equal by default). The scale is
               divided by the weight of the tip site, so only the ratios

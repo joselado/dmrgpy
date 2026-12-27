@@ -184,6 +184,8 @@ class Lines():
         self.f_ref = float(f_ref)
         self.g = rates.korringa_scale(T1, h*self.f_ref, kT, weight=tip_weight)
         self.gphi = rates.dephasing_rate(T1, T2)
+        if tip_weight > 0.: # that of the tip spin, as g
+            self.gphi = self.gphi/tip_weight
         # two levels closer than the width of a free-spin line are not
         # resolved (rates.py, the header)
         self.rel = rates.Relaxation(spec, self.g, self.gphi, kT,

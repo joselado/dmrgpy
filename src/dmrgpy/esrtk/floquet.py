@@ -50,12 +50,12 @@ def signal(lines, f, vrf_over_vdc=0., phase=0., nharm=2):
     E = rel.decay()
     Ed = E.conj().T
     wa = lines.w_n
-    rot = -1j*(wa[:, None] - wa[None, :]) - rel.deph
+    rot = -1j*(wa[:, None] - wa[None, :])
     V = np.asarray(spec.V, dtype=complex)
     D = np.asarray(spec.D, dtype=complex)
     drive = -0.5j*lines.Omega
     k = np.arange(nharm + 1)[:, None, None]
-    diag = rot - 0.5*(lines.out[:, None] + lines.out[None, :])
+    diag = rot - rel.gam
     ii = np.arange(d)
 
     def relax(x): # L0 x

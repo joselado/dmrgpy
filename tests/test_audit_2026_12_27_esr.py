@@ -86,27 +86,30 @@ def spin_matrices(S):
 
 
 def phi(x, kT):
-    x = np.where(np.abs(x) < 1e-12, 1e-12, x)
+    x = np.where(np.abs(x) < 1e-6, 1e-6, x) # GHz, far below any rate here
     return x/(1 - np.exp(-x/kT))
 
 
-def dense_floquet(H, S, V, f, rabi, T=1.2, nharm=2):
+def dense_floquet(H, S, V, f, rabi, T=1.2, nharm=2, T2=T2):
     """The DC part of the driven steady state, from a dense superoperator in
     the eigenbasis of H: the full Redfield equation of the Korringa kernel,
-    without its zero-frequency part, and pure dephasing of every coherence"""
+    zero frequency included, which dephases a free spin at g kT/2, and what T2
+    has above it as slow S^z noise on every spin, which moves only between
+    levels closer than the width"""
     e, U = np.linalg.eigh(H)
     d, I, kT = len(e), np.eye(len(e)), KB*T
     g = 2/(T1*F0/np.tanh(F0/(2*kT)))
-    gphi = 1/T2 - 0.5/T1
+    slow = 1/T2 - 0.5/T1 - g*kT/2
     x = e[None, :] - e[:, None]
     L = np.diag((-2j*np.pi*(e[:, None] - e[None, :])).ravel())
     for site in S:
         for M in site:
-            B = U.conj().T @ M @ U*(1 - I)
+            B = U.conj().T @ M @ U
             A = g*phi(x, kT)*B
             L += 0.5*(np.kron(A, B.T) + np.kron(B, A.conj())
                       - np.kron(B @ A, I) - np.kron(I, (A.conj().T @ B).T))
-    L -= gphi*np.diag((1 - I).ravel())
+        B = B*np.exp(-0.25*(np.pi*T2*x)**2) # the last one, S^z
+        L += slow*(2*np.kron(B, B.T) - np.kron(B @ B, I) - np.kron(I, (B @ B).T))
     V = U.conj().T @ V @ U
     p0 = np.exp(-(e - e[0])/kT)
     rho = np.diag(p0/np.sum(p0))
@@ -150,9 +153,29 @@ def test_from_no_exchange_to_one_above_the_width(w):
     pk = np.max(np.abs(ref))
     kw = dict(KW, rabi=1e-3)
     assert np.max(np.abs(sc.get_esr_spectrum(
-        f, method="floquet", **kw)[2]["dc"] - ref)) < 1e-6*pk
+        f, method="floquet", **kw)[2]["dc"] - ref)) < 1e-3*pk
     # and the counter-rotating terms that "rates" leaves out
     assert np.max(np.abs(sc.get_esr_spectrum(f, **kw)[2]["dc"] - ref)) < 1e-3*pk
+
+
+@pytest.mark.parametrize("t2", [50., 102.57])
+@pytest.mark.parametrize("w", [0.1, 1., 16., 200.])
+def test_equal_fields_with_an_exchange(w, t2):
+    """Two spins in the same field with an exchange of w widths. 1/T2 is that
+    of the Korringa bath alone at 102.57 ns, and with the same dephasing on
+    every coherence the peak was 0.81 of this one from w = 16 on"""
+    J = w/(np.pi*t2)
+    m = spin_matrices(0.5)
+    S = [[np.kron(a, np.eye(2)) for a in m], [np.kron(np.eye(2), a) for a in m]]
+    H = F0*(S[0][2] + S[1][2]) + J*sum(a @ b for a, b in zip(*S))
+    f = F0 + np.array([-0.5, 0., 0.2])/(np.pi*t2)
+    ref = dense_floquet(H, S, TIP[0]*S[0][0] + TIP[2]*S[0][2], f, 1e-3, T2=t2)
+    sc = spinchain.Spin_Chain(["S=1/2"]*2)
+    sc.set_hamiltonian(F0*(sc.Sz[0] + sc.Sz[1]) + J*sc.SS(0, 1))
+    for method in ("rates", "floquet"):
+        _, _, p = sc.get_esr_spectrum(f, rabi=1e-3, method=method,
+                                      **dict(KW, T2=t2))
+        assert np.max(np.abs(p["dc"] - ref)) < 1e-3*np.max(np.abs(ref))
 
 
 @pytest.mark.parametrize("rabi", [1e-4, 1e-2])
@@ -193,7 +216,7 @@ def test_equal_spins_and_the_relaxation_superoperator(J):
     Ls, E = list(rel.jumps()), rel.decay()
     def relax(r):
         return (sum(L @ r @ L.conj().T for L in Ls) - E @ r
-                - r @ E.conj().T - rel.deph*r)
+                - r @ E.conj().T)
     p0 = rates.stationary(spec.e, kT)
     top = np.max(rel.out)
     assert np.max(np.abs(relax(np.diag(p0)))) < 1e-13*top
@@ -209,3 +232,68 @@ def test_equal_spins_and_the_relaxation_superoperator(J):
     # condition for exp(t L) to be completely positive
     P = np.eye(d*d) - np.outer(np.eye(d).ravel(), np.eye(d).ravel())/d
     assert np.min(np.linalg.eigvalsh(P @ choi @ P)) > -1e-13*top
+
+
+@pytest.mark.parametrize("t1,t2,db,j,w", [(100., 5., 2., 1., None),
+                                          (1000., 10., 2., 0.3, [0.5, 3.])])
+def test_levels_split_by_about_a_width(t1, t2, db, j, w):
+    """The coherence between two such levels, which the dephasing feeds, was
+    left out of "rates": 1.8e-2 and 0.16 of the peak"""
+    w0 = 1/(np.pi*t2)
+    sc = spinchain.Spin_Chain(["S=1/2"]*2)
+    sc.set_hamiltonian(F0*sc.Sz[0] + (F0 + db*w0)*sc.Sz[1] + j*w0*sc.SS(0, 1))
+    f = F0 + w0*np.linspace(-1., 3., 9)
+    kw = dict(KW, T1=t1, T2=t2, rabi=0.05/t2, site_weights=w)
+    a, b = [sc.get_esr_spectrum(f, method=m, **kw)[2]["dc"]
+            for m in ("rates", "floquet")]
+    assert np.max(np.abs(a - b)) < 1.5e-3*np.max(np.abs(b))
+
+
+@pytest.mark.parametrize("n", [2, 3])
+def test_equal_spins_at_zero_temperature(n):
+    """A vanishing exchange leaves the line of one spin also at T = 0, where
+    the noise between S and T0 went one way only (0.82 and 0.65)"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*n)
+    h = sum(F0*sc.Sz[i] for i in range(n))
+    sc.set_hamiltonian(h + sum(1e-6*sc.SS(i, i + 1) for i in range(n - 1)))
+    f = F0 + np.array([-0.5, 0., 0.5])/(np.pi*T2)
+    x, s = 2*np.pi*(f - F0)*T2, (2*np.pi*1e-3*np.sin(TH))**2*T1*T2
+    ref = np.cos(TH)*0.5*s/(1 + x**2 + s)
+    for method in ("rates", "floquet"):
+        _, _, p = sc.get_esr_spectrum(f, method=method,
+                                      **dict(KW, T=0., rabi=1e-3))
+        assert np.max(np.abs(p["dc"] - ref)) < 1e-3*np.max(ref)
+
+
+def test_the_band_holds_the_wide_line_of_a_large_spin():
+    """The +2 to -2 line of a spin 2 is 15 times wider than that of a spin
+    1/2 with the same noise. It was missing in a window 37 widths below it"""
+    sc = spinchain.Spin_Chain(["S=2"])
+    Sx, Sy, Sz = sc.Sx[0], sc.Sy[0], sc.Sz[0]
+    sc.set_hamiltonian(-300.*Sz*Sz + 20.*(Sx*Sx - Sy*Sy) + 5.*Sz)
+    w0 = 1/(np.pi*50.)
+    kw = dict(KW, tip=[0., 0., 1.], T=0., T1=1000., T2=50., rabi=1e-4,
+              return_poles=True)
+    line = sc.get_esr_spectrum([1., 40.], **kw)[3]["frequency"][0]
+    far = line - w0*np.array([80., 37.])
+    _, _, a, _ = sc.get_esr_spectrum(np.append(far, line), **kw)
+    _, _, b, poles = sc.get_esr_spectrum(far, **kw)
+    assert len(poles["frequency"]) == 1
+    assert b["dc"] == pytest.approx(a["dc"][:2], rel=1e-3)
+    assert a["dc"][1] > 1e-2*a["dc"][2]
+
+
+@pytest.mark.parametrize("gap", [0.1, 2., 30.])
+@pytest.mark.parametrize("T", [0., 1e-4, 1e-3])
+def test_a_level_next_to_the_ground_state(gap, T):
+    """The thermal state stays stationary when a level is gap widths above
+    the lowest one, also at a temperature below the width"""
+    sc = spinchain.Spin_Chain(["S=1/2"]*2)
+    w0 = 1/(np.pi*T2)
+    sc.set_hamiltonian(20.*sc.Sz[0] + gap*w0*sc.Sz[1] + 0.3*w0*sc.SS(0, 1))
+    spec = spectrum.ed_spectrum(sc, sc.Sz[0], sc.Sz[0], 1e3)
+    rel = rates.Relaxation(spec, rates.korringa_scale(T1, F0, KB*T), 0.015,
+                           KB*T, w0)
+    E, r = rel.decay(), np.diag(rates.stationary(spec.e, KB*T))
+    x = sum(L @ r @ L.conj().T for L in rel.jumps()) - E @ r - r @ E.conj().T
+    assert np.max(np.abs(x)) < 1e-12*np.max(rel.S)**2

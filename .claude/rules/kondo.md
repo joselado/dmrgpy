@@ -150,6 +150,12 @@ below.
   one per pair of eigenstates, on the rates and on the Floquet route: the
   flip of a spin next to the tip spin moves its coherence to the partner line
   (`test_audit_2026_12_27_esr.py::test_free_neighbours_leave_the_bloch_line`).
+- The dephasing of T2 in ESR is local noise on every site, inside the same jump
+  operators, the diagonal included. Do NOT put one 1/Tphi on every coherence: two
+  spins in equal fields with an exchange had 0.81 of the peak
+  (`test_audit_2026_12_27_esr.py::test_equal_fields_with_an_exchange`). Below a kT
+  of one width its thermal factor takes the width, but next to the ground state
+  (`test_equal_spins_at_zero_temperature`, `test_a_level_next_to_the_ground_state`).
 - The ESR band follows the drive on ED, on both routes (`esrstm._ed_band`,
   `follow=` of `ed_krylov_spectrum` up to 2000 states), and on the DMRG
   eigenstates as far as the solved states reach (`_mps_band`).
@@ -2190,7 +2196,7 @@ together (`coupled.py`). Do NOT split the jumps between pairs of
 eigenstates again, on either route: a flip of a spectator spin then counts
 as a loss of the coherence of the tip spin (0.596 of the Bloch value next to
 four free spins). Do NOT add a frequency window to the jumps, and do NOT
-group them by frequency, which costs 1e-3 to 2e-2 of the peak, and do NOT drop the factor c or the coherent term, which
+group them by frequency, which costs 1e-3 to 2e-2 of the peak, and do NOT drop the factor c, the diagonal of the jumps (the dephasing) or the coherent term, which
 keep the line of two equal spins at J -> 0 and the Gibbs state
 (`tests/test_audit_2026_12_27_esr.py`, derivation in
 `docs/esr_stm_plan.md`, "Lines closer than their width").

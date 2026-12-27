@@ -8300,6 +8300,17 @@ that were wrong with no warning (`tests/test_audit_2026_12_27_lead.py`).
 - `spin_chain_on_metal` with spins 1/2 and a large positive `Dz` had empty spin sites
   in the ground state, 2.866 for an energy of 3.840 at `Dz=20`. The default `Upen`
   counts `Dz` now.
+- `get_esr_spectrum` of coupled spins: the dephasing of `T2` is local noise on each spin, and
+  not the same rate for every coherence. For two spins with equal fields and an
+  exchange above the width, with `T2` of the relaxation alone, the peak was 0.81 of the
+  exact one, and is within 4e-4 now. Widths in `return_poles` change too. A line between
+  two states m and m' of a spin above 1/2 dephases (m-m')^2 times faster: the peak of the
+  +2 to -2 line of a spin 2 is 11 times lower at `T1=1e4`, `T2=50`. One spin
+  1/2, and spins with no coupling, are the same. A site with `site_weights` 0 does not
+  dephase now.
+- `get_density`, `get_density_fluctuation` and `get_magnetization` with `T=` on a
+  non-Hermitian chain return complex numbers. They dropped the imaginary part, up to
+  0.09 in a density of 4 sites.
 - The structure factor of an infinite chain whose state repeats after more than one
   cell is taken over the whole period. For the Heisenberg chain of spin 1/2 on one
   site, VUMPS on `"python"` at `maxm=16`, the largest $S(\pi)$ was 513.7 and is

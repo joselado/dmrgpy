@@ -74,7 +74,7 @@ class _Links():
     the decay term E on one side (rates.Relaxation)"""
     def __init__(self, rel, w_n):
         self.rel, self.w = rel, w_n
-        self.S = np.sqrt(rel.Gamma) # sum_j |L_j[m, n]|^2 = Gamma[m, n]
+        self.S = rel.S # S[m, n]^2 = sum_j |L_j[m, n]|^2, the diagonal too
         off = ~np.eye(len(w_n), dtype=bool)
         self.tol = LINK_TOL if len(w_n) <= LINK_STATES else LINK_TOL_LARGE
         g = rel.gam[off & (rel.gam > 0.)]
@@ -122,7 +122,8 @@ class _Links():
                   & (w[a1] > w[b1]))
             a1, a, b1, b, t = a1[ok], a[ok], b1[ok], b[ok], t[ok]
             r = np.abs(t)/np.hypot(gam[a1, b1], w[a1] - w[b1] - w[a] + w[b])
-            ok = r > tol
+            # what stays in its element is part of the decay gam
+            ok = (r > tol) & ((a1 != a) | (b1 != b))
             return a1[ok], b1[ok], a[ok], b[ok], t[ok], r[ok]
         out, some, size = [], [], 0
         def rates(): # of the pairs of jumps in some
@@ -273,7 +274,7 @@ class Coupled():
         w = 0.5*ln.Omega**2*ln.v2/ln.gam
         np.add.at(rate, ln.u, w)
         np.add.at(rate, ln.l, w)
-        rate = rate + ln.out
+        rate = rate + ln.out + np.diag(rel.S)**2 # and by the dephasing
         S, aV, D = self.links.S, np.sqrt(V2), np.abs(ln.spec.D)
         def rel1(M):
             m = np.max(np.abs(M)) if M.size else 0.
