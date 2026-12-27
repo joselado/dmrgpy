@@ -109,10 +109,15 @@ below.
   the levels of the finite chain freeze out (0.03 in C_imp at T_K and Lambda = 4)
   (`::test_two_metals_keep_the_plateau`,
   `::test_the_kondo_crossover_does_not_depend_on_lambda`).
-  beta_bar is 1.5, and 3 sqrt(2)/Lambda below Lambda = 2.8
-  (`metalnrg.default_beta_bar`). `cut_heat` is the certificate of the states
-  cut, and `mesh_error`, the change at beta_bar/sqrt(2), that of the finite
-  shells. Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
+  beta_bar is 1.5 where the states cut are negligible, and goes up to
+  3 sqrt(2)/Lambda below Lambda = 2.8 where they are not, at every T and the same
+  for all twists (`metalnrg.beta_bars`,
+  `::test_thermodynamics_at_a_third_of_the_bandwidth`). `cut_heat` is the
+  certificate of the states cut. `mesh_error` holds the change on longer chains
+  minus twice their cut, and the change on shorter chains up to `CUT_REACH`
+  times the cut of the curve: do NOT drop the second, the first one hides the
+  states cut from the curve
+  (`::test_the_error_of_the_states_cut_is_not_hidden`). Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
   (`test_holes_2026_12_27_imp.py::test_specific_heat_of_a_resonant_level`).
 - `nrgthermo._free_chain_levels` drops a level by the largest scale of the shells
   that still read it (`scale=`), not by the hopping before the last site: a

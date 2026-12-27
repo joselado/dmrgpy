@@ -4244,11 +4244,52 @@ class _ShellReader(object):
         hopping is not a system below that hopping"""
         return np.maximum.accumulate(self.omega[::-1])[::-1]
 
+    def _join(self, T, beta_bar, period):
+        """The rows that carry the temperature T: for every family of rows
+        j, j + period, ... a list of (row, ln of its temperature, weights of
+        its value and of its two derivatives in ln T). The rows are at
+        T_j = scales_j/beta_bar, and the weights are those of the polynomial
+        of degree five through two neighbours. Above the first row of a
+        family, or below its last, that row is read at T."""
+        def weights(u, h): # at one end, u = 0
+            return (1.0 - u)**3*np.array([1.0 + 3.0*u + 6.0*u*u,
+                                          h*u*(1.0 + 3.0*u), h*h*u*u/2.0])
+        x, lnT, out = np.log(T), np.log(self.scales()/beta_bar), []
+        for k in range(period):
+            rows = np.arange(k, len(lnT), period)
+            above = np.flatnonzero(lnT[rows] >= x)
+            m = int(above[-1]) if len(above) else 0
+            a = rows[m]
+            if not len(above) or m + 1 == len(rows):
+                out.append([(a, x, np.array([1.0, 0.0, 0.0]))])
+                continue
+            b = rows[m + 1]
+            h = lnT[a] - lnT[b]
+            u = (x - lnT[b])/h
+            out.append([(a, lnT[a], weights(1.0 - u, -h)),
+                        (b, lnT[b], weights(u, h))])
+        return out
+
+    def cut(self, Ts, beta_bar, period):
+        """The largest cut_entropy and cut_heat of the rows that carry the
+        temperatures Ts (one beta_bar, or one for each)"""
+        def lost(j, x):
+            if (j, x) not in seen:
+                N, beta = self.plan[j][0], np.exp(-x)
+                seen[j, x] = np.array([self.cuts.entropy(beta, N),
+                                       self.cuts.heat(beta, N)])
+            return seen[j, x]
+        seen = {}
+        return np.array([np.max([sum(w[0]*lost(j, x) for j, x, w in family)
+                                 for family in self._join(T, b, period)],
+                                axis=0)
+                         for T, b in np.broadcast(Ts, beta_bar)])
+
     def curve(self, Ts, beta_bar, period, bare=None):
-        """(values, cuts): (S_imp, Tchi_imp, C_imp) at the temperatures Ts,
-        averaged over the period of the shells, and the largest
-        cut_entropy and cut_heat of the shells that enter. bare(T) gives the
-        three values of the isolated impurity (none by default).
+        """(S_imp, Tchi_imp, C_imp) at the temperatures Ts, averaged over the
+        period of the shells. bare(T) gives the three values of the isolated
+        impurity (none by default), and beta_bar is one number or one for
+        each temperature.
 
         The rows j, j + period, ... are one family (the even or the odd
         shells of one chain). A shell is read at its own temperature
@@ -4263,51 +4304,24 @@ class _ShellReader(object):
         shell read above its own temperature, since the states cut before
         it are missing there: that left 0.03 in S_imp on a plateau with two
         channels and 2000 states."""
-        Ts = np.atleast_1d(np.asarray(Ts, dtype=float))
-        lnT, step = np.log(self.scales()/beta_bar), 0.01
-        out, cut, nodes = np.zeros((len(Ts), 3)), np.zeros((len(Ts), 2)), {}
+        step, nodes = 0.01, {}
 
         def alone(x):
             return np.zeros(3) if bare is None else np.array(bare(np.exp(x)))
 
-        def node(j):
-            """The row j at its own temperature: its value minus bare, with
-            two derivatives in ln T, and its cuts"""
-            if j not in nodes:
+        def node(j, x0):
+            """The row j at the temperature exp(x0): its value minus bare,
+            with two derivatives in ln T"""
+            if (j, x0) not in nodes:
                 m, v, p = [np.array(self.read(j, np.exp(-x))) - alone(x)
-                           for x in lnT[j] + step*np.arange(-1, 2)]
-                nodes[j] = (np.array([v, (p - m)/(2*step),
-                                      (p - 2*v + m)/step**2]),
-                            lost(j, lnT[j]))
-            return nodes[j]
-
-        def lost(j, x):
-            N, beta = self.plan[j][0], np.exp(-x)
-            return np.array([self.cuts.entropy(beta, N),
-                             self.cuts.heat(beta, N)])
-
-        def weights(u, h):
-            """Of the value and the two derivatives at one end, u = 0"""
-            return (1.0 - u)**3*np.array([1.0 + 3.0*u + 6.0*u*u,
-                                          h*u*(1.0 + 3.0*u), h*h*u*u/2.0])
-        for i, x in enumerate(np.log(Ts)):
-            for k in range(period):
-                rows = np.arange(k, len(lnT), period)
-                above = np.flatnonzero(lnT[rows] >= x)
-                m = int(above[-1]) if len(above) else 0
-                a = rows[m]
-                if not len(above) or m + 1 == len(rows): # an end of the family
-                    out[i] += np.array(self.read(a, np.exp(-x)))/period
-                    cut[i] = np.maximum(cut[i], lost(a, x))
-                    continue
-                b = rows[m + 1]
-                h = lnT[a] - lnT[b]
-                u = (x - lnT[b])/h
-                (ya, ca), (yb, cb) = node(a), node(b)
-                wa, wb = weights(1.0 - u, -h), weights(u, h)
-                out[i] += (alone(x) + wa @ ya + wb @ yb)/period
-                cut[i] = np.maximum(cut[i], wa[0]*ca + wb[0]*cb)
-        return out, cut
+                           for x in x0 + step*np.arange(-1, 2)]
+                nodes[j, x0] = np.array([v, (p - m)/(2*step),
+                                         (p - 2*v + m)/step**2])
+            return nodes[j, x0]
+        return np.array([alone(np.log(T)) + sum(
+            w @ node(j, x) for family in self._join(T, b, period)
+            for j, x, w in family)/period
+            for T, b in np.broadcast(Ts, beta_bar)])
 
 
 def shell_average(T, O, period):

@@ -98,6 +98,48 @@ def test_thermodynamics_of_a_resonant_level_and_its_error():
     assert err[2] > 0.05 and mesh > err[2]/3
 
 
+def resonant_level(G, ed, Ts):
+    """(S, Tchi, C) of a level of width G on a flat band, free fermions on a
+    logarithmic mesh"""
+    x = np.append(1.03**-np.arange(600.0), 0.0)
+    e, w = 0.5*(x[:-1] + x[1:]), 0.5*(x[:-1] - x[1:])
+    e, w = np.append(e, -e), np.append(w, w)
+    H = np.diag(np.append(e, ed))
+    H[-1, :-1] = H[:-1, -1] = np.sqrt(2*G/np.pi*w)
+    lev = np.linalg.eigvalsh(H)
+    return np.array([one_fermion(lev, T) - one_fermion(e, T) for T in Ts]).T
+
+
+def level_chain(G, ed, z=0.0):
+    return ysr.anderson_spin_chain(1, 4, site=0, Js=0.0, ed=ed, U=0.0,
+                                   tD=np.sqrt(2*G/np.pi), mesh="zp", z=z, **PY)
+
+
+def test_thermodynamics_at_a_third_of_the_bandwidth():
+    """The first shells hold all their states, so longer chains can carry a
+    high T. On those of one to three sites S was 0.023 off and C 0.058."""
+    Ts = np.array([0.33, 0.3, 0.28])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        r = ysr.get_impurity_thermodynamics(level_chain(0.1, 0.0), Ts,
+                                            keep=900)
+    err = np.max(np.abs(curves(r) - resonant_level(0.1, 0.0, Ts)), axis=1)
+    assert np.all(err < [6e-3, 2e-3, 0.015])
+
+
+@pytest.mark.parametrize("z, keep", [(0.0, 200), (0.25, 500)])
+def test_the_error_of_the_states_cut_is_not_hidden(z, keep):
+    """One mesh and few states: C is 0.09 off with cut_heat below its
+    tolerance, and mesh_error was below 0.02 with no warning."""
+    Ts = np.logspace(-0.8, -3, 16)
+    with pytest.warns(RuntimeWarning, match="states cut"):
+        r = ysr.get_impurity_thermodynamics(level_chain(0.005, -0.02, z), Ts,
+                                            nz=1, keep=keep)
+    err = np.max(np.abs(curves(r) - resonant_level(0.005, -0.02, Ts)))
+    assert np.max(r["cut_heat"]) < 0.05 and err > 0.07
+    assert max(np.max(v) for v in r["mesh_error"].values()) > err/2
+
+
 def test_two_metals_keep_the_plateau():
     """Two resonant levels, each on its own metal, at T far below them: no
     entropy and no moment are left. A shell read above its own temperature,

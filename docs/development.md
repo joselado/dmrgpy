@@ -10450,13 +10450,32 @@ keep 2000, and 0.03 in C_imp at the Kondo temperature with Lambda = 4, where
 the polynomial is within 3e-4 and 0.003 of the curve at Lambda = 2.
 Until 2026-12-27 the rows were joined by lines over a factor Lambda in T:
 S_imp of a free spin in a field was 95 percent too high at T = B/5 and
-Lambda = 4, equally on all twists. The change of the curve at
-beta_bar/sqrt(2), minus twice the change that the discarded states make, is
-`mesh_error`, the error of the finite shells. On a resonant level (Gamma =
-0.03) it is within a factor 2.5 of the true error, and it warns above
-`metalnrg.MESH_TOL`. One twist keeps the log-periodic oscillation of its mesh
-(0.10 in C at Lambda = 4), which the lines had smeared, and the average over
-two twists or more removes most of it (0.01).
+Lambda = 4, equally on all twists.
+
+omega_N/T, which is `beta_bar`, is chosen at every T, the same for all twists
+(`metalnrg.beta_bars`). It is 1.5 where the states cut are negligible. Below
+Lambda = 2.8 it goes up where they are not, to 3 sqrt(2)/Lambda at most. With 2.1
+everywhere at Lambda = 2, a T of 0.3 D was on chains of one to three sites, and C
+of a Kondo spin with J = 0.8 was 0.23 off (0.01 now). A different `beta_bar`
+on every twist was tried too. It is worse (0.04 at J = 0.8), since the
+average over the twists then does not cancel the finite chains.
+
+`mesh_error` (`metalnrg._mesh_error`) is the largest of two estimates, and it
+warns above `metalnrg.MESH_TOL`. The first is the change of the curve at
+beta_bar/sqrt(2), on longer chains, minus twice their certificates of the states
+cut. It holds the finite chains. The second is the change at beta_bar sqrt(2),
+on shorter chains with fewer states cut, up to `CUT_REACH` times the
+certificates of the curve itself. It holds the states cut from the curve, which
+the first one cannot see: C was 0.09 off on one twist with 200 states and no
+warning. One twist keeps the log-periodic oscillation of its mesh (0.10 in C at
+Lambda = 4), which the lines had smeared, and the average over two twists or
+more removes most of it (0.01). The first estimate was up to 3.4 times too small
+for it, so with one twist half of the change on shorter chains counts too.
+On 209 runs of resonant levels and Kondo spins (Lambda = 2 to 4, one to four
+twists, keep 200 to 2000), 98 had an error above 0.02 somewhere in T. It was at
+most 2.3 times the largest `mesh_error` over T, and two of them, of 0.022 and
+0.023, had no warning. With keep 500 or 600 at Lambda = 2 and T above
+0.2 D the estimate can also be five times too large.
 
 Why the hand-over is cut from a sector state. The labels of the tail are
 the eigenvalues of N and S^z of the block in the left basis, which are

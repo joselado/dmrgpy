@@ -2222,11 +2222,13 @@ def get_impurity_thermodynamics(fc, T, **kwargs):
     each twist: one mesh oscillates in ln T (0.10 in C_imp of a resonant
     level at Lambda = 4), and the average over two or more removes most of
     it (0.01). mesh_error holds, for S_imp, Tchi_imp and
-    C_imp, the estimated error of the shells of a finite chain, and
-    cut_entropy and cut_heat what the states cut hold. results has the rows
-    of every shell. keep is the number of states kept (metalnrg.KEEP), and
-    beta_bar sets the shell omega_N = beta_bar T that carries T
-    (metalnrg.default_beta_bar: 1.5, and 2.1 at Lambda = 2). It warns above
+    C_imp, the estimated error of the finite chains and of the states cut
+    (read its largest value over a range of T, since at one T it can pass
+    through zero), and cut_entropy and cut_heat what the states cut hold.
+    results has the rows of every shell. keep is the number of states kept
+    (metalnrg.KEEP), and beta_bar sets the shell omega_N = beta_bar T that
+    carries T (by default metalnrg.beta_bars: 1.5, and up to 2.1 at Lambda = 2
+    where the states cut matter). It warns above
     metalnrg.MESH_TOL, nrgthermo.CUT_ENTROPY_TOL and CUT_HEAT_TOL."""
     from .ysrtk import metalnrg
     return metalnrg.thermodynamics(fc, T, **kwargs)
