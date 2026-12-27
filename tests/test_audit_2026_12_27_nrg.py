@@ -50,6 +50,62 @@ def static(r, prefix, sfx):
     return np.array([s["zz"], s["pm"]])
 
 
+# finding 32: spectra of operators that keep the parity, at T > 0
+
+@pytest.mark.parametrize("su2", [False, "auto"])
+def test_charge_susceptibility_of_a_free_level(su2):
+    """The bubble of free fermions on the same chain. The static value was 6.6
+    for 5.52: the cut of the states goes through multiplets of the free chain
+    that the labels do not hold."""
+    G, T, L = 0.005, 0.02, 3.0
+    r = nrgspectral.impurity_poles(level(0.0, 0.0, 0.0, charges={"d": 0}), G,
+                                   Lambda=L, mesh="zp", keep=300, T=T,
+                                   stop_omega=T/100, su2=su2)
+    n = r.nshells - 1
+    eps, t = wilsonchain.wilson_chain(n, Lambda=L, band=(-1.0, 1.0),
+                                      mesh="zp")
+    o = np.append(nrgspectral.bath_hopping(G, 1.0, L, "zp"), t)
+    w, v = np.linalg.eigh(np.diag(np.append(0.0, eps)) + np.diag(o, 1)
+                          + np.diag(o, -1))
+    f = 1.0/(np.exp(np.clip(w/T, -500, 500)) + 1.0)
+    d = w[None] - w[:, None]
+    near = np.abs(d) < 1e-12
+    k = np.where(near, (f*(1 - f)/T)[:, None],
+                 (f[:, None] - f[None])/np.where(near, 1.0, d))
+    bubble = 0.5*np.sum((v[0]**2)[:, None]*(v[0]**2)[None]*k)
+    assert static(r, "d_", nrgspectral.ETA) == pytest.approx(
+        [bubble, 2*bubble], rel=0.01)
+
+
+def test_spin_susceptibility_of_a_level_in_a_weak_field():
+    """An Anderson level with B = T/1000 on five sites, against the same chain
+    with no state cut. The transverse value was 44% high: the cut goes
+    between the two states of a doublet."""
+    kw = dict(n=5, Lambda=2.5, z=0.4, mesh="zp", T=0.1, su2=False)
+    ops = dict(spins={"S": [0]})
+    ref = nrgspectral.impurity_poles(level(-0.05, 0.1, 1e-4, **ops), 0.02,
+                                     keep=None, **kw)
+    r = nrgspectral.impurity_poles(level(-0.05, 0.1, 1e-4, **ops), 0.02,
+                                   keep=150, **kw)
+    assert np.sum(r.nkept) < np.sum(ref.nkept)
+    assert static(r, "S_", nrgspectral.SPIN) == pytest.approx(
+        static(ref, "S_", nrgspectral.SPIN), rel=6e-3)
+
+
+def test_cross_spectra_of_two_spins_in_a_weak_field():
+    """chi_ij of two spins, one on the metal, against the same chain with no
+    state cut, and the curve itself at low energy."""
+    es = np.array([0.005, 0.02, 0.1])
+    out = [nrgspectral.spin_correlations(
+        es, ns=2, n=4, nz=1, Js=0.1, JK=0.2, B=1e-4, T=0.1, Lambda=2.5,
+        keep=keep) for keep in (None, 150)]
+    for key in ((0, 0), (0, 1), (1, 1)):
+        a, b = (x[2]["static"][key]["pm"] for x in out)
+        assert b == pytest.approx(a, rel=0.01)
+        a, b = (x[1][key]["pm"] for x in out)
+        assert np.max(np.abs(a - b)) < 0.01*np.max(np.abs(a))
+
+
 # finding 11: the default penalty of an anisotropy on spins 1/2
 
 @pytest.mark.parametrize("kw", [dict(ns=1, n=2, JK=0.5),

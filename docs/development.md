@@ -10881,7 +10881,27 @@ discarded-discarded pairs that `_Lean.trim` bins in the forward pass at
 T > 0 (M^2 x_b, M^2 x_a and their difference). chi'' is NOT formed
 from S(w) by detailed balance: the full density matrix holds
 p_a = e^{-w/T} p_b pole by pole on the discarded pairs only, and the
-kept-discarded pairs carry the off-diagonal R^n. For a Hermitian operator
+kept-discarded pairs carry the off-diagonal R^n.
+
+There is one exception since 2026-12-27, the kept-discarded pairs with
+|w| < T (`_near_pairs`, `_balance`). The weight of a discarded state is
+e^{-E/T}, and that of a kept state comes from the later shells and holds their
+hoppings, a relative difference that falls with omega_n/T, 1e-2 on the model
+below. So P - H of such a pair does not vanish with w, and W/w grows as T/w. A
+dense spectrum has no such pair at small w, since the kept state is below the
+cut and the discarded one above it. The cut however goes through a multiplet
+that the labels do not hold (a free chain at half filling has many, split by
+the truncation by 1e-5 to 1e-3 T) and through a doublet
+split by a weak field. The static charge susceptibility of a level at U = 0
+(Gamma = 0.005, T = 0.02, Lambda = 3, keep 300) was 9.10 for 5.52, all of the
+excess on such pairs of four shells, and that of a level with U in a field of
+T/1000 was 44 percent too large. These pairs take the weight (P + H) tanh(w/2T),
+the same for two Boltzmann factors, whose error stays of the relative size of
+the violation. A wider `zero_cut` was measured too: 1e-3 T is enough at
+Lambda = 3, but at Lambda = 2 (keep 600) it leaves 6.29 for 5.52, where the
+weight above gives 5.53. The halves, their sum rules and T = 0 do not change.
+
+For a Hermitian operator
 (S^z) the commutator is odd pole by pole and its w = 0 bin is exactly
 zero. The result gives the commutator as `by_operator[name]`, the halves
 as `parts[name]` ({"particle", "hole"}), their sums as `half_totals`,

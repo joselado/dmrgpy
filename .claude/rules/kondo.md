@@ -202,8 +202,15 @@ below.
 - An NRG operator that keeps the fermion parity (a spin) takes the
   commutator, with its particle and hole halves kept apart, keyed on
   the parity of the charge of its shift and not on a flag of the shell;
-  do NOT form chi'' from S(w) by detailed balance
+  do NOT form chi'' from S(w) by detailed balance at every energy
   (`test_nrg_spin_spectrum.py::test_decoupled_tail_truncated_equals_short_chain`).
+- The exception is a pair of a kept and a discarded state with |w| < T, whose
+  commutator weight is (P + H) tanh(w/2T) (`nrgspectral._near_pairs`): the
+  difference P - H does not vanish with w there, and W/w was 65 percent too large
+  on a level at U = 0 and 44 percent on a level in a field of T/1000. Do NOT
+  replace this by a wider `zero_cut`
+  (`test_audit_2026_12_27_nrg.py::test_charge_susceptibility_of_a_free_level`,
+  `::test_spin_susceptibility_of_a_level_in_a_weak_field`).
 - A spin lives on a shell of spins only: `impurity_didv` and
   `stm_spectrum` refuse one, and the binned routes on multiplets and
   abelian are compared by raw poles or curves, never by binned poles
@@ -2468,7 +2475,8 @@ for bit (27 calls compared with `np.array_equal`, with
 runs). (2) chi''/pi is the particle half minus the hole half, formed
 pair by pair; do NOT build it from S(w) by the fluctuation-dissipation
 theorem, which the full density matrix holds only on the discarded
-pairs. (3) The halves have exact sums, Tr R0 O^dag O and Tr R0 O O^dag
+pairs. Since 2026-12-27 the kept-discarded pairs with |w| < T are the
+exception (`_near_pairs`), see the short rules. (3) The halves have exact sums, Tr R0 O^dag O and Tr R0 O O^dag
 on the start shell (`half_rules`), and `total` counts both, so the sum
 rule of the anticommutator stays the check. (4) On multiplets a spin is
 a component of a rank-1 tensor operator (`_reduced_rank1`,

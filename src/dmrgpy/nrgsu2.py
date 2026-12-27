@@ -1370,7 +1370,7 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
     even = {name: start.rank[name] for name in names
             if nrgspectral._even(start.shift[name])}
     for n, sh in enumerate(shells):
-        idx = {}
+        idx, near = {}, {}
         d = getattr(sh, "d", None)
         if n == N:
             counts = None if bound is None else bound(sh.e)
@@ -1440,6 +1440,10 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                         (f*KD*(KD*rli[None, :])).ravel(), P2.ravel()]),
                         np.concatenate([(f*KD*(RK[n][lo] @ KD)).ravel(),
                                         H2.ravel()]))
+                    if (lo, li) not in near:
+                        near[(lo, li)] = nrgspectral._near_pairs(
+                            elo, eli, ko, ki, DD is not None, T)
+                    nrgspectral._balance(Ws, name, near[(lo, li)])
                 else:
                     f = _pole_factor(lo)
                     wt = nrgspectral._weight # (f M)*X, Re conj(f M) X
@@ -1498,6 +1502,10 @@ def _poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min, w_max,
                     W2 = {k: np.hstack([W2[k], W3[k]]) for k in W2}
                 Ws = {k: np.concatenate([W1[k].ravel(), W2[k].ravel()])
                       for k in W1}
+                if (lo, li) not in near:
+                    near[(lo, li)] = nrgspectral._near_pairs(
+                        elo, eli, ko, ki, DDA is not None, T)
+                nrgspectral._balance(Ws, pair, near[(lo, li)])
                 key = (lo, li, DDA is not None)
                 if not (binned and len(idx.get(key, ())) == Ws[pair].size):
                     w1 = elo[:ko, None] - eli[None, ki:]

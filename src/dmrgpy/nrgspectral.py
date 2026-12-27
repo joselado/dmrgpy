@@ -1596,6 +1596,54 @@ def _halves(name, P, H):
     return {name: P - H, (name, "particle"): P, (name, "hole"): H}
 
 
+BALANCE = 1.0 # kept-discarded pairs with |w| < BALANCE*T take the
+# commutator weight of detailed balance (_near_pairs)
+
+
+def _near_pairs(elo, eli, ko, ki, dd, T):
+    """The pairs of a kept and a discarded state of a block pair with
+    |w| < BALANCE*T at T > 0, w = E_out - E_in: (their indices in the flat
+    order of the weights of a trimmed shell, tanh(w/2T)), for _balance;
+    None when there are none. elo, eli: the energies of the out and the in
+    states, of which ko and ki are kept; dd: whether the rows of the
+    discarded out states hold the discarded in states too.
+
+    The commutator weight P - H = (p_in - p_out)|M|^2 vanishes with w. The
+    weight of a discarded state is exp(-E/T), that of a kept one comes from
+    the later shells and holds their hoppings, so it is off by a relative
+    delta that falls with omega_n/T (1e-2 on a level of a free chain). P - H
+    of a kept-discarded pair then keeps delta P at w = 0, and W/w grows as
+    delta T/w. A generic spectrum has no such pair at small w, since the kept
+    state is below the cut and the discarded one above it; but the cut can go
+    through a doublet split by a weak field, or through a multiplet of a
+    symmetry that the labels do not hold (a free chain at half filling has
+    many), which the truncation splits. (P + H) tanh(w/2T) is the same
+    weight for two Boltzmann factors, and its error stays delta relative at
+    any w. Above T the two are equally good and P - H stays, and the
+    discarded-discarded pairs hold detailed balance to rounding."""
+    if not T > 0.0:
+        return None
+    top = BALANCE*T
+    w1 = elo[:ko, None] - eli[None, ki:]
+    w2 = elo[ko:, None] - eli[None, :ki]
+    i1 = np.flatnonzero(np.abs(w1) < top)
+    row, col = np.nonzero(np.abs(w2) < top)
+    if len(i1) + len(row) == 0:
+        return None
+    ncol = len(eli) if dd else ki
+    return (np.concatenate([i1, w1.size + row*ncol + col]),
+            np.tanh(np.concatenate([w1.ravel()[i1], w2[row, col]])/(2.0*T)))
+
+
+def _balance(Ws, name, near):
+    """Ws (_halves, flat arrays) with the commutator weight of the pairs
+    near (_near_pairs) as (P + H) tanh(w/2T). The halves do not change."""
+    if near is not None:
+        i, th = near
+        Ws[name][i] = (Ws[(name, "particle")][i] + Ws[(name, "hole")][i])*th
+    return Ws
+
+
 def _check_pairs(start, pairs):
     """The pairs of a cross spectrum (spectral_poles, pairs=): a tuple of
     (A, B), two different operators of start that keep the fermion parity
@@ -2622,7 +2670,7 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
              for key, name, part in sums}
     names = [name for key, name, part in sums if key == name]
     for n, sh in enumerate(shells):
-        idx = {}
+        idx, near = {}, {}
         if n == N:
             counts = None if bound is None else bound(sh.e)
             dN = getattr(sh, "d", None)
@@ -2689,6 +2737,10 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                         (KD*(KD*rli[None, :])).ravel(), P2.ravel()]),
                                  np.concatenate([(KD*(RK[n][lo] @ KD)).ravel(),
                                                  H2.ravel()]))
+                    if (lo, li) not in near:
+                        near[(lo, li)] = _near_pairs(elo, eli, ko, ki,
+                                                     DD is not None, T)
+                    _balance(Ws, name, near[(lo, li)])
                 else:
                     W1 = _weight(KD, KD*rli[None, :] + RK[n][lo] @ KD)
                     W2 = _weight(DK, DK @ RK[n][li] + rlo[:, None]*DK)
@@ -2744,6 +2796,10 @@ def _lean_poles(shells, start, lean, T, deg_tol, bins_per_decade, w_min,
                     W2 = {k: np.hstack([W2[k], W3[k]]) for k in W2}
                 Ws = {k: np.concatenate([W1[k].ravel(), W2[k].ravel()])
                       for k in W1}
+                if (lo, li) not in near:
+                    near[(lo, li)] = _near_pairs(elo, eli, ko, ki,
+                                                 DDA is not None, T)
+                _balance(Ws, pair, near[(lo, li)])
                 key = (lo, li, DDA is not None)
                 if not (binned and len(idx.get(key, ())) == Ws[pair].size):
                     w1 = elo[:ko, None] - eli[None, ki:]
@@ -3241,6 +3297,21 @@ def _take_peaks(col, e, lo, li, W, counts):
     return W
 
 
+def _balance_full(Ws, name, sh, lo, li, T):
+    """_balance on the weights of a whole block pair (out, in) of a shell"""
+    ko, ki = sh.nk[lo], sh.nk[li]
+    near = _near_pairs(sh.e[lo], sh.e[li], ko, ki, True, T)
+    if near is None:
+        return
+    W = {k: np.concatenate([x[:ko, ki:].ravel(), x[ko:].ravel()])
+         for k, x in Ws.items()}
+    _balance(W, name, near)
+    a, b = Ws[name].shape
+    n1 = ko*(b - ki)
+    Ws[name][:ko, ki:] = W[name][:n1].reshape(ko, b - ki)
+    Ws[name][ko:] = W[name][n1:].reshape(a - ko, b)
+
+
 def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                 keep0, flip, slopes=None, gap=0.0, gap_bins=0, bound=None,
                 cells=False, pairs=()):
@@ -3267,6 +3338,8 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
             for (lo, li), M in sh.ops[name].items():
                 if even:
                     Ws = _halves(name, M*(M @ R[n][li]), M*(R[n][lo] @ M))
+                    if not last:
+                        _balance_full(Ws, name, sh, lo, li, T)
                 else:
                     Ws = {name: _weight(M, M @ R[n][li] + R[n][lo] @ M)}
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
@@ -3293,6 +3366,8 @@ def _poles_full(start, shells, T, deg_tol, bins_per_decade, w_min, keep,
                 if MB is None:
                     continue
                 Ws = _cross_halves(pair, MA, MB, R[n][li], R[n][lo])
+                if n != N:
+                    _balance_full(Ws, pair, sh, lo, li, T)
                 w = sh.e[lo][:, None] - sh.e[li][None, :]
                 for key, W in Ws.items():
                     if n != N:
