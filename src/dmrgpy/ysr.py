@@ -2186,9 +2186,10 @@ def get_anomalous_spectrum(fc, es, imp=None, U=0.0, q=0.0, **kwargs):
     with V_s the vertex that adds an electron of spin s. It is
     the part of the tunneling of a pair that goes through the impurity, next
     to dI/dV, which is the normal one summed over the spins. It is real and
-    has both signs. On a spin 1/2 that is free (JK = 0) F is (Delta/w)
-    (U^2 - 3/4)/(U^2 + 3/4) dI/dV, up to the sign of the gauge. es holds the continuum and the subgap lines as
-    Lorentzians of half width delta_sub, as in get_stm_spectrum, and the
+    has both signs. On a spin 1/2 that is free (JK = 0) F is
+    (Delta/w) (U^2 - 3/4)/(U^2 + 3/4) dI/dV, up to the sign of the gauge. The
+    curve on es holds the continuum, and the subgap lines as Lorentzians of
+    half width delta_sub, as in get_stm_spectrum, and the
     keywords are those of nrgpairing.chain_stm_spectrum (nz, b, omega0, T,
     keep, stop_gap, keep_check, delta_sub).
 

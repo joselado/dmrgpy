@@ -3430,7 +3430,8 @@ CUT_RATIO_MIN = 3.0 # every cut of a shell discards only states above this
 # times the largest hopping after it (_cut_ratio). It is the bound of
 # nrgclustermps.ECUT_NEXT_MIN, where a tail was 11% off at 2.1 and 1.7% at 3.0.
 # It is an alarm and not a certificate: free impurities of narrow lines were 0.2
-# to 1.3 of the peak off at ratios from 3.3 to 4.4. keep_check=True compares.
+# to 1.3 of the peak off at ratios from 3.3 to 4.4. keep_check=True compares, and
+# impurity_didv compares one mesh by default with several baths.
 _CUT_MESSAGE = ".*discards states from" # the message of _warn_cut
 
 
@@ -7455,7 +7456,7 @@ def _both_spin_poles(r, name, partner, adaptive):
 @capabilities.experimental("stm.nrg_cluster")
 def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                   spin_factor=None, su2="auto", adaptive="auto", b_min=B_MIN,
-                  keep_check=False, **kwargs):
+                  keep_check="auto", **kwargs):
     """dI/dV of a tip on each orbital of start (fermion_impurity_shell)
     at the biases es (in the energy unit of the cluster, Fermi level of
     the metal at 0; Gamma a pair or a triple for a start of two or three
@@ -7473,9 +7474,9 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     it; the other spin of an operator given by hand (ops) comes from the
     total S^+ of the shell, and without one it warns. A number is the factor
     of every operator: 2 the sum over spin on each name, another one that
-    spectrum alone. Extra keywords go to impurity_poles (n, Lambda, D, mesh, keep, ...). su2 is the
-    route of impurity_poles, decided once for all twists (one conversion
-    to multiplets, one warning of a fall-back); info["su2"] is the route
+    spectrum alone. Extra keywords go to impurity_poles (n, Lambda, D, mesh,
+    keep, ...). su2 is the route of impurity_poles, decided once for all
+    twists (one conversion to multiplets, one warning of a fall-back); info["su2"] is the route
     taken. With several baths the chains have the twists
     channel_twists(z, K) on the interleaved step, so every chain sees the
     same set of meshes when nz is a multiple of 2K (4 for two baths, 6
@@ -7527,7 +7528,10 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     keep_check=True runs everything again at keep/2 and gives
     info["keep_change"] ({name: the largest change of the curve over its
     peak}), reported and not warned (as in
-    nrgpairing.pairing_spectrum). info["alpha"] is b nz/ln(Lambda).
+    nrgpairing.pairing_spectrum). "auto", the default, does it for the first
+    twist with several baths, whose shells are cut harder, and warns above
+    metalnrg.KEEP_TOL. False runs no check. info["alpha"] is
+    b nz/ln(Lambda).
 
     Returns (es, {name: dI/dV}, info) with info["results"] (the
     NRGSpectrum of each twist), info["z"], info["A_z"] ({name: curve
@@ -7562,20 +7566,40 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
     _warn_cut(cut_ratio, res[0].keep, "impurity_didv", stacklevel=4)
     reached = _chain_reaches(res, T, "impurity_didv", stacklevel=4)
     floor = FLOOR*max(r.omega_n[-1] for r in res)
-    out, Az = {}, {}
-    for name in names:
-        Az[name] = []
-        for r in res:
-            om, wt, sn = _both_spin_poles(r, name, partner.get(name), adaptive)
-            Az[name].append(factors[name]*curve(
-                es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
-                floor=floor, sens=sn, b_min=b_min))
-        out[name] = np.mean(Az[name], axis=0)
+
+    def of_mesh(r, name):
+        om, wt, sn = _both_spin_poles(r, name, partner.get(name), adaptive)
+        return factors[name]*curve(
+            es, om, wt, T=T, omega_N=r.omega_n[-1], b=b, omega0=omega0,
+            floor=floor, sens=sn, b_min=b_min)
+
+    def change(a, c): # over the peak of a
+        top = float(np.max(np.abs(a), initial=0.0))
+        return float(np.max(np.abs(a - c)))/top if top > 0.0 else None
+
+    Az = {name: [of_mesh(r, name) for r in res] for name in names}
+    out = {name: np.mean(Az[name], axis=0) for name in names}
     Lambda = kwargs.get("Lambda", _keep_default(impurity_poles, "Lambda"))
     extra = dict(alpha=_alpha(b, nz, Lambda), adaptive=adaptive)
-    if keep_check:
+    keep = _keep_arg(impurity_poles, kwargs)
+    if keep_check == "auto":
+        if certify and keep is not None and len(_baths(start)) > 1:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                r = impurity_poles(start, Gamma, z=zs[0], T=T, su2=route,
+                                   **dict(pkw, keep=max(1, keep//2)))
+            extra["keep_change"] = {name: change(Az[name][0], of_mesh(r, name))
+                                    for name in names}
+            worst = max((x for x in extra["keep_change"].values()
+                         if x is not None), default=0.0)
+            from .ysrtk.metalnrg import KEEP_TOL
+            if worst > KEEP_TOL:
+                warnings.warn("impurity_didv: the curve of one mesh changes "
+                              "by %.2g of its peak between keep=%d and %d; "
+                              "raise keep" % (worst, keep//2, keep),
+                              RuntimeWarning, stacklevel=3)
+    elif keep_check:
         extra["keep_change"] = None
-        keep = _keep_arg(impurity_poles, kwargs)
         if keep is not None:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -7584,11 +7608,8 @@ def impurity_didv(es, start, Gamma, T, nz=16, b=0.15, omega0=None,
                                      su2=su2, adaptive=adaptive, b_min=b_min,
                                      _certify=False,
                                      **dict(kwargs, keep=max(1, keep//2)))[1]
-            extra["keep_change"] = {
-                name: (float(np.max(np.abs(out[name] - half[name])))
-                       /float(np.max(np.abs(out[name])))
-                       if np.max(np.abs(out[name]), initial=0.0) > 0.0
-                       else None) for name in out}
+            extra["keep_change"] = {name: change(out[name], half[name])
+                                    for name in out}
     if not certify:
         comb = None
     elif adaptive:

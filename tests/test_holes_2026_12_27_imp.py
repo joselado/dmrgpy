@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import pytest
 
+import test_shared_bath_nrg as shared
 from dmrgpy import bosonchain, cppext, nrgspectral, nrgsu2, spinchain, ysr
 from dmrgpy.ysrtk import metalnrg
 from test_holes_2026_12_25_imp import ZS, dense_resolvent, resolvent
@@ -479,3 +480,26 @@ def test_the_anomalous_spectrum_of_a_bare_superconductor():
     assert np.abs(F) == pytest.approx(
         0.05/np.abs(es)*A*(1 - 0.75)/(1 + 0.75), rel=0.05)
     assert F[0]*F[-1] < 0
+
+
+def test_the_cut_of_two_baths_is_checked():
+    """A free dimer on two metals at a small keep is far from its
+    single-particle problem on the same chains, and the default check of the
+    cut says so"""
+    st = shared.cluster(shared.FREE)
+    es = np.geomspace(1e-3, 0.5, 20)
+    es = np.concatenate([-es, es])
+    G = (shared.GAMMA, shared.GAMMA)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        info = nrgspectral.impurity_didv(
+            es, st, G, 0.0, nz=1, b=0.6, n=8, D=shared.D, mesh="zp",
+            Lambda=shared.LAMBDA, keep=400)[2]
+    r, = info["results"]
+    A = info["A_z"]["o0_up"][0]
+    poles = shared.single_particle(r, [(1., 0.), (0., 1.)], 0)
+    exact = info["spin_factor"]["o0_up"]*nrgspectral.curve(
+        es, *poles, omega_N=r.omega_n[-1], b=0.6)
+    assert np.max(np.abs(A - exact)) > 0.1*np.max(exact)
+    assert info["keep_change"]["o0_up"] > 0.05
+    assert any(issubclass(x.category, RuntimeWarning) for x in w)

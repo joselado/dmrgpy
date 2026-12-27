@@ -7941,3 +7941,8 @@ the spin does not reach.
   for `stop_tol=` and `stop_extra=`, and `get_kondo_spectrum(order=2)` a
   `TypeError` for `dt2=`, `n_t2_half=`, `dtau=` and `n_tau_half=`. They had no
   effect there.
+- `nrgspectral.impurity_didv` and `sharedbath.shared_bath_didv` compute one mesh
+  again at `keep/2` when there are several baths (`keep_check="auto"`), and warn
+  when the curve moves by more than 0.05 of its peak. A free dimer on two metals
+  was 0.33 of its peak off at `keep=1000` without a warning. The curves are the
+  same.

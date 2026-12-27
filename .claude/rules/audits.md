@@ -192,7 +192,8 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
 - **Raw sums in C++.** `metts_expand` and `cvm_dynamical_correlator` of v3
   still shift H with ITensor's `sum()`, which loses the couplings next to a
   large constant of H. By reading only.
-- **Kondo.** TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
+- **Kondo.** TASK on two superconducting leads is right but slow: 9 s on 8 sites of
+  v3 and 39 s on 10, and 12 did not finish in 200 s. TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
   warning, since the work limit stops the rounds before the flip reaches the
   ends of the chain. The transverse anisotropy E and a Dzyaloshinskii-Moriya
   coupling have no keyword in the builders of `ysr`, and the NRG refuses them,
@@ -217,8 +218,10 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   (`_DAVIDSON_RTOL_PENALIZED`); on v3 up to 9e-4 with `purify=False`.
 - **Two spins on one metal in the NRG** (`shared=F`): the cut of the states
   still moves the curve of one mesh by 0.015 of its peak at F = 0.1 and
-  `keep=2000`. `impurity_didv` on two baths was far from free fermions at `keep=150`, not
-  settled.
+  `keep=2000`.
+  `impurity_didv` with several baths needs a large `keep`: a free dimer on two
+  metals is 0.33 of its peak off at `keep=1000` and 0.05 at 2000, and the check of
+  one mesh at keep/2 warns.
 - **Starts of a time evolution.** METTS expands the start twice only. An
   electron on an empty interleaved chain is 1 to 2 percent off with the default
   `TDVP` and with `TDVP_CBE` at dt = 0.1, linear in dt and with no warning;
