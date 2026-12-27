@@ -200,3 +200,116 @@ def test_sector_submode_on_ed(pair):
     y = c.get_dynamical_correlator(name=(A, B), es=ES, delta=0.3, mode="ED",
                                    submode="SECTOR", nex=40)[1]
     assert np.max(np.abs(y - _density(h, a, b, ES, 0.3, sector=m))) < 1e-10
+
+
+# --------------------------------------- the Kondo spectrum in an Sz sector
+
+EV = np.array([-1.3, -0.4, 0., 0.4, 1.])
+KW = dict(kB=1., site=0, Jrho_s=0.05, U=0.2, omega0=20., Gamma0=0.01)
+
+
+def _heisenberg(itensor_version, sector=None):
+    """Four spins with multiplets, which every S^z sector cuts"""
+    c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=itensor_version)
+    c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                          + c.Sz[i]*c.Sz[i+1] for i in range(3)))
+    c.maxm, c.nsweeps, c.cutoff = 40, 12, 1e-13
+    if sector is not None: c.set_conserved_sector(Sz=sector)
+    return c
+
+
+def _dimer(itensor_version, sector=None):
+    """The Hubbard dimer with two electrons, or with S^z fixed too"""
+    c = _hubbard_chain(itensor_version, 0., 2)[0]
+    if sector is not None: c.set_conserved_sector(Nf=2, Sz=sector)
+    return c
+
+
+@pytest.mark.parametrize("order", [2, 3, "LL"])
+@pytest.mark.parametrize("model, sectors", [(_heisenberg, (-4, -2, 0, 2, 4)),
+                                            (_dimer, (-2, 0, 2))])
+def test_kondo_spectra_of_the_sectors_add_up(model, sectors, order):
+    """dI/dV is linear in the density matrix, so the spectra of the S^z
+    sectors, weighted by their partition functions, give the thermal one"""
+    T, total, Z = 0.5, 0., 0.
+    for s in sectors:
+        c = model(3, s)
+        h = c.get_ED_obj().get_hamiltonian()
+        z = np.sum(np.exp(-np.linalg.eigvalsh(h.toarray())/T))
+        total, Z = total + z*c.get_kondo_spectrum(EV, T=T, order=order, **KW)[1], Z + z
+    ref = model(3).get_kondo_spectrum(EV, T=T, order=order, **KW)[1]
+    assert total/Z == pytest.approx(ref, rel=1e-6)
+
+
+def test_steps_of_a_polarized_chain():
+    """The second order at T=0 in the sector of the fully polarized state,
+    against the sum over the final states: this state is the highest one, so
+    every step lies at a negative energy"""
+    X, Y, Z = _spins(4)
+    h = np.asarray(_spin_model(_dense(_spins(4)), 4, 0.))
+    e, v = np.linalg.eigh(h)
+    up = np.eye(16)[:, 0] # S^z_tot = 2
+    e0 = (up @ h @ up).real
+    w = sum(np.abs(v.conj().T @ S[0] @ up)**2 for S in (X, Y, Z))
+    theta = lambda x: 0.5*(1 + np.sign(np.round(x, 9)))
+    ref = [2*np.pi*(np.sum(w*(theta(x - e + e0) + theta(-x - e + e0))) + 4*0.2**2)
+           for x in EV]
+    c = _spin_chain(3, 0., 4)[0]
+    y = c.get_kondo_spectrum(EV, T=0., order=2, **KW)[1]
+    assert y == pytest.approx(np.array(ref), rel=1e-8)
+
+
+@pytest.mark.parametrize("version", ["KRYLOV"] + BACKENDS)
+@pytest.mark.parametrize("model, sector", [(_heisenberg, 0), (_dimer, 2)])
+@pytest.mark.parametrize("T", [0., 0.5])
+def test_kondo_spectrum_in_a_sector_on_every_solver(model, sector, version, T):
+    """The third order in a sector of fixed S^z, against the full ED sums"""
+    ref = model(3, sector).get_kondo_spectrum(EV, T=T, order=3, **KW)[1]
+    if version == "KRYLOV": c, kw = model(3, sector), dict(submode="KRYLOV")
+    else: c, kw = model(version, sector), dict(mode="DMRG")
+    if T > 0. and version in BACKENDS: kw["p_cut"] = 1e-5
+    y = c.get_kondo_spectrum(EV, T=T, order=3, **kw, **KW)[1]
+    assert y == pytest.approx(ref, rel=1e-3)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_leading_log_in_a_sector(version):
+    """The flow on the DMRG eigenstates of the S^z sectors, all of them here"""
+    ref = _heisenberg(3, 2).get_kondo_spectrum(EV, T=0., order="LL", **KW)[1]
+    y = _heisenberg(version, 2).get_kondo_spectrum(EV, T=0., order="LL",
+                                                   mode="DMRG", **KW)[1]
+    assert y == pytest.approx(ref, rel=1e-5)
+
+
+@pytest.mark.parametrize("kw", [dict(mode="ED"), dict(mode="ED", submode="KRYLOV"),
+                                dict(mode="DMRG")])
+def test_tunneling_spectra_of_a_lossy_chain_are_refused(kw):
+    """The rates are between orthogonal states of real energy; ED read one
+    triangle of the matrix of H and returned the numbers of another chain"""
+    c = _spin_chain(3, 0.3j)[0]
+    with pytest.raises(NotImplementedError):
+        c.get_kondo_spectrum(EV, T=0.5, order=2, **kw, **KW)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("order", [2, 3])
+def test_one_member_of_a_triplet(version, order):
+    """The state of S^z = 1 of the lowest triplet: the other two members are
+    at the same energy, in other sectors, and their steps are half open at
+    zero bias"""
+    c = _heisenberg(version, 2)
+    y = c.get_kondo_spectrum(EV, T=0., order=order, mode="DMRG", **KW)[1]
+    ed = _heisenberg(3, 2).get_kondo_spectrum(EV, T=0., order=order, **KW)[1]
+    assert y == pytest.approx(ed, rel=1e-6)
+    if order == 3: return
+    X, Y, Z = _spins(4)
+    h = sum(s[i] @ s[i+1] for s in (X, Y, Z) for i in range(3))
+    e, v = np.linalg.eigh(h + 1e-3*sum(Z))
+    m = np.round(np.einsum("ij,ij->j", v.conj(), sum(Z) @ v).real).astype(int)
+    e = np.round(e - 1e-3*m, 9)
+    k = np.flatnonzero(m == 1)[0]
+    w = sum(np.abs(v.conj().T @ s[0] @ v[:, k])**2 for s in (X, Y, Z))
+    theta = lambda x: 0.5*(1 + np.sign(np.round(x, 8)))
+    ref = [2*np.pi*(np.sum(w*(theta(x - e + e[k]) + theta(-x - e + e[k])))
+                    + 4*0.2**2) for x in EV]
+    assert ed == pytest.approx(np.array(ref), rel=1e-6)

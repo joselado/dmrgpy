@@ -289,8 +289,12 @@ eV, dIdV = hc.get_kondo_spectrum(np.linspace(-3*J, 3*J, 240), Jrho_s=-0.05,
 
 With `mode="ED"` a sector of fixed electron number `Nf` is exact at
 $T=0$, since $\mathbf{S}_i$ does not change the number of electrons, and
-at $T>0$ it gives the canonical ensemble at that `Nf`. A sector of fixed
-`Sz` cannot be used, since $S_\pm$ leaves it. `mode="DMRG"` with
+at $T>0$ it gives the canonical ensemble at that `Nf`. In a sector of fixed
+`Sz` the initial states are those of the sector, and the tunneling electron
+takes them to the sectors `Sz` $\pm1$, since $S_\pm$ changes $S^z$. This gives
+$dI/dV$ of a chain that is held in an excited spin state, where steps also
+appear below zero energy, and the weighted sum over all the sectors is the
+thermal spectrum. `mode="DMRG"` with
 `submode="TASK"` works on both classes. Use
 `Spinful_Fermionic_Chain_Native`: there the site is one tensor, while on
 `Spinful_Fermionic_Chain` the spin of the site acts on two tensors, so at

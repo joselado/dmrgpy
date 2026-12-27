@@ -8871,6 +8871,21 @@ full spectrum this method needs regardless of which backend a chain
 would otherwise use, so `KondoSpectrum` (`kondospectrumtk/edkondo.py`)
 always goes through `Spin_Chain.get_ED_obj()` directly.
 
+In a sector that the spin of the site leaves (a fixed $S^z$) the initial
+states and $Z$ are those of the sector, and the final and intermediate states
+are of every sector, since $dI/dV$ is linear in the density matrix.
+`kondomethod._ed_space` gives a copy of the chain without the charge that
+changes and the mask of the basis states inside the sector, which
+`KondoSpectrum(inside=)` and `KrylovKondoSpectrum(inside=)` use for the
+populations only, so $p$ is no function of the energy there and levels can lie
+below zero. On DMRG `thermaltask.sector_task_dIdV` solves the occupied states
+in the sector and sets each one on a copy without it. `order="LL"` on DMRG
+takes the kept states sector by sector up to one energy
+(`leadinglogmps._states_of_sectors`). The spectra of all the sectors weighted
+by $Z_s/Z$ add up to the thermal one, which is the test of it. `get_esr_spectrum`
+refuses such a sector: its rate equation relaxes through $S_\pm$. Both calls
+refuse a non-Hermitian $H$.
+
 Two of the source paper's own closed-form equations for supporting
 numerical functions (the temperature-broadened step and a
 temperature-broadened logarithmic Kondo function) are garbled as

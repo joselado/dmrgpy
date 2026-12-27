@@ -78,6 +78,38 @@ def _task_manifold(chain, gs0, n_gs):
         chain._n_gs_manifold = kept
     return kept[1].copy(), [groundstate.detached_copy(w) for w in kept[2]]
 
+def _beyond_sector(chain, site):
+    """The charges of the sector of the chain that the spin of the site
+    keeps, or None when it keeps all of them. dI/dV is linear in the density
+    matrix, so in a sector of fixed S^z the initial states are those of the
+    sector, and S+ and S- take them to intermediate and final states of the
+    others."""
+    from ..sectorpair import charges_left
+    return charges_left(chain, [getattr(chain, a)[site] for a in ("Sx", "Sy", "Sz")])
+
+
+def _needs_hermitian(chain, caller):
+    """Refuse a non-Hermitian H, whose golden-rule rates between orthogonal
+    eigenstates of real energy do not exist: the solvers would read one
+    triangle of its matrix and return the spectrum of another chain"""
+    from ..sectorpair import hermitian_beyond
+    if chain.hamiltonian is not None and not hermitian_beyond(chain):
+        raise NotImplementedError(
+            "%s needs a Hermitian Hamiltonian: the tunneling rates are between "
+            "orthogonal eigenstates of real energy" % caller)
+
+
+def _ed_space(chain, site):
+    """(chain, mask) of the exact sums: the chain itself and None, or a copy
+    in the sector of _beyond_sector and the basis states of it that lie in
+    the sector of the chain"""
+    kept = _beyond_sector(chain, site)
+    if kept is None: return chain, None
+    from .. import sectorpair
+    wide = sectorpair.wide_ed(chain, kept)
+    return wide, sectorpair.inside(chain, wide)
+
+
 class KondoSpectrumMixin():
     """get_kondo_spectrum for a chain with Sx/Sy/Sz[site] operators"""
     def get_kondo_spectrum(self, eV, site=0, Jrho_s=0.0, U=0.0, T=1.0,
@@ -93,8 +125,10 @@ class KondoSpectrumMixin():
         either of the two on Mixed_Spin_Fermion_Chain. On the
         fermion chains mode="ED" diagonalizes the whole Fock space unless a
         conserved sector is set; Nf is exact at T=0, since S_site conserves
-        the electron number, and canonical at T>0, while an Sz sector raises
-        (S+- leaves it). submode="TASK" is exact at saturation on both
+        the electron number, and canonical at T>0. In an Sz sector the
+        initial states, and their Boltzmann weights, are those of the sector,
+        and the final and intermediate ones are of every sector, on ED and on
+        DMRG. submode="TASK" is exact at saturation on both
         classes; on Spinful_Fermionic_Chain the orbital is two MPS sites, so
         S_site|GS> is a two-site change of the ground state, and at a
         truncated maxm it measured less accurate than the native class.
@@ -340,6 +374,7 @@ class KondoSpectrumMixin():
                 and isinstance(self.Sx[site], (int, float))): # a boson
             raise ValueError("site %d has no spin, so no tip can read it"
                              % site)
+        _needs_hermitian(self, "get_kondo_spectrum")
         eV = np.asarray(eV, dtype=float)
         # the mode is validated before anything qualifies it: a mistyped
         # name must not be told that LL is unsupported on it
@@ -472,8 +507,10 @@ class KondoSpectrumMixin():
         if not T >= 0.:
             raise ValueError("T must be >= 0, got %r" % (T,))
         p_cut = krylovkondo.P_CUT if p_cut is None else p_cut
-        kks = krylovkondo.KrylovKondoSpectrum(self, site, T, kB=kB, nkry=nkry,
-                                              p_cut=p_cut, su2=su2, tol=tol)
+        chain, inside = _ed_space(self, site)
+        kks = krylovkondo.KrylovKondoSpectrum(chain, site, T, kB=kB, nkry=nkry,
+                                              p_cut=p_cut, su2=su2, tol=tol,
+                                              inside=inside)
         return eV, krylovkondo.krylov_kondo_dIdV(kks, eV, Jrho_s, U=U, T0=T0,
                                                  omega0=omega0, Gamma0=Gamma0,
                                                  order=order)
@@ -483,7 +520,8 @@ class KondoSpectrumMixin():
         from .edkondo import KondoSpectrum
         from . import conductance
         from .stepfunctions import cached_fbuilder
-        ks = KondoSpectrum(self, site, T, kB=kB)
+        chain, inside = _ed_space(self, site)
+        ks = KondoSpectrum(chain, site, T, kB=kB, inside=inside)
         if order == "LL":
             from .leadinglog import leading_log_dIdV
             return eV, leading_log_dIdV(ks, eV, Jrho_s, U=U, T0=T0,
@@ -590,10 +628,26 @@ class KondoSpectrumMixin():
                 else: # a chain too short for the session (mode.py): the
                     # exact spectrum, as every other DMRG route falls back
                     from .edkondo import KondoSpectrum
-                    ks = KondoSpectrum(self, site, T=T, kB=kB)
+                    chain, inside = _ed_space(self, site)
+                    ks = KondoSpectrum(chain, site, T=T, kB=kB, inside=inside)
                 return conductance.folded_dIdV(ks, eV, Jrho_s, U=U, T0=T0,
                                                omega0=omega0, Gamma0=Gamma0,
                                                order=order, Fb=Fb)
+            if (self.get_mode(mode="DMRG") == "DMRG"
+                    and _beyond_sector(self, site) is not None):
+                from .thermaltask import sector_task_dIdV
+                out, n = sector_task_dIdV(
+                    self, eV, site, Jrho_s, T, U=U, T0=T0, omega0=omega0,
+                    Gamma0=Gamma0, order=order, kB=kB, nkry=nkry, p_cut=p_cut,
+                    n_gs=n_gs)
+                if T > 0. and n > 1:
+                    import warnings
+                    warnings.warn(
+                        "get_kondo_spectrum(submode=\"TASK\", T=%g): dI/dV is "
+                        "the thermal sum over the lowest %d eigenstates of the "
+                        "sector, each solved by DMRG (p_cut sets where the sum "
+                        "ends)" % (T, n), RuntimeWarning, stacklevel=3)
+                return eV, out
             split_tol = Gamma0 # no broadening: the F kernel's own width
         else:
             grids = [k for k, v in (("dt2", dt2), ("n_t2_half", n_t2_half),
@@ -636,13 +690,17 @@ class KondoSpectrumMixin():
                     # Kondo term, which has no session to evolve
                     from .edkondo import KondoSpectrum
                     from . import conductance
+                    chain, inside = _ed_space(self, site)
                     dIdV = dIdV + conductance.third_order_kondo_dIdV(
-                            KondoSpectrum(self, site, T=0.), eV, Jrho_s,
+                            KondoSpectrum(chain, site, T=0., inside=inside), eV, Jrho_s,
                             T0=T0, omega0=omega0, Gamma0=Gamma0)
                 elif order == 3:
                     from .dmrgtwotime import two_time_kondo_term_dmrg
+                    from ..sectorpair import without_sector
+                    chain = (self if _beyond_sector(self, site) is None
+                             else without_sector(self, "DMRG"))
                     term = two_time_kondo_term_dmrg(
-                            self, site, eV, omega0=omega0, Gamma0=Gamma0,
+                            chain, site, eV, omega0=omega0, Gamma0=Gamma0,
                             dt2=dt2, n_t2_half=n_t2_half, dtau=dtau,
                             n_tau_half=n_tau_half)
                     dIdV = dIdV + 4*np.pi*T0**2*Jrho_s*term
