@@ -469,7 +469,10 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
     else:
         raise ValueError("a chain given by hand keeps its length: n_tail is "
                          "not read")
-    run = dict(n=n, T=T, stop_tol=None, bins_per_decade=None if T == 0.0
+    # every pole of a long chain does not fit in the memory; the lines below a
+    # gap and a chain given by hand keep their energies
+    raw = T == 0.0 and (model.gap > 0.0 or model.hand is not None)
+    run = dict(n=n, T=T, stop_tol=None, bins_per_decade=None if raw
                else 200, operators="charges" if charge else "spins",
                pairs=ns_.spin_pairs(prefixes, sfx) or None)
     zs = [0.0] if model.hand is not None else [
@@ -540,6 +543,13 @@ def _gapped_spectra(model, es, labels, prefixes, zs, run, T, b, omega0, keep,
     if charge:
         raise ValueError("charge=True needs a normal lead: with a gap the "
                          "pair operator mixes with the condensate")
+    if np.ptp(np.abs(model.delta)) > ns_.GAP_EDGE*gap:
+        # each lead keeps a parity of its own, and the shells are labelled by
+        # that of all: the lowest quasiparticle of one lead would set the edge
+        # of the spin on the other
+        raise NotImplementedError(
+            "get_spin_spectrum needs leads with one size of the gap, got %s"
+            % (np.abs(model.delta),))
     run = dict(run, stop_omega=np_.STOP_GAP*gap)
     if model.hand is None and n_tail is None:
         run["n"] = max(ns_._chain_length(run["stop_omega"], L, D)

@@ -190,10 +190,6 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   is compared with short solves since then. The upper band edge keeps the old solver, since a better one
   moves the KPM windows. Excited states of long chains cost up to twice as
   much.
-- **Overlap weight on v3.** `Chain::excited_states` weights the overlap with the
-  states found before by the bandwidth, a penalty in H included. The levels are
-  2.6e-5 off at P = 3e3 (five mixed spins) and the sweeps are slow. `"python"` caps
-  the weight since 2026-12-27; the same change in C++ is not made.
 - **Kondo.** TASK on two superconducting leads is right but slow: 9 s on 8 sites of
   v3 and 39 s on 10, and 12 did not finish in 200 s. TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
   warning, since the work limit stops the rounds before the flip reaches the
@@ -205,7 +201,9 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
 - **The exact head on two metals** keeps 2000 states: the first moments are 3
   to 4 percent too large and the shoulder of the Hubbard peak is 18 percent
   low. Three metals need a better truncation. The DMRG routes refuse two spins
-  on one superconductor.
+  on one superconductor. `ysr.get_spin_spectrum` refuses two leads with different
+  gaps: each lead keeps a parity of its own, and the labels of the shells hold
+  that of all.
 - **The evolution of a density matrix.** Its cost on 12 sites was not measured.
 - **Infinite chains.** `vx_dominant_pair` and `ic_dominant_fixed_point` of v3
   see one vector of a degenerate eigenvalue, so their degeneracy test is not

@@ -415,14 +415,14 @@ def test_spin_spectra_of_a_chain_are_those_of_the_shell():
         a = ysr.get_spin_spectrum(fc, es, T=T, nz=1, keep=200, n_tail=24)[1]
         b = nrgspectral.spin_correlations(
             es, ns=2, site=1, JK=0.4, Js=0.1, T=T, nz=1, keep=200, n=24,
-            bins_per_decade=None if T == 0.0 else 200,
+            bins_per_decade=200,
             Lambda=4.0, mesh=metalnrg.Metal(fc).mesh)[1]
         for k in b:
             assert a[k]["total"] == pytest.approx(
                 b[k]["total"], abs=1e-6*np.max(np.abs(b[k]["total"])))
 
 
-@pytest.mark.parametrize("Delta", [0.2, [0.2, -0.1]])
+@pytest.mark.parametrize("Delta", [0.2, [0.2, -0.2]])
 def test_spin_spectra_on_superconductors_against_dense_ed(Delta):
     """The static susceptibilities of two spins on superconducting leads in a
     field, with every state kept, against the dense Lehmann sums"""

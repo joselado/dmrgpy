@@ -2166,7 +2166,8 @@ def get_spin_spectrum(fc, es, spins=None, T=0.0, charge=False, **kwargs):
     static susceptibility}}), curie, elastic, comb, half_rules and reached
     as in nrgspectral.spin_correlations, and keep_change, the change of the
     curves of one mesh at keep/2 with two Wilson chains, warned above
-    metalnrg.KEEP_TOL. On superconducting leads the spectrum is that of
+    metalnrg.KEEP_TOL. On superconducting leads, with one size of the gap, the
+    spectrum is that of
     nrgpairing.gapped_spin_spectrum, at T = 0: info["subgap"] holds the
     lines between bound states, drawn with the half width delta_sub when it
     is given, and info["edges"] where each continuum begins."""
