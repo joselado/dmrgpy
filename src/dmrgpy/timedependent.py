@@ -165,7 +165,8 @@ def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
 
     T>0 gives <A e^{iHt} B e^{-iHt}> in the thermal state of the chain
     (thermalmps.evolution_DC), what metts_dynamical_correlator() samples with
-    the opposite sign of t."""
+    the opposite sign of t. For a non-Hermitian H the bras are then the left
+    states, and at T=0 the conjugate of |GS>, so the two do not join."""
     mode = _solver(self,mode)
     kwargs = dict(kwargs,nt=nt,dt=_real_step(dt))
     name = operatornames.str2MO(self,name,i=i,j=j)
@@ -178,10 +179,12 @@ def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
     if hasattr(self,"sites") and sectorpair.changes_charge(self,name):
         self = sectorpair.without_sector(self,mode)
     if mode=="DMRG":
-        self._quench_ends = None # the first and the last state of the run
-        out = evolution_dmrg_DC(self,name=name,**kwargs)
-        ends,self._quench_ends = self._quench_ends,None
-        if ends is not None and _check:
+        # asks for the first and the last state of the run. They do not stay
+        # on the chain, since those of v3 cannot be copied
+        self._quench_ends = ()
+        try: out = evolution_dmrg_DC(self,name=name,**kwargs)
+        finally: ends,self._quench_ends = self._quench_ends,None
+        if ends and _check:
             _check_evolution(self,symbolic(self.hamiltonian),ends[0],ends[1],
                              kwargs["nt"],kwargs["dt"],"evolution_DC")
         return out
@@ -347,7 +350,8 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
         if self.is_hermitian(self.hamiltonian):
             _check_taylor_drift(self,
                     int(nt)*_taylor_step_drift(self,_wf,dt),dt)
-    if self.itensor_version in (3,"python"):
+    if (self.itensor_version in (3,"python")
+            and getattr(self,"_quench_ends",None) is not None):
         self._quench_ends = (self._session.apply_operator(A.to_terms(),
                 self.get_gs().cpp_handle),_wf)
     cs = np.array(correlator)
@@ -412,7 +416,9 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     T>0 starts from the thermal state of the chain's Hamiltonian instead of
     wf (its ground state by default) and returns Tr[rho(0) O(t)]. The quench
     is then h=, since a chain in the thermal state of its own Hamiltonian
-    does not evolve (thermalmps.evolve_and_measure). For a non-Hermitian h
+    does not evolve, for a Hermitian one (thermalmps.evolve_and_measure). A
+    non-Hermitian H moves it, since e^{-iHt} rho e^{iH^dagger t} is not rho.
+    For a non-Hermitian h
     the trace of the density matrix is kept at its first value.
 
     nt, dt and h are named here and forwarded to both modes, so one call
@@ -1710,7 +1716,8 @@ def _quench_expanding(self,A,B,nt,dt):
     for k in range(nt):
         out[k] = s.overlap(bra,st.psi)
         if k + 1 < nt: advance(st)
-    self._quench_ends = (psi,st.psi)
+    if getattr(self,"_quench_ends",None) is not None:
+        self._quench_ends = (psi,st.psi)
     from .pyitensor.gse import warn_session_rejections
     warn_session_rejections(s,self.tevol_method)
     return out

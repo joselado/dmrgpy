@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from dmrgpy import fermionchain, spinchain, timedependent
+from dmrgpy import cppext, fermionchain, spinchain, timedependent
 
 VERSIONS = [3, "python"]
 
@@ -362,3 +362,15 @@ def test_a_correlator_in_time_of_a_hamiltonian_given_as_an_mpo(version):
             sc, name=(sc.Sz[1], sc.Sz[1]), nt=8, dt=0.1)[1])
     assert np.max(np.abs(out[0] - out[0][0])) > 1e-3
     assert np.max(np.abs(out[1] - out[0])) < 1e-6
+
+
+@pytest.mark.skipif(not cppext.available(3), reason="needs v3")
+def test_a_chain_is_copied_after_a_quench():
+    """The end states of the run stayed on the v3 chain, which could not be
+    copied then"""
+    c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version=3)
+    c.set_hamiltonian(sum(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]
+                          + c.Sz[i]*c.Sz[i+1] for i in range(3)))
+    e = c.gs_energy()
+    timedependent.evolution_dmrg_DC(c, name=(c.Sz[0], c.Sz[0]), nt=3, dt=0.1)
+    assert c.copy().gs_energy() == pytest.approx(e, abs=1e-9)
