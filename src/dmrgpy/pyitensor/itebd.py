@@ -16,6 +16,13 @@ copy of the block as its ancilla, which no gate touches.
   Moan, J. Comput. Appl. Math. 142, 313 (2002), between the gates on the
   pairs that start at an even block and those that start at an odd one. The gates themselves are exact, so the
   errors are the splitting and the truncation.
+- A coupling that would need large blocks acts on smaller ones instead. One
+  of its two blocks is moved next to the other by swaps (Stoudenmire and
+  White, New J. Phys. 12, 055026 (2010)), with the sign of the exchange of
+  two fermions, which takes the place of the Jordan-Wigner string. The
+  splitting is then the composition of one product over all the couplings and
+  the same product in the opposite order, with the coefficients that follow
+  from those of S6 (`COMPOSITION`).
 - The update of a bond is that of Hastings, J. Math. Phys. 50, 095207
   (2009), with no division by a Schmidt value.
 - A gate that is not unitary (imaginary time, a non-Hermitian H) spoils the
@@ -33,6 +40,7 @@ import scipy.linalg as sla
 import scipy.sparse.linalg as spla
 
 from . import idmrg
+from .sites.base import is_fermionic
 
 
 # The gates of one step as (parity of the first block, share of the step).
@@ -47,13 +55,31 @@ def _splitting():
     return half + [(0, a[3])] + half[::-1]
 
 
+def _composition():
+    """The shares x_1, ..., x_12 of the composition
+    G(x_12) G*(x_11) ... G(x_2) G*(x_1) of a product G of any number of
+    exponentials and G*, the same one in the opposite order. With two
+    exponentials it is SPLITTING, whose shares are x_1, x_1 + x_2, ..., and the
+    conditions of the order do not depend on their number (R. I. McLachlan,
+    SIAM J. Sci. Comput. 16, 151 (1995))."""
+    out, x = [], 0.0
+    for _, share in _splitting()[:-1]:
+        x = share - x
+        out.append(x)
+    return out
+
+
 SPLITTING = _splitting()
+COMPOSITION = _composition()
 # The largest substep, as substep * (spread of the levels of a two-block
 # term of H). The error of the splitting is then below 1e-7 per unit of time
 # times that spread; see tests/test_holes_2026_12_25_infnh.py.
 MAX_ANGLE = 0.8
 # The largest block: a gate acts on its square.
 MAX_BLOCK_DIM = 64
+# Above this block dimension the couplings take swaps of smaller blocks where
+# they can.
+NEAR_BLOCK_DIM = 16
 
 
 def term_on_window(term, sites_uc, n_uc, n_sites):
@@ -103,13 +129,41 @@ def anchored_terms(terms, n_uc):
     return out
 
 
+def is_hermitian(terms, sites_uc, n_uc, tol=1e-10):
+    """Whether the sum of the terms over all the cells is Hermitian, read off
+    matrix elements between random product states on the sites that the terms
+    reach."""
+    rng = np.random.default_rng(0)
+    terms = anchored_terms(terms, n_uc)
+    n_sites = max([1] + [last for _, last in terms])
+    parts = [term_on_window(term, sites_uc, n_uc, last)
+             for term, last in terms]
+    for _ in range(3):
+        pairs = []
+        for p in range(n_sites):
+            d = sites_uc.dim(p % n_uc + 1)
+            u, v = rng.normal(size=(2, d)) + 1j * rng.normal(size=(2, d))
+            pairs.append((u.conj() / np.vdot(u, v), v))
+        diff = scale = 0.0
+        for coef, mats in parts:
+            x, y = coef, np.conj(coef)
+            for (u, v), M in zip(pairs, mats):
+                x, y = x * (u @ M @ v), y * (u @ M.conj().T @ v)
+            diff, scale = diff + x - y, max(scale, abs(x), abs(y))
+        if abs(diff) > tol * scale:
+            return False
+    return True
+
+
 class Blocks:
     """The period cut into blocks of w sites: `n` blocks, an even number, on
-    `n_sites` sites, the smallest number that is whole cells too."""
+    `n_sites` sites, the smallest number that is whole cells too and that has
+    at least `least` blocks."""
 
-    def __init__(self, sites_uc, n_uc, w=1):
+    def __init__(self, sites_uc, n_uc, w=1, least=2):
         self.sites_uc, self.n_uc, self.w = sites_uc, n_uc, w
         self.n_sites = math.lcm(n_uc, 2 * w)
+        self.n_sites *= -(-least * w // self.n_sites)
         self.n = self.n_sites // w
         self.site_dims = [sites_uc.dim(p % n_uc + 1)
                           for p in range(self.n_sites)]
@@ -154,80 +208,207 @@ def blocks_fit(terms, n_uc, w):
                for a, b in _reaches(terms, n_uc))
 
 
-class Couplings:
-    """H = sum over the cells of its terms, as one matrix `gate_h[k]` on the
-    blocks k and k+1 of the period: the terms that cross between the two and
-    half of those inside each of them. A term can touch any number of sites.
-    The blocks have `w` sites, by default the smallest number that fits the
-    terms and those of `also`: the reach of the longest coupling at most, and
-    less when the terms start at few sites of the cell (a coupling 0-7 in a
-    cell of 4 sites fits on two cells)."""
+def _touched(terms, n_uc, w):
+    """(most blocks of w sites that one term acts on, the largest distance of
+    two of them), over the terms moved to any cell."""
+    most = far = 1
+    for term, _ in anchored_terms(terms, n_uc):
+        for c in range(math.lcm(n_uc, w) // n_uc):
+            k = {(f[1] + c * n_uc) // w for f in term[1:]} or {0}
+            most, far = max(most, len(k)), max(far, max(k) - min(k))
+    return most, far
 
-    def __init__(self, terms, sites_uc, n_uc, w=None, also=()):
-        d = max(sites_uc.dim(p + 1) for p in range(n_uc))
-        if w is None:
-            both, w = list(terms) + list(also), 1
-            while w * math.log(d) < 50 and not blocks_fit(both, n_uc, w):
-                w += 1
-        elif not blocks_fit(terms, n_uc, w):
-            raise ValueError("a coupling does not fit on two blocks of {} "
-                             "sites".format(w))
-        terms = [t for t, _ in anchored_terms(terms, n_uc)]
-        self.blocks = blocks = None
-        if w * math.log(d) < 50:       # far above MAX_BLOCK_DIM beyond it
-            self.blocks = blocks = Blocks(sites_uc, n_uc, w)
-        if blocks is None or max(blocks.dims) > MAX_BLOCK_DIM:
-            raise NotImplementedError(
-                "the evolution of an infinite chain groups the sites that a "
-                "coupling spans into one block of at most {} states, and "
-                "this H needs blocks of {} sites or more: take a shorter range"
-                .format(MAX_BLOCK_DIM, w))
+
+def blocks_for(terms, sites_uc, n_uc):
+    """The Blocks on which the evolution under `terms` runs: the smallest ones
+    that hold every coupling on two neighbors, or, where these have more
+    than NEAR_BLOCK_DIM states, the smallest ones where every term acts on at
+    most two blocks, at any distance."""
+    d = max(sites_uc.dim(p + 1) for p in range(n_uc))
+
+    def smallest(fits, bound):
+        w = 1
+        while w == 1 or w * math.log(d) <= math.log(bound) + 1e-9:
+            if fits(w):
+                return w
+            w += 1
+        return None
+
+    def near(w):
+        return blocks_fit(terms, n_uc, w)
+    w = smallest(near, NEAR_BLOCK_DIM)
+    if w is None:
+        w = smallest(lambda w: _touched(terms, n_uc, w)[0] <= 2,
+                     MAX_BLOCK_DIM)
+        if w is not None:
+            return Blocks(sites_uc, n_uc, w, _touched(terms, n_uc, w)[1] + 1)
+        w = smallest(near, MAX_BLOCK_DIM)
+    if w is None:
+        raise NotImplementedError(
+            "the evolution of an infinite chain puts every term of H on two "
+            "blocks of at most {} states each, and one of the terms acts on "
+            "sites that are too far apart for this".format(MAX_BLOCK_DIM))
+    return Blocks(sites_uc, n_uc, w)
+
+
+def runs_on(terms, blocks):
+    """Whether the evolution under `terms` can run on `blocks`."""
+    most, far = _touched(terms, blocks.n_uc, blocks.w)
+    return (blocks_fit(terms, blocks.n_uc, blocks.w)
+            or (most <= 2 and far < blocks.n))
+
+
+class Couplings:
+    """H = sum over the cells of its terms, as one matrix `pairs[k, r]` on the
+    blocks k and k+r of the period, r >= 1: the terms that act on the two, and
+    for r = 1 half of those inside each of them. A term can touch any number
+    of sites of its two blocks. The blocks are `blocks`, by default those of
+    `blocks_for` with the terms of `also` too."""
+
+    def __init__(self, terms, sites_uc, n_uc, blocks=None, also=()):
+        if blocks is None:
+            blocks = blocks_for(list(terms) + list(also), sites_uc, n_uc)
+        elif not runs_on(terms, blocks):
+            raise ValueError("a coupling does not fit on the blocks")
+        self.terms, self.blocks = terms, blocks
         dims, n = blocks.dims, blocks.n
-        self.gate_h = h = [np.zeros((dims[k] * dims[(k + 1) % n],) * 2,
-                                    dtype=complex) for k in range(n)]
-        for term in terms:
+        self.pairs = {}
+        self.sign = None         # of the exchange of two blocks
+        if not blocks_fit(terms, n_uc, blocks.w):
+            try:
+                self.sign = blocks.diagonals("F")
+            except (KeyError, ValueError):     # no fermionic site
+                self.sign = [np.ones(d) for d in dims]
+
+        def add(k, r, M):
+            k = k % n
+            shape = (dims[k] * dims[(k + r) % n],) * 2
+            if (k, r) not in self.pairs:
+                self.pairs[k, r] = np.zeros(shape, dtype=complex)
+            self.pairs[k, r] += M
+        for term, _ in anchored_terms(terms, n_uc):
             for cell in range(blocks.n_sites // n_uc):
                 coef, k, mats = blocks.place(term, cell)
-                if len(mats) == 2:
-                    h[k] += coef * np.kron(*mats)
+                # the string between the two blocks is in the swaps
+                on = {(f[1] + cell * n_uc) // blocks.w for f in term[1:]}
+                r = max(on) - min(on) if on else 0
+                if r:
+                    add(k, r, coef * np.kron(mats[0], mats[-1]))
                 else:
                     left, right = (k - 1) % n, (k + 1) % n
-                    h[k] += np.kron(0.5 * coef * mats[0], np.eye(dims[right]))
-                    h[left] += np.kron(np.eye(dims[left]),
-                                       0.5 * coef * mats[0])
-        if not any(np.any(x.imag) for x in h):
+                    add(k, 1, np.kron(0.5 * coef * mats[0],
+                                      np.eye(dims[right])))
+                    add(left, 1, np.kron(np.eye(dims[left]),
+                                         0.5 * coef * mats[0]))
+        if not any(np.any(x.imag) for x in self.pairs.values()):
             # real gates in imaginary time, and a thermal state in float64
-            self.gate_h = h = [x.real for x in h]
+            self.pairs = {k: x.real for k, x in self.pairs.items()}
         self.hermitian = all(
             np.linalg.norm(x - x.conj().T, 2)
-            <= 1e-12 * max(np.linalg.norm(x, 2), 1e-300) for x in h)
+            <= 1e-12 * max(np.linalg.norm(x, 2), 1e-300)
+            for x in self.pairs.values())
         # the spread of the levels: a constant in H is only a phase
-        self.spread = max(2.0 * float(np.linalg.norm(
-            x - np.trace(x) / len(x) * np.eye(len(x)), 2)) for x in h)
+        spread = np.zeros(n)
+        for (k, _r), x in self.pairs.items():
+            spread[k] += 2.0 * float(np.linalg.norm(
+                x - np.trace(x) / len(x) * np.eye(len(x)), 2))
+        self.spread = float(spread.max())
 
-    def substeps(self, dt, angle=MAX_ANGLE):
-        return max(1, int(np.ceil(abs(dt) * self.spread / angle)))
+    def substeps(self, dt):
+        return max(1, int(np.ceil(abs(dt) * self.spread / MAX_ANGLE)))
 
     def gates(self, z):
-        """exp(z x share x gate_h) for every share of the splitting, one dict
-        per pair of blocks, each gate with its product gate gate^dagger."""
+        """What `State.step` applies for exp(z H): one dict per pair of
+        neighboring blocks, exp(z x share x h) for every share of the
+        splitting, or the list of `_swap_steps`."""
+        if self.sign is not None:
+            return self._swap_steps(z)
         shares = {share for _, share in SPLITTING}
         shares.add(2 * SPLITTING[0][1])  # two steps in a row, merged
-        out = []
-        for k, h in enumerate(self.gate_h):
-            same = [j for j in range(k) if h.shape == self.gate_h[j].shape
-                    and np.array_equal(h, self.gate_h[j])]
-            if same:
-                out.append(out[same[0]])
-            elif self.hermitian:
-                e, V = np.linalg.eigh(h)
-                out.append({x: ((V * np.exp(z * x * e)) @ V.conj().T,
-                                (V * np.exp(2 * np.real(z) * x * e))
-                                @ V.conj().T) for x in shares})
-            else:
-                gates = {x: sla.expm(z * x * h) for x in shares}
-                out.append({x: (g, g @ g.conj().T) for x, g in gates.items()})
+        n = self.blocks.n
+        out, done = [], []
+        for k in range(n):
+            h = self.pairs.get((k, 1))
+            if h is None:
+                h = np.zeros((self.blocks.dims[k]
+                              * self.blocks.dims[(k + 1) % n],) * 2)
+            same = [j for j in range(k) if h.shape == done[j].shape
+                    and np.array_equal(h, done[j])]
+            done.append(h)
+            out.append(out[same[0]] if same else self._exponentials(
+                h, z, shares))
         return out
+
+    def _exponentials(self, h, z, shares):
+        """{x: (gate, gate gate^dagger)} with gate = exp(z x h)"""
+        if self.hermitian:
+            e, V = np.linalg.eigh(h)
+            return {x: ((V * np.exp(z * x * e)) @ V.conj().T,
+                        (V * np.exp(2 * np.real(z) * x * e)) @ V.conj().T)
+                    for x in shares}
+        gates = {x: sla.expm(z * x * h) for x in shares}
+        return {x: (g, g @ g.conj().T) for x, g in gates.items()}
+
+    def _swap_steps(self, z):
+        """[(bond, gate, whether the two blocks change places after it)] of
+        one step. Block k visits k+1, k+2, ... in turn, with the gate of the
+        pair where they meet, and goes back."""
+        n, dims = self.blocks.n, self.blocks.dims
+        product = []        # ("gate", bond, pair) and ("swap", bond, pair)
+        for k in range(n):
+            far = max((r for j, r in self.pairs if j == k), default=0)
+            for r in range(1, far + 1):
+                if (k, r) in self.pairs:
+                    product.append(("gate", (k + r - 1) % n, (k, r)))
+                if r < far:
+                    product.append(("swap", (k + r - 1) % n, (k, r)))
+            for r in range(far - 1, 0, -1):
+                product.append(("swap", (k + r - 1) % n, (k, r)))
+        todo = []           # (kind, bond, pair, share)
+        for i, x in enumerate(COMPOSITION):
+            for kind, bond, pair in (product if i % 2 else product[::-1]):
+                last = todo[-1] if todo else None
+                if last and last[0] == kind and last[2] == pair:
+                    todo.pop()
+                    if kind == "gate":
+                        todo.append((kind, bond, pair, last[3] + x))
+                else:
+                    todo.append((kind, bond, pair, x))
+        shares = {}
+        for kind, _bond, pair, x in todo:
+            if kind == "gate":
+                shares.setdefault(pair, set()).add(x)
+        table = {pair: self._exponentials(self.pairs[pair], z, xs)
+                 for pair, xs in shares.items()}
+
+        def turned(M, d, e):
+            """M on the blocks (d, e) for the order (e, d)"""
+            return M.reshape(d, e, d, e).transpose(1, 0, 3, 2).reshape(
+                (d * e,) * 2)
+        steps, crossed = [], {}         # block k on the right of k + r
+        for kind, bond, (k, r), x in todo:
+            d, e = dims[k], dims[(k + r) % n]
+            before = crossed.get((k, r), False)
+            if kind == "swap":
+                crossed[k, r] = not before
+                M = np.diag(1.0 - 0.5 * np.outer(
+                    1 - self.sign[k], 1 - self.sign[(k + r) % n]).ravel())
+            else:
+                M = table[k, r][x][0]
+            if steps and steps[-1][0] == bond and steps[-1][1] == (k, r):
+                # one update for a gate and the swap next to it
+                first = steps.pop()
+                before, M = first[3], first[2] @ (
+                    turned(M, d, e) if first[3] else M)
+            elif before:
+                M = turned(M, d, e)
+            steps.append((bond, (k, r), M, before, crossed.get((k, r), False)))
+        return [(bond, (M, M @ M.conj().T), before != after)
+                for bond, _pair, M, before, after in steps]
+
+    def energy(self, state):
+        """The energy per site"""
+        return Observable(self.terms, self.blocks)(state) / self.blocks.n_uc
 
 
 def _svd(M):
@@ -285,6 +466,13 @@ class _TwoBlocks:
         x = x.reshape(-1, self.e, n).transpose(1, 0, 2)
         return x.reshape(-1, n).conj()
 
+    def swapped(self):
+        """The matrix M'[a u p, o q c] of the two blocks, each with its
+        ancilla, in the other order."""
+        x = self.dense().reshape(self.a, self.d, self.q, self.e, self.p,
+                                 self.c).transpose(0, 3, 4, 1, 2, 5)
+        return _Dense(x.reshape(self.a * self.e * self.p, -1))
+
     def norm2(self, gram):
         """The squared norm of M, with gram = gate gate^dagger."""
         x = (self.L.T @ self.L.conj()).reshape((self.m, self.d) * 2)
@@ -295,6 +483,25 @@ class _TwoBlocks:
         return float(np.real(np.vdot(
             x.transpose(0, 2, 1, 3).conj(),
             gram.reshape((self.d, self.e) * 2))))
+
+
+class _Dense:
+    """A matrix with the methods of _TwoBlocks"""
+
+    def __init__(self, M):
+        self.M, self.shape, self.dtype = M, M.shape, M.dtype
+
+    def dense(self):
+        return self.M
+
+    def mul(self, X):
+        return self.M @ X
+
+    def dagger_mul(self, Y):
+        return self.M.conj().T @ Y
+
+    def norm2(self, _gram):
+        return float(np.linalg.norm(self.M)**2)
 
 
 def _leading_svd(M, k, gram):
@@ -320,6 +527,11 @@ def _leading_svd(M, k, gram):
         Q = np.linalg.qr(M.mul(Q))[0]
     _, s, Vh = _svd(M.dagger_mul(Q).conj().T)
     return s, Vh, max(0.0, M.norm2(gram) - np.sum(s**2))
+
+
+# Two eigenvalues of a transfer matrix that differ by less than this,
+# relative to their size, differ by rounding only.
+ROUNDING_GAP = 1e-12
 
 
 def _fixed_point(action, x0):
@@ -353,7 +565,10 @@ def _fixed_point(action, x0):
             w, V = spla.eigs(op, k=2, which="LM", v0=x.ravel(), tol=1e-13)
         k, second = np.argsort(-np.abs(w))[:2]
         gap = float(1 - np.abs(w[second] / w[k]))
-        w, x = w[k], V[:, k].reshape(D, D)
+        # Below the rounding of the eigenvalues any combination of the two
+        # vectors is a solution, and the products have the one of the state.
+        if gap > ROUNDING_GAP:
+            w, x = w[k], V[:, k].reshape(D, D)
     x = x * np.exp(-1j * np.angle(np.trace(x)))
     if np.isrealobj(x0):          # a real map has a real leading vector
         x = x.real
@@ -475,10 +690,11 @@ class State:
         self.gap = 1.0
 
     @classmethod
-    def from_sites(cls, tensors, blocks, s=None):
+    def from_sites(cls, tensors, blocks, s=None, rho=None):
         """From the tensors (left, physical, right) of the sites of one or
         more cells. `s` are the Schmidt values on the left of the first one
-        when the tensors are right-canonical."""
+        when the tensors are right-canonical, and `rho` [ket, bra] is the
+        density matrix of that bond when they are left-canonical."""
         B = []
         for k in range(blocks.n):
             A = tensors[k * blocks.w % len(tensors)]
@@ -489,8 +705,9 @@ class State:
         out = cls(B, [np.ones(len(A)) / np.sqrt(len(A)) for A in B], blocks)
         if s is not None:
             out.s[0] = s / np.linalg.norm(s)
-        for _ in range(1 if s is not None else 2):
-            out.canonicalize()
+        if s is None:
+            out.canonicalize(rho)
+        out.canonicalize()
         out.log_norm = 0.0
         return out
 
@@ -517,24 +734,96 @@ class State:
                     .reshape(1, d, d, 1) for d in blocks.dims],
                    [np.ones(1) for _ in blocks.dims], blocks)
 
+    @classmethod
+    def superposition(cls, parts):
+        """The block-diagonal state of `parts`, a list of (weight, State) on
+        the same blocks: its averages are the weighted means."""
+        if len(parts) == 1:
+            return parts[0][1]
+        states, B = [x for _p, x in parts], []
+        for k in range(len(states[0].B)):
+            each = [x.B[k] for x in states]
+            _l, d, q, _r = each[0].shape
+            out = np.zeros((sum(b.shape[0] for b in each), d, q,
+                            sum(b.shape[3] for b in each)), dtype=complex)
+            i = j = 0
+            for b in each:
+                out[i:i + b.shape[0], :, :, j:j + b.shape[3]] = b
+                i, j = i + b.shape[0], j + b.shape[3]
+            B.append(out)
+        return cls(B, [np.concatenate([np.sqrt(p) * x.s[k] for p, x in parts])
+                       for k in range(len(B))], states[0].blocks)
+
+    @classmethod
+    def random(cls, blocks, D):
+        """A random state of bond dimension D, with no symmetry"""
+        rng = np.random.default_rng()
+        B = [rng.normal(size=(D, d, 1, D)) + 1j * rng.normal(size=(D, d, 1, D))
+             for d in blocks.dims]
+        out = cls(B, [np.ones(D) / np.sqrt(D) for _ in B], blocks)
+        out.canonicalize()
+        out.canonicalize()
+        out.log_norm = 0.0
+        return out
+
+    def regrouped(self, blocks):
+        """The same pure state on other blocks."""
+        if blocks.w == self.blocks.w and blocks.n == self.blocks.n:
+            return self.copy()
+        sites = self.on_sites()
+        return State.from_sites([B[:, :, 0, :] for B in sites.B], blocks,
+                                sites.s[0])
+
     def copy(self):
         """The same state with counters of its own. The tensors are never
         changed in place."""
         return State(self.B, self.s, self.blocks)
 
+    def on_sites(self):
+        """The same state on blocks of one site."""
+        b = self.blocks
+        if b.w == 1:
+            return self
+        out = State([], [], Blocks(b.sites_uc, b.n_uc, 1, b.n_sites))
+        for k, (B, s) in enumerate(zip(self.B, self.s)):
+            dims, rest = b.site_dims[k * b.w:(k + 1) * b.w], B
+            tensors, values = [], []
+            for i in range(b.w - 1, 0, -1):
+                D, _d, _q, c = rest.shape
+                d = dims[i]
+                M = rest.reshape(D, -1, d, rest.shape[2] // d, d, c).transpose(
+                    0, 1, 3, 2, 4, 5)        # left, i.., q.., i, q, right
+                left = M.shape[:3]
+                M = M.reshape(-1, d * d * c)
+                scale = np.repeat(s, left[1] * left[2])[:, None]
+                _, x, Vh = _svd(scale * M)
+                m = max(1, int(np.count_nonzero(x > 1e-14 * x[0])))
+                tensors.insert(0, Vh[:m].reshape(m, d, d, c))
+                values.insert(0, x[:m] / np.linalg.norm(x[:m]))
+                rest = (M @ Vh[:m].conj().T).reshape(left + (m,))
+            out.B += [rest] + tensors
+            out.s += [s] + values
+        return out
+
     @property
     def maxdim(self):
         return max(len(x) for x in self.s)
 
-    def apply(self, k, gate, cutoff, maxdim):
+    def apply(self, k, gate, cutoff, maxdim, swap=False):
         """The gate, a pair of Couplings.gates, on the blocks k and k+1, with
-        its truncation."""
+        its truncation. With `swap` the two blocks change places after it."""
         j = (k + 1) % len(self.B)
         BL, BR = self.B[k], self.B[j]
         a, d, q, _m = BL.shape
         _m, e, p, c = BR.shape
         gate, gram = gate
-        theta = _TwoBlocks(BL * self.s[k][:, None, None, None], BR, gate)
+        bare = _TwoBlocks(BL, BR, gate)
+        if swap:
+            bare = bare.swapped()
+            (d, q), (e, p) = (e, p), (d, q)
+            theta = _Dense(np.repeat(self.s[k], d * q)[:, None] * bare.M)
+        else:
+            theta = _TwoBlocks(BL * self.s[k][:, None, None, None], BR, gate)
         s, Vh, rest = _leading_svd(theta, maxdim, gram)
         x = s**2
         total = x.sum() + rest
@@ -545,16 +834,16 @@ class State:
         s, Vh = s[:keep], Vh[:keep]
         norm = np.linalg.norm(s)
         self.B[j] = Vh.reshape(keep, e, p, c)
-        self.B[k] = (_TwoBlocks(BL, BR, gate).mul(Vh.conj().T)
-                     / norm).reshape(a, d, q, keep)
+        self.B[k] = (bare.mul(Vh.conj().T) / norm).reshape(a, d, q, keep)
         self.s[j] = s / norm
         self.log_norm += np.log(total)
         self.discarded += 2 * dropped / len(self.B)
 
-    def canonicalize(self):
+    def canonicalize(self, r0=None):
         """Back to the canonical form after gates that are not unitary. The
         tensors are nearly right-canonical, so the right fixed point is
-        close to the identity and its square root is well conditioned."""
+        close to the identity and its square root is well conditioned.
+        `r0` is a guess of it for other tensors."""
         B, n = self.B, len(self.B)
         D = B[0].shape[0]
 
@@ -567,16 +856,23 @@ class State:
             for x in B:
                 l = _push_right(l, x)
             return l
-        lam, r, gap_r = _fixed_point(push_left, np.eye(D, dtype=np.result_type(*B)))
+        if r0 is None:
+            r0 = np.eye(D, dtype=np.result_type(*B))
+        lam, r, gap_r = _fixed_point(push_left, r0)
         roots = [_root(r)]               # of the bonds 0, n-1, ..., 1
+        # the factors that make each tensor right-canonical. Its norm does
+        # not tell them where r has directions of no weight.
+        scales = []
         for x in B[:0:-1]:
             r = _push_left(r, x)
-            r *= len(r) / np.trace(r).real
+            scales.append(len(r) / np.trace(r).real)
+            r *= scales[-1]
             roots.append(_root(r))
+        scales = [1 / (lam * np.prod(scales))] + scales[::-1]
         roots = [roots[-k % n] for k in range(n)]
         B = [_gauge(roots[k][1], x, roots[(k + 1) % n][0])
              for k, x in enumerate(B)]
-        B = [x * (np.sqrt(x.shape[0]) / np.linalg.norm(x)) for x in B]
+        B = [np.sqrt(c) * x for c, x in zip(scales, B)]
         # l[ket, bra] = sum_k conj(..): the squared Schmidt values
         X = roots[0][0]
         l = X.T @ np.diag(self.s[0]**2) @ X.conj()
@@ -592,9 +888,15 @@ class State:
         self.gap = min(self.gap, gap_r, gap_l)
 
     def step(self, gates, n, cutoff, maxdim, unitary):
-        """n steps of the splitting."""
+        """n steps of the splitting, with the gates of Couplings.gates."""
         last = len(SPLITTING) - 1
         for r in range(n):
+            if not isinstance(gates[0], dict):
+                for bond, gate, swap in gates:
+                    self.apply(bond, gate, cutoff, maxdim, swap)
+                if not unitary:
+                    self.canonicalize()
+                continue
             for k, (first, share) in enumerate(SPLITTING):
                 if unitary and n > 1:      # merge the ends of two steps
                     if k == 0 and r > 0:
@@ -605,17 +907,6 @@ class State:
                     self.apply(bond, gates[bond][share], cutoff, maxdim)
             if not unitary:
                 self.canonicalize()
-
-    def energy(self, couplings):
-        """The energy of `couplings` per site."""
-        value, n = 0.0, len(self.B)
-        for k, h in enumerate(couplings.gate_h):
-            C = np.tensordot(self.B[k], self.B[(k + 1) % n], axes=([3], [0]))
-            C = np.moveaxis(C, 3, 2)                  # a i j q p c
-            C = C * self.s[k].reshape(-1, 1, 1, 1, 1, 1)
-            C = np.moveaxis(C, 0, 2).reshape(len(h), -1)
-            value += np.sum((h.T @ C) * C.conj()) / np.sum(np.abs(C)**2)
-        return complex(value / self.blocks.n_sites)
 
     def expectation(self, first, mats):
         """<M_0 M_1 ...> of block matrices on consecutive blocks from the
@@ -666,6 +957,97 @@ class Observable:
                     for coef, first, mats in self.terms), 0j) / self.cells
 
 
+# The sum of a structure factor ends where the connected correlator is this
+# small against its value on one site, or at this distance.
+SUM_TOL = 1e-12
+# It also ends where, below this, the correlator has not decayed for 20
+# periods: this is the error of the solved state and no correlation.
+SUM_FLOOR = 1e-8
+SUM_SITES = 100000
+
+
+def structure_factor(state, name, qs):
+    """(S(q), converged) of the operator `name` of the sites, for the q of
+    `qs` in radians per site, on a state with blocks of one site:
+
+        S(q) = 1/L sum_{ij} e^{i q (j-i)} (<A_i^dagger A_j> - <A_i>^* <A_j>)
+
+    with the Jordan-Wigner string between two fermionic operators. The sum
+    over the distance runs until the correlator has decayed."""
+    blocks, n = state.blocks, state.blocks.n
+    kinds = [blocks.sites_uc.site_type(p % blocks.n_uc + 1) for p in range(n)]
+    A = [np.asarray(t.matrix(name), dtype=complex) for t in kinds]
+    ferm = is_fermionic(name)
+    F = [np.asarray(t.matrix("F")) if ferm else None for t in kinds]
+    means = [0.0 if ferm else state.expectation(k, [A[k]]) for k in range(n)]
+    qs = np.asarray(qs, dtype=float)
+    S, converged = np.zeros(len(qs)), True
+    rho = [np.diag(x**2).astype(complex) for x in state.s]
+    for p in range(blocks.n_uc):
+        adj = A[p].conj().T                  # M[in, out] of the adjoint
+        on_site = np.real(state.expectation(p, [A[p] @ adj])
+                          - abs(means[p])**2)
+        S += on_site
+        x = _push_right(rho[p], state.B[p], M=F[p] @ adj if ferm else adj)
+        small, r, past = 0, 0, []
+        scale = max(abs(on_site), np.linalg.norm(A[p])**2 * 1e-3, 1e-300)
+        while small < n:                     # a whole period below the bound
+            r += 1
+            k = (p + r) % n
+            if not ferm:
+                x = x - np.trace(x) * rho[k]
+            c = np.trace(_push_right(x, state.B[k], M=A[k]))
+            S += 2.0 * np.real(np.exp(1j * qs * r) * c)
+            size = np.linalg.norm(x) / scale
+            small = small + 1 if size < SUM_TOL else 0
+            if k == p:
+                past.append(size)
+                if len(past) > 20 and SUM_FLOOR > size > 0.9 * past[-21]:
+                    break
+            if r >= SUM_SITES:
+                converged = False
+                break
+            x = _push_right(x, state.B[k], M=F[k])
+    return S / blocks.n_uc, converged
+
+
+def counting(state, projectors, first, n):
+    """{value: probability} of the sum of one operator per site over the n
+    sites from `first` on, on a state with blocks of one site, with
+    `projectors[p]` the list of (eigenvalue, projector) of site p of the
+    cell."""
+    parts = {0.0: np.diag(state.s[first]**2).astype(complex)}
+    for j in range(first, first + n):
+        out = {}
+        for m, x in parts.items():
+            for value, P in projectors[j % state.blocks.n_uc]:
+                y = _push_right(x, state.B[j % len(state.B)], M=P)
+                key = round(m + value, 8) + 0.0
+                out[key] = out[key] + y if key in out else y
+        parts = out
+    return {m: float(np.trace(x).real) for m, x in parts.items()}
+
+
+def density_matrix(state, first, n):
+    """<a|rho|b> of the n blocks from the block `first` on, the state of the
+    first one the slowest index."""
+    x = np.diag(state.s[first]).astype(complex)[:, None, None, :]
+    for i in range(n):                       # left, a, ancillas, right
+        x = np.tensordot(x, state.B[(first + i) % len(state.B)],
+                         axes=([3], [0]))    # left, a, y, i, q, right
+        l, a, y, d, q, D = x.shape
+        x = x.transpose(0, 2, 4, 1, 3, 5).reshape(l * y * q, a * d, D)
+        # the left bond and the ancillas of the sites so far as one index,
+        # cut to its rank
+        m = x.reshape(len(x), -1)
+        if m.shape[0] > m.shape[1]:
+            m = np.linalg.qr(m, mode="r")
+        x = m.reshape(1, m.shape[0], a * d, D).transpose(0, 2, 1, 3)
+    x = x[0].reshape(x.shape[1], -1)
+    rho = x @ x.conj().T
+    return rho / np.trace(rho).real
+
+
 def overlap_per_period(state, start, parity=None):
     """The largest |eigenvalue| of the mixed transfer matrix of two states
     over the period: |<start|state>| per period. With `parity`, the diagonal
@@ -697,3 +1079,27 @@ def overlap_per_period(state, start, parity=None):
     if parity is not None:
         value = max(value, radius(parity))
     return value
+
+
+def lowest_state(couplings, maxdim, cutoff, tol, max_steps):
+    """(state, energy per site, change, converged): the state that
+    exp(-tau H) leaves at large tau from a random one. For any H, Hermitian
+    or not, it is the right eigenstate with the lowest real part of the
+    energy. The energy is <psi|H|psi> per site, and `change` is how much it
+    moved in the last third of the evolution, which ends when this is below
+    `tol` in units of the largest term of H."""
+    state = State.random(couplings.blocks, min(4, maxdim))
+    unit = max(couplings.spread, 1e-300)
+    gates = couplings.gates(-MAX_ANGLE / unit)
+    done, chunk, energy = 0, 10, None
+    while True:
+        state.discarded = 0.0
+        state.step(gates, chunk, cutoff, maxdim, False)
+        done += chunk
+        last, energy = energy, couplings.energy(state)
+        change = np.inf if last is None else abs(energy - last)
+        if change <= tol * unit or done >= max_steps:
+            break
+        chunk = max(10, min(done // 2, max_steps - done))
+    state.discarded /= chunk
+    return state, energy, change, bool(change <= tol * unit)

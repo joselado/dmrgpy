@@ -243,3 +243,7 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
 - `get_krylov_spectrum()`
   ([Spectrum from time evolution](open-systems.md#spectrum-from-time-evolution)):
   several complex levels of smallest real part at once.
+- `gs_energy()` of an [infinite chain](infinite-chains.md): the complex
+  energy per site of the right state of smallest real part, from imaginary
+  time. The static averages, the entanglement and `evolve_and_measure` read
+  this state.

@@ -374,8 +374,15 @@ backends and both `gs_method`s, since `_itebd_state` reads the stored ground
 state as arrays. `Blocks` cuts the chain into blocks of w sites, with w the
 smallest number for which every coupling lies on two neighboring blocks
 (`blocks_fit`), at most its reach in sites. H is then a sum of matrices on
-such pairs (`Couplings`), and a block of more than 64 states is
-refused. The size of the unit cell does not enter. `State` is a period of an
+such pairs (`Couplings`). Where these blocks have more than 16 states
+(`NEAR_BLOCK_DIM`), the blocks are the smallest ones for which a term acts on
+at most two of them, at any distance (`blocks_for`), and a gate on two distant
+blocks is applied after one of them was moved next to the other by swaps
+(`Couplings._swap_steps`). The swap carries the sign of two exchanged fermions,
+which replaces the Jordan-Wigner string, and moves the ancilla with its block. The
+step is then the composition of one product over all pairs with the same
+product in reversed order, with the shares `COMPOSITION` that S6 gives. The
+size of the unit cell does not enter. `State` is a period of an
 even number of blocks that holds whole cells, in right-canonical form with
 Schmidt values, updated as Hastings does. A step is the
 fourth-order splitting S6 of Blanes and Moan. A gate that is not unitary, in
@@ -385,6 +392,26 @@ transfer matrix. A thermal state is the purified identity, each block with
 its copy as an ancilla index that no gate touches, so the Jordan-Wigner
 strings stay on the physical index alone. The checks of a run are the dropped
 weight, which warns above `QUENCH_DISCARDED`, and the energy drift.
+
+**Non-Hermitian Hamiltonians.** VUMPS and iDMRG solve Hermitian local
+problems, so `set_hamiltonian` tests the Hermiticity of the sum over all the
+cells with random product states (`itebd.is_hermitian`), and `gs_energy` of a
+non-Hermitian H evolves a random state in imaginary time instead
+(`itebd.lowest_state`). The result is an `itebd.State` (`_evolved_state`), which
+the static readers take through the code of the thermal state.
+
+**Superpositions of ordered states (`pyitensor/branches.py`).** iDMRG in an
+ordered phase converges to a superposition of the ordered states. Its transfer
+matrix has one eigenvalue equal to 1 per state, up to 1e-9 or less, so an
+eigensolver has no unique answer. The fixed points of its cell therefore come
+from products of the transfer matrix with the Schmidt weights of the state
+(`idmrg._guided_fixed_point`, `Chain::ic_guided_fixed_point`), which keep the
+weight of each ordered state. `branches.split` finds the ordered states: the
+left fixed points of a left-canonical cell are the matrices that commute with
+all its tensors, so the eigenspaces of a random Hermitian one are the blocks of the
+bond space. `summps` goes the other way and writes the ordered states of two
+chains as the blocks of one cell (`branches.join`), in mixed gauge for VUMPS, so
+the ordinary readers of both backends take it.
 
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`
@@ -2640,6 +2667,9 @@ up to the convergence of the iDMRG state. The vacuum branch is kept for
 what the convergence and the truncation leave. A ket that ends at the
 window edge is closed with $Y$ ($YY=\rho_R$). The tests are in
 `tests/test_audit_2026_12_23_window.py`.
+In a converged state the amplitude after $n$ steps is the $n$-th power of the
+one after a step, so the Python kernels stop this branch after two steps where
+these show it (`VACUUM_TOL`).
 
 `Infinite_Many_Body_Chain.td_dynamical_correlator` (`infinitechain.py`)
 wires this up as the public API, mirroring `kpm_finite`'s own docstring

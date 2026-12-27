@@ -4,11 +4,8 @@
   and never refined it, so a band whose minimum lies between two grid
   points came back too high by the grid (6.2e-3, 6.6% of the gap, below).
   It now refines the grid minimum with a bounded scalar minimization.
-- summps of two normalized states is the cat state of the capability row
-  infinite.cat_state, "no" on every backend, so it raises
-  capabilities.REFUSAL (NotImplementedError); v3 and "python" raised the
-  RuntimeError of the degenerate transfer matrix, julia_live already
-  NotImplementedError.
+- summps on julia_live refuses with capabilities.REFUSAL. The sum itself, on
+  "python" and v3, is in test_holes_2026_12_27_infinite.py since 2026-12-27.
 """
 import warnings
 
@@ -74,15 +71,6 @@ def _tfim(g, backend, gs_method):
     ic.set_hamiltonian(-4.0 * ic.SxC[0] * ic.SxR[0] - 2.0 * g * ic.SzC[0])
     ic.gs_energy()
     return ic
-
-
-@pytest.mark.parametrize("backend,gs_method", [
-    ("python", "vumps"), ("python", "idmrg")])
-def test_summps_of_two_normalized_states_is_the_refusal(backend, gs_method):
-    assert capabilities.status("infinite.cat_state", backend) == capabilities.NO
-    a, b = _tfim(1.5, backend, gs_method), _tfim(2.0, backend, gs_method)
-    with pytest.raises(capabilities.REFUSAL):
-        a.summps(b)
 
 
 def test_summps_on_julia_live_is_the_same_refusal():

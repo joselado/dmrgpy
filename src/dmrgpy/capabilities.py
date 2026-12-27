@@ -137,7 +137,7 @@ _ROWS_BEFORE_GATE = (
     Capability("infinite.local_gap", 1, _NO_JULIA),
     Capability("infinite.dynamical_correlator", 1, _NO_JULIA),
     Capability("infinite.window_dynamics", 1, _NO_JULIA),
-    Capability("infinite.cat_state", 1, (_N, _N, _N)),
+    Capability("infinite.cat_state", 1, _NO_JULIA),
     Capability("infinite.imps_sum", 1, _NO_JULIA),
     Capability("infinite.apply_mpo", 1, _NO_JULIA),
     # 2. Expectation values, static correlators, entanglement
@@ -264,6 +264,24 @@ _ROWS_SINCE_GATE = (
                      "test_aklt_entanglement_and_correlation_length",
                      "tests/test_infinite_readers.py::"
                      "test_cuts_and_profile_of_a_cell_against_a_long_chain")),
+    # 1. The static structure factor, the density matrix and the counting
+    # statistics of several sites, and the chemical potential of a filling
+    # (2026-12-27).
+    Capability("infinite.structure_factor", 1, _NO_JULIA,
+               gate=("tests/test_holes_2026_12_27_infinite.py::"
+                     "test_structure_factor_and_density_matrix",
+                     "tests/test_holes_2026_12_27_infinite.py::"
+                     "test_superposition_of_ordered_states")),
+    Capability("infinite.filling", 1, _NO_JULIA,
+               gate=("tests/test_holes_2026_12_27_infinite.py::"
+                     "test_filling_of_a_chain",)),
+    # 1. The right state of lowest real part of a non-Hermitian infinite
+    # chain by imaginary time, and its static readers (2026-12-27).
+    Capability("infinite.non_hermitian", 1, _NO_JULIA,
+               gate=("tests/test_holes_2026_12_27_infinite.py::"
+                     "test_non_hermitian_ising_chain",
+                     "tests/test_holes_2026_12_27_infinite.py::"
+                     "test_non_hermitian_fermions_are_those_of_a_ring")),
     # 1. Thermal averages of an infinite chain: vev(T=), correlator(T=), by
     # a purified state cooled with the gates of pyitensor/itebd.py
     # (2026-12-25).
@@ -356,6 +374,11 @@ _ROWS_SINCE_GATE = (
                      "test_python_matches_v3_at_larger_size",
                      "tests/test_biorthogonal_evolution.py::"
                      "test_paper_long_range_ising_matches_exact")),
+    # 1. The one-particle spectral function of an infinite chain, from the
+    # window correlators of a particle and of a hole (2026-12-27).
+    Capability("infinite.spectral_function", 1, _NO_JULIA,
+               gate=("tests/test_holes_2026_12_27_infinite.py::"
+                     "test_spectral_function_of_a_two_site_cell",)),
     # 3. Global quench of an infinite chain by iTEBD
     # (Infinite_Many_Body_Chain.evolve_and_measure, pyitensor/itebd.py),
     # from the ground state or a thermal state (2026-12-25).

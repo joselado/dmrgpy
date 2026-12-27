@@ -7976,3 +7976,34 @@ the spin does not reach.
   when the curve moves by more than 0.05 of its peak. A free dimer on two metals
   was 0.33 of its peak off at `keep=1000` without a warning. The curves are the
   same.
+
+## Compatibility holes, the night of 2026-12-27
+
+### Infinite chains
+
+- `get_correlation_length` of a superposition of ordered states, which iDMRG
+  gives in an ordered phase, is the longest one of these states, with a warning.
+  It was the distance of two degenerate eigenvalues, about 1e9 sites, or `inf`.
+- `vev`, `correlator`, `get_correlation_length`, `get_bond_entropy` and
+  `get_entanglement_spectrum` under `gs_method="idmrg"` in an ordered phase give
+  the means over the ordered states and warn. They raised RuntimeError for a
+  degenerate transfer matrix, on v3 and `"python"`.
+- `summps` of two infinite chains gives the superposition of the two states,
+  with `weights=`. It raised NotImplementedError.
+- `evolve_and_measure`, and the readers with `T=`, take couplings that
+  reach over any number of sites. A coupling over more than 64 states raised
+  NotImplementedError. A coupling that needs blocks of more than 16 states takes
+  another route, much faster and with a larger truncation at the same `maxm`: the
+  density of free fermions with random hoppings to the fifth neighbor is 3e-4 off
+  at `maxm=40` and T=2. It warns.
+- `gs_energy` and the static readers of a non-Hermitian Hamiltonian give the right
+  state of lowest real part of the energy per site, a complex number. VUMPS and
+  iDMRG took the Hamiltonian as a Hermitian one: the Ising chain in the complex
+  field 1.6+0.7i gave -1.630 (`"python"`) and -1.628 (v3) with a warning about the
+  convergence, and the energy is -1.732-0.640i. The excitations, the window
+  correlators and the algebra of such a chain raise NotImplementedError.
+- `td_dynamical_correlator` under `gs_method="idmrg"` runs in the topological phase of
+  a superconductor. It raised RuntimeError.
+- A thermal state whose two leading eigenvalues are equal to rounding keeps the
+  symmetry of the Hamiltonian. The average of an order parameter without a field
+  could come out as that of the ordered state (with a warning).

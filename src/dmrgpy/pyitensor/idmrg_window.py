@@ -1236,10 +1236,12 @@ class _IWEnv:
         # See idmrg._TransferChain.
         Es = _idmrg_mod._transfer_chain(self.cell, self.n_cell)
         left, right = getattr(result, "fixed_points", (None, None))
+        near_l, near_r = getattr(result, "window_fixed_point_guess",
+                                 (None, None))
         self.rho_after, _eta = _idmrg_mod._all_right_fixed_points(
-            Es, self.n_cell, known=right)
+            Es, self.n_cell, known=right, guess=near_r)
         self.l_before, _eta_l, _scales = _idmrg_mod._all_left_fixed_points(
-            Es, self.n_cell, known=left)
+            Es, self.n_cell, known=left, guess=near_l)
         self.Y, self.Y_pinv = _right_bond_matrix(
             self.rho_after[self.n_cell - 1])
         self._calibrations = {}
@@ -1574,8 +1576,11 @@ def snapshot_correlator(window_B, result, opname_A, x_values, center):
     n_uc = result.n_uc
     cell, n_cell = _window_cell(result)
     ferm = is_fermionic(opname_A)
-    out = {}
+    out = _inside_correlators(window_B, result, opname_A, [
+        x for x in x_values if 1 <= center + x <= n], center)
     for x in x_values:
+        if x in out:
+            continue
         pos = center + x
         lo, hi = min(1, pos), max(n, pos)
         bra_arrays = []
@@ -1621,6 +1626,45 @@ def snapshot_correlator(window_B, result, opname_A, x_values, center):
     return out
 
 
+def _inside_correlators(window_B, result, opname_A, xs, center):
+    """The values of `snapshot_correlator` at the sites `center+x` inside the
+    window, from one sweep over it from each side: the same contraction as
+    one chain per x, with the parts that the chains share formed once."""
+    if not xs:
+        return {}
+    env, n = _window_env(result), window_B.mps.length()
+    cell, n_cell = _window_cell(result)
+    sites = [result.sites_uc.site_type(i % result.n_uc + 1) for i in range(n)]
+    bra = [_idmrg_mod._to_array_lpr(cell[i % n_cell]).conj() for i in range(n)]
+    ket = [window_B.mps.A(i + 1).array for i in range(n)]
+    ferm, last = is_fermionic(opname_A), max(xs) + center - 1
+    first = min(xs) + center - 1
+
+    def push(l, i, M=None):                  # l[ket, bra]
+        x = np.tensordot(l, ket[i], axes=([0], [0]))      # bra, phys, ket
+        if M is not None:                    # <M^dag ..., on the bra side
+            x = np.tensordot(x, M, axes=([1], [0])).transpose(0, 2, 1)
+        return np.tensordot(x, bra[i], axes=([0, 1], [0, 1]))
+    right = {n: env.Y}                       # r[ket, bra]
+    for i in range(n - 1, first, -1):
+        x = np.tensordot(ket[i], right[i + 1], axes=([2], [0]))
+        right[i] = np.tensordot(x, bra[i], axes=([1, 2], [1, 2]))
+    scale = env.calibration(0, (n - 1) % n_cell, n)
+    out, l, wanted = {}, env.l_before[0], set(xs)
+    for i in range(last + 1):
+        x = i + 1 - center
+        if x in wanted:
+            out[x] = np.sum(push(l, i, sites[i].matrix(opname_A))
+                            * right[i + 1]) / scale
+        l = push(l, i, sites[i].matrix("F") if ferm else None)
+    return out
+
+
+# The vacuum branch of `dynamical_correlator_td` stops after two steps when
+# they show that its amplitude is known to this relative error at the end.
+VACUUM_TOL = 1e-6
+
+
 def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
                              cutoff, maxdim, niter=50, x_values=None,
                              connected=True, p_i=0):
@@ -1657,8 +1701,11 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
     `eshift` is the energy of the very state that is evolved, and the
     vacuum is stationary up to the convergence of the iDMRG state and the
     truncation of the steps. The branch is kept for those two, which it
-    removes to first order, at the cost of one more evolution of the same
-    window. A fermionic `B` evolves under the parity-conjugated left
+    removes to first order. In a converged state the amplitude after n
+    steps is the n-th power of that after one, up to the variance of the
+    energy times (n dt)^2/2. Two steps measure this difference, and where it
+    stays below `VACUUM_TOL` until the end the branch is not evolved
+    further, which halves the cost. A fermionic `B` evolves under the parity-conjugated left
     environment (`apply_local_operator`), the vacuum under the plain one:
     the factor to remove is the phase of the ground state under H, the
     one the bra carries, in both cases.
@@ -1770,18 +1817,28 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
 
     ts = np.array([it * dt for it in range(nt)])
     S = np.zeros((nt, len(xs)), dtype=complex)
+    vacuum = []
     for it in range(nt):
         snap = snapshot_correlator(window_B, result, opname_A, xs, center)
         # Divide by the vacuum amplitude <psi|psi(t)>, measured through the
         # very same contraction (same closure, same padding, same identity
         # calibration) -- then subtract the (static, drift-free) background.
-        vac = snapshot_correlator(window_vac, result, "Id", [0], center)[0]
+        if window_vac is None:
+            vac = vacuum[1]**it
+        else:
+            vac = snapshot_correlator(window_vac, result, "Id", [0],
+                                      center)[0]
+            vacuum.append(vac)
+            if it == 2 and (abs(vac - vacuum[1]**2) * nt**2 / 2
+                            < VACUUM_TOL * abs(vac)):
+                window_vac = None
         for ix, x in enumerate(xs):
             val = snap[x] / vac
             S[it, ix] = val - background[x] if connected else val
         if it < nt - 1:
             window_tdvp_step(window_B, dt, cutoff=cutoff, maxdim=maxdim, niter=niter, eshift=eshift)
-            window_tdvp_step(window_vac, dt, cutoff=cutoff, maxdim=maxdim, niter=niter, eshift=eshift)
+            if window_vac is not None:
+                window_tdvp_step(window_vac, dt, cutoff=cutoff, maxdim=maxdim, niter=niter, eshift=eshift)
     return ts, np.array(xs), S
 
 
