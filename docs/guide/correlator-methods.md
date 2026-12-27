@@ -188,7 +188,9 @@ The accuracy of every method also depends on the ground state itself, so
 
 ### EX, SECTOR and TASK
 
-- `nex` (EX and SECTOR): the number of states in the sum. With
+- `nex` (EX and SECTOR): the number of states in the sum. EX warns when
+  more than 0.1 of the weight is above the highest one and the frequencies
+  reach it. With
   `return_poles=True`, SECTOR returns `info["captured"]`, the fraction of
   the weight $\langle\mathrm{GS}|B^\dagger B|\mathrm{GS}\rangle$ that its
   states hold, without the elastic line

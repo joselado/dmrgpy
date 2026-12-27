@@ -625,7 +625,7 @@ def _ed_spaces(self, T, leaves):
 
 
 def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
-                       mode="DMRG", start=None):
+                       mode="DMRG", start=None, info=False):
     """(ts, <O(t)>) after a quench from a thermal state,
 
         <O(t)> = Tr[rho(0) e^{iht} O e^{-iht}], rho(0) = e^{-H/T}/Z,
@@ -656,6 +656,10 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     Os = list(operator) if many else [operator]
     if not Os:
         raise ValueError("evolve_and_measure: give at least one operator")
+    # an h(t) is a function of the time, taken at one time for the checks
+    drive = h if timedependent.driven_hamiltonian(h) else None
+    if drive is not None:
+        h = drive(0.5*dt)
     ops = [self.hamiltonian, self.hamiltonian if h is None else h]
     ops = [symbolic(x) for x in ops + Os + ([] if start is None else [start])]
     if any(x is None for x in ops):
@@ -670,27 +674,37 @@ def evolve_and_measure(self, operator=None, T=0., nt=1000, dt=1e-2, h=None,
     sectorpair.require_conserved(self, [h] + Os if A is None else [h],
                                  "evolve_and_measure: h= and operator="
                                  if A is None else "evolution_ABA: h=")
+    if drive is not None:
+        drive = timedependent._in_sector(self, drive, "evolve_and_measure: h=")
     if mode == "ED":
         from .edtk.timedependent import thermal_evolve_and_measure
         ed, full = _ed_spaces(self, T, A is not None and
                               sectorpair.changes_charge(self, (A, *Os)))
-        return thermal_evolve_and_measure(ed, h, Os if many else Os[0], T, nt,
-                                          dt, A=A, full=full)
-    X = doubled_operator(h)
+        out = thermal_evolve_and_measure(
+            ed, h if drive is None else drive, Os if many else Os[0], T, nt,
+            dt, A=A, full=full)
+        return out + (dict(timedependent.EXACT_EVOLUTION),) if info else out
+    X = Xt = doubled_operator(h)
+    if drive is not None:
+        def Xt(t):
+            return doubled_operator(multioperator.obj2MO(symbolic(drive(t))))
     if not self.is_hermitian(H):
-        return _nh_evolve_and_measure(self, X, Os, many, T, nt, dt, A)
+        return _nh_evolve_and_measure(self, X, Xt, Os, many, T, nt, dt, A,
+                                      info)
     chain, wf = _own_settings(self, *purified_state(self, T))
     if A is not None:
         wf = doubled_operator(A)*wf
     chain.set_hamiltonian(X)
     Os = [doubled_operator(O) for O in Os]
     return timedependent.evolve_and_measure_dmrg(
-        chain, operator=Os if many else Os[0], h=X, wf=wf, nt=nt, dt=dt)
+        chain, operator=Os if many else Os[0], h=Xt, wf=wf, nt=nt, dt=dt,
+        info=info)
 
 
-def _nh_evolve_and_measure(self, X, Os, many, T, nt, dt, A):
+def _nh_evolve_and_measure(self, X, Xt, Os, many, T, nt, dt, A, info):
     """evolve_and_measure from the thermal state of a non-Hermitian H, under
-    X = h of the doubled chain"""
+    Xt = h of the doubled chain, a function of the time for an h(t), whose
+    value at one time is X"""
     from . import timedependent
     chain, W, overlap = nh_pair(self, T)
     if A is not None:
@@ -698,13 +712,13 @@ def _nh_evolve_and_measure(self, X, Os, many, T, nt, dt, A):
     chain.set_hamiltonian(X)
     ops = [_on_pair(chain, O, "S-") for O in
            [doubled_operator(O) for O in Os] + [multioperator.obj2MO(1)]]
-    ts, out = timedependent.evolve_and_measure_dmrg(
-        chain, operator=ops, h=X, wf=W, nt=nt, dt=dt)
+    ts, out, cert = timedependent.evolve_and_measure_dmrg(
+        chain, operator=ops, h=Xt, wf=W, nt=nt, dt=dt, info=True)
     # the trace <L(t)|R(t)> is kept at its first value
     out = np.asarray(out)
     trace = 1.0 if A is None else out[0, -1]/overlap
     out = out[:, :-1]/out[:, -1:]*trace
-    return ts, (out if many else out[:, 0])
+    return (ts, out if many else out[:, 0]) + ((cert,) if info else ())
 
 
 def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):

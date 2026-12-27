@@ -209,6 +209,15 @@ def evolve_and_measure(ed, h, operator, T, nt, dt, A=None, full=None):
         rho = np.asarray(a @ rho)
         rho = np.asarray(a.conj() @ rho.T).T # rho A^dagger
     many = isinstance(operator, (list, tuple))
+    from ..timedependent import driven_hamiltonian
+    if driven_hamiltonian(h): # Tr[U^dagger O U rho] with U(t) from 1
+        from .timedependent import driven_series
+        one = np.eye(rho.shape[0], dtype=np.complex128)
+        out = driven_series(ed, h, [ed.MO2matrix(x) for x in (
+            operator if many else [operator])] + [one], rho, one, dt, int(nt))
+        n0 = np.trace(rho)
+        if abs(n0) > 0.: out = out/out[:, -1:]*n0
+        return dt*np.arange(int(nt)), (out[:, :-1] if many else out[:, 0])
     Os = [sparse.csr_matrix(ed.MO2matrix(x)).T
           for x in (operator if many else [operator])]
     hm = algebra.todense(ed.MO2matrix(h))

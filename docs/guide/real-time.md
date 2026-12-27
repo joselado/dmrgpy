@@ -39,18 +39,26 @@ The keywords are:
   (default 0.01). A smaller `dt` is more accurate.
 - `wf`: the initial state. Without it, the ground state of the chain is
   used.
-- `h`: the Hamiltonian of the evolution, if not the one of the chain.
+- `h`: the Hamiltonian of the evolution, if not the one of the chain. It
+  may be a function `h(t)`, see [Drives and ramps](#drives-and-ramps).
 - `T`: the temperature of the initial state (default 0). For $T>0$ the
   evolution starts from the thermal state $\rho=e^{-H/T}/Z$ of the
   Hamiltonian of the chain, and gives $\mathrm{Tr}[\rho\,O(t)]$. The
   Hamiltonian after the quench is then `h`.
 - `mode="ED"`: exact evolution, the reference for small chains.
 - `return_wf=True` (DMRG): also return the final state as a third output.
+- `info=True`: also return, as the last output, the estimated errors of the
+  final state.
 
 The accuracy of the DMRG evolution is set by `sc.maxm` and `dt`. The
 entanglement grows with time after a quench, so the bond dimension needed
 grows too. When the result stops agreeing with a larger `maxm`, the
-simulation has reached its maximum time.
+simulation has reached its maximum time. On `itensor_version=3` and
+`"python"` the first and the last step are repeated with half the time step,
+and with a larger bond dimension if the bonds are full. From this we estimate
+how far the final state is from the exact one, `step_error` for `dt` and
+`truncation_error` for `maxm`. A warning says which of the two to change
+when local observables can be off by about 0.01.
 
 The quench of a uniform chain can also be computed directly in the
 thermodynamic limit, with no reflections from the edges, see
@@ -79,6 +87,27 @@ $-\frac1\pi\arcsin(x/Jt)$ (dotted line).
     ```python title="plot.py"
     --8<-- "real-time_light_cone/plot.py"
     ```
+
+## Drives and ramps
+
+When the Hamiltonian depends on time, `h` is a function that returns it at
+the time $t$. The state follows $i\,\partial_t|\psi\rangle=H(t)|\psi\rangle$.
+A drive with an oscillating field and a slow ramp are written in the same
+way. Here a uniform field oscillates with frequency 2 along $x$, and we
+follow the magnetization of the Heisenberg chain:
+
+```python
+import numpy as np
+Mx = sum(sc.Sx)
+drive = lambda t: h1 + 0.5*np.cos(2*t)*Mx
+(ts, sz) = timedependent.evolve_and_measure(sc, operator=list(sc.Sz), h=drive,
+                                            nt=100, dt=0.05, wf=wf0)
+```
+
+Every step uses $H$ in the middle of the step, so the error goes as $dt^2$
+and `dt` has to be short compared with the period of the drive. With
+`mode="ED"` the steps are converged, and only the times of the output
+depend on `dt`.
 
 ## Local quench
 
@@ -146,13 +175,15 @@ faster than one `exponential` per time.
   and von Delft, [arXiv:2208.10972](https://arxiv.org/abs/2208.10972)), as in
   [One-site updates with bond expansion](solver.md#one-site-updates-with-bond-expansion).
   It also starts well from small bonds, and the bond keeps growing at
-  every step, so it follows a quench whose entanglement grows for long.
+  every step, so it follows a quench whose entanglement grows for long. In a
+  conserved sector on `itensor_version=3` the evolution takes `"TDVP"`, with
+  a warning.
 - `"TEBD"`: second-order Trotter evolution with two-site gates. Faster
   than TDVP, but only for nearest-neighbor Hamiltonians. A
   `Spinful_Fermionic_Chain_Native` Hubbard chain is nearest-neighbor, the
-  interleaved `Spinful_Fermionic_Chain` is not. `"AUTO"` takes `"TEBD"`
-  when the Hamiltonian is nearest-neighbor, and `"TDVP"` otherwise. In a
-  conserved sector take `"AUTO"`, which picks the one that works there.
+  interleaved `Spinful_Fermionic_Chain` is not. For a longer range the
+  evolution takes `"TDVP"` and gives a warning. `"AUTO"` makes the same
+  choice without a warning.
 - `"MPO"`: a second-order Taylor expansion of $e^{-iH\,dt}$ applied as an
   MPO. It is less accurate than TDVP at the same bond dimension. The
   exact evolution conserves the norm, and a warning appears when it

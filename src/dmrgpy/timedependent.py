@@ -1,6 +1,7 @@
 from __future__ import print_function
 from . import operatornames
 import warnings
+import functools
 import numpy as np
 from .multioperatortk.staticoperator import symbolic
 from . import multioperator
@@ -72,6 +73,27 @@ def check_tevol_method(self):
                 %(dict(self.conserved_sector),),RuntimeWarning,stacklevel=3)
 
 
+def without_cbe_in_a_sector(evolve):
+    """evolve(self,...) with "TDVP" in place of "TDVP_CBE", and a warning, in
+    a conserved sector of itensor_version=3, whose bond expansion has no
+    quantum numbers"""
+    @functools.wraps(evolve)
+    def out(self,*args,**kwargs):
+        if not (getattr(self,"conserved_sector",None) # not on an ED object
+                and self.itensor_version==3
+                and self.tevol_method=="TDVP_CBE"):
+            return evolve(self,*args,**kwargs)
+        from .taskdmrg import _caller_stacklevel
+        warnings.warn("tevol_method='TDVP_CBE' has no steps in a conserved "
+                "sector on itensor_version=3, so the evolution takes "
+                "tevol_method='TDVP'",RuntimeWarning,
+                stacklevel=_caller_stacklevel())
+        self.tevol_method = "TDVP"
+        try: return evolve(self,*args,**kwargs)
+        finally: self.tevol_method = "TDVP_CBE"
+    return out
+
+
 def _is_tebd_nn_error(exc):
     """True if `exc` is TEBD's own rejection of a non-nearest-neighbor
     Hamiltonian, as opposed to some other failure raised while attempting
@@ -80,21 +102,32 @@ def _is_tebd_nn_error(exc):
 
 
 def _tebd_or_tdvp(self,tebd_call,tdvp_call):
-    """Backs tevol_method="AUTO": try `tebd_call` (cheaper -- no per-step
-    Krylov/Lanczos, see tevol_method's docstring in manybodychain.py) and
-    transparently fall back to `tdvp_call` if the Hamiltonian turns out
-    not to be strictly nearest-neighbor. Both backends already do this
+    """Backs tevol_method="AUTO" and "TEBD": `tebd_call` (cheaper, no per-step
+    Krylov/Lanczos, see tevol_method's docstring in manybodychain.py), and
+    `tdvp_call` if the Hamiltonian turns out not to be strictly
+    nearest-neighbor. Both backends already do this
     check once, up front, before touching the wavefunction (see
     bond_hamiltonians() in pyitensor/tebd.py / mpscpp3/tebd.h), so retrying
     with TDVP here costs at most one discarded MPO build, not a discarded
     partial time evolution. The TEBD of itensor_version=3 has no gates on
-    quantum-number indices, so a conserved sector goes to TDVP there."""
-    if self.itensor_version==3 and self.conserved_sector: return tdvp_call()
+    quantum-number indices, so a conserved sector goes to TDVP there.
+    "AUTO" switches silently and "TEBD", asked for by name, with a warning."""
+    if self.itensor_version==3 and self.conserved_sector:
+        _warn_tebd_switch(self,"in a conserved sector on itensor_version=3")
+        return tdvp_call()
     try:
         return tebd_call()
     except (NotImplementedError,RuntimeError) as exc:
         if not _is_tebd_nn_error(exc): raise
+        _warn_tebd_switch(self,"with a coupling beyond first neighbors")
         return tdvp_call()
+
+
+def _warn_tebd_switch(self,reason):
+    if self.tevol_method!="TEBD": return
+    import warnings
+    warnings.warn("tevol_method='TEBD' has no gates %s, so the evolution "
+            "takes tevol_method='TDVP'" % reason,RuntimeWarning,stacklevel=6)
 
 
 def _solver(self,mode,wf=None):
@@ -123,11 +156,12 @@ def _real_step(dt):
 
 
 def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
-        **kwargs):
+        _check=True,**kwargs):
     """(ts, C): C(t) = <GS|A e^{i(H-E0)t} B|GS> for name=(A,B), or a string
     name with its sites i and j. In a conserved sector the pair may change the
     charge, as in evolution_ABA. nt and dt are forwarded to both modes, as in
-    evolve_and_measure.
+    evolve_and_measure. On v3 and "python" the state B|GS> at the last time is
+    checked as there, with the same warnings (_check_evolution).
 
     T>0 gives <A e^{iHt} B e^{-iHt}> in the thermal state of the chain
     (thermalmps.evolution_DC), what metts_dynamical_correlator() samples with
@@ -143,7 +177,14 @@ def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
     # get_dynamical_correlator() took the chain out of the sector
     if hasattr(self,"sites") and sectorpair.changes_charge(self,name):
         self = sectorpair.without_sector(self,mode)
-    if mode=="DMRG":  return evolution_dmrg_DC(self,name=name,**kwargs)
+    if mode=="DMRG":
+        self._quench_ends = None # the first and the last state of the run
+        out = evolution_dmrg_DC(self,name=name,**kwargs)
+        ends,self._quench_ends = self._quench_ends,None
+        if ends is not None and _check:
+            _check_evolution(self,self.hamiltonian,ends[0],ends[1],
+                             kwargs["nt"],kwargs["dt"],"evolution_DC")
+        return out
     if mode=="ED": 
         kwargs.pop("restart",None) # evolution_dmrg_DC, no effect there either
         unknown = sorted(set(kwargs)-{"nt","dt","wf0","e0"})
@@ -159,6 +200,7 @@ def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
 
 
 
+@without_cbe_in_a_sector
 def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     """
     Real-time quench dynamical correlator via the in-process pybind11
@@ -222,16 +264,11 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
     pyitensor/tebd.py's TEBDEvolver, itensor_version=3 via
     mpscpp3/tebd.h's bond_hamiltonians()/build_tebd_gates()/tebd_step(),
     a C++ port onto ITensor's own BondGate primitive), and only for a
-    strictly nearest-neighbor self.hamiltonian (both backends raise --
+    strictly nearest-neighbor self.hamiltonian (both sessions raise --
     NotImplementedError in Python, ITError in C++ -- for any term
-    spanning 3+ distinct sites; fall back to "TDVP" for longer-range
-    models). self.tevol_method="AUTO" makes that fallback automatic
-    (see _tebd_or_tdvp() above): try "TEBD" first, and transparently
-    retry as "TDVP" if it turns out self.hamiltonian isn't nearest-
-    neighbor, or if a conserved sector is set on itensor_version=3 --
-    "TEBD" itself stays a hard opt-in (it still raises) so a
-    caller who explicitly asked for it is told when its assumption
-    doesn't hold, rather than silently getting a different integrator.
+    spanning 3+ distinct sites). There, and in a conserved sector on
+    itensor_version=3, _tebd_or_tdvp() above takes "TDVP": with a warning
+    for "TEBD", silently for self.tevol_method="AUTO", which asks for it.
 
     fit_td is hardcoded False in the MPO fallback, not read from
     self.fit_td: the removed file-based backend wrote it to tasks.in under
@@ -280,11 +317,8 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
                 h_terms,A.to_terms(),B.to_terms(),
                 int(nt),dt)
         warn_session_rejections(self._session,"TDVP")
-    elif self.itensor_version in (3,"python") and self.tevol_method=="TEBD":
-        correlator,_wf = self._session.quench_tebd(
-                h_terms,A.to_terms(),B.to_terms(),
-                int(nt),dt)
-    elif self.itensor_version in (3,"python") and self.tevol_method=="AUTO":
+    elif self.itensor_version in (3,"python") and \
+            self.tevol_method in ("AUTO","TEBD"):
         correlator,_wf = _tebd_or_tdvp(self,
                 lambda: self._session.quench_tebd(
                     h_terms,A.to_terms(),B.to_terms(),
@@ -313,6 +347,9 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,restart=True,**kwargs):
         if self.is_hermitian(self.hamiltonian):
             _check_taylor_drift(self,
                     int(nt)*_taylor_step_drift(self,_wf,dt),dt)
+    if self.itensor_version in (3,"python"):
+        self._quench_ends = (self._session.apply_operator(A.to_terms(),
+                self.get_gs().cpp_handle),_wf)
     cs = np.array(correlator)
     ts = np.array([dt*ii for ii in range(nt)])
     return ts,cs.real-1j*cs.imag
@@ -366,6 +403,10 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     with h the chain's Hamiltonian unless given. For a non-Hermitian h the
     state keeps the norm of wf (not on itensor_version=2).
 
+    h may be a function h(t) that returns the Hamiltonian at the time t, for
+    a drive or a ramp. Every step then takes h in the middle of the step, on
+    DMRG (_evolve_driven); mode="ED" converges its steps.
+
     T>0 starts from the thermal state of the chain's Hamiltonian instead of
     wf (its ground state by default) and returns Tr[rho(0) O(t)]. The quench
     is then h=, since a chain in the thermal state of its own Hamiltonian
@@ -381,6 +422,11 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     operator may be a list of operators, for a profile along the chain: they
     are all measured along one evolution, and the values have the shape
     (nt, number of operators), as in evolve_imaginary_time_and_measure().
+
+    info=True also returns, last, the certificate of the evolution on DMRG:
+    estimates of how far the state at the last time is from the exact one
+    because of dt ("step_error") and of maxm ("truncation_error"), and
+    "converged". A call that is not converged warns (_check_evolution).
 
     On DMRG the chain setting tevol_method picks the integrator ("TDVP",
     the default, "TDVP_GSE", "TDVP_CBE", "TEBD", "AUTO" or "MPO", see
@@ -411,7 +457,9 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
     elif mode=="ED": 
         edobj = self.get_ED_obj() # get the ED object
         if h is None: h = self.hamiltonian
-        return tded.evolve_and_measure(edobj,h,nt=nt,dt=dt,**kwargs)
+        info = kwargs.pop("info",False)
+        out = tded.evolve_and_measure(edobj,h,nt=nt,dt=dt,**kwargs)
+        return out + (dict(EXACT_EVOLUTION),) if info else out
 
 
 
@@ -422,7 +470,7 @@ def evolve_and_measure(self,mode="DMRG",nt=1000,dt=1e-2,h=None,T=0.,**kwargs):
 TAYLOR_DRIFT = 1e-3
 
 
-def _check_taylor_drift(self,drift,dt):
+def _check_taylor_drift(self,drift,dt,stacklevel=4):
     """Warn when <psi|psi>, which a Hermitian H conserves, moves by more
     than TAYLOR_DRIFT under the MPO-Taylor steps"""
     if abs(drift) <= TAYLOR_DRIFT: return
@@ -433,7 +481,7 @@ def _check_taylor_drift(self,drift,dt):
             "above %.0e), so the result is off by about that much; use a "
             "smaller dt (now %.3g)%s, or raise maxm (now %s)"
             %(drift,TAYLOR_DRIFT,dt,other,self.maxm),
-            RuntimeWarning,stacklevel=4)
+            RuntimeWarning,stacklevel=stacklevel)
 
 
 def _taylor_step_drift(self,psi,dt):
@@ -763,7 +811,7 @@ def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route,one_site=None):
             continue
         n = start.stride(k,wf) # the steps up to the next look at the bonds
         if n is None: n = nt - k # and no expansion from here on
-        else: wf = start.expand(H,wf,stacklevel=5)
+        else: wf = start.expand(H,wf,stacklevel=6)
         n = min(n,nt-k)
         c,wf = run(wf,n)
         correlator += list(c)
@@ -857,8 +905,279 @@ def _python_tdvp_stepwise(self,h,dt,read):
     return loop
 
 
+def _evolve_session(self,h,wf,nt,dt,operator,read=None,return_wf=False):
+    """(values, final wf) of nt steps of the integrator of self.tevol_method
+    under h from the session state wf, with the operator measured before each
+    step, or read(wf) in its place"""
+    # two-site TDVP takes an expansion of the start when a term of h skips
+    # a site, see _evolve_with_start_expansion; the CBE loops of both
+    # sessions expand their own start by the same rule, since the "python"
+    # one strips its start at entry, and with it the zero-weight
+    # directions of an expansion made before the call (2026-12-18b audit)
+    kw_h = {} # v3 takes Arnoldi local steps for a non-Hermitian h, as
+    # "python" does; a proof on the terms saves it the test on the MPO
+    if self.itensor_version==3 and hasattr(h,"is_hermitian") \
+            and h.is_hermitian():
+        kw_h = {"hermitian":1}
+    def tdvp_run(start,n,k=0):
+        kw = dict(kw_h)
+        if self.itensor_version=="python": kw["keep_state"] = return_wf
+        return self._session.evolve_and_measure_tdvp(
+                h.to_terms(),operator.to_terms(),start,int(n),dt,**kw)
+    def cbe_run(start,n,k=0):
+        return self._session.evolve_and_measure_tdvp_cbe(
+                h.to_terms(),operator.to_terms(),start,int(n),dt)
+    Hop = []
+    def cbe_plain_step(start,n,k=0): # one step, with no expansion of the start
+        s = self._session
+        if not Hop: Hop.append(s.build_operator(h.to_terms()))
+        psi = s.tdvp_cbe_step(Hop[0],start,dt)
+        return None,s.scale_mps(psi,_mps_norm(s,start)/_mps_norm(s,psi))
+    def tebd_run(start,n,k=0):
+        return self._session.evolve_and_measure_tebd(
+                h.to_terms(),operator.to_terms(),start,int(n),dt)
+    # the step k of the whole run comes first
+    def gse_run(start,n,k=0,least=0):
+        return self._session.evolve_and_measure_tdvp_gse(
+                h.to_terms(),operator.to_terms(),start,int(n),dt,
+                max(self.tdvp_gse_sweeps-k,least),self.tdvp_gse_krylov_order,
+                self.tdvp_gse_cutoff,**kw_h)
+    def taylor_run(start,n,k=0):
+        return self._session.evolve_and_measure(
+                h.to_terms(),operator.to_terms(),start,int(n),dt,False)
+    many = read is not None
+    if many:
+        if self.itensor_version=="python":
+            tdvp_run = _python_tdvp_stepwise(self,h,dt,read)
+        else: tdvp_run = _stepwise(tdvp_run,read)
+        # the loop of CBE expands its own start, over START_GSE_STEPS steps
+        cbe_start = cbe_run
+        def cbe_step(start,n,k):
+            if k < START_GSE_STEPS: return cbe_start(start,n)
+            return cbe_plain_step(start,n)
+        cbe_run = _stepwise(cbe_step,read)
+        tebd_run = _stepwise(tebd_run,read)
+        gse_run = _stepwise(gse_run,read)
+        taylor_run = _stepwise(taylor_run,read)
+    if self.itensor_version in (3,"python") and self.tevol_method=="TDVP":
+        correlator,_wf = _evolve_with_start_expansion(self,h,wf,
+                nt,dt,tdvp_run,"TDVP",gse_run)
+    elif self.itensor_version in (3,"python") and \
+            self.tevol_method in ("AUTO","TEBD"):
+        correlator,_wf = _tebd_or_tdvp(self,
+                lambda: tebd_run(wf,nt),
+                lambda: _evolve_with_start_expansion(self,h,wf,
+                    nt,dt,tdvp_run,"TDVP",gse_run))
+    elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
+        psi = wf
+        if _takes_start_expansion(self,h) and int(nt) > 0 and \
+                StartExpansion(self,h,dt,"TDVP_CBE").closed(psi):
+            # step by step, since the loop of the session expands its start
+            # twice in every call and no more
+            if self.itensor_version=="python":
+                from .pyitensor.chain import _strip_bond_padding
+                psi = _strip_bond_padding(psi.copy())
+            sweep = read if many else _reader(self,[operator])
+            correlator,_wf = _evolve_with_start_expansion(self,h,psi,nt,dt,
+                    _stepwise(cbe_plain_step,sweep if many
+                              else lambda x: sweep(x)[0]),"TDVP_CBE",gse_run)
+        else: correlator,_wf = cbe_run(psi,nt)
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self._session,"TDVP_CBE")
+    elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
+        correlator,_wf = _evolve_expanding_inside(self,h,wf,nt,dt,
+                gse_run)
+        from .pyitensor.gse import warn_session_rejections
+        warn_session_rejections(self._session,"TDVP_GSE")
+    else:
+        correlator,_wf = taylor_run(wf,nt)
+        # nothing restores the norm in this loop, so it can be read off
+        n0 = _mps_norm(self._session,wf)
+        if n0 > 0.0 and self.is_hermitian(h):
+            _check_taylor_drift(self,
+                    (_mps_norm(self._session,_wf)/n0)**2-1.0,dt,5)
+    return correlator,_wf
+
+
+# The certificate of a real-time evolution (evolution_errors). The distance
+# between one step and two half steps is 3/4 of the error of the step for an
+# integrator of second order, and half of it for one of first order
+STEP_FACTOR = 2.
+# maxm of the step that shows what the truncation drops, over maxm
+WIDE_BOND = 1.25
+# The estimates above which an evolution warns. On random quenches of 8 sites
+# against ED a local observable was off by about 1e-2 there. The step one is
+# far above the error of the observables, since it adds the steps in phase
+STEP_TOL,TRUNCATION_TOL = 0.4,0.08
+# The estimate of _marked_truncation above which submode="TD" warns: on 30
+# chains of 8 and 10 sites against ED the curve was off by 0.7e-2 to 0.4 of its
+# peak above it, and by 1e-2 or less below but in one case (2.7e-2)
+SERIES_TRUNCATION_TOL = 0.02
+
+
+def _distance(session,a,b):
+    """|a - b| of two states of the session, normalized and at the best phase"""
+    n = _mps_norm(session,a)*_mps_norm(session,b)
+    if not n>0.: return 0.
+    return float(np.sqrt(2.*max(0.,1.-abs(session.overlap(a,b))/n)))
+
+
+def _truncation_step(self,evolve,psi,dt,one=None):
+    """What the truncation to maxm takes off the session state psi in one
+    step, from a step at WIDE_BOND*maxm, and 0 when no bond is full"""
+    s = self._session
+    if one is None: one = evolve(psi,1,dt)
+    if max([np.shape(a)[2] for a in s.mps_site_arrays(one)[:-1]],
+           default=1) < self.maxm: return 0.
+    maxm = self.maxm
+    try:
+        self.maxm = int(np.ceil(WIDE_BOND*maxm))
+        s.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+        return _distance(s,one,evolve(psi,1,dt))
+    finally:
+        self.maxm = maxm
+        s.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+
+
+def _marked_truncation(self,states,dt):
+    """The error of the states of a correlator after the time that the damping
+    leaves, from the truncation of the step taken at their mark"""
+    one = multioperator.identity()
+    def evolve(psi,n,d):
+        return _evolve_session(self,self.hamiltonian,psi,n,d,one)[1]
+    import warnings
+    with warnings.catch_warnings(): # those of the run were given already
+        warnings.simplefilter("ignore")
+        return max([np.sqrt(st.mark)*_truncation_step(self,evolve,st.seen,
+                        st.sign*dt) for st in states if st.seen is not None],
+                   default=0.)
+
+
+def _warn_series_truncation(self):
+    """Warn when _marked_truncation is above SERIES_TRUNCATION_TOL"""
+    cut = self._series_truncation
+    if not cut > SERIES_TRUNCATION_TOL: return
+    import warnings
+    from .taskdmrg import _caller_stacklevel
+    warnings.warn("submode='TD': the bond dimension maxm=%s cuts the evolved "
+            "states, by about %.1g before the broadening delta damps them, "
+            "and the curve can be off by as much of its peak. Raise maxm, or "
+            "take a larger delta"%(self.maxm,cut),RuntimeWarning,
+            stacklevel=_caller_stacklevel())
+
+
+def _step_errors(self,evolve,psi,dt):
+    """(e,w) of one step of dt from the session state psi, with
+    evolve(psi,n,dt) the state after n steps: e is the distance to two steps
+    of dt/2, and w what the truncation to maxm takes off the state, read from
+    a step at WIDE_BOND*maxm when a bond is full"""
+    s = self._session
+    one = evolve(psi,1,dt)
+    w = _truncation_step(self,evolve,psi,dt,one)
+    return _distance(s,one,evolve(psi,2,dt/2)),w
+
+
+def evolution_errors(self,h,start,final,nt,dt):
+    """(step, truncation): estimates of the distance of the state after nt
+    steps of dt under h to the exact one, from the time step and from the
+    bond dimension. The rate of each is read on the session states `start` and
+    `final`, the first and the last one, by _step_errors, and the errors of
+    the steps add up. Both are needed: on a product state a step of TDVP is off
+    since its bonds are closed, and once the bonds of a short chain hold the
+    whole space a step is exact. It takes three to five steps more for each
+    state. h may be an h(t)."""
+    one = multioperator.identity()
+    def rates(psi,t0):
+        def evolve(psi,n,d):
+            if driven_hamiltonian(h):
+                return _evolve_driven(self,lambda t: h(t0+t),psi,n,d,
+                                      lambda psi: None)[1]
+            return _evolve_session(self,h,psi,n,d,one)[1]
+        return _step_errors(self,evolve,psi,dt)
+    import warnings
+    nt = int(nt)
+    with warnings.catch_warnings(): # those of the run were given already
+        warnings.simplefilter("ignore")
+        a,b = rates(start,0.),rates(final,(nt-1)*dt)
+    return (STEP_FACTOR*nt*(a[0]+b[0])/2.,
+            np.sqrt(nt*(a[1]**2+b[1]**2)/2.))
+
+
+# the certificate of an evolution with no error of these two kinds
+EXACT_EVOLUTION = {"step_error":0.,"truncation_error":0.,"converged":True}
+
+
+def _check_evolution(self,h,start,final,nt,dt,caller):
+    """The certificate of an evolution of nt steps, evolution_errors as a dict
+    {"step_error","truncation_error","converged"}, with a warning that names
+    dt or maxm when one is above STEP_TOL or TRUNCATION_TOL."""
+    if int(nt) < 2 or dt==0: step,cut = 0.,0.
+    else: step,cut = evolution_errors(self,h,start,final,nt,dt)
+    info = {"step_error":step,"truncation_error":cut,
+            "converged":bool(step <= STEP_TOL and cut <= TRUNCATION_TOL)}
+    parts = []
+    # the steps of "MPO" have their own warning, _check_taylor_drift
+    if step > STEP_TOL and self.tevol_method!="MPO":
+        parts.append("the time step dt=%.3g by about %.1g at most, which a "
+                "smaller dt reduces"%(dt,step))
+    if cut > TRUNCATION_TOL:
+        parts.append("the bond dimension maxm=%s by about %.1g, which a "
+                "larger maxm reduces"%(self.maxm,cut))
+    if parts:
+        import warnings
+        from .taskdmrg import _caller_stacklevel
+        warnings.warn("%s: the state at the last time is off by the error of "
+                "%s"%(caller,", and by the one of ".join(parts)),
+                RuntimeWarning,stacklevel=_caller_stacklevel())
+    return info
+
+
+def driven_hamiltonian(h):
+    """Whether h= is a function of the time, h(t)"""
+    return callable(h) and not isinstance(h,multioperator.MultiOperator)
+
+
+def _evolve_driven(self,h,wf,nt,dt,read):
+    """(values, final wf) of nt steps under a Hamiltonian h(t) from the
+    session state wf, with read(wf) before each step. Step k is one step of
+    the integrator of self.tevol_method under h((k+1/2)dt), the midpoint rule,
+    whose error is of order dt^2 as that of the integrators."""
+    from .groundstate import coefficient_scale
+    values,norm0 = [],_mps_norm(self._session,wf)
+    st = _SplitState(wf,norm0,+1,None,[])
+    one = multioperator.identity()
+    for k in range(int(nt)):
+        values.append(read(st.psi))
+        hk = symbolic(h((k+0.5)*dt))
+        if multioperator.isnumber(hk) or coefficient_scale(hk)[0]==0.:
+            st.k += 1 # a constant changes the phase only
+            continue
+        if self.itensor_version in (3,"python") and \
+                self.tevol_method not in ("TEBD","MPO") \
+                and not (self.tevol_method=="AUTO" and not _skips_a_site(hk)) \
+                and self.is_hermitian(hk):
+            if _takes_start_expansion(self,hk):
+                start = _quench_expansion(self,hk,dt)
+                if st.start is None: # the first h that needs it
+                    start.low,start.next = start.closed(st.psi),k
+                else:
+                    start.low,start.next = st.start.low,st.start.next
+                    start.failed = st.start.failed
+                st.start = start
+            K = expansion_operator(self,hk,st.psi)
+            _split_stepper(self,K,dt,hk)(st)
+        else:
+            st.psi = _evolve_session(self,hk,st.psi,1,dt,one)[1]
+            st.k += 1
+    from .pyitensor.gse import warn_session_rejections
+    if self.itensor_version in (3,"python"):
+        warn_session_rejections(self._session,self.tevol_method)
+    return values,st.psi
+
+
+@without_cbe_in_a_sector
 def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
-        dt=1e-2,wf=None,return_wf=False):
+        dt=1e-2,wf=None,return_wf=False,info=False):
     """
     Real-time evolution + measurement via the in-process pybind11
     extension.
@@ -919,6 +1238,20 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         raise ValueError("evolve_and_measure: give at least one operator")
     if self.itensor_version=="julia_live":
         from .mpsjulialive import timedependent as tdjl
+        if info: raise NotImplementedError("evolve_and_measure: info=True "
+                "needs itensor_version=3 or \"python\", or mode=\"ED\"")
+        if driven_hamiltonian(h): # one step of each h(t) at a time
+            if wf is None: wf = self.get_gs()
+            ops = list(operator) if many else [operator]
+            values,psi = [],wf
+            for k in range(int(nt)):
+                values.append([psi.dot(self.toMPO(O)*psi) for O in ops])
+                psi = tdjl.evolve_and_measure_dmrg(self,nt=1,dt=dt,wf=psi,
+                        h=h((k+0.5)*dt),operator=multioperator.identity(),
+                        return_wf=True)[2]
+            values = np.array(values,dtype=np.complex128).reshape(-1,len(ops))
+            out = dt*np.arange(int(nt)),(values if many else values[:,0])
+            return out + (psi,) if return_wf else out
         if many:
             runs = [tdjl.evolve_and_measure_dmrg(self,operator=O,nt=nt,h=h,
                     dt=dt,wf=wf,return_wf=return_wf) for O in operator]
@@ -926,7 +1259,8 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         return tdjl.evolve_and_measure_dmrg(self,operator=operator,nt=nt,
                 h=h,dt=dt,wf=wf,return_wf=return_wf)
     if h is None: h = self.hamiltonian # Hamiltonian
-    h = symbolic(h)
+    driven = driven_hamiltonian(h)
+    if not driven: h = symbolic(h)
     if many: # the session loops measure the identity, and read() the list
         names = list(operator)
         read = _reader(self,[multioperator.obj2MO(symbolic(O))
@@ -951,104 +1285,45 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         out = dt*np.arange(int(nt)),np.zeros(
                 (int(nt),)+((len(names),) if many else ()),
                 dtype=np.complex128)
-        return out + (wf.copy(),) if return_wf else out
-    # two-site TDVP takes an expansion of the start when a term of h skips
-    # a site, see _evolve_with_start_expansion; the CBE loops of both
-    # sessions expand their own start by the same rule, since the "python"
-    # one strips its start at entry, and with it the zero-weight
-    # directions of an expansion made before the call (2026-12-18b audit)
-    # v3 takes Arnoldi local steps for a non-Hermitian h, as "python" does;
-    # a proof on the terms saves it the test on the MPO
-    kw_h = {}
-    if self.itensor_version==3 and hasattr(h,"is_hermitian") \
-            and h.is_hermitian():
-        kw_h = {"hermitian":1}
-    def tdvp_run(start,n,k=0):
-        kw = dict(kw_h)
-        if self.itensor_version=="python": kw["keep_state"] = return_wf
-        return self._session.evolve_and_measure_tdvp(
-                h.to_terms(),operator.to_terms(),start,int(n),dt,**kw)
-    def cbe_run(start,n,k=0):
-        return self._session.evolve_and_measure_tdvp_cbe(
-                h.to_terms(),operator.to_terms(),start,int(n),dt)
-    Hop = []
-    def cbe_plain_step(start,n,k=0): # one step, with no expansion of the start
-        s = self._session
-        if not Hop: Hop.append(s.build_operator(h.to_terms()))
-        psi = s.tdvp_cbe_step(Hop[0],start,dt)
-        return None,s.scale_mps(psi,_mps_norm(s,start)/_mps_norm(s,psi))
-    def tebd_run(start,n,k=0):
-        return self._session.evolve_and_measure_tebd(
-                h.to_terms(),operator.to_terms(),start,int(n),dt)
-    # the step k of the whole run comes first
-    def gse_run(start,n,k=0,least=0):
-        return self._session.evolve_and_measure_tdvp_gse(
-                h.to_terms(),operator.to_terms(),start,int(n),dt,
-                max(self.tdvp_gse_sweeps-k,least),self.tdvp_gse_krylov_order,
-                self.tdvp_gse_cutoff,**kw_h)
-    def taylor_run(start,n,k=0):
-        return self._session.evolve_and_measure(
-                h.to_terms(),operator.to_terms(),start,int(n),dt,False)
-    if many:
-        if self.itensor_version=="python":
-            tdvp_run = _python_tdvp_stepwise(self,h,dt,read)
-        else: tdvp_run = _stepwise(tdvp_run,read)
-        # the loop of CBE expands its own start, over START_GSE_STEPS steps
-        cbe_start = cbe_run
-        def cbe_step(start,n,k):
-            if k < START_GSE_STEPS: return cbe_start(start,n)
-            return cbe_plain_step(start,n)
-        cbe_run = _stepwise(cbe_step,read)
-        tebd_run = _stepwise(tebd_run,read)
-        gse_run = _stepwise(gse_run,read)
-        taylor_run = _stepwise(taylor_run,read)
-    if self.itensor_version in (3,"python") and self.tevol_method=="TDVP":
-        correlator,_wf = _evolve_with_start_expansion(self,h,wf.cpp_handle,
-                nt,dt,tdvp_run,"TDVP",gse_run)
-    elif self.itensor_version in (3,"python") and self.tevol_method=="TEBD":
-        correlator,_wf = tebd_run(wf.cpp_handle,nt)
-    elif self.itensor_version in (3,"python") and self.tevol_method=="AUTO":
-        correlator,_wf = _tebd_or_tdvp(self,
-                lambda: tebd_run(wf.cpp_handle,nt),
-                lambda: _evolve_with_start_expansion(self,h,wf.cpp_handle,
-                    nt,dt,tdvp_run,"TDVP",gse_run))
-    elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_CBE":
-        psi = wf.cpp_handle
-        if _takes_start_expansion(self,h) and int(nt) > 0 and \
-                StartExpansion(self,h,dt,"TDVP_CBE").closed(psi):
-            # step by step, since the loop of the session expands its start
-            # twice in every call and no more
-            if self.itensor_version=="python":
-                from .pyitensor.chain import _strip_bond_padding
-                psi = _strip_bond_padding(psi.copy())
-            sweep = read if many else _reader(self,[operator])
-            correlator,_wf = _evolve_with_start_expansion(self,h,psi,nt,dt,
-                    _stepwise(cbe_plain_step,sweep if many
-                              else lambda x: sweep(x)[0]),"TDVP_CBE",gse_run)
-        else: correlator,_wf = cbe_run(psi,nt)
-        from .pyitensor.gse import warn_session_rejections
-        warn_session_rejections(self._session,"TDVP_CBE")
-    elif self.itensor_version in (3,"python") and self.tevol_method=="TDVP_GSE":
-        correlator,_wf = _evolve_expanding_inside(self,h,wf.cpp_handle,nt,dt,
-                gse_run)
-        from .pyitensor.gse import warn_session_rejections
-        warn_session_rejections(self._session,"TDVP_GSE")
+        if return_wf: out += (wf.copy(),)
+        if info: out += (dict(EXACT_EVOLUTION),)
+        return out
+    if driven:
+        correlator,_wf = _evolve_driven(self,h,wf.cpp_handle,nt,dt,
+                read if many else _reader(self,[operator]))
+        if not many: correlator = [x[0] for x in correlator]
     else:
-        correlator,_wf = taylor_run(wf.cpp_handle,nt)
-        # nothing restores the norm in this loop, so it can be read off
-        n0 = _mps_norm(self._session,wf.cpp_handle)
-        if n0 > 0.0 and self.is_hermitian(h):
-            _check_taylor_drift(self,
-                    (_mps_norm(self._session,_wf)/n0)**2-1.0,dt)
+        correlator,_wf = _evolve_session(self,h,wf.cpp_handle,nt,dt,operator,
+                read if many else None,return_wf)
     # <psi(t)|O|psi(t)> as measured, not conjugated: see the docstring for
     # why evolution_dmrg_DC conjugates and this does not
     cs = np.array(correlator)
     ts = np.array([dt*ii for ii in range(int(nt))])
+    out = (ts,cs)
     if return_wf:
         from . import mps as mpsmod
-        wf_final = mpsmod.MPS(self,cpp_handle=_wf).copy()
-        return ts,cs,wf_final
-    return ts,cs
+        out += (mpsmod.MPS(self,cpp_handle=_wf).copy(),)
+    if self.itensor_version in (3,"python"):
+        check = _check_evolution(self,h,wf.cpp_handle,_wf,nt,dt,
+                                 "real-time evolution")
+        if info: out += (check,)
+    elif info: raise NotImplementedError("evolve_and_measure: info=True needs "
+            "itensor_version=3 or \"python\", or mode=\"ED\"")
+    return out
+
+
+def _in_sector(self,h,what):
+    """h, refused when it leaves the conserved sector of the chain; an h(t)
+    is checked at every time"""
+    from . import sectorpair
+    if not driven_hamiltonian(h):
+        sectorpair.require_conserved(self,(h,),what)
+        return h
+    def checked(t):
+        ht = h(t)
+        sectorpair.require_conserved(self,(ht,),what)
+        return ht
+    return checked
 
 
 def _norm_of_state(wf):
@@ -1074,6 +1349,7 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
     if B is None: B = multioperator.identity()
     dt = _real_step(dt)
     if multioperator.isnumber(B): B = multioperator.obj2MO(B)
+    if multioperator.isnumber(A): A = multioperator.obj2MO(A)
     if T!=0.:
         if wf is not None:
             raise ValueError("evolution_ABA: wf= and T>0 exclude each other")
@@ -1089,7 +1365,7 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
     if sectorpair.changes_charge(self,(A,)+Bs):
         # the same state on a copy without the sector
         if h is None: h = self.hamiltonian
-        sectorpair.require_conserved(self,(h,),"evolution_ABA: h=")
+        h = _in_sector(self,h,"evolution_ABA: h=")
         norm = 1. if wf is None else _norm_of_state(wf)
         self = sectorpair.without_sector(self,mode,wf0=wf)
         # the copy holds the unit vector, and the result has the norm of wf
@@ -1102,8 +1378,10 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
     elif mode=="ED":
         edobj = self.get_ED_obj() # get the ED object
         if h is None: h = self.hamiltonian
-        return tded.evolution_ABA(edobj,h=h,A=A,B=B,wf=wf,nt=nt,dt=dt,
+        info = kwargs.pop("info",False)
+        out = tded.evolution_ABA(edobj,h=h,A=A,B=B,wf=wf,nt=nt,dt=dt,
                 **kwargs)
+        return out + (dict(EXACT_EVOLUTION),) if info else out
 
 
 
@@ -1266,6 +1544,7 @@ class _SplitState(object):
         self.psi,self.norm0,self.sign,self.start = psi,norm0,sign,start
         self.k = 0
         self.thin = False # whether its steps are one-site ones now
+        self.mark,self.seen = None,None # the step whose state is kept, and it
         self.bras = bras
         self.envs = {"bras":bras}
 
@@ -1359,6 +1638,7 @@ def _split_stepper(self,Hop,dt,h):
         return s.global_subspace_expand(Hop,psi,order,cutoff,maxdim,**kw)
     def advance(st):
         psi = st.psi
+        if st.k==st.mark: st.seen = psi
         d = st.sign*dt
         gse = method=="TDVP_GSE"
         if st.start is not None and not gse:
@@ -1428,12 +1708,13 @@ def _quench_expanding(self,A,B,nt,dt):
     for k in range(nt):
         out[k] = s.overlap(bra,st.psi)
         if k + 1 < nt: advance(st)
+    self._quench_ends = (psi,st.psi)
     from .pyitensor.gse import warn_session_rejections
     warn_session_rejections(s,self.tevol_method)
     return out
 
 
-def split_series(self,pair,nt,dt,need_adjoint):
+def split_series(self,pair,nt,dt,need_adjoint,delta=None):
     """The time series submode="TD" transforms, by the split evolution.
 
     Returns [(ts,cs)] for the pair (A,B), and [(ts,cs),(ts,cs_adj)] with
@@ -1490,7 +1771,9 @@ def split_series(self,pair,nt,dt,need_adjoint):
     nt = int(nt)
     ts = np.array([dt*k for k in range(nt)])
     with sketch_stream(self):
-        S,Sa = _split_loop(self,pair,nt,dt,need_adjoint,canonical)
+        S,Sa = _split_loop(self,pair,nt,dt,need_adjoint,canonical,
+                None if delta is None else int(0.5/(abs(delta*dt))))
+    if delta is not None: _warn_series_truncation(self)
     # v3 counts the expansions its certificate refused; "python" warns
     # inside the expansion
     warn_session_rejections(s,"TDVP" if self.tevol_method=="AUTO"
@@ -1500,7 +1783,7 @@ def split_series(self,pair,nt,dt,need_adjoint):
     return out
 
 
-def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
+def _split_loop(self,pair,nt,dt,need_adjoint,canonical,mark=None):
     """(S, S_adj) of split_series, the second zero when not need_adjoint"""
     s = self._session
     h = self.hamiltonian
@@ -1530,12 +1813,20 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
     def state(psi,norm0,sign):
         start = _quench_expansion(self,h,dt) if (takes and
                 _below_full_bonds(self,psi)) else None
-        return _SplitState(psi,norm0,sign,start,[y0,x0])
+        st = _SplitState(psi,norm0,sign,start,[y0,x0])
+        if mark is not None: st.mark = max(1,min(mark,K//2-1))
+        states.append(st)
+        return st
     py = px = None
     if canonical.conjugation_sign(h)==1:
         py = _conjugation_phase(s,y0)
         px = py if x0 is y0 else _conjugation_phase(s,x0)
     K = nt - 1 # the last index
+    states = []
+    def done():
+        if mark is not None:
+            self._series_truncation = _marked_truncation(self,states,dt)
+        return S,Sa
     fwd = state(y0,ny,+1)
     if py is not None and px is not None and not need_adjoint:
         # one state: S(t_a + t_b) = e^{-2ia} y_a^T y_b
@@ -1546,7 +1837,7 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
             if 2*m + 1 <= K:
                 advance(fwd)
                 S[2*m+1] = c*s.overlap(ky,fwd.psi)
-        return S,Sa
+        return done()
     bwd = state(x0,nx,-1)
     if py is not None and px is not None:
         # two states; the adjoint pair from their conjugates
@@ -1560,7 +1851,7 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
                 advance(bwd)
                 S[2*m+1] = s.overlap(x,fwd.psi)
                 Sa[2*m+1] = p*s.overlap(bwd.psi,y)
-        return S,Sa
+        return done()
     # two states for the pair, and two more for the adjoint pair
     legs = [(fwd,bwd,S)]
     if need_adjoint:
@@ -1573,10 +1864,10 @@ def _split_loop(self,pair,nt,dt,need_adjoint,canonical):
                 advance(f)
                 T[2*m+1] = s.overlap(b.psi,f.psi)
                 if 2*m + 2 <= K: advance(b)
-    return S,Sa
+    return done()
 
 
-def _split_series_for(self,name,i,j,nt,dt,kwargs):
+def _split_series_for(self,name,i,j,nt,dt,kwargs,delta=None):
     """split_series for the name= of dynamical_correlator, resolved as
     lehmann_density_from_one_sided resolves it, with evolution_dmrg_DC's
     checks: a misspelled keyword raises TypeError in str2MO, and so does a
@@ -1588,7 +1879,7 @@ def _split_series_for(self,name,i,j,nt,dt,kwargs):
     pair = operatornames.str2MO(self,name,i=i,j=j)
     pair = operatornames.str2MO(self,pair,
             require_symbolic_for="submode='TD'",**kw)
-    return split_series(self,pair,nt,dt,not _pair_is_self_adjoint(pair))
+    return split_series(self,pair,nt,dt,not _pair_is_self_adjoint(pair),delta)
 
 
 # The time step of submode="TD" and "TDZ" when the caller gives none: the
@@ -1785,11 +2076,12 @@ def time_step(self,name,i,j,dt,submode,delta=None,integrator="TDVP",
     return dt,reach
 
 
+@without_cbe_in_a_sector
 def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
         nt=None,factor=1,delta=5e-2,damping_periods=6,damping="exp",
         predict=True,lp_order=None,lp_extend_factor=10,
         lp_fit_start_fraction=0.5,lp_max_pole_radius=1.0,split=None,
-        **kwargs):
+        _series=None,**kwargs):
     """
     Compute a dynamical correlator from real-time evolution + Fourier
     transform (submode="TD", TDVP-backed for itensor_version=3).
@@ -1878,6 +2170,9 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     Hubbard chain at small maxm (maxm 8 on 6 orbitals, 16 on 12) and in
     one cell where linear prediction amplifies its late-time error the
     one-run route was closer, and there split=False is the better choice.
+
+    _series, of dynamical_correlators(), is the list of the series of the
+    pair and of its adjoint pair on the grid of dt and nt, already evolved.
     """
     self.get_gs() # get the ground state
     name = kwargs.pop("name","XX")
@@ -1897,8 +2192,9 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     # the state of mode="ED", which edtk/dynamics.py hands over; the adjoint
     # run and the split share the one dt and nt fixed here
     state = {k:kwargs[k] for k in ("wf0","e0") if mode=="ED" and k in kwargs}
-    use_split = split_applies(self,split,mode)
-    dt,_reach = time_step(self,name,i,j,dt,"TD",delta=delta,mode=mode,
+    use_split = _series is None and split_applies(self,split,mode)
+    if _series is None:
+        dt,_reach = time_step(self,name,i,j,dt,"TD",delta=delta,mode=mode,
             integrator=step_integrator(self,"TD",use_split,mode),
             periods=damping_periods,**state)
     if nt is None: nt=int(damping_periods/delta/dt)
@@ -1915,17 +2211,21 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
         errors.append(short_series_error(ts,cs,out[1],delta,damping,predict,
                                          lambda t,c: curve(t,c)[1]))
         return out
-    if use_split:
+    if _series is not None:
+        def transform(pair):
+            return fourier(*_series.pop(0))
+    elif use_split:
         # the series of the pair, and of the adjoint pair when the pair is
         # not provably its own adjoint, from one split evolution (see
         # split_series); lehmann_density_from_one_sided asks for them in
         # that order, with the same test of self-adjointness
-        series = _split_series_for(self,name,i,j,nt,dt,kwargs)
+        series = _split_series_for(self,name,i,j,nt,dt,kwargs,delta)
         def transform(pair):
             return fourier(*series.pop(0))
     else:
         def transform(pair):
-            (ts,cs) = evolution_DC(self,dt=dt,nt=nt,name=pair,**kwargs)
+            (ts,cs) = evolution_DC(self,dt=dt,nt=nt,name=pair,_check=False,
+                                   **kwargs)
             return fourier(ts,cs)
     # one evolution for a pair whose adjoint is itself, two otherwise --
     # see lehmann_density_from_one_sided for the identity and what this
@@ -1933,6 +2233,102 @@ def dynamical_correlator(self,window=[-1,10],es=None,dt=None,
     out = lehmann_density_from_one_sided(self,name,transform,i=i,j=j)
     warn_short_series("submode='TD'",max(errors,default=0.0),nt,dt,delta,stacklevel=4)
     return out
+
+
+def one_evolution_applies(self,pairs):
+    """Whether dynamical_correlators() takes these pairs: the state of a
+    Hermitian H on v3 or "python", by the steps of the split evolution"""
+    from . import sectorpair
+    return (self.itensor_version in (3,"python") and split_applies(self)
+            and all(isinstance(symbolic(x),multioperator.MultiOperator)
+                    for p in pairs for x in p)
+            and not any(sectorpair.changes_charge(self,p) for p in pairs))
+
+
+@without_cbe_in_a_sector
+def dynamical_correlators(self,pairs,delta=5e-2,dt=None,nt=None,
+        damping_periods=6,**kwargs):
+    """The curves of dynamical_correlator() for a list of pairs. The pairs
+    (A_1,B), (A_2,B), ... with one operator B are read along one evolution
+    of B|GS>, <GS|A_k e^{i(H-E0)t} B|GS>, and along one backwards in time,
+    which a real H and real states do not need. A profile or S(q,w) over the
+    sites of a chain then takes one or two runs for all of them."""
+    self.get_gs()
+    pairs = [[symbolic(x) for x in p] for p in pairs]
+    groups = [] # (B, the pairs with it)
+    for k,(A,B) in enumerate(pairs):
+        for g in groups:
+            if g[0] is B or (g[0]-B).is_zero():
+                g[1].append(k)
+                break
+        else: groups.append((B,[k]))
+    out = [None]*len(pairs)
+    for B,ks in groups:
+        if len(ks)==1:
+            out[ks[0]] = dynamical_correlator(self,name=pairs[ks[0]],
+                    delta=delta,dt=dt,nt=nt,damping_periods=damping_periods,
+                    **kwargs)
+            continue
+        step,_reach = time_step(self,[B.get_dagger(),B],0,0,dt,"TD",
+                delta=delta,integrator="TDVP",periods=damping_periods)
+        n = int(damping_periods/delta/step) if nt is None else int(nt)
+        series = _one_state_series(self,[pairs[k][0] for k in ks],B,n,step,
+                max(1,min(n-2,int(1./(delta*step)))))
+        for k,x in zip(ks,series):
+            out[k] = dynamical_correlator(self,name=pairs[k],delta=delta,
+                    dt=step,nt=n,damping_periods=damping_periods,
+                    _series=x,**kwargs)
+    return out
+
+
+def _one_state_series(self,As,B,nt,dt,mark):
+    """[[(ts,C_k),(ts,D_k)] for A_k in As], C_k(t) = <GS|A_k e^{i(H-E0)t}
+    B|GS> and D_k that of the adjoint pair (B^dagger,A_k^dagger), which is
+    conj(C_k(-t)). mark is the step where the truncation is checked"""
+    from .groundstate import ground_state_on_session
+    from .multioperatortk import canonical
+    from .pyitensor.gse import warn_session_rejections
+    ground_state_on_session(self)
+    s,h = self._session,self.hamiltonian
+    s.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+    s.set_mpomaxm(max(self.maxm,self.mpomaxm))
+    gs = self.wf0.cpp_handle
+    e0 = (s.overlap_aMb(gs,h.to_terms(),gs)/s.overlap(gs,gs)).real
+    Hop = s.build_operator((h - e0).to_terms())
+    x0 = s.apply_operator(B.to_terms(),gs)
+    bras = [s.apply_operator(A.get_dagger().to_terms(),gs) for A in As]
+    if (self.itensor_version=="python"
+            and self.tevol_method in ("TDVP_CBE","TDVP_GSE")):
+        from .pyitensor.chain import _strip_bond_padding
+        x0 = _strip_bond_padding(x0.copy())
+    ts,norm0 = dt*np.arange(nt),_mps_norm(s,x0)
+    C = np.zeros((2,len(As),nt),dtype=np.complex128)
+    live = [k for k,b in enumerate(bras) if norm0 > 0. and _mps_norm(s,b)>0.]
+    advance = _split_stepper(self,Hop,dt,h)
+    phases = None # of the real states of a real H
+    states = []
+    if canonical.conjugation_sign(h)==1:
+        px = _conjugation_phase(s,x0) if live else None
+        phases = [_conjugation_phase(s,bras[k]) for k in live]
+        if px is None or any(p is None for p in phases): phases = None
+    for run,sign in enumerate((-1,) if phases is not None else (-1,+1)):
+        if not live: break
+        start = _quench_expansion(self,h,dt) if (
+                _takes_start_expansion(self,h)
+                and _below_full_bonds(self,x0)) else None
+        st = _SplitState(x0,norm0,sign,start,[bras[k] for k in live])
+        st.mark = mark
+        states.append(st)
+        for m in range(nt):
+            for k in live: C[run,k,m] = s.overlap(bras[k],st.psi)
+            if m+1<nt: advance(st)
+    if phases is not None:
+        for k,p in zip(live,phases): C[1,k] = np.conjugate(px/p)*C[0,k]
+    else: C[1] = np.conjugate(C[1])
+    self._series_truncation = _marked_truncation(self,states,dt)
+    _warn_series_truncation(self)
+    warn_session_rejections(s,self.tevol_method)
+    return [[(ts,C[0,k]),(ts,C[1,k])] for k in range(len(As))]
 
 
 def _damping_window(ts,delta,damping="exp"):

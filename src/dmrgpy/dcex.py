@@ -122,10 +122,42 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     # from its own energy); it is esex[0] at a unique ground state
     e_ref = float(np.real(np.vdot(d,esex*d)))
     eex = esex - e_ref # difference
+    _warn_missing_weight(self,A,B,d,wfa,wfb,eex,es,delta)
     es,adv = dcex(eex,c1,c2,es=es,delta=delta) # return correlator
     es,ret = dcex(eex,c2,c1,es=es,delta=-delta) # return correlator
     return es,1j*(adv-ret)/(2.*np.pi) # return correlator
 
+
+
+def _warn_missing_weight(self,A,B,d,wfa,wfb,eex,es,delta):
+    """Warn when the poles of the states beyond the basis, all above the
+    highest excitation of eex, carry more than 1 - CAPTURED_WARN of the
+    correlator of A^dagger|GS> and B|GS>, the elastic line left out, and the
+    frequencies es come near them. The weight is sum_n |<n|B|GS>|^2 over the
+    basis against |B|GS>|^2, and for a pair the product of the two."""
+    from .edtk.edchain import State
+    if len(es)==0 or np.max(es) < np.max(eex) - 3.*abs(delta): return
+    ref = self.get_gs()
+    missing = 1.
+    for op,x in ((A,wfa),(B,wfb)):
+        if isinstance(ref,State):
+            total = np.linalg.norm(_ed_matrix(self,op)@ref.v)**2
+        else:
+            v = op*ref
+            total = np.real(v.dot(v))
+        total = total/np.real(ref.dot(ref))
+        elastic = abs(np.vdot(d,x))**2
+        if not total-elastic > 1e-10*total: return # only the elastic line
+        missing *= max(0.,total-np.sum(np.abs(x)**2))/(total-elastic)
+    missing = np.sqrt(missing)
+    if missing <= 1.-CAPTURED_WARN: return
+    import warnings
+    from .taskdmrg import _caller_stacklevel
+    warnings.warn("submode='EX': the %d states of the sum leave out %.0f%% of "
+            "the spectral weight, which is above the excitation energy %.3g of "
+            "the highest one. Raise nex, or take submode='CVM', 'KPM' or 'TD' "
+            "for these frequencies"%(len(eex),100*missing,np.max(eex)),
+            RuntimeWarning,stacklevel=_caller_stacklevel())
 
 
 # The Boltzmann weight of the highest state of the basis, relative to Z,

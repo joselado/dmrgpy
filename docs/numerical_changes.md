@@ -8103,3 +8103,38 @@ the spin does not reach.
   `two_time_correlator`.
 - `vev(O, T=T)` of a non-Hermitian $H$ on `julia_live` gives the thermal
   average. It raised `AttributeError`.
+
+## Compatibility holes, the night of 2026-12-27
+
+### Time evolution and correlators of a Hermitian chain
+
+- `evolve_and_measure(h=...)` takes a function `h(t)`, on ED, v3 and `"python"`,
+  at zero and finite temperature and in a conserved sector. It raised an error
+  (`tests/test_holes_2026_12_27_real.py`).
+- `tevol_method="TEBD"` with a coupling beyond first neighbors, or in a
+  conserved sector on v3, takes TDVP and warns, and so does `"TDVP_CBE"` in a
+  conserved sector on v3. They raised an error. `julia_live` still raises.
+- `evolve_and_measure` on v3 and `"python"` estimates the error of its last state
+  from `dt` and `maxm`, warns when it is large, and returns it with `info=True`.
+  It costs six to ten time steps. `evolution_DC` gives the same warnings at zero
+  temperature. The values do not change.
+- `get_dynamical_correlator` takes a list of pairs, and a `delta` with one value
+  per frequency. Both raised an error. With `submode="TD"` the pairs with one
+  operator $B$ share one evolution.
+- `submode="TD"` on v3 and `"python"` warns when `maxm` cuts the evolved states
+  too much for the broadening. On random chains of 8 and 10 sites against ED
+  the curves with the warning were off by 0.007 to 0.4 of the peak, and those
+  without it by 0.01 or less in all cases but one (0.027). The values do not
+  change.
+- A default TASK call that ends with a bound of the error above 0.03 of the peak,
+  because no more rounds fit in its work, warns. It was silent up to 0.1. On one
+  magnon in 39 random chains the largest error without a warning goes from 0.15
+  to 0.06 of the peak.
+- `submode="EX"` warns when the states beyond the `nex` of its sum carry more than
+  0.1 of the spectral weight and the frequencies reach them. The curve can be
+  0.5 of the peak off there, and it was silent for a Hermitian H. The values do
+  not change.
+- `evolve_imaginary_time` keeps a start that mixes two neighboring charge
+  sectors in them, with a second run when the truncation has moved it into a
+  third one. 6 fermions with N = 4 plus 1e-3 of N = 3 end at the lowest level
+  of N = 3. They ended at that of N = 2, with a warning.

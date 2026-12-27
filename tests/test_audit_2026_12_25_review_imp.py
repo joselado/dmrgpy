@@ -27,8 +27,8 @@ def _product_mps(c, states):
 def test_a_start_of_two_sectors_is_right_or_warns(backend, mix):
     """Six free fermions with the ground state at N=2, from N=4 with a part
     of 1e-3 at N=3. The exact evolution ends in the lowest level of N=3, and
-    the truncation of the mixed state can bring N=2 in. Without the part at
-    N=3 the start has one charge, and there is nothing to warn about"""
+    the truncation of the mixed state brings N=2 in, which a term in H keeps
+    out. Without the part at N=3 the start has one charge"""
     n = 6
     fc = fermionchain.Fermionic_Chain(n, itensor_version=backend)
     fc.maxm = 20
@@ -44,13 +44,12 @@ def test_a_start_of_two_sectors_is_right_or_warns(backend, mix):
     elif mix: wf = wf + 1e-3*_product_mps(fc, [0, 1, 1, 0, 1, 0])
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        _, e = fc.evolve_imaginary_time_and_measure(h, wf, 100., nsteps=16)
+        _, e = fc.evolve_imaginary_time_and_measure(h, wf, 100., nsteps=4)
     levels = np.sort(1. - 2.*np.cos(np.pi*np.arange(1, n+1)/(n+1)))
     exact = np.sum(levels[:3 if mix else 4])
     warned = any("in sectors of" in str(x.message) for x in w)
     right = abs(e[-1].real - exact) < 1e-4
-    assert right or warned
-    if not mix: assert right and not warned
+    assert right and not warned
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

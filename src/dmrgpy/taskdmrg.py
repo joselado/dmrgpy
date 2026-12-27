@@ -748,6 +748,9 @@ POLE_ERROR = 0.1
 # in 85 calls, against 1.4e-2 and 75 calls at 0.03; of 18 calls on chains of
 # 6 to 20 sites in their ground state one more runs a round.
 ROUNDS_ERROR = 0.01
+# The bound that warns when these rounds were asked for and none fitted into
+# the work: nothing has settled the curve, and the error can be half of it
+UNSETTLED_ERROR = 0.03
 # the frequencies, at most, where the residual is computed when the sum of
 # the lines could pass ROUNDS_ERROR and no single line does
 CEILING_POINTS = 4
@@ -1479,6 +1482,8 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
     elif own: _warn_state(rounds,where,maxm=self.maxm)
     else: warn_unconverged_rounds(rounds,where,maxm=self.maxm)
     found = None
+    limit = UNSETTLED_ERROR if own and not rounds["rounds"] and \
+            rounds["stop"]=="work" else POLE_ERROR
     if check and p["variance"] is not None:
         share,ref = line_shares(p["omega"],p["weight"],es,delta,height=True)
         var = p["variance"]
@@ -1487,11 +1492,12 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
             var = np.where(checked_poles(p["omega"],p["weight"],share,delta),
                            var,np.nan)
         found = loose_poles(p["omega"],p["weight"],var,share,
-                            delta,floor=WEIGHT_FLOOR*p["scale"],ref=ref)
+                            delta,floor=WEIGHT_FLOOR*p["scale"],ref=ref,
+                            error=limit)
         top = residual_ceiling(p["omega"],p["weight"],var,es,delta)
         p["curve_error"] = float(np.max(top))/ref if ref>0. else 0.
         if own and rounds["converged"]: found = [] # the curve has settled
-        elif own and not found and p["curve_error"]>POLE_ERROR:
+        elif own and not found and p["curve_error"]>limit:
             v = np.nan_to_num(np.abs(var))
             k = int(np.argmax(share*v)) # no single line, but all together
             found = [dict(omega=float(p["omega"][k]),share=float(share[k]),
@@ -1503,7 +1509,7 @@ def dynamical_correlator(self,es=np.linspace(-1.,10,100),delta=1e-1,
             w0,bound = rounds["residual"]
             if ref>0.:
                 p["curve_error"] = max(p["curve_error"],bound/ref)
-                if not found and bound>POLE_ERROR*ref:
+                if not found and bound>limit*ref:
                     h = float(np.sum(np.abs(p["weight"])*delta/(np.pi*(
                         (w0-p["omega"])**2+delta**2))))
                     found = [dict(omega=w0,share=h/ref,height=h,width=

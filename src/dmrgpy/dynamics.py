@@ -185,6 +185,7 @@ momentum-resolved weights are real; until the 2026-09-24b audit's
 finding 8 every infinite-chain S(k,omega) was mirrored in omega.
 """
 from . import kpmdmrg
+from . import operatornames
 from . import timedependent
 from . import cvm
 from . import dcex
@@ -193,6 +194,59 @@ from . import rootndmrg
 
 SUBMODES = ("KPM","TD","TDZ","CVM","CVM_explicit","CVMimag","ROOTN","EX",
             "SECTOR","TASK","maxent")
+
+
+def is_list_of_pairs(name):
+    """Whether name= holds several correlators, pairs or strings, and not the
+    two operators of one"""
+    return isinstance(name,(list,tuple)) and len(name)>0 and all(
+            isinstance(x,(list,tuple,str)) for x in name)
+
+
+def _td_of_pairs(self,names,mode="DMRG",submode="KPM",i=None,j=None,
+                 T=0.,**kwargs):
+    """The curves of submode="TD" for a list of pairs, where those with one B
+    share one evolution (timedependent.dynamical_correlators), and None where
+    the call needs anything else than the settings of the transform"""
+    import inspect
+    import numpy as np
+    from .groundstate import state_supplied
+    known = set(inspect.signature(timedependent.dynamical_correlator)
+                .parameters) - {"self","split","_series","kwargs"}
+    strings = all(isinstance(x,str) for x in names)
+    if (submode!="TD" or T!=0. or np.ndim(kwargs.get("delta"))>0
+            or not kwargs.get("delta",1.) > 0.
+            or set(kwargs)-known or self.get_mode(mode=mode)!="DMRG"
+            or not (strings or (i is None and j is None))
+            or state_supplied(self)): return None
+    pairs = [operatornames.str2MO(self,x,i=i or 0,j=j or 0) for x in names]
+    if not timedependent.one_evolution_applies(self,pairs): return None
+    out = timedependent.dynamical_correlators(self,pairs,**kwargs)
+    return out[0][0],np.array([x[1] for x in out]).T
+
+
+def several_correlators(self,name,es=None,delta=None,**kwargs):
+    """get_dynamical_correlator for a list of pairs, one column for each,
+    and for a delta with one value per frequency, one call for each value"""
+    import numpy as np
+    if delta is not None: kwargs["delta"] = delta
+    if es is not None: kwargs["es"] = es
+    if is_list_of_pairs(name):
+        out = _td_of_pairs(self,name,**kwargs)
+        if out is not None: return out
+        out = [self.get_dynamical_correlator(name=x,**kwargs) for x in name]
+        return out[0][0],np.array([x[1] for x in out]).T
+    es,delta = np.asarray(es),np.asarray(kwargs.pop("delta"),dtype=float)
+    if es.ndim!=1 or es.shape!=delta.shape: raise ValueError(
+            "get_dynamical_correlator: an array delta needs one value for "
+            "each frequency of es, got the shapes %s and %s"
+            %(delta.shape,es.shape))
+    y = np.zeros(es.shape,dtype=np.complex128)
+    for d in np.unique(delta):
+        k = delta==d
+        kwargs.update(es=es[k],delta=float(d))
+        y[k] = self.get_dynamical_correlator(name=name,**kwargs)[1]
+    return es,y
 
 
 def get_dynamical_correlator(self,submode="KPM",**kwargs):

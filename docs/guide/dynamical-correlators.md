@@ -47,10 +47,12 @@ print(np.sum(y.real)*(x[1]-x[0]))                 # sum rule: <Sz_0 Sz_0> = 0.25
 
 The keywords that every method shares are:
 
-- `name=(A, B)`: the operator pair, built from the chain operators.
+- `name=(A, B)`: the operator pair, built from the chain operators. A list
+  of pairs gives an array with the frequency first and the pair second.
 - `es`, `delta`: the frequency grid and the broadening, a positive
   number. A pole becomes a line of full width $2\delta$. The defaults
   change from one method to another, so it is best to always give both.
+  `delta` may also be an array with one value for each frequency.
 - `submode`: the method. The default is `"KPM"`, the Kernel Polynomial
   Method; which method suits which spectrum is on
   [Choosing a correlator method](correlator-methods.md).
@@ -89,6 +91,10 @@ for i in range(n):
                                              es=es, delta=0.1)
         sqw += np.real(np.exp(1j*qs*(i-j))[:, None]*y[None, :])/n
 ```
+
+With `submode="TD"` a list of pairs with the same $B$ takes one time
+evolution for all of them. The list `[(sc.Sz[i], sc.Sz[j]) for i in range(n)]`
+then costs about the same as one pair.
 
 ![Two-spinon continuum of the Heisenberg chain](img/dynamical-correlators_sqw.png#only-light)
 ![Two-spinon continuum of the Heisenberg chain](img/dynamical-correlators_sqw-dark.png#only-dark)
