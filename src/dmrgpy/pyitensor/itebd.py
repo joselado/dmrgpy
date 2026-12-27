@@ -557,18 +557,23 @@ def _fixed_point(action, x0):
         if D <= 6:
             M = np.stack([action(e.reshape(D, D)).ravel()
                           for e in np.eye(D * D, dtype=complex)], axis=1)
-            w, V = np.linalg.eig(M)
+            ws, V = np.linalg.eig(M)
         else:
             op = spla.LinearOperator(
                 (D * D, D * D), dtype=complex,
                 matvec=lambda v: action(v.reshape(D, D)).ravel())
-            w, V = spla.eigs(op, k=2, which="LM", v0=x.ravel(), tol=1e-13)
-        k, second = np.argsort(-np.abs(w))[:2]
-        gap = float(1 - np.abs(w[second] / w[k]))
+            ws, V = spla.eigs(op, k=2, which="LM", v0=x.ravel(), tol=1e-13)
+        # The spectral radius of a positive map is itself an eigenvalue. A
+        # uniform state of half-integer spins has its negative too, since its
+        # bonds alternate between integer and half-integer spin.
+        k, second = np.argsort(-np.abs(ws))[:2]
+        if ws[second].real > ws[k].real:
+            k, second = second, k
+        gap = float(abs(1 - ws[second] / ws[k]))
         # Below the rounding of the eigenvalues any combination of the two
         # vectors is a solution, and the products have the one of the state.
         if gap > ROUNDING_GAP:
-            w, x = w[k], V[:, k].reshape(D, D)
+            w, x = ws[k], V[:, k].reshape(D, D)
     x = x * np.exp(-1j * np.angle(np.trace(x)))
     if np.isrealobj(x0):          # a real map has a real leading vector
         x = x.real
