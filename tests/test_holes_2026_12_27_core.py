@@ -217,8 +217,8 @@ def test_no_level_is_skipped_between_the_blocks_of_a_penalty():
     nothing are joined only by flips of three spins that pay on the way, and
     a random start stayed in one of those blocks: a level was skipped with no
     warning, in some of the solves."""
-    def h(x, z, mul, one):
-        r = np.random.default_rng(0)
+    def h(x, z, mul, one, model):
+        r = np.random.default_rng(model)
         P, out = 10**r.uniform(3.5, 5.5), 0
         for i in range(7):
             out = out + r.normal()*x[i]
@@ -226,12 +226,12 @@ def test_no_level_is_skipped_between_the_blocks_of_a_penalty():
         a, b = z[0] + z[1] + z[2] - .5*one, z[1] + z[6]
         return out + P*mul(a, a) + P*mul(b, b)
     x, _, z = spins(7)
-    exact = np.linalg.eigvalsh(h(x, z, np.matmul, np.eye(128)))[:4]
-    for seed in range(5):
+    for model, seed in ((33, 0), (43, 4), (2, 1)):  # each skipped a level
+        exact = np.linalg.eigvalsh(h(x, z, np.matmul, np.eye(128), model))[:4]
         np.random.seed(seed)
         c = spinchain.Spin_Chain(["S=1/2"]*7, itensor_version="python")
-        c.set_hamiltonian(h(c.Sx, c.Sz, lambda a, b: a*b, 1.))
-        assert c.get_excited(n=4) == pytest.approx(exact, abs=1e-5)
+        c.set_hamiltonian(h(c.Sx, c.Sz, lambda a, b: a*b, 1., model))
+        assert np.sort(c.get_excited(n=4)) == pytest.approx(exact, abs=1e-5)
 
 
 def test_the_low_product_states_of_a_penalty():

@@ -7938,7 +7938,8 @@ the spin does not reach.
 - `get_excited` on `"python"` under a penalty that joins its low states only through
   states that pay it, such as two penalties that share a spin: a level was skipped with
   no warning in 3 of 44 random models of seven spins, up to 0.36 off, with all the
-  states returned exact. It was in none of 34 after the repair. When the diagonal
+  states returned exact. Four of them, solved ten times each, had 6
+  misses in 40 before and none after. When the diagonal
   terms of $H$ are more than ten times the others, every level is solved a second time
   from the product states of low energy and the lower solve is kept, so such a call
   takes up to twice the time.
