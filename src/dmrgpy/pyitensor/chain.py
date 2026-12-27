@@ -1808,7 +1808,12 @@ class Chain:
         # apart: they came out as random vectors that overlap
         unit = max([abs(complex(c)) for c, f in self._h_terms
                     if any(x[0] != "Id" for x in f)], default=0.0) or 1.0
-        weight = max(bandwidth, 1e-3 * unit) * scale_lagrange
+        full = max(bandwidth, 1e-3 * unit) * scale_lagrange
+        # A charge penalty in H is in the bandwidth and in no level: with that
+        # weight a level was 1.6e-2 off at P = 4e3, and exact with this one. A
+        # solve that ends in a state found before takes the full weight
+        cap = self._stop_scale()
+        first = full if cap is None else min(full, cap * scale_lagrange)
         # float64 when H and the ground state are real, as in gs_energy; in a
         # sector the charge penalty and the starts are real too
         Hs = self._solve_H()
@@ -1844,6 +1849,7 @@ class Chain:
                 # charge the sector does not fix, no local solve leaves it.
                 tries = 2 if extra and self.sector else _EXCITED_SECTOR_TRIES
                 for attempt in range(tries):
+                    weight = first if attempt == 0 else full
                     changes = []
                     if block is not None:
                         try:

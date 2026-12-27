@@ -169,3 +169,26 @@ def test_the_certificate_is_that_of_the_state_returned(version, monkeypatch):
     assert e == pytest.approx(c.gs_energy(mode="ED"), abs=1e-8)
     assert c.gs_certificate["energy"] == pytest.approx(e, abs=1e-8)
     assert c.gs_certificate["converged"]
+
+
+def test_a_level_under_a_penalty_is_right_or_warns():
+    """Mixed spins under P = 3.6e3: the second level of "python" was 3.5e-3 to
+    1.6e-2 off with no warning. The weight on the states found before followed
+    the penalty, and so did the check of the variance."""
+    def chain():
+        r, n = np.random.RandomState(102), 5
+        kinds = ["S=1/2", "S=1", "S=3/2"]
+        c = spinchain.Spin_Chain([kinds[k] for k in r.randint(0, 3, size=n)],
+                                 itensor_version="python")
+        P, h = 10**r.uniform(2, 5), 0
+        for i in range(n-1):
+            a, b, _ = r.normal(size=3)
+            h = h + a*(c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1]) + b*c.Sz[i]*c.Sz[i+1]
+        q = sum(c.Sz) - (sum(x % 2 == 0 for x in c.sites) % 2)*.5
+        c.set_hamiltonian(h + P*q*q + sum(.4*r.normal()*z for z in c.Sz))
+        return c
+    exact = chain().get_excited(n=3, mode="ED")
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        e = chain().get_excited(n=3)
+    assert np.abs(e - exact).max() < 1e-5 or len(w) > 0

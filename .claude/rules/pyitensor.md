@@ -935,6 +935,13 @@ absolute coefficient and does not need it
 (`test_holes_2026_12_27_core.py::test_levels_under_a_large_penalty`,
 `::test_couplings_next_to_a_penalty_are_in_the_operator`).
 
+The weight on the overlap with the states found before is at most ten times that
+scale too (`Chain.excited_states`, `first`), since a weight that follows the
+penalty slows the sweeps down: 1.6e-2 off at P = 4e3. A solve that ends in a state
+found before runs again with the weight of the whole bandwidth. The check of the
+variances has the same scale (`excited._scale`). v3 still has the full weight
+(`::test_a_level_under_a_penalty_is_right_or_warns`).
+
 State-averaged DMRG in a sector where H conserves one more charge looks for a
 missed level after the solve (`Chain._missed_level`) and goes on from the sum
 of the states; after `SA_TRIES` solves it warns

@@ -186,9 +186,14 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   and since the preconditioner without a warning: 9 of 20 runs of 8 random
   spins under a penalty of 1e3 end 0.41 too high, on `"python"` 11 of 20, and a
   Hubbard chain of 6 sites at U = 100 (gap 1.8e-4) ends in its first excited
-  state in 2 of 4. The upper band edge keeps the old solver, since a better one
+  state in 2 of 4. Not seen in 129 runs of eight spins on v3 on 2026-12-27, and a stiff H
+  is compared with short solves since then. The upper band edge keeps the old solver, since a better one
   moves the KPM windows. Excited states of long chains cost up to twice as
   much.
+- **Overlap weight on v3.** `Chain::excited_states` weights the overlap with the
+  states found before by the bandwidth, a penalty in H included. The levels are
+  2.6e-5 off at P = 3e3 (five mixed spins) and the sweeps are slow. `"python"` caps
+  the weight since 2026-12-27; the same change in C++ is not made.
 - **Kondo.** TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
   warning, since the work limit stops the rounds before the flip reaches the
   ends of the chain. `submode="KRYLOV"` with `tol=` stops on the states below

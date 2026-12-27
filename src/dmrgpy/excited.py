@@ -113,9 +113,16 @@ def _warn_unconverged_excited_states(energies,fluctuations,scale=None,
 
 
 def _scale(self,energies):
-    """The energy scale of H the excited-state check is relative to."""
-    from .groundstate import energy_scale
-    return energy_scale(self,np.real(energies[0]) if len(energies) else None)
+    """The energy scale of H the excited-state check is relative to, at most
+    MOVING_SHARE times the terms that move something, as in
+    groundstate.sweep_tolerance. Relative to a penalty of 3e3 in H a level that
+    was 3.5e-3 off passed the check. v3 reads the variance with the rounding
+    of S^2, S the full scale, so its scale is not below 1e-2 S."""
+    from .groundstate import energy_scale,moving_scale,MOVING_SHARE
+    s = energy_scale(self,np.real(energies[0]) if len(energies) else None)
+    moving = MOVING_SHARE*moving_scale(self)
+    least = 1e-6 if self.itensor_version=="python" else 1e-2
+    return min(s,max(moving,least*s)) if moving>0.0 else s
 
 
 def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):

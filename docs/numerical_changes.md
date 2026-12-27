@@ -7909,6 +7909,10 @@ the spin does not reach.
   2.8e-3 off at $P=10^6$ and up to 0.36 off at $P=10^7$, in every solve and with no
   warning. They are 3e-9 and 4e-8 off now. The local solves stopped relative to the
   penalty. v3 with `purify=False` has the same repair.
+- `get_excited` on `"python"` weights the overlap with the states found before by the
+  terms of $H$ that move something, not by the penalty. For five mixed spins at
+  $P=4\times10^3$ a level was 3.5e-3 to 1.6e-2 off. The check of the variance of
+  the levels has the same scale on v3 and `"python"`, so more calls warn.
 - `gs_energy` on `"python"` cut couplings of order 1 out of the operator next to a
   penalty of $10^4$: 3.4e-4 off for eight spins, with no warning, and below 1e-6 now.
   A boson hopping of 2e-5 next to $N_i^2N_j^2$ (10 levels) was cut to zero, and the
