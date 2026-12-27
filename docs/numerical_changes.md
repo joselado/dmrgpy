@@ -8125,9 +8125,10 @@ the spin does not reach.
   by imaginary time now, and none of 600 solves missed it. On v3 it also answers
   when every start of NH-DMRG fails, where the call raised in about 1 of 40 solves of
   one chain. The call is about 1.4 times slower.
-  The 600 solves have an $A$ that is well conditioned. When $A$ does not commute with
-  $H$ and is not positive definite, the call raises `RuntimeError`, as on ED. It
-  returned a wrong level in silence before (-3.146 for -34.55). A nearly singular $A$ warns.
+  The 600 solves have an $A$ that is well conditioned. When $A$
+  is not positive definite, the call raises `RuntimeError`, as on ED. It
+  returned a wrong level in silence before (-3.146 for -34.55; -2.03 for -3.2 with an $A$
+  that commutes with $H$). A nearly singular $A$ warns.
 - `nh_gs_method="filter"` compares its level with the lowest product state, and
   asks the imaginary-time route when that is lower. It could return the second
   level of a chain whose ground state is the vacuum, without a warning.
@@ -8235,3 +8236,45 @@ entry says otherwise (`tests/test_holes_2026_12_27_julia.py`).
   MPO of $H-E_0-\omega$, which is not positive on a long chain, and gave a
   wrong weight or raised. The square is now exact, and the route warns when
   its truncations lose weight, as on the other backends.
+
+### The hunt of the morning, 2026-12-27
+
+The findings of `docs/audit_2026_12_27_hole_hunt.md`. The first list is numbers
+that were wrong with no warning (`tests/test_audit_2026_12_27_lead.py`).
+
+- An $H$ given as an MPO (`sc.toMPO(h)`) with an anti-Hermitian part below about
+  1e-2 counted as Hermitian. `gs_energy()` lost the decay rate: -1.7229 for
+  -1.7238-0.4219i in units of 1e-3 of the exchange, on v3 and `"python"`. The
+  test is relative to the coefficients now, as for a sum of operators.
+- `submode="SECTOR"` on a `Mixed_Spin_Fermion_Chain` with boson sites, without
+  `sector=`, took the number of electrons as the number of bosons. The curve was
+  0.73 off at a peak of 0.89.
+- `gs_energy(reconverge=True)` after `gs_energy_generalized` on v3 could stay in
+  the $S_z$ block of the generalized state: -1.3487 for -1.4673 in 10 of 26 runs.
+- After `get_gs(best=True)` the correlators ignored `dex=`, and the certificate of
+  the solve was lost. The weight of a doublet was that of one random member, 0.20
+  to 0.80 for 0.5.
+- `get_second_order_correlation_entropy(T=)` of a non-Hermitian $H$ raises
+  `ValueError`, as the first order does. It gave 1.408 or 2.010 for the same chain
+  in two orders of the sites.
+- `get_distribution(mode="ED")` returns its curve up to 0.99 of the window, as on
+  DMRG, and not up to 0.95. With `scale=` 5 percent above the largest value of $X$
+  the integral was 0.556 for 1. At the default window a line at the edge gains up
+  to 2 percent.
+- `get_distribution` and its moments could take one moment less when
+  $3\,$`scale/delta` is an integer, from call to call. The peak moved by up to
+  1.3 percent. It is the integer now.
+
+These raised and answer now.
+
+- `Spinon_Chain.get_gr()` at $T=0$ for a non-Hermitian $H$.
+- `get_gaussian_state(h=, delta=)` of a superconducting chain whose end modes
+  split by 1e-10 to 1e-6 of the hopping.
+- `get_dynamical_correlator(T=, submode="KPM")` on DMRG in a sector, for an $H$ that
+  is Hermitian in the sector and not outside of it. A pair that changes the
+  charge takes the non-Hermitian KPM, with `E_max=`, as on ED.
+- `submode="KPM"` with `mode="ED"` and `wf0=` in a sector, for a pair that changes
+  the charge.
+- `get_nh_levels(H=h)` of a chain with no Hamiltonian set.
+- `metts_dynamical_correlator("ZZ", T, i=1, j=2)`, `wf + s` with `s` a sum of
+  `mps_sum`, and `applyoperator(sc.toMPO(A), wf)`.

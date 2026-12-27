@@ -119,8 +119,11 @@ $t\ge 0$ it follows from the evolution of $B\rho$ in place of $\rho$,
 
 $$\langle A(t)B\rangle=\mathrm{Tr}\big[A\,e^{\mathcal L t}(B\rho)\big],$$
 
-which is called the quantum regression theorem. The spectrum is its Fourier
-transform,
+which is called the quantum regression theorem. When $A$ and $B$ are fermion
+operators such as $c_i$, a jump $L_\mu$ with an odd number of them enters
+$\mathcal L$ here as $-L_\mu X L_\mu^\dagger$, since $X=B\rho$ anticommutes with
+the electron that the jump exchanges with the environment. The spectrum is the
+Fourier transform of the correlator,
 
 $$S(\omega)=\frac{1}{2\pi}\int dt\,e^{i\omega t-\delta|t|}\langle A(t)B\rangle.$$
 

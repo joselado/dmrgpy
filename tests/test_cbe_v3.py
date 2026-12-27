@@ -106,11 +106,10 @@ def test_cbe_small_units_are_unit_scaled():
     assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"), rel=1e-7)
 
 
-def test_cbe_refuses_a_conserved_sector_on_v3():
-    sc, h = _heisenberg(8, maxm=20, nsweeps=4, dmrg_method="CBE")
-    sc.set_conserved_sector(Sz=0)
-    with pytest.raises(ValueError, match="CBE"):
-        sc.gs_energy()
+def test_cbe_in_a_conserved_sector_on_v3():
+    sc, h = _heisenberg(8, maxm=20, nsweeps=10, dmrg_method="CBE")
+    sc.set_conserved_sector(Sz=2)
+    assert sc.gs_energy() == pytest.approx(sc.gs_energy(mode="ED"), abs=1e-6)
 
 
 def _quench(method, n=10, maxm=32, nt=40, dt=0.1):
