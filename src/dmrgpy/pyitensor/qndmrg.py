@@ -104,7 +104,7 @@ of H|psi> mixed in, as the noise term of ITensor's dmrg() does
 (_mixed_split, MIX_WEIGHT). A chain with no such term does not take it.
 """
 
-from math import gcd, prod
+from math import prod
 
 import numpy as np
 
@@ -1028,12 +1028,10 @@ def _decode(grading, key):
     """The label tuple of a charge key (grading._key inverted)."""
     base, h = grading._base, grading._base//2
     key, out = int(key), [0]*len(grading.names)
-    for k in grading._order: # the last digit is that of a charge modulo n
-        if grading.moduli[k]:
-            out[k] = key % grading.moduli[k]
-            break
-        out[k] = ((key + h) % base) - h
-        key = (key - out[k])//base
+    for k in grading._order:
+        x = ((key + h) % base) - h
+        key = (key - x)//base
+        out[k] = x % grading.moduli[k] if grading.moduli[k] else x
     return tuple(out)
 
 
@@ -1436,15 +1434,17 @@ def extra_charge(sites, sector, ampo):
     A charge Q_m of the sector that is defined modulo m has no preimage to
     add, since m times it is in the kernel. With V the preimages of the
     additive charges alone, Z^dim/(kernel + V) is the image of the kernel of
-    the additive charges in Z_m, of some order r, and L is the kernel exactly
+    the additive charges in Z_m, or in the product of the Z_m of several
+    such charges, of some order r, and L is the kernel exactly
     when L + V has the index r in Z^dim: with pairing and Pf fixed there is
     nothing left, and an H that conserves Nf leaves its U(1)."""
     from ..vevtk.mettsvev import _Lattice
     from .mpobuilder import _resolve_terms
-    # the additive charges first, and one charge modulo m last
+    # the additive charges first, and those modulo m last
     names = [k for k, _ in sector]
     names.sort(key=lambda k: sites.moduli((k,))[0] > 0)
-    m = sites.moduli(names[-1:])[0] if names else 0
+    ms = [m for m in sites.moduli(names) if m]
+    na = len(names) - len(ms)
     n = sites.length()
     dims = [sites.dim(k) for k in range(1, n + 1)]
     index, dim = [], 0
@@ -1481,19 +1481,25 @@ def extra_charge(sites, sector, ampo):
             q = sites.state_charge(k + 1, c + 1, names)
             gens.append((tuple(x - y for x, y in zip(q, q0)),
                          {index[k][c]: 1}))
-    order, last = 1, None
+    image, last = _Lattice(len(ms)), []
+    for j, m in enumerate(ms):
+        image.add({j: m})
     for vec, u in _image_preimages(gens):
-        if m and not any(vec[:-1]): # only the charge modulo m
-            order, last = m//gcd(m, vec[-1]), u
+        if ms and not any(vec[:na]): # only the charges modulo m
+            image.add({j: x for j, x in enumerate(vec[na:]) if x})
+            last.append(u)
         else:
             L.add(u)
+    # the order of the subgroup of the product of the Z_m they generate
+    order = prod(ms)//prod(r[p] for p, r in image.rows.items())
     if order == 1:
         return L.character()
     index = prod(r[p] for p, r in L.rows.items())
     if len(L.rows) == dim and index == order:
         return None
     left = L.character()
-    L.add(last)
+    for u in last:
+        L.add(u)
     return L.character() or left
 
 

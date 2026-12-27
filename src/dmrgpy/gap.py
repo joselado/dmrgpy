@@ -315,22 +315,26 @@ def _penalty_charge_gap(mbo,Q,n0,e0,d,nmax,lagrange,info,mode):
     return float(np.real(e1-e0))
 
 
-def _sector_particle_number(self,sector,n0,mixed,d,nmax,e0,mode):
-    """The N of charge_gap in a sector that fixes Sz alone, solved at each
-    (N,Sz). An electron changes 2*Sz by one, so N goes in steps of two."""
+def _sector_particle_number(self,sector,n0,mixed,d,nmax,e0,mode,
+                            charge="Nf"):
+    """The N of charge_gap in a sector that does not fix it (Sz alone, a
+    parity), solved at each N in the sector."""
     from . import groundstate
     from .multioperatortk.charge import sector_dimension
     tol = DEGENERACY_TOL*groundstate.energy_scale(self,e0)
     def in_level(m):
-        t = dict(sector,Nf=m)
+        t = dict(sector,**{charge:m})
         if not 0<=m<=nmax or sector_dimension(self,t)==0: return False
         c = self.clone()
         c.set_conserved_sector(**t)
         return float(np.real(_solve(c,mode)-e0))<=tol
     ref,members = _ground_particle_number(n0,mixed,d,nmax,in_level)
     if members==[ref]:
-        nd = ref+(2 if d>0 else -2)
-        if in_level(nd): members = members+[nd]
+        for k in (1,2): # N and N+1 share an Sz next to a local moment
+            nd = ref+(k if d>0 else -k)
+            if in_level(nd):
+                members = members+[nd]
+                break
     if len(members)>1 or abs(n0-ref)>MIXED_N_TOL:
         _warn_ambiguous(n0,members,ref,d,tol)
     return ref
@@ -354,10 +358,10 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
     Without a conserved sector this is sector_gap's penalty route, with its
     lagrange and info. With one, the penalty cannot move the charge, so the
     chain is solved directly in the shifted sector: Nf+d, and when the
-    sector also fixes Sz (in 2*Sz units, each electron adds +1 or -1) every
-    Sz' = Sz+d-2k, k = 0..|d|, that d electrons can reach, keeping the
-    lowest energy. A sector that fixes Sz alone takes N from its ground
-    level and adds Nf = N+d, so H must conserve N there."""
+    sector fixes other charges too, every value of them that d particles can
+    reach (Sz+d-2k in 2*Sz units, k = 0..|d|, for electrons), keeping the
+    lowest energy. A sector that does not fix N (Sz alone, a parity) takes N
+    from its ground level and adds Nf = N+d, so H must conserve N there."""
     if not _is_integer(d):
         raise ValueError("get_charge_gap: d=%r is not an integer; the "
                 "particle number has integer eigenvalues, so N+d is never "
@@ -377,9 +381,10 @@ def charge_gap(self,Q,nmax,d=1,lagrange=None,info=False,mode="DMRG",
     ref = int(round(n0))
     if d!=0:
         mixed = _mixes_particle_numbers(mbo,Q,e0,n0,mode)
-        ref = _sector_particle_number(self,sector,n0,mixed,d,nmax,e0,mode)
+        ref = _sector_particle_number(self,sector,n0,mixed,d,nmax,e0,mode,
+                                      charge)
     _check_target(ref,d,nmax)
-    return _shifted_sector_gap(self,sector,ref,d,nmax,e0,mode)
+    return _shifted_sector_gap(self,sector,ref,d,nmax,e0,mode,charge)
 
 
 def _is_integer(d):
@@ -395,30 +400,37 @@ def _check_target(n0,d,nmax):
                 "chain can hold" % (n0,n0+d,nmax))
 
 
+def _added_charges(self,sector,d,charge):
+    """What d particles add to the charges of the sector, as {name: change}:
+    one entry per combination of the changes that one particle makes on the
+    sites (up and down electrons), in every charge that the sector fixes"""
+    from .multioperatortk.charge import chain_sites
+    names = tuple(sorted(sector))
+    k,sites = names.index(charge),chain_sites(self)
+    one = set()
+    for i in range(1,sites.length()+1):
+        qs = [sites.state_charge(i,st,names) for st in range(1,sites.dim(i)+1)]
+        one |= {tuple(y-x for x,y in zip(a,b)) for a in qs for b in qs
+                if b[k]-a[k]==1}
+    out = {(0,)*len(names)}
+    for _ in range(abs(d)):
+        out = {tuple(x+y for x,y in zip(a,b)) for a in out for b in one}
+    return [{n:x if d>0 else -x for n,x in zip(names,q)} for q in sorted(out)]
+
+
 def _shifted_sector_gap(self,sector,n0,d,nmax,e0,mode,charge="Nf"):
-    """The lowest energy over the sectors d electrons reach from the
-    sector (n0, sector["Sz"]), minus e0, each solved on a copy."""
-    targets = []
-    n1 = n0+d
-    if "Sz" in sector:
-        norb = nmax//2 # spinful: two modes per orbital
-        moments = hasattr(self,"kind") # local moments carry Sz too
-        for k in range(abs(d)+1):
-            sz = sector["Sz"]-abs(d)+2*k
-            if moments: # Mixed_Spin_Fermion_Chain
-                from .multioperatortk.charge import sector_dimension
-                if sector_dimension(self,dict(Nf=n1,Sz=sz))>0:
-                    targets.append(dict(Nf=n1,Sz=sz))
-                continue
-            nup,ndn = (n1+sz)//2,(n1-sz)//2
-            if (n1+sz)%2==0 and 0<=nup<=norb and 0<=ndn<=norb:
-                targets.append(dict(Nf=n1,Sz=sz))
-    else:
-        targets.append({charge:n1})
+    """The lowest energy over the sectors d particles reach from the
+    sector with n0 of them, minus e0, each solved on a copy."""
+    from .multioperatortk.charge import sector_dimension, shifted
+    sector = dict(sector,**{charge:n0})
+    names,targets = tuple(sorted(sector)),[]
+    for dq in _added_charges(self,sector,d,charge):
+        t = shifted(self,sector,names,[dq[k] for k in names])
+        if t not in targets and sector_dimension(self,t)>0: targets.append(t)
     if not targets:
-        raise ValueError("get_charge_gap: no sector with N = %d and an Sz "
-                "that %d electrons reach from Sz = %d exists on this chain"
-                % (n1,d,sector["Sz"]))
+        raise ValueError("get_charge_gap: no sector with N = %d that %d "
+                "particles reach from %s exists on this chain"
+                % (n0+d,d,sector))
     energies = []
     for t in targets:
         c = ground_state_clone(self)

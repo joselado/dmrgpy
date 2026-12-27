@@ -242,7 +242,7 @@ this — the site-construction layer (`mpscppN/get_sites.h`'s
 already accepts an arbitrary, heterogeneous per-site type-code list.
 `bosonchain.py::SpinBoson_Chain` and `mixedchain.py::Mixed_Spin_Fermion_Chain`
 are the two model classes that build such a heterogeneous list directly
-(spin+boson and spin+spinful-fermion respectively), each following the
+(spin+boson, and spin+spinful-fermion+boson respectively), each following the
 same pattern: build every operator that could be meaningful at *any*
 site, then mask the invalid combinations to the literal int `0` per
 site. `Mixed_Spin_Fermion_Chain` represents a spinful-fermion location as
@@ -343,8 +343,9 @@ The ED object of `bosonchain.SpinBoson_Chain` is
 the matrices of `edtk/mixededchain.spin_matrices`. It has the cap of
 `BosonChain`, 10000 states, applied to the sector when one is set. The chain
 has `Nb` on its boson sites and `Sz` on its spin sites. Both together are a
-sector on ED and on DMRG. One of them alone is a sector on ED only, since a
-DMRG site set needs a charge on every site. A spin can also be written as a two-level boson
+sector on ED and on DMRG. One of them alone is a sector on ED, v3 and
+`"python"`, where the other sites take the charge zero, and not on
+`julia_live`, whose site set needs a charge on every site. A spin can also be written as a two-level boson
 site of a `Bosonic_Chain`, as `spin_boson_chain()` does (section 4.8e).
 
 ### 4.1b Infinite chains (`infinitechain.py`, `pyitensor/idmrg.py`)
@@ -3121,11 +3122,18 @@ Three pieces:
 **A charge modulo n.** With pairing H conserves the parity of the fermions
 only, and a parafermion chain only its clock charge modulo Z.
 `get_modular_charge_operators()` returns `{"Pf": (2, Nf)}` for every chain
-with a fermion number and `{"T": (Z, sum(N))}` for the parafermions, and
+with a fermion number and `{"T": (Z, sum(N))}` for the parafermions, the
+parity `Ps` of the steps of the spins and of the up electrons for every chain
+with `Sz`, and the parity `Pb` of the excitations for a chain with bosons. It
 stays apart from the additive list so that a reader of the latter never adds
-such a charge as an integer. A sector holds at most one of them, alone or
-next to additive ones, with a target in 0,...,n-1. `Pf` next to `Nf` is
-dropped when they agree and refused when they do not. The three
+such a charge as an integer. The number of excitations `Nexc` of a chain of
+spins and bosons adds up, so it is in the additive list, but it is asked for by
+name too: `charge.offered_qn_names` leaves it out, since `Nb` and `Sz` fix it.
+A sector holds any number of these charges next to the additive ones (four in
+all on v3, the size of a QN), with a target in 0,...,n-1.
+`charge.without_fixed` drops a charge that the others fix on every state, as
+`Nf` does with `Pf`, and raises ValueError when they disagree. It decides by
+the integer lattice of the charge differences of the site states. The three
 implementations:
 
 - On ED the charge table is the additive one, and `sector_states` lists the
@@ -3134,7 +3142,8 @@ implementations:
   every sum of charges goes through `siteset.wrap`. In `Grading` the charge
   modulo n is the last digit of the packed integer key, so that keys add
   modulo `Grading.key_mod`, and the block route (`qndmrg.py`) takes that
-  number as the `mod` of its layouts. The penalty is lambda (1-P), P the
+  number as the `mod` of its layouts. With several such charges `key_mod` is
+  a `siteset.KeyModulus`, which reduces every digit in `key % key_mod`. The penalty is lambda (1-P), P the
   projector (1/n) sum_j exp(2 pi i j (Q-q)/n), an MPO of bond n. A state in
   another sector costs lambda, as one unit away of an additive charge does.
   `extra_charge` compares the lattice of the moves of H with the kernel of
@@ -3142,15 +3151,18 @@ implementations:
   known to hold a further charge.
 - On v3 the site indices carry `QN({"Pf",q,-2})`, the label and the
   fermionic flag of ITensor's own fermion and electron sites, and
-  `QN({"T",q,n})`. ITensor reduces the sums itself. Only the choice of the
+  `QN({"T",q,n})`. A sector with `Ps`, `Nexc`, or `Pb` next to another charge
+  takes `named_index()` of `get_sites.h`, one block per run of site states
+  with equal charges, from the table `site_charge()`. ITensor reduces the sums itself. Only the choice of the
   start states (`sector_state_plan`, `sector_uniform_arrangements`) adds
   charges as integers, and takes them modulo n.
 
 `multioperatortk/charge.py` reduces the charges of operators the same way, so
 C and Cdag carry the same charge 1 of `Pf`. A new reader adds charges with
-`charge.shifted` or `siteset.wrap`, or refuses with `charge.refuse_modular`.
+`charge.shifted` or `siteset.wrap`.
 v2 and `julia_live` raise NotImplementedError. Pinned by
-`tests/test_holes_2026_12_26_sector.py`.
+`tests/test_holes_2026_12_26_sector.py` and
+`tests/test_holes_2026_12_27_sector.py`.
 
 The direct build *refuses* an operator that does not commute with the
 charge. The check is not term by term: `Sx[i]*Sx[j]` alone changes Sz and
@@ -5780,7 +5792,8 @@ r|r\rangle$ from the full contraction is a cancellation of terms of order
 $\lVert\psi\rVert^2$ and floors near $10^{-8}\lVert\psi\rVert$, which
 stopped the sweeps early and warned for nothing below that tolerance
 ($8.5\times10^{-9}$ against $3.9\times10^{-14}$ on a converged 6-site
-solve). `applyinverse` takes it with `inverse_solver="sweep"`, and by
+solve). `applyinverse` takes it with `inverse_solver="sweep"`, in a sector on a
+copy without it, and by
 default (`None`, `mpsalgebra.resolve_inverse_solver`) on `"python"`
 without a conserved sector when $A$ is not proven Hermitian
 (`MultiOperator.is_hermitian()`, the symbolic proof): for $z-H$ with
@@ -8563,7 +8576,10 @@ on ED). `mode="ED", submode="ED"` is the exception, since it averages over the
 ground level: its initial states are the levels of the sector below `dex`, or
 the thermal ensemble of the sector at T>0, and its final states those of the
 full space (`sectorpair._lehmann_ed`). A state given with `set_gs()` is
-measured alone. `EDchain.level_blocks()` says which levels the average runs
+measured alone. `submode="EX"` of a given state, or at T>0 for a pair that leaves
+the sector, takes its states from the chain with no sector too
+(`sectorpair.lowest_states`): the final states are the `nex` lowest ones
+above the state, and a warning names `nex` when they miss weight. `EDchain.level_blocks()` says which levels the average runs
 over, or None for a given state; on a `Spinon_Chain` they are those of P H P.
 On `"python"` the block routes of 4.17 find the charge again by
 themselves.
@@ -12721,8 +12737,9 @@ zeros with `converged=True`), and `cvm_maxm` `None` or an integer of at
 least 1 (0 meant no cap on `"python"` and raised on v3). A frequency with
 no sweep is `converged` only when its right-hand side or its bra has zero
 norm. `submode="CVM"` takes this solve by default (`cvm_solver="direct"`)
-wherever `cvmexplicit.applies`. v2, `julia_live`, a conserved sector and
-compiled operators take the global conjugate gradient, with a warning on
+wherever `cvmexplicit.applies`. In a conserved sector of v3 and `"python"` it
+runs on a copy without the sector (`sectorpair.dense_resolvent`). v2,
+`julia_live` and compiled operators take the global conjugate gradient, with a warning on
 `"python"` and v3, and `cvm_solver="cg"` asks for it by name. `cvm_solver`
 is checked the same way (`"direct"`, `"cg"` or `"variational"`), and the
 variational route warns once per chain when it hands a pair it cannot take

@@ -278,8 +278,7 @@ Left open on 2026-12-23, by part of the code:
 - **Sectors.** The comparison of the blocks sees 6 blocks at maxm 12, no plain
   solve, no excited state and no start of the caller; the cost of
   the probes has two cuts that were not taken (an early stop, one probe for an
-  SU(2) symmetric H); a session in a sector refuses a term with more than four
-  factors Sx or Sy.
+  SU(2) symmetric H).
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24
   (`GS_TRUNCATION_TOL`), and the lowest state of that `maxm` is still not

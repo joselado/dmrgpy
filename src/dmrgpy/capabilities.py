@@ -256,7 +256,11 @@ _ROWS_SINCE_GATE = (
                      "tests/test_parity_of_excitations.py::"
                      "test_lowest_level_of_each_parity",
                      "tests/test_holes_2026_12_26_sector.py::"
-                     "test_both_parities_of_a_long_chain")),
+                     "test_both_parities_of_a_long_chain",
+                     "tests/test_holes_2026_12_27_sector.py::"
+                     "test_sectors_of_several_charges",
+                     "tests/test_holes_2026_12_27_sector.py::"
+                     "test_parities_of_an_ising_chain")),
     # 1. The readers of an infinite chain: magnetization, density,
     # entanglement of a cut, correlation length (2026-12-24).
     Capability("infinite.entanglement", 1, _NO_JULIA,

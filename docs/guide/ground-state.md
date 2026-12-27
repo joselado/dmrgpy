@@ -203,13 +203,21 @@ for spinful fermions, and `Nb` for bosons. A chain of spins and bosons takes
 
 Some charges are conserved only modulo a number. With pairing the number of
 fermions is not conserved, but its parity is. It is `Pf`, 0 for an even and 1
-for an odd number, and it can go together with `Sz`. On a parafermion chain
+for an odd number. On a parafermion chain
 the charge is `T`, the sum of the clock variables modulo $N$, from 0 to $N-1$.
-A third one, `Pb`, is the parity of the number of excitations of a chain with
-bosons. It counts the bosons, and on a spin the steps from its lowest state. A
-coupling $S^x(a+a^\dagger)$ of a spin to a mode conserves only this parity. `Pb`
-is set alone.
-For a Kitaev chain the difference between the two parities is the energy of
+Spins and bosons have parities too:
+
+- `Ps` is the parity of the steps of all spins from their lowest state, and an
+  up electron counts as one step. A coupling $S^x_iS^x_j$ conserves `Ps` but not
+  `Sz`. It is the parity of the XYZ chain, and of the Ising chain in a
+  transverse field, with the field written along $z$.
+- `Pb` is the parity of the number of excitations, the bosons and the steps of
+  the spins. The Rabi coupling $S^x(a+a^\dagger)$ conserves only this one.
+- `Nexc` is the number of excitations itself, on a chain of spins and bosons.
+  The Jaynes-Cummings coupling $S^+a+S^-a^\dagger$ conserves it.
+
+All these charges can be given together, for example `Nf` with `Ps`, or `Nb`
+with `Ps`. For a Kitaev chain the difference between the two parities is the energy of
 the lowest state inside the gap:
 
 ```python

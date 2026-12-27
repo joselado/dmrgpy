@@ -301,8 +301,8 @@ class Many_Body_Chain():
           # "bicgstab" (global BiCGSTAB over whole-MPS primitives, every
           # backend) or "sweep" (two-site sweeps with local GMRES,
           # pyitensor/implicit.py's linear_solve, itensor_version="python",
-          # 3 (Chain::apply_inverse_sweep, since 2026-12-02) and
-          # "julia_live", without a conserved sector);
+          # 3 (Chain::apply_inverse_sweep, since 2026-12-02) and, without
+          # a conserved sector, "julia_live");
           # None takes "sweep" on "python" and "julia_live" without a
           # conserved sector for
           # an operator not proven Hermitian (a resolvent z-H off the real
@@ -586,14 +586,20 @@ class Many_Body_Chain():
       projection, in ITensor's integer 2*Sz units -- Sz=1 is one spin-1/2's
       worth) for every spin chain and for spinful fermions, `Nb` (boson
       number) for boson chains.
-      Two charges are defined modulo n only. `Pf` is the parity of the
+      Some charges are defined modulo n only. `Pf` is the parity of the
       number of fermions, 0 (even) or 1 (odd), on every fermionic chain. It
-      is what a Hamiltonian with pairing conserves, and it can be fixed with
-      Sz too, on the chains that carry Sz. `T` is the clock charge of a
-      parafermion chain, sum_i N_i modulo Z, from 0 to Z-1.
-      A third one, `Pb`, is the parity of the number of excitations of a
-      chain with bosons: the bosons plus, on a spin site, the steps from its
-      lowest state. A coupling Sx (A+Adag) conserves it. It goes alone.
+      is what a Hamiltonian with pairing conserves. `T` is the clock charge
+      of a parafermion chain, sum_i N_i modulo Z, from 0 to Z-1. `Ps` is the
+      parity of the steps of the spins from their lowest state, on every
+      chain with Sz, where an up electron counts as one step: a term
+      Sx_i Sx_j conserves it (the XYZ chain, the Ising chain in a field
+      along z). `Pb` is the parity of the number of excitations of a chain
+      with bosons, the bosons and the steps of the spins: a coupling
+      Sx (A+Adag) conserves it (the Rabi model). On a chain of spins and
+      bosons `Nexc` is that number itself, which S+ A + S- Adag conserves
+      (the Jaynes-Cummings model).
+      The charges can be fixed together, and one that the others fix is
+      only checked.
       Asking for only some of what a site type offers is allowed and means
       exactly what it says: a Hubbard chain with Nf alone conserves particle
       number while leaving Sz free, so Sz-breaking terms remain legal.
@@ -696,35 +702,45 @@ class Many_Body_Chain():
   def get_modular_charge_operators(self):
       """The conserved quantities that are defined modulo n only, as
       {name: (n, MultiOperator)}: the charge is the operator modulo n. Every
-      chain that counts electrons offers their parity `Pf`, n=2. They are
+      chain that counts electrons offers their parity `Pf`, n=2, and every
+      chain with Sz the parity `Ps` of the steps of the spins from their
+      lowest state and of the up electrons. They are
       kept apart from get_sector_charge_operators(), whose charges add up
       as integers."""
       try: charges = self.get_sector_charge_operators()
       except NotImplementedError: return dict()
-      return {"Pf":(2,charges["Nf"])} if "Nf" in charges else dict()
+      out = {"Pf":(2,charges["Nf"])} if "Nf" in charges else dict()
+      if "Sz" in charges:
+          # 2Sz is Nup-Ndn on electrons and 2(steps-S) on a spin
+          steps = charges["Sz"]+sum(s-1 for s in self.sites if 1<s<10)*self.Id
+          if "Nf" in charges: steps = steps+charges["Nf"]
+          out["Ps"] = (2,0.5*steps)
+      return out
   def _checked_sector(self,sector):
       """The sector of set_conserved_sector with the charges modulo n in
-      0,...,n-1, or ValueError. Nf fixes the parity Pf, so next to it Pf is
-      left out when they agree, and the sector is empty when they do not."""
-      for k,(n,_) in self.get_modular_charge_operators().items():
+      0,...,n-1, or ValueError. A charge by name that the others fix, as Nf
+      fixes the parity Pf, is left out when they agree, and the sector is
+      empty when they do not (charge.without_fixed)."""
+      from .multioperatortk.charge import without_fixed
+      from .pyitensor.sites.siteset import LABELLED
+      modular = self.get_modular_charge_operators()
+      for k,(n,_) in modular.items():
           if k in sector and not 0<=sector[k]<n:
               raise ValueError("set_conserved_sector: %s is a charge modulo "
                       "%d, one of %s, got %d"
                       %(k,n,list(range(n)),sector[k]))
-      if "Pb" in sector:
-          if "Pb" not in self.get_modular_charge_operators():
-              raise ValueError("set_conserved_sector: Pb, the parity of the "
-                      "number of excitations, needs a chain with bosons")
-          if len(sector)>1:
-              raise ValueError("set_conserved_sector: Pb goes alone, got %s"
-                      %sorted(sector))
-      if "Nf" in sector and "Pf" in sector:
-          if (sector["Nf"]-sector["Pf"])%2:
-              raise ValueError("set_conserved_sector: no state of this chain "
-                      "has Nf=%d and the parity Pf=%d"
-                      %(sector["Nf"],sector["Pf"]))
-          sector = {k:v for k,v in sector.items() if k!="Pf"}
-      return sector
+      by_name = set(sector)&set(LABELLED)
+      if by_name:
+          try: offered = set(self.get_sector_charge_operators())|set(modular)
+          except NotImplementedError: offered = set(modular)
+          if by_name-offered:
+              raise ValueError("set_conserved_sector: this chain does not "
+                      "have %s, it offers %s. Pb, the parity of the number of "
+                      "excitations, needs a chain with bosons, their number "
+                      "Nexc a chain of spins and bosons, and Ps, the parity "
+                      "of the spins, one with spins"
+                      %(sorted(by_name-offered),sorted(offered)))
+      return without_fixed(self,sector) if len(sector)>1 else sector
   def _ed_only_quantum_numbers(self):
       """Quantum numbers this chain's ED backend can target but its DMRG
       site set cannot, so that set_conserved_sector knows not to try
@@ -825,8 +841,10 @@ class Many_Body_Chain():
           return
       qns = sorted((self.conserved_sector or {}).items())
       spins = self._site_spins()
-      if spins is not None and any(k=="Sz" for k,_ in qns):
-          # only for Sz: a sector of Nf alone is that of spinless modes
+      from .pyitensor.sites.siteset import LABELLED
+      if spins is not None and any(k=="Sz" or k in LABELLED for k,_ in qns):
+          # only for the charges of the spin: a sector of Nf alone is that
+          # of spinless modes
           try: self._session.set_conserved_sector(qns,[int(s) for s in spins])
           except TypeError: # an extension built before spin labels
               raise NotImplementedError(
@@ -1545,8 +1563,8 @@ class Many_Body_Chain():
           itensor_version="python" and "julia_live" without a conserved
           sector when A is not proven Hermitian, such as the resolvent z-H
           off the real axis, and BiCGSTAB otherwise; "bicgstab" or "sweep"
-          forces one ("sweep" on itensor_version=3, "python" and
-          "julia_live", without a conserved sector). The sweeps warn when
+          forces one ("sweep" on itensor_version=3, "python" and, without
+          a conserved sector, "julia_live"). The sweeps warn when
           the residual stays above delta, as it can for an A with
           eigenvalues of both signs.
       inverse_nsweeps: the largest number of sweeps of "sweep" (default
@@ -1827,8 +1845,10 @@ class Many_Body_Chain():
                                                     **kw)
       # the other submodes, on the same state without the sector
       from . import sectorpair
-      if kwargs.get("submode","KPM") not in sectorpair.OWN_ROUTE \
-              and sectorpair.changes_charge(self,name):
+      submode = kwargs.get("submode","KPM")
+      if (submode not in sectorpair.OWN_ROUTE
+              and sectorpair.changes_charge(self,name)) \
+              or sectorpair.dense_resolvent(self,mode,submode,name):
           return sectorpair.correlator(self,mode,**kwargs)
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)

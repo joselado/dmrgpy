@@ -70,11 +70,12 @@ def apply(MBO):
     if len(set(names)) != len(names):
         raise ValueError("set_conserved_sector: repeated quantum number "
                          "in %s" % (names,))
-    modular = [k for k in names if k in MBO.get_modular_charge_operators()]
+    from ..multioperatortk.charge import names_by_name
+    modular = [k for k in names if k in names_by_name(MBO)]
     if modular:
         raise NotImplementedError(
             "set_conserved_sector on itensor_version=\"julia_live\" has no "
-            "charge defined modulo n (%s); use itensor_version=3 or "
+            "charge defined modulo n and no Nexc (%s); use itensor_version=3 or "
             "\"python\", or mode=\"ED\"" % ", ".join(modular))
     sites = _bookkeeping_sites(MBO, names)
     plan = pysector.sector_state_plan(sites, qns)  # ValueError if empty

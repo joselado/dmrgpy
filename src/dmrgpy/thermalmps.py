@@ -93,11 +93,11 @@ def _site_charges(self, doubled=True, sector=None):
     every charge is additive"""
     from .multioperatortk.charge import chain_sites, moduli
     from .pyitensor.blocks import packed
+    from .pyitensor.sites.siteset import key_modulus
     sites = chain_sites(self)
     n = len(self.sites)
-    tables, target, stride, mod = [], 0, 1, 0
-    # a charge modulo m last, so that the packed integers add modulo its
-    # stride times m
+    tables, target, stride, digits = [], 0, 1, []
+    # the charges modulo m last, as key_modulus wants them
     for m, name, value in sorted((moduli(self, (k,))[0], k, v) for k, v in
                                  (sector or self.conserved_sector).items()):
         t = []
@@ -109,8 +109,10 @@ def _site_charges(self, doubled=True, sector=None):
                 t.append(np.zeros(d, dtype=np.int64))
         tables.append(t)
         target += stride*int(value)
-        mod = stride*m
-        stride *= 4*int(sum(np.max(np.abs(q)) for q in t)) + 3 # as packed()
+        base = 4*int(sum(np.max(np.abs(q)) for q in t)) + 3 # as packed()
+        digits.append((base, m))
+        stride *= base
+    mod = key_modulus(digits)
     return packed(tables), target % mod if mod else target, mod
 
 
@@ -677,7 +679,8 @@ def thermal_correlator(self, name, T, submode="KPM", **kwargs):
     if submode == "EX": # the lowest states of the chain itself
         from . import dcex, sectorpair
         if sectorpair.changes_charge(self, (A, B)):
-            sectorpair._refuse_ex()
+            return sectorpair.lowest_states(self, "DMRG", (A, B), T=T,
+                                            **kwargs)
         return dcex.thermal_correlator(self, (A, B), T, **kwargs)
     chain = difference_chain(self, T)
     out = chain.get_dynamical_correlator(

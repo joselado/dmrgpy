@@ -174,27 +174,31 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1,
 
 def moments(self, mode, chans, delta=1e-1, **kwargs):
     """get_dynamical_correlator_moments in a sector for a pair that changes
-    the charge by one amount. emin carries the energy of the chain's sector,
-    from which the frequencies are measured."""
+    the charge. The parts of different charge of a pair (Sx is one of S+ and
+    one of S-) share one window, the union of the bands of the sectors they
+    reach, so that their moments add up. emin carries the energy of the
+    chain's sector, from which the frequencies are measured."""
     from .kpmdmrg import BandEdge
     names, pairs = chans
-    if len(pairs) > 1:
-        raise NotImplementedError(
-            "get_dynamical_correlator_moments: in a conserved sector this "
-            "pair has parts of different charge, and each part has the "
-            "window of its own sector, so there is no single list of "
-            "moments. Give the parts one by one (S+ and S- for Sx), or use "
-            "get_dynamical_correlator, which adds their curves")
     if not self.is_hermitian(self.hamiltonian):
         raise NotImplementedError(
             "get_dynamical_correlator_moments: a pair that changes the "
             "conserved charge needs a Hermitian Hamiltonian")
     n_scale = check_call(self, mode, delta, kwargs)
-    A, B, dq = pairs[0]
     e0, state = _reference_state(self, mode)
-    out = charged_moments(self, mode, names, A, B, dq, e0, state, delta,
-                          n_scale)
-    if out is None:
+    window = None
+    if len(pairs) > 1:
+        targets = [_target(self, names, dq) for _, _, dq in pairs]
+        bands = [target_window(self, t, mode) for t in targets
+                 if chargetk.sector_dimension(self, t)]
+        if bands:
+            window = min(b[0] for b in bands), max(b[1] for b in bands)
+    parts = [charged_moments(self, mode, names, A, B, dq, e0, state, delta,
+                             n_scale, window=window) for A, B, dq in pairs]
+    parts = [p for p in parts if p is not None]
+    if parts:
+        out = (sum(p[0] for p in parts),) + parts[0][1:]
+    else:
         raise ValueError("get_dynamical_correlator_moments: this pair takes "
                          "the state to no state of another sector, so its "
                          "spectrum is zero")
@@ -202,10 +206,12 @@ def moments(self, mode, chans, delta=1e-1, **kwargs):
 
 
 def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
-                    n_scale):
+                    n_scale, window=None):
     """(mus, emin, emax, scale, n, delta) of one channel of charge dq, as
     kpmdmrg.dynamical_correlator_moments returns them, or None for a
-    channel that is zero (a target sector with no states, or B|0> = 0)."""
+    channel that is zero (a target sector with no states, or B|0> = 0).
+    window is the band (emin, emax) to expand on, default that of the target
+    sector."""
     from . import kpmdmrg
     from .algebra.kpm import polynomials_for_broadening
     target = _target(self, names, dq)
@@ -214,7 +220,7 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
     if self.kpm_extrapolate:
         delta = delta*self.kpm_extrapolate_factor
     kpm_scale, truncate = self.kpm_scale, self.kpm_energy_truncate
-    emin, emax = target_window(self, target, mode)
+    emin, emax = window or target_window(self, target, mode)
     if truncate and emax - emin < 10.0*delta:
         # as kpmdmrg._filtered_moments: no window to take out of the band
         kpmdmrg.warn_no_filter()

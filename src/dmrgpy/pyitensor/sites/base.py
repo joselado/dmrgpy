@@ -39,11 +39,16 @@ class SiteType:
     # API spells a sector target the same way on both backends. A site type
     # with no entry here has no additive charge -- the parafermion sites.
     _QN = {}
-    # The charges defined modulo n: name -> (n, one integer in 0..n-1 per
-    # basis state), named as in ITensor's site headers ("Pf" the parity of
-    # the number of fermions, "T" the clock charge of the Z_n sites). They
-    # are kept apart from _QN, since every reader of qn_names() adds charges
-    # as integers and Nf fixes Pf; a sector asks for them by name.
+    # The charges a sector asks for by name: name -> (n, one integer per
+    # basis state), where n is the modulus of a charge defined modulo n
+    # (integers in 0..n-1) and 0 for one that adds up. "Pf" is the parity of
+    # the number of fermions and "T" the clock charge of the Z_n sites, as in
+    # ITensor's site headers. "Nexc" is the number of excitations of a chain
+    # with bosons: the bosons, the steps of every spin from its lowest state
+    # and the up electrons. "Pb" is its parity, and "Ps" that of the spins
+    # and the up electrons alone. They are kept apart from _QN, since every
+    # reader of qn_names() adds charges as integers, and since the others
+    # follow from those of _QN when H conserves them one by one.
     _MODQN = {}
 
     @classmethod
@@ -63,7 +68,7 @@ class SiteType:
 
     @classmethod
     def modular_names(cls):
-        """The charges modulo n this site type can carry, sorted"""
+        """The charges by name this site type can carry, sorted"""
         return tuple(sorted(cls._MODQN))
 
     @classmethod

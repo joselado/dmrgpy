@@ -45,30 +45,42 @@ def site_qn_names(type_code):
     """The conserved quantities a site-type code can carry -- the
     pyitensor counterpart of mpscpp3/get_sites.h's site_qn_names(), reading
     the per-site-type charge tables instead of duplicating them. Only the
-    additive ones: the charges modulo n are in modular_qn_names(), and the
+    ones of _QN: the charges by name are in modular_qn_names(), and the
     parafermion sites have no other."""
     return _site_class(type_code).qn_names()
 
 
-def modular_qn_names(site_types):
-    """{name: n} of the charges modulo n that the sites carry: Pf (n=2) on
-    fermion sites, T on the clock sites, and Pb (n=2) on boson sites and the
-    spins next to them, where a spin counts the steps from its lowest state.
-    A name whose modulus is not the same on all of them is no charge of the
-    chain, and neither is Pb without a boson site."""
+# the charges by name of a mode with a spin label: an up electron counts as
+# one excitation, as on ElectronSite
+LABELLED = {"Pb": 2, "Ps": 2, "Nexc": 0}
+
+
+def modular_qn_names(site_types, spins=None):
+    """{name: n} of the charges by name that the sites carry (base.py), n=0
+    for one that adds up: Pf on fermion sites, T on the clock sites, Ps on
+    spins and spinful electrons, and next to bosons Pb and Nexc. `spins` are
+    the labels of offered_qn_names. A name whose modulus is not the same on
+    all of them is no charge of the chain. Without a boson Pb is Ps, and on
+    a chain of one kind of sites Nexc is Nb, or follows from Sz."""
     found = {}
     for t in set(site_types):
         t = _site_class(t)
         for name in t.modular_names():
             found.setdefault(name, set()).add(t.modulus(name))
+    if any(spins or ()):
+        for name, n in LABELLED.items():
+            found.setdefault(name, set()).add(n)
     if not any(100 < t < 200 for t in site_types):
         found.pop("Pb", None)
+    if len({100 < t < 200 for t in site_types}) < 2:
+        found.pop("Nexc", None)
     return {k: v.pop() for k, v in sorted(found.items()) if len(v) == 1}
 
 
-def modular_names_of_site(type_code):
-    """The names of the charges modulo n that one site can carry"""
-    return _site_class(type_code).modular_names()
+def modular_names_of_site(type_code, spin=0):
+    """The names of the charges by name that one site can carry"""
+    names = _site_class(type_code).modular_names()
+    return tuple(sorted(names + tuple(LABELLED))) if spin else names
 
 
 def wrap(charge, moduli):
@@ -77,6 +89,51 @@ def wrap(charge, moduli):
     if not any(moduli):
         return charge
     return tuple(c % m if m else c for c, m in zip(charge, moduli))
+
+
+class KeyModulus:
+    """The modulus of packed charges (integer keys in mixed radix) of which
+    several are defined modulo n: key % KeyModulus reduces each of them, for
+    an integer or an array, as key % (stride*n) does when the only one is
+    the last digit. digits is a list of (base, n) from the first digit, n=0
+    for a charge that adds up; a key is read with digits between -base//2
+    and base//2, so sums and differences of a few keys are read back."""
+    # ndarray % self goes to __rmod__ and not element by element
+    __array_ufunc__ = None
+
+    def __init__(self, digits):
+        self.digits = tuple((int(b), int(n)) for b, n in digits)
+
+    def __eq__(self, other):
+        return isinstance(other, KeyModulus) and self.digits == other.digits
+
+    def __hash__(self):
+        return hash(self.digits)
+
+    def __rmod__(self, key):
+        out, stride = 0, 1
+        for base, n in self.digits:
+            h = base//2
+            x = (key + h) % base - h
+            key = (key - x)//base
+            out = out + stride*(x % n if n else x)
+            stride *= base
+        return out
+
+
+def key_modulus(digits):
+    """The modulus of the keys with these (base, n): 0 when every charge adds
+    up, an integer when the one defined modulo n is the last digit, and a
+    KeyModulus otherwise"""
+    digits = [(int(b), int(n)) for b, n in digits]
+    if not any(n for _, n in digits):
+        return 0
+    if any(n for _, n in digits[:-1]):
+        return KeyModulus(digits)
+    stride = 1
+    for b, _ in digits[:-1]:
+        stride *= b
+    return stride*digits[-1][1]
 
 
 def offered_qn_names(site_types, spins=None):
@@ -127,7 +184,7 @@ class SiteX:
         self._codes = tuple(site_types)
         self._spins = _checked_spins(self._codes, spins)
         self._own = offered_qn_names(self._codes, self._spins)
-        self._modular = modular_qn_names(self._codes)
+        self._modular = modular_qn_names(self._codes, self._spins)
         for name in conserved or ():
             if name not in self._modular and \
                     not any(name in own for own in self._own):
@@ -149,7 +206,8 @@ class SiteX:
         offers, or None outside sector mode."""
         if self._conserved is None:
             return None
-        own = self._own[i - 1] + self._types[i - 1].modular_names()
+        own = self._own[i - 1] + modular_names_of_site(
+            self._codes[i - 1], self._spins[i - 1])
         names = tuple(n for n in self._conserved if n in own)
         code = self._codes[i - 1]
         if not names and (2 <= code <= 6 or 100 < code < 200):
@@ -184,6 +242,12 @@ class SiteX:
         """The spin label of every site, 0 where it has none."""
         return self._spins
 
+    @property
+    def modular(self):
+        """The charges by name of this site set, {name: modulus}, 0 for one
+        that adds up"""
+        return self._modular
+
     def offered(self):
         """Per site, the quantities it can carry (offered_qn_names)."""
         return self._own
@@ -200,6 +264,7 @@ class SiteX:
         state_charge()."""
         t, s = self._types[i - 1], self._spins[i - 1]
         return tuple(s*(st - 1) if s and n == "Sz"  # Emp, Occ
+                      else (s > 0)*(st - 1) if s and n in LABELLED
                       else int(t.charges(n)[st - 1])
                       if n in t._QN or n in t._MODQN else 0
                       for n in names)

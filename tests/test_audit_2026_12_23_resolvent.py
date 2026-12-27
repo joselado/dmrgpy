@@ -101,17 +101,18 @@ def test_cvm_default_returns_the_density_of_complex_weights(version):
     assert np.max(np.abs(y-ref)) < 1e-5*np.max(np.abs(ref))
 
 
-def test_cvm_in_a_sector_takes_the_conjugate_gradient_and_says_so():
+@pytest.mark.parametrize("version", BACKENDS)
+@pytest.mark.parametrize("submode", ["CVM", "CVM_explicit"])
+def test_cvm_in_a_sector_takes_the_direct_sweeps(version, submode):
     es, delta = np.array([0.7, 1.5]), 0.2
-    sc = _heisenberg(6)
+    sc = _heisenberg(6, version=version)
     ref = _exact(sc, (sc.Sz[1], sc.Sz[1]), es, delta)
-    sc = _heisenberg(6)
+    sc = _heisenberg(6, version=version)
     sc.set_conserved_sector(Sz=0)
-    (y, info), msgs = _dc(sc, (sc.Sz[1], sc.Sz[1]), es, delta, submode="CVM",
-                          info=True)
-    assert info["solver"] == "cg"
-    assert any("conjugate gradient" in m for m in msgs)
-    assert np.max(np.abs(y-ref)) < 1e-4*np.max(np.abs(ref))
+    (y, info), msgs = _dc(sc, (sc.Sz[1], sc.Sz[1]), es, delta,
+                          submode=submode, info=True)
+    assert not msgs
+    assert np.max(np.abs(y-ref)) < 1e-7*np.max(np.abs(ref))
 
 
 def test_real_conjugate_gradient_equals_the_complex_one(monkeypatch):

@@ -54,7 +54,9 @@ class ElectronSite(SiteType):
     # Emp, Up, Dn, UpDn -- particle number and 2*Sz, independently
     # selectable, exactly as electron.h's ConserveNf/ConserveSz are.
     _QN = {"Nf": (0, 1, 1, 2), "Sz": (0, 1, -1, 0)}
-    _MODQN = {"Pf": (2, (0, 1, 1, 0))}
+    # the up electron is what S+ creates, as a step of a spin
+    _MODQN = {"Pf": (2, (0, 1, 1, 0)), "Ps": (2, (0, 1, 0, 1)),
+              "Pb": (2, (0, 1, 0, 1)), "Nexc": (0, (0, 1, 0, 1))}
     _OPS = {
         "Nup": build_matrix(4, [(2, 2, 1), (4, 4, 1)]),
         "Ndn": build_matrix(4, [(3, 3, 1), (4, 4, 1)]),

@@ -38,7 +38,7 @@ space and gives lists of local operators, indexed by site.
 | `bosonchain.Bosonic_Chain(n, maxnb=...)` | boson with $0$ to $\text{maxnb}_i-1$ particles; `maxnb` is one number for every site or a list with one entry per site, 4 by default | `A`, `Adag`, `N`, quadratures `X` $=A+A^\dagger$ and `P` $=i(A^\dagger-A)$, projectors `D[i][k]` $=\lvert k\rangle\langle k\rvert$ |
 | `bosonchain.SpinBoson_Chain(sites)` | boson and spin sites mixed, labels `"B"`, `"B6"`, `"S=1/2"`, ... | `A`, `Adag`, `N`, `X`, `P`, `D` on boson sites; `Sx`, `Sy`, `Sz` on spin sites |
 | `parafermionchain.Parafermionic_Chain(n, Z=3)` | $\mathbb Z_N$ clock model, $N=2,3,4$ | clock and shift `Sig`, `Tau`, parafermions `Chi`, `Psi` |
-| `mixedchain.Mixed_Spin_Fermion_Chain(sites)` | spin sites and spinful-fermion sites mixed, labels `"1/2"`, `"1"`, ..., `"F"` | `Sx`, `Sy`, `Sz` everywhere; `Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`, `Ntot`, `Delta` on fermion sites |
+| `mixedchain.Mixed_Spin_Fermion_Chain(sites)` | spin, spinful-fermion and boson sites mixed, labels `"1/2"`, `"1"`, ..., `"F"`, and `"B4"` for a mode with 4 levels | `Sx`, `Sy`, `Sz` everywhere; `Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`, `Ntot`, `Delta` on fermion sites; `N`, `A`, `Adag`, `X`, `P` on boson sites |
 
 The spin operators of a spinful fermion are
 $S^z_i=\tfrac12(n_{i\uparrow}-n_{i\downarrow})$,
@@ -54,7 +54,9 @@ slightly more accurate once the solve is close to converged, since the
 spin of a site acts on one tensor and not on two.
 `Mixed_Spin_Fermion_Chain` is for models with a true local moment next to
 conduction electrons, such as the
-[Kondo lattice](cookbook.md#kondo-lattice).
+[Kondo lattice](cookbook.md#kondo-lattice), and for electrons coupled to
+phonons or photons. The Holstein coupling $g\,n_i(a_i^\dagger+a_i)$ of the
+electrons of site `i` to the mode `j` is `g*mc.Ntot[i]*mc.X[j]`.
 
 ## Writing a Hamiltonian
 

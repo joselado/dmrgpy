@@ -1,11 +1,12 @@
-"""Exact diagonalization of a chain that mixes native spin sites and
-spinless fermion modes: the ED backend of
+"""Exact diagonalization of a chain that mixes native spin sites, boson
+modes and spinless fermion modes: the ED backend of
 mixedchain.Mixed_Spin_Fermion_Chain.
 
 The Hilbert space is the tensor product of the physical sites in chain
 order. A fermion mode (type code 0) is a two-state site, |0> and |1>; a
 spin S site (type code 2S+1, as in spinchain.label2site) has the 2S+1
-states m = S, S-1, ..., -S. A fermion operator carries a Jordan-Wigner
+states m = S, S-1, ..., -S, and a boson mode (type code 100+d) has d
+levels. A fermion operator carries a Jordan-Wigner
 string over the fermion modes to its left, and only over those:
 
     C_p = prod_{k<p, k a fermion mode} (1 - 2 n_k) a_p ,
@@ -21,7 +22,7 @@ electron means physically.
 Operators are named per physical site, with the names the DMRG site types
 use: C, Cdag, N, A, Adag (no string), F and Id on a fermion mode; Sx, Sy,
 Sz, Sp/S+, Sm/S-, S2, Sx2, Sy2, Sz2, F (the identity) and Id on a spin
-site. Everything else (ground state, vev, excited states, dynamical
+site; N, A, Adag, X, P, the projectors N0, N1, ..., F and Id on a boson. Everything else (ground state, vev, excited states, dynamical
 correlators, time evolution, conserved sectors) is the generic EDchain
 machinery acting on these matrices.
 
@@ -59,15 +60,17 @@ def spin_matrices(dim):
 def _local_dimension(code):
     """Local dimension of a physical site from its type code"""
     if code==0: return 2 # spinless fermion mode
+    if 101<code<200: return int(code)-100 # boson
     if isinstance(code,(int,np.integer)) and code>=2: return int(code) # 2S+1
     raise ValueError("the mixed-chain ED backend builds fermion modes (type "
-            "code 0) and spins (type code 2S+1 >= 2), got type code %r"
+            "code 0), spins (type code 2S+1 >= 2) and bosons (100 + the "
+            "levels), got type code %r"
             % (code,))
 
 
 class MixedSpinFermionED(EDchain):
     """ED object for a list of physical site type codes, 0 for a spinless
-    fermion mode and 2S+1 for a spin S (the same list the DMRG session of
+    fermion mode, 2S+1 for a spin S and 100+d for a boson (the same list the DMRG session of
     a Mixed_Spin_Fermion_Chain is built from)"""
     def __init__(self,site_types):
         super().__init__()
@@ -88,6 +91,7 @@ class MixedSpinFermionED(EDchain):
                 "N":np.diag([0.,1.]).astype(np.complex128),
                 "F":np.diag([1.,-1.]).astype(np.complex128)}
         self._spin_local = dict()
+        self._boson_local = dict()
     def _spin_ops(self,dim):
         """Local spin matrices of a spin site of dimension dim"""
         if dim not in self._spin_local:
@@ -100,6 +104,17 @@ class MixedSpinFermionED(EDchain):
             ops["S+"],ops["S-"] = sp,sm
             self._spin_local[dim] = ops
         return self._spin_local[dim]
+    def _boson_ops(self,dim):
+        """Local matrices of a boson mode with dim levels"""
+        if dim not in self._boson_local:
+            a = np.diag(np.sqrt(np.arange(1.,dim)),1).astype(np.complex128)
+            ops = {"A":a,"Adag":a.T.copy(),"X":a+a.T,"P":1j*(a.T-a),
+                    "N":np.diag(np.arange(dim)).astype(np.complex128),
+                    "F":np.identity(dim,dtype=np.complex128)}
+            for k in range(dim):
+                ops["N%d"%k] = np.diag(np.arange(dim)==k).astype(np.complex128)
+            self._boson_local[dim] = ops
+        return self._boson_local[dim]
     def local_operator(self,name,i):
         """The single-site name at physical site i on the digits: a
         fermion operator carries F on the fermion modes to its left"""
@@ -116,7 +131,8 @@ class MixedSpinFermionED(EDchain):
                 string = [(k,loc["F"]) for k in range(i) if self.fermionic[k]]
                 return [string+[(i,loc["A"] if name=="C" else loc["Adag"])]]
             return None
-        ops = self._spin_ops(self.localdim[i])
+        ops = (self._boson_ops if self.site_types[i]>100
+               else self._spin_ops)(self.localdim[i])
         if name in ops: return [[(i,ops[name])]]
         return None
     def _build(self,name,i):
@@ -128,6 +144,9 @@ class MixedSpinFermionED(EDchain):
                 raise ValueError("the mixed-chain ED backend has no operator "
                         "%r on the fermion mode %d (it builds C, Cdag, N, A, "
                         "Adag, F and Id there)" % (name,i))
+            if self.site_types[i]>100:
+                raise ValueError("the mixed-chain ED backend has no operator "
+                        "%r on the boson site %d" % (name,i))
             raise ValueError("the mixed-chain ED backend has no operator "
                     "%r on the spin site %d (it builds Sx, Sy, Sz, Sp, "
                     "Sm, S2, Sx2, Sy2, Sz2, F and Id there)" % (name,i))

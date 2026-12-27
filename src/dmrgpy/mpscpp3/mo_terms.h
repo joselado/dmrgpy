@@ -167,6 +167,182 @@ expansion_of(std::string const& name)
 // still aborts, because the automaton basis is built before any cancellation
 // happens.
 
+// The term with its factors in ascending site order (defined below)
+MOTerm inline sort_by_site(MOTerm const& t);
+
+namespace motermsdetail {
+
+// A term on Sx and Sy of many sites may expand into this many strings.
+constexpr int MAX_STRINGS = 1<<17;
+
+// <a|O|b> of a one-site operator, as M[a*d+b]
+inline std::vector<Cplx>
+one_site_matrix(SiteSet const& sites, std::string const& name, int site)
+    {
+    auto s = sites(site);
+    int d = dim(s);
+    auto T = sites.op(name,site);
+    std::vector<Cplx> M(d*d);
+    for (int a=1;a<=d;a++)
+    for (int b=1;b<=d;b++) M[(a-1)*d+b-1] = eltC(T,s=b,prime(s)=a);
+    return M;
+    }
+
+inline std::vector<Cplx>
+matmul(std::vector<Cplx> const& A, std::vector<Cplx> const& B, int d)
+    {
+    std::vector<Cplx> C(d*d,Cplx(0.,0.));
+    for (int a=0;a<d;a++)
+    for (int b=0;b<d;b++)
+    for (int c=0;c<d;c++) C[a*d+c] += A[a*d+b]*B[b*d+c];
+    return C;
+    }
+
+inline double
+largest(std::vector<Cplx> const& A)
+    {
+    double x = 0.;
+    for (auto const& z : A) x = std::max(x,std::abs(z));
+    return x;
+    }
+
+// A spin: S+ joins every state to the next one. An electron site has S+
+// too, between two of its four states.
+inline bool
+is_spin_site(SiteSet const& sites, int site)
+    {
+    if (!site_has_ladder_ops(sites,site)) return false;
+    int d = dim(sites(site));
+    auto M = one_site_matrix(sites,"S+",site);
+    for (int k=0;k+1<d;k++) if (std::abs(M[k*d+k+1])<1e-12) return false;
+    return true;
+    }
+
+// The string S+^m Sz^k, or S-^|m| Sz^k for m<0
+struct SpinString { Cplx coef; int m; int k; };
+
+// The product of the operators `names` on one spin site as such strings
+// (multioperatortk/charge.py's _spin_strings): the part of the matrix that
+// raises by m is S+^m p(Sz), with one polynomial p of degree below d-|m|.
+inline std::vector<SpinString>
+spin_strings(SiteSet const& sites, int site, std::vector<std::string> const& names)
+    {
+    int d = dim(sites(site));
+    std::vector<Cplx> M(d*d,Cplx(0.,0.));
+    for (int a=0;a<d;a++) M[a*d+a] = Cplx(1.,0.);
+    double size = 1.;
+    for (auto const& nm : names)
+        {
+        auto A = one_site_matrix(sites,nm,site);
+        M = matmul(M,A,d);
+        size *= std::max(largest(A),1e-300);
+        }
+    auto Sz = one_site_matrix(sites,"Sz",site);
+    std::vector<SpinString> out;
+    for (int m=-d+1;m<d;m++)
+        {
+        auto S = one_site_matrix(sites,m>0 ? "S+" : "S-",site);
+        std::vector<Cplx> L(d*d,Cplx(0.,0.));
+        for (int a=0;a<d;a++) L[a*d+a] = Cplx(1.,0.);
+        for (int r=0;r<std::abs(m);r++) L = matmul(L,S,d);
+        std::vector<double> z; // Sz of the states that S+^m does not kill
+        std::vector<Cplx> x;   // p(Sz) on them
+        double top = 0.;
+        for (int a=0;a<d;a++)
+        for (int b=0;b<d;b++)
+            if (std::abs(L[a*d+b])>1e-12)
+                {
+                z.push_back(Sz[b*d+b].real());
+                x.push_back(M[a*d+b]/L[a*d+b]);
+                top = std::max(top,std::abs(M[a*d+b]));
+                }
+        int n = int(z.size());
+        if (top<=1e-14*size) continue; // rounding of the product
+        // the coefficients of p, by divided differences and then the
+        // expansion of the Newton form in powers of Sz
+        for (int j=1;j<n;j++)
+            for (int i=n-1;i>=j;--i) x[i] = (x[i]-x[i-1])/(z[i]-z[i-j]);
+        std::vector<Cplx> p(n,Cplx(0.,0.));
+        for (int i=n-1;i>=0;--i)
+            {
+            for (int k=n-1;k>=1;--k) p[k] = p[k-1]-z[i]*p[k];
+            p[0] = x[i]-z[i]*p[0];
+            }
+        std::vector<double> w(n,0.);
+        for (int k=0;k<n;k++)
+            for (double zi : z) w[k] = std::max(w[k],std::pow(std::abs(zi),k));
+        double big = 0.;
+        for (int k=0;k<n;k++) big = std::max(big,std::abs(p[k])*w[k]);
+        for (int k=0;k<n;k++)
+            if (std::abs(p[k])*w[k]>1e-13*big) out.push_back(SpinString{p[k],m,k});
+        }
+    return out;
+    }
+
+// The terms with the factors of every spin site multiplied into one matrix
+// and written in the strings of spin_strings(), so that equal operators are
+// spelled the same whatever the number of Sx and Sy on a site.
+inline std::vector<MOTerm>
+reduce_spin_terms(SiteSet const& sites, std::vector<MOTerm> const& terms)
+    {
+    std::map<int,bool> spin;
+    std::vector<MOTerm> out;
+    for (auto const& written : terms)
+        {
+        auto t = sort_by_site(written);
+        MOTerm start; start.coef = t.coef;
+        std::vector<MOTerm> partial = {start};
+        for (size_t a=0;a<t.factors.size();)
+            {
+            int site = t.factors[a].site;
+            std::vector<std::string> names;
+            for (;a<t.factors.size() && t.factors[a].site==site;++a)
+                if (t.factors[a].name!="Id") names.push_back(t.factors[a].name);
+            if (names.empty()) continue;
+            if (!spin.count(site)) spin[site] = is_spin_site(sites,site);
+            std::vector<MOTerm> options;
+            if (spin[site])
+                for (auto const& s : spin_strings(sites,site,names))
+                    {
+                    MOTerm o; o.coef = s.coef;
+                    for (int r=0;r<std::abs(s.m);r++)
+                        o.factors.push_back(OpFactor{s.m>0 ? "S+" : "S-",site});
+                    for (int r=0;r<s.k;r++) o.factors.push_back(OpFactor{"Sz",site});
+                    options.push_back(o);
+                    }
+            else
+                {
+                MOTerm o; o.coef = Cplx(1.,0.);
+                for (auto const& nm : names) o.factors.push_back(OpFactor{nm,site});
+                options.push_back(o);
+                }
+            if (partial.size()*options.size()>size_t(MAX_STRINGS))
+                throw std::invalid_argument(tinyformat::format("Conserved-sector mode: a term with "
+                      "Sx or Sy on many sites expands into more than %d strings of definite "
+                      "charge; write it with S+ and S-, or clear the sector",MAX_STRINGS));
+            std::vector<MOTerm> grown;
+            grown.reserve(partial.size()*options.size());
+            for (auto const& p : partial)
+                for (auto const& o : options)
+                    {
+                    auto g = p;
+                    g.coef *= o.coef;
+                    g.factors.insert(g.factors.end(),o.factors.begin(),o.factors.end());
+                    grown.push_back(g);
+                    }
+            partial = std::move(grown);
+            }
+        for (auto& p : partial)
+            {
+            if (p.factors.empty()) p.factors.push_back(OpFactor{"Id",1});
+            out.push_back(p);
+            }
+        }
+    return out;
+    }
+
+} // namespace motermsdetail
+
 // Expand every Sx/Sy factor into its two S+/S- pieces, term by term. This is
 // the same expansion build_ampo() performs inline below (and it is exact for
 // any spin S), materialized as a plain MOTerm list so sector mode can combine
@@ -176,8 +352,17 @@ expansion_of(std::string const& name)
 // S+/S- at all (Z3/Z4 clock operators, where "Sy" is not a spin ladder
 // operator in the first place), pass through verbatim.
 std::vector<MOTerm> inline
-expand_xy_terms(SiteSet const& sites, std::vector<MOTerm> const& terms)
+expand_xy_terms(SiteSet const& sites, std::vector<MOTerm> const& given)
     {
+    // with many factors in one term, all terms are reduced first
+    bool crowded = false;
+    for (auto const& term : given)
+        {
+        int nxy = 0;
+        for (auto const& f : term.factors) if (f.name=="Sx" || f.name=="Sy") ++nxy;
+        if (nxy>motermsdetail::MAX_XY_FACTORS) crowded = true;
+        }
+    auto terms = crowded ? motermsdetail::reduce_spin_terms(sites,given) : given;
     std::vector<MOTerm> out;
     out.reserve(terms.size());
     for (auto const& term : terms)
@@ -192,10 +377,10 @@ expand_xy_terms(SiteSet const& sites, std::vector<MOTerm> const& terms)
             }
         int nxy = int(xy_pos.size());
         if (nxy==0) { out.push_back(term); continue; }
-        if (nxy>motermsdetail::MAX_XY_FACTORS)
+        if (nxy>16) // of electrons, which reduce_spin_terms leaves as they are
             throw std::invalid_argument(tinyformat::format("Conserved-sector mode: a term carries %d Sx/Sy "
-                  "factors, more than the %d this expansion supports -- write it with "
-                  "S+/S- instead",nxy,motermsdetail::MAX_XY_FACTORS));
+                  "factors of electrons, more than the 16 this expansion supports -- write it "
+                  "with S+/S- instead",nxy));
         int ncomb = 1 << nxy;
         for (int mask=0;mask<ncomb;++mask)
             {

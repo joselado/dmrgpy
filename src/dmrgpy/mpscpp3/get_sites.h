@@ -72,7 +72,7 @@
 // ITensor/itensor/mps/sites/{spinhalf,spinone,spintwo,fermion,electron}.h and
 // extra/{spinthreehalf,spinfivehalf,bosonfour}.h). An empty list means the
 // site type carries no additive charge: the parafermion sites (Z2/Z3/Z4) have
-// the clock charge of site_modular_name() below only.
+// the clock charge of site_named_charges() below only.
 std::vector<std::string> inline
 site_qn_names(int type_code)
     {
@@ -81,41 +81,6 @@ site_qn_names(int type_code)
     if(type_code>=2 && type_code<=6) return {"Sz"}; // spin-1/2 .. spin-5/2
     if(type_code>100 && type_code<200) return {"Nb"}; // boson, dim=code-100
     return {}; // Z2/Z3/Z4
-    }
-
-
-// The charge a site-type code carries that is defined modulo n, or "": the
-// fermion parity "Pf" (0 even, 1 odd) of a fermion site, and the clock charge
-// "T" of a parafermion site, with ITensor's own names, and the parity "Pb" of
-// the number of excitations of a boson site or of a spin next to one, where
-// the spin counts the steps from its lowest state.
-std::string inline
-site_modular_name(int type_code)
-    {
-    if(type_code==0 || type_code==1) return "Pf";
-    if(type_code<=-1 && type_code>=-3) return "T";
-    if((type_code>=2 && type_code<=6) || (type_code>100 && type_code<200)) return "Pb";
-    return "";
-    }
-
-
-// Its modulus, and its value in basis state `st` (from 1).
-int inline
-site_modulus(int type_code)
-    {
-    if(type_code==0 || type_code==1) return 2;
-    if(type_code<=-1 && type_code>=-3) return 1-type_code; // Z2/Z3/Z4
-    if((type_code>=2 && type_code<=6) || (type_code>100 && type_code<200)) return 2;
-    return 0;
-    }
-
-int inline
-site_modular_charge(int type_code, int st)
-    {
-    if(type_code==1) return (st==2 || st==3) ? 1 : 0; // Emp, Up, Dn, UpDn
-    if(type_code>=2 && type_code<=6) return (type_code-st)%2; // highest Sz first
-    if(type_code>100) return (st-1)%2;
-    return site_modulus(type_code)>0 ? st-1 : 0;
     }
 
 
@@ -128,6 +93,70 @@ site_qn_names(int type_code, int spin)
     auto out = site_qn_names(type_code);
     if(type_code==0 && spin!=0) out.push_back("Sz");
     return out;
+    }
+
+
+// The charges a sector asks for by name, next to those of site_qn_names():
+// "Pf" the fermion parity (0 even, 1 odd) and "T" the clock charge of a
+// parafermion site, with ITensor's own names, "Nexc" the number of
+// excitations (the bosons, the steps of a spin from its lowest state and the
+// up electrons), "Pb" its parity, and "Ps" the parity of the spins and the up
+// electrons alone. The same table as _MODQN of pyitensor/sites.
+std::vector<std::string> inline
+site_named_charges(int type_code, int spin)
+    {
+    if(type_code==0 && spin==0) return {"Pf"};
+    if(type_code==0 || type_code==1) return {"Pf","Ps","Pb","Nexc"};
+    if(type_code>=2 && type_code<=6) return {"Ps","Pb","Nexc"};
+    if(type_code>100 && type_code<200) return {"Pb","Nexc"};
+    if(type_code<=-1 && type_code>=-3) return {"T"};
+    return {};
+    }
+
+
+// Whether `name` is one of them, and the modulus of a charge on a site of
+// this type, 0 for one that adds up.
+bool inline
+is_named_charge(std::string const& name)
+    {
+    return name=="Pf" || name=="T" || name=="Ps" || name=="Pb" || name=="Nexc";
+    }
+
+int inline
+charge_modulus(std::string const& name, int type_code)
+    {
+    if(name=="Pf" || name=="Ps" || name=="Pb") return 2;
+    if(name=="T" && type_code<=-1 && type_code>=-3) return 1-type_code; // Z2/Z3/Z4
+    return 0;
+    }
+
+
+// The value of any charge in basis state `st` (from 1) of one site, 0 for a
+// charge that the site does not carry.
+int inline
+site_charge(int type_code, int spin, std::string const& name, int st)
+    {
+    int up = 0, dn = 0; // electrons of a fermion site
+    if(type_code==0) { up = (st==2 && spin>=0); dn = (st==2 && spin<0); }
+    if(type_code==1) { up = (st==2 || st==4); dn = (st==3 || st==4); } // Emp, Up, Dn, UpDn
+    bool is_spin = type_code>=2 && type_code<=6;
+    bool is_boson = type_code>100 && type_code<200;
+    if(name=="Nf") return up+dn;
+    if(name=="Pf") return (up+dn)%2;
+    if(name=="Nb") return is_boson ? st-1 : 0;
+    if(name=="T") return type_code<0 ? st-1 : 0;
+    if(name=="Sz")
+        {
+        if(is_spin) return type_code+1-2*st; // highest Sz first
+        return (type_code==0 && spin==0) ? 0 : up-dn;
+        }
+    if(type_code==0 && spin==0) return 0; // a mode with no spin
+    int n = is_spin ? type_code-st : up;
+    if(name=="Ps") return n%2;
+    if(is_boson) n = st-1;
+    if(name=="Pb") return n%2;
+    if(name=="Nexc") return n;
+    return 0;
     }
 
 
@@ -182,7 +211,7 @@ neutral_index(int i, int type_code, std::set<std::string> const& conserved)
         {
         auto blocks = Index::qnstorage(d);
         for(int st=1;st<=d;++st)
-            blocks[st-1] = QNInt(QN({"Pb",site_modular_charge(type_code,st),-2}),1);
+            blocks[st-1] = QNInt(QN({"Pb",site_charge(type_code,0,"Pb",st),-2}),1);
         return Index(std::move(blocks),Out,ts);
         }
     auto q = QN();
@@ -191,6 +220,46 @@ neutral_index(int i, int type_code, std::set<std::string> const& conserved)
     else if(conserved.count("Nb")) q = QN({"Nb",0});
     else q = QN({"Sz",0});
     return Index(q,d,Out,ts);
+    }
+
+
+// Whether a sector needs named_index(): the charges by name that the stock
+// sites do not have, but for the parity Pb alone of bosons and spins, which
+// neutral_index() has.
+bool inline
+needs_named_index(std::vector<int> const& site_types,
+                  std::set<std::string> const& conserved)
+    {
+    if(conserved.count("Ps") || conserved.count("Nexc")) return true;
+    if(!conserved.count("Pb")) return false;
+    if(conserved.size()>1) return true;
+    for(int t : site_types) if(t==0 || t==1) return true; // an up electron counts
+    return false;
+    }
+
+
+// The index of a site with every charge of `conserved` (at most four, the
+// size of a QN), zero for those that the site does not carry: one block per
+// run of basis states with equal charges, in the order of the dense site,
+// whose tags it takes.
+Index inline
+named_index(Index const& dense, int type_code, int spin,
+            std::set<std::string> const& conserved)
+    {
+    auto blocks = Index::qnstorage();
+    for(int st=1;st<=dim(dense);++st)
+        {
+        auto q = QN();
+        for(auto const& name : conserved)
+            {
+            int m = charge_modulus(name,type_code);
+            q.addNum(QNum(QNName(name.c_str()),site_charge(type_code,spin,name,st),
+                          name=="Nf" ? -1 : name=="Pf" ? -2 : m>0 ? m : 1));
+            }
+        if(!blocks.empty() && blocks.back().first==q) ++blocks.back().second;
+        else blocks.push_back(QNInt(q,1));
+        }
+    return Index(std::move(blocks),Out,tags(dense));
     }
 
 
@@ -238,8 +307,9 @@ class SpinX : public SiteSet
     SpinX(std::vector<int> const& site_types);
 
     // Same, but with quantum-number conservation turned on for the named
-    // quantities ("Nf", "Sz", "Nb", "Pf", "T" -- see site_qn_names() and
-    // site_modular_name() for which site type offers which). Sector mode only; every other constructor
+    // quantities ("Nf", "Sz", "Nb", "Pf", "T", "Ps", "Pb", "Nexc" -- see
+    // site_qn_names() and site_named_charges() for which site type offers
+    // which). Sector mode only; every other constructor
     // builds dense (ConserveQNs=false) sites exactly as before.
     // `spins` is empty, or one label per site (labelled_fermion_site()).
     SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved,
@@ -361,6 +431,27 @@ SpinX(std::vector<int> const& site_types, std::set<std::string> const& conserved
     {
     int N = site_types.size();
     auto sites = SiteStore(N); // get an empty list of sites
+    if (needs_named_index(site_types,conserved))
+        {
+        auto dense = SpinX(site_types);
+        for (int i=1;i<=N;i++)
+            {
+            int nm = site_types.at(i-1);
+            auto I = named_index(dense(i),nm,spins.empty() ? 0 : spins.at(i-1),conserved);
+            if (nm==0) sites.set(i,SpinlessSite(I));
+            else if (nm==1) sites.set(i,HubbardSite(I));
+            else if (nm==2) sites.set(i,SpinHalfSite(I));
+            else if (nm==3) sites.set(i,SpinOneSite(I));
+            else if (nm==4) sites.set(i,SpinThreeHalfSite(I));
+            else if (nm==5) sites.set(i,SpinTwoSite(I));
+            else if (nm==6) sites.set(i,SpinFiveHalfSite(I));
+            else if (nm>100 && nm<200) sites.set(i,BosonFourSite(I));
+            else throw std::invalid_argument(tinyformat::format("SpinX: site type %d has none "
+                                             "of these charges",nm));
+            }
+        SiteSet::init(std::move(sites));
+        return;
+        }
     for (int i=1;i<=N;i++)  {
       int nm = site_types.at(i-1); // type code of this site
       auto args = site_qn_args(nm,conserved); // which QNs this site keeps

@@ -17,9 +17,8 @@ it is used here as a *library* rather than as a backend -- an ungraded
 backend actually runs the DMRG. `pyitensor/sector.py`'s own `op_charge`,
 `expand_xy_terms` and `combine_terms` are reused verbatim, so a term list
 is judged by the same rules that decide whether a sector will accept it.
-The one exception is a term with more Sx and Sy than `expand_xy_terms`
-takes: its charge is found here (`reduce_spin_terms`), while a session in a
-sector still refuses the term.
+A term with many Sx and Sy is reduced first (`reduce_spin_terms`), here and
+in a session with a sector.
 
 The Sx/Sy expansion matters more than it looks: the textbook Heisenberg
 Hamiltonian Sx.Sx+Sy.Sy+Sz.Sz has terms whose individual charge is not
@@ -173,39 +172,103 @@ def modular_names(chain, sector):
     return tuple(k for k, n in zip(names, moduli(chain, names)) if n)
 
 
-def refuse_modular(chain, what, sector=None):
-    """NotImplementedError when the sector of the chain (or the given one)
-    fixes a charge modulo n, for a method that adds charges as integers"""
-    if sector is None:
-        sector = getattr(chain, "conserved_sector", None)
-    if not sector:
-        return
-    names = modular_names(chain, sector)
-    if names:
-        raise NotImplementedError(
-            "%s is not available in the sector %s, whose charge %s is "
-            "defined modulo n only; clear it with set_conserved_sector(), or "
-            "leave it with promote_to_dense(), which keeps the state"
-            % (what, dict(sector), ", ".join(names)))
+def _fixed_value(sites, others, name):
+    """Whether the charges others (a dict) fix the charge name on every
+    state, as (True, its value), the value None when no state has these
+    others, or (False, None).
+
+    The states of the chain differ by sums of the differences of the charges
+    of two states of one site. So name is fixed when the lattice of these
+    differences has no vector that changes name and none of the others, up to
+    their moduli."""
+    from ..vevtk.mettsvev import _Lattice
+    names = tuple(sorted(others))
+    mods = sites.moduli(names + (name,))
+    last = len(names)
+    L = _Lattice(last + 1)
+    start = np.zeros(last + 1, dtype=int)
+    for i in range(1, sites.length() + 1):
+        q = np.array([sites.state_charge(i, st, names + (name,))
+                      for st in range(1, sites.dim(i) + 1)])
+        start += q[0]
+        for d in {tuple(int(y) for y in x) for x in q - q[0]}:
+            L.add(dict(enumerate(d)))
+    for k, m in enumerate(mods):
+        if m:
+            L.add({k: m})
+    step = L.rows.get(last, {}).get(last, 0)  # changes of name alone
+    if step != mods[-1]:
+        return False, None
+    left = [int(others[k]) for k in names] + [0]
+    left = [x - int(y) for x, y in zip(left, start)]
+    for p in range(last):
+        if left[p] == 0:
+            continue
+        row = L.rows.get(p)
+        if row is None or left[p] % row[p]:
+            return True, None
+        c = left[p]//row[p]
+        for k, x in row.items():
+            left[k] -= c*x
+    return True, -left[last]
+
+
+def without_fixed(chain, sector):
+    """The sector (a dict) without the charges by name that its other charges
+    fix, as Nf fixes the parity Pf, or ValueError when they disagree"""
+    sites = chain_sites(chain)
+    known = set(offered_qn_names(chain)) | set(sites.modular)
+    out = dict(sector)
+    if set(out) - known:
+        return out  # the solver says which name it does not have
+    # the parities first, then the number that adds up
+    for name in sorted((k for k in out if k in sites.modular),
+                       key=lambda k: (not sites.modular[k], k)):
+        others = {k: v for k, v in out.items() if k != name}
+        fixed, value = _fixed_value(sites, others, name)
+        if not fixed or value is None:
+            continue
+        n = sites.modular[name]
+        if (value - out[name]) % n if n else value != out[name]:
+            raise ValueError(
+                "set_conserved_sector: no state of this chain has %s and "
+                "%s=%d" % (", ".join("%s=%d" % x for x in
+                                     sorted(others.items())),
+                           name, out[name]))
+        out = others
+    return out
 
 
 # terms of the product of the parities of all sites that are written out
 _PARITY_TERMS = 4096
 
 
-def _excitation_parities(chain):
-    """The parity of the excitations of every site of a chain with bosons: 1
-    minus twice the projectors on the odd numbers for a boson, and the
-    polynomial in Sz with the values 1, -1, 1, ... from the lowest state up
-    for a spin. Their product has the product of the numbers of terms."""
+def _excitation_parities(chain, name="Pb"):
+    """The parity of the excitations of every site: 1 minus twice the
+    projectors on the odd numbers for a boson, the polynomial in Sz with the
+    values 1, -1, 1, ... from the lowest state up for a spin, and 1-2Nup for
+    electrons. Ps leaves the bosons out. Their product has the product of
+    the numbers of terms."""
     out, total = [], 1
+    spins = chain._site_spins() or [0]*len(chain.sites)
     for i, code in enumerate(chain.sites):
         if code > 100:
+            if name == "Ps":
+                continue
             odd = list(range(1, code - 100, 2))
-            op = chain.Id - 2*sum(chain.D[i][k] for k in odd) if odd \
+            op = chain.Id - 2*sum(chain.get_operator("N%d" % k, i)
+                                  for k in odd) if odd \
                 else chain.Id
             total *= 1 + len(odd)
+        elif code == 0:
+            if spins[i] <= 0:
+                continue
+            op = chain.get_operator("F", i)
+        elif code == 1:
+            op = chain.Id - 2*chain.get_operator("Nup", i)
+            total *= 2
         else:
+            Sz = chain.get_operator("Sz", i)
             z = np.arange(code) - 0.5*(code - 1)
             c = np.linalg.solve(np.vander(z, increasing=True),
                                 (-1.0)**np.arange(code))
@@ -213,27 +276,28 @@ def _excitation_parities(chain):
             for x in np.round(c, 12):
                 if x != 0:
                     op, terms = op + x*power, terms + 1
-                power = power*chain.Sz[i]
+                power = power*Sz
             total *= terms
         out.append(op)
     if total > _PARITY_TERMS:
         raise NotImplementedError(
-            "the parity Pb of this chain as an operator has %d terms; give "
-            "the sector with set_conserved_sector(Pb=...)" % total)
+            "the parity %s of this chain as an operator has %d terms; give "
+            "the sector with set_conserved_sector(%s=...)" % (name, total, name))
     return out
 
 
 def modular_string(chain, name, j=1):
     """exp(2 pi i j Q/n) of a charge Q defined modulo n, as a MultiOperator:
     the product of the parities F of the fermions for Pf, of Tau^j for the
-    clock charge T, and of the parity of every boson and spin for Pb"""
+    clock charge T, and of the parity of every boson, spin and up electron
+    for Pb and Ps"""
     from ..multioperator import obj2MO
     out = obj2MO([["Id", 0]])
     if name == "Pf":
         from ..fermionicparity import parity_strings
         ops = parity_strings(chain) if j % 2 else []
-    elif name == "Pb":
-        ops = _excitation_parities(chain) if j % 2 else []
+    elif name in ("Pb", "Ps"):
+        ops = _excitation_parities(chain, name) if j % 2 else []
     elif name == "T":
         ops = [op for op in chain.Tau for _ in range(j % chain.Z)]
     else:
@@ -275,6 +339,60 @@ def offered_qn_names(chain):
             if name not in out:
                 out.append(name)
     return tuple(out)
+
+
+def names_by_name(chain):
+    """The charges a sector of this chain takes by name only, next to
+    offered_qn_names: the number of excitations Nexc, and the charges
+    modulo n"""
+    try:
+        additive = chain.get_sector_charge_operators()
+    except NotImplementedError:
+        additive = {}
+    from ..pyitensor.sites.siteset import LABELLED
+    return tuple(sorted(set(additive) & set(LABELLED))) + tuple(
+        sorted(chain.get_modular_charge_operators()))
+
+
+def independent_names(chain, names):
+    """The names without the charges by name that the others fix on every
+    state: Pf next to Nf, Nexc next to Nb and Sz"""
+    sites = chain_sites(chain)
+    names = tuple(names)
+    for name in sorted((k for k in names if k in sites.modular),
+                       key=lambda k: (not sites.modular[k], k)):
+        others = tuple(k for k in names if k != name)
+        if others and _fixed_value(sites, dict.fromkeys(others, 0), name)[0]:
+            names = others
+    return names
+
+
+def modular_weights(chain, wf, name):
+    """The weight of a state in every value 0..n-1 of a charge defined modulo
+    n: the Fourier sum of <exp(2 pi i j Q/n)>, a product of one-site phases,
+    contracted with the site arrays of the state"""
+    from .. import mpsinterop
+    sites = chain_sites(chain)
+    n = sites.moduli((name,))[0]
+    if hasattr(wf, "v"):  # a state of ED
+        from ..densitymatrix import _ed_arrays
+        arrays = _ed_arrays(chain, wf)
+    else:
+        arrays = mpsinterop.export_arrays(wf)
+    q = [np.array([sites.state_charge(i, st, (name,))[0]
+                   for st in range(1, sites.dim(i) + 1)])
+         for i in range(1, sites.length() + 1)]
+    mean = []
+    for j in range(n):
+        L = np.ones((1, 1), dtype=complex)
+        for A, p in zip(arrays, q):
+            B = A*np.exp(2j*np.pi*j*p/n)[None, :, None]
+            L = np.einsum("asb,asc->bc", A.conj(),
+                          np.tensordot(L, B, axes=(1, 0)), optimize=True)
+        mean.append(np.trace(L))
+    return [float(np.real(sum(x*np.exp(-2j*np.pi*j*k/n)
+                              for j, x in enumerate(mean))/(n*mean[0])))
+            for k in range(n)]
 
 
 def terms_charge(sites, terms, names):
@@ -404,6 +522,8 @@ def charge_operator(chain, name):
         if ops is not None and len(ops) > 0:
             return 2 * sum(ops)
         return None
+    if name == "Nexc":
+        return chain.get_sector_charge_operators().get(name)
     if name in chain.get_modular_charge_operators():
         n = moduli(chain, (name,))[0]
         return sum(q*modular_projector(chain, name, q) for q in range(1, n))

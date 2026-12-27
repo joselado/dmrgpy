@@ -8007,3 +8007,42 @@ the spin does not reach.
 - A thermal state whose two leading eigenvalues are equal to rounding keeps the
   symmetry of the Hamiltonian. The average of an order parameter without a field
   could come out as that of the ordered state (with a warning).
+
+## Compatibility holes, the night of 2026-12-27
+
+### Sectors
+
+- `set_conserved_sector` takes any combination of the charges of a chain, on v3,
+  `"python"` and ED. `Pb` had to go alone, and `"python"` refused two charges
+  modulo a number.
+- Two charges are new. `Ps` is the parity of the steps of the spins and of the up
+  electrons, on every chain with `Sz`. `Nexc` is the number of excitations of a
+  chain of spins and bosons. A charge that the others fix is checked and left out
+  of the sector, as `Pf` next to `Nf` already was. So `Pf` next to `Sz` is left
+  out on a chain of electrons only.
+- `submode="SECTOR"` takes `Ps` or `Nexc` as its sector when $H$ conserves no
+  other charge. It raised an error for the XYZ chain and for a Jaynes-Cummings
+  chain. The parity of the ground state is read by one contraction of the state,
+  so the limit on the length of a spin-1 or boson chain is gone there.
+- A Hamiltonian or an operator with more than four factors $S^x$ or $S^y$ in one
+  term, such as $(S_i\cdot S_j)^3$, is taken in a sector on v3 and `"python"`. It
+  raised an error.
+- `get_dynamical_correlator_moments` in a sector takes a pair with parts of
+  different charge, such as $S^x_i$ and $S^x_j$ at fixed `Sz`. The parts share one
+  window, that of all the sectors they reach. It raised an error.
+- `dmrg_method="CBE"` and `tevol_method="TDVP_CBE"` in a sector on v3 run the
+  two-site method, with a warning. They raised an error.
+- `submode="EX"` in a sector takes a pair that changes the charge from a state
+  given with `wf0=` or `set_gs()`, and at T > 0. It sums over the `nex` lowest
+  states of every sector that the pair reaches, and warns when they hold less than
+  0.9 of the weight. It raised an error.
+- `Mixed_Spin_Fermion_Chain` takes boson sites, `"B"` or `"B6"`, on v3, `"python"`
+  and ED, for Holstein and similar models. It raised an error for the label.
+- `submode="CVM"`, `"CVM_explicit"` and `"CVMimag"` in a sector on v3 and
+  `"python"` take the direct sweeps for every pair of a Hermitian $H$, as they do
+  outside a sector. A pair that keeps the charge took the conjugate gradient or
+  BiCGSTAB, with a warning.
+- `inverse_solver="sweep"` works in a sector on v3 and `"python"`. It raised an
+  error.
+- `get_charge_gap` in a sector keeps every charge that an added electron does not
+  change, as `Nb` on a chain of electrons and bosons.

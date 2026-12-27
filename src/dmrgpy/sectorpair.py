@@ -1,5 +1,6 @@
 """Dynamical correlators in a conserved sector for a pair of operators that
-changes the conserved charge, by every submode but KPM and SECTOR.
+changes the conserved charge, by every submode but KPM and SECTOR, and those of
+CVM, CVM_explicit and CVMimag for every pair (dense_resolvent).
 
 The correlator of a state of a sector,
 
@@ -13,7 +14,9 @@ that holds the same state with the same energy (import_mps on DMRG, the
 vector on the full space on ED). On ED, submode="ED" averages over the whole
 ground level of the sector, as it does without one. KPM keeps its own route
 (kpmsector.py), whose window is that of the sector of B|0>, and SECTOR solves
-its sectors itself, for EX too.
+its sectors itself, for EX too. EX of a state that the caller gave, and at
+T>0, takes the lowest states of every sector that the pair reaches
+(lowest_states).
 """
 
 import numpy as np
@@ -42,6 +45,27 @@ def changes_charge(self, name):
     return not all(keeps(op) for op in name)
 
 
+# the submodes of the direct sweeps of cvmexplicit.py
+RESOLVENT = ("CVM", "CVM_explicit", "CVMimag")
+
+
+def dense_resolvent(self, mode, submode, name):
+    """Whether a pair of a chain in a sector takes the direct sweeps of the
+    resolvent, which run on dense sites only, on the copy without the sector.
+    The solve in the sector is the conjugate gradient of CVM or BiCGSTAB,
+    which are less accurate at a truncated bond."""
+    from .multioperator import MultiOperator
+    if mode != "DMRG" or submode not in RESOLVENT or name is None \
+            or not getattr(self, "conserved_sector", None) \
+            or self.itensor_version not in ("python", 3) \
+            or not all(isinstance(x, MultiOperator) for x in name):
+        return False
+    from .cvm import resolve_cvm_solver
+    if submode == "CVM" and resolve_cvm_solver(self) != "direct":
+        return False # a solver asked for by name
+    return self.is_hermitian(self.hamiltonian)
+
+
 def require_conserved(self, ops, what):
     """Raise unless every operator of ops keeps the charges the sector of the
     chain fixes"""
@@ -52,19 +76,90 @@ def require_conserved(self, ops, what):
                              % (what, self.conserved_sector))
 
 
-def _refuse_ex():
-    # its lowest states would be those of every sector
-    raise NotImplementedError(
-        "get_dynamical_correlator(submode=\"EX\"): in a conserved sector "
-        "a pair that changes the charge needs the lowest states of "
-        "another sector; submode=\"SECTOR\" sums over those")
+def _to_full(full, w):
+    """The state w of a sector as a state of the chain full with none"""
+    from .edtk.edchain import State
+    if not isinstance(w, State):
+        return full.import_mps(w)
+    obj = full._ed_reader()
+    v = np.zeros(obj.sector_dimension(), dtype=complex)
+    v[w.MBO._sector_cols] = np.asarray(w.v).reshape(-1)
+    return State(v, obj)
 
 
-def without_sector(self, mode, submode=None, wf0=None):
+def lowest_states(self, mode, name, T=0., wf0=None, nex=20, delta=2e-2,
+                  es=np.linspace(-1.0, 10.0, 1000), weight_tol=0.9, **kwargs):
+    """submode="EX" of a pair that leaves the sector: the initial state is
+    wf0, or the current state of the chain, or at T>0 the nex lowest states
+    of the sector with their Boltzmann weights, and the final states are the
+    nex lowest ones of every sector the pair reaches. It warns when these
+    hold less than weight_tol of the weight of B|0>."""
+    from . import sectordc
+    from .cvm import check_delta
+    check_delta(delta)
+    es = np.asarray(es, dtype=float)
+    if not self.is_hermitian(self.hamiltonian):
+        raise NotImplementedError(
+            "get_dynamical_correlator(submode=\"EX\"): a pair that changes "
+            "the conserved charge needs a Hermitian Hamiltonian")
+    names = tuple(sorted(self.conserved_sector))
+    pairs = chargetk.homogeneous_pairs(self, *name, names, "submode=\"EX\"")
+    full = self.clone()
+    full.set_conserved_sector()
+
+    def lowest(sector):
+        c = self.clone()
+        c.set_conserved_sector(**sector)
+        n = min(int(nex), chargetk.sector_dimension(self, sector))
+        e, ws = c.get_excited_states(mode=mode, n=n, **kwargs) if n else ((), ())
+        return np.real(e), [_to_full(full, w) for w in ws]
+    if T > 0.:
+        e, initial = lowest(self.conserved_sector)
+        p = np.exp(-(e - min(e))/T)
+        p = p/np.sum(p)
+        from .dcex import THERMAL_WEIGHT_TOL
+        if p[-1] > THERMAL_WEIGHT_TOL and len(e) < chargetk.sector_dimension(
+                self, self.conserved_sector):
+            import warnings
+            warnings.warn("submode='EX' at T=%g: the highest of the %d states "
+                "has a Boltzmann weight of %.1e, so the states left out "
+                "count; raise nex" % (T, len(e), p[-1]), RuntimeWarning,
+                stacklevel=5)
+    else:
+        w = _to_full(full, self.get_gs(mode=mode) if wf0 is None else
+                     _ed_state(self, wf0) if mode == "ED" else
+                     self.import_mps(wf0))
+        e, initial, p = [None], [w], [1.]
+    total, poles, weights, found = 0., [], [], 0.
+    norms = [np.real(w.dot(w)) for w in initial]
+    e = [np.real(w.aMb(self.hamiltonian, w))/x if T == 0. else y
+         for w, x, y in zip(initial, norms, e)]
+    for A, B, dq in pairs:
+        ef, final = lowest(chargetk.shifted(self, self.conserved_sector,
+                                            names, dq))
+        for pn, en, w, x in zip(p, e, initial, norms):
+            total += pn*np.real(w.aMb(B.get_dagger()*B, w))/x
+            for em, f in zip(ef, final):
+                b = f.aMb(B, w)
+                found += pn*abs(b)**2/x
+                weights.append(pn*w.aMb(A, f)*b/x)
+                poles.append(em - en)
+    if total > 0.:
+        sectordc._warn_truncation("get_dynamical_correlator(submode=\"EX\")",
+                                  {"B|0>": found/total}, nex, weight_tol)
+    return es, sectordc._lorentzian_sum(es, poles, weights, delta)
+
+
+def _ed_state(self, wf0):
+    """The state wf0= of the sector on the ED object of the chain"""
+    from .edtk.edchain import State
+    ed = self._ed_reader()
+    return State(np.asarray(ed.state_vector(wf0, "wf0=")).reshape(-1), ed)
+
+
+def without_sector(self, mode, wf0=None):
     """A copy of the chain with no conserved sector whose ground state is
     the one of the sector, or on ED the state wf0 of the sector."""
-    if submode == "EX":
-        _refuse_ex()
     if wf0 is None: wf0 = self.get_gs(mode=mode) # free on a solved chain
     out = self.clone()
     out.set_conserved_sector()
@@ -93,14 +188,18 @@ def correlator(self, mode, **kwargs):
             kw = {k: v for k, v in kwargs.items()
                   if k not in ("submode", "wf0")}
             return _lehmann_ed(self, **kw)
-    if kwargs.get("submode") == "EX" and kwargs.get("wf0") is None:
+    if kwargs.get("submode") == "EX":
+        from .groundstate import state_supplied
+        if kwargs.get("wf0") is not None or (
+                self._ed_reader().state_given() if mode == "ED"
+                else state_supplied(self)):
+            kw = {k: v for k, v in kwargs.items() if k != "submode"}
+            return lowest_states(self, mode, **kw)
         # the sum over the nex lowest states that the pair reaches is that
         # of SECTOR, which takes them from the sector of B|0>
         kw = {k: v for k, v in kwargs.items() if k not in ("submode", "wf0")}
         if mode == "ED":
             from . import sectordc
-            if self._ed_reader().state_given():
-                _refuse_ex()
             # on a copy whose sectors ED solves
             return sectordc.dynamical_correlator(
                 sectordc.on_mode(self, {"mode": mode}), **kw)
@@ -108,7 +207,7 @@ def correlator(self, mode, **kwargs):
                                              **kw)
     # a state wf0= of the sector goes to the full space with the copy
     wf0 = kwargs.pop("wf0", None) if mode == "ED" else None
-    return without_sector(self, mode, kwargs.get("submode"), wf0=wf0
+    return without_sector(self, mode, wf0=wf0
                           ).get_dynamical_correlator(mode=mode, **kwargs)
 
 
@@ -147,8 +246,6 @@ def thermal_ed(self, name, T, submode="ED", **kwargs):
     from .cvm import check_delta
     from .edtk import thermaldynamics
     thermaldynamics.check_submode(submode)
-    if submode == "EX":
-        _refuse_ex()
     if not algebra.is_hermitian(self._ed_reader().get_hamiltonian()):
         raise NotImplementedError("get_dynamical_correlator: T>0 is not "
                                   "implemented for non-Hermitian Hamiltonians")
@@ -157,6 +254,8 @@ def thermal_ed(self, name, T, submode="ED", **kwargs):
                         "ground level at T=0 and has no meaning at T>0")
     if "delta" in kwargs:
         check_delta(kwargs["delta"])
+    if submode == "EX":
+        return lowest_states(self, "ED", name, T=T, **kwargs)
     if submode in ("KPM", "TD", "ROOTN"): # the kernels of T=0
         ens, A, B = thermal_ensemble(self, name, T)
         return thermaldynamics.correlator(ens, A, B, submode, self, **kwargs)
