@@ -8075,8 +8075,13 @@ the spin does not reach.
 - `get_spectral_function` and `get_spin_spectral_function` with `T=` on DMRG give
   Lorentzian lines of width `delta`, as at T=0 and on ED. The default was the
   Jackson kernel of the KPM, 0.38 of the peak away on a chain of 5 sites.
+  At $T=0$ the same holds for an $H$ that conserves no charge, and with `manifold=`:
+  the peak of a paired chain of 5 sites was 0.42 and is 0.29, as on ED.
   `submode="KPM"` gives the old numbers. For a non-Hermitian $H$ it raises, since
   its two parts are densities at two points of the complex plane.
+- `evolution_DC` and `evolve_and_measure` with `T=` of a `Spinon_Chain` average over
+  the space with one spinon on each site, as `vev` does. They averaged over the whole
+  space: -0.041 for -0.105 in $\langle S^z_0S^z_1\rangle$ of 3 sites at $T=0.5$.
 - `metts_vev` and `metts_dynamical_correlator` work in a conserved sector on v3
   and `"python"`, also for fermion chains. They raised `ValueError`.
 - `get_gr`, `get_spectral_function` and `get_dynamical_correlator` with `T=` on a

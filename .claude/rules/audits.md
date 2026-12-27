@@ -273,6 +273,19 @@ Left open on 2026-12-23, by part of the code:
   solve, no excited state and no start of the caller; the cost of
   the probes has two cuts that were not taken (an early stop, one probe for an
   SU(2) symmetric H).
+- **The night of 2026-12-27.** The T = 0 limit of CVM, EX, `evolution_DC` and
+  `evolve_and_measure` of a non-Hermitian H is not their T = 0 value, which takes the
+  conjugate of the right state where T > 0 takes the left states (`get_gr` and KPM do
+  join), a question for the author; CVMimag up to 0.09 of the peak off below its
+  bound of 0.1, from the height of its grid and not from `maxm`; a drive whose period
+  is dt/2 is sampled at one phase by the step and its halves, with no warning; the
+  default `nt` of the infinite `td_dynamical_correlator` stops before 1/delta, and a
+  longer one needs a window that grows with the time (at `nt=1200` the error was the
+  same, 0.29 of the peak, without the warning); `summps` takes two states of overlap
+  above 1-1e-7 per cell as one, 1.8e-5 off in an average; the spin spectrum of an NRG
+  chain at a small `keep` warns of the twists and not of `keep`; `delta_sub` of
+  `get_anomalous_spectrum` acts at T = 0 only; `U` in `nrgspectral.spin_spectrum` has no
+  effect.
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24
   (`GS_TRUNCATION_TOL`), and the lowest state of that `maxm` is still not

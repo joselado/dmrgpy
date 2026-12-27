@@ -115,15 +115,16 @@ measures blocks of neighbouring sites in random bases of a definite charge, so
 
 ```python
 from dmrgpy import fermionchain
-fc = fermionchain.Fermionic_Chain(8)
-h = sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i] for i in range(7))
+fc = fermionchain.Fermionic_Chain(6)
+h = sum(fc.Cdag[i]*fc.C[i+1] + fc.Cdag[i+1]*fc.C[i] for i in range(5))
 fc.set_hamiltonian(h)
-fc.set_conserved_sector(Nf=4)
-mean, err = fc.metts_vev(fc.N[0]*fc.N[1], T=0.5, nsamples=50, nwarmup=10)
+fc.set_conserved_sector(Nf=3)
+mean, err = fc.metts_vev(fc.N[0]*fc.N[1], T=0.5, nsamples=100, nwarmup=10)
 ```
 
 Here `err` counts the correlation between samples, which is large at high
-temperature.
+temperature. It is itself an estimate from the samples: with less than about 200 of
+them it can be too small by a factor of two.
 
 ## Real-time thermal correlators
 

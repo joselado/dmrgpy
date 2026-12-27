@@ -1853,7 +1853,8 @@ class Many_Body_Chain():
       of two correlators of get_dynamical_correlator (thermalmps.py), whose
       w=0 is the chemical potential in H. The lines are Lorentzians of width
       delta, on DMRG by the KPM with kernel="hodc", hodc_order=1, to one
-      or two per cent; submode="KPM" gives its Jackson kernel."""
+      to three per cent, and cuts the tails outside of its window, which
+      shows on short chains; submode="KPM" gives its Jackson kernel."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spectral_function"):
           return thermalmps.spectral_function(self,*args,**kwargs)
