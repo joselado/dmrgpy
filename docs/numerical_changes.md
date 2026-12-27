@@ -7932,3 +7932,7 @@ the spin does not reach.
   0.1 of the spectral weight and the frequencies reach them. The curve can be
   0.5 of the peak off there, and it was silent for a Hermitian H. The values do
   not change.
+- `evolve_imaginary_time` keeps a start that mixes two neighboring charge
+  sectors in them, with a second run when the truncation has moved it into a
+  third one. 6 fermions with N = 4 plus 1e-3 of N = 3 end at the lowest level
+  of N = 3. They ended at that of N = 2, with a warning.

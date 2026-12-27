@@ -387,6 +387,36 @@ class _SectorWatch():
             self.held[name] = _held_sectors(
                 _sector_weights(chain, wf, name), chain.cutoff)
 
+    def leaks(self, wf):
+        """Whether finish() warns"""
+        return any(sum(w for q, w in _sector_weights(self.chain, wf,
+                                                     name).items()
+                       if q not in held) > SECTOR_LEAK
+                   for name, held in self.held.items())
+
+    def penalty(self, gap):
+        """An operator that vanishes in the held sectors and is at least gap
+        in the others, for charges with one held value a or two neighboring
+        ones a and b, a multiple of (Q-a)(Q-b), or None when there is none"""
+        try: Q = self.chain.get_sector_charge_operators()
+        except NotImplementedError: return None
+        W = None
+        from .multioperatortk.charge import chain_sites
+        sites = chain_sites(self.chain)
+        for name, held in self.held.items():
+            if name not in Q: continue
+            charges = {0} # of all the states of the chain
+            for i in range(self.chain.ns):
+                here = {sites.state_charge(i+1, st+1, (name,))[0]
+                        for st in range(sites.si(i+1).dim)}
+                charges = {q + c for q in charges for c in here}
+            a, b = min(held), max(held)
+            out = [(q-a)*(q-b) for q in charges if q not in held]
+            if not out or min(out) <= 0: continue
+            X = (gap/min(out))*(Q[name] - a)*(Q[name] - b)
+            W = X if W is None else W + X
+        return W
+
     def finish(self, wf, stacklevel=3):
         for name, held in self.held.items():
             weights = _sector_weights(self.chain, wf, name)
@@ -654,7 +684,7 @@ GENERAL_GROWTH = 200.
 
 def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
            shift="ground", nsweeps=1, tol=1e-10, krylov=10, maxiter=100,
-           mode="DMRG", gse_order=None):
+           mode="DMRG", gse_order=None, _penalty=False):
     """Return (taus, values, state): the grid times, the operators measured
     on the normalized state at each of them (shape (len(taus), number of
     operators), empty without operators), and the normalized
@@ -679,7 +709,12 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
     closed (a product state, or the singlets of a purification) a term
     reaching across them acts as a mean field and never opens them
     (thermal.anneal_implicit, 2026-12-13 audit). mode="ED" is exact and
-    ignores it."""
+    ignores it.
+
+    A start with weight in one or two neighboring charge sectors stays in
+    them: when the truncation has moved the state into another one of lower
+    energy, the evolution is done again, as _penalty=True, with a term in H
+    that vanishes in the sectors of the start (_SectorWatch.penalty)."""
     from .mpsalgebra import wavefunction_mode
     from . import mps
     operators = list(operators) if operators is not None else []
@@ -699,7 +734,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
     if not self.is_hermitian(self.hamiltonian):
         return _evolve_general(self, wf, steps, taus, operators)
     value, from_energy = _shift(self, shift)
-    auto = False
+    auto, given_order = False, gse_order
     if gse_order is None:
         from .timedependent import _skips_a_site
         auto, gse_order = _skips_a_site(_symbolic(self)), 0
@@ -763,12 +798,25 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
                                                  float(GSE_CUTOFF), 0)
         psi = stepper.advance(psi, dt, implicit, energy)
         if operators: vals.append(measure(psi))
+    state = mps.MPS(self, cpp_handle=psi).copy()
+    if not _penalty and watch.leaks(state):
+        gap = 2.*abs(wf.aMb(self.hamiltonian, wf).real/norm
+                     - _ground_energy(self))
+        W = watch.penalty(gap)
+        if W is not None:
+            chain = self.clone()
+            chain.set_hamiltonian(_symbolic(self) + W)
+            _, vals, state = evolve(
+                chain, wf, tau, operators, nsteps, tau0, order, shift,
+                nsweeps, tol, krylov, maxiter, mode, given_order, True)
+            state = mpsinterop.native(self, state).copy()
+            watch.finish(state, stacklevel=4)
+            return taus, vals, state
     if follows: stepper.finish(self.maxm)
     if nexpand: # v3 counts the expansions its certificate refused
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(session, "evolve_imaginary_time")
-    state = mps.MPS(self, cpp_handle=psi).copy()
-    watch.finish(state, stacklevel=4)
+    if not _penalty: watch.finish(state, stacklevel=4)
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, state
 
