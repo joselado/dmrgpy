@@ -76,9 +76,9 @@ def test_couplings_next_to_a_penalty_are_in_the_operator():
 @pytest.mark.parametrize("version", ["python", V3])
 def test_fields_on_the_sites_that_a_penalty_leaves_out(version):
     """No term moves anything between two sites, and the fields of order 1 were
-    cut from the operator of "python" at P = 1e6: 0.58 off. The last two spins
+    cut from the operator of "python" at P = 1e7. The last two spins
     are free, and the others have total Sz = 0."""
-    n, P = 6, 1e6
+    n, P = 6, 1e7
     r = np.random.default_rng(1)
     hx, hz = r.normal(size=n), .3*r.normal(size=n)
     c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
