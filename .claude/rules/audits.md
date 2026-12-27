@@ -195,7 +195,9 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
 - **Kondo.** TASK on two superconducting leads is right but slow: 9 s on 8 sites of
   v3 and 39 s on 10, and 12 did not finish in 200 s. TASK on 16 polarized Hubbard sites is 0.06 of the peak off, with a
   warning, since the work limit stops the rounds before the flip reaches the
-  ends of the chain. The transverse anisotropy E and a Dzyaloshinskii-Moriya
+  ends of the chain. With 6 directions per bond in a round of `taskdmrg._enlarge`
+  instead of 16 it is 0.009 off, in a third of the time; the smaller sizes were
+  not measured, so the default is still 16. The transverse anisotropy E and a Dzyaloshinskii-Moriya
   coupling have no keyword in the builders of `ysr`, and the NRG refuses them,
   since its labels need S^z.
 - **The exact head on two metals** keeps 2000 states: the first moments are 3
