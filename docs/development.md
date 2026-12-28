@@ -10471,6 +10471,17 @@ of a Kondo spin with J = 0.8 was 0.23 off (0.01 now). A different `beta_bar`
 on every twist was tried too. It is worse (0.04 at J = 0.8), since the
 average over the twists then does not cancel the finite chains.
 
+At high T the curve is that of whole chains (`metalnrg.whole_chains`,
+2026-12-28): the longest Wilson chains with at most `FULL_STATES` = 16384 states,
+none cut, read at T itself, which is allowed since no state is missing. The
+error is 0.1 times the change with the last site, and the whole chains carry
+every T above the one where it is 0.3 `MESH_TOL`, with a fade over a factor
+1.35 (T above about 0.3 D at Lambda = 2 and 0.2 D at Lambda = 3 for a broad
+level on one metal). This costs 4 to 8 s for four twists. There is no upper
+limit in T. The shells at omega_N = 1.5 T left 0.02 in C_imp of a level with
+Gamma = 0.3 D there, which their estimate had as 0.006, and they refused T
+above 0.38 D. A chain given by hand and a call with `beta_bar=` keep the shells.
+
 `mesh_error` (`metalnrg._mesh_error`) is the largest of two estimates, and it
 warns above `metalnrg.MESH_TOL`. The first is the change of the curve at
 beta_bar/sqrt(2), on longer chains, minus twice their certificates of the states
@@ -10482,6 +10493,9 @@ warning. One twist keeps the log-periodic oscillation of its mesh (0.10 in C at
 Lambda = 4), which the lines had smeared, and the average over two twists or
 more removes most of it (0.01). The first estimate was up to 3.4 times too small
 for it, so with one twist half of the change on shorter chains counts too.
+At Lambda = 2 and T of 0.1 to 0.3 D the finite chains ring by up to 0.02 in C
+(four twists, keep 900) on a level with Gamma of 0.1 to 0.3 D. The longer
+chains are cut there, so the estimate can be three times too small.
 On 209 runs of resonant levels and Kondo spins (Lambda = 2 to 4, one to four
 twists, keep 200 to 2000), 98 had an error above 0.02 somewhere in T. It was at
 most 2.3 times the largest `mesh_error` over T, and two of them, of 0.022 and

@@ -108,7 +108,9 @@ below.
   cut (0.03 of S_imp on a plateau with two chains and keep 2000), and below it
   the levels of the finite chain freeze out (0.03 in C_imp at T_K and Lambda = 4)
   (`::test_two_metals_keep_the_plateau`,
-  `::test_the_kondo_crossover_does_not_depend_on_lambda`).
+  `::test_the_kondo_crossover_does_not_depend_on_lambda`). The one exception is
+  `metalnrg.whole_chains`, short chains with every state kept, which carry high T
+  (`test_holes_2026_12_28_impurity.py::test_thermodynamics_up_to_the_bandwidth`).
   beta_bar is 1.5 where the states cut are negligible, and goes up to
   3 sqrt(2)/Lambda below Lambda = 2.8 where they are not, at every T and the same
   for all twists (`metalnrg.beta_bars`,

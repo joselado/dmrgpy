@@ -10,6 +10,7 @@ import pytest
 from dmrgpy import cppext, ysr
 from dmrgpy.ysrtk import metalnrg
 
+from test_audit_2026_12_27_nrg import curves, level_chain, resonant_level
 from test_holes_2026_12_25_imp import dense_resolvent, resolvent
 from test_holes_2026_12_27_imp import BY_HAND, METAL, _dense_states
 
@@ -245,3 +246,12 @@ def test_spin_orbit_coupling_on_dmrg(version, Delta):
                                                   abs=1e-9)
         out = ysr.subgap_energies(chain(version))["sectors"]
         assert out == pytest.approx(ref, abs=1e-7)
+
+
+def test_thermodynamics_up_to_the_bandwidth():
+    """A broad resonant level at T of the order of the bandwidth, where a few
+    sites hold the whole curve, against free fermions"""
+    Ts = np.array([2.0, 1.0, 0.5, 0.37])
+    r = ysr.get_impurity_thermodynamics(level_chain(0.3, 0.1), Ts, keep=400)
+    err = np.abs(curves(r) - resonant_level(0.3, 0.1, Ts))
+    assert np.max(err) < 3e-3

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from dmrgpy import nrgspectral, wilsonchain, ysr
+from dmrgpy.ysrtk import metalnrg
 
 PY = dict(itensor_version="python")
 
@@ -128,9 +129,11 @@ def test_thermodynamics_at_a_third_of_the_bandwidth():
 
 
 @pytest.mark.parametrize("z, keep", [(0.0, 200), (0.25, 500)])
-def test_the_error_of_the_states_cut_is_not_hidden(z, keep):
+def test_the_error_of_the_states_cut_is_not_hidden(z, keep, monkeypatch):
     """One mesh and few states: C is 0.09 off with cut_heat below its
-    tolerance, and mesh_error was below 0.02 with no warning."""
+    tolerance, and mesh_error was below 0.02 with no warning. The shells
+    alone, without the whole chains of high T."""
+    monkeypatch.setattr(metalnrg, "FULL_STATES", 1)
     Ts = np.logspace(-0.8, -3, 16)
     with pytest.warns(RuntimeWarning, match="states cut"):
         r = ysr.get_impurity_thermodynamics(level_chain(0.005, -0.02, z), Ts,

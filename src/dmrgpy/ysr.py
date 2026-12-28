@@ -2350,7 +2350,9 @@ def get_impurity_thermodynamics(fc, T, **kwargs):
     results has the rows of every shell. keep is the number of states kept
     (metalnrg.KEEP), and beta_bar sets the shell omega_N = beta_bar T that
     carries T (by default metalnrg.beta_bars: 1.5, and up to 2.1 at Lambda = 2
-    where the states cut matter). It warns above
+    where the states cut matter). At high T (above about 0.3 D for a wide
+    level at Lambda = 2) the curve is that of short chains with every state
+    kept, with no upper limit in T. It warns above
     metalnrg.MESH_TOL, nrgthermo.CUT_ENTROPY_TOL and CUT_HEAT_TOL."""
     from .ysrtk import metalnrg
     return metalnrg.thermodynamics(fc, T, **kwargs)
