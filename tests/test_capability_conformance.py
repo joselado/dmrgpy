@@ -672,6 +672,24 @@ def r_infinite_structure_factor():
                      np.mean(1 - 1 / e[3:]) / 2)
 
 
+def p_infinite_pair_entropy(backend):
+    """The string order of the AKLT chain, and the mutual information of two
+    neighbors, which have the total spin 0 or 1 and never 2."""
+    ic = infinitechain.Infinite_Spin_Chain(["1"], itensor_version=backend)
+    ic.maxm = 2
+    bond = sum(a[0] * b[0] for a, b in ((ic.SxC, ic.SxR), (ic.SyC, ic.SyR),
+                                        (ic.SzC, ic.SzR)))
+    ic.set_hamiltonian(bond + (1 / 3.) * bond * bond)
+    return [ic.get_string_correlator("Sz", 0, "Sz", 6).real,
+            ic.get_mutual_information(0, 1)]
+
+
+def r_infinite_pair_entropy():
+    # the weights are 1/3 and 2/3
+    return [-4 / 9., 2 * np.log(3) - np.log(3) / 3
+            - 2 / 3. * np.log(9 / 2.)]
+
+
 def p_infinite_spectral_function(backend):
     """A(k,w) of the two bands with a wide line."""
     ic = _infinite_diatomic(backend, 12)
@@ -768,6 +786,8 @@ PROBES = {
                               tol=1e-5),
     "infinite.structure_factor": Probe(p_infinite_structure_factor,
                                        r_infinite_structure_factor, tol=1e-4),
+    "infinite.pair_entropy": Probe(p_infinite_pair_entropy,
+                                   r_infinite_pair_entropy, tol=1e-6),
     "infinite.spectral_function": Probe(p_infinite_spectral_function,
                                         r_infinite_spectral_function,
                                         tol=2e-3),

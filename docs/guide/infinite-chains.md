@@ -186,6 +186,21 @@ sites from site `i` on. `m, P = ic.get_counting_statistics("Sz", n)` gives the
 probabilities $P$ of the values $m$ of $\sum_iS^z_i$ on `n` sites, which
 snapshots of cold atoms measure.
 
+Two sites at any distance have an entropy and a mutual information too. The
+mutual information is zero only when no correlator joins the two sites. The
+Haldane phase of `ic1` has no local order parameter, and we see its order with a
+string $e^{i\pi S^z}$ on every site between the two spins:
+
+```python
+Smi = ic1.get_mutual_information(0, 3)     # S_0 + S_3 - S_03
+O = ic1.get_string_correlator("Sz", 0, "Sz", 20)   # goes to a constant
+```
+
+`get_site_entropy(i)` and `get_pair_entropy(i, j)` give the entropies alone.
+The keywords `string` and `angle` of `get_string_correlator` change the string:
+`string="N"` gives the parity of the particles between the two sites. All of
+them take `T`.
+
 The right panel of the figure in [Two solvers](#two-solvers) shows
 $|\langle S^z_0S^z_r\rangle|$ of the Heisenberg chain on a two-site
 cell at `maxm=96`, averaged over the two sites. There is no edge, so the

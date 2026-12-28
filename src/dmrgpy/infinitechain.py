@@ -1849,7 +1849,8 @@ class Infinite_Many_Body_Chain:
         in the thermal state, with trace 1. The element [a, b] is <a|rho|b>,
         with the local states in the order of `get_rdm` of a finite chain
         and the site i the slowest index. On fermions the product states are
-        those of the Jordan-Wigner order of these sites.
+        those of the Jordan-Wigner order of these sites, and the elements
+        between states of different fermion parity are zero.
 
         -Tr(rho log rho) is the entanglement entropy of a block of n sites.
         The matrix has the dimension of the block, at most 4096. In a
@@ -1867,9 +1868,109 @@ class Infinite_Many_Body_Chain:
         if dim > 4096:
             raise ValueError("get_rdm: {} sites have {} states, above 4096"
                              .format(n, dim))
+        parity = 1.0
+        for k in range(n):
+            parity = np.kron(parity, np.real(np.diag(sites.site_type(
+                (i + k) % self.n_uc + 1).matrix("F"))))
         return self._first_cell(
-            "get_rdm", T,
-            lambda state, c: itebd.density_matrix(state, i + c * self.n_uc, n))
+            "get_rdm", T, lambda state, c: itebd.even_part(
+                itebd.density_matrix(state, i + c * self.n_uc, n), parity))
+
+    def _pair_rdm(self, caller, i, j, T):
+        """The density matrix of the sites i < j, with the state of i the slow
+        index, as (d_i d_j, d_i d_j) and the two dimensions"""
+        from .pyitensor import itebd
+        i, j = sorted((int(i), int(j)))
+        if i == j:
+            raise ValueError("{}: the two sites are the same".format(caller))
+        first, sites = i % self.n_uc, self._pyitensor_sites()
+        F = [np.real(np.diag(sites.site_type(k % self.n_uc + 1).matrix("F")))
+             for k in (i, j)]
+        di, dj = len(F[0]), len(F[1])
+        rho = self._first_cell(caller, T, lambda state, c: itebd.even_part(
+            itebd.pair_density_matrix(
+                state, first + c * self.n_uc, j - i).reshape(di * dj, di * dj),
+            np.kron(*F)))
+        return rho, di, dj
+
+    def get_site_entropy(self, i=0, T=0.):
+        """The von Neumann entropy (natural logarithm) of the density matrix of
+        one site, `get_rdm(i, 1)`."""
+        from .entropy import entropy_dm
+        return float(entropy_dm(self.get_rdm(i, 1, T=T)))
+
+    def get_pair_entropy(self, i, j, T=0.):
+        """The von Neumann entropy (natural logarithm) of the density matrix of
+        the two sites i and j, with the rest of the chain traced out. The sites
+        are counted along the chain from the start of a cell, so j=n_uc is the
+        site 0 of the next cell. On fermions the Jordan-Wigner string of the
+        sites between them is included. In the ground state or, with T > 0, in
+        the thermal state. Superpositions and long periods are read as in
+        `get_rdm`. Both `gs_method`, on "python" and v3."""
+        from .entropy import entropy_dm
+        return float(entropy_dm(self._pair_rdm("get_pair_entropy", i, j, T)[0]))
+
+    def get_mutual_information(self, i=0, j=1, T=0.):
+        """The mutual information S_i + S_j - S_ij of the sites i and j, with
+        S_ij their `get_pair_entropy`. It is zero only when no correlator
+        joins the two sites, and it bounds the square of every connected
+        one."""
+        from .entropy import entropy_dm
+        rho, di, dj = self._pair_rdm("get_mutual_information", i, j, T)
+        r = rho.reshape(di, dj, di, dj)
+        return float(entropy_dm(np.einsum("abcb->ac", r))
+                     + entropy_dm(np.einsum("abac->bc", r)) - entropy_dm(rho))
+
+    def get_string_correlator(self, opname_i, p_i, opname_j, r, string="Sz",
+                              angle=np.pi, T=0.):
+        """The string correlator of the sites i = p_i and j = p_i + r,
+
+            <A_i exp(i angle sum_{i<k<j} O_k) B_j>,
+
+        with O the Hermitian operator `string` of each site between them, in the
+        ground state or, with T > 0, in the thermal state. For A = B = O = "Sz"
+        and angle = pi it is the string order of the Haldane phase, which goes
+        to a constant at large r (-4/9 in the AKLT state) where every
+        correlator decays. `string="N"` gives the parity of the particles
+        between the two sites, and `string="Sz"` with A = B = "Id" the disorder
+        operator of a magnet. Between two fermionic operators the
+        Jordan-Wigner string is included too. Both `gs_method`, on "python" and
+        v3."""
+        from .pyitensor import itebd
+        caller = "get_string_correlator"
+        if not (0 <= p_i < self.n_uc):
+            raise ValueError("{}: p_i must be in 0..{} (n_uc-1), got {!r}"
+                             .format(caller, self.n_uc - 1, p_i))
+        if r < 1:
+            raise ValueError("{}: r must be >= 1, got {!r}".format(caller, r))
+        odd = is_fermionic(opname_i)
+        if odd != is_fermionic(opname_j) or is_fermionic(string):
+            raise ValueError("{}: the operators ({!r}, {!r}) with the string "
+                             "{!r} change the fermion parity".format(
+                                 caller, opname_i, opname_j, string))
+        p_j = (p_i + r) % self.n_uc
+        self._require_site_operator(caller, opname_i, p_i)
+        self._require_site_operator(caller, opname_j, p_j)
+        kinds = [self._pyitensor_sites().site_type(p + 1)
+                 for p in range(self.n_uc)]
+        U, held = [None] * self.n_uc, self._sites_with(caller, string)
+        for p in {(p_i + k) % self.n_uc for k in range(1, r)}:
+            O = (np.asarray(kinds[p].matrix(string), dtype=complex) if p in held
+                 else 0.0 * kinds[p].matrix("Id")) # a site without it
+            if not np.allclose(O, O.conj().T):
+                raise ValueError("{}: the operator {!r} of the string is not "
+                                 "Hermitian".format(caller, string))
+            e, V = np.linalg.eigh(O)
+            U[p] = (V * np.exp(1j * angle * e)) @ V.conj().T
+            if odd:
+                U[p] = U[p] @ kinds[p].matrix("F")
+        A, B = (np.asarray(kinds[p].matrix(name), dtype=complex)
+                for p, name in ((p_i, opname_i), (p_j, opname_j)))
+        if odd: # A_i carries the string of its own site
+            A = np.asarray(kinds[p_i].matrix("F")) @ A
+        return complex(self._first_cell(
+            caller, T, lambda state, c: np.asarray(itebd.string_correlator(
+                state, p_i + c * self.n_uc, A, U, B, int(r)))))
 
     def get_counting_statistics(self, name, n, i=0, T=0.):
         """The full counting statistics (m, P) of the operator `name` summed
@@ -1907,6 +2008,23 @@ class Infinite_Many_Body_Chain:
             P = itebd.counting(state, projectors, i + c * self.n_uc, int(n))
             return np.array([P.get(x, 0.0) for x in m])
         return np.array(m), self._first_cell("get_counting_statistics", T, read)
+
+    def _sites_with(self, caller, name):
+        """The sites p of the cell that have the operator `name` (or the
+        operator name[p]), since the sites of a cell can be of different kinds.
+        ValueError when there is none."""
+        names = [name] * self.n_uc if isinstance(name, str) else name
+        found, sites = [], self._pyitensor_sites()
+        for p, x in enumerate(names):
+            try:
+                sites.site_type(p + 1).matrix(x)
+            except (KeyError, ValueError):
+                continue
+            found.append(p)
+        if not found:
+            raise ValueError("Infinite_Many_Body_Chain.{}: no site of the unit "
+                             "cell has the operator {!r}".format(caller, names[0]))
+        return found
 
     def _require_site_operator(self, caller, name, p):
         """Raise ValueError when site p of the cell has no operator `name`."""
