@@ -228,7 +228,9 @@ def _evolve(self, handle, H, Hop, steps, nsnap):
     s = session_of(self)
     betas = [dt / 2. for dt in steps]
     m = max(EARLY_DIM, int(self.maxm) // 4)
-    early = min(int(np.sum(np.cumsum(steps) * _unit(H) < EARLY_TAU)),
+    # in units of the full scale: what the truncation puts back of a penalty
+    # is not damped by the longer steps, and it lifts <H>, their shift
+    early = min(int(np.sum(np.cumsum(steps) * _unit(H, full=True) < EARLY_TAU)),
                 len(betas) - 2 * nsnap)
     if early > 0 and m < self.maxm:
         with truncation_override(self, m):

@@ -115,7 +115,8 @@ below.
   of the terms that move something (`nhlevels._grid`, `_unit`), and the
   certificate counts the penalty at most as ten times those terms
   (`nhdmrg._certificate_scale`). Do NOT begin at the moving scale: a step
-  dt P >> 1 only turns the sign of a level and damps nothing
+  dt P >> 1 only turns the sign of a level and damps nothing, nor what a
+  truncation at `EARLY_DIM` puts back after the first steps
   (`test_holes_2026_12_28_core.py::test_nonhermitian_penalty`).
 - A space of fewer than n+2 states is diagonalized in all of its product states
   (`excited._whole_space`), since no Arnoldi search fits in it
