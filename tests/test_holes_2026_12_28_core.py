@@ -354,3 +354,70 @@ def test_order_of_the_nonhermitian_levels_under_a_penalty(version):
                       + P*Q*Q)
     got = np.array(c.get_excited(n=4))
     assert got == pytest.approx(e[:4], abs=1e-3)
+
+
+def _solve(c):
+    """gs_energy() and whether it warned"""
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        e = c.gs_energy()
+    return e, any(issubclass(x.category, RuntimeWarning) for x in w)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_wrong_state_under_a_penalty_that_is_not_diagonal_warns(version):
+    """P (Sx_tot - m)^2 holds the sweeps at a wrong state that does not change:
+    0.1 to 3 off with P=1e6 and no warning. A right energy at P=100 is quiet"""
+    L = 6
+    s = [np.array([[0, 1], [1, 0]])/2, np.array([[0, -1j], [1j, 0]])/2,
+         np.diag([0.5, -0.5])]
+    S = [[np.kron(np.kron(np.eye(2**i), x), np.eye(2**(L - 1 - i)))
+          for i in range(L)] for x in s]
+    r = np.random.default_rng(1)
+    J, h = np.triu(r.normal(size=(3, L, L)), 1), 0.5*r.normal(size=(3, L))
+
+    def ham(X, P):
+        Q = sum(X[0]) - (0.5*np.eye(2**L) if X is S else 0.5)
+        dot = (lambda a, b: a@b) if X is S else (lambda a, b: a*b)
+        return (sum(J[a, i, j]*dot(X[a][i], X[a][j]) for a in range(3)
+                    for i in range(L) for j in range(i + 1, L))
+                + sum(h[a, i]*X[a][i] for a in range(3) for i in range(L))
+                + P*dot(Q, Q))
+    for P in (1e2, 1e6):
+        exact = np.linalg.eigvalsh(ham(S, P))[0]
+        c = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version=version)
+        c.set_hamiltonian(ham([c.Sx, c.Sy, c.Sz], P))
+        e, warned = _solve(c)
+        if e == pytest.approx(exact, abs=1e-5, rel=0): assert not warned
+        elif abs(e - exact) > 1e-3: assert warned
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_diagonal_penalties_that_are_right_do_not_warn(version):
+    """The check in the units of the hoppings is quiet on a right state"""
+    for P in (1e4, 1e6):
+        e, put = _penalized_fermions(P, 1.0)
+        c = put(fermionchain.Fermionic_Chain(6, itensor_version=version))
+        got, warned = _solve(c)
+        assert got == pytest.approx(e[0], abs=1e-5, rel=0) and not warned
+        assert c.gs_certificate["penalty"]["lowering"] < 1e-5
+
+
+def test_stuck_state_in_a_sector_under_a_penalty_warns():
+    """A penalty on all sites but one freezes that site, and the block sweeps
+    of "python" stopped 1e-3 to 4e-3 above the ground state with no warning"""
+    L, skip = 8, 3
+    part = [i for i in range(L) if i != skip]
+    occ = np.array([[(k >> (L - 1 - i)) & 1 for i in range(L)]
+                    for k in range(2**L)])
+    keep = np.where(occ.sum(axis=1) == 4)[0]
+    for seed in (4, 6):
+        ham, M, _, _ = _fermions(L, seed, 0.0)
+        M = M + 1e6*np.diag((occ[:, part].sum(axis=1) - 6.0)**2)
+        exact = np.linalg.eigvalsh(M[np.ix_(keep, keep)])[0]
+        c = fermionchain.Fermionic_Chain(L, itensor_version="python")
+        Q = sum(c.N[i] for i in part) - 6.0
+        c.set_hamiltonian(ham(c) + 1e6*Q*Q)
+        c.set_conserved_sector(Nf=4)
+        e, warned = _solve(c)
+        assert warned or e == pytest.approx(exact, abs=1e-4, rel=0)

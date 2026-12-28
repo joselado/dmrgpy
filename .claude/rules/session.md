@@ -216,6 +216,15 @@ below.
   minima silent, since the estimate can be 30 times too small there. `"converged"` in the
   certificate speaks of the sweeps only, `"truncated"` of this one
   (`test_gs_convergence_check.py::test_a_state_that_maxm_truncates_warns`).
+- Under a large penalty P (sum_i a_i O_i - m)^2 a solve that the sweep check
+  passes is also judged in the units of the other terms
+  (`groundstate.penalty_certificate`, `"penalty"` in the certificate): by the
+  energy that two Lanczos steps take out (one step missed 4 of 12 cases), and
+  for a penalty that is not diagonal by the residual. Do NOT judge a diagonal penalty by the residual,
+  which reaches 1e-1 for a right state truncated at the cutoff, and do NOT run
+  the check without such a penalty, since it applies H twice
+  (`test_holes_2026_12_28_core.py::test_wrong_state_under_a_penalty_that_is_not_diagonal_warns`,
+  `::test_stuck_state_in_a_sector_under_a_penalty_warns`).
 - A solve with `maxde=` is judged by its fluctuation once, at its end, on
   the four MPS backends (`groundstate.check_fluctuation`), and a miss warns
   with the value reached, again when the stored energy is reused. A solver

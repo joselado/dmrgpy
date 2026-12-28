@@ -3697,7 +3697,14 @@ is 2e-4 of the scale off with an estimate of 7e-6, and a threshold of 1e-5
 left 2 of its 12 starts silent.
 
 The energy variance follows the error too, but it costs a contraction of its
-own and is quadratic in H, so it has no scale without the gap. The certificate
+own and is quadratic in H, so it has no scale without the gap. Under a large
+penalty $P(\sum_i a_iO_i-m)^2$ on v3 and `"python"` the solve pays for a
+vector of that kind, $(H-E)|\psi\rangle$, since sweeps held at a wrong state
+by the penalty change nothing (`groundstate.penalty_certificate`,
+`gs_certificate["penalty"]`). It warns when two Lanczos steps lower the energy
+by more than `PENALTY_ENERGY_TOL` of the sum of the other terms. For a penalty
+that is not diagonal it also warns when the norm of the vector is above
+`PENALTY_RESIDUAL_TOL` of that sum. The certificate
 is kept as `chain.gs_certificate`, and a stored state of an unconverged
 solve warns again on every reuse (`warn_unconverged`), as the NH-DMRG
 mark does. What decided the check:
