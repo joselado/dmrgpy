@@ -101,6 +101,8 @@ sector and site type that raised or were ignored. It has the wrong numbers
 found on the way and what is open; the tests are `test_holes_2026_12_26_*.py`.
 `docs/compatibility_holes_2026_12_27.md` is the record of the second such night,
 with the tests `test_holes_2026_12_27_*.py`.
+`docs/compatibility_holes_2026_12_28.md` is that of the third,
+with the tests `test_holes_2026_12_28_*.py`.
 `docs/audit_2026_12_27_hole_hunt.md` is the hunt of the morning after it, 42 areas
 read in 50 minutes, with 34 findings. All are repaired but finding 6, which is open
 on v3. The tests are `test_audit_2026_12_27_{lead,time,inf,nrg,esr,py}.py`.
@@ -142,10 +144,7 @@ Krylov exponentiator's absolute error goal (`applyExp`; METTS and CLIK
 evolve under H minus the energy of the state since 2026-12-23) and v3's
 run-to-run `emax` noise, which is the whole of the ED-against-v3 KPM residual;
 `kpm_finite`'s `window_chain_kwargs` check; the reason for `julia_live`'s
-slowdown; `ShiftInv`'s `applyinverse(delta=)`; and the default
-`nt` = 200 of `td_dynamical_correlator`, which ends at delta*T = 1 for delta =
-0.05 (it warns since 2026-12-25; a converged default needs a larger window
-too). The variational correction vector
+slowdown; and `ShiftInv`'s `applyinverse(delta=)`. The variational correction vector
 (`cvm_solver="variational"`) keeps its operator (H-E0-omega)^2+eta^2 as an
 uncompressed operator set on v3 and `"python"` since 2026-12-01, so it no
 longer raises from 16 sites, but its weight is a lower bound that converges
@@ -198,9 +197,8 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   warning, since the work limit stops the rounds before the flip reaches the
   ends of the chain. With 6 directions per bond in a round of `taskdmrg._enlarge`
   instead of 16 it is 0.009 off, in a third of the time; the smaller sizes were
-  not measured, so the default is still 16. The transverse anisotropy E and a Dzyaloshinskii-Moriya
-  coupling have no keyword in the builders of `ysr`, and the NRG refuses them,
-  since its labels need S^z.
+  not measured, so the default is still 16. The NRG refuses a Dzyaloshinskii-Moriya coupling that is not along z, one next to
+  `shared=`, and one next to an anisotropy E on several spins.
 - **The exact head on two metals** keeps 2000 states: the first moments are 3
   to 4 percent too large and the shoulder of the Hubbard peak is 18 percent
   low. Three metals need a better truncation. The DMRG routes refuse two spins
@@ -221,8 +219,6 @@ Left open on 2026-12-25, by part of the code (the leads are in the record):
   electron on an empty interleaved chain is 1 to 2 percent off with the default
   `TDVP` and with `TDVP_CBE` at dt = 0.1, linear in dt, with a warning since
   2026-12-27; `TDVP_GSE` is 1e-4 off at up to 10 times the cost.
-- **Non-Hermitian levels.** `nh_gs_method="filter"` returned the second level in 3
-  of 24 runs.
 - **`julia_live`** was not run on the changes of 2026-12-25.
 
 Left open on 2026-12-23, by part of the code:
@@ -263,14 +259,7 @@ Left open on 2026-12-23, by part of the code:
   steps (`.claude/rules/thermal.md`); in imaginary time a start that mixes three
   or more sectors can end in the ground state of another one, with a warning
   (two sectors are held by a penalty since 2026-12-27; three need an operator of
-  fourth order in the charge), and a parity is not watched; a start with a small
-  admixture of a lower level on each of many sites stops at a level in between
-  with no warning (0.25 per site off for 8 free spins at an amplitude of 0.01),
-  and a reset of the growth cures it and breaks the starts of another sector;
-  `evolution_ABA` at T far below the gap keeps the step error of TDVP with no
-  warning (2.8e-4 at dt = 0.1), where `TDVP_GSE` gives 1e-8; an evolution under a non-Hermitian
-  H whose norm falls amplifies the truncation (6e5 times on a boson chain) with
-  no warning, and only a smaller `cutoff` shows it; a weak dissipation on 6
+  fourth order in the charge), and a parity is not watched; a weak dissipation on 6
   spins costs a failed sparse search before the dense matrix.
 - **Sectors.** The comparison of the blocks sees 6 blocks at maxm 12, no plain
   solve, no excited state and no start of the caller; the cost of
@@ -280,25 +269,43 @@ Left open on 2026-12-23, by part of the code:
   `evolve_and_measure` of a non-Hermitian H is not their T = 0 value, which takes the
   conjugate of the right state where T > 0 takes the left states (`get_gr` and KPM do
   join), kept on 2026-12-27; CVMimag up to 0.09 of the peak off below its
-  bound of 0.1, from the height of its grid and not from `maxm`; a jump of h(t)
-  closer than dt/20 to the end of a step is not seen by `step_error`; the
-  default `nt` of the infinite `td_dynamical_correlator` stops before 1/delta, and a
-  longer one needs a window that grows with the time (at `nt=1200` the error was the
-  same, 0.29 of the peak, without the warning); `summps` takes two states of overlap
-  above 1-1e-7 per cell as one, 1.8e-5 off in an average; the spin spectrum of an NRG
-  chain at a small `keep` warns of the twists and not of `keep`.
+  bound of 0.1, from the height of its grid and not from `maxm`.
 - **The morning of 2026-12-27** (`docs/audit_2026_12_27_hole_hunt.md`). The cost of
   `get_esr_spectrum`, 13 to 19 s at 9 spins, with a tried form in
   `docs/esr_stm_plan.md` (the dephasing of coupled spins is local noise since the
-  same day); VUMPS on v3 for a state whose period is longer than a cell of one site
-  does not converge and warns; the correlation length of an iDMRG state that did not
-  converge has no warning of its own (8992 for 3.70 in a charge density wave with
-  complex hopping); `mesh_error` of the impurity
+  same day); `mesh_error` of the impurity
   thermodynamics missed errors of 0.022 to 0.026 in 3 cases (209 runs, and J = 0.8 at
   `keep=500`), and is 5 to 9 times too large at `keep` of 500 to 600 above T of 0.2 D; `gs_energy()` on `"python"`
   with P Sz^2, P = 1e6 and transverse fields on 13 spins, 2e-5 off with no warning, and
-  v3 5e-2 to 9e-2 off on 7 spins, warned; the Hermiticity of H in a sector on
-  `julia_live` is still judged by one random state.
+  v3 5e-2 to 9e-2 off on 7 spins, warned.
+- **The night of 2026-12-28.**
+  *Penalties*: one that is not diagonal, P(Sx_tot-m)^2 with P = 1e6, is 0.6 to 3 off on v3
+  and 0.1 on `"python"`; `"python"` in a sector of 4 of 8 fermions with P = 1e6 on seven
+  sites is 4e-3 off; a non-Hermitian chain of 10 spins at P = 1e6 is 8.8 off, and
+  electrons at Nf = 4 with free Sz 0.7 to 1.2, both warned; `nhfilter.py`, `nhpencil.py`,
+  `blockdavidson.py` and NH-DMRG keep the old tie window (by reading); nothing was run above
+  11 sites. `gs_energy_fluctuation` of non-Hermitian pairs is 1e-5 to 7e-4 from ED.
+  *Spectra*: the thermal spin-flip CVM of a non-Hermitian Hubbard dimer at T = 0.6 does not
+  converge on DMRG (warned); the weight that EX leaves out at T > 0 is an estimate (4e-4 for
+  3e-3); SECTOR at T > 0, and the moments of a non-Hermitian H, are refused; `toMPO` of a
+  charge-changing operator with `mode="ED"` raises in a sector. With only Nf fixed and a
+  doublet, the up-down spectral function is that of one state of the doublet.
+  *Time*: a start given by the caller has a truncation error of its own, which a loss
+  amplifies (4.3e-2 on bosons at g = 3); a growth of e^50 is 0.48 off, warned, and a run
+  inside the sector would probably cure it; one point in the middle of an imaginary-time run
+  is 0.78 off, a step error with no warning (`nsteps` cures it).
+  *Infinite chains*: VUMPS on one site finds a period of two sites and not of three or four
+  (warned, but the text advises two cells); v3 and `"python"` keep different states of the
+  gapless Heisenberg chain on one site; the excitations of the Majumdar-Ghosh chain differ
+  between solves (0.917 and 0.752 at `maxm=2`); the bound 1e-4 of `_solve_over_the_period`
+  fails for a weak superconductor at `maxm=2`; a topological superconductor on one site keeps
+  its unconverged energy with a warning, since a test pins it.
+  *Impurities*: `mesh_error` below 0.3 D is up to 5 times too large, and on two metals up to
+  2.4 times too small; the static susceptibility of the NRG at T > 0 is up to 2e-2 off.
+  *Chains*: `Sx2`, `Sy2` and `Sz2` on an MPS exist for spins 1 and 2 only, with another
+  exception on v3 (RuntimeError) than on `"python"` (ValueError).
+  *`julia_live`*: the correlators of Hubbard, native and mixed chains, and those at T > 0,
+  were not compared with ED.
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24
   (`GS_TRUNCATION_TOL`), and the lowest state of that `maxm` is still not
