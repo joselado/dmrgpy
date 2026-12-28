@@ -75,7 +75,9 @@ nav:
       - Thermal averages: thermal-averages.md
       - Purification: purification.md
       - METTS and imaginary time: metts.md
-  - Infinite chains: infinite-chains.md
+  - Infinite chains:
+      - Infinite chains: infinite-chains.md
+      - Excitations and dynamics: infinite-dynamics.md
   - Open and non-Hermitian systems:
       - Open systems: open-systems.md
       - Non-Hermitian Hamiltonians: non-hermitian.md
@@ -88,6 +90,7 @@ nav:
       - Spin and charge spectra by NRG: nrg-spectra.md
       - Spin excitations on a superconductor: spin-excitations-sc.md
       - A magnetic atom on a superconductor: superconductors.md
+      - A Josephson junction: josephson.md
       - The width and height of a YSR peak: ysr-width.md
       - Chains and islands on a superconductor: ysr-chains.md
   - Methods and accuracy:

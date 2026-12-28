@@ -62,7 +62,7 @@ when local observables can be off by about 0.01.
 
 The quench of a uniform chain can also be computed directly in the
 thermodynamic limit, with no reflections from the edges, see
-[Global quench of an infinite chain](infinite-chains.md#global-quench).
+[Global quench of an infinite chain](infinite-dynamics.md#global-quench).
 
 ![Light cone of a domain wall in the XX chain](img/real-time_light_cone.png#only-light)
 ![Light cone of a domain wall in the XX chain](img/real-time_light_cone-dark.png#only-dark)

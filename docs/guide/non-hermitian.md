@@ -280,4 +280,5 @@ These calls of the Hermitian pages also take a non-Hermitian $H$:
 - `gs_energy()` of an [infinite chain](infinite-chains.md): the complex
   energy per site of the right state of smallest real part, from imaginary
   time. The static averages, the entanglement and `evolve_and_measure` read
-  this state.
+  this state, and the `h=` of a [quench](infinite-dynamics.md#global-quench)
+  can be non-Hermitian too.

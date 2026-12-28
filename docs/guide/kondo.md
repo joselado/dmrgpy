@@ -162,18 +162,15 @@ eV, dIdV = sc3.get_kondo_spectrum(eV, Jrho_s=-0.05, U=0.0, T=0.0, order=3,
 ```
 
 The result is exact when `maxm` holds the whole Hilbert space (with
-`sc3.cutoff = 0`, so that no singular value is dropped) and `nkry` is
-large enough. With a smaller `maxm` the excited states are one-site
-changes of the ground state, which moves the steps slightly. On a long
-chain some steps still move with `nkry`, and a warning says how many, so
-compare such curves only at a bias resolution above their spacing.
+`sc3.cutoff = 0`) and `nkry` is large enough. A smaller `maxm` moves the
+steps slightly, so converge it too. On a long chain some steps
+still move with `nkry`, and a warning says how many, so compare such curves
+only at a bias resolution above their spacing.
 
 With `T>0` the steps and the Kondo peak are broadened by the temperature
 of the tip and of the substrate. While the Boltzmann factor of the lowest
 excitation stays below $10^{-3}$, the sample is kept in its ground state.
-In a chain with electrons only the excitations that the spin of the site
-reaches are checked. At a higher $T$ the excited states of the sample are
-occupied. The call then solves the lowest eigenstates one by one, adds their
+At a higher $T$ the call solves the lowest eigenstates one by one, adds their
 spectra with their Boltzmann weights, and a warning says how many it took:
 
 ```python
@@ -181,33 +178,30 @@ eV, dIdV = sc3.get_kondo_spectrum(np.linspace(-2e-3, 2e-3, 41), Jrho_s=-0.05,
                T=2.0, order=3, omega0=2e-3, Gamma0=2e-3, mode="DMRG")
 ```
 
-This is meant for a few occupied states, since each one costs a DMRG
-solve. States with a relative weight below `p_cut` ($10^{-3}$ by default)
-are left out, and more than 40 occupied states are refused. A smaller
-`p_cut` also lowers the factor at which the excited states enter.
+This is meant for a few occupied states, 40 at most, since each one costs a
+DMRG solve. States with a relative weight below `p_cut` ($10^{-3}$ by
+default) are left out, and a smaller `p_cut` also lowers the factor above.
 
 - `nkry`: the size of the Krylov space (default 100). Increase it until
   the spectrum stops changing.
-- `n_gs`: the number of degenerate ground states, needed by this chain
-  without a field. `mode="ED"` averages over a degenerate ground level,
-  and DMRG does it only with `n_gs`
+- `n_gs`: the number of degenerate ground states to average over, as
+  `mode="ED"` does
   ([Degenerate ground states](correlator-methods.md#degenerate-ground-states)).
-  The value at zero bias depends on this degeneracy, and a warning says
-  when `maxm` is too small to tell a degenerate level from a split one.
+  The states of one spin multiplet all give the same spectrum, so it is
+  needed for another degeneracy, such as a level crossing.
+  `sc3.get_gs_degeneracy()` counts the states, and at $T=0$ `submode="TASK"`
+  warns when it finds more than `n_gs`.
 - `submode="KPM"`: a second route, through a dynamical
   correlator and, at `order=3` and $T=0$ only, a two-time evolution. Its
   broadening `delta` is $2\times10^{-6}$ by default at $T=0$, in the units
-  of $H$. Its frequency grid `es`, which has to resolve `delta`, and the two
-  time grids, $t_2$ and $\tau$, set by `dt2`, `n_t2_half`, `dtau` and
-  `n_tau_half`, have no default. A grid that is too coarse gives a wrong
-  result without an error, so compare with `mode="ED"` on a small chain
-  first.
+  of $H$. Its frequency grid `es`, with a spacing below `delta`, and its two
+  time grids (`dt2`, `n_t2_half`, `dtau`, `n_tau_half`) have no default. A
+  time grid that is too coarse gives a wrong result without a warning, so
+  compare with `mode="ED"` on a small chain first.
 
-When $k_BT$ is comparable to the excitation energies, the sample is not in
-its ground state. At second order, `submode="KPM"` takes the thermal
-state of the sample, however many states are occupied ([Thermal averages](thermal-averages.md)), so its
-excited states are occupied and the steps of the transitions between them
-appear:
+At second order, `submode="KPM"` takes the thermal state of the sample,
+however many states are occupied ([Thermal averages](thermal-averages.md)),
+and the steps of the transitions between excited states appear:
 
 ```python
 kT = 8.617e-5*2.0    # 2 K
@@ -215,8 +209,8 @@ eV, dIdV = sc3.get_kondo_spectrum(np.linspace(-2e-3, 2e-3, 41), T=2.0, order=2,
                mode="DMRG", submode="KPM", es=np.arange(-12*kT, 2e-3 + 12*kT, 0.1*kT))
 ```
 
-The transitions from an excited state have a negative frequency, so `es`
-starts about $10\,k_BT$ below zero, and it ends as much above the largest
+The grid `es` starts about $10\,k_BT$ below zero, since a transition from an
+excited state has a negative frequency, and it ends as much above the largest
 bias. The broadening `delta` is $0.2\,k_BT$ by default.
 
 See `examples/kondo/kondo_third_order_task_VS_ED`.
@@ -264,9 +258,8 @@ The same method works on the spinful fermion chains,
 then couples to the electron spin of the site,
 $\mathbf{S}_i=\frac12 c^\dagger_i\boldsymbol{\sigma}c_i$. The spectrum
 includes the charge fluctuations that a spin model leaves out. At half
-filling and large $U_h$, the Hubbard repulsion and not the keyword `U` of
-the call, the Hubbard chain maps onto a Heisenberg chain with
-$J=4t^2/U_h$ ([Effective low-energy
+filling and a large Hubbard repulsion $U_h$ the chain maps onto a Heisenberg
+chain with $J=4t^2/U_h$ ([Effective low-energy
 Hamiltonians](excited-states.md#effective-low-energy-hamiltonians)), so
 the two spectra can be compared with the bias in units of $J$:
 
@@ -295,13 +288,11 @@ two next sectors. When the sector lies above the ground state, this is $dI/dV$
 of a chain held in an excited spin state, where the electron can also gain
 energy. `mode="DMRG"` with
 `submode="TASK"` works on both classes. Use
-`Spinful_Fermionic_Chain_Native`: there the site is one tensor, while on
-`Spinful_Fermionic_Chain` the spin of the site acts on two tensors, so at
-the same `maxm` its spectrum is less accurate. As $U_h/t$ grows the
+`Spinful_Fermionic_Chain_Native`: on `Spinful_Fermionic_Chain` the spin of
+the site acts on two tensors, so at the same `maxm` its spectrum is less
+accurate. As $U_h/t$ grows the
 Hubbard spectrum approaches the Heisenberg one, and the difference falls
-as $(t/U_h)^2$ once $U_h/t$ is a few tens; below that, higher orders in
-$t/U_h$ still matter. The weight of the steps drops with the double
-occupancy, and the steps move with the corrections to $J$. See
+as $(t/U_h)^2$ once $U_h/t$ is a few tens. See
 `examples/kondo/kondo_third_order_hubbard_VS_heisenberg`.
 
 On a `Mixed_Spin_Fermion_Chain` the tip couples to the local moment or to the

@@ -96,7 +96,7 @@ loses accuracy, and a warning says so.
 The functions built from this correlator take `T=` too:
 `get_spin_spectral_function` and `get_full_SS_correlator` for the spin
 structure factor (the second one is the average of the three spin components,
-a third of the first, and runs on ED unless `mode="DMRG"` is given),
+a third of the first),
 `get_spectral_function` for the electron spectral function
 $A_{ij}(\omega)$, the sum of the addition and the removal part, and `get_gr`
 for the retarded Green's function:

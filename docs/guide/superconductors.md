@@ -2,8 +2,7 @@
 
 On this page a magnetic atom is Kondo coupled to a superconductor with
 gap $\Delta$, and it binds a Yu-Shiba-Rusinov (YSR) state inside the
-gap; the last section puts a level between two superconductors. A spin
-weakly coupled to the substrate is on
+gap. A spin weakly coupled to the substrate is on
 [Spin excitations on a superconductor](spin-excitations-sc.md). The atom
 is a spin 1/2 on a Wilson chain with a pairing on every site:
 
@@ -244,7 +243,8 @@ vertices, where a pair tunnels. It has a sign on each YSR line.
 take these chains too. A larger `keep` needs much more memory, and
 `info["keep_change"]` of the spectrum says how far it still moves. The spin
 spectrum starts at the lowest excitation that keeps the parity, not at the YSR
-energy. For other models, ED of a short chain is the reference.
+energy. For other models, ED of a short chain is the reference. A level between
+two superconductors is on [A Josephson junction](josephson.md).
 
 ## A ground state of definite parity
 
@@ -281,67 +281,3 @@ positive and $v^2$ at negative bias. In the parity sector the elastic weight
 is zero, there is one YSR pole on each bias side, and $u^2 = 0.334$,
 $v^2 = 0.196$. `ysr.get_stm_spectrum` has no `parity=`, so we give it the
 copy of the chain that `paritystate.parity_ground_state` returns.
-
-## A Josephson junction
-
-We will now put a level between two superconductors, with the pairing
-$\Delta_j f^\dagger_{n\uparrow} f^\dagger_{n\downarrow} + \text{h.c.}$ on
-every site of lead $j$ and $\Delta_j = |\Delta_j| e^{i\phi_j}$. A phase
-common to all leads is a gauge, so with two leads only
-$\phi = \phi_1 - \phi_0$ enters. At zero bias a supercurrent flows, the dc
-Josephson effect, and the current from lead 1 into the level is
-$I = (2e/\hbar)\,\partial F/\partial \phi$, meaning that it is the slope
-of the free energy $F$ against the phase. Its maximum over $\phi$, the
-critical current, is what the switching current of the junction
-measures. We take an
-[Anderson level](spin-chains-metal.md#an-anderson-level-in-the-chain) at
-its symmetric point, with the onsite repulsion $U_d$:
-
-```python
-from dmrgpy import nrgspectral, nrgpairing
-cu = np.kron([[0.0, 1.0], [0.0, 0.0]], np.eye(2)) # d_up on |n_up n_dn>
-cd = np.kron(np.diag([1.0, -1.0]), [[0.0, 1.0], [0.0, 0.0]]) # d_dn
-nu, nd = cu.T @ cu, cd.T @ cd
-Delta_j, Gamma_j = (0.1, 0.1), (0.03, 0.03) # gap and width of each lead
-phases = np.pi*np.array([0.25, 0.5, 0.75])  # the phase of lead 1
-for Ud in (0.0, 0.25):
-    blocks = nrgspectral.dense_cluster_blocks(-Ud/2*(nu + nd) + Ud*nu @ nd,
-                                [cu], [cd], v=0, v2=0, tips={"d": 0})
-    # states labeled by fermion parity, as a lead with a pairing needs
-    st = nrgspectral.fermion_impurity_shell(*blocks, parity=True)
-    ph, I, info = nrgpairing.josephson_current(st, Delta_j, Gamma_j, phases,
-                                               D=1.0, info=True)
-    print(Ud, I, info["parity"][0])
-```
-
-`I` is $\partial F/\partial\phi$, the current in units of $2e/\hbar$. With
-$U_d=0$ it is positive, $0.0107$ at $\phi=\pi/2$: a 0 junction, whose $F$
-has its minimum at $\phi=0$. With $U_d=0.25$ the level carries a local
-moment, the ground state is the odd doublet (`info["parity"]` is 1 at
-every phase), and the current is negative, $-0.0016$ at $\phi=\pi/2$: a
-$\pi$ junction. Close to the transition the meshes of the average can have
-ground states of different parity. The mean is then the current of neither
-phase, a warning says so, and `info["I_z"]` and `info["parity"]` give each
-mesh. The spectral function of the level, with its Andreev
-levels inside the gap, is
-`nrgpairing.junction_spectrum(es, st, Delta_j, Gamma_j, D=1.0, delta_sub=0.002)`
-on a grid `es` of a few gaps, summed over both spins, with `delta_sub` the half
-width of the Andreev lines, which are not drawn without it.
-This route is experimental.
-
-- `v`, `v2`, `v3`: the orbitals of the cluster, or combinations of them,
-  that touch lead 0, 1 and 2; `tips` names the orbital of the spectrum.
-- `Delta`, `Gamma`, `D`: per lead, the gap $\Delta_j$, complex for a
-  phase, and the half width $\Gamma_j = \pi t_j^2/(2D)$ of the level, with
-  $t_j$ the hopping to lead $j$; and the half bandwidth $D$ of the leads
-  (0.5 by default).
-- `phases`, `T`: the phases of the last lead, the others keeping those of
-  `Delta`, and the temperature.
-- `keep` (1600): the states kept at each step; a warning says when the
-  current or the parity of the ground state still moves with it. Three
-  leads are not converged at the default.
-- `nz`, `Lambda` (4): the twisted meshes, 2 for two leads and 3 for three
-  (4 and 6 in `junction_spectrum`), and the mesh of the leads, see
-  [Wilson chains](wilson-chains.md).
-
-`examples/kondo/josephson_junction_nrg` draws $I(\phi)$ of both junctions.

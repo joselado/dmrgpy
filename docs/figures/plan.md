@@ -756,7 +756,7 @@ Monte Carlo curve carries no physics the reader recognizes at a glance.
 
 #### 21. `infinite-chains_excitations`
 
-1. File `infinite-chains_excitations.png`, page `infinite-chains.md`,
+1. File `infinite-chains_excitations.png`, page `infinite-dynamics.md`,
    after "Dynamical structure factor".
 2. Excitation bands from the quasiparticle ansatz. (a) The
    transverse-field Ising chain in the paramagnetic phase: the single
@@ -851,7 +851,7 @@ would be hardware-specific and is not physics.
 | 18 `kondo_dIdV` | kondo | 11 min |
 | 19 `finite-temperature_specific_heat` | finite-temperature | 8 min |
 | 20 `infinite-chains_energy` | infinite-chains | 5 min |
-| 21 `infinite-chains_excitations` | infinite-chains | 10 min |
+| 21 `infinite-chains_excitations` | infinite-dynamics | 10 min |
 | 22 `post-processing_extrapolation` | post-processing | 5 min |
 
 About 2.5 hours of single-core time in total, under one hour of wall

@@ -31,7 +31,9 @@ the problem itself, each built only on the core and on its own earlier
 pages. Then the two groups that a reader looks things up in.
 
 The block below is the structure. It is replaced as a whole when the
-author picks, and it changes only by a pick of the author.
+author picks, and it changes only by a pick of the author. The pages
+`infinite-dynamics.md` and `josephson.md` were split off on 2026-12-28, when
+the author left the choice to the session.
 
 <!-- structure:start (recommended structure of docs/guide_plan.md, not yet picked) -->
 
@@ -43,9 +45,9 @@ author picks, and it changes only by a pick of the author.
 | Ground-state properties | `correlators.md`, `entanglement.md`, `topology.md`, `fidelity.md` | physics |
 | Dynamics | `dynamical-correlators.md`, `real-time.md` | physics |
 | Finite temperature | `thermal-averages.md`, `purification.md`, `metts.md` | physics |
-| Infinite chains | `infinite-chains.md` | physics |
+| Infinite chains | `infinite-chains.md`, `infinite-dynamics.md` | physics |
 | Open and non-Hermitian systems | `open-systems.md`, `non-hermitian.md` | physics |
-| Impurities and STM | `kondo.md`, `esr-stm.md`, `kondo-screening.md`, `spin-chains-metal.md`, `nrg.md`, `nrg-spectra.md`, `spin-excitations-sc.md`, `superconductors.md`, `ysr-width.md`, `ysr-chains.md` | physics |
+| Impurities and STM | `kondo.md`, `esr-stm.md`, `kondo-screening.md`, `spin-chains-metal.md`, `nrg.md`, `nrg-spectra.md`, `spin-excitations-sc.md`, `superconductors.md`, `josephson.md`, `ysr-width.md`, `ysr-chains.md` | physics |
 | Methods and accuracy | `solver.md`, `correlator-methods.md`, `wilson-chains.md`, `performance.md` | numerical control |
 | Reference | `cookbook.md`, `operators.md`, `post-processing.md` | reference |
 

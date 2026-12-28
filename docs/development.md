@@ -2318,7 +2318,7 @@ directly instead of to iDMRG's own converged energy density.
 
 This is a genuine finite-size **approximation**, not an exact
 infinite-size dynamical-correlator method — see `kpm_finite`'s own
-docstring (and the user guide page `docs/guide/infinite-chains.md`) for the
+docstring (and the user guide page `docs/guide/infinite-dynamics.md`) for the
 light-cone/moment-count argument for why a fixed `delta` needs
 `n_window` chosen large enough (and, past a point, `delta` itself
 coarsened) to avoid open-boundary reflections contaminating the result,
@@ -2502,7 +2502,7 @@ a critical `n_uc=1` transverse-field chain at `gs_method="idmrg"`,
 `td_dynamical_correlator` went **378 s → 0.73 s**, with `e0` agreeing to
 1e-11 and the summed `|S(k,w)|` to 3e-6 (the residual being the iDMRG
 solve's own run-to-run convergence, not the contraction). Its own
-documented defaults are `nt=200`, `maxdim=60` (`docs/guide/infinite-chains.md`'s
+documented defaults are `nt=200`, `maxdim=60` (`docs/guide/infinite-dynamics.md`'s
 `td_dynamical_correlator` entry) — fifty times the time steps and more
 than twice the bond dimension of the run above — so what changed is
 whether those defaults are usable at all, not how fast an already-cheap
@@ -10210,8 +10210,8 @@ keep change is taken mesh by mesh and lead by lead: on three leads at
 the defaults its mean over the meshes was 0.061, below `CURRENT_TOL`,
 while mesh by mesh it is 0.18 (the sum of the currents 0.11), and on two
 leads it is 3e-3 (free level) and 0.03 (doublet), which pass. In the user
-guide the junction is the last section of `docs/guide/superconductors.md`,
-"A Josephson junction" (the author's pick of 2026-12-21).
+guide the junction is the page `docs/guide/josephson.md`, split off
+`docs/guide/superconductors.md` on 2026-12-28.
 
 ### 4.8g Several spins on a superconductor: the surrogate bath (`ysrtk/surrogate.py`)
 

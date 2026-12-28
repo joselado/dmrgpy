@@ -298,9 +298,9 @@ Left open on 2026-12-23, by part of the code:
   *Infinite chains*: VUMPS on one site finds a period of two sites and not of three or four
   (warned, but the text advises two cells); v3 and `"python"` keep different states of the
   gapless Heisenberg chain on one site; the excitations of the Majumdar-Ghosh chain differ
-  between solves (0.917 and 0.752 at `maxm=2`); the bound 1e-4 of `_solve_over_the_period`
-  fails for a weak superconductor at `maxm=2`; a topological superconductor on one site keeps
-  its unconverged energy with a warning, since a test pins it.
+  between solves (0.917 and 0.752 at `maxm=2`); at `maxm=2` the state of a weak
+  topological superconductor (pairing 0.1 and 0.2) on one site is dimerized, and the warning
+  of its entropy calls it a degenerate order (`_merged_by_parity`), right from `maxm=6`.
   *Impurities*: `mesh_error` below 0.3 D is up to 5 times too large, and on two metals up to
   2.4 times too small; the static susceptibility of the NRG at T > 0 is up to 2e-2 off.
   *Chains*: `Sx2`, `Sy2` and `Sz2` on an MPS exist for spins 1 and 2 only, with another

@@ -131,10 +131,9 @@ Two methods give the spin structure factor directly:
   returns the three spin channels of each excitation, and `connected=True`
   removes the elastic peak $\langle S^z_i\rangle\langle S^z_j\rangle$ at
   $\omega=0$.
-- `sc.get_full_SS_correlator(mode="ED", i=0, j=None, es=..., delta=...)`:
+- `sc.get_full_SS_correlator(i=0, j=None, es=..., delta=...)`:
   $\frac13\sum_\alpha S^{\alpha\alpha}_{ij}(\omega)$, averaged over a
   degenerate ground level, what an unpolarized measurement sees.
-  `mode="DMRG"` is for a long chain.
 
 See `examples/dynamical_correlator/sector_spin_structure_factor`.
 

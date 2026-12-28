@@ -8488,3 +8488,20 @@ These raised and answer now.
   sites, in 2 of 19 runs), or raise a `JuliaError` when a state was found twice. The search
   costs as many solves as there are blocks. A sum of two states of a sector that is zero no
   longer raises.
+
+### The decisions of the morning after
+
+- A topological superconductor with a positive hopping on one site per cell (H = +t with
+  a pairing) is solved on two cells, with a warning, and converges. It kept the energy of
+  an unconverged state, above the exact one by more than 1e-3 at `maxm=2`, and is now 5e-6
+  above it there and exact at `maxm=8`. The averages are those of the chain with two sites
+  per cell. The entropy is larger by log 2, since the stored state has a definite fermion
+  parity, and a warning says so.
+- `get_full_SS_correlator` runs on the default mode of `get_dynamical_correlator`, DMRG. It
+  ran on ED unless `mode="DMRG"` was given. Without a `submode` both modes take KPM, and
+  the curves agree to 6e-4 on a ring of five spins. `submode="ED"` now needs `mode="ED"`,
+  and raises a ValueError without it.
+- `get_kondo_spectrum(submode="TASK")` at T=0 warns when the ground level holds more states
+  than `n_gs` averages over, unless the level is one spin multiplet, whose members all give
+  the same curve. The numbers do not change. On a spin 1 at the crossing of two levels one
+  state gives 1.0 to 2.0 at zero bias, from solve to solve, for the average 1.5.
