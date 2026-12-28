@@ -87,9 +87,13 @@ below.
   back to a short circuit on `computed_gs` alone
   (`test_audit_2026_11_21_thermal.py`, `test_audit_2026_12_18b_session.py`).
 - A collapse basis METTS cannot sample with is refused
-  (`mettsvev._check_basis`), which refuses every fermion chain (the
-  author's pick); do NOT go back to a list of diagonal names
-  (`test_audit_2026_10_23*.py`, `test_audit_2026_11_21_metts.py`).
+  (`mettsvev._check_basis`), which refuses every one-site basis of a fermion
+  chain (the author's pick); do NOT go back to a list of diagonal names
+  (`test_audit_2026_10_23*.py`, `test_audit_2026_11_21_metts.py`). With no
+  `basis_ops=` a fermion, boson or clock chain takes the collapse on blocks of
+  `mettssector.py` with one charge for every state (`own_collapse`), whose random
+  bases mix the parities; do NOT draw them inside a parity
+  (`test_holes_2026_12_28_time.py::test_metts_of_fermions_and_bosons`).
 - The METTS guard finds every Z_m that H keeps of a charge it breaks, on
   any local dimension, by the gcd of the label changes read on pieces of
   H summed over supports (`mettsvev._shift_gcd`); do NOT go back to a
@@ -220,6 +224,14 @@ below.
   (`imaginarytime._GroundShift`). Do NOT go back to the growth alone, since the
   overlap of any product state falls exponentially with the length
   (`test_audit_2026_12_25_review_imp.py::test_many_free_spins_reach_their_ground_state`).
+- That growth is larger when the start holds the ground state with a small
+  amplitude that a noise on the ground state does not change
+  (`imaginarytime._held_amplitude`): 8 spins with 0.01 each hold it with 1e-16,
+  and stopped 0.25 per site too high. Do NOT take the bare overlap, which is the
+  error of the solve for a start that a symmetry keeps away, and which warns when
+  the ground state comes in at the end
+  (`test_holes_2026_12_28_time.py::test_imaginary_time_from_a_small_admixture_on_every_site`,
+  `::test_a_symmetry_that_the_truncation_breaks_is_warned`).
 - Imaginary time of a non-Hermitian H warns when the lowest level grew at the
   end from less than 1e-4 in the start while the state stood on another level
   (`imaginarytime._check_lowest_level`), read with the left state of the lowest

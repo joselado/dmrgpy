@@ -116,8 +116,9 @@ For a non-Hermitian $H$, `evolve_and_measure` gives the normalized
 $\langle\psi(t)|O|\psi(t)\rangle/\langle\psi(t)|\psi(t)\rangle$, the
 no-jump trajectory of an open system. When the start decays much faster
 than the slowest mode of $H$, the truncation error grows against the state,
-since the slow modes take over the trajectory. The result then moves with
-`sc.cutoff`, so repeat the run at a smaller one. The biorthogonal formulation uses a
+since the slow modes take over the trajectory. The call then repeats the run
+at a smaller `cutoff`, and warns when the error is still large. A start given
+with `wf=` is taken as it is, so solve for it at a small `cutoff` too. The biorthogonal formulation uses a
 second observable. We evolve a right state under $H$ and a left state under
 $H^\dagger$, both from $|\psi(0)\rangle$:
 
@@ -143,6 +144,7 @@ sc.set_hamiltonian(h1 + 0.3j*sc.Sz[0])     # non-Hermitian H1
                                                    nt=100, dt=0.05, info=True)
 ```
 
+A list of operators is measured along one evolution, with one column each.
 The overlap $\langle L(t)|R(t)\rangle$ is conserved by the exact
 evolution, so its drift `info["eps"]` checks the truncation, and the
 method warns when it is large; then raise `sc.maxm` or lower `sc.cutoff`.

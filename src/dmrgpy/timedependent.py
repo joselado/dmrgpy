@@ -711,14 +711,23 @@ class StartExpansion(object):
 
     def thin(self,k,wf):
         """Whether step k is better a one-site step after an expansion: a
-        start with a closed bond, past START_OPEN_PHASE, whose bonds stay
-        small (_is_thin). The two-site update sees a term that skips a site
+        start with a closed bond whose bonds are small (_is_thin). The
+        two-site update sees a term that skips a site
         only on a part of its sites, and the error of that stays when the
         bonds never fill: 1 to 4 percent for an electron on an empty chain
-        at dt=0.1. The one-site steps cost little on such a state."""
+        at dt=0.1, and 1e-3 for the first steps alone on the thermal state of
+        4 fermions at T = 0.02. The one-site steps cost little on such a
+        state."""
+        if k==0: self.low = self.closed(wf)
         return (not self.failed and self.low and self.dt is not None
-                and self.unit*abs(k*self.dt) >= START_OPEN_PHASE
                 and _is_thin(self.chain,wf))
+
+    def one_site_steps(self,k):
+        """The number of one-site steps that one expansion before step k
+        serves: one up to START_OPEN_PHASE, where a particle on an empty chain
+        reaches a new site in every step"""
+        early = self.unit*abs(k*self.dt) < START_OPEN_PHASE
+        return 1 if early else self.every
 
     def stride(self,k,wf,t=None):
         """None when step k and the later ones need no expansion. Otherwise
@@ -816,7 +825,7 @@ def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route,one_site=None):
     correlator,k = [],0
     while k < nt:
         if one_site is not None and start.thin(k,wf):
-            n = min(start.every,nt-k)
+            n = min(start.one_site_steps(k),nt-k)
             c,wf = one_site(wf,n,k+self.tdvp_gse_sweeps,1)
             correlator += list(c)
             k += n
@@ -1089,6 +1098,10 @@ def _warn_series_truncation(self):
 # Where the certificate looks at h(t) inside a step, as parts of dt from the
 # middle, which is the third one, and the weights (Gauss-Legendre)
 DRIVE_NODES,DRIVE_WEIGHTS = [x/2. for x in np.polynomial.legendre.leggauss(5)]
+# The last nodes are dt/21 from the ends of the step. Where h(t) at an end, this
+# part of dt inside of it, is not that of the last node, the jump in between is
+# looked for (_jump_nodes). A jump between two steps is no error
+DRIVE_ENDS = 1e-6-0.5,0.5-1e-6
 # the most states that a run under h(t) keeps for its certificate
 DRIVE_STATES = 3
 
@@ -1106,10 +1119,14 @@ class _DriveScan(object):
 
     keep is a dictionary for the states before the steps that evolution_errors
     needs. The run is cut in at most DRIVE_STATES pieces of equal weight, and
-    each one gives its heaviest step. An h(t) that does not change needs none."""
+    each one gives its heaviest step. An h(t) that does not change needs none.
+
+    grid[k] are the (nodes, weights) of a step with a jump close to one of its
+    ends, where the nodes of all the others do not see it."""
     def __init__(self,h,nt,dt):
         nt = int(nt)
         self.size,self.drive,self.keep = np.zeros(nt),np.zeros(nt),{}
+        self.grid = {}
         index,where = {},([],[]) # the terms met so far, and their sites
         def read(t):
             ht,c = symbolic(h(t)),{}
@@ -1124,12 +1141,21 @@ class _DriveScan(object):
                     index[ops] = len(index)
                 c[index[ops]] = c.get(index[ops],0.) + complex(term[0])
             return c
-        w,x = DRIVE_WEIGHTS,DRIVE_NODES
         for k in range(nt):
-            cs = [read((k+0.5+d)*dt) for d in x]
-            c = np.zeros((len(cs),len(index)),dtype=np.complex128)
-            for row,ci in zip(c,cs): row[list(ci)] = list(ci.values())
-            middle,mean,first = c[2],w@c,(w*x)@c
+            def coefficients(x): # at the parts x of step k, one row for each
+                cs = [read((k+0.5+d)*dt) for d in x]
+                c = np.zeros((len(cs),len(index)),dtype=np.complex128)
+                for row,ci in zip(c,cs): row[list(ci)] = list(ci.values())
+                return c
+            c = coefficients((*DRIVE_NODES,*DRIVE_ENDS))
+            middle,grid = c[2],_jump_nodes(coefficients,c)
+            if grid is None: c = c[:-2]
+            else:
+                self.grid[k] = grid
+                c = coefficients((0.,*grid[0]))
+                middle,c = c[0],c[1:]
+            x,w = self.nodes(k)
+            mean,first = w@c,(w*x)@c
             self.size[k] = (dt*np.linalg.norm(middle))**2
             if not np.max(np.abs(c-middle),initial=0.) \
                     > 1e-12*np.linalg.norm(c): continue
@@ -1151,6 +1177,33 @@ class _DriveScan(object):
             ks = np.nonzero(part==p)[0]
             ks = ks[weight[ks] >= 0.99*np.max(weight[ks])]
             self.keep[int(ks[len(ks)//2])] = None
+
+    def nodes(self,k):
+        """The (nodes, weights) of step k"""
+        return self.grid.get(k,(DRIVE_NODES,DRIVE_WEIGHTS))
+
+
+def _jump_nodes(coefficients,c):
+    """The (nodes, weights) of a step where h(t) jumps between an end of the
+    step and the node next to it, one set of nodes on each side of the jump, and
+    None for the other steps. coefficients(x) are those of h(t) at the parts x
+    of the step, one row for each, and c those at DRIVE_NODES and DRIVE_ENDS"""
+    far = np.max(np.linalg.norm(c[:-2]-c[2],axis=1))
+    cuts = []
+    for a,b,node,end in zip(DRIVE_NODES[[0,-1]],DRIVE_ENDS,c[[0,4]],c[5:]):
+        size = np.linalg.norm(end-node)
+        if not size > max(0.5*far,1e-12*np.linalg.norm(c)): continue
+        for _ in range(20): # the jump is between a and b
+            x = 0.5*(a+b)
+            at_a,at_x,at_b = coefficients((a,x,b))
+            if np.linalg.norm(at_x-at_a) < np.linalg.norm(at_x-at_b): a = x
+            else: b = x
+        cuts.append(x)
+    if not cuts: return None
+    edges = [-0.5,*cuts,0.5]
+    parts = [(0.5*(a+b),b-a) for a,b in zip(edges,edges[1:])]
+    return (np.concatenate([m+d*DRIVE_NODES for m,d in parts]),
+            np.concatenate([d*DRIVE_WEIGHTS for m,d in parts]))
 
 
 def evolution_errors(self,h,start,final,nt,dt,scan=None):
@@ -1180,9 +1233,10 @@ def evolution_errors(self,h,start,final,nt,dt,scan=None):
             return _evolve_driven(self,g,psi,n,d,lambda psi: None)[1]
         return _evolve_session(self,g,psi,n,d,one)[1]
     def inside(k): # the two exponentials for step k
-        hs = [symbolic(h((k+0.5+x)*dt)) for x in DRIVE_NODES]
+        nodes,weights = scan.nodes(k)
+        hs = [symbolic(h((k+0.5+x)*dt)) for x in nodes]
         a,b = [multioperator.obj2MO(sum(w*(1.+s*4.*x)*g for w,x,g in
-                    zip(DRIVE_WEIGHTS,DRIVE_NODES,hs))).simplify()
+                    zip(weights,nodes,hs))).simplify()
                for s in (-1.,1.)]
         return lambda t: a if abs(t) < abs(dt)/2. else b
     step,drive,cut = {},{},{}
@@ -1216,17 +1270,18 @@ def evolution_errors(self,h,start,final,nt,dt,scan=None):
 EXACT_EVOLUTION = {"step_error":0.,"truncation_error":0.,"converged":True}
 
 
-def _check_evolution(self,h,start,final,nt,dt,caller,scan=None):
+def _check_evolution(self,h,start,final,nt,dt,caller,scan=None,grown=0.):
     """The certificate of an evolution of nt steps, evolution_errors as a dict
     {"step_error","truncation_error","converged"}, with a warning that names
     dt or maxm when one is above STEP_TOL, DRIVE_TOL or TRUNCATION_TOL. The
     step error is the one of the integrator plus the one of the midpoint rule
-    under an h(t)."""
+    under an h(t). grown is the error of _evolve_with_loss, a part of the
+    truncation error."""
     if int(nt) < 2 or dt==0: step,drive,cut = 0.,0.,0.
     else: step,drive,cut = evolution_errors(self,h,start,final,nt,dt,scan)
-    info = {"step_error":step+drive,"truncation_error":cut,
+    info = {"step_error":step+drive,"truncation_error":max(cut,grown),
             "converged":bool(step <= STEP_TOL and drive <= DRIVE_TOL
-                             and cut <= TRUNCATION_TOL)}
+                             and max(cut,grown) <= TRUNCATION_TOL)}
     parts = []
     # the steps of "MPO" have their own warning, _check_taylor_drift
     if drive > DRIVE_TOL or step > STEP_TOL and self.tevol_method!="MPO":
@@ -1235,6 +1290,12 @@ def _check_evolution(self,h,start,final,nt,dt,caller,scan=None):
     if cut > TRUNCATION_TOL:
         parts.append("the bond dimension maxm=%s by about %.1g, which a "
                 "larger maxm reduces"%(self.maxm,cut))
+    if grown > TRUNCATION_TOL:
+        parts.append("the truncations by about %.1g, which grows since the "
+                "loss in h takes the norm of the state away, and which a "
+                "larger maxm (now %s), a smaller cutoff (now %.0e) or a "
+                "shorter time reduces, or set_conserved_sector when h "
+                "conserves a charge"%(grown,self.maxm,self.cutoff))
     if parts:
         import warnings
         from .taskdmrg import _caller_stacklevel
@@ -1242,6 +1303,232 @@ def _check_evolution(self,h,start,final,nt,dt,caller,scan=None):
                 "%s"%(caller,", and by the one of ".join(parts)),
                 RuntimeWarning,stacklevel=_caller_stacklevel())
     return info
+
+
+# An evolution under a non-Hermitian h keeps the norm of the state, so where the
+# exact norm falls, what a truncation dropped can grow against the state by the
+# same factor. A run where the growth times the square root of the cutoff is
+# above AMPLIFIED_TOL is done again at the cutoff that takes it to
+# AMPLIFIED_GOAL, down to AMPLIFIED_CUTOFF, where rounding takes over
+AMPLIFIED_TOL,AMPLIFIED_GOAL,AMPLIFIED_CUTOFF = 1e-4,1e-6,1e-30
+
+
+class _NormLoss(object):
+    """How much a part of the state can grow against the state in an evolution
+    under a non-Hermitian h, a sum of operators or a function of the time. With
+    G = (h - h^dagger)/2i, for steps back in time minus this, the exact norm
+    goes as the exponential of the integral of <G>, and no state grows faster
+    than with the largest eigenvalue of G, so growth() is a bound and not an
+    error."""
+    def __init__(self,chain,h,dt):
+        self.chain,self.h,self.dt = chain,h,dt
+        self.driven = driven_hamiltonian(h)
+        self.kept = None # (G, its reader, its extreme eigenvalues by sign)
+        self.start()
+
+    def start(self):
+        self.seen = [] # (the largest eigenvalue of G, <G>) at each step
+
+    def at(self,k):
+        """h in step k"""
+        return symbolic(self.h((k+0.5)*self.dt)) if self.driven else self.h
+
+    def all(self):
+        """The different h of the steps"""
+        return [self.at(k) for k in range(len(self.seen)-1 if self.driven
+                                          else 1)]
+
+    def leak(self,first,last):
+        """The amplitude of the last state outside of the sector of the first"""
+        return _charges(self.chain,self.all(),first,last)[1]
+
+    def part(self,h):
+        """G of h"""
+        return (np.sign(self.dt)*-0.5j*(h-h.get_dagger())).simplify()
+
+    def operator(self,k):
+        """(reader of G in step k, its largest eigenvalue), None when h is
+        Hermitian. A loss that only changes its strength is solved once"""
+        h = self.at(k)
+        if multioperator.isnumber(h): return None
+        G = self.part(h)
+        from .groundstate import coefficient_scale
+        if coefficient_scale(G)[0]==0.: return None # none, or a number
+        r = None if self.kept is None else _multiple(G,self.kept[0])
+        if r is None: self.kept,r = (G,_reader(self.chain,[G]),{}),1.
+        G,read,ends = self.kept
+        s = np.sign(r)
+        if s not in ends:
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                ends[s] = -float(np.real(self.chain.lowest_eigenvalue(-s*G)))
+        return (lambda handle: r*read(handle)[0].real),abs(r)*ends[s]
+
+    def read(self,handle):
+        """Take <G> before a step"""
+        op = self.operator(len(self.seen))
+        if op is None: return self.seen.append((0.,0.))
+        n = _mps_norm(self.chain._session,handle)
+        self.seen.append((op[1],op[0](handle)/n**2))
+
+    def growth(self,*handles):
+        """The exponent of the largest growth, over the run. With the first and
+        the last state it is the one inside of their charge sector, None where
+        that is not known: nothing grows under the same loss on every site of a
+        chain with a fixed number of particles"""
+        tops,means = np.array(self.seen[:-1]).reshape(-1,2).T
+        if handles:
+            hs = self.all()
+            charges = _charges(self.chain,hs,*handles)[0]
+            if not charges: return None
+            # a step without a loss, or with a constant one, has seen (0,0)
+            tops = [0. if seen==(0.,0.) else
+                    _largest_in_sector(self.chain,self.part(h),charges)
+                    for h,seen in zip(hs,self.seen)]
+            if None in tops: return None
+        return abs(self.dt)*float(np.sum(np.maximum(0.,tops-means)))
+
+
+def _multiple(A,B):
+    """The real number r with A = r B, None when there is none"""
+    def coefficients(x):
+        return {repr(t[1:]):complex(t[0]) for t in
+                multioperator.obj2MO(x).simplify().op}
+    A,B = coefficients(A),coefficients(B)
+    if set(A)!=set(B) or not B: return None
+    k = max(B,key=lambda k: abs(B[k]))
+    r = A[k]/B[k]
+    small = 1e-12*abs(A[k])
+    if not small>0. or abs(r.imag)>1e-12*abs(r): return None
+    return r.real if all(abs(A[k]-r*B[k])<=small for k in B) else None
+
+
+def _charges(self,hs,first,last):
+    """({name: value}, leak): the charges that every h of hs conserves and that
+    have one and the same value in both states, and the amplitude of the last
+    state outside of the sector of the first one. The truncation, or rounding,
+    can leave the sector where two Schmidt values are equal, and a loss makes
+    that part grow, so the value of a state counts when the others have a weight
+    below AMPLIFIED_TOL**2"""
+    from .imaginarytime import _sector_weights
+    from .mpsinterop import in_sector_storage
+    from .mps import MPS
+    from .multioperatortk.charge import conserved_qn_names
+    names,out,leak = None,{},0.
+    for h in hs: names = conserved_qn_names(self,h,names)
+    first,last = [MPS(self,cpp_handle=x) for x in (first,last)]
+    if in_sector_storage(first): # both stay in the sector of the chain
+        return {k:v for k,v in self.conserved_sector.items() if k in names},0.
+    for name in names or ():
+        weights = _sector_weights(self,first,name)
+        q = max(weights,key=weights.get)
+        if not 1.-weights[q] < AMPLIFIED_TOL**2: continue
+        outside = sum(w for p,w in _sector_weights(self,last,name).items()
+                      if p!=q)
+        leak = max(leak,float(np.sqrt(outside)))
+        if outside < AMPLIFIED_TOL**2: out[name] = q
+    return out,leak
+
+
+def _largest_in_sector(self,G,charges):
+    """The largest eigenvalue of a sum G of diagonal one-site operators, a loss
+    on the sites, among the states with these charges, None for another G"""
+    from .multioperatortk.charge import chain_sites
+    sites,names = chain_sites(self),tuple(charges)
+    levels = [np.zeros(sites.dim(i+1)) for i in range(self.ns)]
+    number = 0.
+    for coef,ops in multioperator.obj2MO(G).to_terms():
+        ops = [(name,i) for name,i in ops if name!="Id"]
+        if not ops:
+            number += complex(coef).real
+            continue
+        i,x = ops[0][1],complex(coef)
+        if any(j!=i for _,j in ops): return None
+        for name,_ in ops: # the matrices are [in,out]
+            x = np.dot(sites.site_type(i).matrix(name),x)
+        d = np.diag(x)
+        if np.any(x!=np.diag(d)) or np.any(np.abs(d.imag)>1e-12*np.abs(d)):
+            return None
+        levels[i-1] = levels[i-1] + d.real
+    best = {(0,)*len(names):number} # charges of the sites so far: largest G
+    for i,d in enumerate(levels):
+        new = {}
+        for st,g in enumerate(d):
+            c = sites.state_charge(i+1,st+1,names)
+            for q,x in best.items():
+                q = tuple(int(a+b) for a,b in zip(q,c))
+                new[q] = max(new.get(q,-np.inf),x+g)
+        best = new
+    return best.get(tuple(int(charges[name]) for name in names))
+
+
+def _finer_ground_state(self):
+    """The ground state of the chain by sweeps from the one it has, at the
+    present maxm and cutoff, with the chain left as it is"""
+    from . import mpsinterop
+    out = self.clone()
+    out.set_initial_wf_guess(mpsinterop.native(out,self.wf0))
+    return mpsinterop.native(self,out.get_gs())
+
+
+def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
+    """run(before,wf) -> (values, final wf) under a non-Hermitian h, before(wf)
+    being called before each step, and the certificate of what the truncations
+    grow to, zero where that is small. The run is repeated at a lower cutoff
+    when it is not, and the change of the state tells the error of the first
+    one: it falls as the square root of the cutoff, unless the bonds are full.
+    A run at a larger cutoff costs less and does not tell it, since both drop
+    the same weak states.
+    The second run then takes WIDE_BOND*maxm, and otherwise at most twice the
+    bonds of the first one, which bounds its cost. A cutoff that is that small
+    already is compared with a larger one, and the first run is returned. What
+    the truncation dropped from the start grows too: when that is made of the
+    ground state of the chain, ground() gives a better one for the second
+    run. No cutoff below floor makes a run better."""
+    session = self._session
+    values,last = run(loss.read,wf)
+    error = np.sqrt(max(self.cutoff,floor))
+    grown = error*np.exp(min(loss.growth(),300.))
+    if grown > AMPLIFIED_TOL: # a sharper bound, in the sector of the state
+        inside = loss.growth(wf,last)
+        if inside is not None: grown = error*np.exp(min(inside,300.))
+    if not grown > AMPLIFIED_TOL: return values,last,0.
+    growth = grown/error
+    if self.cutoff<=floor: return values,last,min(1.,grown) # nothing to gain
+    maxm,cutoff = self.maxm,self.cutoff
+    def bond(*states):
+        return max([np.shape(a)[2] for psi in states
+                    for a in session.mps_site_arrays(psi)[:-1]],default=1)
+    most = bond(wf,last)
+    full = most >= maxm
+    low = min(cutoff,max(AMPLIFIED_CUTOFF,cutoff*(AMPLIFIED_GOAL/grown)**2))
+    lower = low < 1e-2*cutoff
+    try:
+        self.cutoff = low if lower or full else 1e4*cutoff
+        self.maxm = int(np.ceil(WIDE_BOND*maxm)) if full else \
+            min(maxm,max(32,2*most))
+        session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+        loss.start()
+        if ground:
+            wf = ground()
+            session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+                                     self.noise)
+        other,final = run(loss.read,wf)
+        moved = _distance(session,last,final)
+        if lower or full: values,last = other,final
+        if not full and bond(wf,final) < self.maxm:
+            small,large = sorted((max(cutoff,floor),max(self.cutoff,floor)))
+            # a run at the large cutoff that is all wrong shows that the bound
+            # is reached. Rounding does not fall with the cutoff: of its part the
+            # two runs tell no more than their distance
+            moved = (min(1.,np.sqrt(small)*growth) if moved > 0.3
+                     else max(moved*np.sqrt(small/large),
+                              min(moved,np.sqrt(AMPLIFIED_CUTOFF)*growth)))
+        return values,last,max(moved,loss.leak(wf,last))
+    finally:
+        self.maxm,self.cutoff = maxm,cutoff
+        session.set_sweep_params(maxm,self.nsweeps,cutoff,self.noise)
 
 
 def driven_hamiltonian(h):
@@ -1308,7 +1595,7 @@ def _evolve_driven(self,h,wf,nt,dt,read,keep={}):
 
 @without_cbe_in_a_sector
 def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
-        dt=1e-2,wf=None,return_wf=False,info=False):
+        dt=1e-2,wf=None,return_wf=False,info=False,start=None):
     """
     Real-time evolution + measurement via the in-process pybind11
     extension.
@@ -1356,6 +1643,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     time and reads the state between the steps (_stepwise()); julia_live
     takes one evolution per operator.
 
+    start= is an operator applied to the ground state (evolution_ABA), when
+    wf= is not given.
+
     There is no **kwargs: it used to take one that nothing read, so a
     misspelled keyword (DT=0.2) ran silently at the defaults, dt=1e-2
     (2026-09-24c audit, finding 15), where mode="ED" raises.
@@ -1392,8 +1682,12 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if h is None: h = self.hamiltonian # Hamiltonian
     driven = driven_hamiltonian(h)
     if not driven: h = symbolic(h)
-    if many: # the session loops measure the identity, and read() the list
-        names = list(operator)
+    # an h(t) is looked at in every step
+    loss = _NormLoss(self,h,dt) if (self.itensor_version in (3,"python")
+            and (driven or not self.is_hermitian(h))) else None
+    if many or loss is not None:
+        # the session loops measure the identity, and read() the operators
+        names = list(operator) if many else [operator]
         read = _reader(self,[multioperator.obj2MO(symbolic(O))
                              for O in names])
         operator = multioperator.identity()
@@ -1401,8 +1695,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     # the chain's ground state, solved if needed, as evolution_ABA does;
     # self.wf0 was None on a chain never solved (or just after
     # set_hamiltonian), and the session then failed with AttributeError
-    if wf is None: wf = self.get_gs()
-    from .groundstate import send_hamiltonian
+    from .groundstate import send_hamiltonian,state_supplied
+    ground = wf is None and not state_supplied(self)
+    if wf is None:
+        wf = self.get_gs()
+        if start is not None: wf = start*wf
     send_hamiltonian(self) # quench*/evolve_and_measure* start from the
     # session's own get_gs(), which aborts the process if set_hamiltonian
     # was never called -- reachable from a freshly built chain, see
@@ -1422,13 +1719,29 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     scan = None
     if driven:
         if self.itensor_version in (3,"python"): scan = _DriveScan(h,nt,dt)
-        correlator,_wf = _evolve_driven(self,h,wf.cpp_handle,nt,dt,
-                read if many else _reader(self,[operator]),
-                {} if scan is None else scan.keep)
-        if not many: correlator = [x[0] for x in correlator]
+        if loss is None: read = _reader(self,[operator]) if not many else read
+        def run(read,psi):
+            return _evolve_driven(self,h,psi,nt,dt,read,
+                    {} if scan is None else scan.keep)
     else:
-        correlator,_wf = _evolve_session(self,h,wf.cpp_handle,nt,dt,operator,
-                read if many else None,return_wf)
+        def run(read,psi):
+            return _evolve_session(self,h,psi,nt,dt,operator,read,return_wf)
+    grown = 0.
+    if loss is None:
+        correlator,_wf = run(read if many or driven else None,wf.cpp_handle)
+    else:
+        def with_norm(before,psi):
+            def reader(handle):
+                before(handle)
+                return read(handle)
+            return run(reader,psi)
+        def finer():
+            gs = _finer_ground_state(self)
+            return (gs if start is None else start*gs).cpp_handle
+        correlator,_wf,grown = _evolve_with_loss(self,loss,with_norm,
+                                wf.cpp_handle,finer if ground else None)
+    if not many and (driven or loss is not None):
+        correlator = [x[0] for x in correlator]
     # <psi(t)|O|psi(t)> as measured, not conjugated: see the docstring for
     # why evolution_dmrg_DC conjugates and this does not
     cs = np.array(correlator)
@@ -1439,7 +1752,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         out += (mpsmod.MPS(self,cpp_handle=_wf).copy(),)
     if self.itensor_version in (3,"python"):
         check = _check_evolution(self,h,wf.cpp_handle,_wf,nt,dt,
-                                 "real-time evolution",scan)
+                                 "real-time evolution",scan,grown)
         if info: out += (check,)
     elif info: raise NotImplementedError("evolve_and_measure: info=True needs "
             "itensor_version=3 or \"python\", or mode=\"ED\"")
@@ -1505,10 +1818,11 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
         # the copy holds the unit vector, and the result has the norm of wf
         if wf is not None: wf = norm*self.get_gs(mode=mode)
     if mode=="DMRG":
-        if wf is None: wf = self.get_gs() # get ground state
-        wfA = A*wf # apply the operator
-        return evolve_and_measure_dmrg(self,wf=wfA,operator=B,nt=nt,dt=dt,
-                h=h,**kwargs)
+        start = A if wf is None else None
+        if self.itensor_version=="julia_live" and wf is None:
+            wf,start = self.get_gs(),None
+        return evolve_and_measure_dmrg(self,wf=None if wf is None else A*wf,
+                operator=B,nt=nt,dt=dt,h=h,start=start,**kwargs)
     elif mode=="ED":
         edobj = self.get_ED_obj() # get the ED object
         if h is None: h = self.hamiltonian
@@ -1776,9 +2090,10 @@ def _split_stepper(self,Hop,dt,h):
         d = st.sign*dt
         gse = method=="TDVP_GSE"
         if st.start is not None and not gse:
-            if st.k%st.start.every==0: st.thin = st.start.thin(st.k,psi)
+            look = st.k%st.start.one_site_steps(st.k)==0
+            if look: st.thin = st.start.thin(st.k,psi)
             gse = st.thin
-            own = gse and st.k%st.start.every==0
+            own = gse and look
         else:
             own = gse and (st.k < self.tdvp_gse_sweeps
                     or (self.tdvp_gse_sweeps > 0 and st.k%grow==0

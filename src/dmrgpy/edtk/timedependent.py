@@ -6,7 +6,8 @@ from . import tdtk
 from .. import multioperator
 from .edchain import State
 
-def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
+def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01,
+        return_wf=False):
     """<wf|C^dagger U(t)^dagger B U(t) A|wf> on the ts grid, with the
     Schrodinger propagator U(t) = e^{-iHt}: A|wf> and C|wf> are both
     evolved forward in time and B is measured between them, so with
@@ -27,7 +28,8 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     way, <N_1>(t=1.5) = 0.1024 against 0.8413 (2026-09-24b audit,
     finding 9).
 
-    B may be a list, and the series then has one column per operator."""
+    B may be a list, and the series then has one column per operator.
+    return_wf=True also returns the state U(nt*dt) A|wf>, as on DMRG."""
     nt = int(nt)
     Aop = self.MO2matrix(A) # get operator
     many = isinstance(B,(list,tuple))
@@ -46,11 +48,17 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
     # and then the two states are one: it is evolved once, not twice
     same = C is A
     wfC = wfA if same else Cop@wf # apply operator
+    def give(out,final=None):
+        out = ts,(out if many else out[:,0])
+        if return_wf: # after the last of the nt steps
+            if final is None: final = tdtk.stepper(-Hop,dt*nt)(wfA)
+            out += (State(np.asarray(final).reshape(-1),self),)
+        return out
     if driven:
-        out = driven_series(self,h,Bops,wfA,wfA if same else wfC,dt,nt)
-        return ts,(out if many else out[:,0])
+        return give(*driven_series(self,h,Bops,wfA,wfA if same else wfC,dt,nt,
+                                   return_final=True))
     out = _braket_series(Hop,Bops,wfA,wfA if same else wfC,dt,nt)
-    if out is not None: return ts,(out if many else out[:,0])
+    if out is not None: return give(out)
     cs = [] # empty list
     # -Hop: evolve() applies e^{+iht}, so this is e^{-iHt}, forward in
     # time (see the docstring); built once, see tdtk.stepper
@@ -70,13 +78,12 @@ def evolution_ABC(self,h,A=None,B=None,C=None,wf=None,nt=100,dt=0.01):
         # backends step by step -- so it has to use the identical
         # convention or every such comparison is off by one step.
         c = [np.conjugate(wfC)@Bop@wfA for Bop in Bops] # compute braket
-        cs.append(c if many else c[0]) # store value
+        cs.append(c) # store values
         wfA = step(wfA) # evolve wavefunction
         if keep: wfA = wfA*(norm0/np.linalg.norm(wfA))
         if same: wfC = wfA
         else: wfC = step(wfC) # evolve wavefunction
-    cs = np.array(cs) # to array
-    return ts,cs # return
+    return give(np.array(cs).reshape(nt,len(Bops)),wfA)
 
 # The largest block of _braket_series: the number of steps, the phase R*t
 # that they span, and the memory of its vectors.
@@ -178,13 +185,14 @@ class _DrivenMatrix(object):
 DRIVE_TOL,DRIVE_STEPS = 1e-9,64
 
 
-def driven_series(self,h,Bops,wa,wc,dt,nt):
+def driven_series(self,h,Bops,wa,wc,dt,nt,return_final=False):
     """<wc(t)|B|wa(t)> at t = 0, dt, ... under a Hamiltonian h(t), one column
     per operator of Bops, for vectors or for the columns of matrices. A step
     is the commutator-free Magnus formula of fourth order (Blanes and Moan,
     Appl. Numer. Math. 56, 1519 (2006)), two exponentials of h at its two
     Gauss points, repeated with half the step until the result stands still.
-    A state under a non-Hermitian h(t) keeps its norm."""
+    A state under a non-Hermitian h(t) keeps its norm. return_final=True
+    also returns wa after all the nt steps."""
     from ..algebra import algebra
     mat = _DrivenMatrix(self,h)
     same = wc is wa
@@ -196,7 +204,7 @@ def driven_series(self,h,Bops,wa,wc,dt,nt):
         out = np.zeros((nt,len(Bops)),dtype=np.complex128)
         for k in range(nt):
             out[k] = [np.vdot(y,np.asarray(B@x)) for B in Bops]
-            for j in range(n if k+1<nt else 0):
+            for j in range(n if k+1<nt or return_final else 0):
                 t = k*dt + j*d
                 h1 = mat(t+(0.5-s3/6.)*d)
                 h2 = mat(t+(0.5+s3/6.)*d)
@@ -209,15 +217,15 @@ def driven_series(self,h,Bops,wa,wc,dt,nt):
                 if same and n0>0. and not algebra.is_hermitian(h1):
                     x = x*(n0/np.linalg.norm(x))
                 if same: y = x
-        return out
+        return out,x
     n = 1
-    out = series(n)
+    out = series(n)[0]
     while True:
-        new = series(2*n)
+        new,final = series(2*n)
         n,change = 2*n,np.max(np.abs(new-out)) if nt>0 else 0.
         out = new
         if change <= DRIVE_TOL*max(1.,np.max(np.abs(new)) if nt>0 else 0.):
-            return out
+            return (out,final) if return_final else out
         if n>=DRIVE_STEPS:
             if change > 1e-6*max(1.,np.max(np.abs(new))):
                 import warnings
@@ -225,7 +233,7 @@ def driven_series(self,h,Bops,wa,wc,dt,nt):
                         "on ED still changes by %.1e with half the time step; "
                         "use a smaller dt" % change,RuntimeWarning,
                         stacklevel=5)
-            return out
+            return (out,final) if return_final else out
 
 
 def evolve_and_measure(self,h,operator=None,**kwargs):

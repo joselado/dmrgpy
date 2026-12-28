@@ -104,12 +104,13 @@ are:
   own process and with its own `nwarmup` steps. A script that uses it keeps
   its calls below `if __name__ == "__main__":`.
 
-METTS is for spin and boson chains with a Hermitian $H$. A fermion chain
-is refused outside of a conserved sector (below). A collapse basis whose samples
-cannot leave a sector of a charge that $H$ conserves is refused, and the
-error message names a basis that works; the default `("Sz","Sx")` works
-on a spin chain. On a boson chain use `basis_ops=("N","X")`, with the
-quadrature $X=A+A^\dagger$.
+METTS needs a Hermitian $H$. The default bases `("Sz","Sx")` are for a spin
+chain. On fermion and boson chains no `basis_ops` is needed: the collapse then
+measures blocks of neighbouring sites in random bases, and the average is the one
+of the grand canonical ensemble. On a boson chain you can also give
+`basis_ops=("N","X")`, with the quadrature $X=A+A^\dagger$. A given basis whose
+samples cannot leave a sector of a charge that $H$ conserves is refused. This
+is every one-site basis of a fermion chain, since $H$ conserves the parity.
 
 In a [conserved sector](ground-state.md) both calls of this page give the average
 over the states of that sector, for fermion chains too (Binder and Barthel,

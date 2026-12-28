@@ -76,6 +76,13 @@ a step does one of three things.
   higher order, whose steps grow more), and one level with a above about
   1e-5 is reached. A state that has to pass through several levels in
   turn, each a small admixture of the one before, can stop at one of them.
+  Many sites with a small admixture each make such a state: 8 spins with
+  an amplitude of 0.01 on their lower level hold the ground state with
+  1e-16, and stopped 0.25 per site above it. So the overlap of the start
+  with the ground state is read first (_held_amplitude). Where a small noise on
+  the ground state does not change it, it is a number of the start and
+  not an error, and the state is taken to hold no ground state only when that
+  one has grown by more than its overlap allows.
 
   A panel has no more than these steps either, whatever nsteps is, since
   the rounding on the ground state, and on every level of another sector
@@ -148,6 +155,14 @@ ROUNDING_GAIN = 30.
 # the part of the growth that has to fall in such times
 STILL = 0.1
 STOOD_GAIN = 5.
+# the relative noise on every site of the ground state that has to leave the
+# overlap of the start with it as it is, for the overlap to be a number of the
+# start: the ground state of a solve is off by 1e-6 to 1e-5 in amplitude, which
+# is all of an overlap that a charge or another symmetry forbids
+HELD_NOISE = 1e-4
+# the weight of the ground state in the end of a run whose start has none, by
+# that measure, above which it warns
+GROUND_LEAK = 1e-2
 # the weight at the end above which a run warns, in the charge sectors where
 # the start has less than the cutoff
 SECTOR_LEAK = 1e-6
@@ -182,8 +197,12 @@ class _GroundShift():
     advance(psi, dtau, step, energy) makes that step, with step(psi, betas,
     shift) the implicit step and energy(psi) the <H> of a normalized
     state."""
-    def __init__(self, e0, nsteps, order, scale):
+    def __init__(self, e0, nsteps, order, scale, held=None):
         self.e0 = e0
+        # the growth that takes the ground state over, from the amplitude held
+        # of it in the start (_held_amplitude, a logarithm)
+        self.most = GROUND_GAIN if held is None else \
+            max(GROUND_GAIN, STOOD_GAIN - held)
         self.order, self.scale, self.nsteps = order, scale, int(nsteps)
         # the largest dtau (l-E0) of one substep. It falls as 1/nsteps, as
         # the steps themselves, so that the error stays of order 2
@@ -215,7 +234,7 @@ class _GroundShift():
         self.end, low, left = self.end + dtau, self.low, dtau
         while not self.empty:
             u = left*(self.low - self.e0)
-            room = max(GROUND_GAIN - self.gain, STOOD_GAIN) + 0.01
+            room = max(self.most - self.gain, STOOD_GAIN) + 0.01
             part = left*room/u if room < u else left
             for betas, s in self._steps(part): psi = step(psi, betas, s)
             self._measured(energy(psi), part, low)
@@ -272,7 +291,7 @@ class _GroundShift():
         else:
             self.gain += dtau*(energy - self.e0)
         if drop <= STILL*(energy - self.e0): self.stood += self.gain - gain
-        self.empty = self.empty or (self.gain >= GROUND_GAIN
+        self.empty = self.empty or (self.gain >= self.most
                                     and self.stood >= STOOD_GAIN
                                     and not self._fell(self.low))
         if self.empty: self._check()
@@ -313,7 +332,55 @@ class _FixedShift():
         return step(psi, step_factors(dtau, self.order), self.value)
 
 
-def _stepper(self, shift, value, order, nsteps):
+def _held_amplitude(wf, gs):
+    """The logarithm of |<gs|wf>| of two normalized states, or None where it
+    cannot be told from the error of the ground state gs: where a noise of
+    HELD_NOISE on the sites of gs changes it. The overlap of a product state of
+    tilted spins is a product of small factors, which stays, while an overlap
+    that a symmetry forbids is a cancellation, which does not."""
+    from .mpsinterop import export_arrays
+    states = [export_arrays(x) for x in (gs, wf)]
+    sites = [[], []]
+    for j, arrays in enumerate(states): # the left sites orthonormal
+        carry = np.ones((1, 1))
+        for x in arrays:
+            x = np.tensordot(carry, x, 1)
+            q, carry = np.linalg.qr(x.reshape(-1, x.shape[2]))
+            sites[j].append(q.reshape(x.shape[:2] + (-1,)))
+    def amplitude(noise):
+        env, out = np.ones((1, 1), dtype=complex), 0.
+        for a, b in zip(*sites):
+            if noise is not None:
+                x = noise.normal(size=(2,) + a.shape)
+                x = x[0] + 1j*x[1]
+                a = a + (HELD_NOISE*np.linalg.norm(a)/np.linalg.norm(x))*x
+            env = np.tensordot(a.conj(), np.tensordot(env, b, 1),
+                               ((0, 1), (0, 1)))
+            size = np.linalg.norm(env)
+            if not size > 0.: return -np.inf
+            env, out = env/size, out + float(np.log(size))
+        return out
+    out, rng = amplitude(None), np.random.default_rng(0)
+    if not np.isfinite(out): return None
+    if any(abs(amplitude(rng) - out) > 0.5 for _ in range(4)): return None
+    return out
+
+
+def _check_ground_leak(self, state, gs, stacklevel):
+    """Warns when a start with no ground state ends with some of it"""
+    end = _held_amplitude(state, gs)
+    if end is None or np.exp(2.*end) <= GROUND_LEAK: return
+    import warnings
+    warnings.warn("evolve_imaginary_time: the final state has a weight of %.1e "
+            "on the ground state, and the start one that cannot be told from "
+            "zero. The truncation at cutoff=%.0e makes such a weight too, and "
+            "it grows with time. If a symmetry keeps the start away from the "
+            "ground state, stop at a shorter time or use a smaller cutoff"
+            % (np.exp(2.*end), self.cutoff), RuntimeWarning,
+            stacklevel=stacklevel)
+
+
+def _stepper(self, shift, value, order, nsteps, held=None):
     """What chooses the factors of every grid step."""
     if not (isinstance(shift, str) and shift == "ground"):
         return _FixedShift(value, order)
@@ -321,7 +388,7 @@ def _stepper(self, shift, value, order, nsteps):
     scale = coefficient_scale(_symbolic(self))[0]
     if not scale:  # H is a constant
         return _FixedShift(value, order)
-    return _GroundShift(value, nsteps, order, scale)
+    return _GroundShift(value, nsteps, order, scale, held)
 
 
 def _sector_weights(self, wf, name):
@@ -526,8 +593,8 @@ def _check_dmrg(self):
                 "or mode='ED'" % (self.itensor_version,))
 
 
-def _ground_energy(self):
-    """The lowest eigenvalue of H, the shift every factor needs. The
+def _ground_pair(self):
+    """(E0, the ground state), E0 the shift every factor needs. The
     chain's own e0 is that only when a plain ground-state solve produced
     it: after set_gs()/set_initial_wf() it is the energy of the state the
     caller set, and after gs_energy_generalized() that of the generalized
@@ -536,10 +603,15 @@ def _ground_energy(self):
     In those cases the energy comes from a solve on a clone, which leaves
     the chain's state as it is."""
     from . import groundstate
+    chain = self
     if groundstate.state_supplied(self) or \
             getattr(self, "lam_generalized", None) is not None:
-        return float(np.real(self.lowest_eigenvalue(self.hamiltonian)))
-    return float(np.real(self.gs_energy()))
+        chain = self.clone()
+        chain.set_hamiltonian(self.hamiltonian)
+    return float(np.real(chain.gs_energy())), chain.wf0
+
+
+def _ground_energy(self): return _ground_pair(self)[0]
 
 
 def _shift(self, shift):
@@ -835,7 +907,12 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
     wf = mpsinterop.native(self, wf)  # a state of this chain first
     if not self.is_hermitian(self.hamiltonian):
         return _evolve_general(self, wf, steps, taus, operators)
-    value, from_energy = _shift(self, shift)
+    held = gs = None
+    if isinstance(shift, str) and shift == "ground":
+        (value, gs), from_energy = _ground_pair(self), False
+        if mpsinterop.kind(gs) is None or not wf.dot(wf).real > 0.: gs = None
+        if gs is not None: held = _held_amplitude(wf, gs)
+    else: value, from_energy = _shift(self, shift)
     auto, given_order = False, gse_order
     if gse_order is None:
         from .timedependent import _skips_a_site
@@ -845,7 +922,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
         from .pyitensor.metts import GSE_STEPS, GSE_CUTOFF
         nexpand = GSE_STEPS
     if self.itensor_version == "julia_live":
-        stepper = _stepper(self, shift, value, order, nsteps)
+        stepper = _stepper(self, shift, value, order, nsteps, held)
         return _evolve_julia(self, wf, steps, taus, stepper, from_energy,
                              operators, nsweeps, tol, krylov, maxiter,
                              gse_order=int(gse_order), nexpand=nexpand,
@@ -864,7 +941,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
         return [state.aMb(op, state) for op in operators]
     vals = [measure(psi)]
     # the MPO of H, for <H> and for the expansion of a given gse_order
-    stepper = _stepper(self, shift, value, order, nsteps)
+    stepper = _stepper(self, shift, value, order, nsteps, held)
     follows = isinstance(stepper, _GroundShift)
     Hop = self.toMPO(self.hamiltonian) if nexpand or follows else None
     def energy(handle):
@@ -901,6 +978,10 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
         psi = stepper.advance(psi, dt, implicit, energy)
         if operators: vals.append(measure(psi))
     state = mps.MPS(self, cpp_handle=psi).copy()
+    # a start that holds the ground state holds its sectors too
+    if held is not None:
+        end = _held_amplitude(state, gs)
+        if end is not None and end > -SECTOR_LEAK: watch.held = {}
     if not _penalty and watch.leaks(state):
         gap = 2.*abs(wf.aMb(self.hamiltonian, wf).real/norm
                      - _ground_energy(self))
@@ -920,6 +1001,9 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(session, "evolve_imaginary_time")
     if not _penalty: watch.finish(state, stacklevel=4)
+    if not _penalty and gs is not None and held is None \
+            and not watch.leaks(state):
+        _check_ground_leak(self, state, gs, stacklevel=4)
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     return taus, vals, state
 

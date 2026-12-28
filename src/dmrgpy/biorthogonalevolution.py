@@ -51,25 +51,33 @@ class BiorthogonalDriftWarning(UserWarning):
 
 def evolve_and_measure_biorthogonal(self, operator, wf, nt=1000, dt=1e-2,
                                     mode=None, info=False):
-    """(ts, values) with values[k] = O_LR(k*dt), and a dict as a third
-    element with info=True: "eps" (also as "residuals") and "beta" per
+    """(ts, values) with values[k] = O_LR(k*dt), one column per operator for
+    a list of operators, which are measured along one evolution, and a dict as
+    a third element with info=True: "eps" (also as "residuals") and "beta" per
     time, "certificate" (the
     largest eps), "converged" (certificate <= EPS_WARN), "hermitian" (one
     state evolved), "log_norm_left"/"log_norm_right" (the accumulated
     log norms) and "cost" (number of steps per state)."""
     from .mpsalgebra import wavefunction_mode
+    from .timedependent import _real_step
+    dt = _real_step(dt)
     if wf is None:
         raise ValueError("wf is the start state of the quench and is "
                          "required: an eigenstate of H does not evolve")
     route = wavefunction_mode(wf, mode=mode)
-    O = multioperator.obj2MO(symbolic(operator))
+    many = isinstance(operator, (list, tuple))
+    if many and not operator:
+        raise ValueError("evolve_and_measure_biorthogonal: give at least one "
+                         "operator")
+    Os = [multioperator.obj2MO(symbolic(x))
+          for x in (operator if many else [operator])]
     h = multioperator.obj2MO(symbolic(self.hamiltonian))
     hermitian = bool(h.is_hermitian())
     nt = int(nt)
     if route == "ED":
-        out = _evolve_ed(self, h, O, wf, nt, dt, hermitian)
+        out = _evolve_ed(self, h, Os, wf, nt, dt, hermitian)
     else:
-        out = _evolve_mps(self, h, O, wf, nt, dt, hermitian)
+        out = _evolve_mps(self, h, Os, wf, nt, dt, hermitian)
     values, eps, beta, logl, logr = out
     ts = np.array([dt*k for k in range(nt)])
     certificate = float(np.max(eps)) if len(eps) else 0.0
@@ -82,7 +90,8 @@ def evolve_and_measure_biorthogonal(self, operator, wf, nt=1000, dt=1e-2,
             % (certificate, ts[k], EPS_WARN, getattr(self, "maxm", None),
                getattr(self, "cutoff", None)),
             BiorthogonalDriftWarning, stacklevel=3)
-    values = np.array(values, dtype=complex)
+    values = np.array(values, dtype=complex).reshape(nt, len(Os))
+    if not many: values = values[:, 0]
     if not info:
         return ts, values
     rep = {"eps": np.array(eps), "residuals": np.array(eps),
@@ -140,11 +149,11 @@ def _loop(nt, overlap, braket, step_r, step_l, norm, scale, psi0, n0,
     return values, eps, beta, logls, logrs
 
 
-def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
+def _evolve_ed(self, h, Os, wf, nt, dt, hermitian):
     from .edtk import tdtk
     edobj = self.get_ED_obj()
     H = edobj.get_operator(h)
-    A = edobj.get_operator(O)
+    As = [edobj.get_operator(O) for O in Os]
     # state_vector refuses a state of another conserved sector, also one
     # of the same dimension
     v0 = np.array(edobj.state_vector(
@@ -154,12 +163,12 @@ def _evolve_ed(self, h, O, wf, nt, dt, hermitian):
     step_r = tdtk.stepper(-H, dt)
     step_l = None if hermitian else tdtk.stepper(-H.conj().T, dt)
     return _loop(nt, lambda l, r: complex(np.vdot(l, r)),
-                 lambda l, r: complex(np.vdot(l, A@r)),
+                 lambda l, r: np.array([np.vdot(l, A@r) for A in As]),
                  step_r, step_l, lambda v: float(np.linalg.norm(v)),
                  lambda v, c: v*c, v0, n0, hermitian)
 
 
-def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
+def _evolve_mps(self, h, Os, wf, nt, dt, hermitian):
     from .timedependent import check_tevol_method
     if self.itensor_version not in (3, "python", "julia_live"):
         raise REFUSAL("evolve_and_measure_biorthogonal runs on "
@@ -182,15 +191,15 @@ def _evolve_mps(self, h, O, wf, nt, dt, hermitian):
         send_hamiltonian(self)
     Hop = self.toMPO(h)
     Hd = None if hermitian else self.toMPO(h.get_dagger())
-    Aop = self.toMPO(O)
+    Aops = [self.toMPO(O) for O in Os]
     n0 = complex(wf.dot(wf))
     route = "evolve_and_measure_biorthogonal"
 
     def make_step(op, hop):
-        return mps_stepper(self, op, hop, dt, wf, bras=[wf], observable=Aop,
+        return mps_stepper(self, op, hop, dt, wf, bras=[wf], observable=Aops,
                            route=route, hermitian=hermitian)
     return _loop(nt, lambda l, r: complex(l.dot(r)),
-                 lambda l, r: complex(Aop.aMb(l, r)),
+                 lambda l, r: np.array([complex(A.aMb(l, r)) for A in Aops]),
                  make_step(Hop, h),
                  None if hermitian else make_step(Hd, h.get_dagger()),
                  lambda psi: float(psi.norm()),
@@ -202,7 +211,7 @@ def mps_stepper(self, op, h, dt, wf, bras, observable=None, route="evolution",
     """step(psi) = e^{-i dt h}|psi> by one step of two-site TDVP, the change
     of the norm kept, for the MultiOperator h and its MPO op, from the state
     wf on. bras are the states that the evolved one is contracted with, and
-    observable the MPO between them (None for overlaps)."""
+    observable the MPO between them, or a list (None for overlaps)."""
     if self.itensor_version == "julia_live":
         from .mpsjulialive import timedependent as tdjl
         return tdjl.mps_stepper(self, op, h, dt, wf, route, hermitian)
@@ -222,7 +231,9 @@ def mps_stepper(self, op, h, dt, wf, bras, observable=None, route="evolution",
         bras, and the observable between them and the state"""
         out = {"bras": [b.cpp_handle for b in bras]}
         if observable is not None:
-            out["observable"] = observable.cpp_handle
+            many = isinstance(observable, list)
+            out["observable"] = [A.cpp_handle for A in observable] if many \
+                else observable.cpp_handle
         return out
 
     cache = hints()  # kept from step to step

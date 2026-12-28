@@ -29,6 +29,13 @@ number blocks on v3, a projection after each step on "python". The collapse
 and the measurement run on the site arrays, the same code for both. The two
 states of a dynamical sample evolve in real time on a copy with no sector,
 since A and B may leave it.
+
+Fermions, bosons and clock sites have no Sz and Sx, and no one-site operator of
+a fermion changes the parity. Outside of a sector their samples take the same
+collapse with one charge, zero, for every state (own_collapse). The site arrays
+are those of the Jordan-Wigner states, so a random basis of a block mixes all
+of its states, the two parities too, and the average is the grand canonical
+one.
 """
 
 import multiprocessing
@@ -213,10 +220,18 @@ def collapse_of(MB, caller):
     """The Collapse of a chain in a sector, or why it has none"""
     from ..capabilities import REFUSAL
     from ..thermalmps import _site_charges
-    tables, target, mod = _site_charges(MB, doubled=False)
-    each = [_site_charges(MB, doubled=False, sector={k: v})[0]
-            for k, v in MB.conserved_sector.items()]
-    length = block_length(tables, mod, each)
+    if MB.conserved_sector:
+        tables, target, mod = _site_charges(MB, doubled=False)
+        each = [_site_charges(MB, doubled=False, sector={k: v})[0]
+                for k, v in MB.conserved_sector.items()]
+    else:
+        from ..multioperatortk.charge import chain_sites
+        sites = chain_sites(MB)
+        tables = [np.zeros(sites.dim(i), dtype=np.int64)
+                  for i in range(1, len(MB.sites) + 1)]
+        target, mod = 0, 0
+    # with no charge the random bases of one site reach every state already
+    length = block_length(tables, mod, each) if MB.conserved_sector else 1
     if length is None:
         raise REFUSAL(
             "%s in the conserved sector %s: the collapse measures blocks of "
@@ -400,6 +415,19 @@ def errors_of(chains):
         if not np.any(on): break
         two_tau = two_tau + 2*np.where(on, pair, 0.)
     return np.std(x, axis=0, ddof=1)*np.sqrt(np.maximum(two_tau, 1.)/n)
+
+
+def own_collapse(MB, basis_ops):
+    """Whether the samples of a chain with no sector take the collapse of this
+    file: no basis_ops= is given and the sites have no Sz and Sx that would
+    do, as fermions, bosons and clock sites"""
+    from .mettsvev import _matrix, _site_types
+    if basis_ops is not None or MB.itensor_version not in (3, "python") \
+            or hasattr(MB, "_thermal_chain"): return False
+    types = _site_types(MB)
+    return types is not None and any(
+        "Nf" in t.qn_names() or _matrix(t, "Sz") is None
+        or _matrix(t, "Sx") is None for t in types)
 
 
 def check(MB, basis_ops, caller):
