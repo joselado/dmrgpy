@@ -1,11 +1,13 @@
 """Real and imaginary time (docs/compatibility_holes_2026_12_28.md). The
 references are dense matrices."""
+import warnings
 
 import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from dmrgpy import bosonchain, fermionchain, spinchain, timedependent
+from dmrgpy import (bosonchain, fermionchain, mpsinterop, spinchain,
+                    timedependent)
 
 VERSIONS = [3, "python"]
 
@@ -76,6 +78,40 @@ def test_a_loss_that_takes_the_state_away(version):
     assert info["converged"]
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+def test_imaginary_time_from_a_small_admixture_on_every_site(version):
+    """Each of 8 spins in a tilted field has an amplitude of 0.01 on its lower
+    level: the start holds the ground state with 1e-16, which takes over"""
+    n, a, th = 8, .01, .7
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    c.set_hamiltonian(-1*sum(np.cos(th)*c.Sz[i] + np.sin(th)*c.Sx[i]
+                             for i in range(n)))
+    site = a*np.array([np.cos(th/2), np.sin(th/2)]) \
+        + np.sqrt(1 - a*a)*np.array([-np.sin(th/2), np.cos(th/2)])
+    wf = mpsinterop.from_arrays(c, [site.reshape(1, 2, 1) + 0j]*n)
+    taus, e = c.evolve_imaginary_time_and_measure([c.hamiltonian], wf, 20.)[:2]
+    x = a*a*np.exp(2.*np.array(taus))
+    exact = -n/2.*(x - (1 - a*a))/(x + (1 - a*a))
+    assert np.max(np.abs(np.array(e)[:, 0] - exact)) < 5e-3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_imaginary_time_in_another_sector_stays_there(version):
+    """The start has Sz=2 and no part of the ground state, so it goes to the
+    lowest level with Sz=2 although the evolution is long"""
+    c = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=version)
+    c.set_hamiltonian(sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz)
+                          for i in range(5)))
+    up, dn = [np.array(x, dtype=complex).reshape(1, 2, 1)
+              for x in ((1, 0), (0, 1))]
+    wf = mpsinterop.from_arrays(c, [up, up, dn, up, up, up])
+    e = np.array(c.evolve_imaginary_time_and_measure(
+        [c.hamiltonian], wf, 100.)[1])[-1, 0]
+    # one magnon on 6 sites, H - E_ferro is half of the graph Laplacian
+    exact = 5/4. - (1. + np.cos(np.pi/6))
+    assert abs(e - exact) < 1e-5
+
+
 def _thermal_models(v, kind):
     if kind == "fermions":  # with a flux and a pairing, so H is complex
         c = fermionchain.Fermionic_Chain(4, itensor_version=v)
@@ -144,3 +180,21 @@ def test_the_final_state_of_an_evolution_on_ed(driven):
          for k, w in enumerate(x[2] for x in out)]
     assert np.max(np.abs(out[0][1] - out[1][1])) < 1e-4
     assert abs(z[0] - z[1]) < 1e-4
+
+
+def test_a_symmetry_that_the_truncation_breaks_is_warned():
+    """The start is odd under the flip of all the spins and the ground state is
+    even. What the truncation makes of it takes over after a long time"""
+    c = spinchain.Spin_Chain(["S=1/2"]*8, itensor_version=3)
+    c.set_hamiltonian(sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz)
+                          for i in range(7)))
+    up, dn = [np.array(x, dtype=complex).reshape(1, 2, 1)
+              for x in ((1, 0), (0, 1))]
+    a, b = [mpsinterop.from_arrays(c, x*4) for x in ([up, dn], [dn, up])]
+    with warnings.catch_warnings():  # the lowest odd level is a triplet
+        warnings.simplefilter("error")
+        e = c.evolve_imaginary_time_and_measure([c.hamiltonian], a - b, 15.)
+    levels = np.linalg.eigvalsh(_dense(c, c.hamiltonian)[0])
+    assert abs(np.array(e[1])[-1, 0] - levels[1]) < 1e-3
+    with pytest.warns(RuntimeWarning):
+        c.evolve_imaginary_time_and_measure([c.hamiltonian], a - b, 300.)
