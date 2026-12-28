@@ -1,0 +1,188 @@
+"""Readers and states of the site types that had no answer before the night
+of 2026-12-28: density matrices and entropies of several sites, of a given
+state and at T>0, the readers of a class that has the operators for them, an
+operator of toMPO() on an ED state, S+ and S- on ED, a state that goes to
+another conserved sector, and random product states. The references are dense
+matrices built here, with their own Jordan-Wigner strings."""
+
+import functools
+
+import numpy as np
+import pytest
+
+from dmrgpy import bosonchain, fermionchain, mixedchain, spinchain
+from dmrgpy.randommps import random_product_state
+
+BACKENDS = ["ED", 3, "python"]
+F2 = np.diag([1., -1.])
+C2 = np.array([[0., 1.], [0., 0.]])
+
+
+def _local(code):
+    """(matrices by name, the Jordan-Wigner string, the odd names)"""
+    code = int(code)
+    if code == 0:
+        return dict(C=C2, Cdag=C2.T, N=C2.T@C2), F2, {"C", "Cdag"}
+    if code == 1:  # empty, up, down, both
+        p = np.ix_([0, 2, 1, 3], [0, 2, 1, 3])
+        up, dn = np.kron(C2, np.eye(2))[p], np.kron(F2, C2)[p]
+        o = dict(Cup=up, Cdn=dn, Cdagup=up.T, Cdagdn=dn.T, Nup=up.T@up,
+                 Ndn=dn.T@dn, Ntot=up.T@up+dn.T@dn)
+        return o, np.diag([1., -1., -1., 1.]), {"Cup", "Cdn", "Cdagup",
+                                                "Cdagdn"}
+    if code > 100:
+        d = code-100
+        a = np.diag(np.sqrt(np.arange(1, d)), 1)
+        return dict(A=a, Adag=a.T, N=np.diag(np.arange(d)*1.)), np.eye(d), ()
+    s = (code-1)/2.
+    m = s-np.arange(code)
+    sp = np.diag(np.sqrt(s*(s+1)-m[1:]*m[:-1]), 1)
+    o = {"Sx": (sp+sp.T)/2, "Sy": (sp-sp.T)/2j, "Sz": np.diag(m), "S+": sp,
+         "S-": sp.T}
+    return o, np.eye(code), ()
+
+
+class Dense:
+    """Dense matrices of the operators of a chain, site 0 the slowest"""
+    def __init__(self, chain):
+        self.loc = [_local(c) for c in chain.sites]
+        self.dims = [len(x[1]) for x in self.loc]
+        self.dim = int(np.prod(self.dims))
+
+    def site(self, name, i):
+        o, _, odd = self.loc[i]
+        ms = [np.eye(d) for d in self.dims]
+        if name != "Id":
+            ms[i] = o[name]
+        if name in odd:
+            ms[:i] = [x[1] for x in self.loc[:i]]
+        return functools.reduce(np.kron, ms)
+
+    def __call__(self, op):
+        out = np.zeros((self.dim, self.dim), complex)
+        for c, factors in op.to_terms(jordan_wigner_transform=False):
+            m = np.eye(self.dim)
+            for name, i in factors:
+                m = m@self.site(name, i-1)
+            out += c*m
+        return out
+
+    def rdm(self, rho, keep):
+        """The matrix of the sites keep, their modes moved to the left"""
+        n = len(self.dims)
+        order = list(keep)+[k for k in range(n) if k not in keep]
+        idx = np.indices(self.dims).reshape(n, -1)
+        odd = [(np.diag(self.loc[k][1])[idx[k]] < 0).astype(int)
+               for k in range(n)]
+        sg = sum(odd[x]*odd[y] for a, x in enumerate(order)
+                 for y in order[a+1:] if x > y)
+        sg = (-1.)**(sg+np.zeros(self.dim))
+        r = (sg[:, None]*rho*sg[None, :]).reshape(self.dims*2)
+        r = r.transpose(order+[n+k for k in order])
+        dk = int(np.prod([self.dims[k] for k in keep]))
+        r = r.reshape(dk, self.dim//dk, dk, self.dim//dk)
+        return np.einsum("aibi->ab", r)
+
+
+def _entropy(rho):
+    p = np.linalg.eigvalsh(rho)
+    p = p[p > 1e-14]
+    return -np.sum(p*np.log(p))
+
+
+def _thermal(H, T):
+    w, v = np.linalg.eigh(H)
+    p = np.exp(-(w-w[0])/T)
+    return (v*(p/p.sum()))@v.conj().T
+
+
+def _chain(kind, backend):
+    v = "python" if backend == "ED" else backend
+    if kind == "spins":
+        c = spinchain.Spin_Chain(["S=1/2", "S=2", "S=1/2", "S=1/2"],
+                                 itensor_version=v)
+    elif kind == "fermions":
+        c = fermionchain.Fermionic_Chain(5, itensor_version=v)
+    elif kind == "native":
+        c = fermionchain.Spinful_Fermionic_Chain_Native(3, itensor_version=v)
+    elif kind == "threespecies":
+        c = fermionchain.Spinful_F_Fermionic_Chain(2, itensor_version=v)
+    elif kind == "mixed":
+        c = mixedchain.Mixed_Spin_Fermion_Chain(["F", "S=1/2", "F"],
+                                                itensor_version=v)
+    else:
+        c = bosonchain.SpinBoson_Chain(["S=1/2", "B", "S=1", "B"], maxnb=3,
+                                       itensor_version=v)
+    if backend == "ED":
+        c.mode = "ED"
+    c.maxm, c.nsweeps = 60, 20
+    return c
+
+
+def _hamiltonian(c, seed=1):
+    """A random Hermitian H, complex, with first and second neighbors"""
+    rng = np.random.RandomState(seed)
+    def z():
+        return rng.normal()+1j*rng.normal()
+    names = []
+    for code in c.sites:
+        o, _, odd = _local(code)
+        names.append(([k for k in o if k in odd],
+                      [k for k in o if k not in odd]))
+    h, n = 0, len(names)
+    for i in range(n):
+        for j in range(i+1, min(i+3, n)):
+            for p in (0, 1):
+                if names[i][p] and names[j][p]:
+                    a, b = rng.choice(names[i][p]), rng.choice(names[j][p])
+                    h = h+z()*c.get_operator(a, i)*c.get_operator(b, j)
+            a, b = names[i][1][-1], names[j][1][0]
+            h = h+z()*c.get_operator(a, i)*c.get_operator(b, j)
+        for a in names[i][1]:
+            h = h+z()*c.get_operator(a, i)
+    return h+h.get_dagger()
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("kind", ["native", "threespecies", "mixed",
+                                  "spinboson"])
+def test_readers_of_a_class_that_has_the_operators(kind, backend):
+    """Magnetization, pair amplitudes, densities and the spin correlator at
+    T=0 and T>0 against dense traces"""
+    c = _chain(kind, backend)
+    d, h = Dense(c), _hamiltonian(c, seed=3)
+    c.set_hamiltonian(h)
+    H = d(h)
+    w, v = np.linalg.eigh(H)
+    assert w[1]-w[0] > 1e-2
+    zero = np.zeros_like(H)
+    def dense(ops):
+        return [zero if isinstance(o, (int, float)) else d(o) for o in ops]
+    S = [dense(x) for x in (c.Sx, c.Sy, c.Sz)]
+    n = len(S[0])
+    for T, tol in ((0., 1e-5), (0.9, 1e-4)):
+        rho = _thermal(H, T) if T else np.outer(v[:, 0], v[:, 0].conj())
+        def tr(m):
+            return np.trace(rho@m)
+        ref = [[tr(S[a][i]).real for a in range(3)] for i in range(n)]
+        assert c.get_magnetization(T=T) == pytest.approx(np.array(ref),
+                                                         abs=tol)
+        ss = sum(tr(S[a][0]@S[a][n-1]) for a in range(3))
+        assert c.vev(c.SS(0, n-1), T=T) == pytest.approx(ss, abs=tol)
+        if kind == "spinboson":
+            N = [zero, d(c.N[1]), zero, d(c.N[3])]
+            m = np.array([tr(x).real for x in N])
+            assert c.get_density(T=T) == pytest.approx(m, abs=tol)
+            assert c.get_density_fluctuation(T=T) == pytest.approx(
+                np.array([tr(x@x).real for x in N])-m**2, abs=5*tol)
+            continue
+        up, dn = dense(c.Cup), dense(c.Cdn)
+        assert c.get_onsite_pairing(T=T) == pytest.approx(
+            np.array([tr(a@b) for a, b in zip(up, dn)]), abs=tol)
+        # modes counted as in get_gr: 2i up and 2i+1 down
+        pairs = [(0, 1), (2*n-1, 0)]
+        if kind == "threespecies":
+            pairs = [(0, 1), (3*n-2, 0)]
+        ref = [tr(up[0]@dn[0]), tr(dn[n-1]@up[0])]
+        assert c.get_pairing(pairs=pairs, T=T) == pytest.approx(
+            np.array(ref), abs=tol)

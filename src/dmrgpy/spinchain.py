@@ -7,6 +7,7 @@ from . import multioperator
 from . import correlator
 from .kondospectrumtk.kondomethod import KondoSpectrumMixin
 from .esrstm import ESRSpectrumMixin
+from .spinreaders import SpinReadersMixin
 
 class Coupling():
   def __init__(self,i,j,g):
@@ -42,7 +43,8 @@ def get_site(label):
     else: return None
 
 
-class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
+class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,SpinReadersMixin,
+        Many_Body_Chain):
     """Class for spin Hamiltonians"""
     def __init__(self,sites,**kwargs):
         """Build a spin chain from a list of site labels (e.g. "1/2",
@@ -56,9 +58,6 @@ class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
         self.Sy = [self.get_operator("Sy",i) for i in range(self.ns)]
         self.Sz = [self.get_operator("Sz",i) for i in range(self.ns)]
         self.Si = [self.Sx,self.Sy,self.Sz]
-    def SS(self,i,j):
-        """Return the Heisenberg dot product S_i . S_j"""
-        return self.Sx[i]*self.Sx[j] + self.Sy[i]*self.Sy[j] + self.Sz[i]*self.Sz[j]
     # set_fields(fun) used to live here: it built sum_i b(i).S_i and then
     # assigned self.hamiltonian = self.exchange + self.fields directly,
     # bypassing set_hamiltonian(). Once set_exchange() was removed,
@@ -122,10 +121,6 @@ class Spin_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
         mx,my,mz = list(m[:n]),list(m[n:2*n]),list(m[2*n:])
         np.savetxt("MAGNETIZATION.OUT",np.array([mx,my,mz]).T)
         return correlator.real_averages(self,[mx,my,mz],**kwargs)
-    def get_full_SS_correlator(self,**kwargs):
-        """Return the full spin correlator"""
-        from .dynamicstk import spincorrelators
-        return spincorrelators.get_full_SS_correlator(self,**kwargs)
     def get_effective_hamiltonian(self,**kwargs):
         """Return the effective Hamiltonian"""
         return effectivehamiltonian.get_effective_hamiltonian(self,**kwargs)

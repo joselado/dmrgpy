@@ -3,6 +3,8 @@ from .spinchain import label2site
 from .kondospectrumtk.kondomethod import KondoSpectrumMixin
 from .kondoscreening import KondoScreeningMixin
 from .esrstm import ESRSpectrumMixin
+from .fermionchain import Fermionic_Chain
+from .spinreaders import SpinReadersMixin
 
 _fermion_labels = ("F", "f", "fermion", "Fermion")
 
@@ -30,7 +32,7 @@ def get_site_label(label):
 
 
 class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
-        ESRSpectrumMixin,Many_Body_Chain):
+        ESRSpectrumMixin,SpinReadersMixin,Many_Body_Chain):
     """
     Chain mixing genuine spin sites and spinful-fermion locations in the
     same chain (e.g. for Kondo-lattice-like models coupling a literal
@@ -205,9 +207,7 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
         self._electron_modes = None if "fermion" not in kinds else \
                 (up_dn(self.Cup,self.Cdn),up_dn(self.Cdagup,self.Cdagdn))
         self.modes_per_site = 2 # of _electron_modes, on one location
-    def SS(self,i,j):
-        """Spin-spin coupling between two locations (either kind)"""
-        return self.Sx[i]*self.Sx[j] + self.Sy[i]*self.Sy[j] + self.Sz[i]*self.Sz[j]
+    get_pairing = Fermionic_Chain.get_pairing
     def get_density(self,**kwargs):
         """The electron number of every location, zero at a spin"""
         from . import correlator
@@ -240,13 +240,6 @@ class Mixed_Spin_Fermion_Chain(KondoSpectrumMixin,KondoScreeningMixin,
         from .entropytk.correlationentropy import \
                 get_highorder_correlation_matrix
         return get_highorder_correlation_matrix(self,**kwargs)
-    def get_magnetization(self,**kwargs):
-        """(<Sx>,<Sy>,<Sz>) of every location, the spin of a spin site and
-        the electron spin of a fermion location, as an array (n,3)"""
-        from . import correlator
-        m = correlator.profile_vevs(self,self.Sx+self.Sy+self.Sz,**kwargs)
-        m = correlator.real_averages(self,m,**kwargs)
-        return m.reshape(3,len(self.Sx)).T
     def get_gr(self,**kwargs):
         """(es, G^R_ij(w)), the retarded Green's function of the electrons
         (fermionchain.get_gr). i and j count two modes per location, 2k the

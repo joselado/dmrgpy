@@ -108,6 +108,8 @@ Common profiles have their own methods, each returning one value per site:
 
 On a `Mixed_Spin_Fermion_Chain` the same methods give one value per location,
 and the density, its fluctuation and the pairing are zero at a local moment.
+On a `SpinBoson_Chain` the density is that of the bosons, zero at a spin, and
+the magnetization is zero at a boson.
 
 ## Static correlators
 

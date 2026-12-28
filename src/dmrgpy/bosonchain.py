@@ -8,6 +8,7 @@ from . import correlator
 from . import multioperator
 from .kondospectrumtk.kondomethod import KondoSpectrumMixin
 from .esrstm import ESRSpectrumMixin
+from .spinreaders import SpinReadersMixin
 
 
 # The only boson site mpscpp2 (ITensor v2) knows is ITensor's own
@@ -185,7 +186,8 @@ def is_boson(n):
     else:
         raise ValueError("unrecognized site type code "+repr(n))
 
-class SpinBoson_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
+class SpinBoson_Chain(KondoSpectrumMixin,ESRSpectrumMixin,SpinReadersMixin,
+        Many_Body_Chain):
     """Bosons and spins. The tip of get_kondo_spectrum and get_esr_spectrum
     is on a spin site. maxnb is the local dimension of the boson sites, one
     number for all of them or a list with None at the spin sites"""
@@ -243,6 +245,24 @@ class SpinBoson_Chain(KondoSpectrumMixin,ESRSpectrumMixin,Many_Body_Chain):
                 setattr(self,"D"+str(k),
                         [self.D[i][k] if self.maxnb[i] is not None else 0
                          for i in range(self.ns)])
+    def get_density(self,**kwargs):
+        """The average number of bosons of every site, zero at a spin"""
+        out = correlator.profile_vevs(self,[0.*self.Id if m is None else N
+                for N,m in zip(self.N,self.maxnb)],**kwargs)
+        return correlator.real_averages(self,out,**kwargs)
+    def get_density_fluctuation(self,**kwargs):
+        """<N^2>-<N>^2 of the bosons of every site, zero at a spin"""
+        d2 = correlator.profile_vevs(self,[0.*self.Id if m is None else N*N
+                for N,m in zip(self.N,self.maxnb)],**kwargs)
+        return correlator.real_averages(self,d2,**kwargs) \
+                - self.get_density(**kwargs)**2
+    def get_charge_gap(self,**kwargs):
+        """E0(N+d) - E0(N), the energy to add d bosons (d=1 by default) next
+        to the spins, as Bosonic_Chain.get_charge_gap"""
+        from . import gap
+        return gap.charge_gap(self,multioperator.msum(self.N),
+                sum(m-1 for m in self.maxnb if m is not None),
+                charge="Nb",**kwargs)
     def initialize(self,**kwargs):
         """See Bosonic_Chain.initialize -- same backend check, same reason."""
         if self.mode=="ED": return # no session is built at all
