@@ -157,9 +157,14 @@ def _shifted(lab, d, mod=None):
     """The label lab + d. With mod (2 on Route B of
     docs/nrg_pairing_plan.md, where a pairing changes the charge by two)
     the first entry is taken modulo mod, so that it is the fermion
-    parity; with mod None it is the plain sum, the labels (Q, 2Sz)."""
+    parity; with mod None it is the plain sum, the labels (Q, 2Sz). mod may be
+    a pair, one modulus or None for each entry: (None, 4) for a term that
+    changes 2Sz by four, a transverse anisotropy of a spin."""
     if mod is None:
         return (lab[0] + d[0], lab[1] + d[1])
+    if isinstance(mod, tuple):
+        return tuple(x + y if m is None else (x + y) % m
+                     for x, y, m in zip(lab, d, mod))
     return ((lab[0] + d[0]) % mod, lab[1] + d[1])
 
 

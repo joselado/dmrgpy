@@ -9297,6 +9297,12 @@ collapses of the paper are fits and are left to the user. Not
 implemented: the SU(2)-symmetric DMRG the paper relies on for L = 500 at
 m = 1500. Tests in `tests/test_kondo_cloud.py`.
 
+At `T=` both calls (`get_kondo_cloud` and `get_kondo_screening`) read every
+correlator by `vev(T=)`, which keeps one purified state per temperature, and
+the singlet sum rule is not checked, since Sigma(L-1) is then
+<S_d.S_tot>/<S_d.S_d>. The sweeps over a pure state (`correlator.sweep_vevs`)
+are not used there.
+
 ### 4.8e Open and renormalized Wilson chains (`wilsonchain.py`)
 
 This is Bruognolo et al., PRB 95, 121115(R) (2017), arXiv:1611.05291. We
@@ -10447,6 +10453,17 @@ chain at the same accuracy, so `keep` is 2000 by default and the first mesh
 is run again at keep/2 (`keep_check`), which warns above 5% of the peak. The
 start shell is capped at 2048 states.
 
+Spin-orbit coupling (`E=` and `DM=` of the builders, 2026-12-28; the record is
+`fc.E_aniso` and `fc.DM`, and `ysr.conserves_sz` reads it). With E the labels
+of the exact NRG hold 2Sz modulo 4 (`info["spin_mod"]` of the start shell, and
+the pair of moduli of `nrgthermo._shifted`). A DM vector along z is removed by a
+rotation of each spin together with its metal (`Metal.angle`), which leaves
+an XXZ bond, and `rotate_pairs` puts the phases back on the transverse cross
+spectra. `Metal` refuses the chains where no such rotation makes H real: a
+vector not along z, two spins on one metal, and E on several spins next to a
+DM. The sector tools solve the two fermion parities
+(`ysr._set_spin_sector`), and the NRG tail of a DMRG head refuses both terms.
+
 A chain with a spin above 1/2 (`spin_chain_on_metal` and
 `anderson_spin_chain` with `S=`, 2026-12-27) is a `Mixed_Spin_Fermion_Chain`
 with one site per spin and no penalty (`ysr.spins_are_sites`), on every order
@@ -10482,7 +10499,28 @@ of a Kondo spin with J = 0.8 was 0.23 off (0.01 now). A different `beta_bar`
 on every twist was tried too. It is worse (0.04 at J = 0.8), since the
 average over the twists then does not cancel the finite chains.
 
-`mesh_error` (`metalnrg._mesh_error`) is the largest of two estimates, and it
+At high T the curve is that of whole chains (`metalnrg.whole_chains`,
+2026-12-28): the longest Wilson chains with at most `FULL_STATES` = 16384
+states, none cut, read at T itself, which is allowed since no state is missing.
+The error is 0.1 times the change with the last site, plus, with one or two
+twists, half of the change with the twists in between (the oscillation of the
+mesh: 0.15 in C_imp with one twist at Lambda = 4 and Gamma = 0.3 D). The whole
+chains carry every T above the one where the first part is 0.3 `MESH_TOL`, with
+a fade over a factor 1.35 (T above about 0.3 D at Lambda = 2 and 0.2 D at
+Lambda = 3 for a broad level on one metal). This costs 4 to 8 s for four
+twists. There is no upper limit in T. Where the shells end before that error is
+reached (two spins 1 with a metal each have one or two sites per metal) the
+whole chains start at the end of the shells, and the call warns. `mesh_error`
+is low there: on two free levels with a metal each (Lambda = 2) C_imp is 0.18
+off for an estimate of 0.08 at 0.45 D, and 0.031 off for 0.024 at D. An
+impurity of more than 1024 states on one metal, or 64 on two (a quarter of that
+with E or a gap), has no whole chain of two sites, and T above the shells is
+refused. With E the estimate leaves out the moment. The shells at omega_N = 1.5
+T left 0.02 in C_imp of a level with Gamma = 0.3 D there, which their estimate
+had as 0.006, and they refused T above 0.38 D. A chain given by hand and a call
+with `beta_bar=` keep the shells.
+
+`mesh_error` (`metalnrg._mesh_error`) is the largest of three estimates, and it
 warns above `metalnrg.MESH_TOL`. The first is the change of the curve at
 beta_bar/sqrt(2), on longer chains, minus twice their certificates of the states
 cut. It holds the finite chains. The second is the change at beta_bar sqrt(2),
@@ -10493,6 +10531,14 @@ warning. One twist keeps the log-periodic oscillation of its mesh (0.10 in C at
 Lambda = 4), which the lines had smeared, and the average over two twists or
 more removes most of it (0.01). The first estimate was up to 3.4 times too small
 for it, so with one twist half of the change on shorter chains counts too.
+At Lambda = 2 and T of 0.1 to 0.3 D the finite chains ring by up to 0.04 in C
+(two twists, keep 500, a level with Gamma = 0.3 D). The longer chains are cut
+there, so the two estimates had 0.006. A third one, `RING` = 0.2 times the
+largest change on shorter chains within 0.5 in ln T, bounded by the change on
+longer ones, covers it: on 41 runs (levels with Gamma of 0.005 to 0.3 D and Kondo
+spins, Lambda = 2 to 4, keep 200 to 900, T of 0.002 to 1.5 D) every error above 0.02
+had an estimate above 0.02, and two runs with an error below 0.01 had one of 0.04.
+The numbers of the 209 runs below are from before this third estimate.
 On 209 runs of resonant levels and Kondo spins (Lambda = 2 to 4, one to four
 twists, keep 200 to 2000), 98 had an error above 0.02 somewhere in T. It was at
 most 2.3 times the largest `mesh_error` over T, and two of them, of 0.022 and

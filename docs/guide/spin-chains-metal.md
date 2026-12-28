@@ -125,6 +125,11 @@ does not.
 - `B`: a field on the spins only.
 - `S`, `Dz`: the spin, 1/2 by default, and its anisotropy $D_z (S^z)^2$, one
   value or one per spin, for example `S=["1", "1/2"], Dz=[0.1, 0]`.
+- `E`, `DM`: the spin-orbit coupling. `E` is the transverse anisotropy
+  $E[(S^x)^2-(S^y)^2]$, one value or one per spin, zero for a spin 1/2. `DM` is
+  the Dzyaloshinskii-Moriya coupling
+  $\mathbf{D}_i\cdot(\mathbf{S}_i\times\mathbf{S}_{i+1})$: a number for a
+  vector along $z$, one vector, or one vector per bond.
 - `Lambda`, `D`, `mesh`, `z`: the Wilson chain, as in `kondo_chain`.
 - `nkry` (in `get_stm_spectrum`): the Krylov space of TASK. By default it
   grows until the spectrum is converged at `delta`.
@@ -179,7 +184,8 @@ $T\chi$ and the specific heat that the spins add to the metal. Both run the
 exact NRG on any chain of this page with at most two Wilson chains. The
 thermodynamics is averaged over `nz=4` meshes. One mesh leaves an oscillation in
 $\ln T$. `mesh_error` of the result estimates this error together with that of
-the states cut by `keep`.
+the states cut by `keep`. The NRG takes a `DM` along $z$ between spins that
+have a metal each. With `E` the moment $T\chi$ is not computed.
 
 The example is `examples/kondo/spin_dimer_two_metals`. The spectrum below
 the Kondo temperature is on

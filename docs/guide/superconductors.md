@@ -159,7 +159,9 @@ gives a renormalized anisotropy, not the bare one.
 
 - `S`: the impurity spin, `"1/2"` (default), `"1"`, `"3/2"`, `"2"`, or a
   number.
-- `Dz`: the uniaxial anisotropy $D_z (S^z)^2$, in energy units.
+- `Dz`, `E`: the uniaxial anisotropy $D_z (S^z)^2$ and the transverse one
+  $E[(S^x)^2-(S^y)^2]$, in energy units. With `E` the sectors are the two
+  fermion parities.
 - `B`: the field on the impurity, $B S^z$. With `B` set, the sectors of
   both signs of $S^z$ are solved.
 - `z`: the shift of the logarithmic mesh, in $[0, 1)$. Averaging over $z$

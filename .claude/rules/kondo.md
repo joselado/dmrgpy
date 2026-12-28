@@ -108,7 +108,9 @@ below.
   cut (0.03 of S_imp on a plateau with two chains and keep 2000), and below it
   the levels of the finite chain freeze out (0.03 in C_imp at T_K and Lambda = 4)
   (`::test_two_metals_keep_the_plateau`,
-  `::test_the_kondo_crossover_does_not_depend_on_lambda`).
+  `::test_the_kondo_crossover_does_not_depend_on_lambda`). The one exception is
+  `metalnrg.whole_chains`, short chains with every state kept, which carry high T
+  (`test_holes_2026_12_28_impurity.py::test_thermodynamics_up_to_the_bandwidth`).
   beta_bar is 1.5 where the states cut are negligible, and goes up to
   3 sqrt(2)/Lambda below Lambda = 2.8 where they are not, at every T and the same
   for all twists (`metalnrg.beta_bars`,
@@ -117,7 +119,10 @@ below.
   minus twice their cut, and the change on shorter chains up to `CUT_REACH`
   times the cut of the curve: do NOT drop the second, the first one hides the
   states cut from the curve
-  (`::test_the_error_of_the_states_cut_is_not_hidden`). Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
+  (`::test_the_error_of_the_states_cut_is_not_hidden`), nor the third one, `RING`
+  times the change on shorter chains, without which 0.04 in C_imp had 0.006
+  (`test_holes_2026_12_28_impurity.py::test_the_ringing_of_finite_chains_is_in_the_error`).
+  Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
   (`test_holes_2026_12_27_imp.py::test_specific_heat_of_a_resonant_level`).
 - `nrgthermo._free_chain_levels` drops a level by the largest scale of the shells
   that still read it (`scale=`), not by the hopping before the last site: a
@@ -490,7 +495,12 @@ below.
   checked at keep/2. Do NOT raise `MAX_CHANNELS` to 3 without a new
   measurement: with states cut the zero bias value of three uncoupled spins was
   2.53 for 1.62. A new builder of `ysr` records `lead_mesh` (z, mesh), or None
-  for a chain given by hand (`test_holes_2026_12_25_imp.py`).
+  for a chain given by hand (`test_holes_2026_12_25_imp.py`). A new term of H in
+  a builder of `ysr` is recorded on fc, and every reader of the record takes it
+  or refuses it (`metalnrg.Metal`, `nrgpairing.chain_model`,
+  `nrgmps.head_tail_poles`, `ysr.conserves_sz`), since
+  `check_built_hamiltonian` passes for a term of the builder itself
+  (`test_holes_2026_12_28_impurity.py`).
 - A warm sample on TASK is the sum over the occupied DMRG eigenstates, each
   with a tangent space of its own (`kondospectrumtk/thermaltask.py`), which
   `get_kondo_spectrum` takes when `taskkondo.WarmSample` is raised. Do NOT

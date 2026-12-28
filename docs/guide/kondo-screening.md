@@ -85,6 +85,9 @@ $M_{\text{env}}$ turns positive.
   `Mixed_Spin_Fermion_Chain` the impurity can be a local moment, a spin site
   of any $S$, and by default every one of them. A fully screened spin has
   $2S+1$ equal Schmidt coefficients. `get_kondo_cloud` takes such a spin too.
+- `T=` (in both): the thermal averages at the temperature $T$. In zero field
+  $M_{\text{env}} + M_{\text{imp}}$ is then the moment that stays
+  unscreened, and it grows from 0 toward $M_{\text{imp}}$ when $T$ passes $T_K$.
 
 See `examples/kondo/kondo_screening_field`.
 
@@ -171,6 +174,8 @@ $U/\Gamma=2$ is at the edge of the Kondo regime, as the paper also sees.
   lead sites ordered by distance, by default those `anderson_lead`
   stores, and the screened fractions of $\xi_a$. With several impurity
   sites the cloud is that of their total spin.
+- `T`: the cloud at a temperature. $\Sigma(L-1)$ is then the part of the spin
+  that stays unscreened, and it is not 0.
 - `maxm`: a metallic lead is entangled at every bond, so it needs a
   large `maxm`. Too small a `maxm` breaks the singlet, and then
   $\Sigma(L-1)$ is not 0; a warning says so.

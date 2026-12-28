@@ -627,7 +627,10 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
     f of the last site of a second channel (StartShell.F2), or None.
     mod (2 on Route B of docs/nrg_pairing_plan.md): the labels are
     (Q mod 2, 2Sz) and are added by _shifted with it, and the shell
-    records it in info["charge_mod"], which iterate reads.
+    records it in info["charge_mod"], which iterate reads. mod may be the
+    pair of _shifted, (that or None, 4) for an impurity with a transverse
+    anisotropy, whose labels are (Q, 2Sz mod 4); the second one is
+    info["spin_mod"].
     dH (None by default): dH/dx in the same basis, the seed of the
     slopes (StartShell.D), rotated block by block as H; its part between
     two labels is dropped as that of H (info["off_block_dH"]).
@@ -649,8 +652,11 @@ def _shell_from_dense(H, labels, c, ops, shift, omega, info=None, anti=None,
                            "diagonal in (Q, 2Sz): %.2e off the blocks" % off)
     info = {} if info is None else dict(info)
     info["off_block"] = off
-    if mod is not None:
-        info["charge_mod"] = mod
+    cmod, smod = mod if isinstance(mod, tuple) else (mod, None)
+    if cmod is not None:
+        info["charge_mod"] = cmod
+    if smod is not None:
+        info["spin_mod"] = smod
     E, V = {}, {}
     for lab, ix in idx.items():
         e, v = np.linalg.eigh(H[np.ix_(ix, ix)])
@@ -900,12 +906,22 @@ def _center_slopes(d, DK, e):
         DK[lab] = M - dg*np.eye(len(M))
 
 
-def _flip_slopes(d, DK):
+def _flip_pairs(labels, mod=None):
+    """The pairs (Q, 2Sz), (Q, -2Sz) of labels, each one once. With 2Sz
+    modulo 4 (mod, _shifted) they are (Q, 1) and (Q, 3), and the partner of a
+    state of even 2Sz lies in its own block."""
+    smod = mod[1] if isinstance(mod, tuple) else None
+    for q, s2 in list(labels):
+        p = (q, -s2 if smod is None else -s2 % smod)
+        if s2 > 0 and (smod is None or s2 < p[1]) and p in labels:
+            yield (q, s2), p
+
+
+def _flip_slopes(d, DK, mod=None):
     """B = 0: the slopes of (Q, 2Sz) and (Q, -2Sz) set to their mean, on
     the diagonal of the kept block of dH/dx too (_flip_average)."""
-    for (q, s2) in list(d):
-        p = (q, -s2)
-        if s2 > 0 and p in d and len(d[p]) == len(d[(q, s2)]):
+    for (q, s2), p in _flip_pairs(d, mod):
+        if len(d[p]) == len(d[(q, s2)]):
             avg = 0.5*(d[(q, s2)] + d[p])
             d[(q, s2)], d[p] = avg, avg.copy()
             for lab in ((q, s2), p):
@@ -931,7 +947,7 @@ def _pair_times(cl, V, delta, a2):
 
 
 def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
-                  omega, flip, delta=None):
+                  omega, flip, delta=None, mod=None):
     """The slopes of the shell just built, for adaptive broadening. In the
     product basis dH/dx = BD + dek N + dtk Hop: BD the kept block DK of
     the previous shell on the diagonal components, N the charge of the new
@@ -960,25 +976,25 @@ def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
             old = {"E": {l: np.zeros(len(M)) for l, M in DK.items()},
                    "F": kF}
             Hop = _block_hamiltonian(old, cl, dim, 0.0, "hop", 1.0,
-                                     mod=None if delta is None else 2)
+                                     mod=mod)
             Z += (dek*nl)[:, None]*V + dtk*(Hop @ V)
         d[lab] = np.einsum("ij,ij->j", V, Z)
         M = V[:, :k].T @ Z[:, :k]
         DKn[lab] = 0.5*(M + M.T)
         amb = max(amb, _ambiguity(e[lab], V, Z, omega))
     if flip:
-        _flip_slopes(d, DKn)
+        _flip_slopes(d, DKn, mod)
     _center_slopes(d, DKn, e)
     return d, DKn, amb
 
 
-def _flip_average(eig):
+def _flip_average(eig, mod=None):
     """B = 0: one spectrum for (Q, 2Sz) and (Q, -2Sz), their mean."""
-    for (q, s2), (e, U) in list(eig.items()):
-        p = (q, -s2)
-        if s2 > 0 and p in eig and len(eig[p][0]) == len(e):
+    for lab, p in _flip_pairs(eig, mod):
+        e, U = eig[lab]
+        if len(eig[p][0]) == len(e):
             avg = 0.5*(e + eig[p][0])
-            eig[(q, s2)] = (avg, U)
+            eig[lab] = (avg, U)
             eig[p] = (avg.copy(), eig[p][1])
 
 
@@ -1103,17 +1119,19 @@ def _channel_plan(start, n, stop_tol=None, device=None, step="pair",
 
 
 def _pairing_mod(start, eps, delta, device):
-    """The modulus of the first label entry for iterate: 2 with a pairing
-    (delta given), None without. Refuses a delta of the wrong length, the
+    """The modulus of the labels for iterate: 2 with a pairing (delta given),
+    None without, or the pair of it with info["spin_mod"] of the start shell
+    (_shifted). Refuses a delta of the wrong length, the
     device with it, a start shell whose labels are not
     (Q mod 2, 2Sz) with it, and such a shell without it."""
     marked = start.info.get("charge_mod") is not None
+    smod = start.info.get("spin_mod")
     if delta is None:
         if marked:
             raise ValueError("the start shell has the labels (Q mod 2, 2Sz) "
                              "of a pairing (Route B), so iterate needs delta=,"
                              " one pairing per added site (zeros for none)")
-        return None
+        return None if smod is None else (None, smod)
     if np.shape(delta) != np.shape(eps):
         raise ValueError("delta needs one pairing per added site, %d, got "
                          "shape %r" % (len(eps), np.shape(delta)))
@@ -1126,7 +1144,7 @@ def _pairing_mod(start, eps, delta, device):
                          "labels (Q mod 2, 2Sz) (_shell_from_dense with "
                          "mod=2, fermion_impurity_shell with parity=True)%s"
                          % ("; this one has Q = %s" % bad if bad else ""))
-    return 2
+    return 2 if smod is None else (2, smod)
 
 
 def _check_complex_route(start, pairs, adaptive, device):
@@ -1322,7 +1340,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         amb = max(_ambiguity(erel[lab], np.eye(len(M)), M, start.omega)
                   for lab, M in D0.items())
         if flip:
-            _flip_slopes(sl, DK)
+            _flip_slopes(sl, DK, mod)
         _center_slopes(sl, DK, erel)
         sh.d, sh.slope_ambiguity = sl, amb
     if _lean is not None and len(eps):
@@ -1368,7 +1386,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         if dz is not None: # the eigenvalues before the flip average
             raw = {lab: e for lab, (e, _) in eig.items()}
         if flip:
-            _flip_average(eig)
+            _flip_average(eig, mod)
         e0 = min(e[0] for e, _ in eig.values())
         erel = {lab: e - e0 for lab, (e, _) in eig.items()}
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
@@ -1378,7 +1396,8 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
             sl, DK, amb = _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk,
                                         deps[j], dts[j], nk_new, erel,
                                         omega, flip,
-                                        None if delta is None else delta[j])
+                                        None if delta is None else delta[j],
+                                        mod=mod)
         ops, carried = {}, {}
         for name, blocks in sh.ops.items():
             kept = {key: M for key, M in blocks.items()
