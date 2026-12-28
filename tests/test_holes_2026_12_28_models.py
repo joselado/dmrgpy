@@ -349,3 +349,43 @@ def test_random_product_state_of_a_sector(backend):
                   for _ in range(60)])
     assert n.sum(axis=1) == pytest.approx(np.full(60, 2.), abs=1e-10)
     assert abs(n.mean(axis=0)-0.4).max() < 0.35  # five standard deviations
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_charge_gap_of_bosons_next_to_spins(backend):
+    """The energy to add one boson, against the lowest levels of the blocks
+    of the dense matrix"""
+    c = _chain("spinboson", backend)
+    h = (0.4+0.3j)*c.Adag[1]*c.A[3]+0.5*c.Sx[0]*c.N[1]+0.3*c.Sx[0]*c.Sy[2]
+    h = h+0.7*c.Sz[2]*c.N[3]+0.4*c.N[1]*c.N[1]+0.4*c.N[3]*c.N[3]
+    h = h+h.get_dagger()-0.9*c.N[1]-1.1*c.N[3]
+    c.set_hamiltonian(h)
+    d = Dense(c)
+    H, N = d(h), np.diag(d(c.N[1]+c.N[3])).real.round()
+    e = [np.linalg.eigvalsh(H[np.ix_(N == k, N == k)])[0] for k in range(5)]
+    n = int(np.argmin(e))
+    assert c.get_charge_gap() == pytest.approx(e[n+1]-e[n], abs=1e-7)
+
+
+def test_mps_of_a_file_in_the_sector_of_an_ed_chain(tmp_path):
+    """An MPS of Nf=2 is an ED state of the chain in Nf=2, and is refused by
+    the one in Nf=3; a v3 chain of two sites answers by ED and reads it too"""
+    def chain(n, v, mode=None):
+        c = fermionchain.Fermionic_Chain(n, itensor_version=v)
+        c.mode = mode
+        h = sum((1.+0.2j*i)*c.Cdag[i]*c.C[i+1] for i in range(n-1))
+        c.set_hamiltonian(h+h.get_dagger()+0.3*c.N[0])
+        return c
+    a, b = chain(4, "python"), chain(4, "python", "ED")
+    a.set_conserved_sector(Nf=2)
+    name = a.save_state(a.get_gs(), str(tmp_path/"psi"))
+    b.set_conserved_sector(Nf=2)
+    assert abs(b.load_state(name).dot(b.get_gs())) == pytest.approx(
+        1., abs=1e-7)
+    b.set_conserved_sector(Nf=3)
+    with pytest.raises(ValueError):
+        b.load_state(name)
+    a, b = chain(2, "python"), chain(2, 3)
+    name = a.save_state(a.get_gs(), str(tmp_path/"two"))
+    b.set_gs(b.load_state(name))
+    assert b.gs_energy() == pytest.approx(a.gs_energy(), abs=1e-8)

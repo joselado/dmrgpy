@@ -282,7 +282,7 @@ def ed_state(self,arrays):
     v[place] = M.reshape(-1)
     whole = EDchain() # the full space, no sector
     kind = type(ed.random_state())
-    return kind(ed._from_sector(v,whole,"a state of the full space"),ed)
+    return kind(ed._from_sector(v,whole,"an MPS as an ED state"),ed)
 
 
 def _split(self,v,ed):

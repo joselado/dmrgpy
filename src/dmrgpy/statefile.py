@@ -176,7 +176,7 @@ def _same_sector(a, b):
 def load_state(chain, name):
     """The wavefunction of the file `name`, as a state of `chain`: an MPS
     of the chain's backend, or an ED state, whichever the file holds; on a
-    chain with mode="ED" an MPS is read as an ED state. A state of another
+    chain that answers by ED an MPS is read as an ED state. A state of another
     conserved sector is written on the space of this chain, and one with
     weight outside of the chain's sector raises ValueError. The
     state is returned as it was written, norm included, and nothing on the
@@ -227,7 +227,8 @@ def _load_mps(chain, arrays, meta, fname):
     if len(arrays) != chain.ns:
         raise ValueError("%s holds an MPS of %d sites; this chain has %d"
                          % (fname, len(arrays), chain.ns))
-    if getattr(chain, "mode", None) == "ED":
+    from .mode import resolve_mode
+    if resolve_mode(chain) == "ED":  # also a fallback of mode.py
         from .densitymatrix import ed_state
         return ed_state(chain, arrays)
     if getattr(chain, "conserved_sector", None):

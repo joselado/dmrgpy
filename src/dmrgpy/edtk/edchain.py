@@ -631,10 +631,10 @@ class EDchain():
         total = np.sum(np.abs(v)**2)
         from ..mpsinterop import SECTOR_IMPORT_TOL
         if total>0. and total-np.sum(np.abs(out)**2)>SECTOR_IMPORT_TOL*total:
-            raise ValueError("%s: the state was computed in the "
-                    "conserved sector %s and has weight outside the sector "
-                    "%s of this chain. Measure it in its own sector, or "
-                    "compute it again in this one"
+            raise ValueError("%s: the state, of the conserved sector %s, "
+                    "has weight outside the sector %s of this chain. "
+                    "Measure it in its own sector, or compute it again in "
+                    "this one"
                     % (what,_sector_label(ed.conserved_sector),
                        _sector_label(self.conserved_sector)))
         return out
