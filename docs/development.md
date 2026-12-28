@@ -10478,17 +10478,22 @@ on every twist was tried too. It is worse (0.04 at J = 0.8), since the
 average over the twists then does not cancel the finite chains.
 
 At high T the curve is that of whole chains (`metalnrg.whole_chains`,
-2026-12-28): the longest Wilson chains with at most `FULL_STATES` = 16384 states,
-none cut, read at T itself, which is allowed since no state is missing. The
-error is 0.1 times the change with the last site, plus, with one or two twists,
-half of the change with the twists in between (the oscillation of the mesh: 0.15
-in C_imp with one twist at Lambda = 4 and Gamma = 0.3 D). The whole chains carry
-every T above the one where the first part is 0.3 `MESH_TOL`, with a fade over a factor
-1.35 (T above about 0.3 D at Lambda = 2 and 0.2 D at Lambda = 3 for a broad
-level on one metal). This costs 4 to 8 s for four twists. There is no upper
-limit in T. The shells at omega_N = 1.5 T left 0.02 in C_imp of a level with
-Gamma = 0.3 D there, which their estimate had as 0.006, and they refused T
-above 0.38 D. A chain given by hand and a call with `beta_bar=` keep the shells.
+2026-12-28): the longest Wilson chains with at most `FULL_STATES` = 16384
+states, none cut, read at T itself, which is allowed since no state is missing.
+The error is 0.1 times the change with the last site, plus, with one or two
+twists, half of the change with the twists in between (the oscillation of the
+mesh: 0.15 in C_imp with one twist at Lambda = 4 and Gamma = 0.3 D). The whole
+chains carry every T above the one where the first part is 0.3 `MESH_TOL`, with
+a fade over a factor 1.35 (T above about 0.3 D at Lambda = 2 and 0.2 D at
+Lambda = 3 for a broad level on one metal). This costs 4 to 8 s for four
+twists. There is no upper limit in T. Where the shells end before that error is
+reached (two spins 1 with a metal each have one or two sites per metal) the
+whole chains start at the end of the shells, and `mesh_error` holds their
+error: 0.7 for 0.87 in C_imp at T = 0.42 D there, and 0.003 at 2 D. With E the
+estimate leaves out the moment. The shells at omega_N = 1.5 T left 0.02 in
+C_imp of a level with Gamma = 0.3 D there, which their estimate had as 0.006,
+and they refused T above 0.38 D. A chain given by hand and a call with
+`beta_bar=` keep the shells.
 
 `mesh_error` (`metalnrg._mesh_error`) is the largest of three estimates, and it
 warns above `metalnrg.MESH_TOL`. The first is the change of the curve at

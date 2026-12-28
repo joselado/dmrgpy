@@ -817,7 +817,9 @@ def whole_chains(model, zs, Ts):
     0.02 in C_imp. The error is WHOLE_CHANGE times the change with the last
     site of each metal, and with one or two twists half of the change with the
     twists in between. The weight goes from 0 to 1 over a factor of at most
-    1.35 in T above the temperature where the error passes 0.3 MESH_TOL."""
+    1.35 in T above the temperature where the error passes 0.3 MESH_TOL, and at
+    the latest where the shells of thermodynamics end: a large impurity has too
+    few sites for that error there, and the caller warns with it."""
     size = 4**model.K*int(np.prod([s + 1 if s else 4 for s in model.spins]))
     most = FULL_STATES//(4 if any(model.E) or any(model.delta) else 1)
     n = 1 + int(np.floor(np.log(most/size)/np.log(4.0)/model.K + 1e-9)
@@ -825,9 +827,11 @@ def whole_chains(model, zs, Ts):
     if n < 2:
         return None
     hop = [t for z in zs for _, t in model.chains(n, z)[0]]
-    if min(len(t) for t in hop) == 0 or np.max(Ts) < min(
-            abs(t[-1]) for t in hop):
-        return None # a metal of one site, or no T above the last hopping
+    # the shells of thermodynamics end at high
+    high = min(np.max(np.abs(model.chains(max(n, 4), z)[2][2*model.K-2:]))
+               for z in zs)/BETA_BAR
+    if np.max(Ts) < min([high/1.35] + [abs(t[-1]) for t in hop if len(t)]):
+        return None # no T above the last hopping
     readers = [shell_reader(model, z, n, None) for z in zs]
     last = len(readers[0].plan) - 1
 
@@ -835,19 +839,19 @@ def whole_chains(model, zs, Ts):
         return np.array([r.read(j, 1.0/T) for r in readers])
 
     def error(T):
-        return WHOLE_CHANGE*np.abs(np.mean(
+        e = WHOLE_CHANGE*np.abs(np.mean(
             read(T, last) - read(T, last - model.K), axis=0))
+        if any(model.E):
+            e[1] = 0.0 # the moment of the labels 2S^z modulo 4 is no moment
+        return e
     top = max(float(r.scales()[0]) for r in readers)
     low, tol = None, 0.3*MESH_TOL
     for T in top*np.geomspace(4.0, 0.01, 121): # from high T down
         if np.max(error(T)) > tol:
             break
         low = T
-    if low is None:
-        return None
-    # the shells of thermodynamics end at high
-    high = min(float(r.scales()[min(2*model.K - 1, last)]) for r in readers
-               )/BETA_BAR
+    if low is None or low > high:
+        low = high/1.35
     fade = min(1.35, max(high/low, 1.0 + 1e-6))
     w = np.clip(np.log(Ts/low)/np.log(fade), 0.0, 1.0)
     curves, err = np.zeros((len(zs), len(Ts), 3)), np.zeros((len(Ts), 3))

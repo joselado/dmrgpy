@@ -383,3 +383,33 @@ def test_a_twin_chain_does_not_lose_a_spin_or_a_gap():
         with pytest.raises(ValueError):
             nrgmps.twin_chain(ysr.spin_chain_on_metal(
                 2, 3, site=[1], itensor_version="python", **kw), 0.3)
+
+
+def test_thermodynamics_at_high_temperature_with_a_transverse_anisotropy():
+    """Dz = E is the uniaxial anisotropy -2E along y: the same entropy and
+    specific heat, also above the shells (T > 0.35 D was refused with E)"""
+    out = []
+    for kw in (dict(Dz=0.1, E=0.1), dict(Dz=-0.2)):
+        fc = ysr.kondo_chain(4, J=0.4, S="1", Lambda=3.0, mesh="zp",
+                             itensor_version="python", **kw)
+        r = _quiet_thermo(fc, [1.5, 0.45], nz=1, keep=200)
+        out.append([r["S_imp"], r["C_imp"]])
+    assert np.array(out[0]) == pytest.approx(np.array(out[1]), abs=1e-6)
+
+
+def test_thermodynamics_at_high_temperature_of_a_large_impurity():
+    """Two spins 1 with a metal each: every T is answered, with ln 9 far
+    above D and a warned error next to the end of the shells"""
+    fc = ysr.spin_chain_on_metal(2, 3, site=[0, 1], JK=0.8, Js=0.3, S=1,
+                                 Lambda=3.0, mesh="zp",
+                                 itensor_version="python")
+    with pytest.warns(RuntimeWarning, match="leave an error"):
+        r = ysr.get_impurity_thermodynamics(fc, [30.0, 0.45], nz=1, keep=100)
+    assert r["S_imp"][0] == pytest.approx(np.log(9.0), abs=2e-3)
+    assert r["mesh_error"]["C_imp"][1] > 0.1
+
+
+def _quiet_thermo(fc, T, **kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ysr.get_impurity_thermodynamics(fc, T, **kwargs)
