@@ -1474,6 +1474,8 @@ def sweep_cutoff(self):
 def _session_parameters(self):
     """Hand the chain's solver parameters to the session (every entry
     point that may sweep needs them)."""
+    if int(self.nsweeps)<1: # the sessions raise an IndexError from inside
+        raise ValueError("nsweeps must be >= 1, got "+repr(self.nsweeps))
     self._session.set_sweep_params(self.maxm,self.nsweeps,sweep_cutoff(self),
                                    sweep_noise(self))
     self._session.set_verbose(self.verbose)

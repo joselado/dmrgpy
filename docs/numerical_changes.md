@@ -8477,4 +8477,5 @@ These raised and answer now.
 - `evolve_and_measure` checks `dt` and `maxm` and warns, as the other backends.
 - `evolve_and_measure` and `evolution_DC` take a non-Hermitian H at T > 0.
 - `tevol_method="TEBD"` beyond first neighbors takes TDVP with a warning. It raised.
-- `nsweeps=0` raises. It gave an energy of zero.
+- `nsweeps=0` raises ValueError. It gave an energy of zero. v3 and `"python"` raise the
+  same now, and not IndexError.

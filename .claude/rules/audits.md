@@ -275,9 +275,7 @@ Left open on 2026-12-23, by part of the code:
   `docs/esr_stm_plan.md` (the dephasing of coupled spins is local noise since the
   same day); `mesh_error` of the impurity
   thermodynamics missed errors of 0.022 to 0.026 in 3 cases (209 runs, and J = 0.8 at
-  `keep=500`), and is 5 to 9 times too large at `keep` of 500 to 600 above T of 0.2 D; `gs_energy()` on `"python"`
-  with P Sz^2, P = 1e6 and transverse fields on 13 spins, 2e-5 off with no warning, and
-  v3 5e-2 to 9e-2 off on 7 spins, warned.
+  `keep=500`), and is 5 to 9 times too large at `keep` of 500 to 600 above T of 0.2 D.
 - **The night of 2026-12-28.**
   *Penalties*: one that is not diagonal, P(Sx_tot-m)^2 with P = 1e6, is 0.6 to 3 off on v3
   and 0.1 on `"python"`; `"python"` in a sector of 4 of 8 fermions with P = 1e6 on seven
@@ -305,7 +303,10 @@ Left open on 2026-12-23, by part of the code:
   *Chains*: `Sx2`, `Sy2` and `Sz2` on an MPS exist for spins 1 and 2 only, with another
   exception on v3 (RuntimeError) than on `"python"` (ValueError).
   *`julia_live`*: the correlators of Hubbard, native and mixed chains, and those at T > 0,
-  were not compared with ED.
+  were not compared with ED. `TDVP_GSE` from a product state is 1.8e-2 off on three spinful
+  sites, where v3 is at 4e-12, and only `info=True` shows it (step_error 0.29); a cap in
+  `gse_expand` of `tdvp.jl` is the suspect. An evolution under a loss is not repeated at
+  a lower cutoff there (by reading).
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24
   (`GS_TRUNCATION_TOL`), and the lowest state of that `maxm` is still not

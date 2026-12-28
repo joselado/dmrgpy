@@ -37,3 +37,12 @@ def test_dependent_operators_have_no_couplings(version):
     one = [c.get_heff(n=2, operators=[c.Sz[0]])[0] for c in (sc, ed)]
     assert one[0] == pytest.approx(one[1], abs=1e-6)
     assert abs(one[1]) > 0.1
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_a_solve_without_sweeps_is_refused(version):
+    """As on julia_live (test_holes_2026_12_28_julia.py)"""
+    sc = _chain(version, "DMRG")
+    sc.nsweeps = 0
+    with pytest.raises(ValueError):
+        sc.gs_energy()
