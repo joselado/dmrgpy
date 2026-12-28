@@ -380,3 +380,17 @@ def test_an_mpo_pair_on_ed(sector, T):
         y = c.get_dynamical_correlator(name=pair, es=ES, delta=0.3, mode="ED",
                                        submode=submode, **t)[1]
         assert np.max(np.abs(y - ref)) < 1e-10
+
+
+@pytest.mark.parametrize("kw", [dict(mode="ED"), dict(mode="DMRG")])
+def test_kondo_spectrum_of_one_electron_with_a_two_body_loss(kw):
+    """The loss of an electron pair is zero with one electron, and the spin
+    of the site keeps the electron number, so the spectrum is the one with
+    no loss"""
+    out = []
+    for loss in (0., -0.5j):
+        c = _hubbard_chain(3, 0.)[0]
+        c.set_hamiltonian(c.hamiltonian + loss*sum(a*b for a, b in zip(c.Nup, c.Ndn)))
+        c.set_conserved_sector(Nf=1)
+        out.append(c.get_kondo_spectrum(EV, T=0., order=2, **kw, **KW)[1])
+    assert out[1] == pytest.approx(out[0], rel=1e-8)

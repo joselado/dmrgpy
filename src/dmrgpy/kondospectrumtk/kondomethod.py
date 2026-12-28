@@ -88,12 +88,20 @@ def _beyond_sector(chain, site):
     return charges_left(chain, [getattr(chain, a)[site] for a in ("Sx", "Sy", "Sz")])
 
 
-def _needs_hermitian(chain, caller):
+def _needs_hermitian(chain, site, caller):
     """Refuse a non-Hermitian H, whose golden-rule rates between orthogonal
     eigenstates of real energy do not exist: the solvers would read one
-    triangle of its matrix and return the spectrum of another chain"""
-    from ..sectorpair import hermitian_beyond
-    if chain.hamiltonian is not None and not hermitian_beyond(chain):
+    triangle of its matrix and return the spectrum of another chain. What
+    counts is H in the space that the spin of the site reaches: a two-body
+    loss is zero in the sector of one electron, and the spin stays in it"""
+    if chain.hamiltonian is None: return # refused later, by name
+    kept = _beyond_sector(chain, site)
+    hermitian = chain.is_hermitian(chain.hamiltonian)
+    if hermitian and kept is not None:
+        wide = chain.clone()
+        wide.set_conserved_sector(**kept)
+        hermitian = wide.is_hermitian(wide.hamiltonian)
+    if not hermitian:
         raise NotImplementedError(
             "%s needs a Hermitian Hamiltonian: the tunneling rates are between "
             "orthogonal eigenstates of real energy" % caller)
@@ -374,7 +382,7 @@ class KondoSpectrumMixin():
                 and isinstance(self.Sx[site], (int, float))): # a boson
             raise ValueError("site %d has no spin, so no tip can read it"
                              % site)
-        _needs_hermitian(self, "get_kondo_spectrum")
+        _needs_hermitian(self, site, "get_kondo_spectrum")
         eV = np.asarray(eV, dtype=float)
         # the mode is validated before anything qualifies it: a mistyped
         # name must not be told that LL is unsupported on it

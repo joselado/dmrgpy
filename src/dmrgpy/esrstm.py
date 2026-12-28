@@ -251,7 +251,7 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
     if isinstance(chain.Sx[site], (int, float)): # a boson
         raise ValueError("site %d has no spin, so no tip can read it" % site)
     from .kondospectrumtk.kondomethod import _beyond_sector, _needs_hermitian
-    _needs_hermitian(chain, "get_esr_spectrum")
+    _needs_hermitian(chain, site, "get_esr_spectrum")
     if getattr(chain, "conserved_sector", None):
         if _beyond_sector(chain, site) is not None:
             raise ValueError(
