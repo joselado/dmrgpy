@@ -91,3 +91,18 @@ def test_several_operators_of_a_biorthogonal_evolution(version):
         right, left = expm(-1j*t*m1) @ psi, expm(-1j*t*m1.conj().T) @ psi
         exact = [np.vdot(left, O @ right)/np.vdot(left, right) for O in mops]
         assert np.max(np.abs(x - np.array(exact))) < 1e-5
+
+
+@pytest.mark.parametrize("driven", [False, True])
+def test_the_final_state_of_an_evolution_on_ed(driven):
+    c, h = _spins(3)
+    c.set_hamiltonian(h + .5*c.Sz[0])
+    lossy = h - .3j*c.Sz[1]
+    out = [timedependent.evolve_and_measure(
+        c, operator=c.Sx[0]*c.Sx[1], h=(lambda t: lossy + t*c.Sz[2]) if driven
+        else lossy, nt=10, dt=.05, mode=mode, return_wf=True)
+        for mode in ("ED", "DMRG")]
+    z = [w.dot((c.toMPO(c.Sz[2], mode="ED") if k == 0 else c.Sz[2])*w)/w.dot(w)
+         for k, w in enumerate(x[2] for x in out)]
+    assert np.max(np.abs(out[0][1] - out[1][1])) < 1e-4
+    assert abs(z[0] - z[1]) < 1e-4
