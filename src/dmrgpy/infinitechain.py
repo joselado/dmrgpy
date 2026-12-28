@@ -2159,7 +2159,9 @@ class Infinite_Many_Body_Chain:
         parts = self._state_parts(caller)
         if "ordered" not in self._branches:
             from .pyitensor import branches
-            self._branches["ordered"] = branches.ordered(None, parts)
+            self._branches["ordered"] = branches.ordered(
+                None, parts, same=(branches.SAME_IN_A_SUM if "tensors" in
+                                   self._branches else branches.SAME))
         return self._branches["ordered"]
 
     def _is_superposed(self):
@@ -2432,10 +2434,13 @@ class Infinite_Many_Body_Chain:
         return _V3Uniform(SiteX(list(self.site_types)), self.n_uc, D, d_g,
                           AL, AR, C, eta)
 
-    def _derived_chain(self, state, origin):
+    def _derived_chain(self, state, origin, parts=None):
         """A new chain holding `state` (a PeriodicMPS or UniformMPS from
         pyitensor.idmrg/vumps) in place of the solved ground state, with
-        every cached derivative of the old state cleared. A shallow copy is
+        every cached derivative of the old state cleared. `parts` are the
+        states that it was joined from (`_joined_parts`), so that no reader has
+        to find them again in the tensors: two that are close to each other
+        cannot be told apart there. A shallow copy is
         enough: every other attribute is a scalar, a MultiOperator that is
         never mutated in place, or a cache reset here."""
         import copy
@@ -2468,7 +2473,8 @@ class Infinite_Many_Body_Chain:
         new.converged = None  # neither converged nor unconverged: not a solve
         new._gauge_mismatch = None
         new._cell_asymmetry = None
-        new._branches = {}
+        new._branches = {} if parts is None else {
+            "tensors": parts, "parts": [(p[0], p[1], None) for p in parts]}
         new._excitation_env = None
         if self.itensor_version != 3:
             new._session3 = None
@@ -2563,6 +2569,26 @@ class Infinite_Many_Body_Chain:
             W_bulk.append(ITensor((link_l, s, s.prime(1), link_r), site_arr))
         return W_bulk, float(np.linalg.norm(dense, 2))
 
+    def _grown_cell(self, result, W_bulk):
+        """The cell of W|psi>, not yet truncated: (tensors as the kernels of
+        the gs_method take them, the same as arrays, the cell of |psi>, the
+        power that brings an eigenvalue of its transfer matrix to one unit
+        cell)."""
+        from .pyitensor import idmrg
+        if self.gs_method == "idmrg":
+            cell, n_cell = idmrg._correlator_cell(result)
+            W_tiled = [W_bulk[k % self.n_uc] for k in range(n_cell)]
+            B = idmrg.grow_by_mpo(W_tiled, cell, n_cell)
+            # one physical site per tensor
+            return B, [b.array for b in B], cell, self.n_uc / n_cell
+        from .pyitensor import vumps
+        W_arr = vumps._group_automaton(W_bulk, self.n_uc)
+        Lw, _d, _d2, Rw = W_arr.shape
+        La, d_g, Ra = result.AL.shape
+        B = [np.einsum('lsor,msn->lmorn', W_arr, result.AL).reshape(
+            Lw * La, d_g, Rw * Ra)]
+        return B, B, [result.AL], 1          # the tensor is the whole cell
+
     def _cell_norm(self, result, W_bulk, opnorm):
         """(<psi|W^dag W|psi>, <psi|psi>) per unit cell for the stored
         state and the periodic MPO `W_bulk`: the dominant eigenvalues of
@@ -2589,23 +2615,8 @@ class Infinite_Many_Body_Chain:
         ValueError here rather than reaching the eigensolver's own
         degeneracy check with an all-zero transfer matrix."""
         from .pyitensor import idmrg
-        if self.gs_method == "idmrg":
-            cell, n_cell = idmrg._correlator_cell(result)
-            W_tiled = [W_bulk[k % self.n_uc] for k in range(n_cell)]
-            B = idmrg.grow_by_mpo(W_tiled, cell, n_cell)
-            arrays = [b.array for b in B]
-            power = self.n_uc / n_cell      # one physical site per tensor
-        else:
-            from .pyitensor import vumps
-            n_cell = 1
-            power = 1                       # the tensor is the whole unit cell
-            cell = [result.AL]
-            W_arr = vumps._group_automaton(W_bulk, self.n_uc)
-            Lw, _d, _d2, Rw = W_arr.shape
-            La, d_g, Ra = result.AL.shape
-            arrays = [np.einsum('lsor,msn->lmorn', W_arr, result.AL).reshape(
-                Lw * La, d_g, Rw * Ra)]
-            B = arrays
+        B, arrays, cell, power = self._grown_cell(result, W_bulk)
+        n_cell = len(cell)
         if max(np.max(np.abs(a)) for a in arrays) <= 1e-14 * opnorm:
             raise ValueError(
                 "apply_operator: the operator annihilates the stored state "
@@ -2678,14 +2689,20 @@ class Infinite_Many_Body_Chain:
         if maxdim is None:
             maxdim = self.maxm
         if len(self._state_branches("apply_operator")) > 1:
-            new, eta = self._apply_to_parts(W_bulk, opnorm, cutoff, maxdim)
+            parts, eta = self._apply_to_parts(W_bulk, opnorm, cutoff, maxdim)
+            new = self._joined_state(parts)
             new.eta = eta
-            return self._derived_chain(new, "apply_operator")
+            return self._derived_chain(new, "apply_operator", parts)
         # The per-unit-cell squared norm of W|psi>, measured before the
         # operator is applied: the state handed to apply_mpo must come out
         # normalized (see _cell_norm), so the operator is divided by its
         # square root, and its ratio to the state's own norm is what
         # `.eta` reports.
+        parts, eta = self._apply_into_parts(result, W_bulk, opnorm)
+        if parts is not None:
+            new = self._joined_state(parts)
+            new.eta = eta
+            return self._derived_chain(new, "apply_operator", parts)
         norm_w, norm_self = self._cell_norm(result, W_bulk, opnorm)
         eta = norm_w / norm_self
         W_bulk[0] = ITensor(W_bulk[0].inds, W_bulk[0].array / np.sqrt(norm_w))
@@ -2952,6 +2969,8 @@ class Infinite_Many_Body_Chain:
         which is what a sum or an operator needs."""
         from .pyitensor import branches
         parts = self._state_parts(caller)
+        if "tensors" in self._branches:
+            return self._branches["tensors"]
         if self.gs_method == "idmrg":
             # the basis where the density matrix of the outer bond is
             # diagonal, which the Schmidt values of a PeriodicMPS assume
@@ -2973,25 +2992,34 @@ class Infinite_Many_Body_Chain:
     def _superposition(self, other, w):
         """`summps` of two states of the same norm: the block-diagonal state
         that holds the ordered states of both chains."""
+        from .pyitensor import branches
         parts = [(x * part[0],) + part[1:]
                  for x, chain in zip(w, (self, other)) if x > 0
                  for part in chain._branch_tensors("summps")]
-        return self._derived_chain(self._joined_state(parts), "summps")
+        parts = self._joined_parts(parts, branches.SAME_IN_A_SUM)
+        return self._derived_chain(self._joined_state(parts), "summps", parts)
 
     def _branch_state(self, cell, tensors):
         """One part of `_branch_tensors` as the state that the kernels of
         pyitensor.idmrg and pyitensor.vumps take."""
-        return self._joined_state([(1.0, cell, tensors)], arrays=True)
+        from .pyitensor import branches
+        return self._joined_state([(1.0, branches.normalized(cell), tensors)],
+                                  arrays=True)
+
+    def _joined_parts(self, parts, same):
+        """`parts`, a list like that of `_branch_tensors`, with those that are
+        one state (pyitensor.branches.same_state) taken once."""
+        from .pyitensor import branches
+        parts = [(p, branches.normalized(c), t) for p, c, t in parts]
+        return branches.merge(
+            parts, self._cell_parities(len(parts[0][1].tensors)), same)
 
     def _joined_state(self, parts, arrays=False):
-        """The block-diagonal state of `parts`, a list like that of
-        `_branch_tensors` (pyitensor.branches), with the parts that are one
-        state taken once. A PeriodicMPS, or a UniformMPS, as a _V3Uniform on
-        v3 unless `arrays`."""
+        """The block-diagonal state of `parts`, as `_joined_parts` gives them.
+        A PeriodicMPS, or a UniformMPS, as a _V3Uniform on v3 unless
+        `arrays`."""
         from .pyitensor import branches, idmrg, vumps
         sites_uc = self._pyitensor_sites()
-        parts = branches.merge(
-            parts, self._cell_parities(len(parts[0][1].tensors)))
         if self.gs_method == "idmrg":
             from .pyitensor.index import Index
             from .pyitensor.tensor import ITensor
@@ -3016,8 +3044,45 @@ class Infinite_Many_Body_Chain:
                 sites_uc, self.n_uc, D, d_g, AL, AR, C,
                 np.tensordot(AL, C, axes=([2], [0])), 1.0)
 
+    def _apply_into_parts(self, result, W_bulk, opnorm):
+        """(parts, eta) of `apply_operator` when W|psi> is a superposition of
+        ordered states although |psi> is none, and (None, None) otherwise: the
+        projector Sz^2 on every site of an AKLT chain leaves its two Neel
+        states. Their norms are equal up to the error of the solve, which would
+        otherwise choose one of them."""
+        from .pyitensor import branches, idmrg
+        _B, grown, cell, power = self._grown_cell(result, W_bulk)
+        done = None
+        if max(np.max(np.abs(a)) for a in grown) > 1e-14 * opnorm:
+            done = branches.canonical_sum(
+                grown, self._grown_rho(result, grown[0].shape[0]))
+        if done is None:
+            return None, None
+        eta, whole = done
+        own = _transfer_spectral_radius(idmrg._transfer_chain(cell, len(cell)))
+        parts = []
+        for p, c, _Q in branches.split(whole, branches.TIE_OF_NORMS):
+            tensors = None
+            if self.gs_method == "vumps":
+                AL, AR, C = branches.translates(c.tensors, np.diag(
+                    np.sqrt(np.maximum(np.diag(c.rho).real, 0.0))))
+                tensors = AL, AR, C
+            parts.append((p, c, tensors))
+        parts = self._joined_parts(parts, branches.SAME_IN_A_SUM)
+        return parts, (eta / own) ** power
+
+    def _grown_rho(self, result, dim):
+        """The density matrix of the outer bond of the state, on the bond of a
+        cell grown by an operator to the dimension `dim`"""
+        if self.gs_method == "vumps":
+            C = np.asarray(result.C)
+            rho = C @ C.conj().T
+        else:
+            rho = self._state_cell("apply_operator").rho
+        return np.kron(np.eye(dim // len(rho)), rho)
+
     def _apply_to_parts(self, W_bulk, opnorm, cutoff, maxdim):
-        """(state, eta) of `apply_operator` on a superposition of ordered
+        """(parts, eta) of `apply_operator` on a superposition of ordered
         states. No local operator joins them, so the operator acts on each
         one, and each one gets its own norm. In an infinite chain a state of
         smaller norm per cell has no weight against the others."""
@@ -3051,7 +3116,7 @@ class Infinite_Many_Body_Chain:
                 C = np.asarray(new.C) / np.linalg.norm(new.C)
                 parts.append((p, branches.Cell([new.AL], C @ C.conj().T),
                               (new.AL, new.AR, C)))
-        return self._joined_state(parts), eta
+        return self._joined_parts(parts, branches.SAME_IN_A_SUM), eta
 
     def _get_excitation_environment(self):
         """Lazily build (or reuse) the pyitensor.idmrg_excitations.
