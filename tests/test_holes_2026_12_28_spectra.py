@@ -291,6 +291,16 @@ def test_tunneling_spectra_of_a_lossy_chain_are_refused(kw):
         c.get_kondo_spectrum(EV, T=0.5, order=2, **kw, **KW)
 
 
+def test_esr_of_a_lossy_chain_and_of_one_sector_is_refused():
+    """The relaxation goes through spin flips, so one sector alone has no
+    steady state"""
+    kw = dict(tip=[0.3, 0, 1], f_ref=15., mode="ED")
+    with pytest.raises(NotImplementedError):
+        _spin_chain(3, 0.3j)[0].get_esr_spectrum(np.array([10., 20.]), **kw)
+    with pytest.raises(ValueError, match="steady state"):
+        _heisenberg(3, 0).get_esr_spectrum(np.array([10., 20.]), **kw)
+
+
 @pytest.mark.parametrize("version", BACKENDS)
 @pytest.mark.parametrize("order", [2, 3])
 def test_one_member_of_a_triplet(version, order):
@@ -300,6 +310,9 @@ def test_one_member_of_a_triplet(version, order):
     c = _heisenberg(version, 2)
     y = c.get_kondo_spectrum(EV, T=0., order=order, mode="DMRG", **KW)[1]
     ed = _heisenberg(3, 2).get_kondo_spectrum(EV, T=0., order=order, **KW)[1]
+    assert y == pytest.approx(ed, rel=1e-6)
+    y = _heisenberg(3, 2).get_kondo_spectrum(EV, T=0., order=order,
+                                             submode="KRYLOV", **KW)[1]
     assert y == pytest.approx(ed, rel=1e-6)
     if order == 3: return
     X, Y, Z = _spins(4)
