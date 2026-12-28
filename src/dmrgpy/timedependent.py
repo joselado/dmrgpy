@@ -1332,6 +1332,15 @@ class _NormLoss(object):
         """h in step k"""
         return symbolic(self.h((k+0.5)*self.dt)) if self.driven else self.h
 
+    def all(self):
+        """The different h of the steps"""
+        return [self.at(k) for k in range(len(self.seen)-1 if self.driven
+                                          else 1)]
+
+    def leak(self,first,last):
+        """The amplitude of the last state outside of the sector of the first"""
+        return _charges(self.chain,self.all(),first,last)[1]
+
     def part(self,h):
         """G of h"""
         return (np.sign(self.dt)*-0.5j*(h-h.get_dagger())).simplify()
@@ -1369,8 +1378,8 @@ class _NormLoss(object):
         chain with a fixed number of particles"""
         tops,means = np.array(self.seen[:-1]).reshape(-1,2).T
         if handles:
-            hs = [self.at(k) for k in range(len(tops) if self.driven else 1)]
-            charges = _charges(self.chain,hs,*handles)
+            hs = self.all()
+            charges = _charges(self.chain,hs,*handles)[0]
             if not charges: return None
             # a step without a loss, or with a constant one, has seen (0,0)
             tops = [0. if seen==(0.,0.) else
@@ -1394,30 +1403,31 @@ def _multiple(A,B):
     return r.real if all(abs(A[k]-r*B[k])<=small for k in B) else None
 
 
-def _charges(self,hs,*handles):
-    """{name: value} of the charges that every h of hs conserves and that have
-    one and the same value in all the states. The truncation can leave the
-    sector where two Schmidt values are equal, and a loss makes that part grow,
-    so the value of a state counts when the others have a weight below
-    AMPLIFIED_TOL**2"""
+def _charges(self,hs,first,last):
+    """({name: value}, leak): the charges that every h of hs conserves and that
+    have one and the same value in both states, and the amplitude of the last
+    state outside of the sector of the first one. The truncation, or rounding,
+    can leave the sector where two Schmidt values are equal, and a loss makes
+    that part grow, so the value of a state counts when the others have a weight
+    below AMPLIFIED_TOL**2"""
     from .imaginarytime import _sector_weights
     from .mpsinterop import in_sector_storage
     from .mps import MPS
     from .multioperatortk.charge import conserved_qn_names
-    names,out = None,{}
+    names,out,leak = None,{},0.
     for h in hs: names = conserved_qn_names(self,h,names)
-    states = [MPS(self,cpp_handle=handle) for handle in handles]
+    first,last = [MPS(self,cpp_handle=x) for x in (first,last)]
+    if in_sector_storage(first): # both stay in the sector of the chain
+        return {k:v for k,v in self.conserved_sector.items() if k in names},0.
     for name in names or ():
-        found = set()
-        for x in states:
-            if in_sector_storage(x):
-                found.add((self.conserved_sector or {}).get(name))
-                continue
-            weights = _sector_weights(self,x,name)
-            q = max(weights,key=weights.get)
-            found.add(q if 1.-weights[q] < AMPLIFIED_TOL**2 else None)
-        if len(found)==1 and None not in found: out[name] = found.pop()
-    return out
+        weights = _sector_weights(self,first,name)
+        q = max(weights,key=weights.get)
+        if not 1.-weights[q] < AMPLIFIED_TOL**2: continue
+        outside = sum(w for p,w in _sector_weights(self,last,name).items()
+                      if p!=q)
+        leak = max(leak,float(np.sqrt(outside)))
+        if outside < AMPLIFIED_TOL**2: out[name] = q
+    return out,leak
 
 
 def _largest_in_sector(self,G,charges):
@@ -1509,10 +1519,12 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
         if not full and bond(wf,final) < self.maxm:
             small,large = sorted((max(cutoff,floor),max(self.cutoff,floor)))
             # a run at the large cutoff that is all wrong shows that the bound
-            # is reached
+            # is reached. Rounding does not fall with the cutoff: of its part the
+            # two runs tell no more than their distance
             moved = (min(1.,np.sqrt(small)*growth) if moved > 0.3
-                     else moved*np.sqrt(small/large))
-        return values,last,moved
+                     else max(moved*np.sqrt(small/large),
+                              min(moved,np.sqrt(AMPLIFIED_CUTOFF)*growth)))
+        return values,last,max(moved,loss.leak(wf,last))
     finally:
         self.maxm,self.cutoff = maxm,cutoff
         session.set_sweep_params(maxm,self.nsweeps,cutoff,self.noise)

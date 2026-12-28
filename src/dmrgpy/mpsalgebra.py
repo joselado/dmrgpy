@@ -256,7 +256,7 @@ def exponentials_with_loss(self,h,wf,dt=1.0,nt0=None,band=None):
             """The exponent of the largest growth, over the run, inside of the
             charge sector of the first and the last state when they are given
             (timedependent._NormLoss)"""
-            charges = _charges(chain,[h],*handles) if handles else {}
+            charges = _charges(chain,[h],*handles)[0] if handles else {}
             if handles and not charges: return None
             n,out = [norm(x) for x in [wf]+self.states],0.
             for dt,a,b in zip(dts,n,n[1:]):
@@ -266,6 +266,7 @@ def exponentials_with_loss(self,h,wf,dt=1.0,nt0=None,band=None):
                 if top is None: return None
                 out += max(0.,top+np.log(a/b))
             return out
+        def leak(self,first,last): return _charges(chain,[h],first,last)[1]
     loss = Loss()
     def run(before,handle):
         out,x = [],wf

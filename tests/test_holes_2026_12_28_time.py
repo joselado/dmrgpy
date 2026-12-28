@@ -303,3 +303,21 @@ def test_metts_of_bosons_with_many_levels():
     p = np.exp(e[0] - e)
     exact = np.trace((u*(p/np.sum(p))) @ u.conj().T @ O)
     assert err < .3 and abs(mean - exact) < 4*err + .01
+
+
+def test_a_run_that_leaves_its_sector_warns():
+    """The rounding in the states with the largest Sz grows by e^45 against a
+    singlet, and no cutoff keeps it small"""
+    n = 6
+    c, h = _spins(3, n)
+    start = sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz) for i in range(n-1))
+    c.set_hamiltonian(start)
+    lossy = h - 3j*sum(c.Sz)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        out, info = timedependent.evolve_and_measure(c, operator=c.Sz[2]*c.Sz[3],
+                h=lossy, nt=51, dt=.1, info=True)[1:]
+    m0, mh, O = _dense(c, start, h, c.Sz[2]*c.Sz[3])
+    psi = expm(-5j*mh)@np.linalg.eigh(m0)[1][:, 0]
+    off = abs(out[-1] - np.vdot(psi, O@psi))
+    assert off < 1e-2 or (w and info["truncation_error"] > off)
