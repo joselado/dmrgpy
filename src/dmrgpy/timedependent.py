@@ -1294,7 +1294,8 @@ def _check_evolution(self,h,start,final,nt,dt,caller,scan=None,grown=0.):
         parts.append("the truncations by about %.1g, which grows since the "
                 "loss in h takes the norm of the state away, and which a "
                 "larger maxm (now %s), a smaller cutoff (now %.0e) or a "
-                "shorter time reduces"%(grown,self.maxm,self.cutoff))
+                "shorter time reduces, or set_conserved_sector when h "
+                "conserves a charge"%(grown,self.maxm,self.cutoff))
     if parts:
         import warnings
         from .taskdmrg import _caller_stacklevel
