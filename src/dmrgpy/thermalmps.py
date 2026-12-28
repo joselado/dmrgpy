@@ -746,10 +746,11 @@ def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
         raise capabilities.REFUSAL("evolution_DC: T>0 on DMRG takes sums of "
                                    "operators, not an MPO")
     if not sectorpair.hermitian_beyond(self):
-        if self.itensor_version not in (3, "python"):
+        if self.itensor_version == 2:
             raise capabilities.REFUSAL(
                 "evolution_DC: a non-Hermitian Hamiltonian needs "
-                "itensor_version=3 or \"python\", or mode=\"ED\"")
+                "itensor_version=3, \"python\" or \"julia_live\", or "
+                "mode=\"ED\"")
         if kwargs:
             raise TypeError("evolution_DC: unknown keyword(s) %s for a "
                             "non-Hermitian Hamiltonian at T>0"

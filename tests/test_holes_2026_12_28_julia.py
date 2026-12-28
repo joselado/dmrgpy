@@ -84,3 +84,18 @@ def quench(c, **kwargs):
     ref = timedependent.evolve_and_measure(c, mode="ED", **kwargs)[1]
     assert np.shape(y) == np.shape(ref)
     return np.max(np.abs(y - ref)), info
+
+
+@JL
+def test_thermal_dynamics_of_a_non_hermitian_chain(backend):
+    """A quench and a correlator from exp(-H/T), against ED"""
+    c = heisenberg(backend, 4)
+    h = c.hamiltonian + 0.3j*c.Sz[1] + 0.2*c.Sx[0]*c.Sy[1] + 0.2*c.Sz[0]
+    c.set_hamiltonian(h)
+    kw = dict(T=0.7, nt=5, dt=0.1)
+    q = dict(operator=c.Sz[0], h=h + 0.4*c.Sx[1], **kw)
+    p = dict(name=(c.Sx[0], c.Sy[1]), **kw)
+    for f, k in ((timedependent.evolve_and_measure, q),
+                 (timedependent.evolution_DC, p)):
+        y, ref = f(c, **k)[1], f(c, mode="ED", **k)[1]
+        assert np.max(np.abs(y - ref)) < 1e-6 < np.max(np.abs(ref))
