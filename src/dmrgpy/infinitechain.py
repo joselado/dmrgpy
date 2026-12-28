@@ -4043,7 +4043,7 @@ class Infinite_Many_Body_Chain:
         in practice. A signal that comes back from an edge is warned, and so
         is one that leaves `x_values` (`idmrg_window.cone_errors`). `dt`/`nt`:
         TDVP time step and step count. The default `nt` gives the total time
-        6/`delta`, and a time shorter than about 3/`delta` is
+        6/`delta` (200 steps at `delta`=0), and a time shorter than about 3/`delta` is
         warned. The window has to hold the light cone of this time, so the
         cost grows as 1/`delta`^2; `maxdim`/`cutoff`/`niter`: TDVP
         truncation/Krylov-dimension controls (see
@@ -4074,7 +4074,8 @@ class Infinite_Many_Body_Chain:
         held = self._sites_with("td_dynamical_correlator", opname_i)
         self._require_site_operator("td_dynamical_correlator", opname_j, p_i)
         if nt is None:
-            nt = int(np.ceil(6.0 / kwargs.get("delta", 5e-2) / dt))
+            delta = kwargs.get("delta", 5e-2)
+            nt = int(np.ceil(6.0 / delta / dt)) if delta > 0 else 200
         if T < 0:
             raise ValueError("td_dynamical_correlator: T must be >= 0")
         twin = (self._ordered_twin("td_dynamical_correlator")

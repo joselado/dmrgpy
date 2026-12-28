@@ -405,3 +405,18 @@ def test_maxdim_of_an_operator_that_leaves_two_states():
     assert np.sum(neel.get_entanglement_spectrum() > 1e-14) == 6
     with pytest.raises(RuntimeError):
         ic.apply_operator(P, maxdim=2)
+
+
+def test_window_without_a_damping():
+    """At delta=0 the transform is the plain sum over the 200 default steps: a
+    spin flip of energy h in a field gives |sum_t exp(i (w-h) t)| dt / (4 pi)."""
+    ic = _chain([2], [(-1.5, [("Sz", 0)])], "python", 2)
+    es = np.array([0.7, 1.0, 1.4])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        S = ic.td_dynamical_correlator("Sx", 0, "Sx", 4, dt=0.1, ks=[0.0],
+                                       es=es, delta=0.0, maxdim=4)[2]
+    t = 0.1 * np.arange(200)
+    exact = np.abs(np.exp(1j * np.outer(es - 1.5, t)).sum(1)) * 0.1 / (4 * np.pi)
+    # the first and the last time can count by one half, 4e-3 each
+    assert np.abs(S[0]) == pytest.approx(exact, abs=8e-3)
