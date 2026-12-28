@@ -437,3 +437,30 @@ def test_sum_over_the_lowest_states_that_leaves_out_lines(version, T):
         error = np.max(np.abs(y - ref(es)))/np.max(np.abs(ref(es)))
         assert (error > 0.03) == bad
         assert any("raise nex" in str(x.message).lower() for x in w) == bad
+
+
+@pytest.mark.parametrize("version", ["ED", 3])
+@pytest.mark.parametrize("T", [0., 0.15])
+def test_zero_correlator_of_the_lowest_states(version, T):
+    """<S^z S^x> is zero when S^z is conserved, and no nex changes it"""
+    c = _spin_chain(3, 0., n=4)[0]
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        y = c.get_dynamical_correlator(
+            name=(c.Sz[0], c.Sx[1]), es=ES, delta=0.1, submode="EX", nex=6,
+            mode="ED" if version == "ED" else "DMRG", **(dict(T=T) if T else {}))[1]
+    assert np.max(np.abs(y)) < 1e-4
+    assert not any("curve" in str(x.message) for x in w)
+
+
+def test_lowest_levels_of_a_lossy_chain_that_leave_out_lines():
+    """The same warning for a non-Hermitian H on ED"""
+    c, h, (X, Y, Z), _ = _spin_chain(3, 0.2j)
+    kw = dict(name=(c.Sz[0], c.Sz[0]), delta=0.3, mode="ED", submode="EX")
+    ref = _density(h, Z[0], Z[0], ES, 0.3)
+    for nex, bad in ((5, True), (16, False)):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            y = c.get_dynamical_correlator(es=ES, nex=nex, **kw)[1]
+        assert (np.max(np.abs(y - ref)) > 0.03*np.max(np.abs(ref))) == bad
+        assert any("raise nex" in str(x.message) for x in w) == bad
