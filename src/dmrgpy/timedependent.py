@@ -1261,17 +1261,18 @@ def evolution_errors(self,h,start,final,nt,dt,scan=None):
 EXACT_EVOLUTION = {"step_error":0.,"truncation_error":0.,"converged":True}
 
 
-def _check_evolution(self,h,start,final,nt,dt,caller,scan=None):
+def _check_evolution(self,h,start,final,nt,dt,caller,scan=None,grown=0.):
     """The certificate of an evolution of nt steps, evolution_errors as a dict
     {"step_error","truncation_error","converged"}, with a warning that names
     dt or maxm when one is above STEP_TOL, DRIVE_TOL or TRUNCATION_TOL. The
     step error is the one of the integrator plus the one of the midpoint rule
-    under an h(t)."""
+    under an h(t). grown is the error of _evolve_with_loss, a part of the
+    truncation error."""
     if int(nt) < 2 or dt==0: step,drive,cut = 0.,0.,0.
     else: step,drive,cut = evolution_errors(self,h,start,final,nt,dt,scan)
-    info = {"step_error":step+drive,"truncation_error":cut,
+    info = {"step_error":step+drive,"truncation_error":max(cut,grown),
             "converged":bool(step <= STEP_TOL and drive <= DRIVE_TOL
-                             and cut <= TRUNCATION_TOL)}
+                             and max(cut,grown) <= TRUNCATION_TOL)}
     parts = []
     # the steps of "MPO" have their own warning, _check_taylor_drift
     if drive > DRIVE_TOL or step > STEP_TOL and self.tevol_method!="MPO":
@@ -1280,6 +1281,11 @@ def _check_evolution(self,h,start,final,nt,dt,caller,scan=None):
     if cut > TRUNCATION_TOL:
         parts.append("the bond dimension maxm=%s by about %.1g, which a "
                 "larger maxm reduces"%(self.maxm,cut))
+    if grown > TRUNCATION_TOL:
+        parts.append("the truncations by about %.1g, which grows since the "
+                "loss in h takes the norm of the state away, and which a "
+                "larger maxm (now %s), a smaller cutoff (now %.0e) or a "
+                "shorter time reduces"%(grown,self.maxm,self.cutoff))
     if parts:
         import warnings
         from .taskdmrg import _caller_stacklevel
@@ -1287,6 +1293,115 @@ def _check_evolution(self,h,start,final,nt,dt,caller,scan=None):
                 "%s"%(caller,", and by the one of ".join(parts)),
                 RuntimeWarning,stacklevel=_caller_stacklevel())
     return info
+
+
+# An evolution under a non-Hermitian h keeps the norm of the state, so where the
+# exact norm falls, what a truncation dropped can grow against the state by the
+# same factor. A run where the growth times the square root of the cutoff is
+# above AMPLIFIED_TOL is done again at the cutoff that takes it to
+# AMPLIFIED_GOAL, down to AMPLIFIED_CUTOFF, where rounding takes over
+AMPLIFIED_TOL,AMPLIFIED_GOAL,AMPLIFIED_CUTOFF = 1e-4,1e-6,1e-30
+
+
+class _NormLoss(object):
+    """How much a part of the state can grow against the state in an evolution
+    under a non-Hermitian h, a sum of operators or a function of the time. With
+    G = (h - h^dagger)/2i, for steps back in time minus this, the exact norm
+    goes as the exponential of the integral of <G>, and no state grows faster
+    than with the largest eigenvalue of G. A loss that takes the same from every state of a sector counts too,
+    although nothing grows there, so growth() is a bound and not an error."""
+    def __init__(self,chain,h,dt):
+        self.chain,self.h,self.dt = chain,h,dt
+        self.driven = driven_hamiltonian(h)
+        self.kept = None # (G, its reader, its largest eigenvalue)
+        self.start()
+
+    def start(self):
+        self.rates = [] # the largest eigenvalue of G minus <G> at each step
+
+    def operator(self,t):
+        """(reader of G at the time t, its largest eigenvalue), None when h is
+        Hermitian"""
+        h = symbolic(self.h(t)) if self.driven else self.h
+        if multioperator.isnumber(h): return None
+        G = (np.sign(self.dt)*-0.5j*(h-h.get_dagger())).simplify()
+        if self.kept is None or not (G-self.kept[0]).simplify().is_zero():
+            from .groundstate import coefficient_scale
+            if coefficient_scale(G)[0]==0.: return None # none, or a number
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                top = -float(np.real(self.chain.lowest_eigenvalue(-1*G)))
+            self.kept = G,_reader(self.chain,[G]),top
+        return self.kept[1:]
+
+    def read(self,handle):
+        """Take <G> before a step"""
+        op = self.operator((len(self.rates)+0.5)*self.dt)
+        if op is None: return self.rates.append(0.)
+        n = _mps_norm(self.chain._session,handle)
+        self.rates.append(max(0.,op[1]-op[0](handle)[0].real/n**2))
+
+    def growth(self):
+        """The exponent of the largest growth, over the run"""
+        return abs(self.dt)*float(np.sum(self.rates[:-1]))
+
+
+def _finer_ground_state(self):
+    """The ground state of the chain by sweeps from the one it has, at the
+    present maxm and cutoff, with the chain left as it is"""
+    from . import mpsinterop
+    out = self.clone()
+    out.set_initial_wf_guess(mpsinterop.native(out,self.wf0))
+    return mpsinterop.native(self,out.get_gs())
+
+
+def _evolve_with_loss(self,loss,run,wf,ground):
+    """run(before,wf) -> (values, final wf) under a non-Hermitian h, before(wf)
+    being called before each step, and the certificate of what the truncations
+    grow to, zero where that is small. The run is repeated at a lower cutoff
+    when it is not, and the change of the state tells the error of the first
+    one: it falls as the square root of the cutoff, unless the bonds are full.
+    The second run then takes WIDE_BOND*maxm. A cutoff that is that small
+    already is compared with a larger one, and the first run is returned. What
+    the truncation dropped from the start grows too: when that is made of the
+    ground state of the chain, ground() gives a better one for the second
+    run."""
+    session = self._session
+    values,last = run(loss.read,wf)
+    growth = np.exp(min(loss.growth(),300.))
+    grown = np.sqrt(self.cutoff)*growth
+    if not grown > AMPLIFIED_TOL: return values,last,0.
+    maxm,cutoff = self.maxm,self.cutoff
+    def is_full(*states):
+        return max([np.shape(a)[2] for psi in states
+                    for a in session.mps_site_arrays(psi)[:-1]],
+                   default=1) >= maxm
+    full = is_full(wf,last)
+    low = min(cutoff,max(AMPLIFIED_CUTOFF,cutoff*(AMPLIFIED_GOAL/grown)**2))
+    lower = low < 1e-2*cutoff
+    try:
+        self.cutoff = low if lower or full else 1e4*cutoff
+        if full: self.maxm = int(np.ceil(WIDE_BOND*maxm))
+        session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
+        loss.start()
+        if ground:
+            wf = ground()
+            session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+                                     self.noise)
+        other,final = run(loss.read,wf)
+        moved = _distance(session,last,final)
+        if lower or full: values,last = other,final
+        if not full and not is_full(final):
+            small,large = sorted((cutoff,self.cutoff))
+            # a run at the large cutoff that is all wrong shows that the bound
+            # is reached
+            moved = (min(1.,np.sqrt(small)*growth) if moved > 0.3
+                     else moved*np.sqrt(small/large))
+        return values,last,moved
+    finally:
+        self.maxm,self.cutoff = maxm,cutoff
+        session.set_sweep_params(maxm,self.nsweeps,cutoff,self.noise)
 
 
 def driven_hamiltonian(h):
@@ -1353,7 +1468,7 @@ def _evolve_driven(self,h,wf,nt,dt,read,keep={}):
 
 @without_cbe_in_a_sector
 def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
-        dt=1e-2,wf=None,return_wf=False,info=False):
+        dt=1e-2,wf=None,return_wf=False,info=False,start=None):
     """
     Real-time evolution + measurement via the in-process pybind11
     extension.
@@ -1401,6 +1516,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     time and reads the state between the steps (_stepwise()); julia_live
     takes one evolution per operator.
 
+    start= is an operator applied to the ground state (evolution_ABA), when
+    wf= is not given.
+
     There is no **kwargs: it used to take one that nothing read, so a
     misspelled keyword (DT=0.2) ran silently at the defaults, dt=1e-2
     (2026-09-24c audit, finding 15), where mode="ED" raises.
@@ -1437,8 +1555,12 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if h is None: h = self.hamiltonian # Hamiltonian
     driven = driven_hamiltonian(h)
     if not driven: h = symbolic(h)
-    if many: # the session loops measure the identity, and read() the list
-        names = list(operator)
+    # an h(t) is looked at in every step
+    loss = _NormLoss(self,h,dt) if (self.itensor_version in (3,"python")
+            and (driven or not self.is_hermitian(h))) else None
+    if many or loss is not None:
+        # the session loops measure the identity, and read() the operators
+        names = list(operator) if many else [operator]
         read = _reader(self,[multioperator.obj2MO(symbolic(O))
                              for O in names])
         operator = multioperator.identity()
@@ -1446,8 +1568,11 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     # the chain's ground state, solved if needed, as evolution_ABA does;
     # self.wf0 was None on a chain never solved (or just after
     # set_hamiltonian), and the session then failed with AttributeError
-    if wf is None: wf = self.get_gs()
-    from .groundstate import send_hamiltonian
+    from .groundstate import send_hamiltonian,state_supplied
+    ground = wf is None and not state_supplied(self)
+    if wf is None:
+        wf = self.get_gs()
+        if start is not None: wf = start*wf
     send_hamiltonian(self) # quench*/evolve_and_measure* start from the
     # session's own get_gs(), which aborts the process if set_hamiltonian
     # was never called -- reachable from a freshly built chain, see
@@ -1467,13 +1592,29 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     scan = None
     if driven:
         if self.itensor_version in (3,"python"): scan = _DriveScan(h,nt,dt)
-        correlator,_wf = _evolve_driven(self,h,wf.cpp_handle,nt,dt,
-                read if many else _reader(self,[operator]),
-                {} if scan is None else scan.keep)
-        if not many: correlator = [x[0] for x in correlator]
+        if loss is None: read = _reader(self,[operator]) if not many else read
+        def run(read,psi):
+            return _evolve_driven(self,h,psi,nt,dt,read,
+                    {} if scan is None else scan.keep)
     else:
-        correlator,_wf = _evolve_session(self,h,wf.cpp_handle,nt,dt,operator,
-                read if many else None,return_wf)
+        def run(read,psi):
+            return _evolve_session(self,h,psi,nt,dt,operator,read,return_wf)
+    grown = 0.
+    if loss is None:
+        correlator,_wf = run(read if many or driven else None,wf.cpp_handle)
+    else:
+        def with_norm(before,psi):
+            def reader(handle):
+                before(handle)
+                return read(handle)
+            return run(reader,psi)
+        def finer():
+            gs = _finer_ground_state(self)
+            return (gs if start is None else start*gs).cpp_handle
+        correlator,_wf,grown = _evolve_with_loss(self,loss,with_norm,
+                                wf.cpp_handle,finer if ground else None)
+    if not many and (driven or loss is not None):
+        correlator = [x[0] for x in correlator]
     # <psi(t)|O|psi(t)> as measured, not conjugated: see the docstring for
     # why evolution_dmrg_DC conjugates and this does not
     cs = np.array(correlator)
@@ -1484,7 +1625,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         out += (mpsmod.MPS(self,cpp_handle=_wf).copy(),)
     if self.itensor_version in (3,"python"):
         check = _check_evolution(self,h,wf.cpp_handle,_wf,nt,dt,
-                                 "real-time evolution",scan)
+                                 "real-time evolution",scan,grown)
         if info: out += (check,)
     elif info: raise NotImplementedError("evolve_and_measure: info=True needs "
             "itensor_version=3 or \"python\", or mode=\"ED\"")
@@ -1550,10 +1691,11 @@ def evolution_ABA(self,A=None,B=None,mode="DMRG",wf=None,nt=1000,dt=1e-2,
         # the copy holds the unit vector, and the result has the norm of wf
         if wf is not None: wf = norm*self.get_gs(mode=mode)
     if mode=="DMRG":
-        if wf is None: wf = self.get_gs() # get ground state
-        wfA = A*wf # apply the operator
-        return evolve_and_measure_dmrg(self,wf=wfA,operator=B,nt=nt,dt=dt,
-                h=h,**kwargs)
+        start = A if wf is None else None
+        if self.itensor_version=="julia_live" and wf is None:
+            wf,start = self.get_gs(),None
+        return evolve_and_measure_dmrg(self,wf=None if wf is None else A*wf,
+                operator=B,nt=nt,dt=dt,h=h,start=start,**kwargs)
     elif mode=="ED":
         edobj = self.get_ED_obj() # get the ED object
         if h is None: h = self.hamiltonian

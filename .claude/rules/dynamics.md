@@ -140,6 +140,13 @@ below.
   found by bisection and gets nodes on both of its sides (`_jump_nodes`)
   (`test_audit_2026_12_27_time.py::test_the_step_error_of_a_drive_inside_the_run`,
   `test_holes_2026_12_28_time.py::test_a_jump_of_the_drive_close_to_the_end_of_a_step`).
+- An evolution under a non-Hermitian h is repeated at a lower `cutoff` when the
+  growth of what a truncation drops, against a state whose norm falls, times the
+  square root of the cutoff is above `AMPLIFIED_TOL`
+  (`timedependent._evolve_with_loss`): averages were 0.48 off with no sign of it.
+  The second run starts from a better ground state, since the start is truncated
+  too. Do NOT warn from the growth alone, which is a bound
+  (`test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`).
 - `timedependent._evolve_driven` adds up the numbers it takes out of h(t),
   <h> before a TDVP step and an h(t) that is a constant, and puts them back as
   the phase of the final state, which `return_wf=True` returns

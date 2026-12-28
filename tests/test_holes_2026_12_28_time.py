@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from dmrgpy import spinchain, timedependent
+from dmrgpy import bosonchain, spinchain, timedependent
 
 VERSIONS = [3, "python"]
 
@@ -44,3 +44,33 @@ def test_a_jump_of_the_drive_close_to_the_end_of_a_step(version):
             assert error < 1e-6 and info["step_error"] < 1e-4
         else:
             assert 1e-4 < error < info["step_error"] < .2
+
+
+def _lossy_bosons(v, g):
+    c = bosonchain.Bosonic_Chain(4, itensor_version=v)
+    h = sum(np.exp(.4j)*c.Adag[i]*c.A[i+1] for i in range(3))
+    x = sum(c.A[i] + c.Adag[i] for i in range(4))
+    h = h + h.get_dagger() + .06*x
+    loss = -1j*g*sum((1 + .1*i)*c.N[i] for i in range(4))
+    start = h + sum(1.3*c.N[i]*c.N[i] - 4.*c.N[i] for i in range(4)) + .3*x
+    return c, start, h + loss, [c.N[1], c.Adag[0]*c.A[1], c.A[2]]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_loss_that_takes_the_state_away(version):
+    """The norm falls by e^-18, and with it the state against what the
+    truncations drop, of the start too: the averages were 0.48 off with no
+    sign of it"""
+    c, start, h, ops = _lossy_bosons(version, 2.)
+    c.set_hamiltonian(start)
+    c.maxm, nt, dt = 64, 41, .05
+    ts, out, info = timedependent.evolve_and_measure(
+        c, operator=ops, h=h, nt=nt, dt=dt, info=True)
+    m0, mh, *mops = _dense(c, start, h, *ops)
+    U, psi, ref = expm(-1j*dt*mh), np.linalg.eigh(m0)[1][:, 0], []
+    for k in range(nt):
+        ref.append([np.vdot(psi, O @ psi) for O in mops])
+        psi = U @ psi
+        psi = psi/np.linalg.norm(psi)
+    assert np.max(np.abs(out - np.array(ref))) < 1e-4
+    assert info["converged"]
