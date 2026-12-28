@@ -145,8 +145,11 @@ below.
   square root of the cutoff is above `AMPLIFIED_TOL`
   (`timedependent._evolve_with_loss`): averages were 0.48 off with no sign of it.
   The second run starts from a better ground state, since the start is truncated
-  too. Do NOT warn from the growth alone, which is a bound
-  (`test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`).
+  too. Do NOT warn from the growth alone, which is a bound, and do NOT read the
+  error from a cheaper run at a larger cutoff: both drop the same weak states,
+  and it gave 6e-6 for 2.8e-4. `exponential` of an h with a loss does the same
+  (`test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`,
+  `::test_exponential_under_a_loss`).
 - A start with a closed bond and few states takes one-site steps after an
   expansion from the first step on (`StartExpansion.thin`). Do NOT wait for
   `START_OPEN_PHASE` there: the two-site steps of the first times alone left 1e-3

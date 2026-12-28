@@ -115,7 +115,7 @@ def exponential(self,h,wf,mode=None,**kwargs):
             # what exponential_dmrg's own Hermiticity check needs
             return exponential_dmrg(self,-1j*h,wf,dt=1j,**kwargs)
         else:
-            return exponential_general(self,h,wf,**kwargs)
+            return _exponential_with_loss(self,h,wf,**kwargs)
     elif mode=="ED":
         return self.get_ED_obj().exponential(h,wf,**kwargs)
     else: raise ValueError("Unrecognized mode "+repr(mode))
@@ -211,6 +211,47 @@ def general_band(self,h):
         lo,hi = _checked_band(band_edges(self,part),scale,const)
         width,mid = width+hi-lo,mid+f*0.5*(lo+hi)
     return width,mid
+
+
+# the error of an MPO application by density matrices on v3, squared
+APPLY_FLOOR = 1e-16
+
+
+def _exponential_with_loss(self,h,wf,**kwargs):
+    """exponential_general of a whole evolution. What the truncations drop can
+    grow as exp(top), top the largest eigenvalue of the Hermitian part of h,
+    against a result of small norm: the run is then repeated at a lower cutoff
+    (timedependent._evolve_with_loss), with a warning when the error stays."""
+    if self.itensor_version not in (3,"python"):
+        return exponential_general(self,h,wf,**kwargs)
+    from .timedependent import _evolve_with_loss, AMPLIFIED_TOL
+    from .multioperatortk.staticoperator import symbolic
+    band = general_band(self,h)
+    G = symbolic(h)
+    G = (0.5*(G+G.get_dagger())).simplify()
+    top = -float(np.real(self.lowest_eigenvalue(-1*G)))
+    norm = lambda x: np.sqrt(abs(x.dot(x)))
+    start = norm(wf)
+    class Loss(object):
+        last,read = None,None
+        def start(self): pass
+        def growth(self):
+            n = norm(self.last)
+            if not (n>0. and start>0.): return 0.
+            return max(0.,top+np.log(start/n))
+    loss = Loss()
+    def run(before,handle):
+        loss.last = exponential_general(self,h,wf,band=band,**kwargs)
+        return loss.last,loss.last.cpp_handle
+    floor = APPLY_FLOOR if self.itensor_version==3 else 0.
+    out,_last,error = _evolve_with_loss(self,loss,run,wf.cpp_handle,None,floor)
+    if error>AMPLIFIED_TOL:
+        import warnings
+        warnings.warn("exponential: the norm of the state falls far below the "
+                "one of the slowest mode of h, and the truncation error grows "
+                "to about %.1e of the state. Lower cutoff or raise maxm, or "
+                "use evolve_and_measure" % error,RuntimeWarning,stacklevel=3)
+    return out
 
 
 def exponential_general(self,h,wf,dt=1.0,nt0=None,band=None):

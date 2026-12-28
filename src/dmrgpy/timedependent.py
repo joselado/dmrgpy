@@ -1365,33 +1365,37 @@ def _finer_ground_state(self):
     return mpsinterop.native(self,out.get_gs())
 
 
-def _evolve_with_loss(self,loss,run,wf,ground):
+def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
     """run(before,wf) -> (values, final wf) under a non-Hermitian h, before(wf)
     being called before each step, and the certificate of what the truncations
     grow to, zero where that is small. The run is repeated at a lower cutoff
     when it is not, and the change of the state tells the error of the first
     one: it falls as the square root of the cutoff, unless the bonds are full.
-    The second run then takes WIDE_BOND*maxm. A cutoff that is that small
+    A run at a larger cutoff costs less and does not tell it, since both drop
+    the same weak states.
+    The second run then takes WIDE_BOND*maxm, and otherwise at most twice the
+    bonds of the first one, which bounds its cost. A cutoff that is that small
     already is compared with a larger one, and the first run is returned. What
     the truncation dropped from the start grows too: when that is made of the
     ground state of the chain, ground() gives a better one for the second
-    run."""
+    run. No cutoff below floor makes a run better."""
     session = self._session
     values,last = run(loss.read,wf)
     growth = np.exp(min(loss.growth(),300.))
     grown = np.sqrt(self.cutoff)*growth
     if not grown > AMPLIFIED_TOL: return values,last,0.
     maxm,cutoff = self.maxm,self.cutoff
-    def is_full(*states):
+    def bond(*states):
         return max([np.shape(a)[2] for psi in states
-                    for a in session.mps_site_arrays(psi)[:-1]],
-                   default=1) >= maxm
-    full = is_full(wf,last)
+                    for a in session.mps_site_arrays(psi)[:-1]],default=1)
+    most = bond(wf,last)
+    full = most >= maxm
     low = min(cutoff,max(AMPLIFIED_CUTOFF,cutoff*(AMPLIFIED_GOAL/grown)**2))
     lower = low < 1e-2*cutoff
     try:
         self.cutoff = low if lower or full else 1e4*cutoff
-        if full: self.maxm = int(np.ceil(WIDE_BOND*maxm))
+        self.maxm = int(np.ceil(WIDE_BOND*maxm)) if full else \
+            min(maxm,max(32,2*most))
         session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
         loss.start()
         if ground:
@@ -1401,8 +1405,8 @@ def _evolve_with_loss(self,loss,run,wf,ground):
         other,final = run(loss.read,wf)
         moved = _distance(session,last,final)
         if lower or full: values,last = other,final
-        if not full and not is_full(final):
-            small,large = sorted((cutoff,self.cutoff))
+        if not full and bond(wf,final) < self.maxm:
+            small,large = sorted((max(cutoff,floor),max(self.cutoff,floor)))
             # a run at the large cutoff that is all wrong shows that the bound
             # is reached
             moved = (min(1.,np.sqrt(small)*growth) if moved > 0.3

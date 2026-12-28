@@ -227,3 +227,20 @@ def test_a_symmetry_that_the_truncation_breaks_is_warned():
     assert abs(np.array(e[1])[-1, 0] - levels[1]) < 1e-3
     with pytest.warns(RuntimeWarning):
         c.evolve_imaginary_time_and_measure([c.hamiltonian], a - b, 300.)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_exponential_under_a_loss(version):
+    """exp(-i t h)|psi> of the same lossy bosons: averages were 0.45 off"""
+    c, start, h, ops = _lossy_bosons(version, 1.)
+    c.set_hamiltonian(start)
+    c.maxm, c.nsweeps, c.cutoff = 64, 20, 1e-20
+    wf = c.get_gs()
+    c.cutoff = 1e-12
+    out = c.exponential(-2j*h, wf)
+    m0, m, *mo = _dense(c, start, h, *ops)
+    psi = expm(-2j*m)@np.linalg.eigh(m0)[1][:, 0]
+    n = np.vdot(psi, psi)
+    assert out.dot(out) == pytest.approx(n, rel=1e-2)
+    for x, y in zip(ops, mo):
+        assert abs(out.dot(x*out)/out.dot(out) - np.vdot(psi, y@psi)/n) < 1e-3
