@@ -131,6 +131,28 @@ def is_diagonal(name):
     return len(name) > 1 and name[0] == "N" and name[1:].isdigit()
 
 
+# The names that raise or lower the state of their site by one, with what
+# they count
+_STEPS = {"C": ("", -1), "Cdag": ("", 1), "A": ("", -1), "Adag": ("", 1),
+          "Cup": ("up", -1), "Cdagup": ("up", 1), "Aup": ("up", -1),
+          "Adagup": ("up", 1), "Cdn": ("dn", -1), "Cdagdn": ("dn", 1),
+          "Adn": ("dn", -1), "Adagdn": ("dn", 1), "S+": ("", 1),
+          "S-": ("", -1), "Sp": ("", 1), "Sm": ("", -1)}
+
+
+def moves_nothing(factors):
+    """True if the product of the factors (name, site) is diagonal in the
+    basis of the sites, with the factors of one site taken together: Cdag C
+    is a density, although neither of the two is diagonal."""
+    steps = {}
+    for name, i in factors:
+        if is_diagonal(name): continue
+        if name not in _STEPS: return False
+        kind, q = _STEPS[name]
+        steps[(i, kind)] = steps.get((i, kind), 0) + q
+    return not any(steps.values())
+
+
 def parity(name):
     """Return 1 for a fermionic name, 0 for a bosonic one, and None when
     the name is not one this module is willing to reorder."""

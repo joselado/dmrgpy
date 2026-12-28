@@ -364,9 +364,9 @@ def moving_scale(self):
 
 
 def _moving_sum(h):
-    from .multioperatortk.canonical import is_diagonal
+    from .multioperatortk.canonical import moves_nothing
     return sum(abs(complex(t[0])) for t in getattr(h,"op",None) or []
-               if not all(is_diagonal(f[0]) for f in t[1:]))
+               if not moves_nothing(t[1:]))
 
 
 def is_stiff(self):
@@ -391,7 +391,7 @@ def _term_norms(self):
     """(diagonal, moving): the sums of the norms of the diagonal terms of H and
     of those that move something, constants left out, each a bound on its part
     of H. None when a name is not one of the site."""
-    from .multioperatortk.canonical import is_diagonal
+    from .multioperatortk.canonical import moves_nothing
     from .multioperatortk.charge import chain_sites
     sites = chain_sites(self)
     norms,out = {},[0.0,0.0]
@@ -404,7 +404,7 @@ def _term_norms(self):
                 if key not in norms:
                     norms[key] = float(np.linalg.norm(key[0].matrix(name),2))
                 w *= norms[key]
-            if not all(is_diagonal(f[0]) for f in t[1:]): out[1] += w
+            if not moves_nothing(t[1:]): out[1] += w
             elif any(f[0]!="Id" for f in t[1:]): out[0] += w
     except (KeyError,IndexError,ValueError,NotImplementedError): return None
     return out
@@ -1650,15 +1650,33 @@ def send_hamiltonian(self):
                 "Pass a MultiOperator instead, or switch backend.")
         self._session.set_hamiltonian_mpo(key[-1])
         h = hamiltonian_terms(self)
-        if h is not None and hasattr(self._session,"set_hamiltonian_scales"):
-            self._session.set_hamiltonian_scales(h.to_terms())
+        if h is not None: _send_scales(self,h.to_terms())
     else:
         self._session.set_hamiltonian(terms)
+        _send_scales(self,terms,sent=True)
     sent = getattr(self,"_session_ham_cache",None)
     if (sent is not None and sent[0] is self._session
             and sent[1][-1]!=key[-1] and _terms_of_state(self) is None):
         self._gs_terms = (self.wf0,sent[1][-1]) # the H of the state stored
     self._session_ham_cache = (self._session,key)
+
+
+def _send_scales(self,terms,sent=False):
+    """Give the session of v3 the scales of H, read from the terms. It takes
+    a term for diagonal when each of its names is, so the ones that move
+    nothing although a name does (Cdag C) go under the name of a density:
+    a charge penalty written with them was not seen, and the energies under
+    P = 1e6 were up to 0.6 off with no warning. sent=True says that the
+    session has read the terms as they are."""
+    from .multioperatortk.canonical import is_diagonal,moves_nothing
+    if not hasattr(self._session,"set_hamiltonian_scales"): return
+    out,renamed = [],False
+    for c,ops in terms:
+        if not all(is_diagonal(o[0]) for o in ops) and moves_nothing(ops):
+            ops = [o if is_diagonal(o[0]) else ("N",o[1]) for o in ops]
+            renamed = True
+        out.append((c,ops))
+    if renamed or not sent: self._session.set_hamiltonian_scales(out)
 
 
 def _terms_of_state(self):

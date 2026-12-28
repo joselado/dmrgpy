@@ -198,6 +198,10 @@ below.
   from `self.hamiltonian`: an H of `toMPO()` was skipped, and its solve in a
   sector stayed in the wrong block
   (`test_holes_2026_12_28_core.py::test_sector_solve_with_the_hamiltonian_as_an_mpo`).
+- Whether a term of H moves something is asked of its factors site by site
+  (`canonical.moves_nothing`), not of each name: Cdag C is a density. The v3
+  session reads names only, so `groundstate._send_scales` renames such a term
+  (`test_holes_2026_12_28_core.py::test_penalty_written_with_creation_and_annihilation`).
 - `rediagonalize` (`algebra/krylov.py`, the purification of `get_excited`) takes
   the overlaps of the states in and the energies relative to the first. Do NOT
   go back to the plain matrix of H: the states are orthogonal to about 1e-6, and

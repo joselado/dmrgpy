@@ -267,3 +267,31 @@ def test_nonhermitian_levels_of_a_small_space(version):
         assert max(np.abs((c.hamiltonian*w).overlap(c.hamiltonian*w)
                           - abs(w.aMb(c.hamiltonian, w))**2).max()
                    for w in ws) < 1e-8
+
+
+def _penalized_fermions(P, unit, L=6):
+    """Random complex hoppings and interactions under P (N - 5/2)^2, with the
+    densities of the penalty written as Cdag C, all times unit. Returns the
+    levels over unit and a function that sets H on a chain"""
+    ham, M, q, _ = _fermions(L, 4, 0.0)
+    levels = np.linalg.eigvalsh(M + P*np.diag((q - 2.5)**2))
+
+    def put(c):
+        Q = sum(c.Cdag[i]*c.C[i] for i in range(L)) - 2.5
+        c.set_hamiltonian(unit*(ham(c) + P*Q*Q))
+        return c
+    return levels, put
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_penalty_written_with_creation_and_annihilation(version):
+    """A density written as Cdag C was taken for a term that moves something,
+    so a penalty of them was not seen: v3 was 0.6 off with no warning"""
+    for mpo in (False, True):
+        e, put = _penalized_fermions(1e6, 1.0)
+        c = put(fermionchain.Fermionic_Chain(6, itensor_version=version))
+        if mpo:
+            c.set_hamiltonian(c.toMPO(c.hamiltonian))
+        assert c.gs_energy() == pytest.approx(e[0], abs=1e-6, rel=0)
+        assert np.sort(c.get_excited(n=3)) == pytest.approx(
+            e[:3], abs=1e-6, rel=0)
