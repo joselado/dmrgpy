@@ -2288,6 +2288,15 @@ class Infinite_Many_Body_Chain:
             self._warn_unconverged_vumps_state("get_correlation_length")
         elif self._cell_is_dimerized():
             self._warn_dimerized_cell("get_correlation_length")
+        elif self.converged is False:
+            warnings.warn(
+                "Infinite chain get_correlation_length: gs_method=\"idmrg\" did "
+                "not converge within maxiter={} at maxm={}, and xi can be far "
+                "off where the energy and the averages are right, since two "
+                "leading eigenvalues of the transfer matrix close to each other "
+                "read as a long xi: raise maxiter, or use "
+                "gs_method=\"vumps\"".format(self.maxiter, self.maxm),
+                RuntimeWarning, stacklevel=2)
         ratio = 0.0
         for _weight, cell, _Q in parts:
             ratio = max(ratio, _transfer_second_eigenvalue(cell.tensors)[1])
