@@ -1612,15 +1612,17 @@ class Infinite_Many_Body_Chain:
         """(<Sx>, <Sy>, <Sz>) on the sites of the unit cell at temperature
         T, an array of shape (3, n_uc), as `Spin_Chain.get_magnetization`
         gives it per site of a finite chain. For spin sites and spinful
-        fermions (site code 1). `vev` one by one, with its warnings."""
-        rows = []
+        fermions (site code 1), and zero on a site without a spin. `vev` one by
+        one, with its warnings."""
+        rows, held = [], self._sites_with("get_magnetization", "Sz")
         for p in range(self.n_uc):
-            if self.site_types[p] == 1: # S+ = c^dag_up c_dn on this site
+            if p not in held:
+                rows.append([0.0] * 3)
+            elif self.site_types[p] == 1: # S+ = c^dag_up c_dn on this site
                 sp = complex(self.vev("S+", p, T=T))
                 rows.append((sp.real, sp.imag,
                              complex(self.vev("Sz", p, T=T)).real))
             else:
-                self._require_site_operator("get_magnetization", "Sz", p)
                 rows.append([complex(self.vev(name, p, T=T)).real
                              for name in ("Sx", "Sy", "Sz")])
         return np.array(rows, dtype=float).T
@@ -1628,12 +1630,13 @@ class Infinite_Many_Body_Chain:
     def get_density(self, T=0.):
         """The number of particles on each site of the unit cell at
         temperature T, summed over the spin on a spinful site: an array of
-        n_uc numbers. Its mean is the filling per site."""
+        n_uc numbers, zero on a site that holds none (a spin). Without such
+        sites its mean is the filling per site."""
         out = []
-        for p in range(self.n_uc):
-            name = "Ntot" if self.site_types[p] == 1 else "N"
-            self._require_site_operator("get_density", name, p)
-            out.append(complex(self.vev(name, p, T=T)).real)
+        names = ["Ntot" if t == 1 else "N" for t in self.site_types]
+        held = self._sites_with("get_density", names)
+        for p, name in enumerate(names):
+            out.append(complex(self.vev(name, p, T=T)).real if p in held else 0.0)
         return np.array(out)
 
     def set_filling(self, filling, T=0., tol=1e-4):
@@ -1816,7 +1819,8 @@ class Infinite_Many_Body_Chain:
 
             S(q) = 1/L sum_ij e^{iq(j-i)} (<A_i^+ A_j> - <A_i^+><A_j>),
 
-        in the ground state or, with T > 0, in the thermal state, for the
+        with i, j over the L sites that have this operator (the electrons of a
+        Kondo lattice for "Cup"), in the ground state or, with T > 0, in the thermal state, for the
         wave vectors `qs` in radians per site (a number gives a number).
         S(q) is real and >= 0. The Bragg peaks of a state with an order are
         in <A_i^+><A_j> and are not part of it. The sites i run over the whole
@@ -1829,8 +1833,7 @@ class Infinite_Many_Body_Chain:
         state: a divergence of a gapless chain (a Fermi step) is rounded at
         q below 1/xi. Both `gs_method`, on "python" and v3."""
         from .pyitensor import itebd
-        for p in range(self.n_uc):
-            self._require_site_operator("get_structure_factor", name, p)
+        self._sites_with("get_structure_factor", name)
         q = np.atleast_1d(np.asarray(qs, dtype=float))
         out, done = np.zeros(len(q)), True
         for weight, state in self._branch_states("get_structure_factor", T):
@@ -1988,8 +1991,11 @@ class Infinite_Many_Body_Chain:
             raise ValueError("get_counting_statistics: n must be a positive "
                              "integer")
         i, sites, projectors = int(i) % self.n_uc, self._pyitensor_sites(), []
+        held = self._sites_with("get_counting_statistics", name)
         for p in range(self.n_uc):
-            self._require_site_operator("get_counting_statistics", name, p)
+            if p not in held:                # it adds nothing to the sum
+                projectors.append([(0.0, np.eye(sites.dim(p + 1)))])
+                continue
             M = np.asarray(sites.site_type(p + 1).matrix(name))
             if itebd.is_fermionic(name) or not np.allclose(M, M.conj().T):
                 raise ValueError("get_counting_statistics: {!r} is not a "

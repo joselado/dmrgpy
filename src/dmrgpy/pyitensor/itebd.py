@@ -1026,12 +1026,18 @@ def structure_factor(state, name, qs):
 
         S(q) = 1/L sum_{ij} e^{i q (j-i)} (<A_i^dagger A_j> - <A_i>^* <A_j>)
 
-    with the Jordan-Wigner string between two fermionic operators. The site i
+    over the L sites that have the operator, with the Jordan-Wigner string between two fermionic operators. The site i
     runs over the whole period of the state, which can be longer than the
     cell. The sum over the distance runs until the correlator has decayed."""
     blocks, n = state.blocks, state.blocks.n
     kinds = [blocks.sites_uc.site_type(p % blocks.n_uc + 1) for p in range(n)]
-    A = [np.asarray(t.matrix(name), dtype=complex) for t in kinds]
+    A, held = [], []
+    for t in kinds:                          # zero on a site without it
+        try:
+            A.append(np.asarray(t.matrix(name), dtype=complex))
+        except (KeyError, ValueError):
+            A.append(np.zeros((len(t.matrix("Id")),) * 2, dtype=complex))
+        held.append(bool(np.any(A[-1])))
     ferm = is_fermionic(name)
     F = [np.asarray(t.matrix("F")) if ferm else None for t in kinds]
     means = [0.0 if ferm else state.expectation(k, [A[k]]) for k in range(n)]
@@ -1039,6 +1045,8 @@ def structure_factor(state, name, qs):
     S, converged = np.zeros(len(qs)), True
     rho = [np.diag(x**2).astype(complex) for x in state.s]
     for p in range(blocks.period):
+        if not held[p]:
+            continue
         adj = A[p].conj().T                  # M[in, out] of the adjoint
         on_site = np.real(state.expectation(p, [A[p] @ adj])
                           - abs(means[p])**2)
@@ -1063,7 +1071,7 @@ def structure_factor(state, name, qs):
                 converged = False
                 break
             x = _push_right(x, state.B[k], M=F[k])
-    return S / blocks.period, converged
+    return S / sum(held[p] for p in range(blocks.period)), converged
 
 
 def counting(state, projectors, first, n):

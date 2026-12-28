@@ -224,7 +224,9 @@ xi = ic.get_correlation_length()       # in sites
 ```
 
 On a fermionic chain `get_density()` gives the number of particles per site
-of the cell. The correlation length $\xi$ is the slowest decay
+of the cell. A cell can hold sites of different kinds, such as the spins and the
+electrons of a Kondo lattice. A site without the operator then counts as zero,
+and a structure factor or a spectral function is per site that has it. The correlation length $\xi$ is the slowest decay
 $e^{-r/\xi}$ of any connected correlator of the state. At a critical point
 both numbers grow with `maxm`, as $S=\frac{c}{6}\ln\xi$ with $c$ the central
 charge, so a few values of `maxm` give $c$. In a gapped phase they converge,
