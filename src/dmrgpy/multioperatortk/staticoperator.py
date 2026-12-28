@@ -309,6 +309,8 @@ class StaticOperator():
             push_sweep_params(self.MBO)
             handle = session_of(self.MBO).apply_pure_operator(A,handle_of(v))
             return state_of(self.MBO,handle).copy()
+        elif getattr(v,"mode",None)=="ED": # an ED state: the exact operator
+            return self.multioperator()*v
         elif isinstance(v,StaticOperator): # input is an MPO
             v = v.on_chain(self.MBO)
             # (A1+c1)(A2+c2): the non-constant part is A1A2+c2A1+c1A2
@@ -413,8 +415,18 @@ class StaticOperator():
             return _sector_norm2(self.MBO,mpo_arrays(self.cpp_handle))
         return _sector_norm2(self.MBO,
                 session_of(self.MBO).mpo_site_arrays(self.cpp_handle))
+    def is_hermitian(self):
+        """As Many_Body_Chain.is_hermitian of the chain it was built on"""
+        return self.MBO.is_hermitian(self)
+    def is_zero(self,**kwargs):
+        """As Many_Body_Chain.is_zero_operator"""
+        return self.MBO.is_zero_operator(self,**kwargs)
+    def lowest_eigenvalue(self,**kwargs):
+        """The lowest eigenvalue, for a Hermitian operator"""
+        return self.MBO.lowest_eigenvalue(self,**kwargs)
     def aMb(self,wf1,wf2):
         from .. import mpsinterop
+        if getattr(wf2,"mode",None)=="ED": return wf1.dot(self*wf2)
         A = self.cpp_handle
         wf1 = mpsinterop.native(self.MBO,wf1)
         wf2 = mpsinterop.native(self.MBO,wf2)

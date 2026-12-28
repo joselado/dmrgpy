@@ -248,6 +248,26 @@ def test_readers_of_a_class_that_has_the_operators(kind, backend):
             np.array(ref), abs=tol)
 
 
+def test_built_operator_on_an_ed_state():
+    """toMPO() on a chain pinned to ED gives an operator that acts on ED
+    states, with the fermion signs of the dense matrices"""
+    c = _chain("fermions", "ED")
+    d, h = Dense(c), _hamiltonian(c)
+    c.set_hamiltonian(h)
+    psi = c.get_gs()
+    w, v = np.linalg.eigh(d(h))
+    ops = [c.C[0], c.C[3]+0.5j*c.Cdag[4], c.C[1]*c.N[2]]
+    M = np.array([[v[:, 0].conj()@d(a).conj().T@d(b)@v[:, 0] for b in ops]
+                  for a in ops])
+    mpos = [c.toMPO(o) for o in ops]
+    got = [[(a*psi).dot(b*psi) for b in mpos] for a in mpos]
+    assert np.array(got) == pytest.approx(M, abs=1e-8)
+    A = c.toMPO(c.Cdag[0]*c.C[4]+c.Cdag[4]*c.C[0])
+    assert psi.aMb(A, psi) == pytest.approx(
+        v[:, 0].conj()@d(c.Cdag[0]*c.C[4]+c.Cdag[4]*c.C[0])@v[:, 0],
+        abs=1e-8)
+
+
 def test_ladder_operators_of_a_spin_chain_on_ed():
     """get_operator("S+",i) and "S-" have an ED matrix, as on DMRG"""
     c = _chain("spins", "ED")
