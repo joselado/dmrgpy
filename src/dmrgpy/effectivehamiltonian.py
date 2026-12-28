@@ -462,6 +462,12 @@ def matrix2vector(m):
     return v
 
 
+# Relative size below which a singular value of the candidate matrices counts
+# as zero. DMRG states are not exact, so a dependent set shows 1e-12 to 1e-10
+# there and not machine precision (2026-12-28).
+RANK_TOL = 1e-6
+
+
 def fit_matrix(h, d, cutoff=1e-4):
     """Fit a matrix with a dictionary of matrices: find real x minimizing
     ||h - sum_i x_i d_i||, and return {key: x_i} for the coefficients
@@ -484,7 +490,7 @@ def fit_matrix(h, d, cutoff=1e-4):
     keys = list(d) # fix an order; dicts preserve insertion order
     D = np.array([matrix2vector(d[key]) for key in keys]).T
     y = matrix2vector(h)
-    x, _, rank, sv = np.linalg.lstsq(D, y, rcond=None)
+    x, _, rank, sv = np.linalg.lstsq(D, y, rcond=RANK_TOL)
     if rank < len(keys):
         raise ValueError(
             "effectivehamiltonian: the %d candidate operators are linearly "
