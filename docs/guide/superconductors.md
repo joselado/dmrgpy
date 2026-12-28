@@ -238,11 +238,13 @@ one mesh. A chain with larger spins on the superconductor is
 `spin_chain_on_metal(2, 5, site=[0], S=["1", "1/2"], Dz=[0.1, 0], Delta=0.02)`.
 `ysr.get_anomalous_spectrum(hc, es)` gives the anomalous part of the same
 vertices, where a pair tunnels. It has a sign on each YSR line.
-`ysr.get_spin_spectrum(hc, es)` and `ysr.get_impurity_thermodynamics(hc, T)` of
+`ysr.get_spin_spectrum(hc, es, keep=500)` and
+`ysr.get_impurity_thermodynamics(hc, T, keep=500)` of
 [Several spins on the metal](spin-chains-metal.md#several-spins-on-the-metal)
-take these chains too. The spin spectrum starts at the lowest excitation that
-keeps the parity, not at the YSR energy. For other
-models, ED of a short chain is the reference.
+take these chains too. A larger `keep` needs much more memory, and
+`info["keep_change"]` of the spectrum says how far it still moves. The spin
+spectrum starts at the lowest excitation that keeps the parity, not at the YSR
+energy. For other models, ED of a short chain is the reference.
 
 ## A ground state of definite parity
 

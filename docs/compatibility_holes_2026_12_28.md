@@ -16,6 +16,13 @@ references of its own. A sweep called every public method on ED, v3 and `"python
 non-Hermitian chains in a sector, on chains in a sector and with complex couplings.
 The full suite was not run, only the tests of the parts that changed.
 
+The sweep ran on master and on the joined tree (184b738c, before the certificate of a
+large penalty and the check of `nsweeps`). Of its lines, 67 that raised or disagreed on
+master are gone, and no new disagreement with ED appeared. The 20 new lines are thermal
+spectra and one spectral function of non-Hermitian chains that reach the time limit of the
+sweep, where master raised at once, and `get_heff` with dependent operators, which every
+solver refuses now.
+
 ## What was filled
 
 | Part | Now runs | Reference |
