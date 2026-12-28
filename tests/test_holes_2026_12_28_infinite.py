@@ -205,6 +205,27 @@ def test_order_with_a_period_of_two_cells(version, wave):
              for i in (0, 1)], axis=0), abs=1e-3)
 
 
+def test_longer_cell_is_tried_only_once(monkeypatch):
+    """A metal at an incommensurate filling does not converge on any cell. The
+    longer cells doubled without an end, up to 256 sites."""
+    solve, cells = infinitechain.Infinite_Many_Body_Chain.gs_energy, []
+
+    def count(self):
+        cells.append(self.n_uc)
+        assert len(cells) < 3
+        return solve(self)
+    monkeypatch.setattr(infinitechain.Infinite_Many_Body_Chain, "gs_energy",
+                        count)
+    t = np.exp(0.3j)
+    ic = _chain([0], [(t, [("Cdag", 0), ("C", 1)]),
+                      (np.conj(t), [("Cdag", 1), ("C", 0)]),
+                      (-0.7, [("N", 0)])], "python", 8)
+    ic.maxiter = 20
+    with pytest.warns(RuntimeWarning):
+        ic.gs_energy()
+    assert cells[0] == 1
+
+
 # -- the correlation length of a state that did not converge ----------------
 
 @pytest.mark.parametrize("version", VERSIONS)

@@ -563,6 +563,7 @@ class Infinite_Many_Body_Chain:
                                       # last temperature, _itebd_thermal
         self._period_twin = None     # the solved chain on a longer cell, see
                                       # _solve_over_the_period
+        self._is_twin = False        # this chain is such a longer cell
         self._excitation_env = None  # pyitensor.idmrg_excitations.
                                       # ExcitationEnvironment, lazily built by
                                       # excitation_energies/excitation_gap and
@@ -958,7 +959,8 @@ class Infinite_Many_Body_Chain:
         self._solve_key = self._solve_settings()
         if self.gs_method == "idmrg" and self.n_uc == 1:
             self._measure_cell_asymmetry()
-        if self.gs_method == "vumps" and not self.converged:
+        if (self.gs_method == "vumps" and not self.converged
+                and not self._is_twin): # a longer cell is tried only once
             self._solve_over_the_period()
         if self._cell_is_dimerized():
             self._warn_dimerized_cell("gs_energy")
@@ -970,6 +972,9 @@ class Infinite_Many_Body_Chain:
     # its energy per site is not higher than this, in units of the largest
     # coefficient of H.
     _SAME_ENERGY = 1e-6
+
+    # No longer cell is tried when its grouped tensor has more entries than this
+    _LARGEST_TWIN = 2**24
 
     def _solve_over_the_period(self):
         """When VUMPS did not converge, and its state goes through a cycle of m
@@ -996,8 +1001,13 @@ class Infinite_Many_Body_Chain:
             if self._gauge_mismatch is None or self._gauge_mismatch < 0.1:
                 return
             m = 2
+        sites = self._pyitensor_sites()
+        d = math.prod(sites.dim(p + 1) for p in range(self.n_uc))
+        if self.maxm**2 * d**m > self._LARGEST_TWIN:
+            return
         twin = Infinite_Many_Body_Chain(self.site_types * m,
                                         itensor_version=self.itensor_version)
+        twin._is_twin = True
         for name in ("maxm", "cutoff", "maxiter", "etol", "vumps_nrestarts",
                      "niter", "verbose"):
             setattr(twin, name, getattr(self, name))
@@ -1050,11 +1060,13 @@ class Infinite_Many_Body_Chain:
         self.e0, self.converged = e0, twin.converged
         self._gauge_mismatch = twin._gauge_mismatch
         warnings.warn(
-            "Infinite chain gs_energy: the ground state repeats only after {} "
-            "cells (for instance a Neel state on a one-site cell), so it was "
+            "Infinite chain gs_energy: the state at maxm={} repeats only after "
+            "{} cells (for instance a Neel state on a one-site cell, or a "
+            "gapless chain, whose order vanishes with maxm), so it was "
             "solved on a cell {} times as long. The stored state is the "
             "superposition of its {} translates, and an average is the mean "
-            "over them.".format(m, m, m), RuntimeWarning, stacklevel=3)
+            "over them.".format(self.maxm, m, m, m), RuntimeWarning,
+            stacklevel=3)
 
     def _solve_non_hermitian(self):
         """`gs_energy` of a non-Hermitian H"""
