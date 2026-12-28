@@ -561,6 +561,8 @@ class Infinite_Many_Body_Chain:
                                       # _measure_cell_asymmetry
         self._thermal_state = None   # (key, pyitensor.itebd.State) of the
                                       # last temperature, _itebd_thermal
+        self._period_twin = None     # the solved chain on a longer cell, see
+                                      # _solve_over_the_period
         self._excitation_env = None  # pyitensor.idmrg_excitations.
                                       # ExcitationEnvironment, lazily built by
                                       # excitation_energies/excitation_gap and
@@ -678,6 +680,7 @@ class Infinite_Many_Body_Chain:
         self._result = None
         self._vumps_result = None
         self._evolved_state = None
+        self._period_twin = None
         self.e0 = None
         self.converged = None
         self.eta = None
@@ -862,6 +865,7 @@ class Infinite_Many_Body_Chain:
         self._excitation_env = None  # about to rebuild self._result; see __init__'s own comment
         self._cell_asymmetry = None
         self._branches = {}
+        self._period_twin = None
         if self._non_hermitian:
             return self._solve_non_hermitian()
         if self.itensor_version == "julia_live" and not self._julia_solves():
@@ -954,11 +958,103 @@ class Infinite_Many_Body_Chain:
         self._solve_key = self._solve_settings()
         if self.gs_method == "idmrg" and self.n_uc == 1:
             self._measure_cell_asymmetry()
+        if self.gs_method == "vumps" and not self.converged:
+            self._solve_over_the_period()
         if self._cell_is_dimerized():
             self._warn_dimerized_cell("gs_energy")
         elif not self.converged:
             self._warn_not_converged()
         return self.e0
+
+    # The state of a longer cell is taken for one that did not converge when
+    # its energy per site is not higher than this, in units of the largest
+    # coefficient of H.
+    _SAME_ENERGY = 1e-6
+
+    def _solve_over_the_period(self):
+        """When VUMPS did not converge, and its state goes through a cycle of m
+        cells (an antiferromagnet on a one-site cell), solve the chain with m
+        cells as one. No uniform state with a single C is a fixed point on the
+        short cell: C holds the states of the cycle with weights that change
+        in every iteration, and each has only a part of maxm. When the longer
+        cell converges, to the same energy or a lower one, which the superposition
+        of its translates has on the short cell too, the stored state becomes the
+        superposition of its m translates (pyitensor.branches.translates),
+        and `_period_twin` keeps the chain on the longer cell for the readers
+        that need one ordered state.
+
+        VUMPS can also stop far from any fixed point, where the state shows no
+        cycle, and two cells are tried then. The longer cell is taken only when
+        the translation by one cell gives another state there. Two states that
+        the fermion parity exchanges are one state, so a topological
+        superconductor keeps the warning that asks for two cells."""
+        try:
+            m = self._state_period() // self.n_uc
+        except (RuntimeError, ValueError, np.linalg.LinAlgError):
+            m = 1
+        if m < 2:
+            if self._gauge_mismatch is None or self._gauge_mismatch < 0.1:
+                return
+            m = 2
+        twin = Infinite_Many_Body_Chain(self.site_types * m,
+                                        itensor_version=self.itensor_version)
+        for name in ("maxm", "cutoff", "maxiter", "etol", "vumps_nrestarts",
+                     "niter", "verbose"):
+            setattr(twin, name, getattr(self, name))
+        h = multioperator.obj2MO(self.hamiltonian)
+        twin.set_hamiltonian(_wrap_terms(
+            [t for j in range(m) for t in _shift_terms(h.op, j * self.n_uc)],
+            "h_cells"))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            e0 = twin.gs_energy()
+        if (not (twin.converged or twin._gauge_mismatch < 1e-3)
+                or twin._is_superposed()
+                or e0 - self.e0 > self._SAME_ENERGY * _largest(h.op)):
+            return
+        from .pyitensor import branches, itebd, vumps
+        long = twin._python_state("gs_energy")
+        dims = [long.sites_uc.dim(p + 1) for p in range(twin.n_uc)]
+        sites = itebd.split_cell(np.asarray(long.AL), dims)
+        cells = []
+        for j in range(0, twin.n_uc, self.n_uc):
+            A = sites[j]
+            for B in sites[j + 1:j + self.n_uc]:
+                A = np.tensordot(A, B, axes=([2], [0])).reshape(
+                    A.shape[0], -1, B.shape[2])
+            cells.append(A)
+        here, there = (branches.Cell(x, long.C @ long.C.conj().T)
+                       for x in (cells, cells[1:] + cells[:1]))
+        parity = self._cell_parities(m)
+        if branches.same_state(here, there, parity, max(
+                branches.SAME, 100 * twin._gauge_mismatch**2)):
+            return
+        # A small maxm dimerizes the state of a topological superconductor a
+        # little, 3e-6 per cell at maxm=2.
+        if (parity is not None
+                and not branches.same_state(here, there, None, 1e-2)
+                and branches.same_state(here, there, parity, 1e-4)):
+            return
+        AL, AR, C = branches.translates(cells, long.C)
+        args = (self._pyitensor_sites(), self.n_uc, C.shape[0], AL.shape[1],
+                AL, AR, C)
+        if self.itensor_version == 3:
+            self._session3 = self._v3_session_with(_V3Uniform(*args, 1.0))
+        else:
+            W = getattr(self._vumps_result, "W", None)  # H on this cell
+            self._vumps_result = vumps.UniformMPS(
+                *args, np.tensordot(AL, C, axes=([2], [0])), 1.0)
+            self._vumps_result.W = W
+        self._branches = {}
+        self._period_twin = twin
+        self.e0, self.converged = e0, twin.converged
+        self._gauge_mismatch = twin._gauge_mismatch
+        warnings.warn(
+            "Infinite chain gs_energy: the ground state repeats only after {} "
+            "cells (for instance a Neel state on a one-site cell), so it was "
+            "solved on a cell {} times as long. The stored state is the "
+            "superposition of its {} translates, and an average is the mean "
+            "over them.".format(m, m, m), RuntimeWarning, stacklevel=3)
 
     def _solve_non_hermitian(self):
         """`gs_energy` of a non-Hermitian H"""
@@ -2125,15 +2221,14 @@ class Infinite_Many_Body_Chain:
             env = idmrg._correlator_env(state)
             return branches.Cell([idmrg._as_lpr(A) for A in env.cell],
                                  env.rho_after[env.n_cell - 1])
-        raw = (self._v3_tensors() if self.itensor_version == 3
-               else self._vumps_result)
-        if not isinstance(raw.AL, (list, tuple)):
-            # C can hold one of the states of a cycle, and the next iteration
-            # the other one, with a gauge mismatch of order one. AL has them
-            # all.
-            cell = branches.closed_cycle([raw.AL], raw.C)
-            if cell is not None:
-                return cell
+        # C can hold one of the states of a cycle, and the next iteration the
+        # other one, with a gauge mismatch of order one. AL has them all.
+        from .pyitensor import vumps
+        raw = (self._v3_grouped() if self.itensor_version == 3
+               else vumps.grouped_state(self._vumps_result))
+        cell = branches.closed_cycle([raw.AL], raw.C)
+        if cell is not None:
+            return cell
         C = np.asarray(state.C)
         return branches.Cell([state.AL], C @ C.conj().T)
 
@@ -2481,6 +2576,7 @@ class Infinite_Many_Body_Chain:
         new.e0 = None
         new.converged = None  # neither converged nor unconverged: not a solve
         new._gauge_mismatch = None
+        new._period_twin = None
         new._cell_asymmetry = None
         new._branches = {} if parts is None else {
             "tensors": parts, "parts": [(p[0], p[1], None) for p in parts]}
@@ -3186,6 +3282,20 @@ class Infinite_Many_Body_Chain:
                         self._vumps_result, strings=strings))
         return self._excitation_env
 
+    def _ordered_twin(self, caller):
+        """The chain on the longer cell that holds one of the ordered states
+        (`_solve_over_the_period`), or None when the cell holds the period.
+        VUMPS can converge on the superposition of the translates, and the
+        lowest excitations of that state are walls between two of them."""
+        self._require_ground_state(caller)
+        self._ensure_ground_state()
+        if (self._period_twin is None and self.gs_method == "vumps"
+                and "twin" not in self._branches
+                and self._state_period() > self.n_uc):
+            self._branches["twin"] = None    # tried once for this state
+            self._solve_over_the_period()
+        return self._period_twin
+
     def excitation_energies(self, k, n=1):
         """The lowest `n` excitation energies (above the ground state) at
         momentum `k` (radians, per unit cell) of the tangent-space/
@@ -3213,10 +3323,16 @@ class Infinite_Many_Body_Chain:
         Heisenberg cell) comes back once per member. Above the
         dense-solver threshold each value is its own deflated Lanczos run
         from its own generic start, since a single Krylov space holds only
-        one direction of a degenerate eigenspace."""
+        one direction of a degenerate eigenspace.
+
+        In a state that repeats only after m cells, `k` and `k + 2 pi/m` are
+        one momentum, and the levels of both come back at each of them."""
         chain = self._with_vumps("excitation_energies")
         if chain is not self:
             return chain.excitation_energies(k, n=n)
+        twin = self._ordered_twin("excitation_energies")
+        if twin is not None:
+            return twin.excitation_energies(k * (twin.n_uc // self.n_uc), n=n)
         env = self._get_excitation_environment()
         from .pyitensor import idmrg_excitations
         return idmrg_excitations.excitation_energies(env, k, n=n)
@@ -3400,6 +3516,20 @@ class Infinite_Many_Body_Chain:
         chain = self._with_vumps("spectral_weights")
         if chain is not self:
             return chain.spectral_weights(opname, k, p=p, n=n, return_total=return_total)
+        twin = self._ordered_twin("spectral_weights")
+        if twin is not None:
+            # O(k) over the m cells of the longer one
+            if not (0 <= p < self.n_uc):
+                raise ValueError("spectral_weights: p must be in 0..{} "
+                                 "(n_uc-1), got {!r}".format(self.n_uc - 1, p))
+            m, env = twin.n_uc // self.n_uc, twin._get_excitation_environment()
+            parts = [twin._spectral_operator_matrix(opname, p + j * self.n_uc,
+                                                    env) for j in range(m)]
+            M = sum(np.exp(1j * k * j) * part[0]
+                    for j, part in enumerate(parts)) / np.sqrt(m)
+            from .pyitensor import idmrg_excitations
+            return idmrg_excitations.spectral_weights(
+                env, k * m, M, n=n, return_total=return_total, odd=parts[0][1])
         if self._engine not in ("python", 3):
             raise NotImplementedError(
                 "Infinite_Many_Body_Chain.spectral_weights: only "
@@ -3505,6 +3635,9 @@ class Infinite_Many_Body_Chain:
                 "itensor_version=\"python\" and itensor_version=3 are "
                 "supported, got {!r}".format(self.itensor_version))
         if self.gs_method == "vumps":
+            twin = self._ordered_twin("local_excitation_gap")
+            if twin is not None:
+                return twin.local_excitation_gap(window=window, niter=niter)
             from .pyitensor import idmrg_window
             state = self._mixed_gauge_state("local_excitation_gap")
             self._warn_superposition("local_excitation_gap")

@@ -43,8 +43,8 @@ icj.set_hamiltonian(h1)
 
 At $J_2=0.4$ this chain is dimerized, so its ground state has a period of
 two sites. A one-site cell can hold only the superposition of its two
-dimerized states, and the solver often does not converge there. Use the same
-couplings on a two-site cell for this phase.
+dimerized states. The solver then solves the longer cell too, and a warning says
+so. The same couplings on a two-site cell give a single state.
 
 A term can act on any number of sites, such as the chirality
 $\mathbf S_0\cdot(\mathbf S_1\times\mathbf S_2)$ or a hopping that depends on
@@ -153,6 +153,7 @@ an order parameter averages to zero. VUMPS gives a superposition too when the
 order has a longer period than the cell, such as a Néel state on a one-site
 cell. An average is then the mean over the ordered states, and the structure
 factor and the correlation length are those of each one. A warning says so.
+The excitations and the dynamical correlators are those of one ordered state.
 A cell with the period of the order gives a single state.
 
 `vev` also takes a sum of operators, where each term can act on any number
