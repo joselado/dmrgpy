@@ -151,8 +151,9 @@ class Metal(object):
                 self.a, self.shared = np.eye(2), False
         self.dm = [0.0]*(len(self.spins) - 1) if DM is None else [
             float(x) for x in DM[:, 2]]
-        self.angle = np.append(0.0, np.cumsum(np.arctan2(self.dm, self.Js)
-                                              if DM is not None else self.dm))
+        # a bond without the coupling is not turned, whatever the sign of Js
+        self.angle = np.append(0.0, np.cumsum(
+            [np.arctan2(x, self.Js) if x != 0.0 else 0.0 for x in self.dm]))
         turned = [i for i, x in enumerate(self.E) if x != 0.0]
         if turned: # the axes of the first spin with an E stay
             self.angle = self.angle - self.angle[turned[0]]

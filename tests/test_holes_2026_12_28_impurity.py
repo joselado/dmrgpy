@@ -335,3 +335,26 @@ def test_the_cloud_at_a_temperature_of_a_local_moment():
            for i in fc.channels[0] if i not in imps]
     assert np.allclose(r["SdSi"], ref, atol=1e-5) and abs(ref[0]) > 0.05
     assert r["sum_rule"] > 0.05 # the moment is not screened at this T
+
+
+def test_a_ferromagnetic_bond_without_spin_orbit_coupling():
+    """Js < 0 and a DM coupling on one of two bonds: the ground state is close
+    to a ferromagnet, so the transverse response of the two spins on the other
+    bond is positive. Two of them on one metal are allowed there"""
+    fc = ysr.spin_chain_on_metal(3, 1, site=[0, 2], JK=[0.6, 0.9], Js=-0.3,
+                                 DM=[[0, 0, 0.2], [0, 0, 0]], B=0.05,
+                                 wilson=([0.1], []), **METAL)
+    T = 0.11
+    E, rotated = _dense_states(fc)
+    p = np.exp(-E/T)/np.sum(np.exp(-E/T))
+    de = E[:, None] - E[None]
+    same = np.abs(de) < 1e-9
+    w = np.where(same, p[None]/T, (p[None] - p[:, None])/np.where(same, 1, de))
+    a, b = (rotated(fc.Sx[q] + 1j*fc.Sy[q]) for q in fc.spin_sites[1:])
+    ref = np.sum(w*a.conj()*b)
+    info = ysr.get_spin_spectrum(fc, [0.1], T=T, nz=1, keep=None)[2]
+    assert np.real(ref) > 0.5
+    assert info["static"][1, 2]["pm"] == pytest.approx(ref, rel=8e-3)
+    metalnrg.Metal(ysr.spin_chain_on_metal(
+        3, 2, site=[1, 2], shared=0.3, Js=-0.3, DM=[[0, 0, 0.1], [0, 0, 0]],
+        **METAL))
