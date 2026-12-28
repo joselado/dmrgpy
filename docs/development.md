@@ -6278,14 +6278,10 @@ the site arrays of a `"python"` or v3 state, or on those of an ED vector
 sites instead of one gives the matrix of all of them (`_block_dm`, up to
 `BLOCK_MAXDIM` = 4096 states).
 
-Both are MPS-only quantities, and a request for them under an ED mode
-raises `NotImplementedError` on `julia_live` as on the other backends
-since the 2026-09-25b pass: `densitymatrix.py::reduced_dm` used to exempt
-`julia_live` from its ED guard, and `entropy.py::compute_entropy_single`
-took its `julia_live` branch before the `resolve_mode` ED check, so
-`get_rdm(mode="ED")` answered by DMRG and, with `sc.mode="ED"`, both calls
-raised `AttributeError` (the record's lead
-`session-julia-ed-guard-carveout-rdm-bond-entropy`).
+Under an ED mode the bond entropy and `get_rdm` are read off the ED vector,
+on `julia_live` as on the other backends. The mode is resolved before the
+branch of a backend, since `get_rdm(mode="ED")` once answered by DMRG there
+(the record's lead `session-julia-ed-guard-carveout-rdm-bond-entropy`).
 
 The CVM dynamical-correlator submode (`get_dynamical_correlator(...,
 submode="CVM")`, `cvm.py`) needed almost no Julia-specific code at all:
