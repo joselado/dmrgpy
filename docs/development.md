@@ -8775,7 +8775,9 @@ missed optimization. `E_max` is by default `norm_bound`,
 $\lVert z-H\rVert\le\max_z|z-c|+W/2$, where $c$ and $W$ are the centre and the
 summed widths of the bands of the Hermitian and the anti-Hermitian part of
 $H$ (`mpsalgebra.general_band`, `band_of_matrix` on ED). The same bound is
-used on every backend, since the curve depends on `E_max` through the kernel.
+used on every backend, since the curve depends on `E_max` through the kernel. In
+a sector of one state DMRG takes the sum of the terms instead, which is larger
+(`mpsalgebra._checked_band`), and its curve is broader than that of ED.
 
 `nonhermitian/dynamics.py::resolvent_route` runs at the top of
 `Many_Body_Chain.get_dynamical_correlator`: for a non-Hermitian $H$ a call
