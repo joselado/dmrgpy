@@ -326,3 +326,17 @@ def test_spectral_function_between_the_two_spins(mode):
     _, y, info = c.get_spectral_function(i=0, j=1, return_poles=True, **kw)
     assert info["mu"] == pytest.approx(
         c.get_spectral_function(i=0, return_poles=True, **kw)[2]["mu"])
+
+
+@pytest.mark.parametrize("sector", [None, 0])
+@pytest.mark.parametrize("T", [0., 0.6])
+def test_an_mpo_pair_on_ed(sector, T):
+    """A pair built by toMPO() for DMRG, measured with mode="ED" """
+    c, h, (X, Y, Z), mask = _spin_chain(3, 0., sector)
+    (P, M), t = (X[0] + 1j*Y[0], X[1] - 1j*Y[1]), dict(T=T) if T else {}
+    pair = (c.toMPO(c.Sx[0] + 1j*c.Sy[0]), c.toMPO(c.Sx[1] - 1j*c.Sy[1]))
+    ref = _density(h, P, M, ES, 0.3, T, mask)
+    for submode in ("ED",) if T else ("ED", "SECTOR"):
+        y = c.get_dynamical_correlator(name=pair, es=ES, delta=0.3, mode="ED",
+                                       submode=submode, **t)[1]
+        assert np.max(np.abs(y - ref)) < 1e-10

@@ -1770,7 +1770,8 @@ class Many_Body_Chain():
                                       j=0 if j is None else j)
           kwargs["name"] = name
       T = kwargs.get("T",0.)
-      if name is not None and (T>0. or getattr(self,"conserved_sector",None)):
+      if name is not None and (T>0. or mode=="ED"
+                               or getattr(self,"conserved_sector",None)):
           # the charge of an operator is read off its terms, and an MPO of
           # toMPO() has them in its recipe
           from .multioperatortk.staticoperator import symbolic
