@@ -202,6 +202,33 @@ def test_sector_submode_on_ed(pair):
     assert np.max(np.abs(y - _density(h, a, b, ES, 0.3, sector=m))) < 1e-10
 
 
+@pytest.mark.parametrize("version", ["ED"] + BACKENDS)
+@pytest.mark.parametrize("kw", [dict(kernel="jackson"), dict(n=60),
+                                dict(submode="ED", dex=1e-3),
+                                dict(submode="EX", nex=40)])
+def test_keywords_of_other_methods_with_loss(version, kw):
+    """kernel= and n= of the KPM do not turn the default correlator of a
+    lossy chain into a density of the complex plane, and dex= below the first
+    level is the ground state"""
+    if "dex" in kw and version != "ED": pytest.skip("a sum of ED")
+    c, h, (X, Y, Z), _ = _spin_chain(3 if version == "ED" else version, 0.2j)
+    y = c.get_dynamical_correlator(name=(c.Sz[0], c.Sz[1]), es=ES, delta=0.3,
+                                   mode="ED" if version == "ED" else "DMRG", **kw)[1]
+    assert np.max(np.abs(y - _density(h, Z[0], Z[1], ES, 0.3))) < 1e-5
+
+
+@pytest.mark.parametrize("T", [0., 0.6])
+def test_kernel_of_an_electron_spectral_function_with_loss(T):
+    """The same for get_spectral_function, whose particle and hole parts are
+    not at one point of the complex plane"""
+    c, h, (C, D), m = _hubbard_chain(3, 0.2j, 1)
+    ref = (_density(h, C[0], D[2], ES, 0.3, T, m)
+           + _density(h, D[2], C[0], -ES, 0.3, T, m))
+    y = c.get_spectral_function(i=0, j=1, spin="up", es=ES, delta=0.3, T=T,
+                                kernel="jackson")[1]
+    assert np.max(np.abs(y - ref)) < 1e-5
+
+
 # --------------------------------------- the Kondo spectrum in an Sz sector
 
 EV = np.array([-1.3, -0.4, 0., 0.4, 1.])

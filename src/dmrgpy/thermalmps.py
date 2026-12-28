@@ -608,7 +608,9 @@ def spectral_route(self, kwargs, caller):
         warnings.warn("%s: the Hamiltonian is not Hermitian, so it is made of "
                       "resolvents (submode=\"CVM\" of get_dynamical_correlator) "
                       "and not of a sum over the eigenstates of the sectors, "
-                      "and w=0 is the chemical potential in H" % caller,
+                      "and w=0 is the chemical potential in H. A level whose "
+                      "imaginary part is more than delta away from that of E_0 "
+                      "has no weight in its integral" % caller,
                       RuntimeWarning, stacklevel=3)
         for key in ("nex", "weight_tol", "quiet"):  # of the sum over states
             kwargs.pop(key, None)
@@ -798,11 +800,19 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     def hermitian(): return hermitian_beyond(self, _thermal_hamiltonian(self))
     if self.get_mode(mode=mode) == "ED":
         kwargs.setdefault("submode", "ED")
-    elif "submode" not in kwargs and "kernel" not in kwargs:
-        if hermitian():
-            kwargs.update(kernel="hodc", hodc_order=1)
-        else: # the KPM of such an H is a density in the complex plane
+    elif "submode" not in kwargs:
+        if not hermitian(): # its KPM is a density in the complex plane
+            from .nonhermitian.dynamics import KPM_KEYWORDS
+            left = [k for k in KPM_KEYWORDS if kwargs.pop(k, None) is not None]
+            if left:
+                warnings.warn("the spectral function of a non-Hermitian "
+                              "Hamiltonian is made of resolvents "
+                              "(submode=\"CVM\"), without the keyword(s) %s of "
+                              "the KPM" % ", ".join(left), RuntimeWarning,
+                              stacklevel=4)
             kwargs["submode"] = "CVM"
+        elif "kernel" not in kwargs:
+            kwargs.update(kernel="hodc", hodc_order=1)
     es, out = np.asarray(es, dtype=float), []
     if (kwargs.get("submode") == "KPM" and any(s < 0 for _, _, s in parts)
             and not hermitian()):

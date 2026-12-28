@@ -1793,8 +1793,10 @@ class Many_Body_Chain():
               "ground level and dex= over the states below it; give one")
           return groundlevel.dynamical_correlator(self,mode=mode,**kwargs)
       if kwargs.get("dex") is None: kwargs.pop("dex",None)
-      # submode="ED" of ED reads dex= itself, off the full spectrum
-      if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED"):
+      # submode="ED" of ED reads dex= itself, off the full spectrum, for a
+      # Hermitian H
+      if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED" and (
+              "dex" not in kwargs or self.is_hermitian(self.hamiltonian))):
           dex = kwargs.pop("dex",None)
           # a state given by hand is the one measured, as submode="ED" does
           given = kwargs.get("wf0") is not None or (

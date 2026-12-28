@@ -6,8 +6,8 @@ import numpy as np
 from ..multioperatortk.staticoperator import symbolic
 
 
-# the submodes that need real levels, with the reason. Each one converges to
-# the Lorentzian density that the resolvent gives at every frequency.
+# the submodes that need real levels, with the reason. For a Hermitian H each
+# one converges to the Lorentzian density that the resolvent gives.
 HERMITIAN_ONLY = {
     "TD": "the real-time integral diverges once a level is more than delta "
           "away from E_0 in its imaginary part",
@@ -21,7 +21,8 @@ HERMITIAN_ONLY = {
 }
 # the keywords that do not belong to one submode
 COMMON = ("name","es","delta","T","wf0","manifold","dex","submode","info")
-# those of the non-Hermitian KPM, which ask for it by name
+# those of the non-Hermitian KPM. E_max alone names it: kernel= is a keyword
+# of the Hermitian KPM too, whose curve is the density along the real axis
 KPM_KEYWORDS = ("E_max","n","kernel")
 
 
@@ -34,7 +35,7 @@ def resolvent_route(self,mode,kwargs):
     submode,T = kwargs.get("submode"),kwargs.get("T",0.)
     if submode is None:
         if mode=="ED" and T>0.: return kwargs # the exact sum
-        if any(k in kwargs for k in KPM_KEYWORDS): return kwargs
+        if "E_max" in kwargs: return kwargs
         reason = ("the default submode='KPM' gives a density per area of the "
                   "complex plane there")
     elif submode in HERMITIAN_ONLY: reason = HERMITIAN_ONLY[submode]
@@ -55,7 +56,8 @@ def resolvent_route(self,mode,kwargs):
     out["submode"] = "CVM"
     warnings.warn("get_dynamical_correlator: the Hamiltonian is not Hermitian "
             "and %s, so submode='CVM', the resolvent at each frequency, is "
-            "used instead%s"%(reason if submode is None
+            "used instead%s. A level whose imaginary part is more than delta "
+            "away from that of E_0 has no weight in its integral"%(reason if submode is None
                               else "submode=%r has no version for it (%s)"
                               %(submode,reason),
             "" if not left else ", without the keyword(s) "+", ".join(left)),
