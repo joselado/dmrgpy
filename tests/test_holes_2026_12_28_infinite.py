@@ -327,3 +327,13 @@ def test_electrons_next_to_spins(version, method, T):
     exact = sum(((1 + s * xi / E) / 2)[:, None] * delta / np.pi / (
         (es[None] - s * E[:, None])**2 + delta**2) for s in (1, -1))
     assert A == pytest.approx(exact, abs=0.03 * exact.max())
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_sum_of_two_loose_solves_is_one_state(version):
+    """Two solves of one state that stop at a gauge mismatch of 1e-5 are taken
+    once, and the entropy has no log(2) of a sum of two states."""
+    a, b = (_chain([2], _tilted_ising(1.05), version, 12) for _ in range(2))
+    a.etol = b.etol = 1e-5
+    assert a.summps(b).get_bond_entropy() == pytest.approx(
+        a.get_bond_entropy(), abs=1e-4)

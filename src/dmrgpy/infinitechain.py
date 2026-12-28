@@ -3112,7 +3112,12 @@ class Infinite_Many_Body_Chain:
         parts = [(x * part[0],) + part[1:]
                  for x, chain in zip(w, (self, other)) if x > 0
                  for part in chain._branch_tensors("summps")]
-        parts = self._joined_parts(parts, branches.SAME_IN_A_SUM)
+        # two solves of one state differ by their gauge mismatch
+        error = max(getattr(chain, "_gauge_mismatch", None) or 0.0
+                    if chain.gs_method == "vumps" else 0.0
+                    for chain in (self, other))
+        parts = self._joined_parts(parts, min(branches.SAME, max(
+            branches.SAME_IN_A_SUM, 100 * error**2)))
         return self._derived_chain(self._joined_state(parts), "summps", parts)
 
     def _branch_state(self, cell, tensors):

@@ -712,7 +712,9 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   (`test_holes_2026_12_28_infinite.py::test_projected_aklt_chain_is_a_neel_state`).
 - The chain of `summps` or `apply_operator` keeps its parts (`_derived_chain`,
   `_branches["tensors"]`), and they are one state only above an overlap of
-  1 - 1e-12 per cell (`SAME_IN_A_SUM`). Do NOT find them again in the joined
+  1 - 1e-12 per cell (`SAME_IN_A_SUM`), or above what the gauge mismatch of the
+  two solves leaves (`::test_sum_of_two_loose_solves_is_one_state`). Do NOT find
+  them again in the joined
   tensors, nor use `SAME` there: averages differ by the square root of the
   overlap (`::test_sum_of_two_close_states`).
 - VUMPS on a cell shorter than the period solves the longer cell
