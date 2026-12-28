@@ -990,9 +990,9 @@ class Infinite_Many_Body_Chain:
 
         VUMPS can also stop far from any fixed point, where the state shows no
         cycle, and two cells are tried then. The longer cell is taken only when
-        the translation by one cell gives another state there. Two states that
-        the fermion parity exchanges are one state, so a topological
-        superconductor keeps the warning that asks for two cells.
+        the translation by one cell gives another state there, also when the
+        fermion parity exchanges the two: a topological superconductor with a
+        positive hopping has two such states that alternate from site to site.
 
         With `store=False`, for a reader, only `_period_twin` is set: a reader
         does not change the energy and the averages of the stored state."""
@@ -1038,15 +1038,8 @@ class Infinite_Many_Body_Chain:
             cells.append(A)
         here, there = (branches.Cell(x, long.C @ long.C.conj().T)
                        for x in (cells, cells[1:] + cells[:1]))
-        parity = self._cell_parities(m)
-        if branches.same_state(here, there, parity, max(
+        if branches.same_state(here, there, None, max(
                 branches.SAME, 100 * twin._gauge_mismatch**2)):
-            return
-        # A small maxm dimerizes the state of a topological superconductor a
-        # little, 3e-6 per cell at maxm=2.
-        if (parity is not None
-                and not branches.same_state(here, there, None, 1e-2)
-                and branches.same_state(here, there, parity, 1e-4)):
             return
         self._period_twin = twin
         if not store:
@@ -1074,7 +1067,8 @@ class Infinite_Many_Body_Chain:
         self._gauge_mismatch = twin._gauge_mismatch
         warnings.warn(
             "Infinite chain gs_energy: the state at maxm={} repeats only after "
-            "{} cells (for instance a Neel state on a one-site cell, or a "
+            "{} cells (for instance a Neel state on a one-site cell, a "
+            "topological superconductor with a positive hopping, or a "
             "gapless chain, whose order vanishes with maxm), so it was "
             "solved on a cell {} times as long. The stored state is the "
             "superposition of its {} translates, and an average is the mean "
@@ -2321,9 +2315,7 @@ class Infinite_Many_Body_Chain:
             parts = self._state_branches(caller)
         except RuntimeError: # no cell yet, which the reader itself reports
             return
-        from .pyitensor import branches
-        parts = branches.merge(
-            parts, self._cell_parities(len(parts[0][1].tensors)))
+        parts = self._merged_by_parity(parts)
         if len(parts) == 1:
             return
         longer = (len(parts[0][1].tensors)
@@ -2341,6 +2333,17 @@ class Infinite_Many_Body_Chain:
                 caller, self.gs_method, len(parts),
                 ", ".join("{:.3f}".format(p[0]) for p in parts), advice),
             RuntimeWarning, stacklevel=3)
+
+    def _merged_by_parity(self, parts):
+        """The ordered states with the two that the fermion parity exchanges
+        taken as one. A small maxm dimerizes the state of a topological
+        superconductor a little, 3e-6 per cell at maxm=2, so the two are
+        compared less strictly when they are far from each other."""
+        from .pyitensor import branches
+        parity = self._cell_parities(len(parts[0][1].tensors))
+        far = (parity is not None and len(parts) > 1
+               and len(branches.merge(parts, None, 1e-2)) == len(parts))
+        return branches.merge(parts, parity, 1e-4 if far else branches.SAME)
 
     def _parity_transfer_radius(self, cell):
         """The spectral radius of the transfer of the state against its
@@ -2361,6 +2364,19 @@ class Infinite_Many_Body_Chain:
         the fermion parity (the topological phase of a superconductor)."""
         if self._cell_parities(1) is None or self._non_hermitian:
             return
+        if self._is_superposed():
+            parts = self._state_branches(caller)
+            if len(self._merged_by_parity(parts)) < len(parts):
+                warnings.warn(
+                    "Infinite_Many_Body_Chain.{}: the state is the "
+                    "superposition of the two that the fermion parity "
+                    "exchanges (a topological phase), a state of definite "
+                    "parity. Each of the two alone, which a cell that holds "
+                    "the period gives, has every eigenvalue of the "
+                    "entanglement spectrum once, at twice its value, and an "
+                    "entropy smaller by log(2).".format(caller),
+                    RuntimeWarning, stacklevel=3)
+                return
         cell, _sites = self._transfer_cell(caller)
         radius = self._parity_transfer_radius(cell)
         if radius is not None and radius < 1.0 - 1e-6:

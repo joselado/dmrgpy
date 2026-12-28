@@ -130,7 +130,9 @@ def test_topological_superconductor_warns_about_the_parity(version):
 @pytest.mark.parametrize("version", VERSIONS)
 def test_superconductor_that_needs_two_cells(version):
     """Positive hopping, topological: the two parity-broken states alternate
-    from site to site, so one site per cell warns, and two are exact."""
+    from site to site. One site per cell is solved on two and holds their
+    superposition, a state of definite parity, with an entropy larger by
+    log(2) and the same averages."""
     t, d, mu = 1.0, 0.7, 0.4
 
     def bond(g, i, j, c):
@@ -142,11 +144,17 @@ def test_superconductor_that_needs_two_cells(version):
     exact = 0.5 * np.mean(xi - np.sqrt(xi**2 + (2 * d * np.sin(k))**2))
     one = _chain([0], bond, version, maxm=2, maxiter=20)
     with pytest.warns(RuntimeWarning, match="topological"):
-        one.gs_energy()
-    assert not one.converged
-    assert one.e0 > exact + 1e-3
+        assert one.gs_energy() == pytest.approx(exact, abs=1e-5)
+    assert one.converged
     two = _chain([0] * 2, bond, version, maxm=6, maxiter=60)
     assert two.gs_energy() == pytest.approx(exact, abs=1e-6)
+    hop = np.mean(0.5 * (1 - xi / np.sqrt(xi**2 + (2 * d * np.sin(k))**2))
+                  * np.cos(k))
+    for ic in (one, two):
+        assert ic.correlator("Cdag", 0, "C", 1) == pytest.approx(hop, abs=1e-4)
+    with pytest.warns(RuntimeWarning, match="definite parity"):
+        s1, s2 = one.get_bond_entropy(), two.get_bond_entropy()
+    assert s1 - s2 == pytest.approx(np.log(2), abs=1e-3)
 
 
 @pytest.mark.skipif(not cppext.available(3), reason="requires mpscpp3")

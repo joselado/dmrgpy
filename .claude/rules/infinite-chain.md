@@ -65,8 +65,9 @@ is consulted for the finite algorithms.
 - A topological superconductor can need a doubled cell. After the
   Jordan-Wigner transformation its two states are those of an Ising chain, and
   for positive hopping the order is antiferromagnetic, so the translation by
-  one cell exchanges them. `converged=False` is right there, and the energy
-  can be off by 0.1
+  one cell exchanges them. One cell is then solved on two
+  (`_solve_over_the_period`), and the stored superposition is the state of
+  definite parity, with the entropy larger by log(2)
   (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
   With negative hopping the Kitaev chain converges at every `maxm` tried
   (1 to 8 at mu = 0, 0.5, 3, both backends).
@@ -721,8 +722,8 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   longer cell (`_solve_over_the_period`): the cells of the cycle where the state
   shows one, else two. On a one-site cell the orders of period 3 and 4 that were
   tried show none, so they keep the warning. It replaces the state only when its energy is not
-  higher and when the translation by one cell gives another state there: the
-  two states of a topological superconductor are one, and keep their warning
+  higher and when the translation by one cell gives another state there, also
+  when the fermion parity exchanges the two
   (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
   The excitations and the window go to
   `_period_twin`, never to the superposition
