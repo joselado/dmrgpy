@@ -148,3 +148,18 @@ def test_thermal_dynamics_of_a_non_hermitian_chain(backend):
                  (timedependent.evolution_DC, p)):
         y, ref = f(c, **k)[1], f(c, mode="ED", **k)[1]
         assert np.max(np.abs(y - ref)) < 1e-6 < np.max(np.abs(ref))
+
+
+@JL
+def test_steps_of_zero_length_and_a_solve_without_sweeps(backend):
+    """No time passes at dt=0. A solve of no sweeps has no energy to give"""
+    c = heisenberg(backend, 4)
+    c.set_hamiltonian(c.hamiltonian + 0.2*c.Sz[0])
+    y = timedependent.evolve_and_measure(c, operator=c.Sz[0], nt=3, dt=0.,
+                                         h=c.hamiltonian + c.Sx[1])[1]
+    assert abs(c.vev(c.Sz[0], mode="ED")) > 0.05
+    assert y == pytest.approx([c.vev(c.Sz[0], mode="ED")]*3, abs=1e-6)
+    c.restart()
+    c.nsweeps = 0
+    with pytest.raises(ValueError):
+        c.gs_energy()

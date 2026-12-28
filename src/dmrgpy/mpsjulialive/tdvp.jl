@@ -36,6 +36,7 @@ function tdvp_step(H,psi,dt,cutoff,maxdim;herm=nothing)
 	# instead of relying on each call site to remember to pre-clean.
 	psi = noprime(copy(psi),"Link")
 	orthogonalize!(psi,1)
+	iszero(dt) && return psi # tdvp() counts its steps as t/time_step
 	# No mindim override: an earlier version forced mindim=2 as a guessed
 	# workaround for a DimensionMismatch that turned out to be the
 	# stale-prime issue above, not a degenerate dim-1 bond -- confirmed
@@ -377,6 +378,7 @@ end
 function tdvp_step_onesite(H, psi, dt, cutoff, maxdim; herm = nothing)
 	psi = noprime(copy(psi), "Link")
 	orthogonalize!(psi, 1)
+	iszero(dt) && return psi
 	# nsite=1: one-site TDVP conserves the bond dimension exactly, which
 	# is precisely why it needs the expansion above to grow at all.
 	return tdvp(H, -im * dt, psi; time_step = -im * dt, cutoff = cutoff,
