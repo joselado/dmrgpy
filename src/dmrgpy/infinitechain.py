@@ -4062,7 +4062,7 @@ class Infinite_Many_Body_Chain:
 
         Remaining `**kwargs` (`ks`, `es`, `delta`, `window`, `factor`) are
         forwarded to `pyitensor.idmrg_window.dynamical_correlator_komega`
-        unchanged -- `delta` means the same Lorentzian-broadening thing
+        unchanged -- `delta` (default 0.2) means the same Lorentzian-broadening thing
         here as in every other dynamical-correlator submode in this
         codebase (it reuses `timedependent.py`'s own
         `_fourier_transform_correlator` directly). Returns `(ks, es,
@@ -4073,8 +4073,9 @@ class Infinite_Many_Body_Chain:
         self._require_ground_state("td_dynamical_correlator")
         held = self._sites_with("td_dynamical_correlator", opname_i)
         self._require_site_operator("td_dynamical_correlator", opname_j, p_i)
+        kwargs.setdefault("delta", 0.2)
         if nt is None:
-            delta = kwargs.get("delta", 5e-2)
+            delta = kwargs["delta"]
             nt = int(np.ceil(6.0 / delta / dt)) if delta > 0 else 200
         if T < 0:
             raise ValueError("td_dynamical_correlator: T must be >= 0")
@@ -4153,7 +4154,7 @@ class Infinite_Many_Body_Chain:
                                           for x in xs])[None, :]
         ks = kwargs.pop("ks", None)
         es = kwargs.pop("es", None)
-        delta = kwargs.pop("delta", 5e-2)
+        delta = kwargs.pop("delta")
         window = kwargs.pop("window", [-1, 10])
         factor = kwargs.pop("factor", 1)
         if kwargs:

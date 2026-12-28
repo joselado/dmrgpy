@@ -1854,7 +1854,7 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
 
 def dynamical_correlator_komega(result, n_window, opname_A, opname_B, dt, nt,
                                  cutoff, maxdim, niter=50, x_values=None,
-                                 ks=None, es=None, delta=5e-2, window=[-1, 10],
+                                 ks=None, es=None, delta=0.2, window=[-1, 10],
                                  factor=1, connected=True, p_i=0,
                                  background=None, held=None):
     """`S(k,omega)` from `dynamical_correlator_td`'s own `S(x,t)`, via
@@ -1943,7 +1943,7 @@ def cone_errors(ts, xs, S, dt, x_values, edges, delta):
     return outside, reflected
 
 
-def checked_skomega(ts, xs, S, dt, x_values, edges, delta=5e-2, **kwargs):
+def checked_skomega(ts, xs, S, dt, x_values, edges, delta=0.2, **kwargs):
     """`timedependent.sxt_to_skomega` of the sorted distances `x_values` of S,
     which also holds the sites `edges` at the two ends of the window, with a
     warning when the light cone of the perturbation leaves one or the other."""
