@@ -226,6 +226,22 @@ def test_operator_on_a_superposition_of_translates(version):
     assert out[0] == pytest.approx(out[1], abs=1e-5)
 
 
+def test_excitations_leave_the_ground_state_as_it_is():
+    """VUMPS converges on a superposition of two states in a Heisenberg chain with
+    one site per cell, and the longer cell of its excitations has a lower
+    energy at the same maxm. The averages stay those of the stored state."""
+    ic = _chain([2], [(1.0, [(a, 0), (a, 1)]) for a in ("Sx", "Sy", "Sz")],
+                "python", 8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        e0 = ic.gs_energy()
+        szsz = ic.correlator("Sz", 0, "Sz", 1)
+        # des Cloizeaux-Pearson: the lower edge is pi/2 |sin k|
+        assert ic.excitation_energies(np.pi / 2)[0] == pytest.approx(
+            np.pi / 2, rel=0.05)
+        assert ic.e0 == e0 and ic.correlator("Sz", 0, "Sz", 1) == szsz
+
+
 def test_longer_cell_is_tried_only_once(monkeypatch):
     """A metal at an incommensurate filling does not converge on any cell. The
     longer cells doubled without an end, up to 256 sites."""

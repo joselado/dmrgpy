@@ -433,7 +433,9 @@ states of the cycle with weights that change in every iteration. `gs_energy`
 then solves the longer cell (`_solve_over_the_period`), stores the
 superposition of its translates in mixed gauge (`branches.translates`), and
 keeps the solved chain in `_period_twin`. The excitations, their weights and the
-window correlators need one ordered state, and are read from that chain.
+window correlators need one ordered state, and are read from that chain. Where
+VUMPS converges on the superposition, these readers solve the longer cell
+themselves, and the stored state stays as it is.
 
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`

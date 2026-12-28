@@ -976,7 +976,7 @@ class Infinite_Many_Body_Chain:
     # No longer cell is tried when its grouped tensor has more entries than this
     _LARGEST_TWIN = 2**24
 
-    def _solve_over_the_period(self):
+    def _solve_over_the_period(self, store=True):
         """When VUMPS did not converge, and its state goes through a cycle of m
         cells (an antiferromagnet on a one-site cell), solve the chain with m
         cells as one. No uniform state with a single C is a fixed point on the
@@ -992,7 +992,10 @@ class Infinite_Many_Body_Chain:
         cycle, and two cells are tried then. The longer cell is taken only when
         the translation by one cell gives another state there. Two states that
         the fermion parity exchanges are one state, so a topological
-        superconductor keeps the warning that asks for two cells."""
+        superconductor keeps the warning that asks for two cells.
+
+        With `store=False`, for a reader, only `_period_twin` is set: a reader
+        does not change the energy and the averages of the stored state."""
         try:
             m = self._state_period() // self.n_uc
         except (RuntimeError, ValueError, np.linalg.LinAlgError):
@@ -1045,6 +1048,17 @@ class Infinite_Many_Body_Chain:
                 and not branches.same_state(here, there, None, 1e-2)
                 and branches.same_state(here, there, parity, 1e-4)):
             return
+        self._period_twin = twin
+        if not store:
+            warnings.warn(
+                "Infinite chain: the state at maxm={} is a superposition of {} "
+                "states that a translation by one cell exchanges. The "
+                "excitations and the window are those of one of them, solved on "
+                "a cell {} times as long, whose energy per site is {:.8g}, "
+                "against {:.8g} of the stored state.".format(
+                    self.maxm, m, m, e0, self.e0), RuntimeWarning,
+                stacklevel=4)
+            return
         AL, AR, C = branches.translates(cells, long.C)
         args = (self._pyitensor_sites(), self.n_uc, C.shape[0], AL.shape[1],
                 AL, AR, C)
@@ -1056,7 +1070,6 @@ class Infinite_Many_Body_Chain:
                 *args, np.tensordot(AL, C, axes=([2], [0])), 1.0)
             self._vumps_result.W = W
         self._branches = {}
-        self._period_twin = twin
         self.e0, self.converged = e0, twin.converged
         self._gauge_mismatch = twin._gauge_mismatch
         warnings.warn(
@@ -3327,7 +3340,7 @@ class Infinite_Many_Body_Chain:
                 and "twin" not in self._branches
                 and self._state_period() > self.n_uc):
             self._branches["twin"] = None    # tried once for this state
-            self._solve_over_the_period()
+            self._solve_over_the_period(store=False)
         return self._period_twin
 
     def excitation_energies(self, k, n=1):

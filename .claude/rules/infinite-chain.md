@@ -727,6 +727,9 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   (`::test_order_with_a_period_of_two_cells`). A longer cell never tries a
   longer one (`_is_twin`): a metal converges on none, and the cells doubled up
   to 256 sites (`::test_longer_cell_is_tried_only_once`).
+  A reader that solves the longer cell (`_ordered_twin`, where VUMPS converged on
+  the superposition) keeps it in `_period_twin` only, and never replaces the
+  stored state (`::test_excitations_leave_the_ground_state_as_it_is`).
 - The density matrix of fermions has no elements between the two parities, and the
   MPS of a topological superconductor has them: `itebd.even_part` in every
   reader of a density matrix
