@@ -18,7 +18,7 @@ print("Energy density =", ic.gs_energy())
 ks = np.linspace(-np.pi, np.pi, 31) # momenta
 es = np.linspace(-1, 6, 100) # energies
 (_, _, Skw) = ic.td_dynamical_correlator("Sx", 0, "Sx", n_window=14, dt=0.1,
-        nt=120, maxdim=60, cutoff=1e-10, niter=50, x_values=range(-4, 5),
+        nt=120, maxdim=60, cutoff=1e-10, niter=50, x_values=range(-6, 7),
         ks=ks, es=es, delta=0.4)
 
 import matplotlib.pyplot as plt

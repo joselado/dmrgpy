@@ -1026,12 +1026,18 @@ def structure_factor(state, name, qs):
 
         S(q) = 1/L sum_{ij} e^{i q (j-i)} (<A_i^dagger A_j> - <A_i>^* <A_j>)
 
-    with the Jordan-Wigner string between two fermionic operators. The site i
+    over the L sites that have the operator, with the Jordan-Wigner string between two fermionic operators. The site i
     runs over the whole period of the state, which can be longer than the
     cell. The sum over the distance runs until the correlator has decayed."""
     blocks, n = state.blocks, state.blocks.n
     kinds = [blocks.sites_uc.site_type(p % blocks.n_uc + 1) for p in range(n)]
-    A = [np.asarray(t.matrix(name), dtype=complex) for t in kinds]
+    A, held = [], []
+    for t in kinds:                          # zero on a site without it
+        try:
+            A.append(np.asarray(t.matrix(name), dtype=complex))
+        except (KeyError, ValueError):
+            A.append(np.zeros((len(t.matrix("Id")),) * 2, dtype=complex))
+        held.append(bool(np.any(A[-1])))
     ferm = is_fermionic(name)
     F = [np.asarray(t.matrix("F")) if ferm else None for t in kinds]
     means = [0.0 if ferm else state.expectation(k, [A[k]]) for k in range(n)]
@@ -1039,6 +1045,8 @@ def structure_factor(state, name, qs):
     S, converged = np.zeros(len(qs)), True
     rho = [np.diag(x**2).astype(complex) for x in state.s]
     for p in range(blocks.period):
+        if not held[p]:
+            continue
         adj = A[p].conj().T                  # M[in, out] of the adjoint
         on_site = np.real(state.expectation(p, [A[p] @ adj])
                           - abs(means[p])**2)
@@ -1063,7 +1071,7 @@ def structure_factor(state, name, qs):
                 converged = False
                 break
             x = _push_right(x, state.B[k], M=F[k])
-    return S / blocks.period, converged
+    return S / sum(held[p] for p in range(blocks.period)), converged
 
 
 def counting(state, projectors, first, n):
@@ -1101,6 +1109,56 @@ def density_matrix(state, first, n):
     x = x[0].reshape(x.shape[1], -1)
     rho = x @ x.conj().T
     return rho / np.trace(rho).real
+
+
+def pair_density_matrix(state, first, distance):
+    """<a b|rho|a' b'> of the site `first` and of the one `distance` > 0 sites
+    to its right, as (d, d', d, d'), on a state with blocks of one site. The
+    sites between them are traced out. An element that changes the fermion
+    parity of the first site has F on each of them, the Jordan-Wigner string of
+    the operator that it is the average of."""
+    n, last = len(state.B), first + distance
+    F = state.blocks.diagonals("F")
+    d, d2 = len(F[first % n]), len(F[last % n])
+    start = np.diag(state.s[first % n]**2).astype(complex)
+    rho = np.zeros((d, d2, d, d2), dtype=complex)
+
+    def unit(size, a, b):                    # |psi_b><psi_a| of rho[a, b]
+        M = np.zeros((size, size))
+        M[a, b] = 1.0
+        return M
+    for a in range(d):
+        for b in range(d):
+            x = _push_right(start, state.B[first % n], M=unit(d, a, b))
+            odd = F[first % n][a] * F[first % n][b] < 0
+            for k in range(first + 1, last):
+                x = _push_right(x, state.B[k % n],
+                                M=np.diag(F[k % n]) if odd else None)
+            B = state.B[last % n]
+            y = np.tensordot(x, B, axes=([0], [0]))          # bra, a', q, c
+            rho[a, :, b, :] = np.tensordot(y, B.conj(),
+                                           axes=([0, 2, 3], [0, 2, 3]))
+    return rho / np.einsum("abab", rho).real
+
+
+def even_part(rho, parity):
+    """A density matrix without the elements between states of different
+    fermion parity, `parity` the +1 or -1 of each state. They are zero in every
+    state of fermions, and the MPS of a topological superconductor, which is one
+    of the two states that the parity exchanges, has them."""
+    return np.where(np.multiply.outer(parity, parity) > 0, rho, 0.0)
+
+
+def string_correlator(state, first, A, strings, B, distance):
+    """<A_i prod_k U_k B_j> of the site i = `first` and of the site j that is
+    `distance` > 0 sites to its right, with `strings[p]` the matrix U on the
+    sites p between them (p in the cell), on a state with blocks of one site."""
+    n, n_uc = len(state.B), state.blocks.n_uc
+    mats = [A] + [strings[k % n_uc] for k in range(first + 1, first + distance)]
+    x = np.diag(state.s[first % n]**2).astype(complex)
+    for k, M in enumerate(mats + [B]):
+        x = _push_right(x, state.B[(first + k) % n], M=M)
+    return complex(np.trace(x))
 
 
 def overlap_per_period(state, start, parity=None):

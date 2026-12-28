@@ -32,8 +32,18 @@ from . import idmrg
 # superpositions that iDMRG gives in an ordered phase are at 1e-9 or below.
 TIE = 1e-6
 
-# Two states whose overlap per cell is this close to 1 are the same state.
+# The same for the states that an operator leaves out of one. Their norms are
+# equal up to the error of the solve, which is up to 1e-6 per cell with iDMRG.
+TIE_OF_NORMS = 1e-5
+
+# Two states whose overlap per cell is this close to 1 are the same state, for
+# the branches that are found in a given cell.
 SAME = 1e-7
+
+# The same for two states that a caller adds. The averages of two states with
+# an overlap 1 - x per cell differ by about sqrt(x), so SAME would lose 1e-4 of
+# an average. Two solves of one state are below this.
+SAME_IN_A_SUM = 1e-12
 
 # Branches of smaller weight are directions that the state does not use.
 SMALLEST_WEIGHT = 1e-9
@@ -88,15 +98,15 @@ def leading_eigenvectors(tensors, k, bra=None):
     return w[order], [v[:, i].reshape(db, dk) for i in order]
 
 
-def peripheral(tensors):
+def peripheral(tensors, tie=TIE):
     """(eigenvalues, eigenvectors [bra, ket], radius): the eigenvalues of the
-    transfer of one period whose modulus is the spectral radius within `TIE`.
+    transfer of one period whose modulus is the spectral radius within `tie`.
     The radius itself is always one of them."""
     k, n = 4, tensors[0].shape[0]**2
     while True:
         w, v = leading_eigenvectors(tensors, k)
         radius = np.abs(w).max()
-        near = np.abs(w) >= (1 - TIE) * radius
+        near = np.abs(w) >= (1 - tie) * radius
         if not near.all() or len(w) == n:
             break
         k *= 2
@@ -165,6 +175,54 @@ def closed_cycle(tensors, C):
     return cut(Cell(tensors, mean), V[:, p > 1e-14 * p[-1]])[1]
 
 
+def canonical_sum(tensors, rho):
+    """(eta, Cell) of tensors (l, d, r) of one period in any gauge that hold
+    several states of the same norm eta, with `rho` a positive matrix on their
+    outer bond, whose weight in each state is kept (`split` finds the states
+    then). None when the leading eigenvalue of the transfer matrix is single
+    within `TIE_OF_NORMS`, where the ordinary gauge fixing answers."""
+    tensors = [np.asarray(A, dtype=complex) for A in tensors]
+    n = tensors[0].shape[0]
+
+    def tied(cell):
+        w, v, radius = peripheral(cell, TIE_OF_NORMS)
+        if not radius > 0.0:
+            return None, 0.0
+        keep = np.abs(w / radius - 1.0) < 1e-3
+        return np.array([x.reshape(-1) for x, k in zip(v, keep) if k]).T, radius
+    L, eta = tied(tensors)
+    if L is None or L.shape[1] < 2:
+        return None
+    R, _eta = tied([A.conj().transpose(2, 1, 0) for A in reversed(tensors)])
+    if R is None or R.shape != L.shape:
+        return None
+    G = L.conj().T @ R                       # the projector is R G^-1 L^dagger
+    if np.linalg.cond(G) > 1e8:
+        return None
+    r = (R @ np.linalg.solve(G, L.conj().T @ np.asarray(
+        rho, dtype=complex).reshape(-1))).reshape(n, n)
+    l = (L @ np.linalg.solve(G.conj().T, R.conj().T @ np.eye(
+        n, dtype=complex).reshape(-1))).reshape(n, n)
+    p, V = np.linalg.eigh((r + r.conj().T) / 2)
+    keep = p > 1e-15 * p[-1]
+    R = V[:, keep] * np.sqrt(p[keep])
+    M = R.conj().T @ (l + l.conj().T) @ R / 2
+    p, V = np.linalg.eigh((M + M.conj().T) / 2)
+    keep = p > 1e-15 * p[-1]
+    x, V = np.sqrt(p[keep][::-1]), V[:, keep][:, ::-1]
+    A = list(tensors)
+    A[0] = np.tensordot((V / x).conj().T @ R.conj().T @ l, A[0],
+                        axes=([1], [0]))
+    A[-1] = np.tensordot(A[-1], R @ (V / x), axes=([2], [0]))
+    for k in range(len(A) - 1):
+        a, d, b = A[k].shape
+        Q, T = np.linalg.qr(A[k].reshape(a * d, b))
+        A[k] = Q.reshape(a, d, -1)
+        A[k + 1] = np.tensordot(T, A[k + 1], axes=([1], [0]))
+    A[-1] = A[-1] / np.sqrt(eta)
+    return eta, Cell(A, np.diag(x**2).astype(complex))
+
+
 def cut(cell, Q):
     """(weight, Cell) of the block of the bond space spanned by the columns
     of Q, in the basis where its density matrix is diagonal."""
@@ -190,13 +248,13 @@ def cut(cell, Q):
     return weight, Cell(A, np.diag(p / weight).astype(complex)), Q
 
 
-def _bisect(cell, seed):
+def _bisect(cell, seed, tie=TIE):
     """Two orthogonal invariant subspaces of a cell with several fixed
     points. The fixed points of the left action are the matrices that commute
     with every tensor, so the eigenspaces of a random Hermitian one are
     invariant."""
-    w, v, radius = peripheral(cell.tensors)
-    near = np.abs(w - radius) <= TIE * radius
+    w, v, radius = peripheral(cell.tensors, tie)
+    near = np.abs(w - radius) <= tie * radius
     if near.sum() < 2:
         return None
     rng = np.random.default_rng(seed)
@@ -212,7 +270,7 @@ def _bisect(cell, seed):
     return best[1:]
 
 
-def split(cell):
+def split(cell, tie=TIE):
     """[(weight, Cell, Q)] of the branches of `cell`, the weights with sum 1
     and Q the isometry from the bond space of the branch into that of `cell`.
     Branches that are the same state are one. A state with a single fixed
@@ -220,7 +278,7 @@ def split(cell):
     out, todo = [], [(1.0, cell, np.eye(cell.dim, dtype=complex))]
     while todo:
         weight, c, Q = todo.pop()
-        parts = _bisect(c, len(out)) if c.dim > 1 else None
+        parts = _bisect(c, len(out), tie) if c.dim > 1 else None
         if parts is None:
             out.append((weight, c, Q))
             continue
@@ -233,7 +291,7 @@ def split(cell):
     return merge(out)
 
 
-def ordered(cell, parts=None):
+def ordered(cell, parts=None, same=SAME):
     """`split(cell)`, or its result `parts`, with every branch cut further
     into the ordered states that a translation by one cell exchanges. All the
     cells then hold the same number of periods of `cell`, the smallest one
@@ -248,11 +306,12 @@ def ordered(cell, parts=None):
         if own == 1:
             out.append((p, Cell(c.tensors * m, c.rho), Q))
         else:
-            out += [(p * x, sub, Q @ q) for x, sub, q in split(repeated(c, m))]
-    return merge(out)
+            out += [(p * x, sub, None if Q is None else Q @ q)
+                    for x, sub, q in split(repeated(c, m))]
+    return merge(out, same=same)
 
 
-def same_state(a, b, parity=None):
+def same_state(a, b, parity=None, same=SAME):
     """Whether two cells of one period hold the same state. `parity`, the
     fermion parity of the states of each site of the period, also takes as
     one the two states that it exchanges, which have the same averages."""
@@ -263,17 +322,17 @@ def same_state(a, b, parity=None):
     if parity is not None:
         images.append([B * f[None, :, None]
                        for B, f in zip(b.tensors, parity)])
-    return any(lead(a.tensors, B) > (1.0 - SAME) * norm for B in images)
+    return any(lead(a.tensors, B) > (1.0 - same) * norm for B in images)
 
 
-def merge(parts, parity=None):
+def merge(parts, parity=None, same=SAME):
     """`parts`, a list of (weight, Cell, ...), with those of the same state
     (`same_state`) taken as one, in the order of decreasing weight and with
     sum 1."""
     out = []
     for part in sorted(parts, key=lambda p: -p[0]):
         for i, kept in enumerate(out):
-            if same_state(kept[1], part[1], parity):
+            if same_state(kept[1], part[1], parity, same):
                 out[i] = (kept[0] + part[0],) + kept[1:]
                 break
         else:
@@ -296,13 +355,46 @@ def block_diagonal(arrays):
     return out
 
 
+def normalized(cell):
+    """The cell with the norm 1 per period"""
+    norm = abs(leading_eigenvectors(cell.tensors, 1)[0][0])
+    n = len(cell.tensors)
+    return Cell([A / norm**(0.5 / n) for A in cell.tensors], cell.rho)
+
+
 def join(parts):
     """The Cell of the superposition of `parts`, a list of (weight, Cell).
-    Every branch gets the norm 1 per period first: norms that differ by the
-    error of a solve would favor one branch over many periods."""
-    n, blocks = len(parts[0][1].tensors), []
-    for _p, c in parts:
-        norm = abs(leading_eigenvectors(c.tensors, 1)[0][0])
-        blocks.append([A / norm**(0.5 / n) for A in c.tensors])
-    return Cell([block_diagonal([b[k] for b in blocks]) for k in range(n)],
+    Every branch has to have the norm 1 per period (`normalized`): norms that
+    differ by the error of a solve would favor one branch over many periods."""
+    return Cell([block_diagonal([c.tensors[k] for _p, c in parts])
+                 for k in range(len(parts[0][1].tensors))],
                 block_diagonal([p * c.rho for p, c in parts]))
+
+
+def translates(cells, C):
+    """(AL, AR, C) in mixed gauge of the superposition, with equal weights, of
+    the m translates of a state whose period is the m left-canonical tensors
+    `cells`, with C the bond matrix on its outer bond: one cell with a bond
+    space that is a cycle of m blocks. The leading eigenvalue 1 of its transfer
+    matrix is single, and the other m-1 roots of one are eigenvalues too."""
+    m, dims = len(cells), [A.shape[0] for A in cells]
+    at = np.concatenate([[0], np.cumsum(dims)])
+    D, d = at[-1], cells[0].shape[1]
+    AL, AR = (np.zeros((D, d, D), dtype=complex) for _ in range(2))
+    out = np.zeros((D, D), dtype=complex)
+    rho = np.asarray(C) @ np.asarray(C).conj().T
+    roots = [None] * m                     # (C, its inverse) left of each cell
+    for k in range(m - 1, -1, -1):
+        rho = _act_right([cells[k]], rho)
+        p, V = np.linalg.eigh((rho + rho.conj().T) / 2)
+        p = np.sqrt(np.maximum(p, 0.0))
+        inverse = np.where(p > 1e-9 * p[-1], 1.0 / np.maximum(p, 1e-300), 0.0)
+        roots[k] = (V * p) @ V.conj().T, (V * inverse) @ V.conj().T
+    for k in range(m):
+        j = (k + 1) % m
+        here, there = slice(at[k], at[k + 1]), slice(at[j], at[j + 1])
+        AL[here, :, there] = cells[k]
+        AR[here, :, there] = np.einsum("ab,bsc,cd->asd", roots[k][1], cells[k],
+                                       roots[j][0], optimize=True)
+        out[here, here] = roots[k][0] / math.sqrt(m)
+    return AL, AR, out

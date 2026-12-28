@@ -272,6 +272,13 @@ _ROWS_SINCE_GATE = (
                      "test_structure_factor_and_density_matrix",
                      "tests/test_holes_2026_12_27_infinite.py::"
                      "test_superposition_of_ordered_states")),
+    # 1. The entropies and the mutual information of two sites of an infinite
+    # chain at any distance, and the string correlator (2026-12-28).
+    Capability("infinite.pair_entropy", 1, _ALL,
+               gate=("tests/test_holes_2026_12_28_infinite.py::"
+                     "test_pair_entropies_of_free_fermions",
+                     "tests/test_holes_2026_12_28_infinite.py::"
+                     "test_string_order_of_the_aklt_chain")),
     Capability("infinite.filling", 1, _ALL,
                gate=("tests/test_holes_2026_12_27_infinite.py::"
                      "test_filling_of_a_chain",)),

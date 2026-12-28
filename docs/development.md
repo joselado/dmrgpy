@@ -421,7 +421,21 @@ is a cycle of two blocks, and the transfer matrix has the eigenvalues 1 and -1.
 `branches.ordered` repeats the cell until each ordered state has a block of its
 own. `Infinite_Many_Body_Chain._state_period` is the resulting period, and the
 static readers go over it and not over the cell, by `_ordered_states`. An
-operator acts on each part of the state by itself (`_apply_to_parts`).
+operator acts on each part of the state by itself (`_apply_to_parts`), and the
+operator that leaves several states out of one goes through
+`branches.canonical_sum` (`_apply_into_parts`). The chain that `summps` or
+`apply_operator` returns keeps the list of its parts (`_derived_chain`), since
+two states that are close to each other cannot be found again in the joined
+tensors.
+
+VUMPS does not converge on a cell shorter than the period, since C holds the
+states of the cycle with weights that change in every iteration. `gs_energy`
+then solves the longer cell (`_solve_over_the_period`), stores the
+superposition of its translates in mixed gauge (`branches.translates`), and
+keeps the solved chain in `_period_twin`. The excitations, their weights and the
+window correlators need one ordered state, and are read from that chain. Where
+VUMPS converges on the superposition, these readers solve the longer cell
+themselves, and the stored state stays as it is.
 
 **Backend dispatch, unlike the finite-chain `mode.py`, is explicit rather
 than automatic**: `gs_energy` branches directly on `self.itensor_version`
@@ -596,7 +610,10 @@ state of either backend, for any cell and reach. `from_thermal` takes the
 purified state of `itebd.py` at T > 0, whose Hamiltonian is H on the chain
 minus its transpose on the copy: the purification is its eigenstate with
 eigenvalue zero, so the blocks outside the window are stationary. Only v3
-with `gs_method="idmrg"` at T = 0 runs the compiled window.
+with `gs_method="idmrg"` at T = 0 runs the compiled window. All the routes end
+in `idmrg_window.checked_skomega`, which reads the damped signal at the two
+edges of the window and at the last distances, and warns when the light cone
+leaves them.
 
 **A confirmed, documented convergence-robustness gap, not fully closed.**
 Plain single-attempt VUMPS from a random initial tensor was confirmed

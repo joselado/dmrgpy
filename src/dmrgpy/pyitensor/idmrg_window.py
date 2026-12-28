@@ -278,6 +278,12 @@ class IBCWindow:
         self.op_ket_fermionic = False
 
 
+def _realized_window(result, n_window):
+    """The unit cells of the window that `build_window` makes for `n_window`"""
+    per_cell = _window_cell(result)[1] // result.n_uc
+    return -(-n_window // per_cell) * per_cell
+
+
 def build_window(result, n_window):
     """Build an `n_window`-unit-cell IBCWindow from a converged
     `pyitensor.idmrg.IDMRGResult` (`itensor_version="python"` only --
@@ -345,9 +351,8 @@ def build_window(result, n_window):
     # realized window is never smaller than the caller asked for, and record
     # the realized size in unit cells so every downstream site/sublattice
     # computation stays exact.
-    uc_per_cell = n_cell // n_uc
-    n_copies = -(-n_window // uc_per_cell)
-    realized_n_window = n_copies * uc_per_cell
+    realized_n_window = _realized_window(result, n_window)
+    n_copies = realized_n_window * n_uc // n_cell
     W_tiled = [result.W_bulk[k % n_uc] for k in range(n_cell)]
     ket_tensors = _tile_periodic(cell, result.env_HL_ket,
                                   result.env_HR_ket, n_copies)
@@ -1849,9 +1854,9 @@ def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
 
 def dynamical_correlator_komega(result, n_window, opname_A, opname_B, dt, nt,
                                  cutoff, maxdim, niter=50, x_values=None,
-                                 ks=None, es=None, delta=5e-2, window=[-1, 10],
+                                 ks=None, es=None, delta=0.2, window=[-1, 10],
                                  factor=1, connected=True, p_i=0,
-                                 background=None):
+                                 background=None, held=None):
     """`S(k,omega)` from `dynamical_correlator_td`'s own `S(x,t)`, via
     `timedependent.sxt_to_skomega`: a spatial DFT (`S(k,t) = sum_x
     e^{-ikx} S(x,t)`), conjugated after the sum, followed by the *same*
@@ -1878,12 +1883,94 @@ def dynamical_correlator_komega(result, n_window, opname_A, opname_B, dt, nt,
     disconnected-background-included correlator produces a spurious,
     dominant k=0 contribution that swamps the genuine dispersion, see
     `dynamical_correlator_td`'s own docstring), and so is `background`.
-    Returns `(ks, es, Skw)`
+    `held` are the sites of the cell that have `opname_A` (all by default), the
+    only ones that `x_values` can name. Returns `(ks, es, Skw)`
     with `Skw` shaped `(len(ks), len(es))`."""
+    if x_values is None:
+        margin = max(1, n_window * result.n_uc // 4)
+        x_values = range(-margin, margin + 1)
+    x_values = sorted(x_values)
+    n = _realized_window(result, n_window)
+    center = _default_center(n, result.n_uc, p_i)
+    edges = window_edges(center, n * result.n_uc, result.n_uc, held)
+    ts, xs, S = dynamical_correlator_td(
+        result, n_window, opname_A, opname_B, dt, nt, cutoff, maxdim,
+        niter=niter, x_values={*x_values, *edges}, connected=connected,
+        p_i=p_i, background=background)
+    return checked_skomega(ts, xs, S, dt, x_values, edges, ks=ks, es=es,
+                           window=window, delta=delta, factor=factor)
+
+
+# S(k,omega) is warned when the signal that leaves the distances x or the
+# window is above this part of the peak (`cone_errors`). The error of the curve
+# was two to three times the estimate on the bands of free fermions.
+CONE_TOL = 1e-2
+
+
+def window_edges(center, n, n_uc, held=None):
+    """The distances from the site `center` to the first and the last site of a
+    window of n sites, or to the nearest ones inside whose place in the cell
+    is in `held`"""
+    sites = [k for k in range(1, n + 1)
+             if held is None or (k - 1) % n_uc in held]
+    return sites[0] - center, sites[-1] - center
+
+
+def cone_errors(ts, xs, S, dt, x_values, edges, delta):
+    """(outside, reflected): the size of what S(k,omega) misses from the
+    distances beyond the first and the last of `x_values`, and of what comes
+    back from the edges of the window, whose environments do not evolve. Both
+    are read off the damped signal at one site, the last one before it is lost,
+
+        dt sum_t exp(-delta t) |S(x,t) - S(x,0)| / pi,
+
+    with the damping at the time when an edge is felt at the distances
+    `x_values` again: the way from the center to the first site beyond the edge
+    and back to x is (2 |edge| + 2 - |x|) / |edge| times the way to the edge.
+    A single distance asks for no momentum, so nothing is missing outside."""
+    at = {int(x): S[:, i] for i, x in enumerate(xs)}
+
+    def damped(x, way=1.0):
+        return float(dt * np.sum(np.exp(-delta * way * ts)
+                                 * np.abs(at[x] - at[x][0])) / np.pi)
+    outside, reflected = 0.0, 0.0
+    for x, edge, side in ((x_values[0], edges[0], -1), (x_values[-1], edges[1], 1)):
+        if side * x < side * edge and len(x_values) > 1:
+            outside = max(outside, damped(x))
+        far = max(1, abs(edge))
+        near = min(far, max(0, side * x))
+        reflected = max(reflected, damped(edge, (2 * far + 2 - near) / far))
+    return outside, reflected
+
+
+def checked_skomega(ts, xs, S, dt, x_values, edges, delta=0.2, **kwargs):
+    """`timedependent.sxt_to_skomega` of the sorted distances `x_values` of S,
+    which also holds the sites `edges` at the two ends of the window, with a
+    warning when the light cone of the perturbation leaves one or the other."""
+    import warnings
+
+    from ..taskdmrg import _caller_stacklevel
     from ..timedependent import sxt_to_skomega
-    ts, xs, S = dynamical_correlator_td(result, n_window, opname_A, opname_B,
-                                         dt, nt, cutoff, maxdim, niter=niter,
-                                         x_values=x_values, connected=connected,
-                                         p_i=p_i, background=background)
-    return sxt_to_skomega(ts, xs, S, dt, ks=ks, es=es, window=window,
-                           delta=delta, factor=factor)
+    S, xs = np.asarray(S), np.asarray(xs)
+    keep = np.isin(xs, list(x_values))
+    ks, es, Skw = sxt_to_skomega(ts, xs[keep], S[:, keep], dt, delta=delta,
+                                 **kwargs)
+    peak = np.max(np.abs(Skw), initial=0.0)
+    outside, reflected = cone_errors(np.asarray(ts), xs, S, dt, x_values,
+                                     edges, delta)
+    if reflected > CONE_TOL * peak:
+        warnings.warn(
+            "td_dynamical_correlator: the signal reaches the edges of the "
+            "window (x = {} and {}) within the time {:.3g}, and what comes back "
+            "from there is about {:.1g} of the peak: take a larger n_window, or "
+            "a larger delta".format(*edges, ts[-1], reflected / peak),
+            RuntimeWarning, stacklevel=_caller_stacklevel())
+    if outside > CONE_TOL * peak:
+        warnings.warn(
+            "td_dynamical_correlator: the signal leaves the distances x = {} to "
+            "{} within the time {:.3g}, and S(k,omega) misses about {:.1g} of the "
+            "peak or more: give x_values over a longer range, or a larger "
+            "n_window or delta".format(x_values[0], x_values[-1], ts[-1],
+                                       outside / peak),
+            RuntimeWarning, stacklevel=_caller_stacklevel())
+    return ks, es, Skw

@@ -43,8 +43,8 @@ icj.set_hamiltonian(h1)
 
 At $J_2=0.4$ this chain is dimerized, so its ground state has a period of
 two sites. A one-site cell can hold only the superposition of its two
-dimerized states, and the solver often does not converge there. Use the same
-couplings on a two-site cell for this phase.
+dimerized states. The solver then solves the longer cell too, and a warning says
+so. The same couplings on a two-site cell give a single state.
 
 A term can act on any number of sites, such as the chirality
 $\mathbf S_0\cdot(\mathbf S_1\times\mathbf S_2)$ or a hopping that depends on
@@ -153,6 +153,7 @@ an order parameter averages to zero. VUMPS gives a superposition too when the
 order has a longer period than the cell, such as a Néel state on a one-site
 cell. An average is then the mean over the ordered states, and the structure
 factor and the correlation length are those of each one. A warning says so.
+The excitations and the dynamical correlators are those of one ordered state.
 A cell with the period of the order gives a single state.
 
 `vev` also takes a sum of operators, where each term can act on any number
@@ -186,6 +187,21 @@ sites from site `i` on. `m, P = ic.get_counting_statistics("Sz", n)` gives the
 probabilities $P$ of the values $m$ of $\sum_iS^z_i$ on `n` sites, which
 snapshots of cold atoms measure.
 
+Two sites at any distance have an entropy and a mutual information too. The
+mutual information is zero only when no correlator joins the two sites. The
+Haldane phase of `ic1` has no local order parameter, and we see its order with a
+string $e^{i\pi S^z}$ on every site between the two spins:
+
+```python
+Smi = ic1.get_mutual_information(0, 3)     # S_0 + S_3 - S_03
+O = ic1.get_string_correlator("Sz", 0, "Sz", 20)   # goes to a constant
+```
+
+`get_site_entropy(i)` and `get_pair_entropy(i, j)` give the entropies alone.
+The keywords `string` and `angle` of `get_string_correlator` change the string:
+`string="N"` gives the parity of the particles between the two sites. All of
+them take `T`.
+
 The right panel of the figure in [Two solvers](#two-solvers) shows
 $|\langle S^z_0S^z_r\rangle|$ of the Heisenberg chain on a two-site
 cell at `maxm=96`, averaged over the two sites. There is no edge, so the
@@ -209,7 +225,9 @@ xi = ic.get_correlation_length()       # in sites
 ```
 
 On a fermionic chain `get_density()` gives the number of particles per site
-of the cell. The correlation length $\xi$ is the slowest decay
+of the cell. A cell can hold sites of different kinds, such as the spins and the
+electrons of a Kondo lattice. A site without the operator then counts as zero,
+and a structure factor or a spectral function is per site that has it. The correlation length $\xi$ is the slowest decay
 $e^{-r/\xi}$ of any connected correlator of the state. At a critical point
 both numbers grow with `maxm`, as $S=\frac{c}{6}\ln\xi$ with $c$ the central
 charge, so a few values of `maxm` give $c$. In a gapped phase they converge,
@@ -339,8 +357,8 @@ $\langle O_i(t)O_j\rangle$ and its spectrum in an infinite chain:
 es, ys = ict.kpm_finite("Sx", 0, "Sx", 0, n_window=16,
              window_chain_kwargs=dict(maxm=30, nsweeps=15),
              delta=0.3, es=np.linspace(0, 10, 200))
-ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
-             dt=0.05, nt=200, maxdim=60, x_values=range(-6, 7),
+ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=32,
+             dt=0.1, maxdim=30, x_values=range(-14, 15),
              ks=np.linspace(-np.pi, np.pi, 41), delta=0.5)
 ```
 
@@ -354,8 +372,10 @@ ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
   `nt*dt` sets the resolution: the lines have the width `delta` when
   `delta*nt*dt` is about 5 or more, and a shorter time gives a warning. A
   smaller `delta` then needs a larger `nt`, and a window that holds the
-  excitation for that time. Converge
-  `n_window` and `x_values` separately.
+  excitation for that time. The default `delta` is 0.2, and without `nt` the
+  time is $6/\delta$. A warning
+  comes when the signal reaches the edge of the window (raise `n_window`) or
+  leaves the distances `x_values`.
   `connected=True` (default) subtracts $\langle O_i\rangle\langle O_j\rangle$.
   It returns the one-sided Fourier transform, unlike a finite chain, so
   take the real part of `Skw` for the spectral function. With `T=0.5` the
