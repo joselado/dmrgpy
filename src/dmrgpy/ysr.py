@@ -2353,9 +2353,11 @@ def get_impurity_thermodynamics(fc, T, **kwargs):
     where the states cut matter). At high T (above about 0.3 D for a wide
     level at Lambda = 2) the curve is that of short chains with every state
     kept, with no upper limit in T. A large impurity (two spins 1 with a
-    metal each) leaves room for one or two sites per metal, and mesh_error is
-    then large below about D; above about 1000 states of the impurity with two
-    metals, or 4000 with one, a T above 0.35 D is refused. It warns above
+    metal each) leaves room for one or two sites per metal: the error is then
+    large below about D, up to 2.4 times mesh_error, and the call warns. An
+    impurity of more than 1024 states on one metal, or 64 on two (256 and 16
+    with an E or a gap), has no such chain, and T above 0.35 D is refused.
+    It warns above
     metalnrg.MESH_TOL, nrgthermo.CUT_ENTROPY_TOL and CUT_HEAT_TOL."""
     from .ysrtk import metalnrg
     return metalnrg.thermodynamics(fc, T, **kwargs)

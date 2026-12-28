@@ -546,10 +546,10 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
         warnings.warn("get_spin_spectrum: E = Dz is the uniaxial anisotropy "
                       "-2 E along y (E = -Dz: 2 E along x). A free moment "
                       "along that axis can be missed at T = 0 in "
-                      "info[\"static\"] and info[\"curie\"]; build the chain "
-                      "with that value as Dz and no E, which is the same "
-                      "model with the axis along z", RuntimeWarning,
-                      stacklevel=4)
+                      "info[\"static\"] and info[\"curie\"]. When no other "
+                      "spin has an axis and there is no DM, a chain with that "
+                      "value as Dz and no E is the same model with the axis "
+                      "along z", RuntimeWarning, stacklevel=4)
     res = [exact_poles(model, z, keep=keep, **run) for z in zs]
     cut_ratio = ns_._worst_cut(r.cut_ratio for r in res)
     ns_._warn_cut(cut_ratio, keep, "get_spin_spectrum", stacklevel=4)
@@ -819,7 +819,7 @@ def whole_chains(model, zs, Ts):
     twists in between. The weight goes from 0 to 1 over a factor of at most
     1.35 in T above the temperature where the error passes 0.3 MESH_TOL, and at
     the latest where the shells of thermodynamics end: a large impurity has too
-    few sites for that error there, and the caller warns with it."""
+    few sites for that error there, and the caller warns."""
     size = 4**model.K*int(np.prod([s + 1 if s else 4 for s in model.spins]))
     most = FULL_STATES//(4 if any(model.E) or any(model.delta) else 1)
     n = 1 + int(np.floor(np.log(most/size)/np.log(4.0)/model.K + 1e-9)

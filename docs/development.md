@@ -10488,12 +10488,15 @@ a fade over a factor 1.35 (T above about 0.3 D at Lambda = 2 and 0.2 D at
 Lambda = 3 for a broad level on one metal). This costs 4 to 8 s for four
 twists. There is no upper limit in T. Where the shells end before that error is
 reached (two spins 1 with a metal each have one or two sites per metal) the
-whole chains start at the end of the shells, and `mesh_error` holds their
-error: 0.7 for 0.87 in C_imp at T = 0.42 D there, and 0.003 at 2 D. With E the
-estimate leaves out the moment. The shells at omega_N = 1.5 T left 0.02 in
-C_imp of a level with Gamma = 0.3 D there, which their estimate had as 0.006,
-and they refused T above 0.38 D. A chain given by hand and a call with
-`beta_bar=` keep the shells.
+whole chains start at the end of the shells, and the call warns. `mesh_error`
+is low there: on two free levels with a metal each (Lambda = 2) C_imp is 0.18
+off for an estimate of 0.08 at 0.45 D, and 0.031 off for 0.024 at D. An
+impurity of more than 1024 states on one metal, or 64 on two (a quarter of that
+with E or a gap), has no whole chain of two sites, and T above the shells is
+refused. With E the estimate leaves out the moment. The shells at omega_N = 1.5
+T left 0.02 in C_imp of a level with Gamma = 0.3 D there, which their estimate
+had as 0.006, and they refused T above 0.38 D. A chain given by hand and a call
+with `beta_bar=` keep the shells.
 
 `mesh_error` (`metalnrg._mesh_error`) is the largest of three estimates, and it
 warns above `metalnrg.MESH_TOL`. The first is the change of the curve at
