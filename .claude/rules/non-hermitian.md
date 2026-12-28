@@ -111,6 +111,12 @@ below.
   told apart, and a higher one passes the certificate
   (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
   `::test_level_of_a_chain_with_strong_loss`).
+- Under a charge penalty the grid begins at the full scale of H and ends at that
+  of the terms that move something (`nhlevels._grid`, `_unit`), and the
+  certificate counts the penalty at most as ten times those terms
+  (`nhdmrg._certificate_scale`). Do NOT begin at the moving scale: a step
+  dt P >> 1 only turns the sign of a level and damps nothing
+  (`test_holes_2026_12_28_core.py::test_nonhermitian_penalty`).
 - `_resolve_low` follows also a value below the pick that shows up only while
   another level is refined, once, and a certified pair of NH-DMRG that lies above
   the imaginary-time value is not taken before that route ran again from new

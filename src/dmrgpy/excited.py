@@ -771,10 +771,11 @@ def _measure_nh_residuals(self,H,es,wfs,warn=True):
     """||H x - E x||/(c + |E - e_id|) for every returned pair, with the
     scale of nhdmrg()'s certificate; warns for each one above the
     tolerance of excited_states_non_hermitian."""
-    from .nhdmrg import _residual_scale
+    from .nhdmrg import _residual_scale,_certificate_scale
     from .algebra import arnolditk
     from .multioperatortk.staticoperator import symbolic
-    rscale,e_id = _residual_scale(symbolic(H).to_terms())
+    Hs = symbolic(H)
+    rscale,e_id = _residual_scale(Hs.to_terms())
     on_mps = arnolditk.arnoldimode=="DMRG"
     tol = NH_EXCITED_TOL
     if on_mps:
@@ -789,7 +790,7 @@ def _measure_nh_residuals(self,H,es,wfs,warn=True):
         else:
             d = M*x - e*x
             r = np.sqrt(abs(d.dot(d)))
-        out.append(r/(rscale+abs(e-e_id)))
+        out.append(r/_certificate_scale(Hs,1.0,rscale,e_id,e))
     out = np.array(out)
     if not warn: return out
     if on_mps:

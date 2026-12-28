@@ -230,3 +230,18 @@ def test_levels_and_gap_under_a_penalty_of_two_equal_fillings(version):
         c.set_conserved_sector(Nf=4)
         ref = np.sort(c.get_excited(n=3, mode="ED"))
         assert np.sort(c.get_excited(n=3)) == pytest.approx(ref, abs=2e-5)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_nonhermitian_penalty(version):
+    """The imaginary time of a non-Hermitian ground state was counted in units
+    of the penalty: 0.5 to 4 off with no warning"""
+    for seed in range(2):
+        H, _, _, c = _odd_spins(seed, version, L=5, P=1e6)
+        g = 0.4*np.random.default_rng(seed + 10).normal(size=5)
+        sz = [np.kron(np.kron(np.eye(2**i), np.diag([0.5, -0.5])),
+                      np.eye(2**(4 - i))) for i in range(5)]
+        e = np.linalg.eigvals(H + 1j*sum(g[i]*sz[i] for i in range(5)))
+        c.set_hamiltonian(c.hamiltonian
+                          + 1j*sum(g[i]*c.Sz[i] for i in range(5)))
+        assert c.gs_energy() == pytest.approx(e[np.argmin(e.real)], abs=1e-6)

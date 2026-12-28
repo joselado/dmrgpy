@@ -134,14 +134,24 @@ def _require(self):
             "itensor_version=%r, %d sites)" % (self.itensor_version, self.ns))
 
 
-def _unit(H):
+def _unit(H, full=False):
     """H's energy unit: its largest coefficient off the identity. A
     constant offset moves every level together and is taken out by the
     shift, so it must not set the time scale: with the offset's 1e6 as the
-    unit, tau would end at 4e-4 and nothing would be projected out."""
+    unit, tau would end at 4e-4 and nothing would be projected out. The
+    diagonal terms of a stiff H (groundstate.is_stiff) set it neither, since
+    its low levels differ by the terms that move something; full=True counts
+    them, for the first steps of the grid."""
     from .nhdmrg import _is_identity_term
-    cs = [abs(c) for c, ops in H.to_terms() if not _is_identity_term(ops)]
-    u = max(cs + [0.0])
+    from .groundstate import MOVING_SHARE, _moving_sum
+    from .multioperatortk.canonical import is_diagonal
+    terms = [(abs(c), ops) for c, ops in H.to_terms()
+             if not _is_identity_term(ops)]
+    u = max([c for c, _ in terms] + [0.0])
+    moving = _moving_sum(H)
+    if not full and 0. < MOVING_SHARE * moving < u:
+        u = max([c for c, ops in terms
+                 if not all(is_diagonal(o[0]) for o in ops)] + [0.0]) or u
     return u if u > 0. else 1.0
 
 
@@ -174,7 +184,9 @@ def _grid(self, H, tau, nsteps):
     u = _unit(H)
     tau = TAU / u if tau is None else float(tau)
     nsteps, half = int(nsteps), max(1, int(nsteps) // 2)
-    panels = it.log_grid(tau, TAU0 / u, 1)
+    # from the full scale of H on: a step of dt z >> 1 only turns the sign of
+    # a level, so a penalty has to be taken out by the short steps
+    panels = it.log_grid(tau, TAU0 / _unit(H, full=True), 1)
     cap = max(DT_MAX, DT_SPREAD * u / max(_im_spread(self, H), 1e-12 * u))
     out = []
     for k, t in enumerate(panels):
@@ -192,10 +204,10 @@ def _last_step(H, tau, nsteps):
 
 
 def _prepare(self):
-    from .groundstate import send_hamiltonian
+    from .groundstate import send_hamiltonian, sweep_cutoff
     s = session_of(self)
     if self.itensor_version == "julia_live": return s # it holds no state
-    s.set_sweep_params(self.maxm, self.nsweeps, self.cutoff, self.noise)
+    s.set_sweep_params(self.maxm, self.nsweeps, sweep_cutoff(self), self.noise)
     s.set_verbose(self.verbose)
     s.set_mpomaxm(max(self.maxm, self.mpomaxm))
     # the evolution takes the MPO of the H of the call, get_nh_levels(H=)
@@ -296,6 +308,13 @@ def _scale(H):
     return _residual_scale(H.to_terms())
 
 
+def _size(H, rscale, e_id):
+    """c + |E - e_id| as the certificate counts it, where a penalty is capped
+    by the terms that move something (nhdmrg._certificate_scale)"""
+    from .nhdmrg import _certificate_scale
+    return lambda E: _certificate_scale(H, 1.0, rscale, e_id, E)
+
+
 def _tie_window(evals):
     """NH-DMRG's Ritz tie window (pyitensor/nhdmrg.py, _select_ritz):
     1e-6 of the real spread of the Ritz values plus 100 eps of the largest
@@ -340,7 +359,8 @@ def _select_ground(acc, ritz, rscale, e_id, cert_tol):
 
 def _accepted(pairs, H, tol):
     rscale, e_id = _scale(H)
-    return sorted([p for p in pairs if p[1] < tol * (rscale + abs(p[0] - e_id))],
+    size = _size(H, rscale, e_id)
+    return sorted([p for p in pairs if p[1] < tol * size(p[0])],
                   key=lambda p: (p[0].real, p[0].imag))
 
 
@@ -747,7 +767,8 @@ def _lower_pair(self, H, tol, E, pair, certificate):
     first pair that meets the tolerance below E2 is taken. Without one the
     pair of NH-DMRG is returned with a warning that names E."""
     rscale, e_id = _scale(H)
-    def lower(x): return x.real < pair[0].real - tol * (rscale + abs(x - e_id))
+    size = _size(H, rscale, e_id)
+    def lower(x): return x.real < pair[0].real - tol * size(x)
     if not lower(E): return pair
     for _ in range(LOWER_STARTS):
         try: new = ground_pair(self, H, cert_tol=tol)
