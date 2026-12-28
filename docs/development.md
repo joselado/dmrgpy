@@ -4070,7 +4070,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   available for comparison, see `mpsalgebra.py`) remains as the fallback
   for other backends.
   `get_excited_states(n>1)` of a non-Hermitian $H$ goes to
-  `excited.excited_states_non_hermitian`: since 2026-11-30 one IRAM
+  `excited.excited_states_non_hermitian`. A space (or sector) of fewer than
+  n+2 states is diagonalized between its product states
+  (`excited._whole_space`, not on v2). Any other one takes, since 2026-11-30 one IRAM
   search for n+6 levels with `ncv=40`, then `arpacktk.rayleigh_ritz`, the
   diagonalization of $H$ in the span of the states with their measured
   overlap matrix (floored at 1e-10 of its largest eigenvalue, vectors

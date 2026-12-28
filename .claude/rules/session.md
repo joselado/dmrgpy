@@ -201,7 +201,7 @@ below.
 - `rediagonalize` (`algebra/krylov.py`, the purification of `get_excited`) takes
   the overlaps of the states in and the energies relative to the first. Do NOT
   go back to the plain matrix of H: the states are orthogonal to about 1e-6, and
-  a penalty of 1e6 made that an error of up to 4 with no warning
+  a penalty of 1e6 made that an error of 1e-2 and more with no warning
   (`test_holes_2026_12_28_core.py::test_levels_and_gap_under_a_penalty_of_two_equal_fillings`).
 - The same solve warns naming `maxm` (`TruncatedGroundStateWarning`) when
   the spread of the local energies of its last sweep, times n/5, is above

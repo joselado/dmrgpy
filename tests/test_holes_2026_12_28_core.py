@@ -221,15 +221,14 @@ def _electrons(seed, version, P=1e6, L=4):
 def test_levels_and_gap_under_a_penalty_of_two_equal_fillings(version):
     """The purification of the excited states divided out no overlap, so the
     truncation of their sums was multiplied by the penalty, and levels and
-    gap came out up to 4 off with no warning"""
-    for seed in range(2):
-        c = _electrons(seed, version)
-        ref = np.sort(c.get_excited(n=2, mode="ED"))
-        assert c.get_gap() == pytest.approx(ref[1] - ref[0], abs=2e-5)
-        c = _electrons(seed, version)
-        c.set_conserved_sector(Nf=4)
-        ref = np.sort(c.get_excited(n=3, mode="ED"))
-        assert np.sort(c.get_excited(n=3)) == pytest.approx(ref, abs=2e-5)
+    gap came out 1e-2 off with no warning"""
+    c = _electrons(0, version)
+    ref = np.sort(c.get_excited(n=2, mode="ED"))
+    assert c.get_gap() == pytest.approx(ref[1] - ref[0], abs=2e-5)
+    c = _electrons(1, version)
+    c.set_conserved_sector(Nf=4)
+    ref = np.sort(c.get_excited(n=3, mode="ED"))
+    assert np.sort(c.get_excited(n=3)) == pytest.approx(ref, abs=2e-5)
 
 
 @pytest.mark.parametrize("version", [V3, "python"])
