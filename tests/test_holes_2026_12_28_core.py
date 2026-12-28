@@ -334,3 +334,23 @@ def test_nonhermitian_levels_under_a_moderate_penalty():
         c.set_hamiltonian(ham(c) + P*Q*Q)
         assert c.gs_energy() == pytest.approx(e, abs=1e-6)
         assert c.get_nh_levels()[0][0] == pytest.approx(e, abs=2e-3)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_order_of_the_nonhermitian_levels_under_a_penalty(version):
+    """A state of the penalty in the search made levels 2 units apart a tie,
+    ordered by Im E, and get_excited skipped the third one with no warning"""
+    L, P = 6, 1e6
+    r = np.random.default_rng(3)
+    t = np.diag(np.linspace(-2.5, 2.5, L) + 0.6j*np.linspace(1, -1, L)**2
+                + 0.9j*r.normal(size=L))
+    t = t + 0.7*(np.eye(L, k=1) + np.eye(L, k=-1))
+    e = np.linalg.eigvals(t)
+    e = e[np.argsort(e.real)]
+    c = fermionchain.Fermionic_Chain(L, itensor_version=version)
+    Q = sum(c.N) - 1.0
+    c.set_hamiltonian(sum(complex(t[i, j])*c.Cdag[i]*c.C[j]
+                          for i in range(L) for j in range(L) if t[i, j])
+                      + P*Q*Q)
+    got = np.array(c.get_excited(n=4))
+    assert got == pytest.approx(e[:4], abs=1e-3)

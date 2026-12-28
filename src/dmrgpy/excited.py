@@ -751,7 +751,8 @@ def _polish(self,H,es,wfs,n):
                                                   wfs[len(old):],warn=False))
         return [(complex(e),x,r) for e,x,r in zip(es,wfs,rs)]
     def ordered(ps):
-        return [ps[k] for k in arpacktk._ritz_order("SR",[p[0] for p in ps])]
+        return [ps[k] for k in
+                arpacktk._ritz_order("SR",[p[0] for p in ps],H=H)]
     tol = NH_SEARCH_TOL
     def split(ps):
         """The n lowest levels found, and the pairs that can hide another"""

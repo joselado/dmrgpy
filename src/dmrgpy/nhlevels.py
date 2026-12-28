@@ -344,13 +344,20 @@ def _size(H, rscale, e_id):
     return lambda E: _capped_scale(rscale + abs(E - e_id), moving)
 
 
-def _tie_window(evals):
+def _tie_window(evals, H=None):
     """NH-DMRG's Ritz tie window (pyitensor/nhdmrg.py, _select_ritz):
     1e-6 of the real spread of the Ritz values plus 100 eps of the largest
-    |value|, shift-invariant and scale-covariant."""
+    |value|, shift-invariant and scale-covariant. With H the spread is at most
+    ten times the sum of its terms that move something: a Ritz value at a
+    penalty of 1e6 made levels 2 units apart a tie."""
     evals = np.asarray(evals, dtype=complex)
     re = evals.real
-    return (1e-6 * (re.max() - re.min())
+    spread = re.max() - re.min()
+    if H is not None:
+        from .groundstate import MOVING_SHARE, _moving_sum
+        moving = MOVING_SHARE * _moving_sum(symbolic(H))
+        if moving > 0.: spread = min(spread, moving)
+    return (1e-6 * spread
             + 100.0 * np.finfo(float).eps * np.max(np.abs(evals)))
 
 

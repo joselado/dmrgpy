@@ -123,6 +123,10 @@ below.
   steps have to follow the losses, and the arithmetic of the route truncates at
   the cutoff of the sweeps (`_at_sweep_cutoff`)
   (`::test_nonhermitian_levels_under_a_moderate_penalty`).
+  The tie window of the Ritz values of `get_excited` leaves the penalty out of
+  their spread (`nhlevels._tie_window` with H): one Ritz value at 1e6 made
+  levels 2 units apart a tie, in the order of Im E
+  (`::test_order_of_the_nonhermitian_levels_under_a_penalty`).
 - A space of fewer than n+2 states is diagonalized in all of its product states
   (`excited._whole_space`), since no Arnoldi search fits in it
   (`test_holes_2026_12_28_core.py::test_nonhermitian_levels_of_a_small_space`).
