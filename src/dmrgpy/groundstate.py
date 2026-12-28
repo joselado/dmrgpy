@@ -136,15 +136,14 @@ def require_cbe_session(self,what):
             %(what,))
 
 
-def require_two_site(self,where):
-    """Refuse dmrg_method="CBE" in a DMRG solve that has no CBE version
-    (excited states, the generalized and the non-Hermitian eigenproblem),
-    instead of running two-site DMRG under a setting that says CBE."""
+def warn_two_site(self,where,solver="two-site DMRG runs"):
+    """Say that a solve runs without controlled bond expansion under
+    dmrg_method="CBE" (excited states, the generalized and the non-Hermitian
+    eigenproblem)."""
     if getattr(self,"dmrg_method","TWO_SITE")=="CBE":
-        raise NotImplementedError(
-            "%s has no controlled-bond-expansion version: it runs two-site "
-            "DMRG only, and this chain sets dmrg_method=\"CBE\". Set "
-            "dmrg_method=\"TWO_SITE\" for this calculation."%(where,))
+        warnings.warn("%s has no version with controlled bond expansion "
+            "(dmrg_method=\"CBE\"): %s" % (where,solver),
+            RuntimeWarning,stacklevel=4)
 
 
 def method_key(self):
@@ -338,13 +337,36 @@ def energy_scale(self,e0=None):
     return max(abs(float(np.real(e0))) if e0 is not None else 0.0,1e-300)
 
 
+# The most terms that hamiltonian_terms() writes out of the recipe of an MPO
+MPO_TERMS = 20000
+
+
+def hamiltonian_terms(self):
+    """H as a MultiOperator, for the checks that read its terms; that of an
+    MPO of toMPO() is its recipe written out, and None when a product of sums
+    in it has too many terms."""
+    from .multioperatortk.staticoperator import StaticOperator
+    h = self.hamiltonian
+    if not isinstance(h,StaticOperator): return h if hasattr(h,"op") else None
+    c = getattr(self,"_mpo_terms_cache",None)
+    if c is None or c[0] is not h:
+        few = h.count_terms()<=MPO_TERMS
+        c = (h,h.multioperator() if few else None)
+        self._mpo_terms_cache = c
+    return c[1]
+
+
 def moving_scale(self):
     """The sum of the magnitudes of the coefficients of the terms of H that
-    move something, 0 for a diagonal H and for one given as an MPO."""
-    from .multioperatortk.canonical import is_diagonal
-    terms = getattr(self.hamiltonian,"op",None) or []
-    return sum(abs(complex(t[0])) for t in terms
-               if not all(is_diagonal(f[0]) for f in t[1:]))
+    move something, 0 for a diagonal H and for one without terms
+    (hamiltonian_terms)."""
+    return _moving_sum(hamiltonian_terms(self))
+
+
+def _moving_sum(h):
+    from .multioperatortk.canonical import moves_nothing
+    return sum(abs(complex(t[0])) for t in getattr(h,"op",None) or []
+               if not moves_nothing(t[1:]))
 
 
 def is_stiff(self):
@@ -369,12 +391,12 @@ def _term_norms(self):
     """(diagonal, moving): the sums of the norms of the diagonal terms of H and
     of those that move something, constants left out, each a bound on its part
     of H. None when a name is not one of the site."""
-    from .multioperatortk.canonical import is_diagonal
+    from .multioperatortk.canonical import moves_nothing
     from .multioperatortk.charge import chain_sites
     sites = chain_sites(self)
     norms,out = {},[0.0,0.0]
     try:
-        for t in self.hamiltonian.op:
+        for t in hamiltonian_terms(self).op:
             w = abs(complex(t[0]))
             for name,i in t[1:]:
                 if name[0]=="C": name = "A"+name[1:] # without its string
@@ -382,7 +404,7 @@ def _term_norms(self):
                 if key not in norms:
                     norms[key] = float(np.linalg.norm(key[0].matrix(name),2))
                 w *= norms[key]
-            if not all(is_diagonal(f[0]) for f in t[1:]): out[1] += w
+            if not moves_nothing(t[1:]): out[1] += w
             elif any(f[0]!="Id" for f in t[1:]): out[0] += w
     except (KeyError,IndexError,ValueError,NotImplementedError): return None
     return out
@@ -394,8 +416,8 @@ def sweep_tolerance(self,scale):
     MOVING_SHARE times those that move something. With couplings of order 1
     and a penalty P*(Sz_tot-m)^2 on 8 sites, 1e-9 of the scale is 6e-5 at
     P=1e3: v3 ended a gap (0.25) above the ground state while its energy
-    still moved by 5e-5 per sweep, and said nothing. An H that is diagonal,
-    or given as an MPO, keeps GS_SWEEP_TOL."""
+    still moved by 5e-5 per sweep, and said nothing. An H that is diagonal
+    keeps GS_SWEEP_TOL."""
     moving = moving_scale(self)
     if not moving>0.0: return GS_SWEEP_TOL
     return min(GS_SWEEP_TOL,max(GS_SWEEP_TOL*MOVING_SHARE*moving/scale,
@@ -680,13 +702,13 @@ def _sector_product_bound(self):
     """(E, plan, tol, extra): the lowest product state found in the
     conserved sector (pyitensor/sector.py's lowest_product_state), the
     tolerance of the comparison, and whether H conserves a charge that the
-    sector does not fix. None for an H given as an MPO without terms. Cached
-    on the terms."""
-    from .multioperator import MultiOperator
-    if not isinstance(self.hamiltonian,MultiOperator): return None
+    sector does not fix. None for an H without terms (hamiltonian_terms).
+    Cached on the terms."""
+    h = hamiltonian_terms(self)
+    if h is None: return None
     sector = sorted((str(k),int(v)) for k,v in
                     (getattr(self,"conserved_sector",None) or {}).items())
-    terms = self.hamiltonian.to_terms()
+    terms = h.to_terms()
     c = getattr(self,"_product_bound_cache",None)
     if c is not None and c[0]==sector and c[1]==terms: return c[2]
     from .multioperatortk.charge import chain_sites
@@ -717,7 +739,7 @@ def _expanded_product(self,state,e):
     from .timedependent import START_GSE_CUTOFF,terms_skip_a_site
     from .vevtk.mettsvev import GSE_ORDER
     wf = state.cpp_handle
-    terms = list(self.hamiltonian.to_terms())
+    terms = list(hamiltonian_terms(self).to_terms())
     if self.maxm<2 or not terms_skip_a_site(terms): return wf
     shift = max(_moving_coefficients(terms),default=1.0) - e
     s = self._session
@@ -907,7 +929,7 @@ def check_sector_blocks(self,out):
     for a small splitting; a local minimum inside the right block that the
     probes fall into as well; a constraint that is not a charge diagonal in
     the product states; a solve from a start the caller gave (wf0=, an
-    injected guess); an H given as an MPO; excited states and the band
+    injected guess); an H given as an MPO of too many terms; excited states and the band
     edges of the session, which make their own solves; v2. julia_live starts
     from the best of such short solves (mpsjulialive/groundstate.py).
     A silent check is not a certificate."""
@@ -1432,10 +1454,27 @@ def sweep_noise(self):
     return self.noise
 
 
+# The least cutoff of the sweeps of a stiff H (sweep_cutoff)
+STIFF_CUTOFF_FLOOR = 1e-17
+
+
+def sweep_cutoff(self):
+    """The cutoff of the sweeps of this chain. The weight that a split drops
+    costs up to the diagonal of H, so under a large diagonal term, such as a
+    charge penalty, the cutoff is less by the share of the terms that move
+    something: 13 spins with a transverse field under P Sz^2 were 2e-7 to 2e-5
+    off at P = 1e6, with no warning."""
+    if (self.itensor_version==2 or not self.cutoff>STIFF_CUTOFF_FLOOR
+            or not is_stiff(self)):
+        return self.cutoff
+    share = MOVING_SHARE*moving_scale(self)/energy_scale(self)
+    return max(self.cutoff*min(share,1.0),STIFF_CUTOFF_FLOOR)
+
+
 def _session_parameters(self):
     """Hand the chain's solver parameters to the session (every entry
     point that may sweep needs them)."""
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+    self._session.set_sweep_params(self.maxm,self.nsweeps,sweep_cutoff(self),
                                    sweep_noise(self))
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
@@ -1610,13 +1649,34 @@ def send_hamiltonian(self):
                 "itensor_version=3 and \"python\" do. "
                 "Pass a MultiOperator instead, or switch backend.")
         self._session.set_hamiltonian_mpo(key[-1])
+        h = hamiltonian_terms(self)
+        if h is not None: _send_scales(self,h.to_terms())
     else:
         self._session.set_hamiltonian(terms)
+        _send_scales(self,terms,sent=True)
     sent = getattr(self,"_session_ham_cache",None)
     if (sent is not None and sent[0] is self._session
             and sent[1][-1]!=key[-1] and _terms_of_state(self) is None):
         self._gs_terms = (self.wf0,sent[1][-1]) # the H of the state stored
     self._session_ham_cache = (self._session,key)
+
+
+def _send_scales(self,terms,sent=False):
+    """Give the session of v3 the scales of H, read from the terms. It takes
+    a term for diagonal when each of its names is, so the ones that move
+    nothing although a name does (Cdag C) go under the name of a density:
+    a charge penalty written with them was not seen, and the energies under
+    P = 1e6 were up to 0.6 off with no warning. sent=True says that the
+    session has read the terms as they are."""
+    from .multioperatortk.canonical import is_diagonal,moves_nothing
+    if not hasattr(self._session,"set_hamiltonian_scales"): return
+    out,renamed = [],False
+    for c,ops in terms:
+        if not all(is_diagonal(o[0]) for o in ops) and moves_nothing(ops):
+            ops = [o if is_diagonal(o[0]) else ("N",o[1]) for o in ops]
+            renamed = True
+        out.append((c,ops))
+    if renamed or not sent: self._session.set_hamiltonian_scales(out)
 
 
 def _terms_of_state(self):
@@ -2214,7 +2274,6 @@ def gs_energy(self,**kwargs):
         else: raise NotImplementedError("gs_energy is not implemented for "
                 "itensor_version=%r" % (self.itensor_version,))
     else: # non-Hermitian excited states
-        require_two_site(self,"The non-Hermitian ground state (NH-DMRG)")
         # the name is checked before the backend branch: on julia_live a
         # mistyped one ran Julia's NH-DMRG silently
         method = getattr(self,"nh_gs_method","imaginary_time")
@@ -2243,6 +2302,8 @@ def gs_energy(self,**kwargs):
                 # state as given, as on the Hermitian route; NH-DMRG takes
                 # no start state, so set_initial_wf_guess() still re-solves
                 return _take_injected_state(self,self.wf0)
+            warn_two_site(self,"The non-Hermitian ground state",
+                    "nh_gs_method=%r runs" % (method,))
             if method=="imaginary_time":
                 from .nhlevels import gs_energy_imaginary_time
                 return gs_energy_imaginary_time(self,**kwargs)
@@ -2270,12 +2331,24 @@ def gs_energy(self,**kwargs):
 
 # The certificate of a generalized solve (gs_energy_generalized): the
 # lowest eigenvalue mu of H-lambda*A, zero for the smallest lambda, is
-# judged against GENERALIZED_TOL times the coefficient scale of H-lambda*A.
+# judged against GENERALIZED_TOL times the coefficient scale of H-lambda*A
+# (_generalized_tolerance).
 # It is far below the distance between two charge sectors (about 1e-4 of the
 # scale at 100 sites of the Heisenberg chain) and above the truncation error
 # of a solve. At most GENERALIZED_SOLVES solves of H-lambda*A are made.
 GENERALIZED_TOL = 1e-6
 GENERALIZED_SOLVES = 5
+
+
+def _generalized_tolerance(self,A,lam):
+    """GENERALIZED_TOL times the coefficient scale of H-lam*A, of which the
+    diagonal terms count at most MOVING_SHARE times those that move
+    something, as in sweep_tolerance: under a penalty of 1e6 the full scale
+    accepted a lambda that was 6 too high."""
+    scale = energy_scale(self,lam)+abs(lam)*coefficient_scale(A)[0]
+    moving = moving_scale(self)+abs(lam)*_moving_sum(A)
+    if moving>0.0: scale = min(scale,MOVING_SHARE*moving)
+    return GENERALIZED_TOL*scale
 
 
 def _generalized_solve(self,A,lam0=None,start=None):
@@ -2366,12 +2439,10 @@ def _certified_generalized(self,A,lam0=None):
     (julia_live, the noise of v3). mu>0 says that this start stopped above
     the state held, and another one is drawn, twice at most."""
     lam,wf = _generalized_solve(self,A,lam0=lam0)
-    sa = coefficient_scale(A)[0]
     cert = dict(mu=None,tol=None,converged=False,solves=0,restarts=0)
     misses = 0
     while cert["solves"]<GENERALIZED_SOLVES and misses<=2:
-        scale = energy_scale(self,lam)+abs(float(lam))*sa
-        tol = GENERALIZED_TOL*scale
+        tol = _generalized_tolerance(self,A,float(lam))
         mu,phi = _shifted_ground_state(self,A,lam,tol)
         cert["solves"] += 1
         cert["mu"],cert["tol"] = mu,tol
@@ -2528,7 +2599,7 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
             "itensor_version=3, 'python' or 'julia_live' so far -- call "
             "chain.setup_cpp(version=3), chain.setup_python() or "
             "chain.setup_julia() first")
-    if not ed: require_two_site(self,"gs_energy_generalized()")
+    if not ed: warn_two_site(self,"gs_energy_generalized()")
     if self.hamiltonian is None:
         raise RuntimeError("gs_energy_generalized called before set_hamiltonian")
     from .multioperator import isnumber,obj2MO

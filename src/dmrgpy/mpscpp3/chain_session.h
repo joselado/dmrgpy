@@ -1501,8 +1501,17 @@ class Chain
         auto H = mpo_from_terms(terms,&up);
         set_hamiltonian_mpo(H);
         hscale_up_ = up; // after: the MPO route resets all three
+        set_hamiltonian_scales(terms);
+        }
+
+    // The scales of H that the solvers read, from its terms. An MPO does not
+    // hold them: set_hamiltonian_mpo() leaves them unknown, and this gives
+    // them for one whose terms are known.
+    void
+    set_hamiltonian_scales(std::vector<MOTerm> const& terms)
+        {
         hunit_ = 0.0;
-        hmoving_ = 0.0;
+        hmoving_ = hdiagonal_ = 0.0;
         for (auto const& t : terms)
             {
             bool constant = true, diagonal = true;
@@ -1513,6 +1522,7 @@ class Chain
                 }
             if (!constant) hunit_ = std::max(hunit_,std::abs(t.coef));
             if (!diagonal) hmoving_ += std::abs(t.coef);
+            else if (!constant) hdiagonal_ += std::abs(t.coef);
             }
         if (hunit_==0.0) hunit_ = 1.0; // H is a constant
         h_skips_a_site_ = terms_skip_a_site(terms);
@@ -1566,13 +1576,18 @@ class Chain
         H_ = H;
         hscale_up_ = 1.0;
         hunit_ = 0.0; // no terms to read it from
-        hmoving_ = 0.0;
+        hmoving_ = hdiagonal_ = 0.0;
         h_skips_a_site_ = true; // no term list to read it from
         have_H_ = true;
         have_wf0_energy_ = false; // any cached energy is now stale
         have_bandwidth_min_ = false; // ...and so is any cached bandwidth
         have_bandwidth_max_ = false;
         }
+
+    // Whether the diagonal terms of H are far larger than those that move
+    // something (groundstate.py's is_stiff), such as a charge penalty
+    bool
+    has_large_terms() const { return hmoving_>0.0 && hdiagonal_>10*hmoving_; }
 
     double
     gs_energy(bool skip_dmrg=false)
@@ -1625,7 +1640,7 @@ class Chain
             for (int sw=1;sw<=sweeps.nsweep();sw++)
                 sp.push_back({sweeps.maxdim(sw),sweeps.cutoff(sw),
                               (fresh && sw==1) ? sweeps.noise(1) : 0.0,
-                              dmrg_niter_,!(fresh && sw==1)});
+                              dmrg_niter_,!(fresh && sw==1),has_large_terms()});
             announce_solver_scale();
             energy = cbe::dmrg_cbe(wf0_,solver_hamiltonian(H_),sp,cbe_delta_,
                                    true,!verbose_)/hscale_up_;
@@ -1637,6 +1652,7 @@ class Chain
             SweepRecorder obs(wf0_,dmrg_args());
             auto args = dmrg_args();
             args.add("PreconditionFrom",fresh ? 2 : 1);
+            args.add("Turn",has_large_terms());
             energy = fastlocal::dmrg(wf0_,solver_hamiltonian(H_),sweeps,obs,args)/hscale_up_;
             for (auto& r : obs.record)
                 for (int k=0;k<3;k++) r[k] /= hscale_up_; // energies, see solver_hamiltonian()
@@ -1694,6 +1710,39 @@ class Chain
             }
         };
     std::vector<std::vector<double>> gs_record;
+
+    // Ends the sweeps of an excited state once two of them in a row change no
+    // local energy by more than tol, the rule of dmrg.py's _PenalizedSchedule.
+    // change is that of the last sweep, -1 after a single one.
+    class QuietStop : public DMRGObserver
+        {
+        std::vector<double> now, before;
+        int quiet = 0;
+        double tol;
+        public:
+        double change = -1;
+        QuietStop(MPS const& psi, Args const& args, double t) : DMRGObserver(psi,args), tol(t) { }
+        void
+        measure(Args const& args) override
+            {
+            DMRGObserver::measure(args);
+            now.push_back(args.getReal("Energy",0));
+            }
+        bool
+        checkDone(Args const&) override
+            {
+            if (now.size()==before.size())
+                {
+                change = 0;
+                for (size_t i=0;i<now.size();i++)
+                    change = std::max(change,std::abs(now[i]-before[i]));
+                }
+            quiet = (change>=0 && change<=tol) ? quiet+1 : 0;
+            before.swap(now);
+            now.clear();
+            return quiet>=2;
+            }
+        };
 
     MPS const&
     gs_wavefunction() const
@@ -1826,6 +1875,7 @@ class Chain
             // this solve is used and the unit scale needs no undoing
             auto args = dmrg_args();
             args.add("PreconditionFrom",(fresh && sw==1) ? 0 : 1);
+            args.add("Turn",has_large_terms());
             fastlocal::dmrg(wf0_,solver_hamiltonian(Heff),sweeps1,args);
             double a_psi = innerC(wf0_,A,wf0_).real();
             // positive, not only nonzero: A=-1 returned the largest
@@ -1950,6 +2000,13 @@ class Chain
             // starts (chain.py's TRAPPED_WEIGHT).
             MPS psi1;
             double found = 0.0;
+            // the stop is relative to the bandwidth, of which a large diagonal
+            // term counts as in ScaleCap, and not below the rounding of the
+            // local energies
+            double full = std::max(width,floor)*hscale_up_;
+            double scale = hmoving_>0 ? std::min(full,10*hmoving_*hscale_up_) : full;
+            double rounding = std::numeric_limits<double>::epsilon()
+                              *std::max(full,std::abs(top)*hscale_up_);
             for (int attempt=0;attempt<(extra ? 2 : excited_tries_);attempt++)
                 {
                 auto args = dmrg_args();
@@ -1958,7 +2015,18 @@ class Chain
                 args.add("PreconditionFrom",(has_sector_ && sweeps.nsweep()>1) ? 1 : 2);
                 args.add("Residual",excited_residual_);
                 args.add("ScaleCap",10*hmoving_*hscale_up_); // groundstate.py's MOVING_SHARE
-                fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
+                args.add("Turn",has_large_terms());
+                QuietStop obs(psi1,args,std::max(1e-12*scale,10*rounding));
+                fastlocal::dmrg(psi1,Hs,wfs,sweeps,obs,args);
+                if (obs.change>1e-9*scale)
+                    {
+                    // still moving after the last sweep: as many again
+                    auto late = make_sweeps();
+                    late.niter() = excited_niter_;
+                    late.noise() = 0.0;
+                    args.add("PreconditionFrom",1);
+                    fastlocal::dmrg(psi1,Hs,wfs,late,obs,args);
+                    }
                 psi1.normalize();
                 found = 0.0;
                 for (auto& w : wfs) found += std::norm(innerC(w,psi1));
@@ -18042,6 +18110,7 @@ class Chain
     double hscale_up_ = 1.0;
     double hunit_ = 1.0; // the largest coefficient of H, constants left out
     double hmoving_ = 0.0; // the sum of those of the terms that move something
+    double hdiagonal_ = 0.0; // and of the others, constants left out
     bool excited_open_ = false; // see excited_states()
     int excited_slow_sweeps_ = 4; // see excited_start()
     int excited_tries_ = 10; // solves of an excited state trapped in a found one

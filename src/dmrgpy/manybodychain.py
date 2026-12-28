@@ -205,8 +205,8 @@ class Many_Body_Chain():
           # 246402 (2023); itensor_version in ("python",3,"julia_live"),
           # pyitensor/cbe.py, mpscpp3/cbe.h and mpsjulialive/cbe.jl, the
           # last two not in a conserved sector; v2 raises). Only the ground-state solve reads
-          # it; the excited-state, generalized and non-Hermitian solves
-          # raise under "CBE" (groundstate.require_two_site).
+          # it; the excited-state, generalized and non-Hermitian solves run
+          # without it and warn (groundstate.warn_two_site).
       self.nh_gs_method = "imaginary_time" # how gs_energy()/get_gs()
           # solve a non-Hermitian H on DMRG: "imaginary_time" (implicit
           # imaginary-time steps with H and a Rayleigh-Ritz on the last

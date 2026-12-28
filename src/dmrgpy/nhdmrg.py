@@ -168,6 +168,24 @@ def measure_exact(self,Hc,Hcd,up,rscale,e_id,energy,psil,psir):
     return _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir,chain=self)
 
 
+# The least part of c + |E - e_id| that the certificate divides by
+SCALE_FLOOR = 1e-4
+
+
+def _certificate_scale(Hc,up,rscale,e_id,energy):
+    """c + |E - e_id|, of which the diagonal terms count at most MOVING_SHARE
+    times those that move something, as in groundstate.sweep_tolerance: with a
+    penalty of 1e6 in H the energy itself is of that order, and an energy that
+    was 3 off passed with a residual of 25."""
+    from .groundstate import MOVING_SHARE,_moving_sum
+    return _capped_scale(rscale+abs(energy-e_id),
+                         MOVING_SHARE*_moving_sum(Hc)/up)
+
+
+def _capped_scale(full,moving):
+    return min(full,max(moving,SCALE_FLOOR*full)) if moving>0.0 else full
+
+
 def _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir,chain=None):
     """(certificate, backward error, kappa) of a pair from one pair of
     residual norms (_certificate, backward_error), truncated on MPS
@@ -175,7 +193,7 @@ def _measure(Hc,Hcd,up,rscale,e_id,energy,psil,psir,chain=None):
     # at unit scale: up*(H psir - E psir), divided by up*(c + |E-e_id|)
     eu = energy*up
     rr,rl = _residual_norms(Hc,Hcd,eu,psil,psir,chain=chain)
-    den = up*(rscale+abs(energy-e_id))
+    den = up*_certificate_scale(Hc,up,rscale,e_id,energy)
     cert = max(rr,rl)/den
     nr = abs(psir.dot(psir))**0.5
     nl = abs(psil.dot(psil))**0.5
@@ -398,7 +416,8 @@ def nhdmrg(self,H=None,krylovdim=20,restarts=2,tol=None,ntries=5):
         attempt = lambda: nhdmrg_attempt(self,H,krylovdim=krylovdim,
                 restarts=restarts)
     else:
-        self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+        from .groundstate import sweep_cutoff
+        self._session.set_sweep_params(self.maxm,self.nsweeps,sweep_cutoff(self),
                 self.noise)
         self._session.set_verbose(self.verbose)
         self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
@@ -592,7 +611,8 @@ def nhdmrg_generalized(self,A,H=None,krylovdim=20,restarts=2,tol=None,
         attempt = lambda lam0=lam0: nhdmrg_generalized_attempt(self,H,A,
                 krylovdim=krylovdim,restarts=restarts,lam0=lam0)
     else:
-        self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+        from .groundstate import sweep_cutoff
+        self._session.set_sweep_params(self.maxm,self.nsweeps,sweep_cutoff(self),
                 self.noise)
         self._session.set_verbose(self.verbose)
         self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))

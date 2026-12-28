@@ -250,10 +250,11 @@ def test_dmrg_method_is_validated_and_refused_where_it_does_not_exist():
     groundstate.check_dmrg_method(stub)
 
 
-def test_excited_states_refuse_cbe():
-    sc, h = _heisenberg(6, maxm=10, nsweeps=2, dmrg_method="CBE")
-    with pytest.raises(NotImplementedError, match="TWO_SITE"):
-        sc.get_excited_states(n=2)
+def test_excited_states_under_cbe_run_two_site():
+    sc, h = _heisenberg(6, maxm=16, nsweeps=10, dmrg_method="CBE")
+    with pytest.warns(RuntimeWarning, match="CBE"):
+        es = sc.get_excited(n=3)
+    assert es == pytest.approx(sc.get_excited(n=3, mode="ED"), abs=1e-6)
 
 
 # ---------------------------------------------------------------- CBE-TDVP

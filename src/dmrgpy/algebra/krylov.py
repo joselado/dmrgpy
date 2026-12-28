@@ -109,20 +109,41 @@ def diagonalize(mh):
 
 
 
+# The least eigenvalue of the overlaps of independent states (rediagonalize)
+OVERLAP_FLOOR = 1e-3
+
+
 def rediagonalize(H,wfs):
     """Given certain eigenfunctions, rediagonalize a Hamiltonian, returning
     both the refined eigenvalues and eigenvectors (as MPS linear
     combinations of the input wfs). Returning the eigenvalues here too
     lets callers avoid building the same O(n^2) representation matrix a
-    second time just to get them (see excited.py's purify=True path)."""
+    second time just to get them (see excited.py's purify=True path).
+    The wfs are orthogonal up to the truncation of their sums, about 1e-6,
+    and that times an energy of 1e6 is larger than the levels, so for a
+    Hermitian H the overlaps are taken in, relative to the first energy. Of
+    states that repeat each other one is returned."""
     n = len(wfs) # number of wavefunctions
     mh = np.zeros((n,n),dtype=np.complex128) # empty Hamiltonian
     for i in range(n):
       for j in range(n):
           mh[i,j] = wfs[j].aMb(H,wfs[i]) # compute representation
-    (es,vs) = diagonalize(mh) # diagonalize
+    # up to the rounding of its elements, above the absolute bound of
+    # is_hermitian_matrix for a large H (1e4 times a penalty of 1e6)
+    rounding = 1e-10*np.max(np.abs(mh))
+    if is_hermitian_matrix(mh) or \
+            np.max(np.abs(mh-np.conjugate(mh.T)))<rounding:
+        s = np.array([[wfs[j].dot(wfs[i]) for j in range(n)]
+                      for i in range(n)],dtype=np.complex128)
+        w,u = lg.eigh((s + np.conjugate(s).T)/2.)
+        u = u[:,w>OVERLAP_FLOOR]/np.sqrt(w[w>OVERLAP_FLOOR])
+        e0 = mh[0,0].real/s[0,0].real
+        d = np.conjugate(u).T@(mh - e0*s)@u
+        es,vs = lg.eigh((d + np.conjugate(d).T)/2.)
+        es,vs = es + e0,u@vs
+    else: es,vs = diagonalize(mh) # diagonalize
     wfout = [] # empty list
-    for j in range(n):
+    for j in range(len(es)):
         v0 = vs.T[j] # get the wavefunction
         wf = 0
         for i in range(n): # loop over components

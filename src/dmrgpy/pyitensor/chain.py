@@ -745,11 +745,12 @@ def kpm_doubling_gap(doubled, direct):
 def _stops_on_moving_terms(solve):
     """The local solves of this method of Chain stop relative to the terms of
     H that move something (Chain._stop_scale), in the bond bases of a penalty
-    in H (dmrg._LargeTermBases; a sector keeps the bases of its charges)."""
+    in H (dmrg._LargeTermBases). In a sector too: the dense sweeps of a sector
+    left electrons under a penalty of 1e6 up to 0.1 too high."""
     @wraps(solve)
     def run(self, *args, **kwargs):
         with stop_scale_cap(self._stop_scale() if self.have_H else None,
-                            self.have_H and not self.sector
+                            self.have_H
                             and _bk.pad_bonds() is None
                             and self._has_large_terms()):
             return solve(self, *args, **kwargs)
@@ -1787,6 +1788,7 @@ class Chain:
         self._wf0_energy = None
         self._promoted_gs = None # nor the state promoted from a sector
 
+    @_stops_on_moving_terms
     def gs_energy_generalized(self, terms_a, lam0=None):
         """Smallest generalized eigenvalue lambda solving
         H|psi>=lambda*A|psi> for this chain's own Hamiltonian H (already

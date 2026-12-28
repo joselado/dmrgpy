@@ -157,11 +157,12 @@ def _combination(wfs, coefs):
                          [w for _, w in terms], [c for c, _ in terms])
 
 
-def _ritz_order(which, theta, e=None):
+def _ritz_order(which, theta, e=None, H=None):
     """Indices of the Ritz values theta, most wanted first: for
     which="SR" the smallest real part, with the imaginary part ascending
     among real parts tied inside NH-DMRG's Ritz tie window
-    (nhlevels._tie_window, 1e-6 of the real spread of the Ritz values),
+    (nhlevels._tie_window, 1e-6 of the real spread of the Ritz values,
+    in which a penalty of H does not count),
     since on MPS a tied level carries an error far above eigen_order's own
     1e-10 and its members would otherwise come back in an order set by
     noise; the distance to e for which="nearest"; ARPACK's `which`
@@ -171,7 +172,7 @@ def _ritz_order(which, theta, e=None):
         from ..nhlevels import _tie_window
         theta = np.asarray(theta)
         return eigen_order(theta, tol=max(_level_tolerance(theta),
-                _tie_window(theta)))
+                _tie_window(theta, H)))
     if which == "nearest":
         return np.argsort(np.abs(theta - e), kind="stable")
     return np.argsort(-_goodness(which, theta), kind="stable")
@@ -224,7 +225,7 @@ def rayleigh_ritz(self, H, wfs, which="SR", nkeep=None, M=None, e=None,
         if P.shape[1] == 0: return np.array([]), []
     theta, Y = smalleig.eig(P.conj().T @ A @ P)
     C = P @ Y
-    order = _ritz_order(which, theta, e)
+    order = _ritz_order(which, theta, e, H if M is None else None)
     if nkeep is not None: order = order[:nkeep]
     vectors, es = [], []
     for k in order:

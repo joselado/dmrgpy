@@ -190,6 +190,25 @@ below.
   it to quiet a test, and do NOT go back to the full scale
   (`test_gs_convergence_check.py`,
   `test_audit_2026_12_25_cppdelta.py::test_a_wrong_energy_under_a_penalty_warns`).
+- The cutoff of the sweeps goes down with the share of the moving terms when H
+  has far larger diagonal ones (`groundstate.sweep_cutoff`), since the weight
+  that a split drops costs up to that diagonal
+  (`test_holes_2026_12_28_core.py::test_cutoff_under_a_penalty`). A check that
+  reads the terms of H takes them from `groundstate.hamiltonian_terms`, not
+  from `self.hamiltonian`: an H of `toMPO()` was skipped, and its solve in a
+  sector stayed in the wrong block
+  (`test_holes_2026_12_28_core.py::test_sector_solve_with_the_hamiltonian_as_an_mpo`).
+- Whether a term of H moves something is asked of its factors site by site
+  (`canonical.moves_nothing`), not of each name: Cdag C is a density. The v3
+  session reads names only, so `groundstate._send_scales` renames such a term
+  (`test_holes_2026_12_28_core.py::test_penalty_written_with_creation_and_annihilation`).
+- `rediagonalize` (`algebra/krylov.py`, the purification of `get_excited`) takes
+  the overlaps of the states in and the energies relative to the first. Do NOT
+  go back to the plain matrix of H: the states are orthogonal to about 1e-6, and
+  a penalty of 1e6 made that an error of 1e-2 and more with no warning
+  (`test_holes_2026_12_28_core.py::test_levels_and_gap_under_a_penalty_of_two_equal_fillings`).
+  Its test of a Hermitian matrix is relative to the elements, whose rounding is
+  above 1e-6 for a large H (`::test_levels_under_a_penalty_in_a_large_unit`).
 - The same solve warns naming `maxm` (`TruncatedGroundStateWarning`) when
   the spread of the local energies of its last sweep, times n/5, is above
   `GS_TRUNCATION_TOL` = 3e-6 of the scale of H: converged sweeps can sit in

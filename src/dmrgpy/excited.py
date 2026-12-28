@@ -138,8 +138,8 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):
     The last _nextra of the n states are additions of the caller, and
     "python" returns fewer when it finds no state for them.
     """
-    from .groundstate import require_two_site
-    require_two_site(self,"The DMRG excited-state search")
+    from .groundstate import warn_two_site
+    warn_two_site(self,"The DMRG excited-state search")
     if self.itensor_version=="julia_live":
         from .mpsjulialive import excited as exjl
         energies,wfs = exjl.get_excited_states_dmrg(self,n=n,noise=noise,
@@ -156,9 +156,9 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):
         self.excited_variances = np.abs(np.array(fluctuations))
         return energies,wfs
     wf0 = self.get_gs()
-    from .groundstate import sweep_noise,free_band_edge
+    from .groundstate import sweep_noise,sweep_cutoff,free_band_edge
     free_band_edge(self) # the penalty is set by the width of the spectrum
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+    self._session.set_sweep_params(self.maxm,self.nsweeps,sweep_cutoff(self),
                                    sweep_noise(self))
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
@@ -609,8 +609,9 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
     - ncv defaults to max(40, 2*(n+nextra)+1). ncv and n+nextra are capped
       by the dimension of the space (search_space_dimension, the conserved
       sector when one is set); an explicit ncv shrinks nextra to ncv-2-n.
-      A space that cannot hold n+2 states (n+2 directions for a deflated
-      search) raises ValueError, since ED is the route there. nextra is
+      A space of fewer than n+2 states, which no search fits in, is
+      diagonalized in all of its product states (_whole_space). On v2 it
+      raises ValueError, as an explicit ncv below n+2 does. nextra is
       not used with recursive=True.
     - On "python" in a conserved sector the diagonalization in the span
       keeps only the directions of the sector (_sector_constraint), and
@@ -631,6 +632,10 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
       counterpart and is accepted for old callers."""
     if nkry_max is not None: ncv = nkry_max
     dim = search_space_dimension(self)
+    from .algebra import arnolditk
+    if dim is not None and 0<dim<n+2 and self.itensor_version!=2 and \
+            arnolditk.arnoldimode=="DMRG":
+        return _whole_space(self,n,dim)
     if recursive: # one state per search, each with nev=1 and ncv >= 3
         nev = n
         if ncv is None: ncv = 10
@@ -673,6 +678,34 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
             "missing; raise maxm" % self.maxm,RuntimeWarning,stacklevel=3)
     self.excited_residuals = _measure_nh_residuals(self,H,es,wf)
     return (es,wf)
+
+
+def _whole_space(self,n,dim):
+    """(es,wfs) of excited_states_non_hermitian for a space of dim states, too
+    few for a search: H is diagonalized in the span of its product states,
+    which is the whole space."""
+    send_session_parameters(self)
+    from . import mpsinterop
+    from .algebra import arpacktk
+    from .multioperatortk.charge import chain_sites
+    from .multioperatortk.staticoperator import symbolic
+    from .pyitensor import sector as sectortk
+    from .pyitensor.autompo import AutoMPO
+    sites = chain_sites(self)
+    sector = sorted((str(k),int(v)) for k,v in
+                    (getattr(self,"conserved_sector",None) or {}).items())
+    one = AutoMPO.from_terms(sites,[(1.0,[("Id",1)])]) # no state is above another
+    plans = sectortk.low_product_states(sites,sector,one,dim,np.inf)[0]
+    if len(plans)!=dim:
+        raise ValueError("get_excited_states: %d of the %d states of the "
+                         "space were found; use mode=\"ED\""%(len(plans),dim))
+    span = [mpsinterop.from_arrays(self,[np.eye(sites.dim(i+1),dtype=complex)
+                [x].reshape(1,-1,1) for i,x in enumerate(plan)])
+            for plan in plans]
+    H = symbolic(self.hamiltonian)
+    es,wfs = arpacktk.rayleigh_ritz(self,H,span,nkeep=n)
+    self.excited_residuals = _measure_nh_residuals(self,H,es,wfs)
+    return es,wfs
 
 
 # The steps (1+dt(H-E))^-1 of _polish, dt in the units of nhlevels._unit
@@ -718,7 +751,8 @@ def _polish(self,H,es,wfs,n):
                                                   wfs[len(old):],warn=False))
         return [(complex(e),x,r) for e,x,r in zip(es,wfs,rs)]
     def ordered(ps):
-        return [ps[k] for k in arpacktk._ritz_order("SR",[p[0] for p in ps])]
+        return [ps[k] for k in
+                arpacktk._ritz_order("SR",[p[0] for p in ps],H=H)]
     tol = NH_SEARCH_TOL
     def split(ps):
         """The n lowest levels found, and the pairs that can hide another"""
@@ -771,10 +805,11 @@ def _measure_nh_residuals(self,H,es,wfs,warn=True):
     """||H x - E x||/(c + |E - e_id|) for every returned pair, with the
     scale of nhdmrg()'s certificate; warns for each one above the
     tolerance of excited_states_non_hermitian."""
-    from .nhdmrg import _residual_scale
+    from .nhdmrg import _residual_scale,_certificate_scale
     from .algebra import arnolditk
     from .multioperatortk.staticoperator import symbolic
-    rscale,e_id = _residual_scale(symbolic(H).to_terms())
+    Hs = symbolic(H)
+    rscale,e_id = _residual_scale(Hs.to_terms())
     on_mps = arnolditk.arnoldimode=="DMRG"
     tol = NH_EXCITED_TOL
     if on_mps:
@@ -789,7 +824,7 @@ def _measure_nh_residuals(self,H,es,wfs,warn=True):
         else:
             d = M*x - e*x
             r = np.sqrt(abs(d.dot(d)))
-        out.append(r/(rscale+abs(e-e_id)))
+        out.append(r/_certificate_scale(Hs,1.0,rscale,e_id,e))
     out = np.array(out)
     if not warn: return out
     if on_mps:

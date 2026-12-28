@@ -111,6 +111,25 @@ below.
   told apart, and a higher one passes the certificate
   (`test_implicit_evolver.py::test_lowest_level_far_in_im_of_the_next_one`,
   `::test_level_of_a_chain_with_strong_loss`).
+- Under a charge penalty the grid begins at the full scale of H and ends at that
+  of the terms that move something (`nhlevels._grid`, `_unit`), and the
+  certificate counts the penalty at most as ten times those terms
+  (`nhdmrg._certificate_scale`). Do NOT begin at the moving scale: a step
+  dt P >> 1 only turns the sign of a level and damps nothing, nor what a
+  truncation at `EARLY_DIM` puts back after the first steps
+  (`test_holes_2026_12_28_core.py::test_nonhermitian_penalty`).
+  Every relative residual of `nhlevels.py` takes that capped scale (`_size`),
+  `_unit` keeps the imaginary part of a large diagonal term, since the last
+  steps have to follow the losses, and the arithmetic of the route truncates at
+  the cutoff of the sweeps (`_at_sweep_cutoff`)
+  (`::test_nonhermitian_levels_under_a_moderate_penalty`).
+  The tie window of the Ritz values of `get_excited` leaves the penalty out of
+  their spread (`nhlevels._tie_window` with H): one Ritz value at 1e6 made
+  levels 2 units apart a tie, in the order of Im E
+  (`::test_order_of_the_nonhermitian_levels_under_a_penalty`).
+- A space of fewer than n+2 states is diagonalized in all of its product states
+  (`excited._whole_space`), since no Arnoldi search fits in it
+  (`test_holes_2026_12_28_core.py::test_nonhermitian_levels_of_a_small_space`).
 - `_resolve_low` follows also a value below the pick that shows up only while
   another level is refined, once, and a certified pair of NH-DMRG that lies above
   the imaginary-time value is not taken before that route ran again from new

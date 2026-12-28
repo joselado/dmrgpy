@@ -272,6 +272,12 @@ class StaticOperator():
         operator, without the truncation of the MPO. A product of two sums
         is written out term by term."""
         return _written_out(self._recipe)
+    def count_terms(self):
+        """The number of terms that multioperator() goes through"""
+        def step(node,x):
+            if node[0]=="terms": return len(node[1].op)
+            return x[0]*x[1] if node[0]=="product" else sum(x)
+        return _walk(self._recipe,step)
     def ed_matrix(self,ed):
         """The matrix of this operator for the ED object ed, from the
         recipe: the exact operator, without the truncation of the MPO. In a

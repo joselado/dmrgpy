@@ -1029,6 +1029,10 @@ PYBIND11_MODULE(_dmrgcpp, m)
                "scale_operator produced from one) instead of from a symbolic "
                "term list -- see Chain::set_hamiltonian_mpo's own comment for "
                "when that is worth doing.")
+        .def("set_hamiltonian_scales",[](Chain& c, std::vector<PyTerm> const& terms)
+             { c.set_hamiltonian_scales(terms_from_python(terms)); },py::arg("terms"),
+               "The scales of H (its unit, its terms that move something and "
+               "the diagonal ones) from the terms, after set_hamiltonian_mpo")
         .def("hamiltonian_mpo",&Chain::hamiltonian_mpo,
              py::return_value_policy::copy)
         .def("mps_site_arrays",[](Chain&, MPS const& wf) { return mps_site_arrays(wf); },

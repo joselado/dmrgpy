@@ -3678,7 +3678,13 @@ Where the diagonal terms are more than ten times those that move something
 (a charge penalty, a very large U), the tolerance is 1e-9 of ten times the
 moving terms, and not less than 1e-12 of the full scale
 (`groundstate.sweep_tolerance`, 2026-12-25), since such a term says nothing
-about the levels that the sweeps have to resolve.
+about the levels that the sweeps have to resolve. The cutoff of the sweeps
+goes down in the same ratio (`groundstate.sweep_cutoff`), because the weight
+that a split drops costs up to the diagonal of H. On v3 and `"python"` the
+preconditioner of the local solves is then the diagonal in turned bond states
+(`turned_link` in `fastlocal.h`, `_LargeTermBases` in `pyitensor/dmrg.py`).
+An H of `toMPO()` is read through its recipe
+(`groundstate.hamiltonian_terms`).
 The energy and the state are returned anyway. The warning names
 `nsweeps`. It names `maxm` instead when the local energies of the last
 sweep spread over more than ten times dE: then the truncation moves the
@@ -4081,7 +4087,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   available for comparison, see `mpsalgebra.py`) remains as the fallback
   for other backends.
   `get_excited_states(n>1)` of a non-Hermitian $H$ goes to
-  `excited.excited_states_non_hermitian`: since 2026-11-30 one IRAM
+  `excited.excited_states_non_hermitian`. A space (or sector) of fewer than
+  n+2 states is diagonalized between its product states
+  (`excited._whole_space`, not on v2). Any other one takes, since 2026-11-30 one IRAM
   search for n+6 levels with `ncv=40`, then `arpacktk.rayleigh_ritz`, the
   diagonalization of $H$ in the span of the states with their measured
   overlap matrix (floored at 1e-10 of its largest eigenvalue, vectors
@@ -5634,11 +5642,12 @@ a CBE request; it raises `ValueError` for an unknown name or a bad
 `cbe_delta` and `NotImplementedError` naming `"python"` on v2. In a
 conserved sector `mpsjulialive/cbe.jl` runs the same kernel on dense blocks,
 and `_cbe_graded` splits the new directions of a bond by their charge before
-they become states of its QN index; v3 raises there. On v3 `require_cbe_session` raises too when the extension is
+they become states of its QN index; v3 runs two-site DMRG there, with a warning. On v3 `require_cbe_session` raises too when the extension is
 missing or was built before `cbe.h` (no `set_dmrg_method`); the setter
 call in `_session_parameters` is `hasattr`-guarded like `set_bond_ramp`,
-so `"TWO_SITE"` still runs on such a build. The excited-state search and both non-Hermitian routes call
-`require_two_site` and raise too. `method_key` is part of `solver_key`
+so `"TWO_SITE"` still runs on such a build. The excited-state search, `gs_energy_generalized` and the
+non-Hermitian ground state run their own solver and say so
+(`groundstate.warn_two_site`). `method_key` is part of `solver_key`
 and `_send_key`, so switching `dmrg_method` re-solves. `"TWO_SITE"` and
 `"CBE"` are uppercase like `tevol_method`, and `"TDVP_CBE"` follows
 `"TDVP_GSE"`; a separate setting, rather than a new `tevol_method`-like
