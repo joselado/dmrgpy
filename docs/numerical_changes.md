@@ -8353,3 +8353,128 @@ These raised and answer now.
 - `get_nh_levels(H=h)` of a chain with no Hamiltonian set.
 - `metts_dynamical_correlator("ZZ", T, i=1, j=2)`, `wf + s` with `s` a sum of
   `mps_sum`, and `applyoperator(sc.toMPO(A), wf)`.
+
+## Compatibility holes, the night of 2026-12-28
+
+### Ground and excited states
+
+- `gs_energy`, `get_excited`, `get_gap` and `gs_energy_generalized` under a large
+  penalty (or a very large U), on v3 and `"python"`. The sweeps mixed in the states of
+  the bonds. A generalized solve was 0.45 off on v3 and 6 on `"python"`, an excited
+  level 1e-2 on v3, all silent; most ground states warned. The energies are right to
+  1e-7 now, and the levels to 2e-5.
+- `gs_energy` of a non-Hermitian H under a penalty of 1e5 to 1e6: 0.9 to 5.6 off, silent.
+  `get_nh_levels`: 1e-2 off at 1e3. Both are at 1e-8 on 5 spins. Their certificate counts
+  a penalty as at most ten times the terms that move something, so more of these solves
+  warn.
+- An H given by `toMPO()` in a conserved sector: energies up to 1.3 lower. The
+  comparison of the blocks was skipped there.
+- The same with the penalty written in `Cdag*C`: `gs_energy` on v3 was 0.2 to 0.7 off for
+  six fermions at 1e6. `get_excited(n=3)` of that H times 1e4 was 2 to 3 hoppings off, and
+  that of a non-Hermitian chain gave the sixth level for the third. `get_nh_levels` with a
+  loss at a penalty of 100 was up to 2e-2 off in some chains.
+- v3 takes about twice the time of before at a large U (Hubbard, 8 sites, U=20: 1.6 s for
+  0.85 s), and the same up to U=8.
+- `get_heff` raises when the levels cannot tell the operators apart, as ED did. On DMRG it
+  returned random couplings, 65, 21231 or -848 for the same call.
+- `dmrg_method="CBE"` for excited, generalized and non-Hermitian solves takes two-site
+  DMRG with a warning. It raised.
+- `get_excited` and `get_gs_degeneracy` of a non-Hermitian H in a space of a few
+  states answer, from the whole matrix. They raised.
+
+### Dynamical correlators and spectra
+
+- The spectral functions and the dynamical correlator of a non-Hermitian chain with the
+  default keywords are resolvents (`submode="CVM"`), with a warning, and w=0 is the
+  chemical potential in H. They raised, and so did TD, TDZ, TASK, ROOTN, CVMimag and
+  SECTOR.
+- The non-Hermitian KPM finds `E_max` itself.
+- `get_kondo_spectrum` runs in a sector of fixed Sz. The first state is in the sector,
+  and the others are in every sector that the tip reaches.
+- `get_kondo_spectrum` and `get_esr_spectrum` refuse a non-Hermitian H. On ED they read one
+  triangle of H and gave wrong numbers. `get_esr_spectrum` refuses a sector of fixed Sz.
+- `get_spectral_function(i, j)` between the two spins is zero when Sz is conserved. It
+  raised at T=0.
+- `submode="EX"` warns and names `nex` when the states left out can move the curve by more
+  than 3 percent of its peak. The numbers do not change. A Hubbard chain at T=0.1 was 14
+  percent off in silence.
+- `kernel=` or `n=` in the correlator of a non-Hermitian chain without a submode does not
+  select the KPM any more. Only `E_max=` does.
+- `submode="SECTOR"` runs on `mode="ED"` at T=0.
+
+### Time evolution and thermal states
+
+- `evolve_and_measure`, `evolution_ABA` and `exponential` under a non-Hermitian h are
+  repeated at a lower cutoff when the truncation can grow, and so is `evolve_WF`. Averages
+  were up to 0.57 off, silent, for four bosons with a loss.
+- The evolution of an electron on an empty chain moves by up to 7e-5, closer to the exact
+  one, and `evolution_ABA` of fermions by 2e-7.
+- `step_error` counts a jump of h(t) near the end of a step.
+- `evolution_ABA` with TDVP at T far below the gap moves by up to 1.3e-3.
+- `evolve_imaginary_time` from a start with a small weight of the ground state on every
+  site ends in the ground state. It stopped in between, 0.25 per site off.
+- `metts_vev` and `metts_dynamical_correlator` run on fermion, boson and clock chains
+  without `basis_ops=`. They raised.
+- `evolve_and_measure_biorthogonal` raises for a complex `dt`.
+
+### Infinite chains
+
+- `summps` and `apply_operator`: averages of a sum of states with an overlap above
+  1-1e-7 per cell move by up to 2e-5.
+- `apply_operator` that leaves several ordered states gives their superposition. It
+  raised, or kept one of them.
+- `get_rdm` of a topological superconductor has no elements between the two parities.
+- VUMPS on a cell shorter than the period of the state solves the longer cell and keeps
+  the superposition of its translates, with a warning. The energy is lower, averages are
+  means over the translates, and the bond dimension is the sum of theirs. For a charge
+  order on v3 the energy was -1.95332 and is -2.08795. For the gapless Heisenberg chain on
+  one site at `maxm=24`, v3 now gives -0.443136 for -0.443051, in 16 s for 4 s, and an entropy
+  with a log 2 of the two translates. `"python"` keeps the state of one site there.
+- `td_dynamical_correlator` of an infinite chain has the default `delta=0.2` (it was 0.05),
+  and without `nt` the time is 6/`delta` (it was 200 steps), so default curves change: the
+  lines are broader and have their full height. A run at a small `delta` takes longer. It
+  warns when the light cone reaches the end of the window or leaves `x_values`.
+- `get_correlation_length` warns when iDMRG did not converge.
+- The density, the magnetization, the structure factor, the counting statistics and the
+  spectral function of a cell with sites of different kinds answer. A site without the
+  operator adds zero, and the spectra are per site that has it.
+
+### Impurities
+
+- `get_impurity_thermodynamics`: the specific heat moves by up to 0.04 above 0.3 D on
+  broad levels. T above 0.38 D does not raise any more. `mesh_error` is larger and warns
+  more often. With two metals it moves between 0.25 and 0.35 D: at 0.28 D against free
+  fermions the error goes from 0.96 to 0.25 (`Lambda=3`, Gamma=0.05) and from 0.23 to 0.36
+  (`Lambda=2`, Gamma=0.2). Above 1024 states of the impurity, or 64 on two metals, it raises.
+- `get_impurity_thermodynamics` and `get_spin_spectrum` raise after a change of H by hand.
+  They answered for the old H.
+- `get_spin_spectrum`: T > 0 and `charge=True` with a gap run, and it warns when `keep` is
+  too small on one chain.
+- `get_stm_spectrum(submode="NRG")` runs below 5 Wilson sites.
+- `nrgmps.twin_chain` refuses a gap and spins above 1/2, which it dropped.
+- `get_kondo_cloud` and `get_kondo_screening` take `T=`. With `E=`, `Tchi_imp` is nan with a
+  warning.
+
+### Every kind of chain
+
+- `get_rdm` of several sites or of a given state, and the entropies of a site, a pair and
+  a bond at T > 0, answer. They raised.
+- An ED state of a sector is taken by the same chain without a sector, and refused only
+  when it has weight outside the sector of the chain.
+- `load_state` of an MPS file on a chain that answers by ED gives an ED state, not an MPS.
+- Density matrices and entropies on ED answer for spins above 3/2 and for
+  `Spinful_F_Fermionic_Chain`.
+- `random_product_state` answers on every kind of site and in a sector.
+- `get_correlation_entropy` of an ED state in a sector, and `get_dm` of any ED state of
+  fermions, answer. They raised.
+- `random_product_state` of a `Spinon_Chain` has one electron on every site.
+
+### `julia_live`
+
+- `sector_gap` and `get_charge_gap` after `set_gs()` solve the ground state. They took the
+  energy of the state that was set, -0.7227 for 1.0127 with four fermions.
+- A weak loss on one site of a long chain in a sector is not taken as Hermitian any more.
+- `evolve_and_measure` checks `dt` and `maxm` and warns, as the other backends.
+- `evolve_and_measure` and `evolution_DC` take a non-Hermitian H at T > 0.
+- `tevol_method="TEBD"` beyond first neighbors takes TDVP with a warning. It raised.
+- `nsweeps=0` raises. It gave an energy of zero.
