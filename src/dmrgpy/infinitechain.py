@@ -1859,7 +1859,12 @@ class Infinite_Many_Body_Chain:
             raise RuntimeError(
                 "get_spectral_function called before set_hamiltonian")
         names = [name]
-        if name == "C" and 1 in self.site_types and 0 not in self.site_types:
+        if name == "C" and 1 in self.site_types:
+            if 0 in self.site_types:
+                raise ValueError(
+                    "get_spectral_function: the cell has spinless and spinful "
+                    "sites, and \"C\" would leave out the spinful ones: give "
+                    "name=\"Cup\" or \"Cdn\"")
             names = ["Cup", "Cdn"]
         held = self._sites_with("get_spectral_function", names[0])
         ks = np.linspace(-np.pi, np.pi, 101) if ks is None else np.asarray(ks)
@@ -1891,7 +1896,8 @@ class Infinite_Many_Body_Chain:
             sites = [int(f[1]) for f in t[1:]]
             r = max(sites) - min(sites) if sites else 0
             reach, speed = max(reach, r), max(speed, 2 * abs(complex(t[0])) * r)
-        return 2 * int(np.ceil((speed * time + 4 * reach) / self.n_uc)) + 1
+        cells = int(np.ceil((speed * time + 4 * reach) / self.n_uc))
+        return 2 * max(2, cells) + 1   # a cell on each side of the center's
 
     def _branch_states(self, caller, T):
         """[(weight, itebd.State)] on blocks of one site: the thermal state

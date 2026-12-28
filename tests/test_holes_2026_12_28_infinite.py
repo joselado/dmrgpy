@@ -329,6 +329,22 @@ def test_electrons_next_to_spins(version, method, T):
     assert A == pytest.approx(exact, abs=0.03 * exact.max())
 
 
+def test_spectral_function_without_a_hopping():
+    """A level in a cell of two kinds of sites, with no coupling between the
+    cells. The sum over the spins of one site would leave out the other."""
+    ic = _chain([1, 0], [(0.5, [("Nup", 0)]), (-0.5, [("Ndn", 0)]),
+                         (-0.8, [("N", 1)])], "python", 4)
+    es, delta = np.array([-1.0, 0.5, 2.0]), 1.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        A = ic.get_spectral_function(ks=[0.4], es=es, delta=delta,
+                                     name="Cup")[2]
+    assert A[0] == pytest.approx(
+        delta / np.pi / ((es - 0.5)**2 + delta**2), abs=5e-3)
+    with pytest.raises(ValueError):
+        ic.get_spectral_function(ks=[0.4], es=es, delta=delta)
+
+
 @pytest.mark.parametrize("version", VERSIONS)
 def test_sum_of_two_loose_solves_is_one_state(version):
     """Two solves of one state that stop at a gauge mismatch of 1e-5 are taken
