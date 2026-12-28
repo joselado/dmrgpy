@@ -210,7 +210,10 @@ def charged_correlator(self,mode,name,delta=1e-1,es=np.linspace(0.,5.0,300),
     e0 = self.gs_energy()
     psir,psil = self.wf0,getattr(self,"nh_left_wf",None)
     if psil is None or getattr(self,"_nh_left_for",None) is not psir:
-        raise RuntimeError(NO_LEFT)
+        from ..groundstate import state_supplied
+        if state_supplied(self) or not self.is_hermitian(self.hamiltonian):
+            raise RuntimeError(NO_LEFT)
+        psil = psir # H is Hermitian inside the sector, not where the pair leads
     from ..mpsalgebra import push_sweep_params
     from ..sectorpair import without_sector
     out = without_sector(self,"DMRG")

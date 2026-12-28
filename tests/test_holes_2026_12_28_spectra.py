@@ -394,3 +394,16 @@ def test_kondo_spectrum_of_one_electron_with_a_two_body_loss(kw):
         c.set_conserved_sector(Nf=1)
         out.append(c.get_kondo_spectrum(EV, T=0., order=2, **kw, **KW)[1])
     assert out[1] == pytest.approx(out[0], rel=1e-8)
+
+
+@pytest.mark.parametrize("version", BACKENDS)
+def test_non_hermitian_kpm_out_of_a_sector_where_h_is_hermitian(version):
+    """One electron and a two-body loss, which C^dagger reaches: the left
+    ground state is the right one"""
+    c = _hubbard_chain(version, 0.)[0]
+    c.set_hamiltonian(c.hamiltonian - 0.5j*sum(a*b for a, b in zip(c.Nup, c.Ndn)))
+    c.set_conserved_sector(Nf=1)
+    kw = dict(name=(c.Cup[0], c.Cdagup[1]), es=ES, delta=0.4, submode="KPM", n=60)
+    ref = c.get_dynamical_correlator(mode="ED", **kw)[1]
+    y = c.get_dynamical_correlator(**kw)[1]
+    assert np.max(np.abs(y - ref)) < 1e-4*np.max(np.abs(ref))
