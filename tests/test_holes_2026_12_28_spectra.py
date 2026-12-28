@@ -417,3 +417,23 @@ def test_an_mpo_pair_of_a_lossy_chain_on_ed():
                                     es=ES, delta=0.3, mode="ED")[1]
     assert np.max(np.abs(y - _density(h, Z[0], X[1], ES, 0.3))) < 1e-10
     assert np.max(np.abs(y2 - _density(h, Z[0], Z[1], ES, 0.3))) < 1e-10
+
+
+@pytest.mark.parametrize("version", ["ED"] + BACKENDS)
+@pytest.mark.parametrize("T", [0., 0.15])
+def test_sum_over_the_lowest_states_that_leaves_out_lines(version, T):
+    """submode="EX" warns when the states above nex change the curve, and not
+    when they lie far above the frequencies asked"""
+    if T > 0. and version == "python": pytest.skip("the case of v3")
+    c, h, (X, Y, Z), _ = _spin_chain(3 if version == "ED" else version, 0., n=4)
+    kw = dict(name=(c.Sz[0], c.Sz[0]), delta=0.1, submode="EX",
+              mode="ED" if version == "ED" else "DMRG", **(dict(T=T) if T else {}))
+    ref = lambda es: _density(h, Z[0], Z[0], es, 0.1, T)
+    for es, nex, bad in ((np.linspace(0., 4., 9), 6, True),
+                         (np.linspace(-0.5, 0.5, 9), 11, False)):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            y = c.get_dynamical_correlator(es=es, nex=nex, **kw)[1]
+        error = np.max(np.abs(y - ref(es)))/np.max(np.abs(ref(es)))
+        assert (error > 0.03) == bad
+        assert any("raise nex" in str(x.message).lower() for x in w) == bad
