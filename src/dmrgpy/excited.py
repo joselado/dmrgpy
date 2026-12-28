@@ -609,8 +609,9 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
     - ncv defaults to max(40, 2*(n+nextra)+1). ncv and n+nextra are capped
       by the dimension of the space (search_space_dimension, the conserved
       sector when one is set); an explicit ncv shrinks nextra to ncv-2-n.
-      A space that cannot hold n+2 states (n+2 directions for a deflated
-      search) raises ValueError, since ED is the route there. nextra is
+      A space of fewer than n+2 states, which no search fits in, is
+      diagonalized in all of its product states (_whole_space). On v2 it
+      raises ValueError, as an explicit ncv below n+2 does. nextra is
       not used with recursive=True.
     - On "python" in a conserved sector the diagonalization in the span
       keeps only the directions of the sector (_sector_constraint), and
@@ -631,6 +632,10 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
       counterpart and is accepted for old callers."""
     if nkry_max is not None: ncv = nkry_max
     dim = search_space_dimension(self)
+    from .algebra import arnolditk
+    if dim is not None and 0<dim<n+2 and self.itensor_version!=2 and \
+            arnolditk.arnoldimode=="DMRG":
+        return _whole_space(self,n,dim)
     if recursive: # one state per search, each with nev=1 and ncv >= 3
         nev = n
         if ncv is None: ncv = 10
@@ -673,6 +678,34 @@ def excited_states_non_hermitian(self,n=3,recursive=False,
             "missing; raise maxm" % self.maxm,RuntimeWarning,stacklevel=3)
     self.excited_residuals = _measure_nh_residuals(self,H,es,wf)
     return (es,wf)
+
+
+def _whole_space(self,n,dim):
+    """(es,wfs) of excited_states_non_hermitian for a space of dim states, too
+    few for a search: H is diagonalized in the span of its product states,
+    which is the whole space."""
+    send_session_parameters(self)
+    from . import mpsinterop
+    from .algebra import arpacktk
+    from .multioperatortk.charge import chain_sites
+    from .multioperatortk.staticoperator import symbolic
+    from .pyitensor import sector as sectortk
+    from .pyitensor.autompo import AutoMPO
+    sites = chain_sites(self)
+    sector = sorted((str(k),int(v)) for k,v in
+                    (getattr(self,"conserved_sector",None) or {}).items())
+    one = AutoMPO.from_terms(sites,[(1.0,[("Id",1)])]) # no state is above another
+    plans = sectortk.low_product_states(sites,sector,one,dim,np.inf)[0]
+    if len(plans)!=dim:
+        raise ValueError("get_excited_states: %d of the %d states of the "
+                         "space were found; use mode=\"ED\""%(len(plans),dim))
+    span = [mpsinterop.from_arrays(self,[np.eye(sites.dim(i+1),dtype=complex)
+                [x].reshape(1,-1,1) for i,x in enumerate(plan)])
+            for plan in plans]
+    H = symbolic(self.hamiltonian)
+    es,wfs = arpacktk.rayleigh_ritz(self,H,span,nkeep=n)
+    self.excited_residuals = _measure_nh_residuals(self,H,es,wfs)
+    return es,wfs
 
 
 # The steps (1+dt(H-E))^-1 of _polish, dt in the units of nhlevels._unit

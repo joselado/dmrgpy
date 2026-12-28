@@ -117,6 +117,9 @@ below.
   (`nhdmrg._certificate_scale`). Do NOT begin at the moving scale: a step
   dt P >> 1 only turns the sign of a level and damps nothing
   (`test_holes_2026_12_28_core.py::test_nonhermitian_penalty`).
+- A space of fewer than n+2 states is diagonalized in all of its product states
+  (`excited._whole_space`), since no Arnoldi search fits in it
+  (`test_holes_2026_12_28_core.py::test_nonhermitian_levels_of_a_small_space`).
 - `_resolve_low` follows also a value below the pick that shows up only while
   another level is refined, once, and a certified pair of NH-DMRG that lies above
   the imaginary-time value is not taken before that route ran again from new

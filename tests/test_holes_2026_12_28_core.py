@@ -245,3 +245,26 @@ def test_nonhermitian_penalty(version):
         c.set_hamiltonian(c.hamiltonian
                           + 1j*sum(g[i]*c.Sz[i] for i in range(5)))
         assert c.gs_energy() == pytest.approx(e[np.argmin(e.real)], abs=1e-6)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_nonhermitian_levels_of_a_small_space(version):
+    """A search of n levels needs a space of n+2 states and raised in a
+    smaller one, where ED answered"""
+    for nf, n in ((1, 3), (3, 4), (None, 3)):
+        L = 4 if nf is not None else 2
+        ham, M, q, _ = _fermions(L, 2, 0.6)
+        keep = np.arange(2**L) if nf is None else np.where(q == nf)[0]
+        e = np.linalg.eigvals(M[np.ix_(keep, keep)])
+        e = e[np.argsort(e.real)][:n]
+        c = fermionchain.Fermionic_Chain(
+            L, itensor_version="python" if L == 2 else version)
+        c.set_hamiltonian(ham(c))
+        if nf is not None:
+            c.set_conserved_sector(Nf=nf)
+        es, ws = c.get_excited_states(n=n)
+        es = np.array(es)[np.argsort(np.real(es))]
+        assert es == pytest.approx(e, abs=1e-8)
+        assert max(np.abs((c.hamiltonian*w).overlap(c.hamiltonian*w)
+                          - abs(w.aMb(c.hamiltonian, w))**2).max()
+                   for w in ws) < 1e-8
