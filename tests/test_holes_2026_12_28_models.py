@@ -318,3 +318,30 @@ def test_mps_of_a_file_as_an_ed_state(backend, tmp_path):
     name = a.save_state(a.get_gs(), str(tmp_path/"psi"))
     wf = b.load_state(name)
     assert abs(wf.dot(b.get_gs())) == pytest.approx(1., abs=1e-6)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("kind", ["spins", "native", "spinboson"])
+def test_random_product_state(kind, backend):
+    """Norm one, no entropy on any site, and no two draws equal"""
+    c = _chain(kind, backend)
+    c.set_hamiltonian(_hamiltonian(c))
+    a, b = random_product_state(c), random_product_state(c)
+    assert a.norm() == pytest.approx(1., abs=1e-10)
+    assert abs(a.dot(b)) < 1.-1e-6
+    for i in range(len(c.sites)):
+        assert c.get_site_entropy(a, i) == pytest.approx(0., abs=1e-8)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_random_product_state_of_a_sector(backend):
+    """Every draw has the charge of the sector, and they are uniform over
+    its basis states, so <N_i> averages to the filling"""
+    c = _chain("fermions", backend)
+    h = sum(c.Cdag[i]*c.C[i+1]+c.Cdag[i+1]*c.C[i] for i in range(4))
+    c.set_hamiltonian(h)
+    c.set_conserved_sector(Nf=2)
+    n = np.array([c.get_density(wf=random_product_state(c))
+                  for _ in range(60)])
+    assert n.sum(axis=1) == pytest.approx(np.full(60, 2.), abs=1e-10)
+    assert abs(n.mean(axis=0)-0.4).max() < 0.35  # five standard deviations

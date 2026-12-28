@@ -18,29 +18,44 @@ def random_mps_dummy(self,normalize=True):
 
 
 
-def random_product_state(self):
-    """Generate a random product state, this ensures a correct
-    statistical distribution of the generated states"""
-    raise NotImplementedError("random_product_state is not functional now") # this is not functional now
-    from .fermionchain import Fermionic_Chain, Spinful_Fermionic_Chain
-    from .spinchain import Spin_Chain
-    mbc = self.clone() # clone the object
-    mbc.maxm = 5
-    mbc.nsweeps = 10
-    h = 0 
-    if type(mbc)==Fermionic_Chain or type(mbc)==Spinful_Fermionic_Chain: 
-        for i in range(len(mbc.N)): # loop over sites
-            if np.random.randint(2)==0: h = h + mbc.N[i] # empty
-            else: h = h - mbc.N[i] # full
-    elif type(mbc)==Spin_Chain: # spin chain
-        for i in range(len(mbc.Sz)): # loop over sites
-            m = np.random.random(3) -.5 # random magnetic field
-            h = h + m[0]*mbc.Sx[i] + m[1]*mbc.Sy[i] + m[2]*mbc.Sz[i]  # empty
-    else: raise NotImplementedError("random_product_state: not implemented for %s" % type(mbc).__name__) # not implemented
-    mbc.set_hamiltonian(h) # set the Hamiltonian
-    wf = mbc.get_gs() # get the ground state
-    wf.set_MBO(self) # set the correct MBO
-    return wf
+def random_product_state(self,mode="DMRG"):
+    """A random product state of norm one, an MPS of bond dimension 1 or, on
+    ED, a vector. The local vector of a site is uniform on the unit sphere
+    of its states. On a fermion site it has a definite parity, drawn at
+    random, since a sum of even and odd states is no product state of the
+    whole chain. In a conserved sector the state is one basis state, drawn
+    uniformly from those of the sector"""
+    from .mode import resolve_mode
+    mode = resolve_mode(self,mode=mode)
+    from .pyitensor.sites import SiteX
+    codes = [int(c) for c in self.sites]
+    if self.conserved_sector:
+        from .pyitensor.sector import _uniform_arrangements
+        sector = sorted((str(k),int(v))
+                for k,v in self.conserved_sector.items())
+        sites = SiteX(codes,conserved=[k for k,_ in sector],
+                spins=self._site_spins())
+        # the first arrangement is a fixed one
+        plan = _uniform_arrangements(sites,sector,2,
+                seed=np.random.randint(2**31-2000))[1]
+        vs = [np.eye(sites.dim(i+1))[s-1] for i,s in enumerate(plan)]
+    else:
+        sites = SiteX(codes)
+        parities = {0:[0,1],1:[0,1,1,0]} # empty, full; empty, up, dn, both
+        vs = []
+        for i,c in enumerate(codes):
+            d = sites.dim(i+1)
+            v = np.random.normal(size=d) + 1j*np.random.normal(size=d)
+            if c in parities:
+                p = np.array(parities[c])
+                v = v*(p==np.random.randint(2))
+            vs.append(v/np.linalg.norm(v))
+    arrays = [np.asarray(v,dtype=np.complex128).reshape(1,-1,1) for v in vs]
+    if mode=="ED":
+        from .densitymatrix import ed_state
+        return ed_state(self,arrays)
+    from . import mpsinterop
+    return mpsinterop.from_arrays(self,arrays)
 
 
 def random_mps(self):
