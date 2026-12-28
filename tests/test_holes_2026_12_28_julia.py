@@ -163,3 +163,16 @@ def test_steps_of_zero_length_and_a_solve_without_sweeps(backend):
     c.nsweeps = 0
     with pytest.raises(ValueError):
         c.gs_energy()
+
+
+@JL
+def test_a_sum_of_states_of_a_sector_that_is_zero(backend):
+    """w - w has norm zero in a sector of both parities of electrons"""
+    c = fermionchain.Spinful_Fermionic_Chain(3, itensor_version=backend)
+    t = sum(c.Cdagup[i]*c.Cup[i+1] + c.Cdagdn[i]*c.Cdn[i+1] for i in range(2))
+    c.set_hamiltonian(t + t.get_dagger())
+    c.maxm, c.nsweeps = 20, 4
+    c.set_conserved_sector(Pf=1, Ps=1)
+    w = c.get_gs()
+    for z in (w - w, (2.*w - w) - w):
+        assert abs(z.dot(z)) < 1e-20
