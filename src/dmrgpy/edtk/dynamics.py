@@ -118,7 +118,11 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
             from ..nonhermitian.kpm import dynamical_correlator_nhkpm_ed
             return dynamical_correlator_nhkpm_ed(self,name=name,**kwargs)
         elif submode in ("CVM","INV"):
-            # the non-Hermitian implementation of the same resolvent
+            # the non-Hermitian implementation of the same resolvent, whose
+            # operators act on ED states, as an MPO of toMPO() does not
+            from ..multioperatortk.staticoperator import symbolic
+            terms = [symbolic(x) for x in name]
+            name = [x if t is None else t for x,t in zip(name,terms)]
             if injected: # that state, from its own complex energy
                 from .edchain import State
                 from ..nonhermitian.dynamics import \

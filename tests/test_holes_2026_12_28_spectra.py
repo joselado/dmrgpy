@@ -407,3 +407,13 @@ def test_non_hermitian_kpm_out_of_a_sector_where_h_is_hermitian(version):
     ref = c.get_dynamical_correlator(mode="ED", **kw)[1]
     y = c.get_dynamical_correlator(**kw)[1]
     assert np.max(np.abs(y - ref)) < 1e-4*np.max(np.abs(ref))
+
+
+def test_an_mpo_pair_of_a_lossy_chain_on_ed():
+    c, h, (X, Y, Z), _ = _spin_chain(3, 0.2j)
+    y = c.get_dynamical_correlator(name=(c.toMPO(c.Sz[0]), c.toMPO(c.Sx[1])),
+                                   es=ES, delta=0.3, mode="ED")[1]
+    y2 = c.get_dynamical_correlator(name=(c.toMPO(c.Sz[0]), c.toMPO(c.Sz[1])),
+                                    es=ES, delta=0.3, mode="ED")[1]
+    assert np.max(np.abs(y - _density(h, Z[0], X[1], ES, 0.3))) < 1e-10
+    assert np.max(np.abs(y2 - _density(h, Z[0], Z[1], ES, 0.3))) < 1e-10
