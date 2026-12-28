@@ -389,3 +389,28 @@ def test_mps_of_a_file_in_the_sector_of_an_ed_chain(tmp_path):
     name = a.save_state(a.get_gs(), str(tmp_path/"two"))
     b.set_gs(b.load_state(name))
     assert b.gs_energy() == pytest.approx(a.gs_energy(), abs=1e-8)
+
+
+@pytest.mark.parametrize("backend", [3, "python"])
+def test_thermal_entropy_of_a_long_block_of_free_fermions(backend):
+    """The entropy of 9 of the 10 sites in the thermal state, and of 8 that
+    are not next to each other, from the occupations n(w) of the levels: the
+    state of any set of modes is Gaussian"""
+    n, T = 10, 0.6
+    c = fermionchain.Fermionic_Chain(n, itensor_version=backend)
+    t = np.diag(0.3*np.arange(n)-1.).astype(complex)
+    for i in range(n-1):
+        t[i, i+1] = 1.+0.1j*i
+        t[i+1, i] = 1.-0.1j*i
+    c.set_hamiltonian(sum(t[i, j]*c.Cdag[i]*c.C[j] for i in range(n)
+                          for j in range(n) if t[i, j] != 0.))
+    w, v = np.linalg.eigh(t)
+    G = (v/(1.+np.exp(w/T)))@v.conj().T
+    def ref(sites):
+        p = np.linalg.eigvalsh(G[np.ix_(sites, sites)])
+        return -np.sum(p*np.log(p)+(1.-p)*np.log(1.-p))
+    assert c.get_bond_entropy(i=8, j=9, T=T) == pytest.approx(
+        ref(range(9)), abs=1e-3)
+    block = [9, 0, 2, 3, 5, 6, 7, 1]
+    assert c.get_site_entropy(b=block, T=T) == pytest.approx(
+        ref(block), abs=1e-3)

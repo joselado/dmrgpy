@@ -13,7 +13,10 @@ def reduced_dm(self,i=0,mode="DMRG",T=0.,wf=None):
         sites together, with the state of its first site the slowest index.
         The states of several fermion sites are made by the creation operators
         in the order of the list, so an element between sites far apart has
-        the sign of the electrons that are left out in between.
+        the sign of the electrons that are left out in between. A site is one
+        of the list chain.sites, so an orbital of Spinful_Fermionic_Chain and
+        an electron location of Mixed_Spin_Fermion_Chain (its phys_index) are
+        two sites, the up and the down mode.
 
     On itensor_version=2 an element between two states of
     different fermion parity has no Jordan-Wigner string and is not <C_i>
@@ -393,11 +396,19 @@ def _block_dm(A,block,signs,odd):
                 "than the %d of densitymatrix.BLOCK_MAXDIM. The entropy of the "
                 "sites left of a bond of a pure state is get_bond_entropy(wf,i,j)"
                 % (block,np.prod(dims,dtype=float),BLOCK_MAXDIM))
+    # the two halves of the block, each contracted from its own end of the
+    # chain, so that the links are open for the square root of the d states of
+    # the block only: chi^2 d numbers, where the whole block took chi^2 d^2
+    inside = sorted(block)
+    sizes = [np.prod([A[k].shape[1] for k in inside[:h]],dtype=float)
+             for h in range(len(inside)+1)]
+    half = min(range(len(inside)),key=lambda h: max(sizes[h],sizes[-1]/sizes[h]))
+    cut = inside[half] # the first site of the right half
     # E[ket link, bra link, x, x'] of the sites on the right, x and x' the
     # states of the part of the block there, of parity p
     E = np.eye(A[-1].shape[2])[:,:,None,None]
     p = np.zeros(1,dtype=int)
-    for k in range(len(A)-1,-1,-1):
+    for k in range(len(A)-1,cut-1,-1):
         X = np.tensordot(A[k],E,axes=(2,0)) # (l, s, bra, x, x')
         if k in block:
             E = np.tensordot(X,A[k].conj(),axes=(2,2)) # (l,s,x,x',bra,s')
@@ -410,7 +421,32 @@ def _block_dm(A,block,signs,odd):
                            1.)[None,:,None]
             E = np.tensordot(X,A[k].conj(),axes=([1,2],[1,2]))
             E = E.transpose(0,3,1,2)
-    rho = E[0,0] # in the order of the sites of the chain
+    # L of the sites on the left, for a total change of parity t: the change
+    # on the right of a site is t minus the one on its left
+    fermion = any(np.any(odd[k]) for k in block)
+    rho = 0.
+    for t in ((0,1) if fermion else (0,)):
+        L,q = np.ones((1,1,1,1)),np.zeros(1,dtype=int)
+        for k in range(cut):
+            X = np.tensordot(L,A[k],axes=(0,0)) # (bra, y, y', s, r)
+            if k in block:
+                L = np.tensordot(X,A[k].conj(),axes=(0,0)) # (y,y',s,r,s',r')
+                y,_,d,l,_,r = L.shape
+                L = L.transpose(3,5,0,2,1,4).reshape(l,r,y*d,y*d)
+                q = ((q[:,None]+odd[k][None,:])%2).reshape(-1)
+            else:
+                change = (q[:,None]+q[None,:]+t)%2
+                X = X*np.where(change[:,:,None]==1,signs[k],1.)[None,...,None]
+                L = np.tensordot(X,A[k].conj(),axes=([0,3],[0,1]))
+                L = L.transpose(2,3,0,1)
+        y,x = L.shape[2],E.shape[2]
+        out = L.reshape(-1,y*y).T@E.reshape(-1,x*x)
+        if fermion:
+            out = out*((((q[:,None]+q[None,:]).reshape(-1)[:,None]
+                    + (p[:,None]+p[None,:]).reshape(-1)[None,:])%2)==t)
+        rho = rho + out
+    rho = rho.reshape(y,y,x,x).transpose(0,2,1,3).reshape(y*x,y*x)
+    # in the order of the sites of the chain
     order = np.argsort(block) # block[order] is that order
     d0 = [dims[k] for k in order]
     q = [odd[block[k]].reshape([-1 if a==b else 1 for b in range(len(d0))])
