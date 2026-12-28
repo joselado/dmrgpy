@@ -186,3 +186,18 @@ def test_readers_of_a_class_that_has_the_operators(kind, backend):
         ref = [tr(up[0]@dn[0]), tr(dn[n-1]@up[0])]
         assert c.get_pairing(pairs=pairs, T=T) == pytest.approx(
             np.array(ref), abs=tol)
+
+
+def test_ladder_operators_of_a_spin_chain_on_ed():
+    """get_operator("S+",i) and "S-" have an ED matrix, as on DMRG"""
+    c = _chain("spins", "ED")
+    d = Dense(c)
+    h = 0.3*c.Sz[1]+0.2*c.Sx[0]
+    for i in range(3):
+        a = (0.7+0.4j)*c.get_operator("S+", i)*c.get_operator("S-", i+1)
+        h = h+a+a.get_dagger()+0.5*c.Sz[i]*c.Sz[i+1]
+    c.set_hamiltonian(h)
+    w, v = np.linalg.eigh(d(h))
+    assert c.gs_energy() == pytest.approx(w[0], abs=1e-8)
+    op = c.get_operator("S+", 1)*c.get_operator("S-", 3)
+    assert c.vev(op) == pytest.approx(v[:, 0].conj()@d(op)@v[:, 0], abs=1e-7)
