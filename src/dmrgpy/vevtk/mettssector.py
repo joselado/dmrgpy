@@ -229,8 +229,9 @@ def collapse_of(MB, caller):
         sites = chain_sites(MB)
         tables = [np.zeros(sites.dim(i), dtype=np.int64)
                   for i in range(1, len(MB.sites) + 1)]
-        target, mod, each = 0, 0, []
-    length = block_length(tables, mod, each)
+        target, mod = 0, 0
+    # with no charge the random bases of one site reach every state already
+    length = block_length(tables, mod, each) if MB.conserved_sector else 1
     if length is None:
         raise REFUSAL(
             "%s in the conserved sector %s: the collapse measures blocks of "
