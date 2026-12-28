@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, kondocloud, ysr
+from dmrgpy import cppext, kondocloud, nrgmps, ysr
 from dmrgpy.ysrtk import metalnrg
 
 from test_audit_2026_12_27_nrg import curves, level_chain, resonant_level
@@ -374,3 +374,12 @@ def test_a_free_moment_with_a_transverse_anisotropy():
         out.append(c["zz"] + c["pm"])
     assert out[0] == pytest.approx(out[1], rel=1e-6)
     assert out[1] > 1.0
+
+
+def test_a_twin_chain_does_not_lose_a_spin_or_a_gap():
+    """twin_chain rebuilt a spin 1 with Dz and E, and a gapped metal, as
+    spins 1/2 on a normal metal"""
+    for kw in (dict(S=["1", "1/2"], E=[0.1, 0.0]), dict(Delta=0.1)):
+        with pytest.raises(ValueError):
+            nrgmps.twin_chain(ysr.spin_chain_on_metal(
+                2, 3, site=[1], itensor_version="python", **kw), 0.3)

@@ -1631,12 +1631,14 @@ def twin_chain(fc, z):
     a higher spin the kondo_chain with fc's S, Dz, Upen and JH, and an
     anderson_spin_chain the anderson_spin_chain with fc's ed, U and tD."""
     from .ysr import (spin_chain_on_metal, anderson_spin_chain, kondo_chain,
-                      check_built_hamiltonian)
+                      check_built_hamiltonian, spins_are_sites)
     check_built_hamiltonian(fc, "submode=\"NRG\" on twisted meshes "
                             "(twin_chain)")
-    if getattr(fc, "DM", None) is not None:
-        raise ValueError("twin_chain has no Dzyaloshinskii-Moriya coupling; "
-                         "use head=\"exact\"")
+    if (getattr(fc, "DM", None) is not None or spins_are_sites(fc)
+            or getattr(fc, "Delta_sc", 0.0) != 0.0):
+        raise ValueError("twin_chain has no Dzyaloshinskii-Moriya coupling, no "
+                         "gap and no spins above 1/2 on a "
+                         "ysr.spin_chain_on_metal; use head=\"exact\"")
     ns, wil = _layout(fc)
     wp = getattr(fc, "wilson_params", None)
     if wp is None:
