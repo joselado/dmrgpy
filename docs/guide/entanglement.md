@@ -52,6 +52,8 @@ chain.
 
 ```python
 rho = sc.get_rdm(i=0)     # d x d matrix, d the local dimension
+rho2 = sc.get_rdm(i=[0, 5]) # of the two sites together, site 0 the slow index
+rhox = sc.get_rdm(i=0, wf=wf) # of a given state
 ```
 
 ## Entropy of one site or two sites
@@ -75,13 +77,14 @@ orbital takes two sites, one per spin. The sites $2i$ and $2i+1$ are the up
 and the down mode of the orbital $i$, so the entropy of the orbital is
 `wf.get_pair_entropy(2*i, 2*i+1)`. For fermions $\rho_{ij}$ includes the
 signs of the exchange with the fermions between the two sites.
-With `mode="ED"` the spins go up to $S=3/2$. There we call them on the chain
-with an ED state:
+With `mode="ED"` they are exact, for a small chain. A list of sites gives the
+entropy of all of them together:
 
 ```python
 wfe = sc.get_gs(mode="ED")           # exact, small chains only
-s0 = sc.get_site_entropy(wfe, 0)
-s05 = sc.get_pair_entropy(wfe, 0, 5)
+s0 = wfe.get_site_entropy(0)
+s05 = wfe.get_pair_entropy(0, 5)
+s3 = wfe.get_site_entropy([0, 1, 5]) # of three sites
 ```
 
 ## Mutual information
@@ -107,6 +110,7 @@ correlations, and with `T=` it is that of the
 ```python
 mi = sc.get_mutual_information(i=0, j=5, T=0.5)
 rho = sc.get_rdm(i=0, T=0.5)
+s05 = sc.get_pair_entropy(i=0, j=5, T=0.5) # with the thermal entropy
 ```
 
 ## Central charge

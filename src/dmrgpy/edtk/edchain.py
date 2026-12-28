@@ -1,5 +1,6 @@
 from ..algebra import algebra
 from .. import multioperator
+from .. import entropy
 import scipy.sparse as sparse
 import scipy.sparse.linalg as slg
 from .one2many import one2many
@@ -855,6 +856,33 @@ class State():
         """The one-body density matrix, dmtk/densitymatrix.py"""
         from ..dmtk.densitymatrix import dm
         return dm(self,**kwargs)
+    def get_entropy(self,b=None):
+        """The entanglement entropy at the bond right of the site b, or its
+        mean over the bonds"""
+        if b is None:
+            return np.mean(entropy.all_bond_entropies(self.MBO,self))
+        return self.get_bond_entropy(b)
+    def get_bond_entropy(self,i,j=None):
+        """The entanglement entropy at the bond of two adjacent sites"""
+        return entropy.bond_entropy(self.MBO,self,i,i+1 if j is None else j)
+    def get_site_entropy(self,i):
+        """The entropy of a site with the rest"""
+        return entropy.site_entropy(self.MBO,self,i)
+    def get_pair_entropy(self,i,j):
+        """The entropy of two sites with the rest"""
+        return entropy.pair_entropy(self.MBO,self,i,j)
+    def get_mutual_information(self,i,j):
+        """The mutual information of two sites"""
+        return entropy.mutual_information(self.MBO,self,i,j)
+    def get_CFT_central_charge(self):
+        return entropy.central_charge(self)
+    def get_correlation_matrix(self,**kwargs):
+        from .. import entanglement
+        return entanglement.get_correlation_matrix(self.MBO,wf=self,**kwargs)
+    def get_correlation_entropy_density(self,**kwargs):
+        from .. import entanglement
+        return entanglement.get_correlation_entropy_density(self.MBO,
+                 wf=self,**kwargs)
     def get_correlation_entropy(self,**kwargs):
         from .. import entanglement
         return entanglement.get_correlation_entropy_from_wf(self,**kwargs)

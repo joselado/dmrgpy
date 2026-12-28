@@ -18,8 +18,15 @@ def _is_ed_state(wf):
     return isinstance(wf,State)
 
 
+def _length(self):
+    """The number of sites of a chain or of its ED object"""
+    from .densitymatrix import _codes
+    return len(_codes(self))
+
+
 def compute_entropy_single(self,psi,b=1):
     """Compute entanglement entropy in a bond"""
+    ns = _length(self)
     # Bond b is the cut between sites b-1 and b, so with sites indexed
     # 0..ns-1 the valid range is 1..ns-1 -- which is exactly what
     # MPS.get_entropy(b=None) loops over (bonds 1..ns-1). The guard
@@ -27,10 +34,10 @@ def compute_entropy_single(self,psi,b=1):
     # ITensor, whose own check calls abort(), killing the whole process
     # with an uncatchable SIGABRT instead of reporting a bad index (the
     # "python" backend raised a plain IndexError for the same call).
-    if b<1 or b>=self.ns:
+    if b<1 or b>=ns:
         raise IndexError("bond %s is out of range: this chain has %d "
                 "sites, so its bonds are 1..%d (bond b is the cut "
-                "between sites b-1 and b)"%(repr(b),self.ns,self.ns-1))
+                "between sites b-1 and b)"%(repr(b),ns,ns-1))
     if _is_ed_state(psi):
         # the vector of the state as site arrays, cut as those of an MPS
         from .densitymatrix import _ed_arrays
@@ -149,10 +156,11 @@ def bond_entropy(self,wf,i,j):
     # validate the site indices the caller actually passed, before they
     # are collapsed into a single bond index by max() -- otherwise the
     # error message points at a bond the caller never named
+    ns = _length(self)
     for k in (i,j):
-        if not (0<=k<self.ns):
+        if not (0<=k<ns):
             raise IndexError("site %s is out of range: this chain has %d "
-                    "sites, indexed 0..%d"%(repr(k),self.ns,self.ns-1))
+                    "sites, indexed 0..%d"%(repr(k),ns,ns-1))
     if abs(i-j)==1: # use the DMRG approach
         return compute_entropy_single(self,wf,b=max([i,j]))
     else: raise ValueError("get_bond_entropy needs two adjacent sites "
@@ -170,47 +178,73 @@ def _unit_state(wf):
     return wf
 
 
-def pair_entropy(self,wf,i,j):
-    """Compute the entropy of a state in bond i"""
+def _state(self,wf,mode="DMRG"):
+    """The normalized state wf on this chain, the ground state for None"""
+    if wf is None: wf = self.get_gs(mode=mode)
+    if not _is_ed_state(wf):
+        # on this chain, since wf.aMb reads wf.MBO: a sector state on a dense
+        # chain built the charge-changing projectors on its sector chain
+        from . import mpsinterop
+        wf = mpsinterop.native(self,wf)
+    return _unit_state(wf)
+
+
+def _thermal_entropy(self,T,i,wf,mode,name):
+    """The entropy of the site i, or of the sites of a list, in the thermal
+    state"""
+    _check_thermal(self,wf,name)
+    from .densitymatrix import thermal_dms
+    return entropy_dm(thermal_dms(self,T,i,mode=mode)[0])
+
+
+def _check_thermal(self,wf,name):
+    if wf is not None: raise ValueError(name+" takes a state or a "
+            "temperature, not both")
+    if not self.is_hermitian(self.hamiltonian):
+        from .capabilities import REFUSAL
+        raise REFUSAL(name+" at T>0 needs a Hermitian Hamiltonian: the "
+                "density matrix of a non-Hermitian one is not Hermitian and "
+                "has no entropy")
+
+
+def pair_entropy(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
+    """The entropy of the sites i and j together with the rest, in the state
+    wf, by default the ground state, or in the thermal state at T>0. i and j
+    can be lists of sites"""
     from .densitymatrix import reduced_dm_projective
-    from . import mpsinterop
-    # on this chain, since wf.aMb reads wf.MBO: a sector state on a dense
-    # chain built the charge-changing projectors on its sector chain
-    wf = mpsinterop.native(self,wf)
+    if T and np.ndim(i)==0 and np.ndim(j)==0 and range(_length(self))[i] \
+            ==range(_length(self))[j]: j = [] # one site
+    if T: return _thermal_entropy(self,T,
+            list(np.atleast_1d(i))+list(np.atleast_1d(j)),wf,mode,
+            "get_pair_entropy")
     # normalized like site_entropy: a state of norm^2 4 raised, and one of
     # norm^2 1.0004 passed the trace check and came out 1.1e-4 too high
-    wf = _unit_state(wf)
+    wf = _state(self,wf,mode)
     dm = reduced_dm_projective(self,wf,i=i,j=j) # compute density matrix
     return entropy_dm(dm,normalize=False) # return the entropy
 
 
-def site_entropy(self,wf,i):
-    """Compute the entropy of a state in bond i"""
+def site_entropy(self,wf=None,i=0,T=0.,mode="DMRG"):
+    """The entropy of the site i with the rest, or of all the sites of a list
+    i together, in the state wf, by default the ground state, or in the
+    thermal state at T>0"""
     from .densitymatrix import reduced_dm_projective
-    from . import mpsinterop
-    wf = mpsinterop.native(self,wf) # on this chain, as pair_entropy
-    wf = _unit_state(wf) # normalize the wavefunction
+    if T: return _thermal_entropy(self,T,i,wf,mode,"get_site_entropy")
+    wf = _state(self,wf,mode) # on this chain, of norm one
     dm = reduced_dm_projective(self,wf,i=i,j=None) # compute density matrix
     return entropy_dm(dm,normalize=False) # return the entropy
 
 
 def mutual_information(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
-    """Compute the mutual information of the state wf, by default the ground
-    state, or of the thermal state at T>0"""
+    """Compute the mutual information of the sites i and j, or of two lists of
+    sites, in the state wf, by default the ground state, or in the thermal
+    state at T>0"""
     from .densitymatrix import site_and_pair_dms, thermal_dms
-    from . import mpsinterop
     if T:
-        if wf is not None: raise ValueError("get_mutual_information takes a "
-                "state or a temperature, not both")
-        if not self.is_hermitian(self.hamiltonian):
-            from .capabilities import REFUSAL
-            raise REFUSAL("get_mutual_information at T>0 needs a Hermitian "
-                    "Hamiltonian: the density matrix of a non-Hermitian one "
-                    "is not Hermitian and has no entropy")
+        _check_thermal(self,wf,"get_mutual_information")
         di,dj,dij = thermal_dms(self,T,i,j,mode=mode)
         return entropy_dm(di) + entropy_dm(dj) - entropy_dm(dij)
-    if wf is None: wf = self.get_gs(mode=mode)
-    wf = _unit_state(mpsinterop.native(self,wf)) # as pair_entropy
+    wf = _state(self,wf,mode)
     di,dj,dij = site_and_pair_dms(self,wf,i,j) # one contraction for the three
     return entropy_dm(di) + entropy_dm(dj) - entropy_dm(dij)
 
@@ -236,7 +270,7 @@ def entropy_dm(dm,normalize=False):
 
 def central_charge(wf):
     """Compute the central charge of a wavefunction assuming it is critical"""
-    L = len(wf.MBO.sites) # number of sites
+    L = _length(wf.MBO) # number of sites
     sr = all_bond_entropies(wf.MBO,wf) # entropy at bonds 1..L-1
     ls = np.array(range(1,L)) # lengths
     # S = c/6 log(2L/pi sin(pi l/L)) + const, J.Stat.Mech.0406:P06002,2004.

@@ -1175,6 +1175,8 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
             "get_two_particle_density_matrix")
     get_rdm = _spinon_thermal("get_rdm")
     get_mutual_information = _spinon_thermal("get_mutual_information")
+    get_site_entropy = _spinon_thermal("get_site_entropy")
+    get_pair_entropy = _spinon_thermal("get_pair_entropy")
     gs_energy_fluctuation = _spinon_thermal("gs_energy_fluctuation")
     # the averages of these two run over eigenstates of H, at T=0 too
     def get_kondo_spectrum(self,eV,*args,T=1.0,kB=8.617333262e-5,**kwargs):

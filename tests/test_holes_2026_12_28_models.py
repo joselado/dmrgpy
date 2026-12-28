@@ -144,6 +144,66 @@ def _hamiltonian(c, seed=1):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("kind", ["spins", "fermions", "native",
+                                  "threespecies"])
+def test_density_matrix_and_entropy_of_a_block(kind, backend):
+    """get_rdm of a list of sites, in any order, of the ground state, of an
+    excited state and at T>0, and the entropies of the same blocks"""
+    c = _chain(kind, backend)
+    d, h = Dense(c), _hamiltonian(c)
+    c.set_hamiltonian(h)
+    H = d(h)
+    w, v = np.linalg.eigh(H)
+    assert min(w[1]-w[0], w[2]-w[1]) > 1e-2
+    n, T = len(d.dims), 0.8
+    g, x = (np.outer(v[:, k], v[:, k].conj()) for k in (0, 1))
+    block = [n-1, 0]
+    psi = c.get_gs()
+    exc = 2.*c.get_excited_states(n=2)[1][1]
+    assert c.get_rdm(i=block) == pytest.approx(d.rdm(g, block), abs=1e-5)
+    assert c.get_rdm(i=block, wf=exc) == pytest.approx(d.rdm(x, block),
+                                                       abs=1e-4)
+    assert c.get_rdm(i=1, wf=exc) == pytest.approx(d.rdm(x, [1]), abs=1e-4)
+    rT = _thermal(H, T)
+    assert c.get_rdm(i=block, T=T) == pytest.approx(d.rdm(rT, block),
+                                                    abs=1e-4)
+    sb, s1 = _entropy(d.rdm(g, block)), _entropy(d.rdm(g, [1]))
+    assert psi.get_site_entropy(1) == pytest.approx(s1, abs=1e-5)
+    assert psi.get_pair_entropy(n-1, 0) == pytest.approx(sb, abs=1e-5)
+    assert c.get_site_entropy(psi, block) == pytest.approx(sb, abs=1e-5)
+    assert c.get_pair_entropy(i=n-1, j=0, T=T) == pytest.approx(
+        _entropy(d.rdm(rT, block)), abs=1e-4)
+    if n > 3:
+        mi = sb+s1-_entropy(d.rdm(g, block+[1]))
+        assert c.get_mutual_information(i=block, j=1) == pytest.approx(
+            mi, abs=1e-4)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_entropy_of_the_physical_spinon_space_at_finite_temperature(backend):
+    """The thermal entropies of Spinon_Chain are those of the spin chain it
+    represents, one electron on every site"""
+    v = "python" if backend == "ED" else backend
+    n, T = 3, 0.7
+    c = fermionchain.Spinon_Chain(n, itensor_version=v)
+    s = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    if backend == "ED":
+        c.mode = s.mode = "ED"
+    def ham(x):
+        h = 0.4*x.Sz[0]
+        for i in range(n-1):
+            h = h+x.SS(i, i+1)+0.3*(x.Sx[i]*x.Sy[i+1]-x.Sy[i]*x.Sx[i+1])
+        return h
+    c.set_hamiltonian(ham(c))
+    s.set_hamiltonian(ham(s))
+    d = Dense(s)
+    rT = _thermal(d(ham(s)), T)
+    # the two modes of a spinon site hold the spin of the site
+    assert c.get_pair_entropy(i=0, j=1, T=T) == pytest.approx(
+        _entropy(d.rdm(rT, [0])), abs=1e-4)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("kind", ["native", "threespecies", "mixed",
                                   "spinboson"])
 def test_readers_of_a_class_that_has_the_operators(kind, backend):
