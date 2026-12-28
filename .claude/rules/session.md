@@ -221,7 +221,8 @@ below.
   `::test_pole_count_in_a_conserved_sector`).
 - An explicit state is read as its ray and in its own sector on every
   backend: `vev.multi_vev` and `EDchain.vev` take `unit_copy(wf)`,
-  `EDchain.state_vector` refuses an ED state of another sector, and the
+  `EDchain.state_vector` refuses an ED state with weight outside this
+  sector, and the
   ED readers keep no `**kwargs` sink (`test_audit_2026_12_06_edstate.py`).
 - A new ED route reads a state it is given through `EDchain.state_vector`
   and an `EDOperator` through `edchain.edoperator_matrix`; do NOT read
@@ -602,9 +603,11 @@ below.
   ZeroDivisionError on `"python"`), and ED no longer returns `<x|op|x>`
   for `<x|op|x>/<x|x>` (`test_audit_2026_12_06_edstate.py`).
 - **An ED state belongs to the sector it was solved in**: `wf.MBO` keeps
-  it, `EDchain.state_vector` refuses a state of another sector (vev,
-  exponential, set_gs, the correlator's `wf0=`, an EDOperator applied to
-  it), `State.dot` gives exactly 0 between sectors that fix the same
+  it, and `EDchain.state_vector` writes it on the space of this chain
+  (`_from_sector`: a sector state on the chain without a sector, or back)
+  and refuses weight outside of its sector (vev, exponential, set_gs, the
+  correlator's `wf0=`, an EDOperator applied to it;
+  `test_holes_2026_12_28_models.py`), `State.dot` gives exactly 0 between sectors that fix the same
   charges to other values and raises otherwise, and `save_state` writes
   the state's sector. Compare sectors by value (`statefile._same_sector`),
   never by object: `set_hamiltonian()` rebuilds the ED object

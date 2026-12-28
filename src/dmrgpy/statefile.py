@@ -20,8 +20,9 @@ that wrote the file.
 What a file is tied to:
 
 - the chain: the number of sites and the site list must be the ones of the
-  chain that loads it, and for an ED state the conserved sector too, since
-  its vector has the dimension of the sector;
+  chain that loads it;
+- the sector: a state goes to a chain with no sector or with another one,
+  when it has no weight outside of it;
 - not the backend: the site arrays are in the basis of the site types,
   which itensor_version=3, "python" and julia_live share
   (tests/test_state_file.py loads every file on every backend);
@@ -174,7 +175,10 @@ def _same_sector(a, b):
 
 def load_state(chain, name):
     """The wavefunction of the file `name`, as a state of `chain`: an MPS
-    of the chain's backend, or an ED state, whichever the file holds. The
+    of the chain's backend, or an ED state, whichever the file holds; on a
+    chain with mode="ED" an MPS is read as an ED state. A state of another
+    conserved sector is written on the space of this chain, and one with
+    weight outside of the chain's sector raises ValueError. The
     state is returned as it was written, norm included, and nothing on the
     chain changes; set_gs(wf) or gs_energy(wf0=wf) make it the chain's."""
     fname = filename(name)
@@ -197,10 +201,12 @@ def load_state(chain, name):
 def _load_ed(chain, v, meta, fname):
     from .edtk.edchain import State
     if not _same_sector(meta.get("sector"), _sector(chain)):
-        raise ValueError("%s holds an ED state of the sector %s; this "
-                "chain has %s. An ED vector has the dimension of its "
-                "sector, so set the same one with set_conserved_sector()"
-                % (fname, meta.get("sector"), _sector(chain)))
+        # read in its own sector, and written on the space of this chain
+        own = chain.clone()
+        own.set_conserved_sector(**(meta.get("sector") or {}))
+        wf = _load_ed(own, v, meta, fname)
+        ed = chain.get_ED_obj()
+        return State(ed.state_vector(wf, fname), ed)
     # the ED objects of the chain types have no common attribute for the
     # dimension, and every one of them can draw a random state
     try:
@@ -221,6 +227,9 @@ def _load_mps(chain, arrays, meta, fname):
     if len(arrays) != chain.ns:
         raise ValueError("%s holds an MPS of %d sites; this chain has %d"
                          % (fname, len(arrays), chain.ns))
+    if getattr(chain, "mode", None) == "ED":
+        from .densitymatrix import ed_state
+        return ed_state(chain, arrays)
     if getattr(chain, "conserved_sector", None):
         # the file holds the dense form, so the state loads dense, on the
         # chain's dense sites; set_gs() and every operator of the chain

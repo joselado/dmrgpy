@@ -261,3 +261,40 @@ def test_ladder_operators_of_a_spin_chain_on_ed():
     assert c.gs_energy() == pytest.approx(w[0], abs=1e-8)
     op = c.get_operator("S+", 1)*c.get_operator("S-", 3)
     assert c.vev(op) == pytest.approx(v[:, 0].conj()@d(op)@v[:, 0], abs=1e-7)
+
+
+def test_ed_state_of_a_sector_on_the_full_space(tmp_path):
+    """The ground state of Nf=2 read on the same chain without a sector, from
+    memory and from a file, has the averages it had in its sector; and it is
+    refused in the sector Nf=3"""
+    c = _chain("fermions", "ED")
+    h = 0
+    for i in range(4):
+        h = h+(1.+0.3j*i)*c.Cdag[i]*c.C[i+1]+0.6*c.N[i]*c.N[i+1]
+    h = h+0.5*c.Cdag[0]*c.C[2]
+    h = h+h.get_dagger()+0.2*c.N[0]
+    c.set_hamiltonian(h)
+    c.set_conserved_sector(Nf=2)
+    psi = c.get_gs()
+    op = c.Cdag[0]*c.C[3]
+    ref = [c.vev(op, wf=psi), c.gs_energy()]
+    name = c.save_state(psi, str(tmp_path/"psi"))
+    c.set_conserved_sector()
+    for wf in (psi, c.load_state(name)):
+        assert c.vev(op, wf=wf) == pytest.approx(ref[0], abs=1e-10)
+        c.set_gs(wf)
+        assert c.vev(h) == pytest.approx(ref[1], abs=1e-10)
+    c.set_conserved_sector(Nf=3)
+    with pytest.raises(ValueError):
+        c.vev(op, wf=psi)
+
+
+@pytest.mark.parametrize("backend", [3, "python"])
+def test_mps_of_a_file_as_an_ed_state(backend, tmp_path):
+    """An MPS written by DMRG is read by a chain with mode="ED" """
+    a, b = _chain("native", backend), _chain("native", "ED")
+    a.set_hamiltonian(_hamiltonian(a))
+    b.set_hamiltonian(_hamiltonian(b))
+    name = a.save_state(a.get_gs(), str(tmp_path/"psi"))
+    wf = b.load_state(name)
+    assert abs(wf.dot(b.get_gs())) == pytest.approx(1., abs=1e-6)

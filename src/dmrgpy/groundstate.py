@@ -2694,10 +2694,10 @@ def set_gs(MBO,wf):
         if resolve_mode(MBO)=="ED": _require_ed_state(wf)
         mark_injected(MBO,wf,reconverge=False)
     elif mode=="ED": # ED mode
-        v = unit_copy(wf).v # the ray; every ED reader used to read x as given
-        # a state of another conserved sector is refused, not stored as
-        # this sector's (2026-12-06 hole hunt, edstate-3)
-        MBO.get_ED_obj().state_vector(wf,"set_gs")
+        # the ray; every ED reader used to read x as given. A state outside
+        # this chain's sector is refused, not stored as this sector's
+        # (2026-12-06 hole hunt, edstate-3)
+        v = MBO.get_ED_obj().state_vector(unit_copy(wf),"set_gs")
         MBO.ED_obj.computed_gs = True # comptued GS
         MBO.ED_obj.wf0 = v
         # every ED submode measures this state from its own energy, and
