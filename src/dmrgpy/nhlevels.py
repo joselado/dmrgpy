@@ -355,13 +355,13 @@ def _tie_window(evals, H=None):
     spread = re.max() - re.min()
     if H is not None:
         from .groundstate import MOVING_SHARE, _moving_sum
-        moving = MOVING_SHARE * _moving_sum(symbolic(H))
+        moving = MOVING_SHARE * _moving_sum(H) # 0 for an MPO
         if moving > 0.: spread = min(spread, moving)
     return (1e-6 * spread
             + 100.0 * np.finfo(float).eps * np.max(np.abs(evals)))
 
 
-def _select_ground(acc, ritz, rscale, e_id, cert_tol, size=None):
+def _select_ground(acc, ritz, rscale, e_id, cert_tol, size=None, H=None):
     """((theta, residual, c), skipped): the accepted pair ground_pair()
     takes, and the lowest pair skipped for its residual that lies below it
     by more than the tie window, or None.
@@ -387,7 +387,7 @@ def _select_ground(acc, ritz, rscale, e_id, cert_tol, size=None):
         w = 1e-4 * size(acc[0][0])
         tied = [p for p in acc if p[0].real <= acc[0][0].real + w]
         return min(tied, key=lambda p: p[1]), None
-    win = _tie_window(ritz)
+    win = _tie_window(ritz, H)
     tied = [p for p in good if p[0].real <= good[0][0].real + win]
     pick = min(tied, key=lambda p: p[1])
     below = [p for p in acc if rel(p) >= cert_tol
@@ -540,7 +540,7 @@ def _refine(self, H, snaps, ritz, pick, low, dt, cert_tol):
     from .groundstate import coefficient_scale
     rscale, e_id = _scale(H)
     size = _size(H, rscale, e_id)
-    win = _tie_window([p[0] for p in ritz])
+    win = _tie_window([p[0] for p in ritz], H)
     def rel(p): return p[1] / size(p[0])
     first = pick if low is None else low
     def dist(p): return abs(p[0] - first[0])
@@ -617,7 +617,7 @@ def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
     no pair was accepted."""
     rscale, e_id = _scale(H)
     size = _size(H, rscale, e_id)
-    win = _tie_window([p[0] for p in ritz])
+    win = _tie_window([p[0] for p in ritz], H)
     def rel(p): return p[1] / size(p[0])
     def below(p): return pick is None or p[0].real < pick[0].real - win
     # c of the certificate is 1 at most, and the errors of the steps go with H
@@ -765,7 +765,7 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     pick, low, first = None, None, snaps
     if acc:
         pick, low = _select_ground(acc, [p[0] for p in ritz], rscale, e_id,
-                                   float(cert_tol), _size(H, rscale, e_id))
+                                   float(cert_tol), _size(H, rscale, e_id), H)
         snaps, pick, low = _refine(self, H, snaps, ritz, pick, low,
                                    _last_step(H, tau, nsteps),
                                    float(cert_tol))
