@@ -414,3 +414,40 @@ def test_thermal_entropy_of_a_long_block_of_free_fermions(backend):
     block = [9, 0, 2, 3, 5, 6, 7, 1]
     assert c.get_site_entropy(b=block, T=T) == pytest.approx(
         ref(block), abs=1e-3)
+
+
+def test_correlation_matrix_of_an_ed_state_of_a_sector(tmp_path):
+    """<Cdag_i C_j> read off an ED state of Nf=2, and the entropy of its
+    occupations, against the vector of the dense matrix; and the one-body
+    matrix of the state, from a file too, and of an excited state"""
+    c = _chain("fermions", "ED")
+    h = 0.2*c.N[0]
+    for i in range(4):
+        a = (1.+0.3j*i)*c.Cdag[i]*c.C[i+1]+0.3*c.N[i]*c.N[i+1]
+        h = h+a+a.get_dagger()
+    c.set_hamiltonian(h)
+    d = Dense(c)
+    C = [d(x) for x in c.C]
+    N = np.diag(sum(x.conj().T@x for x in C)).real.round()
+    keep = np.flatnonzero(N == 2)
+    v = np.zeros(d.dim, complex)
+    vs = np.linalg.eigh(d(h)[np.ix_(keep, keep)])[1]
+    v[keep] = vs[:, 0]
+    cm = np.array([[(x@v).conj()@(y@v) for y in C] for x in C])
+    p = np.linalg.eigvalsh(cm)
+    p = np.clip(p, 1e-15, 1.-1e-15)
+    s = -np.sum(p*np.log(p)+(1.-p)*np.log(1.-p))
+    c.set_conserved_sector(Nf=2)
+    psi = c.get_gs()
+    assert psi.get_correlation_matrix() == pytest.approx(cm, abs=1e-7)
+    assert psi.get_correlation_entropy() == pytest.approx(s, abs=1e-7)
+    assert sum(psi.get_correlation_entropy_density()) == pytest.approx(
+        s, abs=1e-7)
+    name = c.save_state(psi, str(tmp_path/"psi"))
+    exc = c.get_excited_states(n=2)[1][1]
+    v[keep] = vs[:, 1]
+    ce = np.array([[(x@v).conj()@(y@v) for y in C] for x in C])
+    assert exc.get_dm(inds=range(5)) == pytest.approx(ce.T, abs=1e-7)
+    c.set_conserved_sector()
+    for wf in (psi, c.load_state(name)):
+        assert wf.get_dm(inds=range(5)) == pytest.approx(cm.T, abs=1e-7)

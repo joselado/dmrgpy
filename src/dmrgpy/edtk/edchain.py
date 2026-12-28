@@ -1,6 +1,7 @@
 from ..algebra import algebra
 from .. import multioperator
 from .. import entropy
+import copy
 import scipy.sparse as sparse
 import scipy.sparse.linalg as slg
 from .one2many import one2many
@@ -898,16 +899,26 @@ class State():
         return entropy.mutual_information(self.MBO,self,i,j)
     def get_CFT_central_charge(self):
         return entropy.central_charge(self)
+    def _on_full_space(self):
+        """The state of a conserved sector on the space of every sector,
+        where the C of the ED object act"""
+        if getattr(self.MBO,"_sector_cols",None) is None: return self
+        ed = copy.copy(self.MBO)
+        ed.set_conserved_sector(None)
+        return type(self)(ed.state_vector(self,"a state of a sector"),ed)
     def get_correlation_matrix(self,**kwargs):
         from .. import entanglement
-        return entanglement.get_correlation_matrix(self.MBO,wf=self,**kwargs)
+        wf = self._on_full_space()
+        return entanglement.get_correlation_matrix(wf.MBO,wf=wf,**kwargs)
     def get_correlation_entropy_density(self,**kwargs):
         from .. import entanglement
-        return entanglement.get_correlation_entropy_density(self.MBO,
-                 wf=self,**kwargs)
+        wf = self._on_full_space()
+        return entanglement.get_correlation_entropy_density(wf.MBO,
+                 wf=wf,**kwargs)
     def get_correlation_entropy(self,**kwargs):
         from .. import entanglement
-        return entanglement.get_correlation_entropy_from_wf(self,**kwargs)
+        return entanglement.get_correlation_entropy_from_wf(
+                 self._on_full_space(),**kwargs)
     def get_four_correlation_tensor(self,**kwargs):
         """ED has no MPS to sweep or fold, so only ctmode="explicit"
         applies. It is forced rather than defaulted -- but via kwargs, so a
