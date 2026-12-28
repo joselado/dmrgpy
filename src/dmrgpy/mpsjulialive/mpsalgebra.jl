@@ -85,7 +85,16 @@ function summps(psi1,psi2,maxdim,cutoff)
 	# was 1.1e-2 of the peak off a maxm=160 reference, against 2.1e-3 for
 	# v3; with this sum it is 2.7e-3, at the same cost. bicg_sum
 	# (bicgstab.jl) is the same sum, for the same reason.
-	return truncate(add(psi1,psi2;alg="directsum");maxdim=maxdim,cutoff=cutoff)
+	# On QN sites a sum that is zero, exactly or to rounding, has no blocks
+	# left and truncate() raises on it: it is returned untruncated, which is
+	# exact, as in apply_qn (sites_qn.jl)
+	s = add(psi1,psi2;alg="directsum")
+	try
+		return truncate(s;maxdim=maxdim,cutoff=cutoff)
+	catch e
+		(mps_hasqns(s) && qn_block_error(e)) || rethrow()
+		return s
+	end
 end
 
 

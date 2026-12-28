@@ -31,11 +31,16 @@ function excited_states_dmrg(H,psi0_gs,n,weight,sites,nsweeps,cutoff,maxm,
 	for i=2:n
 		# states: the in-sector product state of conserved-sector mode
 		# (sector.py), around which every start is drawn on QN sites
-		psi0 = states === nothing ? dmrg_start_state(sites,linkdims) :
-			sector_start_state(sites,states,linkdims)
-		e1,psi1 = excited_state_dmrg(H,wfs,psi0,weight,nsweeps,cutoff,maxm;
-			noise=noise,krylovdim=krylovdim)
-		push!(wfs,psi1)
+		# With product states of several blocks (sector.py's block_plans)
+		# there is one search per block, and the lowest state is kept:
+		# no step of dmrg() joins two blocks, and one start over all of
+		# them ended in a block whose states were found already
+		starts = states === nothing ? [dmrg_start_state(sites,linkdims)] :
+			[sector_start_state(sites,collect(p),linkdims)
+			 for p in Iterators.partition(states,length(sites))]
+		found = [excited_state_dmrg(H,wfs,psi0,weight,nsweeps,cutoff,maxm;
+			noise=noise,krylovdim=krylovdim) for psi0 in starts]
+		push!(wfs,found[argmin([real(e) for (e,_) in found])][2])
 	end
 	# re-evaluate exact <wf|H|wf> for every state (including the ground
 	# state) rather than reusing dmrg()'s own penalized eigenvalue

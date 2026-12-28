@@ -8482,3 +8482,9 @@ These raised and answer now.
 - `tevol_method="TEBD"` beyond first neighbors takes TDVP with a warning. It raised.
 - `nsweeps=0` raises ValueError. It gave an energy of zero. v3 and `"python"` raise the
   same now, and not IndexError.
+- `get_excited` in a sector whose Hamiltonian has several blocks that no local step joins,
+  such as `Pf` with `Ps` on a `Spinful_Fermionic_Chain`, searches each block and keeps the
+  lowest state. One random start over all of them could miss a level (0.07 off on three
+  sites, in 2 of 19 runs), or raise a `JuliaError` when a state was found twice. The search
+  costs as many solves as there are blocks. A sum of two states of a sector that is zero no
+  longer raises.
