@@ -10480,8 +10480,10 @@ average over the twists then does not cancel the finite chains.
 At high T the curve is that of whole chains (`metalnrg.whole_chains`,
 2026-12-28): the longest Wilson chains with at most `FULL_STATES` = 16384 states,
 none cut, read at T itself, which is allowed since no state is missing. The
-error is 0.1 times the change with the last site, and the whole chains carry
-every T above the one where it is 0.3 `MESH_TOL`, with a fade over a factor
+error is 0.1 times the change with the last site, plus, with one or two twists,
+half of the change with the twists in between (the oscillation of the mesh: 0.15
+in C_imp with one twist at Lambda = 4 and Gamma = 0.3 D). The whole chains carry
+every T above the one where the first part is 0.3 `MESH_TOL`, with a fade over a factor
 1.35 (T above about 0.3 D at Lambda = 2 and 0.2 D at Lambda = 3 for a broad
 level on one metal). This costs 4 to 8 s for four twists. There is no upper
 limit in T. The shells at omega_N = 1.5 T left 0.02 in C_imp of a level with

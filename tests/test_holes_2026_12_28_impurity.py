@@ -269,6 +269,21 @@ def test_the_ringing_of_finite_chains_is_in_the_error():
     assert np.max(r["mesh_error"]["C_imp"]) > err/2.5
 
 
+@pytest.mark.parametrize("nz, size", [(1, 0.1), (2, 0.01)])
+def test_the_oscillation_of_the_mesh_is_in_the_error_at_high_t(nz, size):
+    """One or two twists at Lambda = 4 and T of the order of the bandwidth"""
+    Ts = np.array([0.6, 0.35, 0.2])
+    fc = ysr.anderson_spin_chain(1, 4, site=0, Js=0.0, ed=0.1, U=0.0,
+                                 tD=np.sqrt(0.6/np.pi), mesh="zp", Lambda=4.0,
+                                 itensor_version="python")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        r = ysr.get_impurity_thermodynamics(fc, Ts, nz=nz, keep=300)
+    err = np.max(np.abs(curves(r) - resonant_level(0.3, 0.1, Ts)))
+    assert err > size
+    assert np.max(r["mesh_error"]["C_imp"]) > err/2
+
+
 @pytest.mark.parametrize("version, mode", [("python", "ED"),
                                            ("python", "DMRG"), (3, "DMRG")])
 def test_the_cloud_at_a_temperature_of_free_fermions(version, mode):

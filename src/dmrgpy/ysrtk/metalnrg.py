@@ -802,7 +802,8 @@ def whole_chains(model, zs, Ts):
     are few sites before omega_N = T, and one chain of any length above that
     is closer to the metal than the shells at omega_N = 1.5 T, which leave
     0.02 in C_imp. The error is WHOLE_CHANGE times the change with the last
-    site of each metal. The weight goes from 0 to 1 over a factor of at most
+    site of each metal, and with one or two twists half of the change with the
+    twists in between. The weight goes from 0 to 1 over a factor of at most
     1.35 in T above the temperature where the error passes 0.3 MESH_TOL."""
     size = 4**model.K*int(np.prod([s + 1 if s else 4 for s in model.spins]))
     most = FULL_STATES//(4 if any(model.E) or any(model.delta) else 1)
@@ -837,8 +838,15 @@ def whole_chains(model, zs, Ts):
     fade = min(1.35, max(high/low, 1.0 + 1e-6))
     w = np.clip(np.log(Ts/low)/np.log(fade), 0.0, 1.0)
     curves, err = np.zeros((len(zs), len(Ts), 3)), np.zeros((len(Ts), 3))
+    # one or two twists leave the oscillation of the mesh, which the twists
+    # in between show with the other sign
+    other = [shell_reader(model, (z + 0.5/len(zs)) % 1.0, n, None)
+             for z in zs] if len(zs) <= 2 else []
     for i in np.flatnonzero(w > 0.0):
         curves[:, i], err[i] = read(Ts[i], last), error(Ts[i])
+        if other:
+            err[i] += 0.5*np.abs(np.mean(curves[:, i], axis=0) - np.mean(
+                [r.read(last, 1.0/Ts[i]) for r in other], axis=0))
     return curves, err, w
 
 
@@ -876,7 +884,7 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
             n = max(n, 6 + int(np.ceil(
                 2.0*np.log(D*np.sqrt(2.0)/(low*np.min(Ts)))/np.log(L))))
     period = 2*model.K
-    readers, first = [], np.inf
+    readers, ends, first = [], [], np.inf
     for z in zs:
         r = shell_reader(model, z, n, keep)
         om = r.scales()
@@ -889,6 +897,7 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
             raise ValueError("the shells of this chain cover the "
                              "temperatures from %.3g to %.3g" % (lo, hi))
         readers.append(r)
+        ends.append((lo, hi))
         first = min(first, om[period-1])
     bars = (beta_bars(readers, Ts, top, period) if beta_bar is None
             else np.full(len(Ts), float(beta_bar)))
@@ -897,7 +906,8 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
     cut = np.max([r.cut(Ts, bars, period) for r in readers], axis=0)
     y = np.mean(curves, axis=0)
     # the changes on longer and shorter chains, at Ts and next to them
-    near = np.clip(np.outer(np.exp(NEAR), Ts), lo, hi).ravel()
+    near = np.clip(np.outer(np.exp(NEAR), Ts), max(x for x, _ in ends),
+                   min(x for _, x in ends)).ravel()
     many = np.tile(bars, len(NEAR))
     mid, longer, shorter = [
         np.mean([r.curve(near, many*x, period, bare) for r in readers], axis=0)
