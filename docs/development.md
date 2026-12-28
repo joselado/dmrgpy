@@ -608,7 +608,10 @@ state of either backend, for any cell and reach. `from_thermal` takes the
 purified state of `itebd.py` at T > 0, whose Hamiltonian is H on the chain
 minus its transpose on the copy: the purification is its eigenstate with
 eigenvalue zero, so the blocks outside the window are stationary. Only v3
-with `gs_method="idmrg"` at T = 0 runs the compiled window.
+with `gs_method="idmrg"` at T = 0 runs the compiled window. All the routes end
+in `idmrg_window.checked_skomega`, which reads the damped signal at the two
+edges of the window and at the last distances, and warns when the light cone
+leaves them.
 
 **A confirmed, documented convergence-robustness gap, not fully closed.**
 Plain single-attempt VUMPS from a random initial tensor was confirmed

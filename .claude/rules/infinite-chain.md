@@ -24,6 +24,8 @@ paths:
   - "tests/test_audit_2026_12_25_infinite.py"
   - "tests/test_audit_2026_12_27_inf.py"
   - "tests/test_holes_2026_12_25_infnh.py"
+  - "tests/test_holes_2026_12_28_infinite.py"
+  - "src/dmrgpy/pyitensor/branches.py"
   - "src/dmrgpy/pyitensor/itebd.py"
 ---
 
@@ -704,6 +706,31 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
 - `apply_operator` on a superposition acts on each ordered state by itself, and
   only those of the largest norm per cell stay (`_apply_to_parts`)
   (`::test_operator_on_a_superposition`).
+  An operator can also leave several states out of one (Sz^2 on AKLT), with
+  norms that are equal up to the error of the solve, and a single fixed point
+  then takes one of them at random. `branches.canonical_sum` keeps them all
+  (`test_holes_2026_12_28_infinite.py::test_projected_aklt_chain_is_a_neel_state`).
+- The chain of `summps` or `apply_operator` keeps its parts (`_derived_chain`,
+  `_branches["tensors"]`), and they are one state only above an overlap of
+  1 - 1e-12 per cell (`SAME_IN_A_SUM`). Do NOT find them again in the joined
+  tensors, nor use `SAME` there: averages differ by the square root of the
+  overlap (`::test_sum_of_two_close_states`).
+- VUMPS on a cell shorter than the period solves the longer cell
+  (`_solve_over_the_period`). It replaces the state only when its energy is not
+  higher and when the translation by one cell gives another state there: the
+  two states of a topological superconductor are one, and keep their warning
+  (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
+  The excitations and the window go to
+  `_period_twin`, never to the superposition
+  (`::test_order_with_a_period_of_two_cells`).
+- The density matrix of fermions has no elements between the two parities, and the
+  MPS of a topological superconductor has them: `itebd.even_part` in every
+  reader of a density matrix
+  (`::test_density_matrix_of_a_topological_superconductor`).
+- The warning of the window reads the damped signal at its edges
+  (`idmrg_window.cone_errors`), not a velocity: a fixed window with a smaller
+  `delta` was 0.29 of the peak off without a warning
+  (`::test_window_smaller_than_the_light_cone_warns`).
 - At T = 0 the string of a pure state of definite parity is a gauge
   transformation, so `itebd.correlation_radius` takes the radius of the transfer
   with the string only where it is below 1 (a state that breaks the parity). The

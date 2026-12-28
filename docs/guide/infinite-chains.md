@@ -357,8 +357,8 @@ $\langle O_i(t)O_j\rangle$ and its spectrum in an infinite chain:
 es, ys = ict.kpm_finite("Sx", 0, "Sx", 0, n_window=16,
              window_chain_kwargs=dict(maxm=30, nsweeps=15),
              delta=0.3, es=np.linspace(0, 10, 200))
-ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
-             dt=0.05, nt=200, maxdim=60, x_values=range(-6, 7),
+ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=32,
+             dt=0.1, maxdim=30, x_values=range(-14, 15),
              ks=np.linspace(-np.pi, np.pi, 41), delta=0.5)
 ```
 
@@ -372,8 +372,9 @@ ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=14,
   `nt*dt` sets the resolution: the lines have the width `delta` when
   `delta*nt*dt` is about 5 or more, and a shorter time gives a warning. A
   smaller `delta` then needs a larger `nt`, and a window that holds the
-  excitation for that time. Converge
-  `n_window` and `x_values` separately.
+  excitation for that time. Without `nt` the time is $6/\delta$. A warning
+  comes when the signal reaches the edge of the window (raise `n_window`) or
+  leaves the distances `x_values`.
   `connected=True` (default) subtracts $\langle O_i\rangle\langle O_j\rangle$.
   It returns the one-sided Fourier transform, unlike a finite chain, so
   take the real part of `Skw` for the spectral function. With `T=0.5` the

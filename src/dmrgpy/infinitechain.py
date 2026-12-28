@@ -1831,7 +1831,8 @@ class Infinite_Many_Body_Chain:
         chemical potential that H contains, k is in radians per site, and each
         level has a Lorentzian of half width `delta`. The integral over w is
         1 per spin and momentum. For a cell of n_uc sites A(k,w) is the
-        unfolded function, on k from -pi to pi per site.
+        unfolded function, on k from -pi to pi per site. i, j are the L sites
+        that hold this fermion, so the spins of a Kondo lattice do not count.
 
         name: the annihilation operator. The default "C" is the sum over
         both spins on spinful sites, "Cup" or "Cdn" takes one.
@@ -1846,11 +1847,9 @@ class Infinite_Many_Body_Chain:
             raise RuntimeError(
                 "get_spectral_function called before set_hamiltonian")
         names = [name]
-        if name == "C" and set(self.site_types) == {1}:
+        if name == "C" and 1 in self.site_types and 0 not in self.site_types:
             names = ["Cup", "Cdn"]
-        for p in range(self.n_uc):
-            for c in names:
-                self._require_site_operator("get_spectral_function", c, p)
+        held = self._sites_with("get_spectral_function", names[0])
         ks = np.linspace(-np.pi, np.pi, 101) if ks is None else np.asarray(ks)
         es = np.linspace(-4, 4, 401) if es is None else np.asarray(es)
         if nt is None:
@@ -1860,7 +1859,7 @@ class Infinite_Many_Body_Chain:
         far = max(1, (n_window // 2 - 1) * self.n_uc)
         kwargs.setdefault("x_values", range(-far, far + 1))
         A = np.zeros((len(ks), len(es)))
-        for p in range(self.n_uc):
+        for p in held:
             for c in names:
                 cdag = c.replace("C", "Cdag", 1)
                 for a, b, sign in ((c, cdag, 1), (cdag, c, -1)):
@@ -1868,7 +1867,7 @@ class Infinite_Many_Body_Chain:
                     S = self.td_dynamical_correlator(
                         a, p, b, n_window, dt=dt, nt=nt, T=T, delta=delta,
                         ks=sign * ks, es=(sign * es)[order], **kwargs)[2]
-                    A[:, order] += np.real(S) / self.n_uc
+                    A[:, order] += np.real(S) / len(held)
         return ks, es, A
 
     def _light_cone_window(self, time):
@@ -3903,7 +3902,7 @@ class Infinite_Many_Body_Chain:
         return kpmdmrg.get_dynamical_correlator(wc, name=(op_i, op_j), **kwargs)
 
     def td_dynamical_correlator(self, opname_i, p_i, opname_j, n_window,
-                                 dt=0.1, nt=200, x_values=None,
+                                 dt=0.1, nt=None, x_values=None,
                                  maxdim=60, cutoff=1e-10, niter=50,
                                  connected=True, T=0., **kwargs):
         """Real-time dynamical correlator `S(k,omega)` of the infinite
@@ -3993,10 +3992,12 @@ class Infinite_Many_Body_Chain:
         increasing it and confirming results stop changing), except here
         the two ends are physically correct (IBC-capped) rather than
         open-boundary artifacts, so a much smaller margin should suffice
-        in practice. `dt`/`nt`: TDVP time step and step count (total
-        simulated time `nt*dt`, which has to be about 5/`delta` or more; a
-        shorter one, the default `nt` at the default `delta` included, is
-        warned); `maxdim`/`cutoff`/`niter`: TDVP
+        in practice. A signal that comes back from an edge is warned, and so
+        is one that leaves `x_values` (`idmrg_window.cone_errors`). `dt`/`nt`:
+        TDVP time step and step count. The default `nt` gives the total time
+        6/`delta`, and a time shorter than about 3/`delta` is
+        warned. The window has to hold the light cone of this time, so the
+        cost grows as 1/`delta`^2; `maxdim`/`cutoff`/`niter`: TDVP
         truncation/Krylov-dimension controls (see
         `pyitensor.idmrg_window.window_tdvp_step`). `x_values`: distances
         (physical sites, relative to `opname_j`'s own site) to reconstruct
@@ -4022,8 +4023,29 @@ class Infinite_Many_Body_Chain:
             raise ValueError("td_dynamical_correlator: p_i must be in 0..{} "
                               "(n_uc-1), got {!r}".format(self.n_uc - 1, p_i))
         self._require_ground_state("td_dynamical_correlator")
+        held = self._sites_with("td_dynamical_correlator", opname_i)
+        self._require_site_operator("td_dynamical_correlator", opname_j, p_i)
+        if nt is None:
+            nt = int(np.ceil(6.0 / kwargs.get("delta", 5e-2) / dt))
         if T < 0:
             raise ValueError("td_dynamical_correlator: T must be >= 0")
+        twin = (self._ordered_twin("td_dynamical_correlator")
+                if T == 0 and self.gs_method == "vumps" else None)
+        if twin is not None: # the mean over the cells of the longer one
+            m = twin.n_uc // self.n_uc
+            runs = [twin.td_dynamical_correlator(
+                opname_i, p_i + j * self.n_uc, opname_j, -(-n_window // m),
+                dt=dt, nt=nt, x_values=x_values, maxdim=maxdim, cutoff=cutoff,
+                niter=niter, connected=connected, **kwargs) for j in range(m)]
+            return runs[0][0], runs[0][1], sum(r[2] for r in runs) / m
+        if x_values is None:
+            margin = max(1, n_window * self.n_uc // 4)
+            x_values = range(-margin, margin + 1)
+        # a site without the operator adds nothing to the sum over x
+        x_values = [x for x in x_values if (p_i + x) % self.n_uc in held]
+        if not x_values:
+            raise ValueError("td_dynamical_correlator: none of x_values is a "
+                             "site with the operator {!r}".format(opname_i))
         result = None  # stays None for the compiled route, v3 with iDMRG
         if T > 0:
             from .pyitensor import idmrg_window
@@ -4052,30 +4074,30 @@ class Infinite_Many_Body_Chain:
             return idmrg_window.dynamical_correlator_komega(
                 result, n_window, opname_i, opname_j, dt, nt,
                 cutoff=cutoff, maxdim=maxdim, niter=niter, x_values=x_values,
-                connected=connected, p_i=p_i, background=background, **kwargs)
-        # Same default margin idmrg_window.py's own dynamical_correlator_td
-        # uses -- computed here since the v3 binding needs a concrete list
-        # (no Python-side IDMRGResult to read n_uc off of on this path).
-        if x_values is None:
-            margin = max(1, n_window * self.n_uc // 4)
-            x_values = range(-margin, margin + 1)
+                connected=connected, p_i=p_i, background=background,
+                held=held, **kwargs)
         xs_in = sorted(x_values)
         # the compiled window holds every x explicitly, "python" pads it
         from .pyitensor.idmrg_window import _default_center
         n_asked = n_window
+        if self.n_uc == 1: # its cell has two sites
+            n_asked = n_window = n_window + n_window % 2
         while n_window >= 1:
             center = _default_center(n_window, self.n_uc, p_i)
             if center + xs_in[0] >= 1 and (center + xs_in[-1]
                                            <= n_window * self.n_uc):
                 break
-            n_window += 1
+            n_window += 2 if self.n_uc == 1 else 1
         if n_window != n_asked:
             warnings.warn(
                 "td_dynamical_correlator: x_values reach outside a window of "
                 "n_window={} cells, and n_window={} is used".format(
                     n_asked, n_window), RuntimeWarning, stacklevel=2)
+        from .pyitensor.idmrg_window import checked_skomega, window_edges
+        edges = window_edges(center, n_window * self.n_uc, self.n_uc, held)
         ts, xs, S = self._session3.td_dynamical_correlator_window(
-            n_window, opname_i, opname_j, dt, nt, xs_in, maxdim, cutoff,
+            n_window, opname_i, opname_j, dt, nt,
+            sorted(set(xs_in).union(edges)), maxdim, cutoff,
             niter, connected and background is None, p_i)
         if background is not None:
             S = np.asarray(S) - np.array([background(center - 1, x)
@@ -4088,9 +4110,8 @@ class Infinite_Many_Body_Chain:
         if kwargs:
             raise TypeError("td_dynamical_correlator: unexpected kwargs {!r} "
                              "for itensor_version=3".format(list(kwargs)))
-        from .timedependent import sxt_to_skomega
-        return sxt_to_skomega(ts, xs, S, dt, ks=ks, es=es, window=window,
-                               delta=delta, factor=factor)
+        return checked_skomega(ts, xs, S, dt, xs_in, edges, ks=ks, es=es,
+                               window=window, delta=delta, factor=factor)
 
 
 class Infinite_Spin_Chain(Infinite_Many_Body_Chain):
