@@ -7396,8 +7396,8 @@ tensors through `arrays.jl` (see section 4.8). The NH-KPM recursion is
 recursion on the Julia MPOs of `(z-H)/E_max` and its dagger, on the
 `nh_left_wf` pair. `CVM`, `CVM_explicit`, `CVMimag` and `get_gr` go
 through the resolvent of `resolvent.jl` (next paragraph), and the
-non-Hermitian `KPM` through `nhkpm.jl`. `kpm_energy_truncate` raises naming the
-backends that have it.
+non-Hermitian `KPM` through `nhkpm.jl`. `kpm_energy_truncate` runs
+on a copy of the chain on `"python"` (`twin.py`), with a warning.
 
 **Site arrays, CLIK and implicit steps.** Three features reuse an
 algorithm of the other backends instead of a Julia one of their own.

@@ -160,7 +160,7 @@ def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
     """(ts, C): C(t) = <GS|A e^{i(H-E0)t} B|GS> for name=(A,B), or a string
     name with its sites i and j. In a conserved sector the pair may change the
     charge, as in evolution_ABA. nt and dt are forwarded to both modes, as in
-    evolve_and_measure. On v3 and "python" the state B|GS> at the last time is
+    evolve_and_measure. Except on v2 the state B|GS> at the last time is
     checked as there, with the same warnings (_check_evolution).
 
     T>0 gives <A e^{iHt} B e^{-iHt}> in the thermal state of the chain

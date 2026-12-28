@@ -133,12 +133,23 @@ def test_kpm_typo_keyword_raises_type_error():
                                             nsweeps=3)
 
 
-def test_kpm_energy_truncate_raises_naming_the_backends():
-    sc = heisenberg(4)
-    sc.kpm_energy_truncate = True
-    with pytest.raises(NotImplementedError, match="itensor_version=3"):
-        sc.get_dynamical_correlator(submode="KPM", name=(sc.Sz[0], sc.Sz[0]),
-                                    es=np.linspace(0, 1, 3), delta=0.1)
+def test_kpm_energy_truncate_is_that_of_python():
+    """The energy filter runs on a copy of the chain on "python", with a
+    warning, and gives its curve"""
+    kw = dict(submode="KPM", es=np.linspace(0, 3, 61), delta=0.15)
+    y = []
+    for version in (JULIA, "python"):
+        sc = heisenberg(6, version=version)
+        sc.kpm_energy_truncate = True
+        name = (sc.Sz[0], sc.Sz[2])
+        if version == JULIA:
+            with pytest.warns(UserWarning, match="python"):
+                y.append(sc.get_dynamical_correlator(name=name, **kw)[1])
+        else:
+            y.append(sc.get_dynamical_correlator(name=name, **kw)[1])
+    # two solves from random starts differ by about 3e-3 of the peak
+    assert np.max(np.abs(y[1])) > 1e-2
+    assert np.max(np.abs(y[0] - y[1])) < 2e-2*np.max(np.abs(y[1]))
 
 
 def _line_weights(x, y, vals):
