@@ -1711,6 +1711,39 @@ class Chain
         };
     std::vector<std::vector<double>> gs_record;
 
+    // Ends the sweeps of an excited state once two of them in a row change no
+    // local energy by more than tol, the rule of dmrg.py's _PenalizedSchedule.
+    // change is that of the last sweep, -1 after a single one.
+    class QuietStop : public DMRGObserver
+        {
+        std::vector<double> now, before;
+        int quiet = 0;
+        double tol;
+        public:
+        double change = -1;
+        QuietStop(MPS const& psi, Args const& args, double t) : DMRGObserver(psi,args), tol(t) { }
+        void
+        measure(Args const& args) override
+            {
+            DMRGObserver::measure(args);
+            now.push_back(args.getReal("Energy",0));
+            }
+        bool
+        checkDone(Args const&) override
+            {
+            if (now.size()==before.size())
+                {
+                change = 0;
+                for (size_t i=0;i<now.size();i++)
+                    change = std::max(change,std::abs(now[i]-before[i]));
+                }
+            quiet = (change>=0 && change<=tol) ? quiet+1 : 0;
+            before.swap(now);
+            now.clear();
+            return quiet>=2;
+            }
+        };
+
     MPS const&
     gs_wavefunction() const
         {
@@ -1967,6 +2000,13 @@ class Chain
             // starts (chain.py's TRAPPED_WEIGHT).
             MPS psi1;
             double found = 0.0;
+            // the stop is relative to the bandwidth, of which a large diagonal
+            // term counts as in ScaleCap, and not below the rounding of the
+            // local energies
+            double full = std::max(width,floor)*hscale_up_;
+            double scale = hmoving_>0 ? std::min(full,10*hmoving_*hscale_up_) : full;
+            double rounding = std::numeric_limits<double>::epsilon()
+                              *std::max(full,std::abs(top)*hscale_up_);
             for (int attempt=0;attempt<(extra ? 2 : excited_tries_);attempt++)
                 {
                 auto args = dmrg_args();
@@ -1976,7 +2016,17 @@ class Chain
                 args.add("Residual",excited_residual_);
                 args.add("ScaleCap",10*hmoving_*hscale_up_); // groundstate.py's MOVING_SHARE
                 args.add("Turn",has_large_terms());
-                fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
+                QuietStop obs(psi1,args,std::max(1e-12*scale,10*rounding));
+                fastlocal::dmrg(psi1,Hs,wfs,sweeps,obs,args);
+                if (obs.change>1e-9*scale)
+                    {
+                    // still moving after the last sweep: as many again
+                    auto late = make_sweeps();
+                    late.niter() = excited_niter_;
+                    late.noise() = 0.0;
+                    args.add("PreconditionFrom",1);
+                    fastlocal::dmrg(psi1,Hs,wfs,late,obs,args);
+                    }
                 psi1.normalize();
                 found = 0.0;
                 for (auto& w : wfs) found += std::norm(innerC(w,psi1));

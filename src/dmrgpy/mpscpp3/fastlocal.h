@@ -985,13 +985,21 @@ dmrg(MPS& psi, MPO const& H, Sweeps const& sweeps, Args const& args)
 
 inline Real
 dmrg(MPS& psi, MPO const& H, std::vector<MPS> const& psis, Sweeps const& sweeps,
-     Args const& args)
+     DMRGObserver& obs, Args const& args)
     {
     if (hasQNs(psi)) for (auto const& p : psis) if (totalQN(p)!=totalQN(psi))
         throw std::invalid_argument("dmrg: the states to stay orthogonal to "
                                     "are in another sector than the start");
     FastLocalMPO_MPS PH(H,psis,args);
-    return DMRGWorker(psi,PH,sweeps,args);
+    return DMRGWorker(psi,PH,sweeps,obs,args);
+    }
+
+inline Real
+dmrg(MPS& psi, MPO const& H, std::vector<MPS> const& psis, Sweeps const& sweeps,
+     Args const& args)
+    {
+    DMRGObserver obs(psi,args);
+    return fastlocal::dmrg(psi,H,psis,sweeps,obs,args);
     }
 
 inline void

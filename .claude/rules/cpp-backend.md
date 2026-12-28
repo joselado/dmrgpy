@@ -635,6 +635,8 @@ of the target are the same set of files, so add a new header folder to both
   excited state takes 20 products with a stop of 1e-8 (`excited_niter_`,
   `excited_residual_`): with 5 the upper levels of Hubbard chains were up to
   5e-3 off (`test_audit_2026_12_25_v3solver.py`).
+  Its sweeps end when two in a row change nothing and go on without noise when
+  the last one still moved (`QuietStop`), as in `dmrg._PenalizedSchedule`.
   When the diagonal terms of H are far larger than the others, that diagonal is
   taken in turned link states (`turned_link`, the counterpart of
   `_LargeTermBases` of `pyitensor/dmrg.py`): a transverse field mixes values of
