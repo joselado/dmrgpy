@@ -295,14 +295,18 @@ class TaskKondoSpectrum():
 
     def _one_multiplet(self, tol=1e-3):
         """Whether the ground level is the 2S+1 states of one total spin S.
-        The three components of one spin reach three partners at most, so of
-        a level with more than four states four are seen."""
+        The three components of one spin reach three partners at most, so a
+        level where four states are seen can hold more, and is counted."""
         c = self.chain
         total = [sum(x for x in S if not isinstance(x, (int, float)))
                  for S in (c.Sx, c.Sy, c.Sz)]
         s2 = float(np.real(c.vev(sum(S*S for S in total))))
         g = self.n_gs + self.left_out
-        if g >= 4: g = max(g, round(np.sqrt(4.*s2 + 1.)))
+        if g >= 4:
+            size = round(np.sqrt(4.*s2 + 1.))
+            if size < g or abs(s2 - (size*size - 1)/4.) >= tol: return False
+            from ..dynamicstk.groundlevel import members
+            g = len(members(c)) # solved on a copy of the chain
         return abs(s2 - (g*g - 1)/4.) < tol # S(S+1) at 2S+1 = g
 
     def warn_unresolved(self, eVs, stacklevel=5):

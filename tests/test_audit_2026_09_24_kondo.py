@@ -111,6 +111,14 @@ def test_a_degenerate_level_warns_unless_it_is_one_multiplet():
     kw = dict(site=0, T=0.0, order=3, Jrho_s=-0.05, U=0.3)
     with pytest.warns(RuntimeWarning, match="get_gs_degeneracy"):
         crossing_chain("python").get_kondo_spectrum(eVs, mode="DMRG", **kw)
+    # four degenerate states of a spin 5/2, m = +-1/2 and +-3/2, next to a
+    # singlet: the total spin is 5/2, and the level is not its multiplet
+    sc = spinchain.Spin_Chain(["S=5/2", "S=1/2", "S=1/2"],
+                              itensor_version="python")
+    z2 = sc.Sz[0]*sc.Sz[0]
+    sc.set_hamiltonian(1e-3*(z2*z2 - 2.5*z2) + 2e-2*sc.SS(1, 2))
+    with pytest.warns(RuntimeWarning, match="get_gs_degeneracy"):
+        sc.get_kondo_spectrum(eVs, mode="DMRG", **kw)
     for n, J in ((3, 4e-3), (4, -4e-3)):
         sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
         sc.set_hamiltonian(J*sum(sc.SS(i, i+1) for i in range(n-1)))
