@@ -10482,7 +10482,7 @@ limit in T. The shells at omega_N = 1.5 T left 0.02 in C_imp of a level with
 Gamma = 0.3 D there, which their estimate had as 0.006, and they refused T
 above 0.38 D. A chain given by hand and a call with `beta_bar=` keep the shells.
 
-`mesh_error` (`metalnrg._mesh_error`) is the largest of two estimates, and it
+`mesh_error` (`metalnrg._mesh_error`) is the largest of three estimates, and it
 warns above `metalnrg.MESH_TOL`. The first is the change of the curve at
 beta_bar/sqrt(2), on longer chains, minus twice their certificates of the states
 cut. It holds the finite chains. The second is the change at beta_bar sqrt(2),
@@ -10493,9 +10493,14 @@ warning. One twist keeps the log-periodic oscillation of its mesh (0.10 in C at
 Lambda = 4), which the lines had smeared, and the average over two twists or
 more removes most of it (0.01). The first estimate was up to 3.4 times too small
 for it, so with one twist half of the change on shorter chains counts too.
-At Lambda = 2 and T of 0.1 to 0.3 D the finite chains ring by up to 0.02 in C
-(four twists, keep 900) on a level with Gamma of 0.1 to 0.3 D. The longer
-chains are cut there, so the estimate can be three times too small.
+At Lambda = 2 and T of 0.1 to 0.3 D the finite chains ring by up to 0.04 in C
+(two twists, keep 500, a level with Gamma = 0.3 D). The longer chains are cut
+there, so the two estimates had 0.006. A third one, `RING` = 0.2 times the
+largest change on shorter chains within 0.5 in ln T, bounded by the change on
+longer ones, covers it: on 41 runs (levels with Gamma of 0.005 to 0.3 D and Kondo
+spins, Lambda = 2 to 4, keep 200 to 900, T of 0.002 to 1.5 D) every error above 0.02
+had an estimate above 0.02, and two runs with an error below 0.01 had one of 0.04.
+The numbers of the 209 runs below are from before this third estimate.
 On 209 runs of resonant levels and Kondo spins (Lambda = 2 to 4, one to four
 twists, keep 200 to 2000), 98 had an error above 0.02 somewhere in T. It was at
 most 2.3 times the largest `mesh_error` over T, and two of them, of 0.022 and

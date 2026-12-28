@@ -255,3 +255,15 @@ def test_thermodynamics_up_to_the_bandwidth():
     r = ysr.get_impurity_thermodynamics(level_chain(0.3, 0.1), Ts, keep=400)
     err = np.abs(curves(r) - resonant_level(0.3, 0.1, Ts))
     assert np.max(err) < 3e-3
+
+
+def test_the_ringing_of_finite_chains_is_in_the_error():
+    """A broad level at T of 0.1 to 0.3 D on two twists with few states, where
+    the longer chains have states cut and do not show the error"""
+    Ts = np.geomspace(0.28, 0.1, 8)
+    with pytest.warns(RuntimeWarning):
+        r = ysr.get_impurity_thermodynamics(level_chain(0.3, 0.1), Ts, nz=2,
+                                            keep=500)
+    err = np.max(np.abs(curves(r) - resonant_level(0.3, 0.1, Ts)))
+    assert err > 0.03 # what the estimate has to see
+    assert np.max(r["mesh_error"]["C_imp"]) > err/2.5

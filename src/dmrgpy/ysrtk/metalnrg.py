@@ -788,6 +788,8 @@ def beta_bars(readers, Ts, top, period):
 FULL_STATES = 16384 # the most states of a chain that is kept whole
 # (whole_chains), and a quarter of it with a pairing or an E, whose blocks are
 # larger. With 4096, C_imp of a level with Gamma = 0.3 was 0.020 off at 0.28 D
+RING = 0.2 # the part of the change on shorter chains that is always an error
+NEAR = np.array([-0.5, -0.35, -0.175, 0.0, 0.175, 0.35, 0.5]) # in ln T
 WHOLE_CHANGE = 0.1 # the error of such a chain over its change with the last
 # site: 0.06 on a level with Gamma = 0.3 at Lambda = 2 and T = 0.27, and less
 # at higher T
@@ -894,9 +896,14 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
     curves = [r.curve(Ts, bars, period, bare) for r in readers]
     cut = np.max([r.cut(Ts, bars, period) for r in readers], axis=0)
     y = np.mean(curves, axis=0)
-    longer, shorter = [
-        np.abs(y - np.mean([r.curve(Ts, b, period, bare) for r in readers],
-                           axis=0)) for b in (bars/root, bars*root)]
+    # the changes on longer and shorter chains, at Ts and next to them
+    near = np.clip(np.outer(np.exp(NEAR), Ts), lo, hi).ravel()
+    many = np.tile(bars, len(NEAR))
+    mid, longer, shorter = [
+        np.mean([r.curve(near, many*x, period, bare) for r in readers], axis=0)
+        for x in (1.0, 1.0/root, root)]
+    longer, shorter = [np.abs(x - mid).reshape(len(NEAR), len(Ts), 3)
+                       for x in (longer, shorter)]
     err, held = _mesh_error(
         longer, shorter, cut,
         np.max([r.cut(Ts, bars/root, period) for r in readers], axis=0),
@@ -936,7 +943,7 @@ def thermodynamics(fc, Ts, nz=4, keep=KEEP, beta_bar=None):
 
 def _mesh_error(longer, shorter, cut, cut_longer, single):
     """(error, held) of the curves of thermodynamics, from their changes at
-    beta_bar/sqrt(2) (longer), where every temperature is on longer chains
+    the temperatures exp(NEAR) T, at beta_bar/sqrt(2) (longer), where every temperature is on longer chains
     with more states cut, and at beta_bar sqrt(2) (shorter). cut and
     cut_longer hold cut_entropy and cut_heat of the curves and of the longer
     chains. The error is the largest of
@@ -948,16 +955,21 @@ def _mesh_error(longer, shorter, cut, cut_longer, single):
       is the largest;
     - with one twist (single, not above the first shells), half of shorter.
       One mesh oscillates in ln T, and at Lambda = 4 longer was up to 3.4
-      times smaller than the error.
+      times smaller than the error;
+    - RING times the largest shorter next to T, up to the largest longer
+      there: the finite chains where the longer ones have states cut.
+      Without it an error of 0.04 in C_imp had 0.006 (Lambda = 2, a level
+      with Gamma = 0.3 D, T of 0.1 to 0.3 D).
 
-    On resonant levels and Kondo spins at Lambda = 2 to 4, an error above
-    MESH_TOL was at most 2.3 times this one, both at their largest over T,
-    and up to four times at Lambda = 2 and T of 0.1 to 0.3 D on a strong
-    coupling (Gamma of 0.1 to 0.3 D, J = 0.8 D). At one T it can pass through
-    zero."""
+    At one T the first one can pass through zero."""
+    ring = np.minimum(RING*np.max(shorter, axis=0),
+                      np.max(longer[np.abs(NEAR) < 0.4], axis=0))
+    here = int(np.argmin(np.abs(NEAR)))
+    longer, shorter = longer[here], shorter[here]
     cut, cut_longer = cut[:, [0, 0, 1]], cut_longer[:, [0, 0, 1]]
     lost = cut_longer*np.array([2.0, 0.5, 2.0]) # a moment of 1/4 is ln 2 in S
     mesh = np.maximum(longer - lost, 0.5*shorter*single[:, None])
+    mesh = np.maximum(mesh, ring)
     held = np.minimum(shorter, CUT_REACH*cut)
     return np.maximum(mesh, held), held > mesh
 

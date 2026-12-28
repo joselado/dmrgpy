@@ -119,7 +119,10 @@ below.
   minus twice their cut, and the change on shorter chains up to `CUT_REACH`
   times the cut of the curve: do NOT drop the second, the first one hides the
   states cut from the curve
-  (`::test_the_error_of_the_states_cut_is_not_hidden`). Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
+  (`::test_the_error_of_the_states_cut_is_not_hidden`), nor the third one, `RING`
+  times the change on shorter chains, without which 0.04 in C_imp had 0.006
+  (`test_holes_2026_12_28_impurity.py::test_the_ringing_of_finite_chains_is_in_the_error`).
+  Do NOT go back to 0.75, which is 0.33 off in C at Lambda = 2
   (`test_holes_2026_12_27_imp.py::test_specific_heat_of_a_resonant_level`).
 - `nrgthermo._free_chain_levels` drops a level by the largest scale of the shells
   that still read it (`scale=`), not by the hopping before the last site: a
