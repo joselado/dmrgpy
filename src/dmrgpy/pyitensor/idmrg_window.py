@@ -1924,11 +1924,10 @@ def cone_errors(ts, xs, S, dt, x_values, edges, delta):
 
         dt sum_t exp(-delta t) |S(x,t) - S(x,0)| / pi,
 
-    with the damping at the time when the signal is at the next site outside, or
-    when an edge is felt at the distances `x_values` again: the way from the
-    center to the first site beyond the edge and back to x is
-    (2 |edge| + 2 - |x|) / |edge| times the way to the edge. A single distance
-    asks for no momentum, so nothing is missing outside."""
+    with the damping at the time when an edge is felt at the distances
+    `x_values` again: the way from the center to the first site beyond the edge
+    and back to x is (2 |edge| + 2 - |x|) / |edge| times the way to the edge.
+    A single distance asks for no momentum, so nothing is missing outside."""
     at = {int(x): S[:, i] for i, x in enumerate(xs)}
 
     def damped(x, way=1.0):
@@ -1937,7 +1936,7 @@ def cone_errors(ts, xs, S, dt, x_values, edges, delta):
     outside, reflected = 0.0, 0.0
     for x, edge, side in ((x_values[0], edges[0], -1), (x_values[-1], edges[1], 1)):
         if side * x < side * edge and len(x_values) > 1:
-            outside = max(outside, damped(x, 1.0 + 1.0 / max(1, abs(x))))
+            outside = max(outside, damped(x))
         far = max(1, abs(edge))
         near = min(far, max(0, side * x))
         reflected = max(reflected, damped(edge, (2 * far + 2 - near) / far))

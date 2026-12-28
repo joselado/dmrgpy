@@ -300,7 +300,7 @@ def test_thermal_spin_correlator():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _, _, S = ic.td_dynamical_correlator(
-            "Sz", 0, "Sz", 4, dt=0.1, nt=6, T=T, x_values=XS, delta=10.0,
+            "Sz", 0, "Sz", 6, dt=0.1, nt=6, T=T, x_values=range(-2, 3), delta=10.0,
             ks=[0.5], es=[0.0], maxdim=20)
     assert S[0, 0].real > 0
 
