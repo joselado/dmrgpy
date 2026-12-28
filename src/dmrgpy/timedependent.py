@@ -1089,6 +1089,10 @@ def _warn_series_truncation(self):
 # Where the certificate looks at h(t) inside a step, as parts of dt from the
 # middle, which is the third one, and the weights (Gauss-Legendre)
 DRIVE_NODES,DRIVE_WEIGHTS = [x/2. for x in np.polynomial.legendre.leggauss(5)]
+# The last nodes are dt/21 from the ends of the step. Where h(t) at an end, this
+# part of dt inside of it, is not that of the last node, the jump in between is
+# looked for (_jump_nodes). A jump between two steps is no error
+DRIVE_ENDS = 1e-6-0.5,0.5-1e-6
 # the most states that a run under h(t) keeps for its certificate
 DRIVE_STATES = 3
 
@@ -1106,10 +1110,14 @@ class _DriveScan(object):
 
     keep is a dictionary for the states before the steps that evolution_errors
     needs. The run is cut in at most DRIVE_STATES pieces of equal weight, and
-    each one gives its heaviest step. An h(t) that does not change needs none."""
+    each one gives its heaviest step. An h(t) that does not change needs none.
+
+    grid[k] are the (nodes, weights) of a step with a jump close to one of its
+    ends, where the nodes of all the others do not see it."""
     def __init__(self,h,nt,dt):
         nt = int(nt)
         self.size,self.drive,self.keep = np.zeros(nt),np.zeros(nt),{}
+        self.grid = {}
         index,where = {},([],[]) # the terms met so far, and their sites
         def read(t):
             ht,c = symbolic(h(t)),{}
@@ -1124,12 +1132,21 @@ class _DriveScan(object):
                     index[ops] = len(index)
                 c[index[ops]] = c.get(index[ops],0.) + complex(term[0])
             return c
-        w,x = DRIVE_WEIGHTS,DRIVE_NODES
         for k in range(nt):
-            cs = [read((k+0.5+d)*dt) for d in x]
-            c = np.zeros((len(cs),len(index)),dtype=np.complex128)
-            for row,ci in zip(c,cs): row[list(ci)] = list(ci.values())
-            middle,mean,first = c[2],w@c,(w*x)@c
+            def coefficients(x): # at the parts x of step k, one row for each
+                cs = [read((k+0.5+d)*dt) for d in x]
+                c = np.zeros((len(cs),len(index)),dtype=np.complex128)
+                for row,ci in zip(c,cs): row[list(ci)] = list(ci.values())
+                return c
+            c = coefficients((*DRIVE_NODES,*DRIVE_ENDS))
+            middle,grid = c[2],_jump_nodes(coefficients,c)
+            if grid is None: c = c[:-2]
+            else:
+                self.grid[k] = grid
+                c = coefficients((0.,*grid[0]))
+                middle,c = c[0],c[1:]
+            x,w = self.nodes(k)
+            mean,first = w@c,(w*x)@c
             self.size[k] = (dt*np.linalg.norm(middle))**2
             if not np.max(np.abs(c-middle),initial=0.) \
                     > 1e-12*np.linalg.norm(c): continue
@@ -1151,6 +1168,33 @@ class _DriveScan(object):
             ks = np.nonzero(part==p)[0]
             ks = ks[weight[ks] >= 0.99*np.max(weight[ks])]
             self.keep[int(ks[len(ks)//2])] = None
+
+    def nodes(self,k):
+        """The (nodes, weights) of step k"""
+        return self.grid.get(k,(DRIVE_NODES,DRIVE_WEIGHTS))
+
+
+def _jump_nodes(coefficients,c):
+    """The (nodes, weights) of a step where h(t) jumps between an end of the
+    step and the node next to it, one set of nodes on each side of the jump, and
+    None for the other steps. coefficients(x) are those of h(t) at the parts x
+    of the step, one row for each, and c those at DRIVE_NODES and DRIVE_ENDS"""
+    far = np.max(np.linalg.norm(c[:-2]-c[2],axis=1))
+    cuts = []
+    for a,b,node,end in zip(DRIVE_NODES[[0,-1]],DRIVE_ENDS,c[[0,4]],c[5:]):
+        size = np.linalg.norm(end-node)
+        if not size > max(0.5*far,1e-12*np.linalg.norm(c)): continue
+        for _ in range(20): # the jump is between a and b
+            x = 0.5*(a+b)
+            at_a,at_x,at_b = coefficients((a,x,b))
+            if np.linalg.norm(at_x-at_a) < np.linalg.norm(at_x-at_b): a = x
+            else: b = x
+        cuts.append(x)
+    if not cuts: return None
+    edges = [-0.5,*cuts,0.5]
+    parts = [(0.5*(a+b),b-a) for a,b in zip(edges,edges[1:])]
+    return (np.concatenate([m+d*DRIVE_NODES for m,d in parts]),
+            np.concatenate([d*DRIVE_WEIGHTS for m,d in parts]))
 
 
 def evolution_errors(self,h,start,final,nt,dt,scan=None):
@@ -1180,9 +1224,10 @@ def evolution_errors(self,h,start,final,nt,dt,scan=None):
             return _evolve_driven(self,g,psi,n,d,lambda psi: None)[1]
         return _evolve_session(self,g,psi,n,d,one)[1]
     def inside(k): # the two exponentials for step k
-        hs = [symbolic(h((k+0.5+x)*dt)) for x in DRIVE_NODES]
+        nodes,weights = scan.nodes(k)
+        hs = [symbolic(h((k+0.5+x)*dt)) for x in nodes]
         a,b = [multioperator.obj2MO(sum(w*(1.+s*4.*x)*g for w,x,g in
-                    zip(DRIVE_WEIGHTS,DRIVE_NODES,hs))).simplify()
+                    zip(weights,nodes,hs))).simplify()
                for s in (-1.,1.)]
         return lambda t: a if abs(t) < abs(dt)/2. else b
     step,drive,cut = {},{},{}

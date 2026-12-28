@@ -136,8 +136,10 @@ below.
   and not against two midpoint steps, which see a drive of a period of dt/2 at
   one phase. Do NOT go back to the first and the last step alone, and keep the
   nodes inside the step: at its ends they would count a jump between two steps,
-  which the steps follow exactly
-  (`test_audit_2026_12_27_time.py::test_the_step_error_of_a_drive_inside_the_run`).
+  which the steps follow exactly. A jump between the last node and the end is
+  found by bisection and gets nodes on both of its sides (`_jump_nodes`)
+  (`test_audit_2026_12_27_time.py::test_the_step_error_of_a_drive_inside_the_run`,
+  `test_holes_2026_12_28_time.py::test_a_jump_of_the_drive_close_to_the_end_of_a_step`).
 - `timedependent._evolve_driven` adds up the numbers it takes out of h(t),
   <h> before a TDVP step and an h(t) that is a constant, and puts them back as
   the phase of the final state, which `return_wf=True` returns
