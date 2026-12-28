@@ -451,3 +451,24 @@ def test_correlation_matrix_of_an_ed_state_of_a_sector(tmp_path):
     c.set_conserved_sector()
     for wf in (psi, c.load_state(name)):
         assert wf.get_dm(inds=range(5)) == pytest.approx(cm.T, abs=1e-7)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_random_product_state_has_one_spinon_per_site(backend):
+    """A random product state of Spinon_Chain is in the space of the chain,
+    and has the Sz of a sector"""
+    c = fermionchain.Spinon_Chain(3, itensor_version="python" if
+                                  backend == "ED" else backend)
+    if backend == "ED":
+        c.mode = "ED"
+    c.set_hamiltonian(c.SS(0, 1)+c.SS(1, 2))
+    for sector in ({}, dict(Sz=1)):
+        c.set_conserved_sector(**sector)
+        for _ in range(4):
+            wf = random_product_state(c)
+            one = [c.vev(c.Nup[i]+c.Ndn[i]-2.*c.Nup[i]*c.Ndn[i], wf=wf)
+                   for i in range(3)]
+            assert np.real(one) == pytest.approx(np.ones(3), abs=1e-10)
+            if sector:
+                sz = sum(c.vev(o, wf=wf).real for o in c.Sz)
+                assert sz == pytest.approx(0.5, abs=1e-10)

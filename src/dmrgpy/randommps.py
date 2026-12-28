@@ -18,18 +18,36 @@ def random_mps_dummy(self,normalize=True):
 
 
 
+def _random_spins(self):
+    """Whether each site of a Spinon_Chain holds an up electron, drawn
+    uniformly from the states with one electron per site, or from those of
+    its sector"""
+    n = len(self.Nup)
+    q = dict(self.conserved_sector or {})
+    Sz = q.get("Sz",n)
+    if (q.get("Nf",n)!=n or (q.get("Pf",n)-n)%2 or (Sz-n)%2 or abs(Sz)>n):
+        raise ValueError("random_product_state: the conserved sector %s has "
+                "no state with one electron per site" % (q,))
+    if "Sz" in q: return np.random.permutation(n)<(n+int(Sz))//2
+    return np.random.randint(2,size=n)==1
+
+
 def random_product_state(self,mode="DMRG"):
     """A random product state of norm one, an MPS of bond dimension 1 or, on
     ED, a vector. The local vector of a site is uniform on the unit sphere
     of its states. On a fermion site it has a definite parity, drawn at
     random, since a sum of even and odd states is no product state of the
     whole chain. In a conserved sector the state is one basis state, drawn
-    uniformly from those of the sector"""
+    uniformly from those of the sector, and on a Spinon_Chain one with an up or
+    a down electron on every site"""
     from .mode import resolve_mode
     mode = resolve_mode(self,mode=mode)
     from .pyitensor.sites import SiteX
     codes = [int(c) for c in self.sites]
-    if self.conserved_sector:
+    if hasattr(self,"_thermal_chain"): # a Spinon_Chain
+        vs = [np.eye(2)[int(k)] for up in _random_spins(self)
+              for k in (up,not up)]
+    elif self.conserved_sector:
         from .pyitensor.sector import _uniform_arrangements
         sector = sorted((str(k),int(v))
                 for k,v in self.conserved_sector.items())
