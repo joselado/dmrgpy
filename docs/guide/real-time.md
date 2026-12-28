@@ -46,7 +46,7 @@ The keywords are:
   Hamiltonian of the chain, and gives $\mathrm{Tr}[\rho\,O(t)]$. The
   Hamiltonian after the quench is then `h`.
 - `mode="ED"`: exact evolution, the reference for small chains.
-- `return_wf=True`: also return the final state as a third output.
+- `return_wf=True` (at $T=0$): also return the final state as a third output.
 - `info=True`: also return, as the last output, the estimated errors of the
   final state.
 

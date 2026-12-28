@@ -75,8 +75,8 @@ is, with no sweep.
 The start does not fix the particle number: when another filling has a
 lower energy, DMRG leaves the start and goes there. Here the
 particle-hole symmetric form of $U$ keeps the ground state at half
-filling; otherwise we fix the filling with a chemical potential or a
-penalty $\lambda(N-N_f)^2$ in $H$.
+filling. Otherwise we fix the filling with a chemical potential or with a
+conserved sector.
 
 In a [conserved sector](ground-state.md#fixed-particle-number-or-fixed-magnetization)
 the state is built in the sector, and `nf` has to be its number of fermions.

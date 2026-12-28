@@ -108,9 +108,9 @@ METTS needs a Hermitian $H$. The default bases `("Sz","Sx")` are for a spin
 chain. On fermion and boson chains no `basis_ops` is needed: the collapse then
 measures blocks of neighbouring sites in random bases, and the average is the one
 of the grand canonical ensemble. On a boson chain you can also give
-`basis_ops=("N","X")`, with the quadrature $X=A+A^\dagger$. A given basis whose
-samples cannot leave a sector of a charge that $H$ conserves is refused. This
-is every one-site basis of a fermion chain, since $H$ conserves the parity.
+`basis_ops=("N","X")`, with the quadrature $X=A+A^\dagger$. A basis that you give
+must let the samples leave every sector that $H$ conserves. No one-site basis of
+a fermion chain does this, since $H$ conserves the parity.
 
 In a [conserved sector](ground-state.md) both calls of this page give the average
 over the states of that sector, for fermion chains too (Binder and Barthel,
@@ -127,7 +127,8 @@ fc.set_conserved_sector(Nf=3)
 mean, err = fc.metts_vev(fc.N[0]*fc.N[1], T=0.5, nsamples=100, nwarmup=10)
 ```
 
-Here `err` counts the correlation between samples, which is large at high
+Here, and on fermion and boson chains without a sector, `err` counts the
+correlation between samples, which is large at high
 temperature. It is itself an estimate from the samples: with less than about 200 of
 them it can be too small by a factor of two.
 

@@ -305,7 +305,9 @@ Left open on 2026-12-23, by part of the code:
   2.4 times too small; the static susceptibility of the NRG at T > 0 is up to 2e-2 off.
   *Chains*: `Sx2`, `Sy2` and `Sz2` on an MPS exist for spins 1 and 2 only, with another
   exception on v3 (RuntimeError) than on `"python"` (ValueError).
-  *`julia_live`*: the correlators of Hubbard, native and mixed chains, and those at T > 0,
+  *`julia_live`*: `test_both_parities_of_electrons` (2026-12-27) fails at random: on the joined
+  tree 2 of 19 runs missed the third level of the sector (0.07 off) and 2 raised a JuliaError
+  (a BoundsError), on the `julia` branch alone 0 of 25 and 12, and master raises it too. The correlators of Hubbard, native and mixed chains, and those at T > 0,
   were not compared with ED. `TDVP_GSE` from a product state is 1.8e-2 off on three spinful
   sites, where v3 is at 4e-12, and only `info=True` shows it (step_error 0.29); a cap in
   `gse_expand` of `tdvp.jl` is the suspect. An evolution under a loss is not repeated at

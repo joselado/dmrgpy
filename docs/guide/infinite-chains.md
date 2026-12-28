@@ -43,18 +43,34 @@ icj.set_hamiltonian(h1)
 
 At $J_2=0.4$ this chain is dimerized, so its ground state has a period of
 two sites. A one-site cell can hold only the superposition of its two
-dimerized states. The solver then solves the longer cell too, and a warning says
-so. The same couplings on a two-site cell give a single state.
+dimerized states, and a warning says so. The same couplings on a two-site cell
+give a single state.
 
 A term can act on any number of sites, such as the chirality
 $\mathbf S_0\cdot(\mathbf S_1\times\mathbf S_2)$ or a hopping that depends on
 the density of the site it passes.
 
 Fermionic chains use `Infinite_Many_Body_Chain` with a list of site
-codes: `0` for a spinless fermion (`C`, `Cdag`, `N`) and `1` for a
-spinful site (`Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`). The
+codes: `0` for a spinless fermion (`C`, `Cdag`, `N`), `1` for a
+spinful site (`Cup`, `Cdagup`, `Cdn`, `Cdagdn`, `Nup`, `Ndn`), and `2` to `6`
+for a spin 1/2, 1, 3/2, 2 and 5/2. The
 Jordan-Wigner string is added automatically, in the Hamiltonian and in
-the correlators.
+the correlators. A cell can hold sites of different kinds. This is a Kondo
+lattice, with one electron site and one spin 1/2 per cell:
+
+```python
+ick = infinitechain.Infinite_Many_Body_Chain([1, 2])   # electrons, spin 1/2
+C = {s: [ick.get_operator(s, 0, group=c) for c in (0, 1)]
+     for s in ("Cdagup", "Cup", "Cdagdn", "Cdn")}
+hop = C["Cdagup"][0]*C["Cup"][1] + C["Cdagdn"][0]*C["Cdn"][1]
+S = {s: [ick.get_operator(s, i) for i in (0, 1)] for s in ("Sz", "S+", "S-")}
+hk = -(hop + hop.get_dagger()) + 2.0*(S["Sz"][0]*S["Sz"][1]       # t=1, J_K=2
+         + 0.5*(S["S+"][0]*S["S-"][1] + S["S-"][0]*S["S+"][1]))
+ick.set_hamiltonian(hk)
+```
+
+A site without the operator that we measure counts as zero in a profile, and a
+structure factor or a spectral function is per site that has the operator.
 
 In a topological superconductor the solver holds one of two states that the
 fermion parity exchanges. For one sign of the hopping these two states
@@ -153,7 +169,8 @@ an order parameter averages to zero. VUMPS gives a superposition too when the
 order has a longer period than the cell, such as a Néel state on a one-site
 cell. An average is then the mean over the ordered states, and the structure
 factor and the correlation length are those of each one. A warning says so.
-The excitations and the dynamical correlators are those of one ordered state.
+With VUMPS the excitations and `td_dynamical_correlator` are those of one
+ordered state.
 A cell with the period of the order gives a single state.
 
 `vev` also takes a sum of operators, where each term can act on any number
@@ -187,21 +204,6 @@ sites from site `i` on. `m, P = ic.get_counting_statistics("Sz", n)` gives the
 probabilities $P$ of the values $m$ of $\sum_iS^z_i$ on `n` sites, which
 snapshots of cold atoms measure.
 
-Two sites at any distance have an entropy and a mutual information too. The
-mutual information is zero only when no correlator joins the two sites. The
-Haldane phase of `ic1` has no local order parameter, and we see its order with a
-string $e^{i\pi S^z}$ on every site between the two spins:
-
-```python
-Smi = ic1.get_mutual_information(0, 3)     # S_0 + S_3 - S_03
-O = ic1.get_string_correlator("Sz", 0, "Sz", 20)   # goes to a constant
-```
-
-`get_site_entropy(i)` and `get_pair_entropy(i, j)` give the entropies alone.
-The keywords `string` and `angle` of `get_string_correlator` change the string:
-`string="N"` gives the parity of the particles between the two sites. All of
-them take `T`.
-
 The right panel of the figure in [Two solvers](#two-solvers) shows
 $|\langle S^z_0S^z_r\rangle|$ of the Heisenberg chain on a two-site
 cell at `maxm=96`, averaged over the two sites. There is no edge, so the
@@ -210,6 +212,24 @@ liquid (dashed, $a$ fitted at $r=8$ to 20). At $r=1$ it gives
 $3\langle S^z_0S^z_1\rangle=-0.443147$, which is $e_\infty$. At the
 largest $r$ the data fall a little below the power law, because a finite
 `maxm` gives a finite correlation length.
+
+### String order
+
+The Haldane phase of `ic1` has no local order parameter. We see its order with a
+string on every site between the two spins,
+
+$$O(r)=\Big\langle S^z_0\,\exp\Big(i\pi\sum_{0<k<r}S^z_k\Big)\,S^z_r\Big\rangle,$$
+
+which goes to a constant at large $r$, while $\langle S^z_0S^z_r\rangle$ decays
+to zero:
+
+```python
+O = [ic1.get_string_correlator("Sz", 0, "Sz", r).real for r in (10, 20)]
+```
+
+The keywords `string` and `angle` give another string,
+$\exp(i\,\mathrm{angle}\sum_kO_k)$ with $O$ the operator `string`. For example
+`string="N"` is the parity of the particles between the two sites.
 
 ## Entanglement and correlation length
 
@@ -225,9 +245,7 @@ xi = ic.get_correlation_length()       # in sites
 ```
 
 On a fermionic chain `get_density()` gives the number of particles per site
-of the cell. A cell can hold sites of different kinds, such as the spins and the
-electrons of a Kondo lattice. A site without the operator then counts as zero,
-and a structure factor or a spectral function is per site that has it. The correlation length $\xi$ is the slowest decay
+of the cell. The correlation length $\xi$ is the slowest decay
 $e^{-r/\xi}$ of any connected correlator of the state. At a critical point
 both numbers grow with `maxm`, as $S=\frac{c}{6}\ln\xi$ with $c$ the central
 charge, so a few values of `maxm` give $c$. In a gapped phase they converge,
@@ -235,6 +253,16 @@ $\xi$ more slowly than the energy. In a topological superconductor the
 solver gives one of the two states that the fermion parity exchanges, and
 its entropy is smaller by $\ln 2$ than the one of a state of definite
 parity. A warning says so.
+
+Two sites at any distance $r$ have an entropy and a mutual information too,
+$I_{0r}=S_0+S_r-S_{0r}$, as on a [finite chain](entanglement.md). $I_{0r}$ is zero
+only when no correlator joins the two sites:
+
+```python
+s0 = ic1.get_site_entropy(0)               # S_0
+s03 = ic1.get_pair_entropy(0, 3)           # S_03
+Imut = ic1.get_mutual_information(0, 3)    # S_0 + S_3 - S_03
+```
 
 ## Thermal averages
 
@@ -248,7 +276,8 @@ czz = ic.correlator("Sz", 0, "Sz", 1, T=0.5)  # <Sz_0 Sz_1>
 
 The readers of the state (`get_magnetization`, `get_density`,
 `get_structure_factor`, `get_rdm`, `get_counting_statistics`,
-`get_correlation_length`) take `T` too. `get_free_energy(T)` is the free
+`get_correlation_length`, and the entropies of one and two sites, the mutual
+information and the string correlator) take `T` too. `get_free_energy(T)` is the free
 energy $f$ per site, so $(e-f)/T$ with $e$ per site is the entropy. The
 average is grand canonical, with the chemical potential that is in $H$. On a
 fermionic chain, `mu = fc.set_filling(0.3, T=0.5)` finds the one that gives 0.3

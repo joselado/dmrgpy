@@ -182,10 +182,13 @@ $\chi''_{ij}(\omega)/\pi$ for every two of them, and
 `ysr.get_impurity_thermodynamics(hc2, T)` the entropy, the moment
 $T\chi$ and the specific heat that the spins add to the metal. Both run the
 exact NRG on any chain of this page with at most two Wilson chains. The
-thermodynamics is averaged over `nz=4` meshes. One mesh leaves an oscillation in
+chain can also be on a [superconductor](superconductors.md) (`Delta=`), and
+`charge=True` gives the spectrum of the
+[charge](nrg-spectra.md#the-charge-and-pair-spectra) of an Anderson level instead
+of its spin. The thermodynamics is averaged over `nz=4` meshes. One mesh leaves an oscillation in
 $\ln T$. `mesh_error` of the result estimates this error together with that of
-the states cut by `keep`. The NRG takes a `DM` along $z$ between spins that
-have a metal each. With `E` the moment $T\chi$ is not computed.
+the states cut by `keep`. The NRG takes a `DM` along $z$ only, and not for
+two spins on one metal (`shared=`). With `E` the moment $T\chi$ is not computed.
 
 The example is `examples/kondo/spin_dimer_two_metals`. The spectrum below
 the Kondo temperature is on

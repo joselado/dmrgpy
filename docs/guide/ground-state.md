@@ -101,7 +101,8 @@ Common profiles have their own methods, each returning one value per site:
 - `get_density_fluctuation()`: $\langle n_i^2\rangle-\langle n_i\rangle^2$.
   Fermionic chains.
 - `get_onsite_pairing()`: $\langle c_{i\uparrow}c_{i\downarrow}\rangle$.
-  Spinful fermionic chains.
+  Spinful fermionic chains. On spinless fermions `get_pairing(pairs=[(0, 1)])`
+  gives $\langle c_ic_j\rangle$ of a list of pairs.
 - `get_magnetization()`: $\langle S^x_i\rangle$, $\langle S^y_i\rangle$,
   $\langle S^z_i\rangle$. A $3\times n$ array on spin chains, and an
   $n\times 3$ array on spinful fermionic chains.
@@ -109,7 +110,7 @@ Common profiles have their own methods, each returning one value per site:
 On a `Mixed_Spin_Fermion_Chain` the same methods give one value per location,
 and the density, its fluctuation and the pairing are zero at a local moment.
 On a `SpinBoson_Chain` the density is that of the bosons, zero at a spin, and
-the magnetization is zero at a boson.
+the magnetization, an $n\times 3$ array, is zero at a boson.
 
 ## Static correlators
 
@@ -198,6 +199,8 @@ fc.set_conserved_sector()              # back to the full Hilbert space
 ```
 
 `Sz` is given in units of $1/2$, so `Sz=2` means $S^z_\mathrm{tot}=1$.
+A penalty $\lambda(\hat Q-q)^2$ in $H$ fixes the charge too, but with a large
+$\lambda$ the sweeps can stay in a wrong state. Prefer the sector.
 The available charges are `Nf` for spinless fermions, `Sz` for spins, both
 for spinful fermions, and `Nb` for bosons. A chain of spins and bosons takes
 `Nb`, and a chain of spins and fermions `Nf`, each alone or together with

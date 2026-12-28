@@ -74,9 +74,13 @@ to the next, and a state in the old sector leaves it only through the
 noise term, slowly. With a few sweeps the warm start then stays in the old
 sector, with an energy that is too high. Start from a random state there.
 
-Two more states are useful here. `sc.random_mps()` is a random
+Three more states are useful here. `sc.random_mps()` is a random
 normalized MPS, a start that tests whether a solve depends on where it
-begins. `sc.get_gs(best=True, n=3)` solves `n` times from independent
+begins. `mps.random_product_state(sc)`, with `from dmrgpy import mps`, is a random
+state with no entanglement, on any kind of site. In a conserved sector it is one
+basis state of the sector. It is also a start for a
+[time evolution](real-time.md).
+`sc.get_gs(best=True, n=3)` solves `n` times from independent
 random starts and keeps the lowest energy, for a frustrated or disordered
 chain where a single solve can end in an excited state.
 
@@ -102,8 +106,8 @@ e0 = sc.gs_energy()
 - `sc.dmrg_method` (default `"TWO_SITE"`): `"CBE"` for one-site updates
   with controlled bond expansion. Use it for chains with a large local
   dimension; for spin-1/2 chains the two-site update is usually faster. In a
-  conserved sector on `itensor_version=3`, for excited states and for a
-  non-Hermitian $H$, another update runs, with a warning.
+  conserved sector on `itensor_version=3`, and for excited states, the
+  two-site update runs, with a warning.
 - `sc.cbe_delta` (default 0.1): each bond is expanded to $(1+\delta)$`maxm`
   states before the update, as in the paper.
 
@@ -136,4 +140,4 @@ same bond dimensions. `load_state` only returns the state. After
   `mode="ED"` state, so that the file also records the sites.
 - `sc.load_state(name)`: reads the state on a chain with the same sites. A
   state of a conserved sector is also read by the chain without a sector, and
-  a chain with `mode="ED"` reads an MPS as an exact vector.
+  a chain with `mode="ED"` reads an MPS as an ED vector.

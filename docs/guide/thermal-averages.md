@@ -54,6 +54,17 @@ too small. The keywords are:
 - `npow`: the power of the operator (default 1).
 - `mode`: `"ED"` for the exact trace on a small chain.
 
+The profiles of [Ground state](ground-state.md#expectation-values), such as
+`get_magnetization` and `get_density`, take `T` too. So do `get_rdm`, the
+entropies of sites, pairs and bonds, and the mutual information of
+[Entanglement](entanglement.md). An entropy then holds the thermal entropy too:
+
+```python
+mz = sc.get_magnetization(T=0.5)[2]         # zero here, there is no field
+s05 = sc.get_pair_entropy(i=0, j=5, T=0.5)  # of the sites 0 and 5
+sl = sc.get_bond_entropy(i=3, j=4, T=0.5)   # of the sites 0 to 3
+```
+
 ## Spectra at finite temperature
 
 The thermal spectral function is what a neutron experiment or an STM measures
