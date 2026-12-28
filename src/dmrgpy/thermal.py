@@ -235,9 +235,15 @@ def band_edges(sc,h):
     """Lowest and highest eigenvalue of the Hermitian operator h, from two
     ground-state solves on a clone of sc (its own backend and mode), as
     Many_Body_Chain.bandwidth() does"""
+    import warnings
+    from .groundstate import FrozenChargeWarning
     mbc = sc.clone() # clone the object
     mbc.set_hamiltonian(h) ; emin = mbc.gs_energy()
-    mbc.set_hamiltonian(-1*h) ; emax = -mbc.gs_energy()
+    mbc.set_hamiltonian(-1*h)
+    with warnings.catch_warnings(): # the top level can hold no electron on a
+        # frozen spin site, and only its energy is used
+        warnings.simplefilter("ignore",FrozenChargeWarning)
+        emax = -mbc.gs_energy()
     emin, emax = float(np.real(emin)), float(np.real(emax))
     return emin, max(emin,emax)
 

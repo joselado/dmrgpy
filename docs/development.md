@@ -9275,6 +9275,12 @@ collapses of the paper are fits and are left to the user. Not
 implemented: the SU(2)-symmetric DMRG the paper relies on for L = 500 at
 m = 1500. Tests in `tests/test_kondo_cloud.py`.
 
+At `T=` both calls (`get_kondo_cloud` and `get_kondo_screening`) read every
+correlator by `vev(T=)`, which keeps one purified state per temperature, and
+the singlet sum rule is not checked, since Sigma(L-1) is then
+<S_d.S_tot>/<S_d.S_d>. The sweeps over a pure state (`correlator.sweep_vevs`)
+are not used there.
+
 ### 4.8e Open and renormalized Wilson chains (`wilsonchain.py`)
 
 This is Bruognolo et al., PRB 95, 121115(R) (2017), arXiv:1611.05291. We

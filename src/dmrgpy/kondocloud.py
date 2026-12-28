@@ -177,7 +177,7 @@ def _sz_total_variance(self, mode):
 
 
 def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
-                mode="DMRG", sum_rule_tol=1e-3):
+                mode="DMRG", sum_rule_tol=1e-3, T=0.0):
     """Spin correlations between the impurity and the lead, the integrated
     correlation Sigma(x) and the screening length xi_a, see the module
     docstring.
@@ -199,6 +199,10 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
     when the state is an eigenstate of the total Sz (its spread
     sqrt(<dSz_tot^2>/mu) is below sum_rule_tol), since then the lead and
     the impurity miss part of the chain.
+    At a temperature T > 0 the averages are thermal. Sigma(L-1) is then
+    <S_d.S_tot>/<S_d.S_d>, the part of the moment that stays unscreened,
+    so it is not checked against 0, and xi_a is nan when Sigma never
+    drops to 1-a.
     Returns a dict with
       x      distances 0..len(lead)
       SdSi   <S_d.S_i> over the lead (connected zz form if connected)
@@ -222,7 +226,9 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
         lead = ch[0] if ch is not None else range(len(self.Sz))
         lead = [i for i in lead if i not in imps]
     lead = list(lead)
-    vev = lambda op: np.real(self.vev(op, mode=mode))
+    from .kondoscreening import thermal_kwargs
+    hot = thermal_kwargs(T, "get_kondo_cloud")
+    vev = lambda op: np.real(self.vev(op, mode=mode, **hot))
     Szd = _summed(self.Sz, imps)
     szd = vev(Szd)
     sz2 = vev(Szd*Szd)
@@ -247,7 +253,7 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
             corr = np.array([vev(rotate(_dot(self, imps, i))) for i in lead])
     elif connected:
         norm = mu
-        both = correlator.sweep_vevs(self, [Szd*self.Sz[i]
+        both = None if hot else correlator.sweep_vevs(self, [Szd*self.Sz[i]
                 for i in lead] + [self.Sz[i] for i in lead], mode=mode)
         if both is None:
             corr = np.array([vev(Szd*self.Sz[i]) - szd*vev(self.Sz[i])
@@ -256,7 +262,8 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
             both = np.real(both)
             corr = both[:m] - szd*both[m:]
     else:
-        dots = correlator.sweep_vevs(self, [_dot(self, imps, imps)]
+        dots = None if hot else correlator.sweep_vevs(self,
+                [_dot(self, imps, imps)]
                 + [_dot(self, imps, i) for i in lead], mode=mode)
         if dots is None:
             norm = vev(_dot(self, imps, imps))
@@ -272,13 +279,13 @@ def kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
         xi = screening_length(sigma, a)
     else:
         xi = {ai: screening_length(sigma, ai) for ai in a}
-    if not connected and abs(sigma[-1]) > sum_rule_tol:
+    if not hot and not connected and abs(sigma[-1]) > sum_rule_tol:
         warnings.warn("Sigma(L-1) = %.2e, not 0: either the state is not a "
             "total-spin singlet (odd L, a filling away from N = L, a field, "
             "or a maxm too small), or the impurity %s and the lead do not "
             "cover every orbital of the chain; the sum rule does not close "
             "and xi_a is not the paper's" % (sigma[-1], imps))
-    if connected and abs(sigma[-1]) > sum_rule_tol:
+    if not hot and connected and abs(sigma[-1]) > sum_rule_tol:
         spread = np.sqrt(max(_sz_total_variance(self, mode), 0.0)/norm)
         if spread <= sum_rule_tol: # an eigenstate of Sz_tot
             warnings.warn("connected Sigma(L-1) = %.2e, not 0, in an "

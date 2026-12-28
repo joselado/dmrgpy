@@ -109,16 +109,25 @@ def default_impurity(self):
     return imps
 
 
-def _moment_screening(self, imps, sites, mode):
+def thermal_kwargs(T, name):
+    """The keywords of vev() at the temperature T: none at T = 0"""
+    if not T >= 0.0:
+        raise ValueError("%s: T must be zero or positive, got T=%r"
+                         % (name, T))
+    return dict(T=float(T)) if T > 0.0 else {}
+
+
+def _moment_screening(self, imps, sites, mode, hot):
     """M_imp, M_n and rho of each of the local moments imps of a mixed
     chain, rho in the order Sz = S, ..., -S"""
     from .correlator import sweep_vevs
     ops = [self.Sz[i]*self.Sz[j] for i in imps for j in [i] + sites]
-    m = sweep_vevs(self, ops, mode=mode)
+    m = None if hot else sweep_vevs(self, ops, mode=mode)
     if m is None:
-        m = [self.vev(op, mode=mode) for op in ops]
+        m = [self.vev(op, mode=mode, **hot) for op in ops]
     m = 4.0*np.real(m).reshape(len(imps), len(sites) + 1)
-    rhos = [self.get_rdm(i=self.phys_index[i], mode=mode) for i in imps]
+    rhos = [self.get_rdm(i=self.phys_index[i], mode=mode, **hot)
+            for i in imps]
     return list(m[:, 0]), list(m[:, 1:]), rhos
 
 
@@ -128,7 +137,7 @@ def _schmidt(rho):
     return np.sqrt(np.clip(lam, 0.0, None))
 
 
-def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
+def kondo_screening(self, imp=None, bath=None, mode="DMRG", T=0.0):
     """Return a dict with M_imp, M_env, M_n, schmidt (descending) and rho
     (the normalized single-occupancy block, modes ordered level by level,
     up then down).
@@ -144,7 +153,13 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     On a Mixed_Spin_Fermion_Chain imp can be a spin location or a list of
     them (by default every one of them), and the bath every other location.
     rho is then the density matrix of the spin, and for a list schmidt[l]
-    and rho[l] are those of each spin."""
+    and rho[l] are those of each spin.
+
+    At a temperature T > 0 every number is the thermal average, and schmidt
+    holds the square roots of the eigenvalues of rho, which are no longer
+    the Schmidt coefficients of one state. M_env + M_imp is then
+    4<Sz_imp Sz_tot>, not 0 in zero field: the moment left unscreened."""
+    hot = thermal_kwargs(T, "get_kondo_screening")
     if imp is None:
         imp = default_impurity(self)
         imp = imp[0] if len(imp) == 1 else imp
@@ -158,13 +173,13 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
     channels = bath if np.ndim(bath[0]) > 0 else None
     sites = [i for c in bath for i in c] if channels is not None else list(bath)
     moments = local_moments(self, imps, "get_kondo_screening")
-    vev = lambda op: self.vev(op, mode=mode)
+    vev = lambda op: self.vev(op, mode=mode, **hot)
     rotate = original_orbitals(self, imps, "get_kondo_screening")
     # In the site basis P^up - P^dn = 2 Sz_imp gives M_n = 4<Sz_imp Sz_n>,
     # terms on two sites, so one sweep of the state gives every M_n. None
     # where the sweep does not serve (ED, v2, julia_live)
     swept = None
-    if rotate is None and not moments:
+    if rotate is None and not moments and not hot:
         from .correlator import sweep_vevs
         swept = sweep_vevs(self, [self.Sz[i]*self.Sz[j] for i in imps
                                   for j in sites], mode=mode)
@@ -175,7 +190,7 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
         swept = 4.0*np.real(swept).reshape(len(imps), len(sites))
     mimp, mn = [], []
     if moments:
-        mimp, mn, rho = _moment_screening(self, imps, sites, mode)
+        mimp, mn, rho = _moment_screening(self, imps, sites, mode, hot)
     for l, i in enumerate([] if moments else imps):
         pup = self.Nup[i] - self.Nup[i]*self.Ndn[i] # P^up
         pdn = self.Ndn[i] - self.Nup[i]*self.Ndn[i] # P^dn
@@ -195,9 +210,9 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
             schmidt, rho = schmidt[0], rho[0]
         return {"M_imp": mimp, "M_env": menv, "M_n": mn,
                 "schmidt": schmidt, "rho": rho}
-    rho = single_occupancy_block(self, imps, mode=mode)
+    rho = single_occupancy_block(self, imps, mode=mode, T=T)
     w = np.real(np.trace(rho))
-    n = _impurity_charge_frozen(self, imps, mode)
+    n = _impurity_charge_frozen(self, imps, mode, hot)
     if n is not None: # exactly no single occupancy, w is rounding noise
         warnings.warn("get_kondo_screening: H moves no charge on or off the "
             "impurity orbitals %s and the state holds %d electrons there, so "
@@ -216,7 +231,7 @@ def kondo_screening(self, imp=None, bath=None, mode="DMRG"):
             "schmidt": schmidt, "rho": rho}
 
 
-def _impurity_charge_frozen(self, imps, mode):
+def _impurity_charge_frozen(self, imps, mode, hot={}):
     """The number of electrons on the impurity orbitals imps when H
     conserves it and the state holds a single value other than one, else
     None. H conserves it when no term of H changes the charge Nf of the
@@ -246,15 +261,15 @@ def _impurity_charge_frozen(self, imps, mode):
                 q += c[0]
         if q != 0:
             return None
-    n1 = np.real(self.vev(nimp, mode=mode))
-    n2 = np.real(self.vev(nimp*nimp, mode=mode))
+    n1 = np.real(self.vev(nimp, mode=mode, **hot))
+    n2 = np.real(self.vev(nimp*nimp, mode=mode, **hot))
     n = int(np.rint(n1))
     if n2 - n1**2 > CHARGE_VARIANCE_TOL or n == 1:
         return None # one electron, or a state that mixes the charges
     return n
 
 
-def single_occupancy_block(self, imps, mode="DMRG"):
+def single_occupancy_block(self, imps, mode="DMRG", T=0.0):
     """<a|rho_imp|b> on the states with one electron on the impurity
     orbitals imps, modes ordered level by level, up then down. In a
     conserved sector an entry that changes a conserved charge (c^dag_dn
@@ -274,24 +289,26 @@ def single_occupancy_block(self, imps, mode="DMRG"):
                 if k != a and k != b:
                     op = op - op*nm[k] # times (1 - n_k)
             ops.append(op)
-    return np.array(sector_vevs(self, ops, mode=mode),
+    hot = thermal_kwargs(T, "get_kondo_screening")
+    return np.array(sector_vevs(self, ops, mode=mode, **hot),
                     dtype=complex).reshape(m, m)
 
 
 class KondoScreeningMixin():
     """get_kondo_screening for a chain with spinful orbitals, and for the
     local moments of a mixed chain"""
-    def get_kondo_screening(self, imp=None, bath=None, mode="DMRG"):
+    def get_kondo_screening(self, imp=None, bath=None, mode="DMRG", T=0.0):
         """Screening diagnostics of the impurity orbital imp in the ground
-        state: M_imp, M_env, M_n, Schmidt coefficients. See
-        kondoscreening.py"""
-        return kondo_screening(self, imp=imp, bath=bath, mode=mode)
+        state, or at a temperature T: M_imp, M_env, M_n, Schmidt
+        coefficients. See kondoscreening.py"""
+        return kondo_screening(self, imp=imp, bath=bath, mode=mode, T=T)
     def get_kondo_cloud(self, imp=None, lead=None, a=0.9, connected=False,
-                        mode="DMRG", sum_rule_tol=1e-3):
+                        mode="DMRG", sum_rule_tol=1e-3, T=0.0):
         """Integrated spin correlation Sigma(x) and screening length xi_a
         of the impurity orbital imp along a real-space lead
-        (arXiv:0906.2933). See kondocloud.py"""
+        (arXiv:0906.2933), in the ground state or at a temperature T. See
+        kondocloud.py"""
         from .kondocloud import kondo_cloud
         return kondo_cloud(self, imp=imp, lead=lead, a=a,
                            connected=connected, mode=mode,
-                           sum_rule_tol=sum_rule_tol)
+                           sum_rule_tol=sum_rule_tol, T=T)

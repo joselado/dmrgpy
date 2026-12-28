@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, ysr
+from dmrgpy import cppext, kondocloud, ysr
 from dmrgpy.ysrtk import metalnrg
 
 from test_audit_2026_12_27_nrg import curves, level_chain, resonant_level
@@ -267,3 +267,56 @@ def test_the_ringing_of_finite_chains_is_in_the_error():
     err = np.max(np.abs(curves(r) - resonant_level(0.3, 0.1, Ts)))
     assert err > 0.03 # what the estimate has to see
     assert np.max(r["mesh_error"]["C_imp"]) > err/2.5
+
+
+@pytest.mark.parametrize("version, mode", [("python", "ED"),
+                                           ("python", "DMRG"), (3, "DMRG")])
+def test_the_cloud_at_a_temperature_of_free_fermions(version, mode):
+    """The spin correlations of a level at U = 0 in a field, on a lead with
+    complex hoppings, by Wick's theorem at a temperature"""
+    _skip(version)
+    L, T, B, ed, G = 3, 0.3, 0.1, -0.2, 0.5 # no state is cut at maxm = 60
+    fc = kondocloud.anderson_lead(L, ed=ed, U=0.0, Gamma=G, B=B,
+                                  itensor_version=version)
+    fc.maxm, fc.cutoff = 60, 1e-12
+    h = np.diag([ed] + [0.0]*(L - 1)).astype(complex)
+    H = ed*(fc.Nup[0] + fc.Ndn[0]) + B*fc.Sz[0]
+    for i in range(L - 1):
+        t = -(np.sqrt(G) if i == 0 else 1.0)*np.exp(0.7j*(-1)**i)
+        h[i, i+1], h[i+1, i] = t, np.conj(t)
+        H = H + t*(fc.Cdagup[i]*fc.Cup[i+1] + fc.Cdagdn[i]*fc.Cdn[i+1])
+        H = H + np.conj(t)*(fc.Cdagup[i+1]*fc.Cup[i]
+                            + fc.Cdagdn[i+1]*fc.Cdn[i])
+    fc.set_hamiltonian(H)
+    g = [] # <c^dag_i c_j> of each spin
+    for s in (0.5, -0.5):
+        e, v = np.linalg.eigh(h + np.diag([s*B] + [0.0]*(L - 1)))
+        g.append((v.conj()/(1.0 + np.exp(e/T))) @ v.T)
+    pair = lambda a, b: np.real(a[0]*(np.eye(L) - b.T)[0]) # <a^+ b b^+ a>
+    m = 0.5*np.real(np.diag(g[0]) - np.diag(g[1]))
+    zz = m[0]*m + 0.25*(pair(g[0], g[0]) + pair(g[1], g[1]))
+    dot = zz + 0.5*(pair(g[0], g[1]) + pair(g[1], g[0]))
+    r = fc.get_kondo_cloud(T=T, mode=mode)
+    tol = 1e-10 if mode == "ED" else 2e-5 # the anneal of the thermal state
+    assert np.allclose(r["SdSi"], dot[1:], atol=tol)
+    assert r["SdSd"] == pytest.approx(dot[0], abs=tol)
+    s = fc.get_kondo_screening(T=T, mode=mode)
+    assert np.allclose(s["M_n"], 4*zz[1:], atol=4*tol)
+    assert s["M_imp"] == pytest.approx(4*zz[0], abs=4*tol)
+
+
+def test_the_cloud_at_a_temperature_of_a_local_moment():
+    """A spin 1 with an easy plane on a Wilson chain, against dense matrices"""
+    T = 0.15
+    fc = ysr.kondo_chain(2, J=0.6, S="1", Dz=0.1, Lambda=2.5,
+                         itensor_version="python")
+    fc.maxm, fc.cutoff = 60, 1e-12
+    E, rotated = _dense_states(fc)
+    p = np.exp(-(E - E[0])/T)
+    p /= np.sum(p)
+    r = fc.get_kondo_cloud(T=T)
+    imps = fc.impurity
+    ref = [np.real(p @ np.diag(rotated(kondocloud._dot(fc, imps, i))))
+           for i in fc.channels[0] if i not in imps]
+    assert np.allclose(r["SdSi"], ref, atol=1e-5) and abs(ref[0]) > 0.05
+    assert r["sum_rule"] > 0.05 # the moment is not screened at this T
