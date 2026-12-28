@@ -168,9 +168,10 @@ def test_full_spin_correlator_in_a_sector():
     three components are equal"""
     c = spinchain.Spin_Chain(["S=1/2"]*4, itensor_version="python")
     c.set_hamiltonian(sum(c.SS(i, i+1) for i in range(3)))
-    exact = c.get_full_SS_correlator(i=0, j=2, delta=0.2, submode="ED")[1]
+    kw = dict(i=0, j=2, delta=0.2, mode="ED", submode="ED")
+    exact = c.get_full_SS_correlator(**kw)[1]
     c.set_conserved_sector(Sz=0)
-    es, got = c.get_full_SS_correlator(i=0, j=2, delta=0.2, submode="ED")
+    es, got = c.get_full_SS_correlator(**kw)
     zz = c.get_dynamical_correlator(name=(c.Sz[0], c.Sz[2]), es=es,
                                     delta=0.2, mode="ED", submode="ED")[1]
     assert np.max(np.abs(exact)) > 1e-2
