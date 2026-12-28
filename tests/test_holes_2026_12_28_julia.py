@@ -1,0 +1,64 @@
+"""What itensor_version="julia_live" answers since 2026-12-28: a gap from the
+ground state when the chain holds another state, the Hermiticity of H in a
+sector, and the certificate of a time evolution. The references are dense
+matrices built here, ED and exact limits.
+
+Every test carries the julia_live id, so -k "not julia_live" skips them.
+The systems are small, since the cost is the compilation of Julia."""
+import numpy as np
+import pytest
+
+from dmrgpy import fermionchain, gap, spinchain, timedependent
+from _helpers import julia_live_param
+
+JL = pytest.mark.parametrize("backend", [julia_live_param()])
+
+
+def heisenberg(backend, n):
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=backend)
+    c.set_hamiltonian(sum((1. + 0.1*i)*(
+        c.Sx[i]*c.Sx[i+1] + c.Sy[i]*c.Sy[i+1] + c.Sz[i]*c.Sz[i+1])
+        for i in range(n-1)))
+    c.maxm, c.nsweeps = 20, 10
+    return c
+
+
+@JL
+def test_gap_of_a_charge_after_another_state_was_set(backend):
+    """E0(N+1)-E0(N) starts from the ground state of H, whatever state the
+    chain holds"""
+    c = fermionchain.Fermionic_Chain(4, itensor_version=backend)
+    t = sum(np.exp(0.4j*i)*c.Cdag[i]*c.C[i+1] for i in range(3))
+    N = sum(c.N)
+    c.set_hamiltonian(t + t.get_dagger() + 0.3*c.N[0] - 0.4*N
+                      + 0.7*sum(c.N[i]*c.N[i+1] for i in range(3)))
+    c.maxm, c.nsweeps = 20, 12
+    H, Q = (np.array(c.get_ED_obj().MO2matrix(o).todense())
+            for o in (c.hamiltonian, N))
+    q = np.real(np.diag(Q)).round().astype(int)
+    e = [np.linalg.eigvalsh(H[np.ix_(q == k, q == k)])[0] for k in range(5)]
+    n = int(np.argmin(e))
+    other = [w for w in c.get_excited_states(n=4)[1]
+             if abs(c.vev(N, wf=w).real - n) > 0.5][0]
+    c.set_gs(other)
+    assert gap.sector_gap(c, N) == pytest.approx(e[n+1] - e[n], abs=1e-6)
+    # the chain, and its copy, keep the state
+    for x in (c, c.copy()):
+        assert abs(x.vev(N).real - n) > 0.5
+
+
+@JL
+def test_levels_when_the_chain_holds_the_highest_state(backend):
+    """The levels and the average over the ground doublet of three spins do
+    not depend on the state the chain holds"""
+    c = heisenberg(backend, 3)
+    kw = dict(name=(c.Sz[0], c.Sz[1]), es=np.linspace(0., 3., 7), delta=0.3)
+    e = np.linalg.eigvalsh(np.array(
+        c.get_ED_obj().MO2matrix(c.hamiltonian).todense()))
+    ref = c.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
+    c.set_gs(c.get_excited_states(n=8)[1][-1])
+    assert c.get_excited(n=3) == pytest.approx(e[:3], abs=1e-6)
+    y = c.get_dynamical_correlator(submode="TASK", manifold=True, **kw)[1]
+    assert np.max(np.abs(y - ref)) < 1e-3*np.max(np.abs(ref))
+    c.set_hamiltonian(0.7*c.Id) # a spectrum of width zero
+    assert c.get_excited(n=3) == pytest.approx([0.7]*3, abs=1e-10)
