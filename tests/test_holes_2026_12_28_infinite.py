@@ -205,6 +205,27 @@ def test_order_with_a_period_of_two_cells(version, wave):
              for i in (0, 1)], axis=0), abs=1e-3)
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+def test_operator_on_a_superposition_of_translates(version):
+    """1 + 0.7 n on every site of a charge density wave, whose two states need
+    up to maxm directions each, against the cell of two sites."""
+    t = 0.7 * np.exp(0.9j)
+    terms = [(t, [("Cdag", 0), ("C", 1)]), (np.conj(t), [("Cdag", 1), ("C", 0)]),
+             (4.0, [("N", 0), ("N", 1)]), (-4.0, [("N", 0)])]
+    out = []
+    for n in (1, 2):
+        ic, P = _chain([0] * n, _repeat(terms, n), version, 6), 1
+        for i in range(n):
+            P = P * (ic.get_operator("Id", i) + 0.7 * ic.get_operator("N", i))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            new = ic.apply_operator(P)
+            out.append([new.eta**(1 / n)] + [np.mean([
+                new.correlator(a, i, b, r) for i in range(n)])
+                for a, b, r in (("Cdag", "C", 1), ("N", "N", 1), ("N", "N", 2))])
+    assert out[0] == pytest.approx(out[1], abs=1e-5)
+
+
 def test_longer_cell_is_tried_only_once(monkeypatch):
     """A metal at an incommensurate filling does not converge on any cell. The
     longer cells doubled without an end, up to 256 sites."""
@@ -353,3 +374,18 @@ def test_sum_of_two_loose_solves_is_one_state(version):
     a.etol = b.etol = 1e-5
     assert a.summps(b).get_bond_entropy() == pytest.approx(
         a.get_bond_entropy(), abs=1e-4)
+
+
+def test_maxdim_of_an_operator_that_leaves_two_states():
+    """Sz^2 on a spin-1 chain between the AKLT and the Heisenberg point leaves
+    two Neel states with three directions each. `maxdim` holds for each one, and
+    a cut that is too strong is refused as in any other state."""
+    terms = [(1.0, [(a, 0), (a, 1)]) for a in ("Sx", "Sy", "Sz")]
+    terms += [(0.2, [(a, 0), (a, 1), (b, 0), (b, 1)])
+              for a in ("Sx", "Sy", "Sz") for b in ("Sx", "Sy", "Sz")]
+    ic = _chain([3], terms, "python", 12, "idmrg")
+    P = ic.get_operator("Sz", 0) * ic.get_operator("Sz", 0)
+    neel = ic.apply_operator(P, maxdim=3)
+    assert np.sum(neel.get_entanglement_spectrum() > 1e-14) == 6
+    with pytest.raises(RuntimeError):
+        ic.apply_operator(P, maxdim=2)

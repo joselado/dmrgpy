@@ -2790,7 +2790,9 @@ class Infinite_Many_Body_Chain:
         gs_method="vumps" (Chain::vumps_apply_mpo), on the grouped cell of
         any n_uc and any reach of the couplings. itensor_version=3 with
         gs_method="idmrg" runs the kernels of "python" on its own cell.
-        `cutoff`/`maxdim` default to this chain's own `cutoff`/`maxm`; an operator whose MPO bond dimension is above
+        `cutoff`/`maxdim` default to this chain's own `cutoff`/`maxm` (to the
+        bond dimension of the stored state, when it is a superposition of
+        translates); an operator whose MPO bond dimension is above
         1 (a two-site gate) grows the bond dimension by that factor, and
         truncating it back to a `maxdim` that discards more than about
         1e-4 of weight raises RuntimeError (the gauge fixing cannot hold
@@ -2808,9 +2810,14 @@ class Infinite_Many_Body_Chain:
         W_bulk, opnorm = self._cell_operator_mpo(op, result)
         if cutoff is None:
             cutoff = self.cutoff
+        ordered, asked = self._state_branches("apply_operator"), maxdim
         if maxdim is None:
-            maxdim = self.maxm
-        if len(self._state_branches("apply_operator")) > 1:
+            # Every state of a cycle has its own block, and between two sites of
+            # a longer cell the solve holds more than maxm directions.
+            parts, maxdim = self._state_parts("apply_operator"), self.maxm
+            if len(ordered[0][1].tensors) > len(parts[0][1].tensors):
+                maxdim = max([maxdim] + [p[1].dim for p in parts])
+        if len(ordered) > 1:
             parts, eta = self._apply_to_parts(W_bulk, opnorm, cutoff, maxdim)
             new = self._joined_state(parts)
             new.eta = eta
@@ -2824,7 +2831,12 @@ class Infinite_Many_Body_Chain:
         if parts is not None:
             new = self._joined_state(parts)
             new.eta = eta
-            return self._derived_chain(new, "apply_operator", parts)
+            chain = self._derived_chain(new, "apply_operator", parts)
+            if max(p[1].dim for p in parts) > maxdim: # nothing was cut yet
+                chain = chain.apply_operator(self.get_operator("Id", 0),
+                                             cutoff=cutoff, maxdim=asked)
+                chain.eta = eta
+            return chain
         norm_w, norm_self = self._cell_norm(result, W_bulk, opnorm)
         eta = norm_w / norm_self
         W_bulk[0] = ITensor(W_bulk[0].inds, W_bulk[0].array / np.sqrt(norm_w))
