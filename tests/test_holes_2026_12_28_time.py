@@ -74,3 +74,20 @@ def test_a_loss_that_takes_the_state_away(version):
         psi = psi/np.linalg.norm(psi)
     assert np.max(np.abs(out - np.array(ref))) < 1e-4
     assert info["converged"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_several_operators_of_a_biorthogonal_evolution(version):
+    c, h = _spins(version)
+    ops = [c.Sz[1], c.Sx[0]*c.Sx[1] + .2j*c.Sz[2], c.Sx[3]]
+    c.set_hamiltonian(h + .5*c.Sz[0] + .3*c.Sx[1])
+    wf = c.get_gs()
+    h1 = h + .4j*c.Sz[0] - .2*c.Sz[3]
+    c.set_hamiltonian(h1)
+    ts, out = c.evolve_and_measure_biorthogonal(ops, wf, nt=9, dt=.1)
+    m0, m1, *mops = _dense(c, h + .5*c.Sz[0] + .3*c.Sx[1], h1, *ops)
+    psi = np.linalg.eigh(m0)[1][:, 0]
+    for t, x in zip(ts, out):
+        right, left = expm(-1j*t*m1) @ psi, expm(-1j*t*m1.conj().T) @ psi
+        exact = [np.vdot(left, O @ right)/np.vdot(left, right) for O in mops]
+        assert np.max(np.abs(x - np.array(exact))) < 1e-5

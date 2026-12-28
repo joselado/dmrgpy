@@ -144,6 +144,7 @@ sc.set_hamiltonian(h1 + 0.3j*sc.Sz[0])     # non-Hermitian H1
                                                    nt=100, dt=0.05, info=True)
 ```
 
+A list of operators is measured along one evolution, with one column each.
 The overlap $\langle L(t)|R(t)\rangle$ is conserved by the exact
 evolution, so its drift `info["eps"]` checks the truncation, and the
 method warns when it is large; then raise `sc.maxm` or lower `sc.cutoff`.

@@ -141,12 +141,14 @@ def blind(keys, target, tol, cutoff, bras=None, observable=None):
     changes the charge, or <bra|psi> with a bra of another charge, is
     linear in it: 100 percent off for a weak kick (1 - 2i eps S^x)|GS> with
     eps = 8e-6. bras are the MPS the state is overlapped with, each to have
-    the same charge up to tol, and observable an MPO, to conserve it. With
-    neither the answer is no."""
+    the same charge up to tol, and observable an MPO or a list of them, to
+    conserve it. With neither the answer is no."""
     if bras is None and observable is None:
         return False
-    if observable is not None and block_operator(observable, keys) is None:
-        return False
+    if observable is not None:
+        if not isinstance(observable, list): observable = [observable]
+        if any(block_operator(x, keys) is None for x in observable):
+            return False
     from .tdvp import _gauge_center
     for bra in bras or ():
         bra = bra.copy()
