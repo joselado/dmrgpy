@@ -313,3 +313,16 @@ def test_one_member_of_a_triplet(version, order):
     ref = [2*np.pi*(np.sum(w*(theta(x - e + e[k]) + theta(-x - e + e[k])))
                     + 4*0.2**2) for x in EV]
     assert ed == pytest.approx(np.array(ref), rel=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["ED", "DMRG"])
+def test_spectral_function_between_the_two_spins(mode):
+    """A_ij of c_up and c_down^dagger is zero when S^z is conserved, on the
+    axis of A_ii"""
+    c = _dimer(3, 0)
+    kw = dict(es=ES, delta=0.2, mode=mode)
+    x, y = c.get_spectral_function(i=0, j=1, **kw)
+    assert np.max(np.abs(y)) < 1e-10 and np.allclose(x, ES)
+    _, y, info = c.get_spectral_function(i=0, j=1, return_poles=True, **kw)
+    assert info["mu"] == pytest.approx(
+        c.get_spectral_function(i=0, return_poles=True, **kw)[2]["mu"])
