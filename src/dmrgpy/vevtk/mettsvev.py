@@ -1191,19 +1191,23 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         see imaginarytime.metts_plan: TDVP at high T, the implicit steps
         below T of about 0.12 in units of the largest coupling.
     basis_ops: the names of the one-site operators whose eigenstates the
-        collapse alternates between (default ("Sz", "Sx")). In a conserved
-        sector the average is the canonical one and the collapse draws its
-        own bases (mettssector.py), so basis_ops= is refused there; it runs
-        on "python" and v3, for spins, fermions and bosons.
+        collapse alternates between (default ("Sz", "Sx") on spins). In a
+        conserved sector the average is the canonical one and the collapse
+        draws its own bases (mettssector.py), so basis_ops= is refused there;
+        it runs on "python" and v3, for spins, fermions and bosons. Fermions,
+        bosons and clock sites take that collapse by default outside of a
+        sector too.
     Returns (mean, stderr) for a single Op, or a list of (mean, stderr)
     pairs -- one per operator, same order as given -- for a list/tuple of
     Ops. See pyitensor.metts.metts_thermal_average's own docstring for
     the stderr's (Markov-correlated, so optimistic) meaning; in a conserved
     sector it counts the correlation of the samples (mettssector.errors_of).
     """
-    sector = bool(getattr(MB, "conserved_sector", None))
+    from . import mettssector
+    # whether the samples take the random bases of mettssector.py
+    sector = bool(getattr(MB, "conserved_sector", None)) or \
+        mettssector.own_collapse(MB, basis_ops)
     if sector:
-        from . import mettssector
         mettssector.check(MB, basis_ops, "metts_vev")
     if basis_ops is None: basis_ops = ("Sz", "Sx")
     if MB.itensor_version not in ("python", 3, "julia_live"):
@@ -1239,6 +1243,8 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
     ops = [Op] if single else list(Op)
     if not ops:
         raise ValueError("metts_vev: Op list/tuple must be non-empty")
+    from ..multioperator import obj2MO
+    ops = [obj2MO(symbolic(op)) for op in ops]
     # Every backend's metts_vev wants a concrete integer seed (no
     # equivalent of Python's seed=None "fresh entropy" convention), so
     # draw one here when the caller didn't pin one -- keeps the
@@ -1247,12 +1253,10 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
     seed_arg = seed if seed is not None else random.getrandbits(63)
     from ..imaginarytime import (metts_plan, metts_step,
                                  session_plan_kwargs)
-    from ..multioperator import obj2MO
     dbeta_half_step = metts_step(MB, dbeta_half_step)
     plan = metts_plan(MB, T, itime, itime_options, dbeta_half_step)
     if sector:
         from .. import sectorpair
-        ops = [symbolic(obj2MO(op)) for op in ops]
         # as at T=0 and on ED
         sectorpair.require_conserved(MB, ops, "metts_vev: the operator")
         means, stderrs = mettssector.sample(
@@ -1271,7 +1275,7 @@ def metts_vev(MB, Op, T, nsamples=200, nwarmup=20, dbeta_half_step=None,
         if single:
             return means[0], stderrs[0]
         return list(zip(means, stderrs))
-    terms_ops = [symbolic(op).to_terms() for op in ops]
+    terms_ops = [op.to_terms() for op in ops]
     kwargs = dict(gse_order=expansion_order(MB),
                   **session_plan_kwargs(MB, plan))
     from . import mettsjobs

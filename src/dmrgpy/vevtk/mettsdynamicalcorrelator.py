@@ -88,9 +88,11 @@ def metts_dynamical_correlator(MB, name, T, nt=200, dt=0.1, nsamples=100,
     see MB.metts_vev()'s own docstring for the same Markov-correlation
     caveat on what that stderr does and doesn't capture.
     """
-    sector = bool(getattr(MB, "conserved_sector", None))
+    from . import mettssector
+    # whether the samples take the random bases of mettssector.py
+    sector = bool(getattr(MB, "conserved_sector", None)) or \
+        mettssector.own_collapse(MB, basis_ops)
     if sector:
-        from . import mettssector
         mettssector.check(MB, basis_ops, "metts_dynamical_correlator")
         from ..sectorpair import hermitian_beyond
         if not hermitian_beyond(MB):

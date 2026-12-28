@@ -6020,11 +6020,13 @@ $i-1$ is up: the product states are connected, but the samples mix
 slowly, with an error bar that does not show it. This test is
 sufficient and not necessary, so it can refuse a basis that would work.
 The error message names a basis that mixes every site, such as
-`("Sz","Sx")`. On a fermion chain METTS raises for every basis, since $H$
+`("Sz","Sx")`. On a fermion chain METTS raises for every given basis, since $H$
 conserves the fermion parity and no Hermitian operator of one fermion site
-changes it. So there a fermion model is sampled as a spin chain through the
-Jordan-Wigner transformation, or in a conserved sector, whose collapse is
-another one (`vevtk/mettssector.py`). A boson chain with
+changes it. With no `basis_ops=`, fermion, boson and clock chains on v3 and
+`"python"` take the collapse of a conserved sector (`vevtk/mettssector.py`,
+`own_collapse`) with one charge for every state: blocks of neighbouring sites
+are measured in random bases of all their Jordan-Wigner states, so the parity
+changes from sample to sample. A boson chain with
 a pair term $AA+A^\dagger A^\dagger$ keeps the parity $(-1)^N$, and `N`
 keeps it on each site, so `basis_ops=("N",)` is refused there. The
 quadrature `X`, $X=A+A^\dagger$, changes the boson number, so

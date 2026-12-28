@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from dmrgpy import bosonchain, spinchain, timedependent
+from dmrgpy import bosonchain, fermionchain, spinchain, timedependent
 
 VERSIONS = [3, "python"]
 
@@ -74,6 +74,44 @@ def test_a_loss_that_takes_the_state_away(version):
         psi = psi/np.linalg.norm(psi)
     assert np.max(np.abs(out - np.array(ref))) < 1e-4
     assert info["converged"]
+
+
+def _thermal_models(v, kind):
+    if kind == "fermions":  # with a flux and a pairing, so H is complex
+        c = fermionchain.Fermionic_Chain(4, itensor_version=v)
+        h = sum(np.exp(.4j)*c.Cdag[i]*c.C[i+1] + .3j*c.C[i]*c.C[i+1]
+                for i in range(3))
+        h = h + h.get_dagger() + sum(c.N[i]*c.N[i+1] for i in range(3)) \
+            - .8*c.N[0]
+        return c, h, [c.N[1], c.Cdag[2]*c.C[3], 1.], c.Cdag[2]
+    c = bosonchain.Bosonic_Chain(3, itensor_version=v)
+    h = sum(np.exp(.4j)*c.Adag[i]*c.A[i+1] for i in range(2))
+    h = h + h.get_dagger() + sum(c.N[i]*c.N[i] - 1.5*c.N[i] for i in range(3))
+    return c, h, [c.N[1], c.Adag[0]*c.A[1], 1.], c.Adag[1]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("kind", ["fermions", "bosons"])
+def test_metts_of_fermions_and_bosons(version, kind):
+    """The grand canonical average, with no basis_ops="""
+    T = 1.
+    c, h, ops, B = _thermal_models(version, kind)
+    c.set_hamiltonian(h)
+    out = c.metts_vev([c.toMPO(ops[0])] + ops[1:], T=T, nsamples=150,
+                      nwarmup=5, seed=3)
+    e, u = np.linalg.eigh(_dense(c, h)[0])
+    p = np.exp(-(e - e[0])/T)
+    rho = (u*(p/np.sum(p))) @ u.conj().T
+    for (mean, err), O in zip(out[:2], _dense(c, *ops[:2])):
+        assert err < .06 and abs(mean - np.trace(rho @ O)) < 4*err + .01
+    assert abs(out[2][0] - 1.) < 1e-10
+    ts, C, err = c.metts_dynamical_correlator((B.get_dagger(), B), T, nt=4,
+                                              dt=.2, nsamples=60, nwarmup=5,
+                                              seed=3)
+    mb, mh = _dense(c, B, h)
+    U = expm(-1j*ts[-1]*mh)
+    exact = np.trace(rho @ U.conj().T @ mb.conj().T @ U @ mb)
+    assert abs(C[-1] - exact) < 4*err[-1] + .01 and err[-1] < .3
 
 
 @pytest.mark.parametrize("version", VERSIONS)
