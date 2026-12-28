@@ -103,6 +103,24 @@ def test_n_gs_averages_the_degenerate_manifold_like_ed():
     assert np.allclose(again, one, rtol=0., atol=1e-9)
 
 
+def test_a_degenerate_level_warns_unless_it_is_one_multiplet():
+    """At the crossing one state gives another dI/dV than the average of ED.
+    The members of one spin multiplet, here S=1/2 and S=2, all give the
+    average."""
+    eVs = np.array([-7e-3, -1e-3, 0.0, 1e-3, 5e-3])
+    kw = dict(site=0, T=0.0, order=3, Jrho_s=-0.05, U=0.3)
+    with pytest.warns(RuntimeWarning, match="get_gs_degeneracy"):
+        crossing_chain("python").get_kondo_spectrum(eVs, mode="DMRG", **kw)
+    for n, J in ((3, 4e-3), (4, -4e-3)):
+        sc = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+        sc.set_hamiltonian(J*sum(sc.SS(i, i+1) for i in range(n-1)))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            _, one = sc.get_kondo_spectrum(eVs, mode="DMRG", **kw)
+        _, ed = sc.get_kondo_spectrum(eVs, mode="ED", **kw)
+        assert np.max(np.abs(one - ed)) < 1e-6*np.max(ed)
+
+
 def test_n_gs_averages_the_two_time_kondo_term_too(monkeypatch):
     """order=3: the third-order Kondo term, a three-point function of the
     ground state, is linear in its density matrix as well, so n_gs=2 must

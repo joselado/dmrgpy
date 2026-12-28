@@ -236,6 +236,10 @@ class TaskKondoSpectrum():
         self.p = np.zeros(self.dim)
         self.p[0] = 1.
         self.Sx, self.Sy, self.Sz = mats
+        # states of the ground level that the average does not hold
+        self.left_out = 0 if self.T > 0. or self.excited else max(0, int(
+            np.sum(connected_to_ground_state(mats) & (e == 0.))) - n_gs)
+        self.n_gs = n_gs
         if self.T > 0. and not self.excited:
             self._check_cold(mats, n_gs)
             self._check_hidden(n_gs)
@@ -272,6 +276,34 @@ class TaskKondoSpectrum():
         size = np.abs(e[rows])
         self.unresolved = e[rows[(size > window) & ((size <= sigma) | member)]]
         e[rows[size <= window]] = 0.
+
+    def warn_left_out(self, stacklevel=5):
+        """Warn at T=0 when the spin of the site connects the ground state to
+        more degenerate states than n_gs averages over. The states of one spin
+        multiplet all give the same dI/dV with an unpolarized tip, so a level
+        that is one multiplet does not warn."""
+        if not self.left_out or self._one_multiplet(): return
+        import warnings
+        warnings.warn(
+            "get_kondo_spectrum(submode=\"TASK\"): the ground level holds at "
+            "least %d degenerate states, and dI/dV is that of %d of them "
+            "(n_gs=%d). It can depend on which one the solver finds. Pass "
+            "n_gs= the number of states of the level (get_gs_degeneracy()) "
+            "for the average over it, as mode=\"ED\" takes it."
+            % (self.n_gs + self.left_out, self.n_gs, self.n_gs),
+            RuntimeWarning, stacklevel=stacklevel)
+
+    def _one_multiplet(self, tol=1e-3):
+        """Whether the ground level is the 2S+1 states of one total spin S.
+        The three components of one spin reach three partners at most, so of
+        a level with more than four states four are seen."""
+        c = self.chain
+        total = [sum(x for x in S if not isinstance(x, (int, float)))
+                 for S in (c.Sx, c.Sy, c.Sz)]
+        s2 = float(np.real(c.vev(sum(S*S for S in total))))
+        g = self.n_gs + self.left_out
+        if g >= 4: g = max(g, round(np.sqrt(4.*s2 + 1.)))
+        return abs(s2 - (g*g - 1)/4.) < tol # S(S+1) at 2S+1 = g
 
     def warn_unresolved(self, eVs, stacklevel=5):
         """Warn at T=0 when a bias lies below a pole that the solve cannot

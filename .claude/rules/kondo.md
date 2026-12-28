@@ -620,7 +620,9 @@ once for all biases, `twotime._kernel_table`).
 Since the 2026-09-24 audit: `mode="ED"` raises `TypeError` on any keyword
 it does not read (a misspelled `Jrho_s` used to remove the Kondo peak
 silently); `mode="DMRG"`'s T=0 is the single converged state unless `n_gs=`
-asks for the equal-weight manifold average, for which `set_gs` alone
+asks for the equal-weight manifold average (TASK warns when `n_gs` is below
+the level it finds, except on one spin multiplet, `warn_left_out`,
+`test_a_degenerate_level_warns_unless_it_is_one_multiplet`), for which `set_gs` alone
 suffices, since it hands each member to the session unswept on the next
 read (it used to push with `session.set_wavefunction`, which re-swept the
 member, 2026-09-24 second-pass findings 13 and 14); `n_gs>1` takes only the

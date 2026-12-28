@@ -288,6 +288,9 @@ class KondoSpectrumMixin():
               (a level crossing) is whichever member, or superposition
               of members, the random start reached, so the spectrum can
               land anywhere between those of the members themselves.
+              submode="TASK" warns when n_gs is smaller than the level it
+              finds, except on one spin multiplet, whose members give the
+              same spectrum; the other submodes do not check.
               With n_gs>1 every term (second order, third-order Kondo,
               potential) is averaged with equal weight over the states
               of get_excited_states(n=n_gs, purify=True), each set as
@@ -628,6 +631,7 @@ class KondoSpectrumMixin():
                                            emax=(np.max(np.abs(eV))
                                                  if len(eV) else None))
                     ks.warn_space()
+                    ks.warn_left_out()
                     # the poles the Krylov space has not converged are
                     # steps at energies that move with nkry
                     if len(eV):
