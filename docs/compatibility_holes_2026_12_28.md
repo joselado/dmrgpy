@@ -61,6 +61,8 @@ repaired, each with a test.
 
 - `gs_energy()` on v3 with the penalty written in `Cdag*C` and not in `N`: 0.2 to 0.7 off
   for six fermions at P = 1e6.
+- A penalty that is not diagonal, P(Sx_tot-m)^2, is 0.6 to 3 off on v3 at P = 1e6, also
+  before the night. It is not repaired, but it warns now.
 - `get_excited(n=3)` of the same H times 1e4: rounding made the small matrix look
   non-Hermitian, and the levels were 2 to 3 hoppings off. For a non-Hermitian chain under
   P = 1e6 the sixth level came in place of the third.

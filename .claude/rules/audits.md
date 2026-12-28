@@ -279,7 +279,10 @@ Left open on 2026-12-23, by part of the code:
 - **The night of 2026-12-28.**
   *Penalties*: one that is not diagonal, P(Sx_tot-m)^2 with P = 1e6, is 0.6 to 3 off on v3
   and 0.1 on `"python"`; `"python"` in a sector of 4 of 8 fermions with P = 1e6 on seven
-  sites is 4e-3 off; a non-Hermitian chain of 10 spins at P = 1e6 is 8.8 off, and
+  sites is 4e-3 off, since the free site stops the change of the charge across it (both
+  warned since the same night, `groundstate.penalty_certificate`; it is not in
+  `gs_energy_generalized` and the non-Hermitian routes, and J(Sx_tot)^2 in a weak field can
+  warn on a right energy); a non-Hermitian chain of 10 spins at P = 1e6 is 8.8 off, and
   electrons at Nf = 4 with free Sz 0.7 to 1.2, both warned; `nhfilter.py`, `nhpencil.py`,
   `blockdavidson.py` and NH-DMRG keep the old tie window (by reading); nothing was run above
   11 sites. `gs_energy_fluctuation` of non-Hermitian pairs is 1e-5 to 7e-4 from ED.

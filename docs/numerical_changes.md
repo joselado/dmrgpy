@@ -8375,6 +8375,9 @@ These raised and answer now.
   loss at a penalty of 100 was up to 2e-2 off in some chains.
 - v3 takes about twice the time of before at a large U (Hubbard, 8 sites, U=20: 1.6 s for
   0.85 s), and the same up to U=8.
+- `gs_energy` under a penalty P(Q-q)^2 warns when its own check, in the units of the other
+  terms, fails. P(Sx_tot-m)^2 at P=1e6 was 0.6 to 3 off on v3, silent. The number is still
+  wrong, and the warning advises a smaller P or `set_conserved_sector()`.
 - `get_heff` raises when the levels cannot tell the operators apart, as ED did. On DMRG it
   returned random couplings, 65, 21231 or -848 for the same call.
 - `dmrg_method="CBE"` for excited, generalized and non-Hermitian solves takes two-site
