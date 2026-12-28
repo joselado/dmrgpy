@@ -21,6 +21,11 @@ def get_dimension(spins):
 
 
 _NAMES = {"X":0,"Sx":0,"Y":1,"Sy":1,"Z":2,"Sz":2}
+_COMBINED = { # the other single-site names of the DMRG site types
+        "S+":lambda x,y,z: x+1j*y, "S-":lambda x,y,z: x-1j*y,
+        "Sp":lambda x,y,z: x+1j*y, "Sm":lambda x,y,z: x-1j*y,
+        "Sx2":lambda x,y,z: x@x, "Sy2":lambda x,y,z: y@y,
+        "Sz2":lambda x,y,z: z@z, "S2":lambda x,y,z: x@x+y@y+z@z}
 
 
 class Spin_chain(edchain.EDchain):
@@ -48,10 +53,14 @@ class Spin_chain(edchain.EDchain):
     return self._local[s]
   def local_operator(self,name,i):
     if name=="Id": return [[]]
-    if name not in _NAMES: return None
+    if name not in _NAMES and name not in _COMBINED: return None
     if not isinstance(i,(int,np.integer)) or not 0<=i<self.nspins:
       raise ValueError("the ED spin chain has no site %r" % (i,))
-    return [[(int(i),self._spin_matrices(i)[_NAMES[name]])]]
+    return [[(int(i),self._matrix(name,i))]]
+  def _matrix(self,name,i):
+    """The local matrix of a single-site name"""
+    if name in _NAMES: return self._spin_matrices(i)[_NAMES[name]]
+    return np.asarray(_COMBINED[name](*self._spin_matrices(i)))
   def _component(self,c,i):
     key = (c,i)
     if key not in self._full:
@@ -78,13 +87,15 @@ class Spin_chain(edchain.EDchain):
           # (submode="TD", via edtk/timedependent.py::evolution_DC)
           return edchain.edoperator_matrix(self,name)
       elif name in _NAMES: return self._component(_NAMES[name],i)
+      elif isinstance(name,str) and name in _COMBINED:
+          return self.full_from_local(self.local_operator(name,i))
       elif name=="Id": return self.get_identity()
       # a name this builder does not know, or a chain with no Hamiltonian
       # whose None reached this line, is refused by name
       elif isinstance(name,str):
           raise ValueError("the ED spin chain has no single-site "
-                  "operator named %r (it builds Sx, Sy, Sz and Id, also "
-                  "spelled X, Y and Z)" % (name,))
+                  "operator named %r (it builds Sx, Sy, Sz, S+, S-, Sx2, "
+                  "Sy2, Sz2, S2 and Id)" % (name,))
       else:
           raise TypeError("the ED spin chain cannot build an operator "
                   "from %r (%s): expected a MultiOperator, an EDOperator "

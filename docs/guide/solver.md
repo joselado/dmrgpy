@@ -134,4 +134,6 @@ same bond dimensions. `load_state` only returns the state. After
 - `wf.save(name)`: writes the state; `.npz` is added to the name.
 - `sc.save_state(wf, name)`: the same, called on the chain. Use it for a
   `mode="ED"` state, so that the file also records the sites.
-- `sc.load_state(name)`: reads the state on a chain with the same sites.
+- `sc.load_state(name)`: reads the state on a chain with the same sites. A
+  state of a conserved sector is also read by the chain without a sector, and
+  a chain with `mode="ED"` reads an MPS as an exact vector.

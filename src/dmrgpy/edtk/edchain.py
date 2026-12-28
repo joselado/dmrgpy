@@ -1,5 +1,7 @@
 from ..algebra import algebra
 from .. import multioperator
+from .. import entropy
+import copy
 import scipy.sparse as sparse
 import scipy.sparse.linalg as slg
 from .one2many import one2many
@@ -576,10 +578,11 @@ class EDchain():
         """The vector of the ED state wf in this object's basis.
 
         An ED State keeps the ED object it was solved on, and so its
-        conserved sector. A State of another sector is refused with
-        ValueError naming both, also when the two sectors have the same
-        dimension (Sz=+k and Sz=-k, Nf=k and Nf=n-k), where the vector
-        used to be read in the wrong basis with no error (2026-12-06 hole
+        conserved sector. A State of another sector is written on this
+        chain's space (_from_sector), and refused with ValueError naming
+        both when it has weight outside of it, also when the two sectors
+        have the same dimension (Sz=+k and Sz=-k, Nf=k and Nf=n-k), where
+        the vector used to be read in the wrong basis with no error (2026-12-06 hole
         hunt, edstate-3). The sectors are compared by value, never by
         object: set_hamiltonian() rebuilds the ED object, and a state of
         the same sector stays valid. A bare array has no sector and is
@@ -587,12 +590,6 @@ class EDchain():
         if isinstance(wf,State):
             mine = getattr(self,"conserved_sector",None)
             its = getattr(wf.MBO,"conserved_sector",None)
-            if wf.MBO is not self and not _same_sector(mine,its):
-                raise ValueError("%s: the state was computed in the "
-                        "conserved sector %s and this chain is in %s, so "
-                        "its vector is in another basis. Measure it in its "
-                        "own sector, or compute it again in this one"
-                        % (what,_sector_label(its),_sector_label(mine)))
             here = getattr(self,"site_codes",None)
             there = getattr(wf.MBO,"site_codes",None)
             # a native spinful site (code 1) is two spinless ones (code 0)
@@ -604,6 +601,8 @@ class EDchain():
                         "sites %s and this chain has sites %s, so its vector "
                         "is in another basis" % (what,list(there),list(here)))
             v = wf.v
+            if wf.MBO is not self and not _same_sector(mine,its):
+                v = self._from_sector(v,wf.MBO,what)
         elif isinstance(wf,np.ndarray): v = wf
         else: raise TypeError("%s: an ED state must be an ED State or an "
                 "array, got %s" % (what,type(wf).__name__))
@@ -615,6 +614,31 @@ class EDchain():
                        _sector_label(getattr(self,"conserved_sector",None)),
                        dim))
         return v
+    def _from_sector(self,v,ed,what):
+        """The vector v of the sector of the ED object ed, a chain with the
+        same sites, in the space of this one. Weight outside the sector of
+        this chain is refused, as mpsinterop.SECTOR_IMPORT_TOL does for an
+        MPS"""
+        v = np.asarray(v).reshape(-1)
+        cols = getattr(ed,"_sector_cols",None)
+        if cols is not None and len(cols)==len(v): # on the full space
+            self.check_full_space()
+            full = np.zeros(self.full_dimension(),dtype=np.complex128)
+            full[cols] = v
+            v = full
+        mine = self._sector_cols
+        if mine is None or len(v)!=self.full_dimension(): return v
+        out = v[mine]
+        total = np.sum(np.abs(v)**2)
+        from ..mpsinterop import SECTOR_IMPORT_TOL
+        if total>0. and total-np.sum(np.abs(out)**2)>SECTOR_IMPORT_TOL*total:
+            raise ValueError("%s: the state, of the conserved sector %s, "
+                    "has weight outside the sector %s of this chain. "
+                    "Measure it in its own sector, or compute it again in "
+                    "this one"
+                    % (what,_sector_label(ed.conserved_sector),
+                       _sector_label(self.conserved_sector)))
+        return out
     def create_operator(self,a,i=None,name=None):
         """Create the different operators"""
         ns = self.localdim # local dimensions
@@ -855,9 +879,46 @@ class State():
         """The one-body density matrix, dmtk/densitymatrix.py"""
         from ..dmtk.densitymatrix import dm
         return dm(self,**kwargs)
+    def get_entropy(self,b=None):
+        """The entanglement entropy at the bond right of the site b, or its
+        mean over the bonds"""
+        if b is None:
+            return np.mean(entropy.all_bond_entropies(self.MBO,self))
+        return self.get_bond_entropy(b)
+    def get_bond_entropy(self,i,j=None):
+        """The entanglement entropy at the bond of two adjacent sites"""
+        return entropy.bond_entropy(self.MBO,self,i,i+1 if j is None else j)
+    def get_site_entropy(self,i):
+        """The entropy of a site with the rest"""
+        return entropy.site_entropy(self.MBO,self,i)
+    def get_pair_entropy(self,i,j):
+        """The entropy of two sites with the rest"""
+        return entropy.pair_entropy(self.MBO,self,i,j)
+    def get_mutual_information(self,i,j):
+        """The mutual information of two sites"""
+        return entropy.mutual_information(self.MBO,self,i,j)
+    def get_CFT_central_charge(self):
+        return entropy.central_charge(self)
+    def _on_full_space(self):
+        """The state of a conserved sector on the space of every sector,
+        where the C of the ED object act"""
+        if getattr(self.MBO,"_sector_cols",None) is None: return self
+        ed = copy.copy(self.MBO)
+        ed.set_conserved_sector(None)
+        return type(self)(ed.state_vector(self,"a state of a sector"),ed)
+    def get_correlation_matrix(self,**kwargs):
+        from .. import entanglement
+        wf = self._on_full_space()
+        return entanglement.get_correlation_matrix(wf.MBO,wf=wf,**kwargs)
+    def get_correlation_entropy_density(self,**kwargs):
+        from .. import entanglement
+        wf = self._on_full_space()
+        return entanglement.get_correlation_entropy_density(wf.MBO,
+                 wf=wf,**kwargs)
     def get_correlation_entropy(self,**kwargs):
         from .. import entanglement
-        return entanglement.get_correlation_entropy_from_wf(self,**kwargs)
+        return entanglement.get_correlation_entropy_from_wf(
+                 self._on_full_space(),**kwargs)
     def get_four_correlation_tensor(self,**kwargs):
         """ED has no MPS to sweep or fold, so only ctmode="explicit"
         applies. It is forced rather than defaulted -- but via kwargs, so a
@@ -885,9 +946,10 @@ class State():
         if type(a)==multioperator.MultiOperator or is_mpo(a):
             A = self.MBO.MO2matrix(a)  # get the matrix
         elif type(a)==EDOperator: # multioperator
-            if isinstance(a.MBO,EDchain): # refuse another sector's state
-                a.MBO.state_vector(self,"applyinverse")
             A = a.SO  # get the matrix
+            if isinstance(a.MBO,EDchain): # in the space of the operator
+                v = a.MBO.state_vector(self,"applyinverse")
+                return type(self)(algebra.applyinverse(A,v),a.MBO)
         else: raise TypeError("applyinverse takes a MultiOperator "
                 "or an EDOperator, got %s" % type(a).__name__)
         w = algebra.applyinverse(A,self.v)

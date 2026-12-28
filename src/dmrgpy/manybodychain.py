@@ -1644,20 +1644,26 @@ class Many_Body_Chain():
       """Run the calculation, dispatching through mode.py"""
       from .mode import run
       return run(self,**kwargs)
-  def get_bond_entropy(self,wf,i,j):
-      """Return the entanglement entropy of two sites"""
-      return entropy.bond_entropy(self,wf,i,j)
-  def get_site_entropy(self,wf,b):
-      """Return the entanglement entropy of a site"""
-      return entropy.site_entropy(self,wf,b)
+  def get_bond_entropy(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
+      """Return the entanglement entropy at the bond of the adjacent sites i
+      and j, in the state wf (default the ground state). With T>0 it is the
+      entropy of all the sites left of the bond in the thermal state"""
+      return entropy.bond_entropy(self,wf,i,j,T=T,mode=mode)
+  def get_site_entropy(self,wf=None,b=0,T=0.,mode="DMRG"):
+      """Return the entanglement entropy of a site, or of all the sites of a
+      list b together, in the state wf (default the ground state), or its
+      entropy in the thermal state with T>0"""
+      return entropy.site_entropy(self,wf,b,T=T,mode=mode)
   def get_mutual_information(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
-      """Return the mutual information of two sites in the state wf (default
-      the ground state), or in the thermal state with T>0"""
+      """Return the mutual information of two sites, or of two lists of
+      sites, in the state wf (default the ground state), or in the thermal
+      state with T>0"""
       return entropy.mutual_information(self,wf,i,j,T=T,mode=mode)
-  def get_pair_entropy(self,wf,i,j):
+  def get_pair_entropy(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
       """Return the entanglement entropy of two sites with the
-      rest of the system"""
-      return entropy.pair_entropy(self,wf,i,j)
+      rest of the system in the state wf (default the ground state), or
+      their entropy in the thermal state with T>0"""
+      return entropy.pair_entropy(self,wf,i,j,T=T,mode=mode)
   def get_correlation_matrix(self,**kwargs):
       """Return the correlation matrix C_ij = <X_i^dagger X_j>, X the
       chain's C by default.
@@ -2387,8 +2393,8 @@ class Many_Body_Chain():
   # get_dynamical_correlator(submode="TD").
   def get_rdm(self,**kwargs):
       """
-      Compute the reduced density matrix of the site i, at a temperature T
-      (default 0)
+      Compute the reduced density matrix of the site i, or of a list of
+      sites, in the ground state, in the state wf= or at a temperature T
       """
       return densitymatrix.reduced_dm(self,**kwargs) # return DM
   def get_kpm_scale(self):

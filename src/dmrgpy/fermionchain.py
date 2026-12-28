@@ -12,6 +12,7 @@ from . import groundstate
 from .kondospectrumtk.kondomethod import KondoSpectrumMixin
 from .kondoscreening import KondoScreeningMixin
 from .esrstm import ESRSpectrumMixin
+from .spinreaders import SpinReadersMixin
 
 class Fermionic_Chain(Many_Body_Chain):
     """Class for fermionic Hamiltonians"""
@@ -113,7 +114,8 @@ class Fermionic_Chain(Many_Body_Chain):
         return staticcorrelator.get_correlator_spinless(self,**kwargs)
     def get_pairing(self,**kwargs):
         """
-        Return the superfluid density
+        Return the pair amplitudes <c_i c_j> of the list pairs=[(i,j),...],
+        with i and j counted as in get_gr
         """
         return staticcorrelator.get_pairing_spinless(self,**kwargs)
     def get_two_particle_density_matrix(self,operators=None,wf=None,
@@ -546,7 +548,7 @@ class Majorana_Chain(Fermionic_Chain):
 
 
 class Spinful_Fermionic_Chain(KondoSpectrumMixin,KondoScreeningMixin,ESRSpectrumMixin,
-        Fermionic_Chain):
+        SpinReadersMixin,Fermionic_Chain):
     """
     Class to deal with fermionic Hamiltonians with
     spin degree of freedom
@@ -619,7 +621,7 @@ class Spinful_Fermionic_Chain(KondoSpectrumMixin,KondoScreeningMixin,ESRSpectrum
 
 
 class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRSpectrumMixin,
-        Many_Body_Chain):
+        SpinReadersMixin,Many_Body_Chain):
     """
     Spinful fermionic (Hubbard-like) chain built directly on native
     spinful sites: each orbital is a *single* tensor-network site with a
@@ -793,6 +795,7 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
     get_gr = Fermionic_Chain.get_gr
     get_two_particle_density_matrix = \
             Fermionic_Chain.get_two_particle_density_matrix
+    get_pairing = Fermionic_Chain.get_pairing
     def get_density(self,**kwargs):
         """
         Return the density in each site, summing over spin channels
@@ -802,16 +805,6 @@ class Spinful_Fermionic_Chain_Native(KondoSpectrumMixin,KondoScreeningMixin,ESRS
         from . import correlator
         return correlator.real_averages(self,
                 correlator.profile_vevs(self,self.Ntot,**kwargs),**kwargs)
-    def get_magnetization(self,**kwargs):
-        """Return magnetization"""
-        # in a conserved Sz sector <Sx> and <Sy> are exact zeros
-        # (correlator.profile_vevs)
-        from . import correlator
-        n = len(self.Sz)
-        m = correlator.profile_vevs(self,list(self.Sx[:n])+list(self.Sy[:n])
-                +list(self.Sz[:n]),**kwargs)
-        m = correlator.real_averages(self,m,**kwargs)
-        return np.array([m[:n],m[n:2*n],m[2*n:]]).T # return magnetization
     def get_onsite_pairing(self,**kwargs):
         """
         Return the onsite pairing <c_{i up} c_{i dn}> of every site, the
@@ -1182,6 +1175,9 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
             "get_two_particle_density_matrix")
     get_rdm = _spinon_thermal("get_rdm")
     get_mutual_information = _spinon_thermal("get_mutual_information")
+    get_bond_entropy = _spinon_thermal("get_bond_entropy")
+    get_site_entropy = _spinon_thermal("get_site_entropy")
+    get_pair_entropy = _spinon_thermal("get_pair_entropy")
     gs_energy_fluctuation = _spinon_thermal("gs_energy_fluctuation")
     # the averages of these two run over eigenstates of H, at T=0 too
     def get_kondo_spectrum(self,eV,*args,T=1.0,kB=8.617333262e-5,**kwargs):
@@ -1318,7 +1314,7 @@ def isfermion(self):
 
 
 
-class Spinful_F_Fermionic_Chain(Fermionic_Chain):
+class Spinful_F_Fermionic_Chain(SpinReadersMixin,Fermionic_Chain):
     """
     Class to deal with fermionic Hamiltonians with
     spin degree of freedom
@@ -1342,6 +1338,7 @@ class Spinful_F_Fermionic_Chain(Fermionic_Chain):
         self.Nup = [self.N[3*i] for i in range(n)]
         self.Ndn = [self.N[3*i+1] for i in range(n)]
         self.NF = [self.N[3*i+2] for i in range(n)]
+    get_onsite_pairing = Spinful_Fermionic_Chain_Native.get_onsite_pairing
 
 
 

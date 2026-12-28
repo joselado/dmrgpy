@@ -14,6 +14,8 @@ def dm(self,inds=[0]):
         if getattr(chain,"conserved_sector",None): # C_k leaves the sector
             return dm_native(self,inds)
         return dm_fermionic(self,inds)
+    from ..pyfermion.mbfermion import MBFermion
+    if isinstance(chain,MBFermion): return dm_fermionic(self,inds) # of ED
     ops = _modes(chain)
     if ops is None:
         raise NotImplementedError("get_dm is the one-body density matrix of "

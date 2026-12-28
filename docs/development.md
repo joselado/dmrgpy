@@ -6268,20 +6268,20 @@ and two sites (`densitymatrix.py`: `get_site_entropy`, `get_pair_entropy`,
 `get_mutual_information`) come from one contraction of the exported site
 arrays. `ONE_CONTRACTION = False` takes the loop of one expectation value
 per element, which v2, `julia_live` and ED always use, for spins up to
-S=3/2. On `"python"` and v3 the spin can be any. The projectors of that loop
+S=3/2. An ED state of a chain with a larger spin takes `_general_dms`, and on
+`"python"` and v3 the spin can be any. The projectors of that loop
 exist on spin chains and spinless fermions. Every other chain takes
 `_general_dms`: the same contraction with the string of each site type, on
 the site arrays of a `"python"` or v3 state, or on those of an ED vector
-(`_ed_arrays`, which knows the order of the ED basis of each chain).
+(`_ed_arrays`, which takes the order of the ED basis from
+`EDchain.digit_strides`, so a new chain class needs nothing there). A list of
+sites instead of one gives the matrix of all of them (`_block_dm`, up to
+`BLOCK_MAXDIM` = 4096 states).
 
-Both are MPS-only quantities, and a request for them under an ED mode
-raises `NotImplementedError` on `julia_live` as on the other backends
-since the 2026-09-25b pass: `densitymatrix.py::reduced_dm` used to exempt
-`julia_live` from its ED guard, and `entropy.py::compute_entropy_single`
-took its `julia_live` branch before the `resolve_mode` ED check, so
-`get_rdm(mode="ED")` answered by DMRG and, with `sc.mode="ED"`, both calls
-raised `AttributeError` (the record's lead
-`session-julia-ed-guard-carveout-rdm-bond-entropy`).
+Under an ED mode the bond entropy and `get_rdm` are read off the ED vector,
+on `julia_live` as on the other backends. The mode is resolved before the
+branch of a backend, since `get_rdm(mode="ED")` once answered by DMRG there
+(the record's lead `session-julia-ed-guard-carveout-rdm-bond-entropy`).
 
 The CVM dynamical-correlator submode (`get_dynamical_correlator(...,
 submode="CVM")`, `cvm.py`) needed almost no Julia-specific code at all:
@@ -14284,7 +14284,7 @@ The timings are in `docs/gpu_cpu_performance.md`, section on `julia_live`.
 | `src/dmrgpy/gaussianbasis.py`, `gaussianmpstk/basis.py` | The Gaussian basis of an impurity model (`get_gaussian_basis`, arXiv:2212.09798): the unitary V of the Fishman-White circuit of a reference correlation matrix, run per run of rotated modes from its far end toward the fixed modes (a run between two fixed modes raises), with the gates on the fixed modes dropped, so V is the identity there; each spin on its own when the reference does not mix them. `GaussianBasis.rotate` rewrites a MultiOperator term by term, collecting the terms that share their other factors into a vector or matrix rotated in one product, and refuses a term with more than two C/Cdag on rotated modes or another name there. Backend-agnostic: the result is an ordinary MultiOperator. `Fermionic_Chain.set_gaussian_basis(basis, H)` sets the rotated H and keeps `fc.gaussian_basis` and `fc.site_hamiltonian`; `Many_Body_Chain.set_hamiltonian` sets both to None, so a basis never outlives its Hamiltonian, and `get_kondo_screening` rotates the bath `Sz` only when the chain keeps one. `GaussianBasis.natural_basis` measures `<f_r^dag f_s>` on the chain, takes it back to the original modes (V^dagger Lambda' V) and builds a new basis of the original modes, with the spin-mixing block of the measured matrix dropped when the parent keeps the spins apart (a DMRG state carries 1e-8 to 2e-4 of it, above the 1e-12 at which `_rotation` would mix the spins). `wilsonchain.anderson_chain(basis="gaussian")` builds its reference from the levels below the Fermi level (occupation 1/2 at zero), per spin. The measured gains against the site basis are in `docs/gaussian_basis_comparison/README.md` |
 | `src/dmrgpy/gaussianmps.py`, `gaussianmpstk/` | Gaussian states as MPS (`get_gaussian_state`, Slater determinants and BdG ground states): the Fishman-White circuit of Givens and Bogoliubov rotations from the (generalized) correlation matrix (arXiv:1504.07701, after ITensorGaussianMPS.jl), applied as two-site gates on the site arrays, which go in and out of v3, `"python"` and `julia_live` through the bridge of `mpsalgebratk/hadamard.py`; ED builds a Slater determinant directly and a BdG state as the ground state of its parent Hamiltonian |
 | `src/dmrgpy/mpsinterop.py` | States exchanged between backends, chains and storages (section 4.18): `native()` for an operator of a chain, `common()` between states, `import_mps`, the import of a dense state into a sector by the block SVD sweep of `pyitensor/grading.py` |
-| `src/dmrgpy/statefile.py` | States on disk (`wf.save`, `Many_Body_Chain.save_state`/`load_state`): one `.npz` file per state, with a JSON header (format version, kind, site list, sector, writing backend) and either the site arrays of the MPS, as `mps_site_arrays` exports them with no change of gauge or norm, or the ED vector. It goes in and out through the array bridge of `mpsalgebratk/hadamard.py`, so a file written on v3, `"python"` or `julia_live` loads on any of the three; a sector state is stored as its dense form, and on a chain with a sector it loads on the dense sites, from where `set_gs` takes it into the sector (section 4.18). v2 has no array bridge and raises. An ED state keeps the conserved sector it was solved in: it loads, and is measured, only on a chain in that sector, and on another chain `load_state` raises `ValueError`. Written through a temporary file and `os.replace`, read with `allow_pickle=False` |
+| `src/dmrgpy/statefile.py` | States on disk (`wf.save`, `Many_Body_Chain.save_state`/`load_state`): one `.npz` file per state, with a JSON header (format version, kind, site list, sector, writing backend) and either the site arrays of the MPS, as `mps_site_arrays` exports them with no change of gauge or norm, or the ED vector. It goes in and out through the array bridge of `mpsalgebratk/hadamard.py`, so a file written on v3, `"python"` or `julia_live` loads on any of the three; a sector state is stored as its dense form, and on a chain with a sector it loads on the dense sites, from where `set_gs` takes it into the sector (section 4.18). v2 has no array bridge and raises. An ED state keeps the conserved sector it was solved in. A chain with no sector, or with another one, writes it on its own space (`EDchain._from_sector`), and raises `ValueError` when it has weight outside of the sector of the chain. A chain with `mode="ED"` reads an MPS as an ED state (`densitymatrix.ed_state`). Written through a temporary file and `os.replace`, read with `allow_pickle=False` |
 | `src/dmrgpy/v3sweep.py` | static profiles and two-point values on `itensor_version=3` by one NumPy sweep over the site arrays of the state (4.4) |
 | `src/dmrgpy/kpmdmrg.py` | Kernel Polynomial Method dynamical correlators |
 | `src/dmrgpy/nonhermitian/kpm.py` | non-Hermitian KPM dynamical correlator (NHKPM.jl port, ED + itensor_version=3) |

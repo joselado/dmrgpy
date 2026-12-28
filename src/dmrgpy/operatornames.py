@@ -65,10 +65,19 @@ def hermitian(name):
     return name
 
 
+def _modes(name,self):
+    """C, Cdag or N of every single-electron mode: the lists of the chain, or
+    2k the up and 2k+1 the down electron of the site k, zero at a site without
+    electrons"""
+    if hasattr(self,name): return getattr(self,name)
+    up,dn = {"C":(self.Cup,self.Cdn),"Cdag":(self.Cdagup,self.Cdagdn),
+             "N":(self.Nup,self.Ndn)}[name]
+    return [0.*self.Id if type(o) in (int,float) else o
+            for k in range(len(up)) for o in (up[k],dn[k])]
+
+
 def name2MO(name,self):
-    if name=="C": return self.C
-    elif name=="Cdag": return self.Cdag
-    elif name=="N": return self.N
+    if name in ("C","Cdag","N"): return _modes(name,self)
     elif name=="Adag": return self.Adag
     elif name=="A": return self.A
     elif name=="Sx": return self.Sx

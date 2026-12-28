@@ -119,11 +119,9 @@ def get_onsite_pairing_spinful(self,**kwargs):
 
 def get_pairing_spinless(self,pairs=[[]],**kwargs):
     """
-    Return the expectation value of the onsite pairing
+    Return <c_i c_j> for every pair (i,j) of modes
     """
-    cs = self.get_correlator_spinless(pairs=pairs,
-            name="cc",**kwargs)
-    return cs
+    return correlator.get_correlator(self,pairs=pairs,name="cc",**kwargs)
 
 
 
