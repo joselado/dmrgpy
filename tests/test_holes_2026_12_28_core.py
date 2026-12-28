@@ -64,3 +64,23 @@ def test_solves_next_to_a_cbe_ground_state(version, nf):
             assert es == pytest.approx(e[:3], abs=1e-5)
             got = c.gs_energy_generalized(1.5 + 0.2*c.N[0])
         assert got == pytest.approx(lam[np.argmin(lam.real)], abs=1e-6)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_sector_solve_with_the_hamiltonian_as_an_mpo(version):
+    """The checks of the blocks of a sector read the terms of H and skipped an
+    H of toMPO(): one particle in two groups of sites that no term joins
+    stayed in the wrong group, 1.3 too high with no warning"""
+    m = np.diag([-1.0]*4 + [0.0]*4)
+    for i in range(7):
+        m[i, i + 1] = m[i + 1, i] = 0.1 if i < 3 else 0.0 if i == 3 else 1.5
+    for _ in range(6):
+        c = fermionchain.Fermionic_Chain(8, itensor_version=version)
+        c.set_hamiltonian(c.toMPO(sum(m[i, j]*c.Cdag[i]*c.C[j]
+                                      for i in range(8) for j in range(8)
+                                      if m[i, j] != 0)))
+        c.set_conserved_sector(Nf=1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            assert c.gs_energy() == pytest.approx(
+                np.linalg.eigvalsh(m)[0], abs=1e-6)

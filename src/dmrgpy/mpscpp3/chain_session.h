@@ -1501,8 +1501,17 @@ class Chain
         auto H = mpo_from_terms(terms,&up);
         set_hamiltonian_mpo(H);
         hscale_up_ = up; // after: the MPO route resets all three
+        set_hamiltonian_scales(terms);
+        }
+
+    // The scales of H that the solvers read, from its terms. An MPO does not
+    // hold them: set_hamiltonian_mpo() leaves them unknown, and this gives
+    // them for one whose terms are known.
+    void
+    set_hamiltonian_scales(std::vector<MOTerm> const& terms)
+        {
         hunit_ = 0.0;
-        hmoving_ = 0.0;
+        hmoving_ = hdiagonal_ = 0.0;
         for (auto const& t : terms)
             {
             bool constant = true, diagonal = true;
@@ -1513,6 +1522,7 @@ class Chain
                 }
             if (!constant) hunit_ = std::max(hunit_,std::abs(t.coef));
             if (!diagonal) hmoving_ += std::abs(t.coef);
+            else if (!constant) hdiagonal_ += std::abs(t.coef);
             }
         if (hunit_==0.0) hunit_ = 1.0; // H is a constant
         h_skips_a_site_ = terms_skip_a_site(terms);
@@ -1566,7 +1576,7 @@ class Chain
         H_ = H;
         hscale_up_ = 1.0;
         hunit_ = 0.0; // no terms to read it from
-        hmoving_ = 0.0;
+        hmoving_ = hdiagonal_ = 0.0;
         h_skips_a_site_ = true; // no term list to read it from
         have_H_ = true;
         have_wf0_energy_ = false; // any cached energy is now stale
@@ -18100,6 +18110,7 @@ class Chain
     // dimensions -- what every static observable on this backend tiles.
     // idmrg_cell_[k] is a (idmrg_cell_l_[k], idmrg_cell_d_[k],
     // idmrg_cell_r_[k]) row-major array, with idmrg_cell_r_[k] ==
+    double hdiagonal_ = 0.0; // and of the others, constants left out
     // idmrg_cell_l_[(k+1)%2] by construction (the cell wraps). Cell
     // position k carries sublattice k%idmrg_n_uc_.
     bool have_idmrg_cell_ = false;

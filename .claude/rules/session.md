@@ -190,6 +190,10 @@ below.
   it to quiet a test, and do NOT go back to the full scale
   (`test_gs_convergence_check.py`,
   `test_audit_2026_12_25_cppdelta.py::test_a_wrong_energy_under_a_penalty_warns`).
+- A check that reads the terms of H takes them from `groundstate.hamiltonian_terms`, not
+  from `self.hamiltonian`: an H of `toMPO()` was skipped, and its solve in a
+  sector stayed in the wrong block
+  (`test_holes_2026_12_28_core.py::test_sector_solve_with_the_hamiltonian_as_an_mpo`).
 - The same solve warns naming `maxm` (`TruncatedGroundStateWarning`) when
   the spread of the local energies of its last sweep, times n/5, is above
   `GS_TRUNCATION_TOL` = 3e-6 of the scale of H: converged sweeps can sit in

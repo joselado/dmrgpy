@@ -337,12 +337,35 @@ def energy_scale(self,e0=None):
     return max(abs(float(np.real(e0))) if e0 is not None else 0.0,1e-300)
 
 
+# The most terms that hamiltonian_terms() writes out of the recipe of an MPO
+MPO_TERMS = 20000
+
+
+def hamiltonian_terms(self):
+    """H as a MultiOperator, for the checks that read its terms; that of an
+    MPO of toMPO() is its recipe written out, and None when a product of sums
+    in it has too many terms."""
+    from .multioperatortk.staticoperator import StaticOperator
+    h = self.hamiltonian
+    if not isinstance(h,StaticOperator): return h if hasattr(h,"op") else None
+    c = getattr(self,"_mpo_terms_cache",None)
+    if c is None or c[0] is not h:
+        few = h.count_terms()<=MPO_TERMS
+        c = (h,h.multioperator() if few else None)
+        self._mpo_terms_cache = c
+    return c[1]
+
+
 def moving_scale(self):
     """The sum of the magnitudes of the coefficients of the terms of H that
-    move something, 0 for a diagonal H and for one given as an MPO."""
+    move something, 0 for a diagonal H and for one without terms
+    (hamiltonian_terms)."""
+    return _moving_sum(hamiltonian_terms(self))
+
+
+def _moving_sum(h):
     from .multioperatortk.canonical import is_diagonal
-    terms = getattr(self.hamiltonian,"op",None) or []
-    return sum(abs(complex(t[0])) for t in terms
+    return sum(abs(complex(t[0])) for t in getattr(h,"op",None) or []
                if not all(is_diagonal(f[0]) for f in t[1:]))
 
 
@@ -373,7 +396,7 @@ def _term_norms(self):
     sites = chain_sites(self)
     norms,out = {},[0.0,0.0]
     try:
-        for t in self.hamiltonian.op:
+        for t in hamiltonian_terms(self).op:
             w = abs(complex(t[0]))
             for name,i in t[1:]:
                 if name[0]=="C": name = "A"+name[1:] # without its string
@@ -393,8 +416,8 @@ def sweep_tolerance(self,scale):
     MOVING_SHARE times those that move something. With couplings of order 1
     and a penalty P*(Sz_tot-m)^2 on 8 sites, 1e-9 of the scale is 6e-5 at
     P=1e3: v3 ended a gap (0.25) above the ground state while its energy
-    still moved by 5e-5 per sweep, and said nothing. An H that is diagonal,
-    or given as an MPO, keeps GS_SWEEP_TOL."""
+    still moved by 5e-5 per sweep, and said nothing. An H that is diagonal
+    keeps GS_SWEEP_TOL."""
     moving = moving_scale(self)
     if not moving>0.0: return GS_SWEEP_TOL
     return min(GS_SWEEP_TOL,max(GS_SWEEP_TOL*MOVING_SHARE*moving/scale,
@@ -679,13 +702,13 @@ def _sector_product_bound(self):
     """(E, plan, tol, extra): the lowest product state found in the
     conserved sector (pyitensor/sector.py's lowest_product_state), the
     tolerance of the comparison, and whether H conserves a charge that the
-    sector does not fix. None for an H given as an MPO without terms. Cached
-    on the terms."""
-    from .multioperator import MultiOperator
-    if not isinstance(self.hamiltonian,MultiOperator): return None
+    sector does not fix. None for an H without terms (hamiltonian_terms).
+    Cached on the terms."""
+    h = hamiltonian_terms(self)
+    if h is None: return None
     sector = sorted((str(k),int(v)) for k,v in
                     (getattr(self,"conserved_sector",None) or {}).items())
-    terms = self.hamiltonian.to_terms()
+    terms = h.to_terms()
     c = getattr(self,"_product_bound_cache",None)
     if c is not None and c[0]==sector and c[1]==terms: return c[2]
     from .multioperatortk.charge import chain_sites
@@ -716,7 +739,7 @@ def _expanded_product(self,state,e):
     from .timedependent import START_GSE_CUTOFF,terms_skip_a_site
     from .vevtk.mettsvev import GSE_ORDER
     wf = state.cpp_handle
-    terms = list(self.hamiltonian.to_terms())
+    terms = list(hamiltonian_terms(self).to_terms())
     if self.maxm<2 or not terms_skip_a_site(terms): return wf
     shift = max(_moving_coefficients(terms),default=1.0) - e
     s = self._session
@@ -906,7 +929,7 @@ def check_sector_blocks(self,out):
     for a small splitting; a local minimum inside the right block that the
     probes fall into as well; a constraint that is not a charge diagonal in
     the product states; a solve from a start the caller gave (wf0=, an
-    injected guess); an H given as an MPO; excited states and the band
+    injected guess); an H given as an MPO of too many terms; excited states and the band
     edges of the session, which make their own solves; v2. julia_live starts
     from the best of such short solves (mpsjulialive/groundstate.py).
     A silent check is not a certificate."""
@@ -1626,6 +1649,9 @@ def _terms_of_state(self):
     return mark[1] if mark is not None and mark[0] is self.wf0 else None
 
 
+        h = hamiltonian_terms(self)
+        if h is not None and hasattr(self._session,"set_hamiltonian_scales"):
+            self._session.set_hamiltonian_scales(h.to_terms())
 def own_operator(self,h):
     """h, or for an MPO built on another chain (toMPO) the same operator on
     this one (StaticOperator.on_chain, which refuses another site list)"""
