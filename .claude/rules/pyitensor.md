@@ -189,8 +189,10 @@ below.
   its charges (`_Sweeper(turn=True)`, `_link_basis`), as `_LargeTermBases` does
   without a sector: a penalty on a part of the chain is not a function of the
   charge of the sector, and the solve ended 0.02 to 0.4 too high. The dense
-  route of a sector does not turn its bonds
-  (`test_holes_2026_12_28_core.py::test_penalty_on_a_part_of_the_chain_in_a_sector`).
+  sweeps of a sector (H conserves a further charge) turn theirs with
+  `_LargeTermBases` (`_stops_on_moving_terms`)
+  (`test_holes_2026_12_28_core.py::test_penalty_on_a_part_of_the_chain_in_a_sector`,
+  `::test_levels_and_gap_under_a_penalty_of_two_equal_fillings`).
 - The density-matrix apply and sum of `"python"` run on arrays with K and
   K^dag folded into one Q per site; do NOT go back to contracting them one
   at a time, and pass `right_orthogonal=` to the sum only for an input

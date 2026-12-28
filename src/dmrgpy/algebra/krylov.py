@@ -114,13 +114,24 @@ def rediagonalize(H,wfs):
     both the refined eigenvalues and eigenvectors (as MPS linear
     combinations of the input wfs). Returning the eigenvalues here too
     lets callers avoid building the same O(n^2) representation matrix a
-    second time just to get them (see excited.py's purify=True path)."""
+    second time just to get them (see excited.py's purify=True path).
+    The wfs are orthogonal up to the truncation of their sums, about 1e-6,
+    and that times an energy of 1e6 is larger than the levels, so for a
+    Hermitian H the overlaps are taken in, relative to the first energy."""
     n = len(wfs) # number of wavefunctions
     mh = np.zeros((n,n),dtype=np.complex128) # empty Hamiltonian
     for i in range(n):
       for j in range(n):
           mh[i,j] = wfs[j].aMb(H,wfs[i]) # compute representation
-    (es,vs) = diagonalize(mh) # diagonalize
+    if is_hermitian_matrix(mh):
+        s = np.array([[wfs[j].dot(wfs[i]) for j in range(n)]
+                      for i in range(n)],dtype=np.complex128)
+        s = (s + np.conjugate(s).T)/2.
+        e0 = mh[0,0].real/s[0,0].real
+        d = mh - e0*s
+        es,vs = lg.eigh((d + np.conjugate(d).T)/2.,s)
+        es = es + e0
+    else: es,vs = diagonalize(mh) # diagonalize
     wfout = [] # empty list
     for j in range(n):
         v0 = vs.T[j] # get the wavefunction

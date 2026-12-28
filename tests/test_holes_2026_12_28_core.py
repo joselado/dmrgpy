@@ -197,3 +197,36 @@ def test_penalty_on_a_part_of_the_chain_in_a_sector(version):
         c.set_conserved_sector(Sz=0)
         assert c.gs_energy() == pytest.approx(
             np.linalg.eigvalsh(H[np.ix_(sector, sector)])[0], abs=1e-6, rel=0)
+
+
+def _electrons(seed, version, P=1e6, L=4):
+    """Electrons in random hoppings and fields under a penalty on the filling
+    of two sites that n0 and n0+1 pay equally"""
+    r = np.random.default_rng(seed)
+    t = np.triu(r.normal(size=(L, L)) + 1j*r.normal(size=(L, L)), 1)
+    U, m, h = 3*r.normal(size=L), r.normal(size=L), 0.5*r.normal(size=L)
+    c = fermionchain.Spinful_Fermionic_Chain(L, itensor_version=version)
+    H = sum(U[i]*c.Nup[i]*c.Ndn[i] + (m[i] + h[i])*c.Nup[i]
+            + (m[i] - h[i])*c.Ndn[i] for i in range(L))
+    for i in range(L):
+        for j in range(i + 1, L):
+            x = complex(t[i, j])*(c.Cdagup[i]*c.Cup[j] + c.Cdagdn[i]*c.Cdn[j])
+            H = H + x + x.get_dagger()
+    T = c.Nup[0] + c.Ndn[0] + c.Nup[2] + c.Ndn[2]
+    c.set_hamiltonian(H + P*T*T - P*(2*int(r.integers(1, 4)) + 1)*T)
+    return c
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_levels_and_gap_under_a_penalty_of_two_equal_fillings(version):
+    """The purification of the excited states divided out no overlap, so the
+    truncation of their sums was multiplied by the penalty, and levels and
+    gap came out up to 4 off with no warning"""
+    for seed in range(2):
+        c = _electrons(seed, version)
+        ref = np.sort(c.get_excited(n=2, mode="ED"))
+        assert c.get_gap() == pytest.approx(ref[1] - ref[0], abs=2e-5)
+        c = _electrons(seed, version)
+        c.set_conserved_sector(Nf=4)
+        ref = np.sort(c.get_excited(n=3, mode="ED"))
+        assert np.sort(c.get_excited(n=3)) == pytest.approx(ref, abs=2e-5)
