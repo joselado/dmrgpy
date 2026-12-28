@@ -464,8 +464,109 @@ def sweep_certificate(self,record,e0=None):
     return cert
 
 
+# A penalty P (sum_i a_i O_i - m)^2 is taken for one when its terms are this many
+# times the largest of the others (large_penalty).
+PENALTY_RATIO = 30.0
+# The residual ||(H-E) psi||, relative to the sum of the other terms, above which
+# the ground state under a penalty that is not diagonal is not certified. Under
+# P (Sx_tot-m)^2 with 6 to 8 sites and P = 1e2 to 1e6 the states less than 1e-5
+# off had 4e-5 or less, and above 1e-4 all were 6e-5 to 5 off.
+PENALTY_RESIDUAL_TOL = 1e-4
+# What two Lanczos steps may take from the energy, relative to the same sum
+PENALTY_ENERGY_TOL = 3e-7
+# The rounding of <H-E> relative to the energy scale of H
+PENALTY_ROUNDING = 1e-14
+
+
+def large_penalty(self):
+    """(rest, moves) when H has a large penalty, the square of a sum over three
+    or more sites, and None otherwise: rest is the sum of the magnitudes of the
+    other terms, and moves says that the penalty is not diagonal. Read from
+    the terms: those PENALTY_RATIO times above the next one act on one or two
+    sites, and join every pair of their sites."""
+    from .multioperatortk.canonical import moves_nothing
+    terms = [(abs(complex(t[0])),t[1:],complex(t[0]).real)
+             for t in getattr(hamiltonian_terms(self),"op",None) or []
+             if any(f[0]!="Id" for f in t[1:])]
+    terms = sorted([t for t in terms if t[0]>0.0],key=lambda t: -t[0])
+    cut = next((k for k in range(1,len(terms))
+                if terms[k-1][0]>PENALTY_RATIO*terms[k][0]),None)
+    if cut is None: return None
+    sites,pairs,signs = set(),set(),set()
+    for _,ops,c in terms[:cut]:
+        ops = [f for f in ops if f[0]!="Id"]
+        at = frozenset(int(f[1]) for f in ops)
+        if len(at)>2: return None
+        sites |= at
+        if len(at)==2: pairs.add(at)
+        if len(at)==2 and len(ops)==2 and ops[0][0]==ops[1][0]: signs.add(c>0)
+    n = len(sites)
+    if signs=={False}: return None # P < 0, a ferromagnet and no penalty
+    if n<3 or len(pairs)<n*(n-1)//2: return None
+    return (sum(t[0] for t in terms[cut:]),
+            not all(moves_nothing(t[1]) for t in terms[:cut]))
+
+
+def penalty_certificate(self):
+    """The check of a ground state under a large penalty in the units of the
+    other terms, or None when H has no such penalty (large_penalty). The sweep
+    check reads the change of the energy, and sweeps that a penalty of 1e6 holds
+    at a wrong state change nothing: P (Sx_tot-m)^2 was 0.6 to 3 off, silent.
+
+    lowering is what two Lanczos steps take from the energy: the state is that
+    much above the ground state at least, whatever the truncation of the
+    vectors. Two, since the first vector can hold more of the penalty than of a
+    lower state. residual is the norm of (H-E)|psi>. It says nothing for a
+    diagonal penalty, where a right state truncated at the cutoff has one of
+    1e-1, but tells the two apart for one that is not diagonal. bad says that
+    one of them is above its tolerance, or that the rounding of H is."""
+    found = large_penalty(self)
+    if found is None or self.itensor_version not in (3,"python"): return None
+    from .mpsalgebra import truncation_override
+    rest,moves = found
+    tol = PENALTY_ENERGY_TOL*rest
+    rounding = PENALTY_ROUNDING*energy_scale(self)
+    x = unit_copy(self.wf0)
+    H = hamiltonian_terms(self)
+    H = H - x.aMb(H,x).real
+    H = H - x.aMb(H,x).real # the rounding of the first one
+    vs,r = [x],0.0
+    with truncation_override(self,self.maxm,1e-20):
+        for k in range(2):
+            y = H*vs[-1]
+            norm = np.sqrt(abs(y.dot(y)))
+            if k==0: r = norm
+            if not norm>rounding: break
+            vs.append(y*(1.0/norm))
+    g = np.array([[a.dot(b) for b in vs] for a in vs])
+    h = np.array([[a.aMb(H,b) for b in vs] for a in vs])
+    w,u = np.linalg.eigh((g+np.conj(g.T))/2)
+    u = u[:,w>1e-8]/np.sqrt(w[w>1e-8])
+    h = np.conj(u.T)@h@u
+    low = max(-np.linalg.eigvalsh((h+np.conj(h.T))/2)[0],0.0)
+    return dict(lowering=float(low),residual=float(r),rest=float(rest),
+                rounding=float(rounding),
+                bad=bool(low>max(tol,rounding) or rounding>tol
+                         or (moves and r>PENALTY_RESIDUAL_TOL*rest)))
+
+
+def _penalty_message(p):
+    if p["rounding"]>PENALTY_ENERGY_TOL*p["rest"]:
+        why = ("its rounding, about %.1e, is not small against them"
+               % p["rounding"])
+    else:
+        why = ("the residual ||H x - E x|| is %.1e, and two Lanczos steps "
+               "lower the energy by %.1e" % (p["residual"],p["lowering"]))
+    return ("the DMRG ground state under a large penalty is not certified: the "
+            "other terms of H add up to %.3g, and %s. The energy can be off by "
+            "much more than that. Lower the penalty, or fix the charge with "
+            "set_conserved_sector() in place of it" % (p["rest"],why))
+
+
 def _sweep_message(cert):
     if cert.get("maxde") is not None: return _fluctuation_message(cert)
+    if (cert.get("penalty") or {}).get("bad"):
+        return _penalty_message(cert["penalty"])
     if cert["converged"]: return _truncation_message(cert)
     head = ("the DMRG ground state did not converge: the energy changed by "
             "%.2e over the last of %d sweeps, above %.0e of the energy scale "
@@ -493,7 +594,8 @@ def _truncation_message(cert):
 
 def _sweep_warning(cert):
     """The category of _sweep_message(cert)."""
-    if cert.get("maxde") is None and cert["converged"]:
+    if cert.get("maxde") is None and cert["converged"] and \
+            not (cert.get("penalty") or {}).get("bad"):
         return TruncatedGroundStateWarning
     return RuntimeWarning
 
@@ -584,6 +686,10 @@ def check_gs_convergence(self):
     bad = (cert is not None and (cert["converged"] is False
                                  or cert["truncated"])
            and not getattr(self,"_gs_seed",False)) # see seed_solve
+    if cert is not None and not bad and not getattr(self,"_gs_seed",False):
+        # what the sweeps cannot tell
+        cert["penalty"] = penalty_certificate(self)
+        bad = cert["penalty"] is not None and cert["penalty"]["bad"]
     self._gs_sweeps_unconverged = (self.wf0,cert) if bad else None
     # stacklevel 5: the caller of Many_Body_Chain.gs_energy()
     if bad: warnings.warn(_sweep_message(cert),_sweep_warning(cert),stacklevel=5)
