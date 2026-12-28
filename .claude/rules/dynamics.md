@@ -147,6 +147,10 @@ below.
   The second run starts from a better ground state, since the start is truncated
   too. Do NOT warn from the growth alone, which is a bound
   (`test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`).
+- A start with a closed bond and few states takes one-site steps after an
+  expansion from the first step on (`StartExpansion.thin`). Do NOT wait for
+  `START_OPEN_PHASE` there: the two-site steps of the first times alone left 1e-3
+  (`test_holes_2026_12_28_time.py::test_local_quench_far_below_the_gap`).
 - `timedependent._evolve_driven` adds up the numbers it takes out of h(t),
   <h> before a TDVP step and an h(t) that is a constant, and puts them back as
   the phase of the final state, which `return_wf=True` returns

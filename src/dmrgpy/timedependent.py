@@ -711,14 +711,23 @@ class StartExpansion(object):
 
     def thin(self,k,wf):
         """Whether step k is better a one-site step after an expansion: a
-        start with a closed bond, past START_OPEN_PHASE, whose bonds stay
-        small (_is_thin). The two-site update sees a term that skips a site
+        start with a closed bond whose bonds are small (_is_thin). The
+        two-site update sees a term that skips a site
         only on a part of its sites, and the error of that stays when the
         bonds never fill: 1 to 4 percent for an electron on an empty chain
-        at dt=0.1. The one-site steps cost little on such a state."""
+        at dt=0.1, and 1e-3 for the first steps alone on the thermal state of
+        4 fermions at T = 0.02. The one-site steps cost little on such a
+        state."""
+        if k==0: self.low = self.closed(wf)
         return (not self.failed and self.low and self.dt is not None
-                and self.unit*abs(k*self.dt) >= START_OPEN_PHASE
                 and _is_thin(self.chain,wf))
+
+    def one_site_steps(self,k):
+        """The number of one-site steps that one expansion before step k
+        serves: one up to START_OPEN_PHASE, where a particle on an empty chain
+        reaches a new site in every step"""
+        early = self.unit*abs(k*self.dt) < START_OPEN_PHASE
+        return 1 if early else self.every
 
     def stride(self,k,wf,t=None):
         """None when step k and the later ones need no expansion. Otherwise
@@ -816,7 +825,7 @@ def _evolve_with_start_expansion(self,h,wf,nt,dt,run,route,one_site=None):
     correlator,k = [],0
     while k < nt:
         if one_site is not None and start.thin(k,wf):
-            n = min(start.every,nt-k)
+            n = min(start.one_site_steps(k),nt-k)
             c,wf = one_site(wf,n,k+self.tdvp_gse_sweeps,1)
             correlator += list(c)
             k += n
@@ -1963,9 +1972,10 @@ def _split_stepper(self,Hop,dt,h):
         d = st.sign*dt
         gse = method=="TDVP_GSE"
         if st.start is not None and not gse:
-            if st.k%st.start.every==0: st.thin = st.start.thin(st.k,psi)
+            look = st.k%st.start.one_site_steps(st.k)==0
+            if look: st.thin = st.start.thin(st.k,psi)
             gse = st.thin
-            own = gse and st.k%st.start.every==0
+            own = gse and look
         else:
             own = gse and (st.k < self.tdvp_gse_sweeps
                     or (self.tdvp_gse_sweeps > 0 and st.k%grow==0

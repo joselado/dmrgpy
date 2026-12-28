@@ -182,6 +182,35 @@ def test_the_final_state_of_an_evolution_on_ed(driven):
     assert abs(z[0] - z[1]) < 1e-4
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+def test_local_quench_far_below_the_gap(version):
+    """rho -> A rho A^dagger at T = 0.02 on 4 fermions, where the purified
+    state is close to a product of few states: the two-site steps of the first
+    times left an error of 1e-3 for ever"""
+    n = 4
+    c = fermionchain.Fermionic_Chain(n, itensor_version=version)
+
+    def model(phase, u):
+        h = -1*sum(np.exp(1j*phase)*c.Cdag[i]*c.C[i+1] for i in range(n-1))
+        return h + h.get_dagger() + u*sum(c.N[i]*c.N[i+1]
+                                          for i in range(n-1)) - .8*c.N[0]
+    H, h, T = model(.4, 1.), model(-.7, 2.), .02
+    A = c.Cdag[2]
+    B = c.N[1] + 1j*c.Cdag[2]*c.C[3] - 1j*c.Cdag[3]*c.C[2]
+    c.set_hamiltonian(H)
+    c.maxm = 64
+    ts, out = timedependent.evolution_ABA(c, A=A, B=B, h=h, T=T, nt=30, dt=.1)
+    mH, mh, mA, mB = _dense(c, H, h, A, B)
+    e, u = np.linalg.eigh(mH)
+    p = np.exp(-(e - e[0])/T)
+    rho = mA @ (u*(p/np.sum(p))) @ u.conj().T @ mA.conj().T
+    exact = []
+    for t in ts:
+        U = expm(-1j*t*mh)
+        exact.append(np.trace(U @ rho @ U.conj().T @ mB))
+    assert np.max(np.abs(out - np.array(exact))) < 1e-5
+
+
 def test_a_symmetry_that_the_truncation_breaks_is_warned():
     """The start is odd under the flip of all the spins and the ground state is
     even. What the truncation makes of it takes over after a long time"""
