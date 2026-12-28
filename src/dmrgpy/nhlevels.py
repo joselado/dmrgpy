@@ -58,11 +58,13 @@ maxm, which has to hold every tied level at once: on the 16-site PT chain
 certificate at maxm=64 only.
 """
 
+from functools import wraps
+
 import numpy as np
 
 from . import imaginarytime as it
 from . import mps
-from .mpsalgebra import (handle_of, session_of, state_of,
+from .mpsalgebra import (arithmetic_params, handle_of, session_of, state_of,
                          truncation_override)
 from .algebra import smalleig
 from .multioperatortk.staticoperator import symbolic
@@ -139,19 +141,23 @@ def _unit(H, full=False):
     constant offset moves every level together and is taken out by the
     shift, so it must not set the time scale: with the offset's 1e6 as the
     unit, tau would end at 4e-4 and nothing would be projected out. The
-    diagonal terms of a stiff H (groundstate.is_stiff) set it neither, since
-    its low levels differ by the terms that move something; full=True counts
+    large diagonal terms of a stiff H (groundstate.is_stiff) set it neither,
+    since its low levels differ by the terms that move something: those of
+    more than MOVING_SHARE times the largest moving one count with their
+    imaginary part, which the steps have to follow (DT_MAX). full=True counts
     them, for the first steps of the grid."""
     from .nhdmrg import _is_identity_term
-    from .groundstate import MOVING_SHARE, _moving_sum
-    from .multioperatortk.canonical import is_diagonal
-    terms = [(abs(c), ops) for c, ops in H.to_terms()
+    from .groundstate import MOVING_SHARE
+    from .multioperatortk.canonical import moves_nothing
+    terms = [(c, moves_nothing(ops)) for c, ops in H.to_terms()
              if not _is_identity_term(ops)]
-    u = max([c for c, _ in terms] + [0.0])
-    moving = _moving_sum(H)
-    if not full and 0. < MOVING_SHARE * moving < u:
-        u = max([c for c, ops in terms
-                 if not all(is_diagonal(o[0]) for o in ops)] + [0.0]) or u
+    u = max([abs(c) for c, _ in terms] + [0.0])
+    moving = [abs(c) for c, diagonal in terms if not diagonal]
+    total = sum(abs(c) for c, _ in terms)
+    if not full and 0. < MOVING_SHARE * sum(moving) < total:
+        most = MOVING_SHARE * max(moving)
+        u = max(moving + [abs(c) if abs(c) <= most else abs(complex(c).imag)
+                          for c, diagonal in terms if diagonal])
     return u if u > 0. else 1.0
 
 
@@ -215,6 +221,25 @@ def _prepare(self):
     return s
 
 
+def _at_sweep_cutoff(route):
+    """The MPS arithmetic of the route truncates at the cutoff of the sweeps
+    (groundstate.sweep_cutoff): under a penalty of 1e6 the residual of a state
+    truncated at the cutoff of the chain is of order one. The steps at a small
+    bond dimension (_evolve) sent the cutoff of the chain again."""
+    @wraps(route)
+    def run(self, *args, **kwargs):
+        from .groundstate import sweep_cutoff
+        if self.itensor_version not in (3, "python") or \
+                getattr(self, "_session", None) is None or \
+                getattr(self, "_truncation_override", None) is not None:
+            return route(self, *args, **kwargs)
+        cut = sweep_cutoff(self)
+        if cut == self.cutoff: return route(self, *args, **kwargs)
+        with truncation_override(self, self.maxm, cut):
+            return route(self, *args, **kwargs)
+    return run
+
+
 def _mpo(self, H):
     """The MPO of H in the form the session takes"""
     if self.itensor_version == "julia_live": return self.toMPO(H).jlmpo
@@ -233,7 +258,7 @@ def _evolve(self, handle, H, Hop, steps, nsnap):
     early = min(int(np.sum(np.cumsum(steps) * _unit(H, full=True) < EARLY_TAU)),
                 len(betas) - 2 * nsnap)
     if early > 0 and m < self.maxm:
-        with truncation_override(self, m):
+        with truncation_override(self, m, arithmetic_params(self)[1]):
             first = _implicit_steps(self, Hop, handle, betas[:early], 1)
         if first is not None:
             handle, betas = handle_of(first[0]), betas[early:]
@@ -313,8 +338,10 @@ def _scale(H):
 def _size(H, rscale, e_id):
     """c + |E - e_id| as the certificate counts it, where a penalty is capped
     by the terms that move something (nhdmrg._certificate_scale)"""
-    from .nhdmrg import _certificate_scale
-    return lambda E: _certificate_scale(H, 1.0, rscale, e_id, E)
+    from .nhdmrg import _capped_scale
+    from .groundstate import MOVING_SHARE, _moving_sum
+    moving = MOVING_SHARE * _moving_sum(H)
+    return lambda E: _capped_scale(rscale + abs(E - e_id), moving)
 
 
 def _tie_window(evals):
@@ -327,7 +354,7 @@ def _tie_window(evals):
             + 100.0 * np.finfo(float).eps * np.max(np.abs(evals)))
 
 
-def _select_ground(acc, ritz, rscale, e_id, cert_tol):
+def _select_ground(acc, ritz, rscale, e_id, cert_tol, size=None):
     """((theta, residual, c), skipped): the accepted pair ground_pair()
     takes, and the lowest pair skipped for its residual that lies below it
     by more than the tie window, or None.
@@ -344,11 +371,13 @@ def _select_ground(acc, ritz, rscale, e_id, cert_tol):
     with Im E off by 0.20, whenever its residual was the smaller. When no
     pair reaches cert_tol the certificate is not expected to pass, and the
     best converged pair within that wider window of the smallest real
-    part goes to it, with NH-DMRG tried after it."""
-    def rel(p): return p[1] / (rscale + abs(p[0] - e_id))
+    part goes to it, with NH-DMRG tried after it. size is the scale of a
+    residual at an energy (_size), c + |E - e_id| when it is None."""
+    if size is None: size = lambda E: rscale + abs(E - e_id)
+    def rel(p): return p[1] / size(p[0])
     good = [p for p in acc if rel(p) < cert_tol]
     if not good:
-        w = 1e-4 * (rscale + abs(acc[0][0] - e_id))
+        w = 1e-4 * size(acc[0][0])
         tied = [p for p in acc if p[0].real <= acc[0][0].real + w]
         return min(tied, key=lambda p: p[1]), None
     win = _tie_window(ritz)
@@ -421,11 +450,15 @@ def _levels_ed(self, H, vectors):
         rscale, e_id = _scale(H)
     else: # an operator of toMPO(mode="ED") keeps no terms
         rscale, e_id = np.linalg.norm(m, 2), 0.
-    rs = np.linalg.norm(m @ V - V * es, axis=0) / (rscale + abs(es - e_id))
+    # _moving_sum of an operator without terms is 0, which caps nothing
+    size = _size(H, rscale, e_id)
+    rs = np.linalg.norm(m @ V - V * es, axis=0) / np.array(
+        [size(e) for e in es])
     if not vectors: return es, rs
     return es, rs, [State(v, ed) for v in V.T]
 
 
+@_at_sweep_cutoff
 def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
            vectors=False, mode="DMRG"):
     """(energies, residuals) of the levels of smallest real part of H
@@ -443,7 +476,7 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     snaps = _right_states(self, H, tau, nsteps, int(nsnap))
     ritz = _rayleigh_ritz(snaps, H)
     acc = [(snaps, p) for p in _accepted(ritz, H, float(tol))]
-    rscale, e_id = _scale(H)
+    size = _size(H, *_scale(H))
     # a lower level that did not converge, followed as ground_pair does
     first = acc[0][1] if acc else None
     states, pick, low = _resolve_low(self, H, snaps, ritz, snaps, first, None,
@@ -451,7 +484,7 @@ def levels(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS, tol=RITZ_TOL,
     if pick is not first: acc.insert(0, (states, pick))
     if low is not None: _warn_low(self, H, low, pick, float(tol))
     es = np.array([p[0] for _, p in acc], dtype=complex)
-    rs = np.array([p[1] / (rscale + abs(p[0] - e_id)) for _, p in acc])
+    rs = np.array([p[1] / size(p[0]) for _, p in acc])
     if not vectors: return es, rs
     return es, rs, [_combine(self, x, p[2]) for x, p in acc]
 
@@ -499,8 +532,9 @@ def _refine(self, H, snaps, ritz, pick, low, dt, cert_tol):
     cleaned vectors below the one taken, None when there is none."""
     from .groundstate import coefficient_scale
     rscale, e_id = _scale(H)
+    size = _size(H, rscale, e_id)
     win = _tie_window([p[0] for p in ritz])
-    def rel(p): return p[1] / (rscale + abs(p[0] - e_id))
+    def rel(p): return p[1] / size(p[0])
     first = pick if low is None else low
     def dist(p): return abs(p[0] - first[0])
     near = sorted([p for p in ritz if p is not first
@@ -575,17 +609,18 @@ def _resolve_low(self, H, ritz_states, ritz, snaps, pick, low, cert_tol):
     Ritz value that belongs to no level does not converge. pick is None when
     no pair was accepted."""
     rscale, e_id = _scale(H)
+    size = _size(H, rscale, e_id)
     win = _tie_window([p[0] for p in ritz])
-    def rel(p): return p[1] / (rscale + abs(p[0] - e_id))
+    def rel(p): return p[1] / size(p[0])
     def below(p): return pick is None or p[0].real < pick[0].real - win
     # c of the certificate is 1 at most, and the errors of the steps go with H
-    size = max(rscale, _unit(H))
+    more = max(_unit(H) - rscale, 0.)
     def reach(p):
         # the level can lie below its Ritz value by about the residual
         r = p[1] if rel(p) > 10. * cert_tol else 0.
         return pick is None or p[0].real - r < pick[0].real - win
     cands = sorted([p for p in ritz if cert_tol <= rel(p) and reach(p)
-                    and p[1] < LOW_TOL * (size + abs(p[0] - e_id))],
+                    and p[1] < LOW_TOL * (more + size(p[0]))],
                    key=lambda p: p[0].real)[:LOW_MAX]
     if not cands: return snaps, pick, low
     Hop = _mpo(self, H)
@@ -629,14 +664,14 @@ def _warn_low(self, H, low, pick, tol):
     """The warning of ground_pair() and levels() for the pair low, below the
     lowest level taken (pick, or None), that did not converge"""
     import warnings
-    rscale, e_id = _scale(H)
+    size = _size(H, *_scale(H))
     warnings.warn("nhlevels: the Ritz value %s lies below the level taken, "
                   "%s, but its relative residual %.3g stays above the "
                   "certificate tolerance %g; it may be a lower level that did "
                   "not converge; consider raising maxm (now %d)"
                   % (complex(low[0]), None if pick is None else complex(pick[0]),
-                     low[1] / (rscale + abs(low[0] - e_id)), tol, self.maxm),
-                  RuntimeWarning, stacklevel=3)
+                     low[1] / size(low[0]), tol, self.maxm),
+                  RuntimeWarning, stacklevel=4)
 
 
 def _left_ritz(self, Hd, snaps, psir, theta, scale):
@@ -700,6 +735,7 @@ def _left_state(self, H, psir, theta, res, scale, tau, nsteps, nsnap):
     return min(found, key=lambda x: x[0])[1]
 
 
+@_at_sweep_cutoff
 def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
                 tol=RITZ_TOL, cert_tol=1e-4):
     """(E, psil, psir): the level of smallest real part of H with its right
@@ -722,7 +758,7 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     pick, low, first = None, None, snaps
     if acc:
         pick, low = _select_ground(acc, [p[0] for p in ritz], rscale, e_id,
-                                   float(cert_tol))
+                                   float(cert_tol), _size(H, rscale, e_id))
         snaps, pick, low = _refine(self, H, snaps, ritz, pick, low,
                                    _last_step(H, tau, nsteps),
                                    float(cert_tol))
@@ -737,7 +773,7 @@ def ground_pair(self, H=None, nsnap=NSNAP, tau=None, nsteps=NSTEPS,
     psir = _combine(self, snaps, _phase_out(c))
     psir = psir * (1.0 / np.sqrt(psir.dot(psir).real))
     psil = _left_state(self, H, psir, theta, res,
-                       rscale + abs(theta - e_id), tau, nsteps, nsnap)
+                       _size(H, rscale, e_id)(theta), tau, nsteps, nsnap)
     ov = psil.dot(psir)
     if not (abs(ov) > 1e-10 * np.sqrt(psil.dot(psil).real)):
         raise RuntimeError("nhlevels: the left and right Ritz vectors do "
@@ -781,10 +817,11 @@ def _lower_pair(self, H, tol, E, pair, certificate):
                   "but the imaginary-time route found %s below it, which does "
                   "not; it may be the lowest level; consider raising maxm "
                   "(now %d)" % (complex(pair[0]), tol, complex(E), self.maxm),
-                  RuntimeWarning, stacklevel=4)
+                  RuntimeWarning, stacklevel=5)
     return pair
 
 
+@_at_sweep_cutoff
 def gs_energy_imaginary_time(self, **kwargs):
     """gs_energy() for a non-Hermitian Hamiltonian by the imaginary-time
     route (nh_gs_method="imaginary_time"): ground_pair(), nhdmrg()'s
@@ -811,7 +848,7 @@ def gs_energy_imaginary_time(self, **kwargs):
     except (RuntimeError, np.linalg.LinAlgError) as e:
         import warnings
         warnings.warn("gs_energy (imaginary-time route): the route failed "
-                      "(%s); using NH-DMRG" % (e,), UserWarning, stacklevel=2)
+                      "(%s); using NH-DMRG" % (e,), UserWarning, stacklevel=3)
         return fnh.gs_energy_nhdmrg(self, **kwargs)
     Hc, Hcd, up, rscale, e_id = fnh.certificate_scales(H)
     # The route is decided by the certificate formed with truncated MPS
@@ -865,7 +902,7 @@ def gs_energy_imaginary_time(self, **kwargs):
                           "are above tol %g; consider raising maxm (now %d) "
                           "or nsweeps (now %d)" % (resid, b, kappa, resid2,
                           b2[0], tol, self.maxm, self.nsweeps),
-                          RuntimeWarning, stacklevel=2)
+                          RuntimeWarning, stacklevel=3)
     else:
         resid, b, kappa = fnh.measure_exact(self, Hc, Hcd, up, rscale, e_id,
                                             E, psil, psir)
@@ -873,7 +910,7 @@ def gs_energy_imaginary_time(self, **kwargs):
             import warnings
             warnings.warn(fnh.uncertified_message(
                 self, "gs_energy (imaginary-time route)", resid, tol, truncated),
-                RuntimeWarning, stacklevel=2)
+                RuntimeWarning, stacklevel=3)
     self._nh_last_backward = (b, kappa)
     self._nh_last_residual = (resid, tol)
     self._nh_last_truncated = truncated

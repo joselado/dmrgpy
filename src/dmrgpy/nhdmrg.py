@@ -178,8 +178,11 @@ def _certificate_scale(Hc,up,rscale,e_id,energy):
     penalty of 1e6 in H the energy itself is of that order, and an energy that
     was 3 off passed with a residual of 25."""
     from .groundstate import MOVING_SHARE,_moving_sum
-    full = rscale+abs(energy-e_id)
-    moving = MOVING_SHARE*_moving_sum(Hc)/up
+    return _capped_scale(rscale+abs(energy-e_id),
+                         MOVING_SHARE*_moving_sum(Hc)/up)
+
+
+def _capped_scale(full,moving):
     return min(full,max(moving,SCALE_FLOOR*full)) if moving>0.0 else full
 
 

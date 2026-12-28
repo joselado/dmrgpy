@@ -317,3 +317,20 @@ def test_rediagonalization_of_a_repeated_state(version):
     es, ws = c.get_excited_states(n=2)
     got, _ = rediagonalize(c.hamiltonian, [ws[0], ws[1], ws[0]])
     assert got == pytest.approx(es, abs=1e-8)
+
+
+def test_nonhermitian_levels_under_a_moderate_penalty():
+    """Loss, and a penalty of 100 times the hopping: the imaginary time ended
+    in units of the penalty, and the lowest level of get_nh_levels() was up to
+    2e-2 off with no warning"""
+    L, P = 6, 100.0
+    for seed in range(4):
+        ham, M, q, _ = _fermions(L, seed, 2.0)
+        n0 = 2.0 + 0.5*(seed % 2)
+        e = np.linalg.eigvals(M + P*np.diag((q - n0)**2))
+        e = e[np.argmin(e.real)]
+        c = fermionchain.Fermionic_Chain(L, itensor_version="python")
+        Q = sum(c.N) - n0
+        c.set_hamiltonian(ham(c) + P*Q*Q)
+        assert c.gs_energy() == pytest.approx(e, abs=1e-6)
+        assert c.get_nh_levels()[0][0] == pytest.approx(e, abs=2e-3)
