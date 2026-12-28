@@ -295,3 +295,25 @@ def test_penalty_written_with_creation_and_annihilation(version):
         assert c.gs_energy() == pytest.approx(e[0], abs=1e-6, rel=0)
         assert np.sort(c.get_excited(n=3)) == pytest.approx(
             e[:3], abs=1e-6, rel=0)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_levels_under_a_penalty_in_a_large_unit(version):
+    """The matrix of H between the excited states was taken for a
+    non-Hermitian one by its rounding, and the levels were 2 units off"""
+    e, put = _penalized_fermions(1e6, 1e4)
+    for _ in range(3):
+        c = put(fermionchain.Fermionic_Chain(6, itensor_version=version))
+        assert np.sort(c.get_excited(n=3))/1e4 == pytest.approx(
+            e[:3], abs=1e-5, rel=0)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_rediagonalization_of_a_repeated_state(version):
+    """Two excited states that are one state stopped the diagonalization in
+    their span with an exception of scipy"""
+    from dmrgpy.algebra.krylov import rediagonalize
+    c = _odd_spins(0, version, L=5, P=0.0)[3]
+    es, ws = c.get_excited_states(n=2)
+    got, _ = rediagonalize(c.hamiltonian, [ws[0], ws[1], ws[0]])
+    assert got == pytest.approx(es, abs=1e-8)
