@@ -101,7 +101,10 @@ bras, and every submode is Tr[rho A (z-[H,.])^-1 B] between its two sides
 right ground state as the bra, so they are not the limit T -> 0 of it.
 The submodes that need a Hermitian H (nonhermitian/dynamics.py,
 HERMITIAN_ONLY) and a call with no submode take the resolvent, "CVM", for a
-non-Hermitian one and warn; only "maxent" is refused.
+non-Hermitian one and warn; only "maxent" is refused. A level counts in the
+integral over w only while |Im(E_n-E_0)| < delta: beyond it both poles of
+G^R-G^A are on one side of the real axis, and its line integrates to zero, so
+the sum rule above does not hold there.
 
 The two backends do not offer the same submodes, so "every submode"
 never means "every (mode,submode) pair": mode="DMRG" takes the names in

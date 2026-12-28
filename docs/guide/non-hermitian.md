@@ -191,7 +191,10 @@ conjugate of the right ground state $|\psi_R\rangle$ in the place of
 $\langle\psi_L|$. So their heights are not those of the KPM. A call with no
 `submode` takes `"CVM"`, with a warning, and so do the submodes that need a
 Hermitian $H$. `get_spectral_function` and `get_spin_spectral_function` are
-made of the same resolvents. With `mode="ED"`, `submode="ED"` is the exact sum
+made of the same resolvents. In them a level has its full weight only while
+its imaginary part is less than `delta` away from that of $E_0$. Beyond it the
+integral of its line over $\omega$ is zero, so take `delta` above the spread
+of the decay rates when you need a weight. With `mode="ED"`, `submode="ED"` is the exact sum
 over all the levels.
 
 See `examples/non_hermitian/nhkpm_v3_VS_ED`.
