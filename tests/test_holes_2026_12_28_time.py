@@ -7,7 +7,7 @@ import pytest
 from scipy.linalg import expm
 
 from dmrgpy import (bosonchain, fermionchain, mpsinterop, spinchain,
-                    timedependent)
+                    timedependent, timeevolution)
 
 VERSIONS = [3, "python"]
 
@@ -244,3 +244,62 @@ def test_exponential_under_a_loss(version):
     assert out.dot(out) == pytest.approx(n, rel=1e-2)
     for x, y in zip(ops, mo):
         assert abs(out.dot(x*out)/out.dot(out) - np.vdot(psi, y@psi)/n) < 1e-3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_several_times_under_a_loss(version):
+    """evolve_WF gives the states of the same evolution at each time"""
+    c, start, h, ops = _lossy_bosons(version, 1.)
+    c.set_hamiltonian(start)
+    c.maxm, c.nsweeps, c.cutoff = 64, 20, 1e-20
+    wf = c.get_gs()
+    c.cutoff = 1e-12
+    m0, m, *mo = _dense(c, start, h, *ops)
+    ts = [2., 1.]
+    for t, out in zip(ts, timeevolution.evolve_WF(-1*h, wf, ts)):
+        psi = expm(-1j*t*m)@np.linalg.eigh(m0)[1][:, 0]
+        n = np.vdot(psi, psi).real
+        assert out.dot(out) == pytest.approx(n, rel=1e-2)
+        for x, y in zip(ops, mo):
+            assert abs(out.dot(x*out)/out.dot(out)
+                       - np.vdot(psi, y@psi)/n) < 1e-3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("driven", [False, True])
+def test_the_same_loss_on_every_site(version, driven):
+    """With a conserved Sz it changes the norm and no average, although the
+    truncation of the singlet mixes the sectors a little and a state with
+    another Sz grows by e^16 against it"""
+    n = 8
+    c, h = _spins(version, n)
+    h = h + .8*sum(c.Sx[i]*c.Sx[i+2] + c.Sy[i]*c.Sy[i+2] for i in range(n-2))
+    start = sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz) for i in range(n-1))
+    c.set_hamiltonian(start)
+    ops, g = [c.Sz[2]*c.Sz[3], c.Sx[1]*c.Sy[2]], 2.
+    lossy = h - 1j*g*sum(c.Sz)
+    out = timedependent.evolve_and_measure(c, operator=ops, nt=21, dt=.1,
+            h=(lambda t: h - 2j*g*np.sin(t)*sum(c.Sz)) if driven else lossy)[1]
+    m0, mh, *mo = _dense(c, start, h, *ops)
+    psi, U = np.linalg.eigh(m0)[1][:, 0], expm(-.1j*mh)
+    for x in out:
+        assert np.max(np.abs(x - [np.vdot(psi, O@psi) for O in mo])) < 1e-4
+        psi = U@psi
+
+
+def test_metts_of_bosons_with_many_levels():
+    """Two neighbouring sites have more states than a block of the collapse"""
+    c, small = [bosonchain.Bosonic_Chain(3, maxnb=m, itensor_version="python")
+                for m in (18, 6)]
+    hs = []
+    for x in (c, small):
+        h = sum(np.exp(.4j)*x.Adag[i]*x.A[i+1] for i in range(2))
+        hs.append(h + h.get_dagger()
+                  + sum(x.N[i]*x.N[i] - 1.5*x.N[i] for i in range(3)))
+    c.set_hamiltonian(hs[0])
+    mean, err = c.metts_vev(c.N[1], T=1., nsamples=15, nwarmup=3, seed=3)
+    m, O = _dense(small, hs[1], small.N[1])
+    e, u = np.linalg.eigh(m)
+    p = np.exp(e[0] - e)
+    exact = np.trace((u*(p/np.sum(p))) @ u.conj().T @ O)
+    assert err < .3 and abs(mean - exact) < 4*err + .01

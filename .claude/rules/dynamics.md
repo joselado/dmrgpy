@@ -147,9 +147,17 @@ below.
   The second run starts from a better ground state, since the start is truncated
   too. Do NOT warn from the growth alone, which is a bound, and do NOT read the
   error from a cheaper run at a larger cutoff: both drop the same weak states,
-  and it gave 6e-6 for 2.8e-4. `exponential` of an h with a loss does the same
-  (`test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`,
-  `::test_exponential_under_a_loss`).
+  and it gave 6e-6 for 2.8e-4. `exponential` and `evolve_WF` of an h with a loss
+  do the same (`mpsalgebra.exponentials_with_loss`,
+  `test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`,
+  `::test_exponential_under_a_loss`, `::test_several_times_under_a_loss`).
+- That growth is counted inside of the charge sector of the state where h
+  conserves a charge and the loss is a sum over the sites
+  (`timedependent._largest_in_sector`), so the same loss on every site repeats
+  nothing. Do NOT drop the look at the charges of the last state (`_charges`): the
+  truncation mixes the sectors of a singlet, whose Schmidt values are equal, and
+  under a loss that mixture grows
+  (`test_holes_2026_12_28_time.py::test_the_same_loss_on_every_site`).
 - A start with a closed bond and few states takes one-site steps after an
   expansion from the first step on (`StartExpansion.thin`). Do NOT wait for
   `START_OPEN_PHASE` there: the two-site steps of the first times alone left 1e-3

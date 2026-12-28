@@ -115,7 +115,7 @@ def exponential(self,h,wf,mode=None,**kwargs):
             # what exponential_dmrg's own Hermiticity check needs
             return exponential_dmrg(self,-1j*h,wf,dt=1j,**kwargs)
         else:
-            return _exponential_with_loss(self,h,wf,**kwargs)
+            return exponentials_with_loss(self,h,wf,**kwargs)[0]
     elif mode=="ED":
         return self.get_ED_obj().exponential(h,wf,**kwargs)
     else: raise ValueError("Unrecognized mode "+repr(mode))
@@ -217,40 +217,75 @@ def general_band(self,h):
 APPLY_FLOOR = 1e-16
 
 
-def _exponential_with_loss(self,h,wf,**kwargs):
-    """exponential_general of a whole evolution. What the truncations drop can
-    grow as exp(top), top the largest eigenvalue of the Hermitian part of h,
-    against a result of small norm: the run is then repeated at a lower cutoff
-    (timedependent._evolve_with_loss), with a warning when the error stays."""
-    if self.itensor_version not in (3,"python"):
-        return exponential_general(self,h,wf,**kwargs)
-    from .timedependent import _evolve_with_loss, AMPLIFIED_TOL
+def exponentials_with_loss(self,h,wf,dt=1.0,nt0=None,band=None):
+    """[exp(dt h)|wf>] of an h that is neither Hermitian nor anti-Hermitian, by
+    exponential_general. With lists dt and nt0 these are the states after each
+    of the steps, one after another.
+
+    What the truncations drop can grow as exp(top), top the largest eigenvalue
+    of the Hermitian part of dt h, against a state of small norm. The run is
+    then repeated at a lower cutoff (timedependent._evolve_with_loss), with a
+    warning when the error stays."""
+    from .timedependent import (_evolve_with_loss, _charges,
+                                _largest_in_sector, AMPLIFIED_TOL)
+    from .groundstate import coefficient_scale
     from .multioperatortk.staticoperator import symbolic
-    band = general_band(self,h)
-    G = symbolic(h)
-    G = (0.5*(G+G.get_dagger())).simplify()
-    top = -float(np.real(self.lowest_eigenvalue(-1*G)))
+    dts = [complex(x) for x in np.atleast_1d(dt)]
+    nt0s = nt0 if isinstance(nt0,list) else [nt0]*len(dts)
+    if band is None: band = general_band(self,h)
+    chain,parts = self,{} # phase of dt: (G, its largest eigenvalue)
+    def largest(dt,charges):
+        """The largest eigenvalue of the Hermitian part of dt h, among the
+        states with these charges, None where that is not known"""
+        z = complex(np.round(dt/abs(dt),12))
+        if z not in parts:
+            G = z*symbolic(h)
+            G = (0.5*(G+G.get_dagger())).simplify()
+            scale,const = coefficient_scale(G)
+            parts[z] = G,(float(np.real(const)) if scale==0. else
+                          -float(np.real(self.lowest_eigenvalue(-1*G))))
+        if not charges: return abs(dt)*parts[z][1]
+        top = _largest_in_sector(chain,parts[z][0],charges)
+        return None if top is None else abs(dt)*top
     norm = lambda x: np.sqrt(abs(x.dot(x)))
-    start = norm(wf)
     class Loss(object):
-        last,read = None,None
+        states = []
         def start(self): pass
-        def growth(self):
-            n = norm(self.last)
-            if not (n>0. and start>0.): return 0.
-            return max(0.,top+np.log(start/n))
+        def read(self,handle): pass
+        def growth(self,*handles):
+            """The exponent of the largest growth, over the run, inside of the
+            charge sector of the first and the last state when they are given
+            (timedependent._NormLoss)"""
+            charges = _charges(chain,[h],*handles) if handles else {}
+            if handles and not charges: return None
+            n,out = [norm(x) for x in [wf]+self.states],0.
+            for dt,a,b in zip(dts,n,n[1:]):
+                if dt==0: continue
+                if not (a>0. and b>0.): return 0.
+                top = largest(dt,charges)
+                if top is None: return None
+                out += max(0.,top+np.log(a/b))
+            return out
     loss = Loss()
     def run(before,handle):
-        loss.last = exponential_general(self,h,wf,band=band,**kwargs)
-        return loss.last,loss.last.cpp_handle
+        out,x = [],wf
+        for dt,least in zip(dts,nt0s):
+            x = exponential_general(self,h,x,dt=dt,nt0=least,band=band)
+            out.append(x)
+        loss.states = out
+        return out,x.cpp_handle
+    if self.itensor_version not in (3,"python"): return run(None,None)[0]
     floor = APPLY_FLOOR if self.itensor_version==3 else 0.
     out,_last,error = _evolve_with_loss(self,loss,run,wf.cpp_handle,None,floor)
     if error>AMPLIFIED_TOL:
         import warnings
+        from .taskdmrg import _caller_stacklevel
         warnings.warn("exponential: the norm of the state falls far below the "
                 "one of the slowest mode of h, and the truncation error grows "
-                "to about %.1e of the state. Lower cutoff or raise maxm, or "
-                "use evolve_and_measure" % error,RuntimeWarning,stacklevel=3)
+                "to about %.1e of the state. Use evolve_and_measure%s" % (error,
+                ', or itensor_version="python"' if floor else
+                ", or raise maxm"),RuntimeWarning,
+                stacklevel=_caller_stacklevel())
     return out
 
 

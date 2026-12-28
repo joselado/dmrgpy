@@ -1317,43 +1317,139 @@ class _NormLoss(object):
     under a non-Hermitian h, a sum of operators or a function of the time. With
     G = (h - h^dagger)/2i, for steps back in time minus this, the exact norm
     goes as the exponential of the integral of <G>, and no state grows faster
-    than with the largest eigenvalue of G. A loss that takes the same from every state of a sector counts too,
-    although nothing grows there, so growth() is a bound and not an error."""
+    than with the largest eigenvalue of G, so growth() is a bound and not an
+    error."""
     def __init__(self,chain,h,dt):
         self.chain,self.h,self.dt = chain,h,dt
         self.driven = driven_hamiltonian(h)
-        self.kept = None # (G, its reader, its largest eigenvalue)
+        self.kept = None # (G, its reader, its extreme eigenvalues by sign)
         self.start()
 
     def start(self):
-        self.rates = [] # the largest eigenvalue of G minus <G> at each step
+        self.seen = [] # (the largest eigenvalue of G, <G>) at each step
 
-    def operator(self,t):
-        """(reader of G at the time t, its largest eigenvalue), None when h is
-        Hermitian"""
-        h = symbolic(self.h(t)) if self.driven else self.h
+    def at(self,k):
+        """h in step k"""
+        return symbolic(self.h((k+0.5)*self.dt)) if self.driven else self.h
+
+    def part(self,h):
+        """G of h"""
+        return (np.sign(self.dt)*-0.5j*(h-h.get_dagger())).simplify()
+
+    def operator(self,k):
+        """(reader of G in step k, its largest eigenvalue), None when h is
+        Hermitian. A loss that only changes its strength is solved once"""
+        h = self.at(k)
         if multioperator.isnumber(h): return None
-        G = (np.sign(self.dt)*-0.5j*(h-h.get_dagger())).simplify()
-        if self.kept is None or not (G-self.kept[0]).simplify().is_zero():
-            from .groundstate import coefficient_scale
-            if coefficient_scale(G)[0]==0.: return None # none, or a number
+        G = self.part(h)
+        from .groundstate import coefficient_scale
+        if coefficient_scale(G)[0]==0.: return None # none, or a number
+        r = None if self.kept is None else _multiple(G,self.kept[0])
+        if r is None: self.kept,r = (G,_reader(self.chain,[G]),{}),1.
+        G,read,ends = self.kept
+        s = np.sign(r)
+        if s not in ends:
             import warnings
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                top = -float(np.real(self.chain.lowest_eigenvalue(-1*G)))
-            self.kept = G,_reader(self.chain,[G]),top
-        return self.kept[1:]
+                ends[s] = -float(np.real(self.chain.lowest_eigenvalue(-s*G)))
+        return (lambda handle: r*read(handle)[0].real),abs(r)*ends[s]
 
     def read(self,handle):
         """Take <G> before a step"""
-        op = self.operator((len(self.rates)+0.5)*self.dt)
-        if op is None: return self.rates.append(0.)
+        op = self.operator(len(self.seen))
+        if op is None: return self.seen.append((0.,0.))
         n = _mps_norm(self.chain._session,handle)
-        self.rates.append(max(0.,op[1]-op[0](handle)[0].real/n**2))
+        self.seen.append((op[1],op[0](handle)/n**2))
 
-    def growth(self):
-        """The exponent of the largest growth, over the run"""
-        return abs(self.dt)*float(np.sum(self.rates[:-1]))
+    def growth(self,*handles):
+        """The exponent of the largest growth, over the run. With the first and
+        the last state it is the one inside of their charge sector, None where
+        that is not known: nothing grows under the same loss on every site of a
+        chain with a fixed number of particles"""
+        tops,means = np.array(self.seen[:-1]).reshape(-1,2).T
+        if handles:
+            hs = [self.at(k) for k in range(len(tops) if self.driven else 1)]
+            charges = _charges(self.chain,hs,*handles)
+            if not charges: return None
+            # a step without a loss, or with a constant one, has seen (0,0)
+            tops = [0. if seen==(0.,0.) else
+                    _largest_in_sector(self.chain,self.part(h),charges)
+                    for h,seen in zip(hs,self.seen)]
+            if None in tops: return None
+        return abs(self.dt)*float(np.sum(np.maximum(0.,tops-means)))
+
+
+def _multiple(A,B):
+    """The real number r with A = r B, None when there is none"""
+    def coefficients(x):
+        return {repr(t[1:]):complex(t[0]) for t in
+                multioperator.obj2MO(x).simplify().op}
+    A,B = coefficients(A),coefficients(B)
+    if set(A)!=set(B) or not B: return None
+    k = max(B,key=lambda k: abs(B[k]))
+    r = A[k]/B[k]
+    small = 1e-12*abs(A[k])
+    if not small>0. or abs(r.imag)>1e-12*abs(r): return None
+    return r.real if all(abs(A[k]-r*B[k])<=small for k in B) else None
+
+
+def _charges(self,hs,*handles):
+    """{name: value} of the charges that every h of hs conserves and that have
+    one and the same value in all the states. The truncation can leave the
+    sector where two Schmidt values are equal, and a loss makes that part grow,
+    so the value of a state counts when the others have a weight below
+    AMPLIFIED_TOL**2"""
+    from .imaginarytime import _sector_weights
+    from .mpsinterop import in_sector_storage
+    from .mps import MPS
+    from .multioperatortk.charge import conserved_qn_names
+    names,out = None,{}
+    for h in hs: names = conserved_qn_names(self,h,names)
+    states = [MPS(self,cpp_handle=handle) for handle in handles]
+    for name in names or ():
+        found = set()
+        for x in states:
+            if in_sector_storage(x):
+                found.add((self.conserved_sector or {}).get(name))
+                continue
+            weights = _sector_weights(self,x,name)
+            q = max(weights,key=weights.get)
+            found.add(q if 1.-weights[q] < AMPLIFIED_TOL**2 else None)
+        if len(found)==1 and None not in found: out[name] = found.pop()
+    return out
+
+
+def _largest_in_sector(self,G,charges):
+    """The largest eigenvalue of a sum G of diagonal one-site operators, a loss
+    on the sites, among the states with these charges, None for another G"""
+    from .multioperatortk.charge import chain_sites
+    sites,names = chain_sites(self),tuple(charges)
+    levels = [np.zeros(sites.dim(i+1)) for i in range(self.ns)]
+    number = 0.
+    for coef,ops in multioperator.obj2MO(G).to_terms():
+        ops = [(name,i) for name,i in ops if name!="Id"]
+        if not ops:
+            number += complex(coef).real
+            continue
+        i,x = ops[0][1],complex(coef)
+        if any(j!=i for _,j in ops): return None
+        for name,_ in ops: # the matrices are [in,out]
+            x = np.dot(sites.site_type(i).matrix(name),x)
+        d = np.diag(x)
+        if np.any(x!=np.diag(d)) or np.any(np.abs(d.imag)>1e-12*np.abs(d)):
+            return None
+        levels[i-1] = levels[i-1] + d.real
+    best = {(0,)*len(names):number} # charges of the sites so far: largest G
+    for i,d in enumerate(levels):
+        new = {}
+        for st,g in enumerate(d):
+            c = sites.state_charge(i+1,st+1,names)
+            for q,x in best.items():
+                q = tuple(int(a+b) for a,b in zip(q,c))
+                new[q] = max(new.get(q,-np.inf),x+g)
+        best = new
+    return best.get(tuple(int(charges[name]) for name in names))
 
 
 def _finer_ground_state(self):
@@ -1381,9 +1477,14 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
     run. No cutoff below floor makes a run better."""
     session = self._session
     values,last = run(loss.read,wf)
-    growth = np.exp(min(loss.growth(),300.))
-    grown = np.sqrt(self.cutoff)*growth
+    error = np.sqrt(max(self.cutoff,floor))
+    grown = error*np.exp(min(loss.growth(),300.))
+    if grown > AMPLIFIED_TOL: # a sharper bound, in the sector of the state
+        inside = loss.growth(wf,last)
+        if inside is not None: grown = error*np.exp(min(inside,300.))
     if not grown > AMPLIFIED_TOL: return values,last,0.
+    growth = grown/error
+    if self.cutoff<=floor: return values,last,min(1.,grown) # nothing to gain
     maxm,cutoff = self.maxm,self.cutoff
     def bond(*states):
         return max([np.shape(a)[2] for psi in states
