@@ -912,7 +912,7 @@ def is_hermitian(self,op):
         tol = 1e-20
     op = op - op.get_dagger()
     if getattr(self,"conserved_sector",None) and \
-            self.itensor_version in (3,"python"):
+            self.itensor_version in (3,"python","julia_live"):
         # by the norm over the whole sector. A random state of a long chain is
         # one product state here, and a loss on one site annihilates most of
         # them: with one electron on 40 sites the loss was missed in 19 of 20

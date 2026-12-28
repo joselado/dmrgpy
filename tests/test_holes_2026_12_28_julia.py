@@ -62,3 +62,25 @@ def test_levels_when_the_chain_holds_the_highest_state(backend):
     assert np.max(np.abs(y - ref)) < 1e-3*np.max(np.abs(ref))
     c.set_hamiltonian(0.7*c.Id) # a spectrum of width zero
     assert c.get_excited(n=3) == pytest.approx([0.7]*3, abs=1e-10)
+
+
+@JL
+def test_a_loss_on_one_site_in_a_sector(backend):
+    """One particle on 100 sites with a loss on one of them. Few product
+    states of the sector see it"""
+    c = fermionchain.Fermionic_Chain(100, itensor_version=backend)
+    t = sum(np.exp(0.2j*i)*c.Cdag[i]*c.C[i+1] for i in range(99))
+    h = t + t.get_dagger()
+    c.set_conserved_sector(Nf=1)
+    for i in (0, 10, 45, 90):
+        assert not c.is_hermitian(h + 1e-2j*c.N[i])
+    # zero in the sector, which the terms alone do not show
+    assert c.is_hermitian(h + 1j*(sum(c.N) - 1))
+
+
+def quench(c, **kwargs):
+    """(max |DMRG - ED|, certificate) of an evolution"""
+    y, info = timedependent.evolve_and_measure(c, info=True, **kwargs)[1:]
+    ref = timedependent.evolve_and_measure(c, mode="ED", **kwargs)[1]
+    assert np.shape(y) == np.shape(ref)
+    return np.max(np.abs(y - ref)), info
