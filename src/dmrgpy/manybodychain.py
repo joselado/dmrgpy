@@ -1644,9 +1644,11 @@ class Many_Body_Chain():
       """Run the calculation, dispatching through mode.py"""
       from .mode import run
       return run(self,**kwargs)
-  def get_bond_entropy(self,wf,i,j):
-      """Return the entanglement entropy of two sites"""
-      return entropy.bond_entropy(self,wf,i,j)
+  def get_bond_entropy(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
+      """Return the entanglement entropy at the bond of the adjacent sites i
+      and j, in the state wf (default the ground state). With T>0 it is the
+      entropy of all the sites left of the bond in the thermal state"""
+      return entropy.bond_entropy(self,wf,i,j,T=T,mode=mode)
   def get_site_entropy(self,wf=None,b=0,T=0.,mode="DMRG"):
       """Return the entanglement entropy of a site, or of all the sites of a
       list b together, in the state wf (default the ground state), or its

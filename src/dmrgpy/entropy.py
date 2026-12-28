@@ -151,8 +151,11 @@ def all_bond_entropies(self,wf):
     return np.array(out)
 
 
-def bond_entropy(self,wf,i,j):
-    """Compute the entropy of a state in bond i"""
+def bond_entropy(self,wf=None,i=0,j=1,T=0.,mode="DMRG"):
+    """The entropy at the bond of the adjacent sites i and j, in the state wf,
+    by default the ground state. At T>0 it is that of the sites left of the
+    bond in the thermal state, from their density matrix, so for a block of up
+    to densitymatrix.BLOCK_MAXDIM states"""
     # validate the site indices the caller actually passed, before they
     # are collapsed into a single bond index by max() -- otherwise the
     # error message points at a bond the caller never named
@@ -162,6 +165,9 @@ def bond_entropy(self,wf,i,j):
             raise IndexError("site %s is out of range: this chain has %d "
                     "sites, indexed 0..%d"%(repr(k),ns,ns-1))
     if abs(i-j)==1: # use the DMRG approach
+        if T: return _thermal_entropy(self,T,list(range(max(i,j))),wf,mode,
+                "get_bond_entropy")
+        if wf is None: wf = self.get_gs(mode=mode)
         return compute_entropy_single(self,wf,b=max([i,j]))
     else: raise ValueError("get_bond_entropy needs two adjacent sites "
             "(|i-j|==1), got i=%s, j=%s"%(repr(i),repr(j)))

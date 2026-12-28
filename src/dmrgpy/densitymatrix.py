@@ -391,7 +391,7 @@ def _block_dm(A,block,signs,odd):
         from .capabilities import REFUSAL
         raise REFUSAL("the density matrix of the sites %s has %d states, more "
                 "than the %d of densitymatrix.BLOCK_MAXDIM. The entropy of the "
-                "sites left of a bond is get_bond_entropy()"
+                "sites left of a bond of a pure state is get_bond_entropy(wf,i,j)"
                 % (block,np.prod(dims,dtype=float),BLOCK_MAXDIM))
     # E[ket link, bra link, x, x'] of the sites on the right, x and x' the
     # states of the part of the block there, of parity p

@@ -173,6 +173,10 @@ def test_density_matrix_and_entropy_of_a_block(kind, backend):
     assert c.get_site_entropy(psi, block) == pytest.approx(sb, abs=1e-5)
     assert c.get_pair_entropy(i=n-1, j=0, T=T) == pytest.approx(
         _entropy(d.rdm(rT, block)), abs=1e-4)
+    assert c.get_bond_entropy(i=1, j=2, T=T) == pytest.approx(
+        _entropy(d.rdm(rT, [0, 1])), abs=1e-4)
+    assert c.get_bond_entropy(i=0, j=1) == pytest.approx(
+        _entropy(d.rdm(g, [0])), abs=1e-5)
     if n > 3:
         mi = sb+s1-_entropy(d.rdm(g, block+[1]))
         assert c.get_mutual_information(i=block, j=1) == pytest.approx(

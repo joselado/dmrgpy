@@ -111,6 +111,7 @@ correlations, and with `T=` it is that of the
 mi = sc.get_mutual_information(i=0, j=5, T=0.5)
 rho = sc.get_rdm(i=0, T=0.5)
 s05 = sc.get_pair_entropy(i=0, j=5, T=0.5) # with the thermal entropy
+sl = sc.get_bond_entropy(i=5, j=6, T=0.5)  # of the sites 0 to 5, also thermal
 ```
 
 ## Central charge

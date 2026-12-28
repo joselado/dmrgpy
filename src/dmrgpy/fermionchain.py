@@ -1175,6 +1175,7 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
             "get_two_particle_density_matrix")
     get_rdm = _spinon_thermal("get_rdm")
     get_mutual_information = _spinon_thermal("get_mutual_information")
+    get_bond_entropy = _spinon_thermal("get_bond_entropy")
     get_site_entropy = _spinon_thermal("get_site_entropy")
     get_pair_entropy = _spinon_thermal("get_pair_entropy")
     gs_energy_fluctuation = _spinon_thermal("gs_energy_fluctuation")
