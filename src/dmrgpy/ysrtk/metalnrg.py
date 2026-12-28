@@ -538,6 +538,18 @@ def spin_spectra(fc, es, spins=None, T=0.0, nz=8, b=0.3, omega0=None,
     if delta_sub is not None:
         raise ValueError("delta_sub is the width of the lines below a gap, "
                          "at T = 0 with every lead superconducting")
+    if T == 0.0 and model.B == 0.0 and any(
+            x != 0.0 and abs(abs(x) - abs(d)) <= 1e-9*abs(x)
+            for x, d in zip(model.E, model.Dz)):
+        # the labels 2S^z modulo 4 do not hold the rotation around that axis,
+        # and rounding splits a doublet that only the rotation protects
+        warnings.warn("get_spin_spectrum: E = Dz is the uniaxial anisotropy "
+                      "-2 E along y (E = -Dz: 2 E along x). A free moment "
+                      "along that axis can be missed at T = 0 in "
+                      "info[\"static\"] and info[\"curie\"]; build the chain "
+                      "with that value as Dz and no E, which is the same "
+                      "model with the axis along z", RuntimeWarning,
+                      stacklevel=4)
     res = [exact_poles(model, z, keep=keep, **run) for z in zs]
     cut_ratio = ns_._worst_cut(r.cut_ratio for r in res)
     ns_._warn_cut(cut_ratio, keep, "get_spin_spectrum", stacklevel=4)

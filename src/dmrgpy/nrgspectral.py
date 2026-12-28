@@ -906,12 +906,22 @@ def _center_slopes(d, DK, e):
         DK[lab] = M - dg*np.eye(len(M))
 
 
-def _flip_slopes(d, DK):
+def _flip_pairs(labels, mod=None):
+    """The pairs (Q, 2Sz), (Q, -2Sz) of labels, each one once. With 2Sz
+    modulo 4 (mod, _shifted) they are (Q, 1) and (Q, 3), and the partner of a
+    state of even 2Sz lies in its own block."""
+    smod = mod[1] if isinstance(mod, tuple) else None
+    for q, s2 in list(labels):
+        p = (q, -s2 if smod is None else -s2 % smod)
+        if s2 > 0 and (smod is None or s2 < p[1]) and p in labels:
+            yield (q, s2), p
+
+
+def _flip_slopes(d, DK, mod=None):
     """B = 0: the slopes of (Q, 2Sz) and (Q, -2Sz) set to their mean, on
     the diagonal of the kept block of dH/dx too (_flip_average)."""
-    for (q, s2) in list(d):
-        p = (q, -s2)
-        if s2 > 0 and p in d and len(d[p]) == len(d[(q, s2)]):
+    for (q, s2), p in _flip_pairs(d, mod):
+        if len(d[p]) == len(d[(q, s2)]):
             avg = 0.5*(d[(q, s2)] + d[p])
             d[(q, s2)], d[p] = avg, avg.copy()
             for lab in ((q, s2), p):
@@ -973,18 +983,18 @@ def _shell_slopes(comps, U, raw, kE, kF, DK, ek, tk, dek, dtk, nk_new, e,
         DKn[lab] = 0.5*(M + M.T)
         amb = max(amb, _ambiguity(e[lab], V, Z, omega))
     if flip:
-        _flip_slopes(d, DKn)
+        _flip_slopes(d, DKn, mod)
     _center_slopes(d, DKn, e)
     return d, DKn, amb
 
 
-def _flip_average(eig):
+def _flip_average(eig, mod=None):
     """B = 0: one spectrum for (Q, 2Sz) and (Q, -2Sz), their mean."""
-    for (q, s2), (e, U) in list(eig.items()):
-        p = (q, -s2)
-        if s2 > 0 and p in eig and len(eig[p][0]) == len(e):
+    for lab, p in _flip_pairs(eig, mod):
+        e, U = eig[lab]
+        if len(eig[p][0]) == len(e):
             avg = 0.5*(e + eig[p][0])
-            eig[(q, s2)] = (avg, U)
+            eig[lab] = (avg, U)
             eig[p] = (avg.copy(), eig[p][1])
 
 
@@ -1330,7 +1340,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         amb = max(_ambiguity(erel[lab], np.eye(len(M)), M, start.omega)
                   for lab, M in D0.items())
         if flip:
-            _flip_slopes(sl, DK)
+            _flip_slopes(sl, DK, mod)
         _center_slopes(sl, DK, erel)
         sh.d, sh.slope_ambiguity = sl, amb
     if _lean is not None and len(eps):
@@ -1376,7 +1386,7 @@ def iterate(start, eps, t, keep=400, flip=False, stop_tol=None, stop_nlev=16,
         if dz is not None: # the eigenvalues before the flip average
             raw = {lab: e for lab, (e, _) in eig.items()}
         if flip:
-            _flip_average(eig)
+            _flip_average(eig, mod)
         e0 = min(e[0] for e, _ in eig.values())
         erel = {lab: e - e0 for lab, (e, _) in eig.items()}
         omega = abs(tk) if tk != 0.0 else sh.omega # a decoupled site
@@ -3645,8 +3655,6 @@ def _flip_symmetric(start, tol=1e-13):
     otherwise when every block of the start shell has the spectrum of its
     partner to tol relative to its largest energy, and the flip is a
     symmetry of the shell with its bath orbitals (_flip_defect)."""
-    if start.info.get("spin_mod") is not None:
-        return False # the labels hold 2Sz modulo 4, with no (Q, -2Sz)
     if "B" in start.info:
         return start.info["B"] == 0.0
     scale = max(1.0, max(float(np.max(np.abs(e))) for e in start.E.values()))

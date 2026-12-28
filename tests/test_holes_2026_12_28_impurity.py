@@ -358,3 +358,19 @@ def test_a_ferromagnetic_bond_without_spin_orbit_coupling():
     metalnrg.Metal(ysr.spin_chain_on_metal(
         3, 2, site=[1, 2], shared=0.3, Js=-0.3, DM=[[0, 0, 0.1], [0, 0, 0]],
         **METAL))
+
+
+def test_a_free_moment_with_a_transverse_anisotropy():
+    """Dz = E is the uniaxial anisotropy -2E along y, and the Kramers doublet
+    of a spin 3/2 is still free at T = 0. Rounding split it, and no moment
+    was left in info["curie"]"""
+    out = []
+    for kw in (dict(Dz=0.05, E=0.05), dict(Dz=-0.1)):
+        fc = ysr.kondo_chain(5, J=0.1, S="3/2", Lambda=4.0, mesh="zp",
+                             itensor_version="python", **kw)
+        with pytest.warns(RuntimeWarning): # the free moment
+            info = ysr.get_spin_spectrum(fc, [0.1], nz=1, keep=250)[2]
+        c = info["curie"][0, 0]
+        out.append(c["zz"] + c["pm"])
+    assert out[0] == pytest.approx(out[1], rel=1e-6)
+    assert out[1] > 1.0
