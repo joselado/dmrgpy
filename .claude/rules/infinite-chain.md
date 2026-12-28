@@ -717,8 +717,10 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   them again in the joined
   tensors, nor use `SAME` there: averages differ by the square root of the
   overlap (`::test_sum_of_two_close_states`).
-- VUMPS on a cell shorter than the period solves the longer cell
-  (`_solve_over_the_period`). It replaces the state only when its energy is not
+- VUMPS that does not converge on a cell shorter than the period solves the
+  longer cell (`_solve_over_the_period`): the cells of the cycle where the state
+  shows one, else two. On a one-site cell the orders of period 3 and 4 that were
+  tried show none, so they keep the warning. It replaces the state only when its energy is not
   higher and when the translation by one cell gives another state there: the
   two states of a topological superconductor are one, and keep their warning
   (`test_infinite_readers.py::test_superconductor_that_needs_two_cells`).
