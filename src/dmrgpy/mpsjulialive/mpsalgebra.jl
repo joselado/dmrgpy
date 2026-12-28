@@ -7,6 +7,12 @@ function aMb(a,M,b)
 end
 
 
+# <psi|A^dagger A|psi>, nothing truncated
+function applied_norm2(A,psi)
+	return real(inner(A,psi,A,psi))
+end
+
+
 # The complex conjugate as a state: the elements conjugated and the arrows of
 # the QN indices as they are, where dag flips them. inner(conj_mps(x),y) is
 # then the bilinear sum_i x_i y_i, the product pyitensor's and mpscpp3's

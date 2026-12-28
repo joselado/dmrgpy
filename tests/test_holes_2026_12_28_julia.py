@@ -87,6 +87,55 @@ def quench(c, **kwargs):
 
 
 @JL
+def test_certificate_of_an_evolution(backend):
+    """The estimates bound the error of an observable at an ample and at a
+    small bond dimension, under h and under h(t)"""
+    c = heisenberg(backend, 6)
+    H = c.hamiltonian
+    h = H + 0.8*c.Sx[0] + 0.3*c.Sy[1]*c.Sz[2]
+    kw = dict(operator=[c.Sz[0], c.Sx[0]*c.Sx[1], c.Sz[5]], nt=16, dt=0.1)
+    err, info = quench(c, h=h, **kw)
+    assert info["converged"] and err < info["step_error"] + 1e-6 < 0.1
+    err, info = quench(c, h=lambda t: H + np.sin(3*t)*c.Sx[0], **kw)
+    assert info["converged"] and err < info["step_error"] < 0.1
+    c.maxm = 2
+    with pytest.warns(RuntimeWarning, match="maxm"):
+        err, info = quench(c, h=h, **kw)
+    assert not info["converged"]
+    assert 1e-3 < err < info["step_error"] + info["truncation_error"]
+
+
+@JL
+def test_evolution_of_a_state_that_an_operator_annihilates(backend):
+    c = heisenberg(backend, 4)
+    c.set_hamiltonian(c.hamiltonian - 5*sum(c.Sz)) # all spins up
+    up = c.Sx[1] + 1j*c.Sy[1]
+    for y in (timedependent.evolution_ABA(c, A=up, B=c.Sz[0], nt=4, dt=0.1),
+              timedependent.evolve_and_measure(c, operator=c.Sz[0], nt=4,
+                                               dt=0.1, wf=0.*c.get_gs())):
+        assert np.max(np.abs(y[1])) < 1e-10
+    y = timedependent.evolution_DC(c, name=(up, up.get_dagger()), nt=4,
+                                   dt=0.1)[1]
+    ref = timedependent.evolution_DC(c, name=(up, up.get_dagger()), nt=4,
+                                     dt=0.1, mode="ED")[1]
+    assert np.max(np.abs(y - ref)) < 1e-6 and abs(ref[0]) > 0.5
+    y = timedependent.evolution_DC(c, name=(up.get_dagger(), up), nt=4,
+                                   dt=0.1)[1]
+    assert np.max(np.abs(y)) < 1e-10
+
+
+@JL
+def test_tebd_beyond_first_neighbors_takes_tdvp(backend):
+    c = heisenberg(backend, 4)
+    c.tevol_method = "TEBD"
+    h = c.hamiltonian + 0.5*c.Sz[0]*c.Sz[2] + 0.4*c.Sx[1]*c.Sx[3]
+    with pytest.warns(RuntimeWarning, match="TDVP"):
+        err, info = quench(c, operator=c.Sz[0], h=h + 0.8*c.Sx[0], nt=8,
+                           dt=0.05)
+    assert err < 1e-6
+
+
+@JL
 def test_thermal_dynamics_of_a_non_hermitian_chain(backend):
     """A quench and a correlator from exp(-H/T), against ED"""
     c = heisenberg(backend, 4)
