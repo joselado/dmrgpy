@@ -7,26 +7,20 @@ from ..multioperatortk.staticoperator import symbolic
 from .mpo import MPO, text_mpo
 
 
-def _tebd(call):
-    """call(), with tebd.jl's rejection of a Hamiltonian that is not
-    strictly nearest-neighbour as a NotImplementedError, as on "python". A
-    `error(...)` of Julia is a JuliaError whatever raised it, so the text is
-    checked (_is_tebd_nn_error) and any other failure goes through."""
+def _tebd_or_tdvp(self,tebd_call,tdvp_call):
+    """timedependent._tebd_or_tdvp on this backend: TEBD, and TDVP when
+    tebd.jl rejects a Hamiltonian that is not nearest-neighbour, silently
+    for tevol_method="AUTO" and with a warning for "TEBD". A `error(...)` of
+    Julia is a JuliaError whatever raised it, so the text is checked
+    (_is_tebd_nn_error) and any other failure goes through."""
     from juliacall import JuliaError
+    from ..timedependent import _warn_tebd_switch
     try:
-        return call()
+        return tebd_call()
     except JuliaError as exc:
         if not _is_tebd_nn_error(exc): raise
-        raise NotImplementedError(str(exc).split("\n")[0]) from exc
-
-
-def _tebd_or_tdvp(tebd_call,tdvp_call):
-    """tevol_method="AUTO": TEBD, and TDVP when the Hamiltonian is not
-    nearest-neighbour (timedependent._tebd_or_tdvp)"""
-    try:
-        return _tebd(tebd_call)
-    except NotImplementedError:
-        return tdvp_call()
+    _warn_tebd_switch(self,"with a coupling beyond first neighbors")
+    return tdvp_call()
 
 
 def _check_tevol_method(self,methods=("TDVP","TDVP_GSE")):
@@ -126,9 +120,9 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
     + global-subspace-expansion variant (quench_tdvp_gse) when
     self.tevol_method=="TDVP_GSE", or 2nd-order-Trotter TEBD
     (mpsjulialive/tebd.jl's quench_tebd) when self.tevol_method=="TEBD"
-    (self.tevol_method=="AUTO" tries this first and falls back to plain
-    "TDVP" -- via _tebd_or_tdvp() above -- if tebd.jl rejects
-    self.hamiltonian for not being nearest-neighbor). Mirrors
+    (which falls back to plain "TDVP" -- via _tebd_or_tdvp() above -- if
+    tebd.jl rejects self.hamiltonian for not being nearest-neighbor, with a
+    warning unless self.tevol_method=="AUTO"). Mirrors
     timedependent.py::evolution_dmrg_DC's TDVP/TDVP_GSE/TEBD/AUTO
     branches (itensor_version=3/"python"); the legacy MPO-Taylor path has
     no julia_live implementation at all."""
@@ -148,19 +142,16 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
     A1 = MPO(A,MBO=self)
     A2 = MPO(B,MBO=self)
     from .juliasession import Main as Mainjl, to_julia_strvec
-    if self.tevol_method=="TEBD":
+    if _annihilates(A,A1,wf0) or _annihilates(B,A2,wf0):
+        return dt*np.arange(int(nt)),np.zeros(int(nt),dtype=np.complex128)
+    if self.tevol_method in ("TEBD","AUTO"):
         # text_mpo() (mpo.py, shared with the MPO path) serializes the
         # *raw*, non-Jordan-Wigner-dressed term list ("C"/"Cdag" names) --
         # exactly what tebd.jl's read_terms()/resolve_term() need, and the
         # only form real ITensors.jl's builtin "Fermion" site type
         # understands natively (see tebd.jl's own header comment).
         hlines = to_julia_strvec(text_mpo(Hshift_MO))
-        correlator,_wf = _tebd(lambda: Mainjl.quench_tebd(hlines,
-                self.jlsites,A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,
-                self.cutoff,self.maxm))
-    elif self.tevol_method=="AUTO":
-        hlines = to_julia_strvec(text_mpo(Hshift_MO))
-        correlator,_wf = _tebd_or_tdvp(
+        correlator,_wf = _tebd_or_tdvp(self,
                 lambda: Mainjl.quench_tebd(hlines,self.jlsites,
                     A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,self.cutoff,self.maxm),
                 lambda: Mainjl.quench_tdvp(MPO(Hshift_MO,MBO=self).jlmpo,
@@ -182,9 +173,78 @@ def evolution_dmrg_DC(self,name="XX",nt=10000,dt=0.1,**kwargs):
                     A1.jlmpo,A2.jlmpo,wf0.jlmps,int(nt),dt,self.cutoff,self.maxm,
                     herm=herm,**start)
     warn_refused_expansions(self.tevol_method)
+    if getattr(self,"_quench_ends",None) is not None: # evolution_DC asks
+        from .session import Session
+        self._quench_ends = (Session(self).apply_pure_operator(A1.jlmpo,
+                wf0.jlmps),_wf)
     cs = np.array(correlator)
     ts = np.array([dt*ii for ii in range(int(nt))])
     return ts,cs.real-1j*cs.imag
+
+
+def _annihilates(A,Aop,wf):
+    """Whether the operator A, with the MPO Aop, gives zero on wf, as C on an
+    empty chain. The loops cannot restore the norm of such a state."""
+    from .juliasession import Main as Mainjl
+    from ..groundstate import coefficient_scale
+    size,const = coefficient_scale(A)
+    return not (float(Mainjl.applied_norm2(Aop.jlmpo,wf.jlmps))
+                > 1e-28*(size+abs(const))**2)
+
+
+def with_session(self):
+    """The chain with the object that stands for its session (session.py) as
+    its _session, for the functions of timedependent.py that read it there"""
+    from .session import Session
+    out = self._same_attributes()
+    out._session = Session(out)
+    return out
+
+
+def evolve_session(self,h,wf,nt,dt,operator):
+    """timedependent._evolve_session on this backend: (values, final state)
+    of nt steps from the Julia MPS wf"""
+    from .mps import MPS
+    _,values,last = evolve_and_measure_dmrg(self,operator=operator,nt=nt,h=h,
+            dt=dt,wf=MPS(wf,MBO=self),return_wf=True)
+    return values,last.jlmps
+
+
+def evolve_and_measure(self,operator=None,nt=1000,h=None,dt=1e-2,wf=None,
+        return_wf=False,info=False):
+    """timedependent.evolve_and_measure_dmrg on this backend, for one operator
+    or a list, for an h or a function h(t), with its certificate. A list takes
+    one evolution per operator, and an h(t) one step at a time."""
+    from .. import timedependent as td
+    from .mps import MPS
+    if wf is None: wf = self.get_gs()
+    many = isinstance(operator,(list,tuple))
+    ops = list(operator) if many else [operator]
+    if h is None: h = self.hamiltonian
+    nt,scan,check = int(nt),None,dict(td.EXACT_EVOLUTION)
+    if wf.dot(wf)==0.: # a zero state stays zero
+        values,last = np.zeros((nt,len(ops)),dtype=np.complex128),wf.copy()
+    else:
+        if td.driven_hamiltonian(h):
+            Ms = [MPO(O,MBO=self) for O in ops]
+            def read(psi):
+                psi = MPS(psi,MBO=self)
+                return [complex(psi.aMb(M,psi)) for M in Ms]
+            scan = td._DriveScan(h,nt,dt)
+            values,last = td._evolve_driven(with_session(self),h,wf.jlmps,nt,
+                                            dt,read,scan.keep)
+        else:
+            h = symbolic(h)
+            runs = [evolve_session(self,h,wf.jlmps,nt,dt,O) for O in ops]
+            values,last = np.array([r[0] for r in runs]).T,runs[0][1]
+        check = td._check_evolution(self,h,wf.jlmps,last,nt,dt,
+                                    "real-time evolution",scan)
+        last = MPS(last,MBO=self)
+    values = np.array(values,dtype=np.complex128).reshape(nt,len(ops))
+    out = (dt*np.arange(nt),values if many else values[:,0])
+    if return_wf: out += (last,)
+    if info: out += (check,)
+    return out
 
 
 def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
@@ -194,11 +254,10 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     + global-subspace-expansion variant (evolve_and_measure_tdvp_gse) when
     self.tevol_method=="TDVP_GSE", or 2nd-order-Trotter TEBD
     (mpsjulialive/tebd.jl's evolve_and_measure_tebd) when
-    self.tevol_method=="TEBD" (self.tevol_method=="AUTO" tries this first
-    and falls back to plain "TDVP" -- via _tebd_or_tdvp() above -- if
-    tebd.jl rejects `h` for not being nearest-neighbor). Mirrors
-    timedependent.py::evolve_and_measure_dmrg's TDVP/TDVP_GSE/TEBD/AUTO
-    branches."""
+    self.tevol_method=="TEBD" or "AUTO" (which falls back to plain "TDVP" --
+    via _tebd_or_tdvp() above -- if tebd.jl rejects `h` for not being
+    nearest-neighbor). Mirrors timedependent.py::evolve_and_measure_dmrg's
+    TDVP/TDVP_GSE/TEBD/AUTO branches, for one operator and no certificate."""
     _check_tevol_method(self,methods=("TDVP","TDVP_GSE","TDVP_CBE","TEBD","AUTO"))
     h = symbolic(self.hamiltonian if h is None else h) # Hamiltonian
     # the chain's ground state, solved if needed, as on the session
@@ -209,15 +268,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     start = _start_kwargs(self,h,dt) # the expansion of the start
     Aop = MPO(operator,MBO=self)
     from .juliasession import Main as Mainjl, to_julia_strvec
-    if self.tevol_method=="TEBD":
+    if self.tevol_method in ("TEBD","AUTO"):
         hlines = to_julia_strvec(text_mpo(h))
-        correlator,wf_final_jl = _tebd(
-                lambda: Mainjl.evolve_and_measure_tebd(hlines,
-                    self.jlsites,Aop.jlmpo,wf.jlmps,int(nt),dt,self.cutoff,
-                    self.maxm))
-    elif self.tevol_method=="AUTO":
-        hlines = to_julia_strvec(text_mpo(h))
-        correlator,wf_final_jl = _tebd_or_tdvp(
+        correlator,wf_final_jl = _tebd_or_tdvp(self,
                 lambda: Mainjl.evolve_and_measure_tebd(hlines,
                     self.jlsites,Aop.jlmpo,wf.jlmps,int(nt),dt,self.cutoff,
                     self.maxm),

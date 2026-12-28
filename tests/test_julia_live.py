@@ -348,40 +348,6 @@ def test_tebd_matches_ed_fermion_chain():
     assert np.array(n2).real == pytest.approx(np.array(n2ED).real, abs=1e-4)
 
 
-def test_tebd_rejects_non_nearest_neighbor_hamiltonian():
-    """tebd.jl's bond_hamiltonians() must fail loudly (a Julia error(),
-    surfacing to Python as a juliacall.JuliaError -- the same mechanism
-    mpsjulialive/generalized.py already relies on), not silently drop the
-    long-range piece, when the Hamiltonian isn't strictly nearest-
-    neighbor -- the julia_live counterpart of tests/test_time_evolution.py
-    ::test_tebd_rejects_non_nearest_neighbor_hamiltonian.
-
-    Uses evolve_and_measure (not evolution_ABA(A=Cdag[0],...), unlike the
-    v3/python version) for the same reason test_tebd_matches_ed_fermion_chain
-    above does: a bare single fermionic operator can't be applied via MPO
-    on julia_live at all yet (an independent, pre-existing ITensorMPS.jl
-    gap), and mixing that failure mode in here would make this test pass
-    for the wrong reason."""
-    n = 4
-    fc = fermionchain.Fermionic_Chain(n)
-    fc.setup_julia()
-    fc.tevol_method = "TEBD"
-
-    h_nn = 0
-    for i in range(n - 1):
-        h_nn = h_nn + fc.Cdag[i] * fc.C[i + 1]
-    h_nn = h_nn + h_nn.get_dagger()
-    fc.set_hamiltonian(h_nn)
-    wf = fc.get_gs()
-
-    h_long = fc.Cdag[0] * fc.C[2]
-    h_long = h_long + h_long.get_dagger()
-    fc.set_hamiltonian(h_long)
-
-    with pytest.raises(NotImplementedError):
-        timedependent.evolve_and_measure(fc, operator=fc.N[0], nt=5, dt=0.05, wf=wf)
-
-
 def test_tebd_dynamical_correlator_matches_ed_spin_chain():
     """timedependent.evolution_DC (the raw time-domain quench correlator
     C(t)=<GS|A(t)B(0)|GS>, dispatching to mpsjulialive/tebd.jl's

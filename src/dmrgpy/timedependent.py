@@ -160,7 +160,7 @@ def evolution_DC(self,mode="DMRG",name="XX",i=0,j=0,T=0.,nt=1000,dt=1e-2,
     """(ts, C): C(t) = <GS|A e^{i(H-E0)t} B|GS> for name=(A,B), or a string
     name with its sites i and j. In a conserved sector the pair may change the
     charge, as in evolution_ABA. nt and dt are forwarded to both modes, as in
-    evolve_and_measure. On v3 and "python" the state B|GS> at the last time is
+    evolve_and_measure. Except on v2 the state B|GS> at the last time is
     checked as there, with the same warnings (_check_evolution).
 
     T>0 gives <A e^{iHt} B e^{-iHt}> in the thermal state of the chain
@@ -933,6 +933,9 @@ def _evolve_session(self,h,wf,nt,dt,operator,read=None,return_wf=False,
     under h from the session state wf, with the operator measured before each
     step, or read(wf) in its place. check_norm=False leaves the check of the
     norm after Taylor steps to the caller"""
+    if self.itensor_version=="julia_live": # no read, no return_wf
+        from .mpsjulialive import timedependent as tdjl
+        return tdjl.evolve_session(self,h,wf,nt,dt,operator)
     # two-site TDVP takes an expansion of the start when a term of h skips
     # a site, see _evolve_with_start_expansion; the CBE loops of both
     # sessions expand their own start by the same rule, since the "python"
@@ -1223,6 +1226,9 @@ def evolution_errors(self,h,start,final,nt,dt,scan=None):
     compared with the two exponentials of h(t) that are right to the next
     order (Blanes and Moan, Appl. Numer. Math. 56, 1519 (2006)), which see all
     of the step. In between the rates follow scan.size and scan.drive."""
+    if self.itensor_version=="julia_live": # it has no session of its own
+        from .mpsjulialive.timedependent import with_session
+        self = with_session(self)
     one = multioperator.identity()
     nt = int(nt)
     states = {0:start,nt-1:final}
@@ -1659,26 +1665,8 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         raise ValueError("evolve_and_measure: give at least one operator")
     if self.itensor_version=="julia_live":
         from .mpsjulialive import timedependent as tdjl
-        if info: raise NotImplementedError("evolve_and_measure: info=True "
-                "needs itensor_version=3 or \"python\", or mode=\"ED\"")
-        if driven_hamiltonian(h): # one step of each h(t) at a time
-            if wf is None: wf = self.get_gs()
-            ops = list(operator) if many else [operator]
-            values,psi = [],wf
-            for k in range(int(nt)):
-                values.append([psi.dot(self.toMPO(O)*psi) for O in ops])
-                psi = tdjl.evolve_and_measure_dmrg(self,nt=1,dt=dt,wf=psi,
-                        h=h((k+0.5)*dt),operator=multioperator.identity(),
-                        return_wf=True)[2]
-            values = np.array(values,dtype=np.complex128).reshape(-1,len(ops))
-            out = dt*np.arange(int(nt)),(values if many else values[:,0])
-            return out + (psi,) if return_wf else out
-        if many:
-            runs = [tdjl.evolve_and_measure_dmrg(self,operator=O,nt=nt,h=h,
-                    dt=dt,wf=wf,return_wf=return_wf) for O in operator]
-            return (runs[0][0],np.array([r[1] for r in runs]).T)+runs[0][2:]
-        return tdjl.evolve_and_measure_dmrg(self,operator=operator,nt=nt,
-                h=h,dt=dt,wf=wf,return_wf=return_wf)
+        return tdjl.evolve_and_measure(self,operator=operator,nt=nt,h=h,
+                dt=dt,wf=wf,return_wf=return_wf,info=info)
     if h is None: h = self.hamiltonian # Hamiltonian
     driven = driven_hamiltonian(h)
     if not driven: h = symbolic(h)

@@ -1143,8 +1143,8 @@ class Many_Body_Chain():
       the solver or of the Hamiltonian makes the next read solve again.
       itensor_version=2 cannot move a state to another session: its copy
       solves again, with a warning when the state was set by hand."""
+      if self._session is None: return self._duplicate() # with the state
       out = self.clone()
-      if self._session is None: return out # the copy has the state already
       held = groundstate.held_state(self)
       if held is None: return out
       if self._moves_states(): groundstate.hold_state(out,held)
@@ -1158,7 +1158,17 @@ class Many_Body_Chain():
   def clone(self):
       """A copy of the chain without its ground state on v2, v3 and
       "python" (copy() keeps it), for a calculation with another
-      Hamiltonian, sector or state, as copy.deepcopy(chain) gives."""
+      Hamiltonian, sector or state. On julia_live a ground state that was
+      solved goes along, and one that a solve of the copy would not give, set
+      by hand or promoted out of a sector, does not."""
+      out = self._duplicate()
+      if (self.itensor_version=="julia_live"
+              and (groundstate.state_supplied(out)
+                   or groundstate.promoted_sector(out) is not None)):
+          out.restart()
+      return out
+  def _duplicate(self):
+      """copy.deepcopy(chain) with a label of its own"""
       from copy import deepcopy
       name = "dmrgpy_clone_"+str(np.random.randint(10000))
       out = deepcopy(self) # full copy of the object

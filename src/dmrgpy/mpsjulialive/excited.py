@@ -14,11 +14,18 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0):
     H = self.hamiltonian
     e0 = self.e0
     supplied = getattr(self,"_gs_supplied",False)
+    from .. import groundstate as gstk
     from .dynamics import band_edge
     emax = band_edge(self,H,"max") # solved once per H (dynamics.band_edge)
     self.wf0,self.e0,self.computed_gs = wf0,e0,True # restore GS cache
     self._gs_supplied = supplied # which restart() cleared
-    weight = (emax-e0)*scale
+    # the penalty is set by the width of the spectrum, whose lower edge is not
+    # the energy of a state set by hand. dmrg() takes no weight of zero, that
+    # of an H proportional to the identity
+    emin = e0 if gstk.e0_is_lower_edge(self) else \
+            min(e0,band_edge(self,H,"min"))
+    weight = (emax-emin)*scale
+    if not weight>0.: weight = 1.0
     Hop = MPO(H,MBO=self)
     from .juliasession import Main as Mainjl
     from .mps import start_linkdims

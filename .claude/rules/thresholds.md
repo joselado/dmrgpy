@@ -82,8 +82,9 @@ below.
   whole sector (`StaticOperator.sector_norm2`), against the coefficients of
   H-H^dagger, since the rounding follows these. Do NOT go back to a random state:
   above 24 sites it is one product state, which a loss on one site annihilates.
-  `julia_live` still has the random state
-  (`test_audit_2026_12_27_lead.py::test_a_loss_on_one_site_of_a_long_chain_in_a_sector`).
+  `julia_live` has the rule since 2026-12-28
+  (`test_audit_2026_12_27_lead.py::test_a_loss_on_one_site_of_a_long_chain_in_a_sector`,
+  `test_holes_2026_12_28_julia.py::test_a_loss_on_one_site_in_a_sector`).
 
 ## The rules in full
 

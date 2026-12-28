@@ -78,6 +78,9 @@ class Session:
     def overlap_aMb_operator(self, a, A, b):
         return complex(Main.gs_extra_aMb(a, A, b))
 
+    def scale_mps(self, psi, z):
+        return Main.mpstimesscalar(complex(z), psi)
+
     def conjugate(self, psi):
         return Main.conj_mps(psi)
 

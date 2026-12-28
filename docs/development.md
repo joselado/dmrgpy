@@ -4046,7 +4046,9 @@ Notable, deliberate implementation details (not bugs to "fix"):
   (`edtk/timedependent.driven_series`), and `_DrivenMatrix` builds the matrix
   of each distinct term of H(t) once.
 - `timedependent._check_evolution` is the certificate of `evolve_and_measure`
-  on v3 and `"python"`. At the first and at the final state it compares one
+  on v3, `"python"` and `julia_live`, which has no session and runs it with
+  the object that stands for one (`mpsjulialive/timedependent.with_session`).
+  At the first and at the final state it compares one
   step of `dt` with two of `dt/2`, and with one at 1.25 `maxm` when a bond is
   full. The step errors are added in phase, so `step_error` is an upper
   estimate. The truncation errors are added in square.
@@ -7164,7 +7166,9 @@ It is now honored: `"TDVP"`, `"TDVP_GSE"`, and `"TEBD"` (see below) all
 work, and anything else (the legacy `"MPO"` path) raises
 `NotImplementedError` instead of silently running a different integrator
 than the caller asked for -- the failure mode that would make a
-backend-comparison script quietly compare the wrong things.
+backend-comparison script quietly compare the wrong things. `"TEBD"` with a
+coupling beyond first neighbors takes TDVP with a warning, as on v3 and
+`"python"`.
 
 `"TDVP_GSE"` needed no algorithm port at all, unlike v3
 (`mpscpp3/TDVP/basisextension.h`) and pyitensor (`pyitensor/gse.py`, a
@@ -7420,8 +7424,8 @@ tensors through `arrays.jl` (see section 4.8). The NH-KPM recursion is
 recursion on the Julia MPOs of `(z-H)/E_max` and its dagger, on the
 `nh_left_wf` pair. `CVM`, `CVM_explicit`, `CVMimag` and `get_gr` go
 through the resolvent of `resolvent.jl` (next paragraph), and the
-non-Hermitian `KPM` through `nhkpm.jl`. `kpm_energy_truncate` raises naming the
-backends that have it.
+non-Hermitian `KPM` through `nhkpm.jl`. `kpm_energy_truncate` runs
+on a copy of the chain on `"python"` (`twin.py`), with a warning.
 
 **Site arrays, CLIK and implicit steps.** Three features reuse an
 algorithm of the other backends instead of a Julia one of their own.

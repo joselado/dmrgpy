@@ -510,6 +510,9 @@ below.
   `groundstate.ground_state_clone` and not `clone()`, which keeps a state of
   `set_gs()` on ED
   (`test_audit_2026_12_25_review_two.py::test_sector_gap_on_ed_after_a_set_state`).
+  On `julia_live` `clone()` keeps a solved ground state, since nothing ties a
+  state to a session there, and drops one that was set by hand or promoted
+  (`test_holes_2026_12_28_julia.py::test_gap_of_a_charge_after_another_state_was_set`).
 - `get_rdm` at T=0 is the contraction of the exported site arrays
   (`densitymatrix._dms_of_arrays`), the same one as at T>0. Do NOT go back to
   the session's `reduced_dm`, which leaves the Jordan-Wigner string out of the

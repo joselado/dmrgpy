@@ -92,6 +92,8 @@ def get_gs_dmrg(self,wf0=None):
     It used to return the stored wf0 alone when computed_gs was set, which
     its only caller unpacked as (e0,wf0), so gs_energy(wf0=x) on a solved
     chain raised instead of sweeping from x."""
+    if int(self.nsweeps)<1: # without a sweep ITensorMPS returns E=0
+        raise ValueError("nsweeps must be >= 1, got "+repr(self.nsweeps))
     H = self.toMPO(self.hamiltonian) # get the Hamiltonian
     self._gs_sweep_record = [] # read by groundstate.check_gs_convergence
     fresh = wf0 is None
