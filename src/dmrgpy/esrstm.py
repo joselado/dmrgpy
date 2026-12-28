@@ -250,6 +250,16 @@ def get_esr_spectrum(chain, f, tip=None, site=0, drive=None, detection=None,
                          % (len(chain.Sx), site))
     if isinstance(chain.Sx[site], (int, float)): # a boson
         raise ValueError("site %d has no spin, so no tip can read it" % site)
+    from .kondospectrumtk.kondomethod import _beyond_sector, _needs_hermitian
+    _needs_hermitian(chain, site, "get_esr_spectrum")
+    if getattr(chain, "conserved_sector", None):
+        if _beyond_sector(chain, site) is not None:
+            raise ValueError(
+                "get_esr_spectrum: the spin of the site leaves the sector %s, and "
+                "the relaxation and the drive go through its flips, so the "
+                "populations of one sector alone are no steady state. Clear the "
+                "sector (set_conserved_sector()), or fix Nf only"
+                % (dict(chain.conserved_sector),))
     if not T >= 0.:
         raise ValueError("T must be >= 0, got %r" % (T,))
     if not rabi >= 0.:

@@ -920,7 +920,11 @@ since 2026-12-24, `Mixed_Spin_Fermion_Chain`
 nothing in the route reads the site statistics, only `Sx/Sy/Sz[site]`, the
 Hamiltonian and the session. `edkondo` takes its spin matrices from
 `edobj.get_operator()`, so a conserved sector restricts them (Nf=n makes a
-6-site Hubbard chain 924 states instead of 4096) and an Sz sector raises.
+6-site Hubbard chain 924 states instead of 4096). In an Sz sector the
+populations are those of the sector and every other state is of the wider space
+(`kondomethod._ed_space`): do NOT take p as a function of the energy, and do NOT
+give the members of a multiplet outside the sector a weight
+(`test_holes_2026_12_28_spectra.py::test_kondo_spectra_of_the_sectors_add_up`).
 TASK agrees with ED to 1e-11 on both classes at saturation; at maxm=12 on 6
 sites the interleaved class missed by 3.5e-2 and the native by 8e-3 (at
 equal maxm, which is not the same truncation on twice the bonds, so the

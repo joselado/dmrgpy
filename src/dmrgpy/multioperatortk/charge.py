@@ -727,6 +727,11 @@ def _indefinite_charge_error(which, names, caller):
         % (caller, which, "/".join(names)))
 
 
+class ForbiddenPair(ValueError):
+    """The charges of the two operators do not cancel, so their correlator
+    vanishes by symmetry"""
+
+
 def homogeneous_pairs(self, A, B, names, caller):
     """The correlator <A ... B> as a sum of contributions with definite charge:
     `[(A_part, B_part, charge_of_B_part), ...]`.
@@ -747,7 +752,7 @@ def homogeneous_pairs(self, A, B, names, caller):
     dqB = multioperator_charge(self, B, names)
     if dqA is not None and dqB is not None:
         if any(wrap(tuple(a + b for a, b in zip(dqA, dqB)), mod)):
-            raise ValueError(
+            raise ForbiddenPair(
                 "get_dynamical_correlator(%s): the two "
                 "operators change the conserved quantum numbers by %s and "
                 "%s, which do not cancel -- <0|A|n><n|B|0> is then zero "

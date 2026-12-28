@@ -550,9 +550,11 @@ class KrylovKondoSpectrum():
     are settled to tol as well (_log_sum); the window needs max|eV|, which
     spectra() and state_spectrum() take as emax (None: every Ritz state
     counts). On the 8-spin chain of the tests tol=1e-8 moved dI/dV by
-    1e-11 of the peak where it fired."""
+    1e-11 of the peak where it fired. inside: as in edkondo.KondoSpectrum,
+    the basis states of the sector that holds the initial states; every
+    state of it is then taken, with no su2."""
     def __init__(self, chain, site, T, kB=8.617333262e-5, nkry=100, p_cut=P_CUT,
-                 su2=None, degeneracy_tol=1e-9, tol=None):
+                 su2=None, degeneracy_tol=1e-9, tol=None, inside=None):
         if T < 0.:
             raise ValueError("T must be >= 0, got %r" % (T,))
         if isinstance(nkry, bool) or not isinstance(nkry, (int, np.integer)) or nkry < 1:
@@ -563,6 +565,11 @@ class KrylovKondoSpectrum():
             if not isinstance(su2, (bool, np.bool_)):
                 raise ValueError("su2 must be None, True or False, got %r" % (su2,))
             su2 = bool(su2)
+        if inside is not None:
+            if su2:
+                raise ValueError("su2=True needs whole spin multiplets, which a "
+                                 "sector of fixed S^z does not hold")
+            su2 = False
         if tol is not None and (isinstance(tol, (bool, np.bool_))
                                 or not 0. < tol < 1.):
             raise ValueError("tol must be None or between 0 and 1, got %r" % (tol,))
@@ -611,7 +618,14 @@ class KrylovKondoSpectrum():
                 if su2:
                     raise
         self.su2 = reduced is not None # whether the reduction is taken
-        if reduced is not None:
+        if inside is not None:
+            idx = np.flatnonzero(inside)
+            self.E, V, self.weights = initial_states(H[idx][:, idx], kT, p_cut,
+                                                     degeneracy_tol)
+            self.V = np.zeros((self.dim, V.shape[1]), dtype=V.dtype)
+            self.V[idx] = V
+            self.spins = None
+        elif reduced is not None:
             self.E, self.V, self.weights, self.spins = reduced
         else:
             self.E, self.V, self.weights = initial_states(H, kT, p_cut, degeneracy_tol)

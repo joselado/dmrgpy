@@ -83,6 +83,18 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     # get_excited_states_dmrg's own default actually was, so this fix
     # doesn't change default behavior, only lets a caller-supplied
     # scale= finally take effect.
+    if _every_level(self,nex):
+        # the search for the levels of a non-Hermitian H wants a larger space
+        # than their number, and the sum over all of them is the resolvent
+        from .nonhermitian.dynamics import dynamical_correlator_non_hermitian
+        import warnings
+        warnings.warn("get_dynamical_correlator(submode='EX'): nex=%d takes "
+            "every level of this non-Hermitian Hamiltonian, whose sum is the "
+            "resolvent, so submode='CVM_explicit' is used instead%s"%(nex,
+            "" if not kwargs else ", without the keyword(s) "
+            +", ".join(sorted(kwargs))),RuntimeWarning,stacklevel=4)
+        return dynamical_correlator_non_hermitian(self,
+                name=operatornames.str2MO(self,name,i=i,j=j),es=es,delta=delta)
     esex,wsex = get_cached_excited_states(self,n=nex,scale=scale,**kwargs)
     kept = self._dcex_excited_cache[2] # what depends on the basis and H only
     # normalize name= first: a documented string ("ZZ" with i=/j=) used to
@@ -122,42 +134,98 @@ def dynamical_correlator(self,name="XX",i=0,j=0,delta=2e-2,
     # from its own energy); it is esex[0] at a unique ground state
     e_ref = float(np.real(np.vdot(d,esex*d)))
     eex = esex - e_ref # difference
-    _warn_missing_weight(self,A,B,d,wfa,wfb,eex,es,delta)
     es,adv = dcex(eex,c1,c2,es=es,delta=delta) # return correlator
     es,ret = dcex(eex,c2,c1,es=es,delta=-delta) # return correlator
-    return es,1j*(adv-ret)/(2.*np.pi) # return correlator
+    out = 1j*(adv-ret)/(2.*np.pi)
+    _warn_missing_weight(self,A,B,d,wfa,wfb,eex,es,delta,out)
+    return es,out # return correlator
 
 
 
-def _warn_missing_weight(self,A,B,d,wfa,wfb,eex,es,delta):
+def _every_level(self,nex):
+    """Whether nex takes every level, or all but one, of a non-Hermitian H on
+    an MPS backend"""
+    from .edtk.edchain import EDchain
+    from .excited import space_dimension
+    if isinstance(self,EDchain) or self.is_hermitian(self.hamiltonian):
+        return False
+    dim = space_dimension(self)
+    return dim is not None and nex>dim-2
+
+
+def _warn_missing_weight(self,A,B,d,wfa,wfb,eex,es,delta,curve):
     """Warn when the poles of the states beyond the basis, all above the
     highest excitation of eex, carry more than 1 - CAPTURED_WARN of the
     correlator of A^dagger|GS> and B|GS>, the elastic line left out, and the
-    frequencies es come near them. The weight is sum_n |<n|B|GS>|^2 over the
-    basis against |B|GS>|^2, and for a pair the product of the two."""
+    frequencies es come near them, or when they can move the curve by more
+    than CURVE_WARN of its peak (_left_out). The weight is
+    sum_n |<n|B|GS>|^2 over the basis against |B|GS>|^2, and for a pair the
+    product of the two."""
     from .edtk.edchain import State
-    if len(es)==0 or np.max(es) < np.max(eex) - 3.*abs(delta): return
+    if len(es)==0: return
     ref = self.get_gs()
-    missing = 1.
+    missing,weight,vs = 1.,1.,[]
     for op,x in ((A,wfa),(B,wfb)):
-        if isinstance(ref,State):
-            total = np.linalg.norm(_ed_matrix(self,op)@ref.v)**2
-        else:
-            v = op*ref
-            total = np.real(v.dot(v))
-        total = total/np.real(ref.dot(ref))
+        if isinstance(ref,State): v = _ed_matrix(self,op)@ref.v
+        else: v = op*ref
+        vs.append(v)
+        total = np.real(_overlap(v,v))/np.real(ref.dot(ref))
         elastic = abs(np.vdot(d,x))**2
         if not total-elastic > 1e-10*total: return # only the elastic line
-        missing *= max(0.,total-np.sum(np.abs(x)**2))/(total-elastic)
-    missing = np.sqrt(missing)
-    if missing <= 1.-CAPTURED_WARN: return
+        left = max(0.,total-np.sum(np.abs(x)**2))
+        missing *= left/(total-elastic)
+        weight *= left
+    missing,weight = np.sqrt(missing),np.sqrt(weight)
+    if _vanishes(_overlap(*vs),_overlap(vs[0],vs[0]),_overlap(vs[1],vs[1]),
+                 delta,curve): return
+    near = np.max(es) >= np.max(eex) - 3.*abs(delta)
+    error = _left_out(es,delta,[np.max(eex)],[weight],curve)
+    if not (near and missing > 1.-CAPTURED_WARN) and error <= CURVE_WARN:
+        return
     import warnings
     from .taskdmrg import _caller_stacklevel
-    warnings.warn("submode='EX': the %d states of the sum leave out %.0f%% of "
+    warnings.warn("submode='EX': the %d states of the sum leave out %.2g%% of "
             "the spectral weight, which is above the excitation energy %.3g of "
-            "the highest one. Raise nex, or take submode='CVM', 'KPM' or 'TD' "
-            "for these frequencies"%(len(eex),100*missing,np.max(eex)),
+            "the highest one and can move the curve by up to %.2g of its peak. "
+            "Raise nex, or take submode='CVM', 'KPM' or 'TD' "
+            "for these frequencies"%(len(eex),100*missing,np.max(eex),error),
             RuntimeWarning,stacklevel=_caller_stacklevel())
+
+
+# The largest error that the states beyond the basis can give the curve,
+# relative to its peak, above which EX warns
+CURVE_WARN = 0.03
+
+
+# A correlator below this part of its operators' weights is zero: the states
+# of DMRG break the symmetry at 1e-7
+ZERO_PAIR = 1e-5
+
+
+def _overlap(a,b):
+    """<a|b> of two states, or of two ED vectors"""
+    return np.vdot(a,b) if isinstance(a,np.ndarray) else a.dot(b)
+
+
+def _vanishes(ab,aa,bb,delta,curve):
+    """Whether a pair has no correlator by symmetry: the curve is zero, and so
+    is its whole weight ab = <A B>, next to those of A^dagger|n> and B|n>"""
+    scale = np.sqrt(np.real(aa)*np.real(bb))
+    return abs(ab) <= ZERO_PAIR*scale and \
+            np.max(np.abs(curve)) <= ZERO_PAIR*scale/(np.pi*abs(delta))
+
+
+def _left_out(es,delta,tops,weights,curve):
+    """The largest change of the curve on es from lines of width delta with
+    the given weights, each anywhere above its excitation energy of tops,
+    relative to the peak of the curve. A line below the frequency asked can
+    sit on it, and one above gives the tail of its Lorentzian."""
+    es = np.asarray(es,dtype=float)
+    gap = np.maximum(np.asarray(tops)[:,None]-es[None,:],0.)
+    line = np.asarray(weights)[:,None]*abs(delta)/np.pi/(gap**2+delta**2)
+    error,peak = np.max(np.sum(line,axis=0)),np.max(np.abs(curve))
+    if not error > 0.: return 0.
+    return float(error/peak) if peak > 0. else np.inf
 
 
 # The Boltzmann weight of the highest state of the basis, relative to Z,
@@ -202,7 +270,48 @@ def thermal_correlator(self,name,T,delta=2e-2,nex=20,
     A,B = [elements(x) for x in operatornames.str2MO(self,name)]
     s = PoleSum(es,delta,len(e)**2,e[0]-e[-1],e[-1]-e[0])
     _add_pairs(s,e,e,A,B,p)
-    return es,delta*s.result()/np.pi
+    out = delta*s.result()/np.pi
+    if len(es) and (dim is None or len(e)<dim):
+        _warn_thermal_weight(self,name,ws,C,e,p,A,B,es,delta,out,T)
+    return es,out
+
+
+def _weights(us,vs,c):
+    """<u_n|v_n> for the columns n of c, the coefficients on the lists us, vs"""
+    G = np.array([[_overlap(a,b) for b in vs] for a in us])
+    out = np.sum(np.conjugate(c)*(G@c),axis=0)
+    return np.real(out) if us is vs else out
+
+
+def _warn_thermal_weight(self,name,ws,C,e,p,A,B,es,delta,curve,T):
+    """_warn_missing_weight at T>0: the lines from each populated state |n> to
+    the states above the basis, whose weight is that of B|n> and A^dagger|n>
+    outside of the basis and which start at the highest level minus E_n"""
+    from .edtk.edchain import State
+    pop = np.flatnonzero(p>THERMAL_WEIGHT_TOL)
+    # the basis states that the populated ones are made of
+    raw = np.flatnonzero(np.max(np.abs(C[:,pop]),axis=1)>1e-6)
+    weight,vectors,c = p[pop].copy(),[],C[np.ix_(raw,pop)]
+    A0,B0 = operatornames.str2MO(self,name)
+    for op,kept in ((A0.get_dagger(),np.sum(np.abs(A[pop,:])**2,axis=1)),
+                    (B0,np.sum(np.abs(B[:,pop])**2,axis=0))):
+        if isinstance(ws[0],State):
+            M = _ed_matrix(self,op)
+            vs = [M@ws[k].v for k in raw]
+        else: vs = [op*ws[k] for k in raw]
+        vectors.append(vs)
+        weight *= np.sqrt(np.maximum(_weights(vs,vs,c)-kept,0.))
+    U,V = vectors
+    if _vanishes(*[np.sum(p[pop]*_weights(x,y,c)) for x,y in
+                   ((U,V),(U,U),(V,V))],delta,curve): return
+    error = _left_out(es,delta,e[-1]-e[pop],weight,curve)
+    if error <= CURVE_WARN: return
+    import warnings
+    from .taskdmrg import _caller_stacklevel
+    warnings.warn("submode='EX' at T=%g: the lines from the populated states to "
+            "the ones above the %d of the sum can move the curve by up to %.2g "
+            "of its peak; raise nex, or leave submode out"%(T,len(e),error),
+            RuntimeWarning,stacklevel=_caller_stacklevel())
 
 
 def _reduced_basis(self,ws):
@@ -332,7 +441,11 @@ def _non_hermitian(self,ws,U,Hred,Ad,B,es,delta):
         L = _cached_left_states(self,esex,R)
         bgs = _ed_matrix(self,B)@(V@wf0) # B|GS> in the full space
         c2 = [np.vdot(L[:,k],bgs) for k in range(C.shape[1])]
+        ags = _ed_matrix(self,Ad)@(V@wf0) # and A^dagger|GS>
+        # their parts on the levels left out, by the projector 1 - R L^dagger
+        left = (ags-L@(np.conjugate(R.T)@ags),bgs-R@np.array(c2))
     else:
+        left = None
         wfb = _reference_elements(self,B,ws)
         c2 = [np.conjugate(CL[:,k]).dot(wfb) for k in range(C.shape[1])]
         kappa = np.linalg.norm(YL,axis=0)*np.linalg.norm(YR,axis=0)
@@ -340,7 +453,19 @@ def _non_hermitian(self,ws,U,Hred,Ad,B,es,delta):
     eex = esex-e_ref
     es,adv = dcex(eex,c1,c2,es=es,delta=delta)
     es,ret = dcex(eex,c2,c1,es=es,delta=-delta)
-    return es,1j*(adv-ret)/(2.*np.pi)
+    out = 1j*(adv-ret)/(2.*np.pi)
+    if left is not None and len(es) and not _vanishes(np.vdot(ags,bgs),
+            np.vdot(ags,ags),np.vdot(bgs,bgs),delta,out):
+        error = _left_out(es,delta,[np.max(np.real(eex))],
+                [np.linalg.norm(left[0])*np.linalg.norm(left[1])],out)
+        if error > CURVE_WARN:
+            import warnings
+            from .taskdmrg import _caller_stacklevel
+            warnings.warn("submode='EX': the levels above the %d of the sum "
+                    "can move the curve by about %.2g of its peak; raise nex, "
+                    "or take submode='CVM'"%(len(eex),error),RuntimeWarning,
+                    stacklevel=_caller_stacklevel())
+    return es,out
 
 
 # On MPS the residue of a kept pole differs from the true one by

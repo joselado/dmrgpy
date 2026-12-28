@@ -17,6 +17,8 @@ complex plane, smoothed by the KPM kernel: its integral over the plane is
 It is a density per area of the plane, so it is not the density per unit of
 frequency of the resolvent submodes.
 """
+import warnings
+
 import numpy as np
 from ..algebra import kpm
 from ..algebra import algebra
@@ -47,12 +49,40 @@ NO_LEFT = ("the non-Hermitian KPM correlator needs the left eigenvector that "
     "gs_energy(wf0=...) has none; restart() and solve it with gs_energy()")
 
 
-def require_e_max(E_max):
-    """Refuse a call without the bound of the norm of z-H"""
-    if E_max is None:
-        raise ValueError("E_max (an upper bound for the norm of z-H, about "
-                "the full width of the spectrum) must be provided for the "
-                "non-Hermitian KPM dynamical correlator")
+# The part added to the bound of the norm of z-H, for the error of its edges
+E_MAX_MARGIN = 1e-2
+
+
+def norm_bound(band,zs):
+    """A bound of the norm of z-H for every z of zs. band is (W, c) of
+    mpsalgebra.general_band or band_of_matrix, with ||H-c|| <= W/2"""
+    return (1.+E_MAX_MARGIN)*(0.5*band[0]+float(np.max(np.abs(np.asarray(zs)-band[1]))))
+
+
+def band_of_matrix(h):
+    """mpsalgebra.general_band of a matrix"""
+    hd = algebra.dagger(h)
+    width,mid = 0.,0.
+    for f,part in ((1.,0.5*(h+hd)),(1j,-0.5j*(h-hd))):
+        lo = np.min(np.real(algebra.lowest_eigenvalues(part,n=1)))
+        hi = -np.min(np.real(algebra.lowest_eigenvalues(-part,n=1)))
+        width,mid = width+hi-lo,mid+f*0.5*(lo+hi)
+    return width,mid
+
+
+def _bounded(E_max,band,zs,n,delta):
+    """E_max, or the bound of norm_bound when it is None, with a warning when
+    n moments at that bound are coarser than delta. band is a function, since
+    its edges are solves"""
+    if E_max is not None: return E_max
+    E_max = norm_bound(band(),zs)
+    width = 0.5*np.pi*E_max/n
+    if width>delta:
+        warnings.warn("the non-Hermitian KPM with n=%d moments resolves %.2g in "
+                "the complex plane at its bound E_max=%.3g of the norm of z-H, "
+                "above delta=%.2g; raise n"%(n,width,E_max,delta),
+                RuntimeWarning,stacklevel=4)
+    return E_max
 
 
 def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
@@ -61,17 +91,15 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     3, "python" and "julia_live"). name=(A,B) computes the density in the
     complex plane <psi_L|A delta^2(z-H) B|psi_R> (see the module docstring) at
     z=e0+es+1j*delta, with (psi_L,psi_R) the biorthogonal ground state
-    pair from nhdmrg(). E_max (a real upper bound for the norm of z-H at
-    every z of the curve, about the full width of the spectrum) must be
-    supplied by the user - there is no automatic estimator yet for
-    non-Hermitian operators (see maximum_energy() in chain_session.h, which
-    only works for Hermitian H). One that is too small makes the moments
+    pair from nhdmrg(). E_max is a real upper bound for the norm of z-H at
+    every z of the curve, by default the one of the edges of the Hermitian
+    and the anti-Hermitian part of H (norm_bound). It sets the resolution,
+    about pi*E_max/(2n). One that is too small makes the moments
     diverge and raises (check_moments). A state set by
     hand has no left partner, so after set_gs()/set_initial_wf()/
     gs_energy(wf0=...) this raises rather than pairing it with the left
     state of an earlier solve."""
     if name is None: raise ValueError("name=(A,B) must be provided")
-    require_e_max(E_max)
     if self.itensor_version not in (3,"python","julia_live"):
         raise NotImplementedError("NH-KPM dynamical correlator is only "
                 "implemented for itensor_version 3, \"python\" or "
@@ -101,6 +129,9 @@ def dynamical_correlator_nhkpm(self,name=None,delta=1e-1,
     # convention here rather than assuming it still holds.
     norm = psil.dot(psir)
     psil = (1.0/np.conjugate(norm))*psil
+    from ..mpsalgebra import general_band
+    E_max = _bounded(E_max,lambda: general_band(self,self.hamiltonian),
+                     e0+np.asarray(es)+1j*delta,n,delta)
     return es,nhkpm_curve(self,e0,psil,psir,name,delta,es,E_max,n,kernel)
 
 
@@ -163,7 +194,6 @@ def charged_correlator(self,mode,name,delta=1e-1,es=np.linspace(0.,5.0,300),
     """The NH-KPM density in a conserved sector for a pair that changes the
     charge: the pair of left and right states of the sector, with H and the
     two operators on the space without it (sectorpair.py)."""
-    require_e_max(E_max)
     es = np.asarray(es)
     if mode=="ED":
         ed = self._ed_reader()
@@ -180,12 +210,18 @@ def charged_correlator(self,mode,name,delta=1e-1,es=np.linspace(0.,5.0,300),
     e0 = self.gs_energy()
     psir,psil = self.wf0,getattr(self,"nh_left_wf",None)
     if psil is None or getattr(self,"_nh_left_for",None) is not psir:
-        raise RuntimeError(NO_LEFT)
+        from ..groundstate import state_supplied
+        if state_supplied(self) or not self.is_hermitian(self.hamiltonian):
+            raise RuntimeError(NO_LEFT)
+        psil = psir # H is Hermitian inside the sector, not where the pair leads
     from ..mpsalgebra import push_sweep_params
     from ..sectorpair import without_sector
     out = without_sector(self,"DMRG")
     psir,psil = out.import_mps(psir),out.import_mps(psil)
     psil = (1.0/np.conjugate(psil.dot(psir)))*psil
+    from ..mpsalgebra import general_band
+    E_max = _bounded(E_max,lambda: general_band(out,out.hamiltonian),
+                     e0+es+1j*delta,n,delta)
     push_sweep_params(out)
     return es,nhkpm_curve(out,e0,psil,psir,name,delta,es,E_max,n,kernel)
 
@@ -200,7 +236,6 @@ def dynamical_correlator_nhkpm_ed(self,name=None,delta=1e-1,
     by hand (refused in edtk/dynamics.py). state is (E0,psi_R,psi_L) when the
     pair is that of a sector (charged_correlator)."""
     if name is None: raise ValueError("name=(A,B) must be provided")
-    require_e_max(E_max)
     from ..edtk.edchain import EDOperator
     A = EDOperator(name[0],self).SO
     B = EDOperator(name[1],self).SO
@@ -209,6 +244,8 @@ def dynamical_correlator_nhkpm_ed(self,name=None,delta=1e-1,
     wfa = B@vr
     wfb = algebra.dagger(A)@vl
     out = np.zeros(len(es),dtype=np.complex128)
+    E_max = _bounded(E_max,lambda: band_of_matrix(h),
+                     e0+np.asarray(es)+1j*delta,n,delta)
     for i in range(len(es)):
         z = e0+es[i]+1j*delta
         out[i] = kpm.get_spec_kpm_nh(h,z,wfa,wfb,E_max,n=n,kernel=kernel,

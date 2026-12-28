@@ -952,6 +952,9 @@ def _fermion_operators(self, spin):
         for c, cd in (("C", "Cdag"),):
             if hasattr(self, c) and hasattr(self, cd):
                 return getattr(self, c), getattr(self, cd)
+        if hasattr(self, "Cup"): # one list per spin (a mixed chain)
+            raise ValueError("get_spectral_function: the electrons of this "
+                             "chain have a spin, pass spin=\"up\" or \"dn\"")
         raise ValueError(
             "get_spectral_function: this chain exposes no C/Cdag operators "
             "-- it is not a fermionic chain. Use get_spin_spectral_function "
@@ -1057,8 +1060,19 @@ def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
     if j is None:
         j = i
     C, Cdag = _fermion_operators(self, spin)
-    part_e, part_w, part_info = _channel_poles(
-        self, (C[i], Cdag[j]), nex, **kwargs)
+    try:
+        part_e, part_w, part_info = _channel_poles(
+            self, (C[i], Cdag[j]), nex, **kwargs)
+    except chargetk.ForbiddenPair:
+        # the orbitals differ in a charge (the two spins), so A_ij = 0, on the
+        # axis of A_ii
+        es, out, info = spectral_function(
+            self, i=i, spin=spin, nex=nex, delta=delta, es=es, shift=shift,
+            return_poles=True, weight_tol=weight_tol, **kwargs)
+        info["weights"] = 0.0*info["weights"]
+        for k in ("particle", "hole"):
+            info[k]["weights"] = 0.0*info[k]["weights"]
+        return (es, 0.0*out, info) if return_poles else (es, 0.0*out)
     hole_e, hole_w, hole_info = _channel_poles(
         self, (Cdag[j], C[i]), nex, **kwargs)
     if not kwargs.get("quiet", False):

@@ -201,14 +201,15 @@ def test_submodes_without_julia_support_refuse_cleanly():
             sc.get_dynamical_correlator(submode="SECTOR", name=name, es=es)
 
 
-def test_hermitian_only_submodes_refuse_a_non_hermitian_h():
+def test_hermitian_only_submodes_of_a_non_hermitian_h_give_the_resolvent():
     sc = heisenberg(4)
     sc.set_hamiltonian(sc.hamiltonian + 0.3j * sc.Sz[0])
+    kw = dict(name=(sc.Sz[0], sc.Sz[0]), es=np.linspace(0, 1, 3), delta=0.2)
+    ref = sc.get_dynamical_correlator(mode="ED", submode="ED", **kw)[1]
     for submode in ("TD", "ROOTN", "TDZ"):
-        with pytest.raises(NotImplementedError, match="Hermitian"):
-            sc.get_dynamical_correlator(submode=submode,
-                                        name=(sc.Sz[0], sc.Sz[0]),
-                                        es=np.linspace(0, 1, 3))
+        with pytest.warns(RuntimeWarning):
+            y = sc.get_dynamical_correlator(submode=submode, **kw)[1]
+        assert np.max(np.abs(y - ref)) < 1e-4
 
 
 def _applyinverse_available(sc):

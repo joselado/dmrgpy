@@ -502,14 +502,17 @@ def nh_correlator(self, A, B, T, submode, delta=1e-1,
     A, B = doubled_operator(A), doubled_operator(B)
     if submode == "KPM":
         from .mpsalgebra import push_sweep_params
-        from .nonhermitian.kpm import nhkpm_curve, require_e_max
+        from .nonhermitian.kpm import _bounded, nhkpm_curve
         E_max = kwargs.pop("E_max", None)
         n, kernel = kwargs.pop("n", 200), kwargs.pop("kernel", "jackson")
-        require_e_max(E_max)
     if kwargs:
         raise TypeError("get_dynamical_correlator: unknown keyword(s) %s at "
                         "T>0" % ", ".join(sorted(kwargs)))
     if submode == "KPM":
+        # H - H^T has the levels E_m - E_n, and twice the widths of H
+        E_max = _bounded(E_max, lambda: (2.*_band(
+            self, symbolic(self.hamiltonian),
+            _reusable(self, T)[0][1])[0], 0.), es + 1j*delta, n, delta)
         doubled, L, R = thermal_pair(self, T)
         chain, R = _own_settings(self, doubled, R)
         L = chain.import_mps(L)
@@ -583,9 +586,10 @@ def thermal_distribution(self, X, T, A=None, B=None,
 def spectral_route(self, kwargs, caller):
     """Whether a spectral function is made of dynamical correlators and not
     of the states of the sectors (sectordc.py): at T>0, for a given submode=,
-    and for an H that conserves no charge"""
+    for an H that conserves no charge, and for one that is not Hermitian"""
     from .multioperatortk import charge
     from .multioperatortk.staticoperator import symbolic
+    from .sectorpair import hermitian_beyond
     if not kwargs.get("T", 0.) >= 0.:
         raise ValueError("%s: T must be >= 0, got %r" % (caller, kwargs["T"]))
     if (kwargs.get("T", 0.) > 0. or "submode" in kwargs
@@ -593,6 +597,24 @@ def spectral_route(self, kwargs, caller):
         return True
     kwargs.pop("T", None)
     h = symbolic(self.hamiltonian)
+    if self.hamiltonian is not None and not hermitian_beyond(self):
+        for key in ("return_poles", "sector", "conserve", "connected"):
+            if kwargs.get(key):
+                raise capabilities.REFUSAL(
+                    "%s: %s= belongs to the sum over orthogonal eigenstates of "
+                    "a sector, which a non-Hermitian H does not have"
+                    % (caller, key))
+            kwargs.pop(key, None)
+        warnings.warn("%s: the Hamiltonian is not Hermitian, so it is made of "
+                      "resolvents (submode=\"CVM\" of get_dynamical_correlator) "
+                      "and not of a sum over the eigenstates of the sectors, "
+                      "and w=0 is the chemical potential in H. A level whose "
+                      "imaginary part is more than delta away from that of E_0 "
+                      "has no weight in its integral" % caller,
+                      RuntimeWarning, stacklevel=3)
+        for key in ("nex", "weight_tol", "quiet"):  # of the sum over states
+            kwargs.pop(key, None)
+        return True
     if (h is None or self.conserved_sector or kwargs.get("return_poles")
             or kwargs.get("sector") is not None
             or kwargs.get("conserve") is not None):
@@ -778,11 +800,19 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
     def hermitian(): return hermitian_beyond(self, _thermal_hamiltonian(self))
     if self.get_mode(mode=mode) == "ED":
         kwargs.setdefault("submode", "ED")
-    elif "submode" not in kwargs and "kernel" not in kwargs:
-        if hermitian():
-            kwargs.update(kernel="hodc", hodc_order=1)
-        else: # the KPM of such an H is a density in the complex plane
+    elif "submode" not in kwargs:
+        if not hermitian(): # its KPM is a density in the complex plane
+            from .nonhermitian.dynamics import KPM_KEYWORDS
+            left = [k for k in KPM_KEYWORDS if kwargs.pop(k, None) is not None]
+            if left:
+                warnings.warn("the spectral function of a non-Hermitian "
+                              "Hamiltonian is made of resolvents "
+                              "(submode=\"CVM\"), without the keyword(s) %s of "
+                              "the KPM" % ", ".join(left), RuntimeWarning,
+                              stacklevel=4)
             kwargs["submode"] = "CVM"
+        elif "kernel" not in kwargs:
+            kwargs.update(kernel="hodc", hodc_order=1)
     es, out = np.asarray(es, dtype=float), []
     if (kwargs.get("submode") == "KPM" and any(s < 0 for _, _, s in parts)
             and not hermitian()):
@@ -790,7 +820,7 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
         # part of s=-1 is needed at -(w+i*delta) and not at -w+i*delta
         raise capabilities.REFUSAL(
             "get_spectral_function: submode='KPM' of a non-Hermitian "
-            "Hamiltonian at T>0 is a density in the complex plane, and its "
+            "Hamiltonian is a density in the complex plane, and its "
             "two parts are not at one point of it; leave submode out")
     for A, B, s in parts:
         x, d = es, delta

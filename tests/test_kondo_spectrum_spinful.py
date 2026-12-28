@@ -58,11 +58,15 @@ def test_electron_number_sector_is_exact_at_zero_temperature():
     assert np.max(np.abs(full-sector)) < 1e-10
 
 
-def test_spin_sector_raises():
+def test_spin_sector_that_holds_the_ground_state():
+    """S+- leave the sector, and the final states are those of all of them:
+    the singlet of the dimer gives the spectrum of the chain with no Sz"""
+    eV = np.linspace(-1., 1., 5)
     fc = hubbard(CLASSES[1], 2, 8.)
-    fc.set_conserved_sector(Nf=2, Sz=0) # S+- leave it
-    with pytest.raises(ValueError, match="does not conserve"):
-        fc.get_kondo_spectrum(np.linspace(-1., 1., 5), **KW)
+    fc.set_conserved_sector(Nf=2)
+    ref = fc.get_kondo_spectrum(eV, **KW)[1]
+    fc.set_conserved_sector(Nf=2, Sz=0)
+    assert np.max(np.abs(fc.get_kondo_spectrum(eV, **KW)[1]-ref)) < 1e-10
 
 
 def test_hubbard_dimer_approaches_heisenberg_as_t_over_U_squared():

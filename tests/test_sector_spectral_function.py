@@ -257,9 +257,6 @@ def test_the_single_sector_primitive_refuses_a_multi_channel_pair():
 def test_unsupported_backends_are_rejected_not_silently_substituted():
     sc, _ = heisenberg_chain(6)
     Sp, Sm = name2MO("Sp", sc), name2MO("Sm", sc)
-    with pytest.raises(NotImplementedError, match="DMRG-only"):
-        sc.get_dynamical_correlator(mode="ED", submode="SECTOR",
-                                    name=(Sm[0], Sp[0]), nex=4)
     v2 = sc.copy()
     v2.setup_cpp(version=2)
     with pytest.raises(NotImplementedError, match="conserved-sector"):

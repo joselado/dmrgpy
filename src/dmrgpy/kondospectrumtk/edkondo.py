@@ -82,8 +82,15 @@ class KondoSpectrum():
     the second- and third-order conductance terms need: eigenenergies
     (shifted so the ground state is at 0), Boltzmann occupations at
     temperature T, and the impurity spin operators Sx/Sy/Sz transformed
-    into the Hamiltonian eigenbasis."""
-    def __init__(self, chain, site, T, kB=8.617333262e-5, degeneracy_tol=1e-9):
+    into the Hamiltonian eigenbasis.
+
+    inside, a mask over the basis states of the chain, confines the initial
+    states to a sector that H conserves and the spin operators leave: the
+    occupations are those of the sector alone, the energies are counted from
+    its lowest level, and the other states are intermediate and final ones,
+    which can lie below zero."""
+    def __init__(self, chain, site, T, kB=8.617333262e-5, degeneracy_tol=1e-9,
+                 inside=None):
         # kB in eV/K by default (so T is given in Kelvin, energies in eV,
         # matching how the rest of dmrgpy's examples quote energies); pass
         # kB=1 if you'd rather work in units where T is already an energy.
@@ -98,6 +105,11 @@ class KondoSpectrum():
         self.kB = kB
         edobj = chain.get_ED_obj() # full-spectrum ED backend (pychain)
         be = eigenblocks.of_ed(edobj) # None when H is one block
+        if be is None and inside is not None: # the sector and the rest
+            H = csr_matrix(edobj.get_hamiltonian())
+            be = eigenblocks.BlockEigen(H, [np.flatnonzero(inside),
+                                            np.flatnonzero(~inside)],
+                                        real=_imag_is_zero(H))
         if be is not None:
             # be.e is sorted already and be.levels points into it, so it is
             # not sorted again: an argsort could permute exact ties
@@ -116,6 +128,16 @@ class KondoSpectrum():
             self.e = emu - emu[0] # ground state energy set to 0
             self.level_block = None
         self.dim = len(self.e)
+        populated = np.ones(self.dim, dtype=bool)
+        if inside is not None:
+            for idx, lev in zip(be.blocks, be.levels): populated[lev] = inside[idx[0]]
+            # one energy per level: the partners of a multiplet are in other
+            # blocks, equal up to rounding, and at T=0 their steps are read at
+            # Theta0(0) = 1/2, which no sum over the multiplet restores here
+            near = np.diff(self.e) <= degeneracy_tol*max(self.e[-1], 1e-300)
+            first = np.flatnonzero(np.concatenate([[True], ~near]))
+            self.e = np.repeat(self.e[first], np.diff(np.append(first, self.dim)))
+            self.e = self.e - np.min(self.e[populated])
         if T == 0.:
             # Equal weights over the (numerically) degenerate ground-state
             # manifold -- the T->0+ limit of the Boltzmann distribution.
@@ -128,12 +150,12 @@ class KondoSpectrum():
             # picks whatever basis eigh returned for that eigenspace, and
             # the spectrum then depends on it. degeneracy_tol is relative
             # to the spectral bandwidth.
-            width = max(self.e[-1], 1e-300)
-            gs = (self.e <= degeneracy_tol*width).astype(float)
+            width = max(self.e[-1] - self.e[0], 1e-300)
+            gs = (populated & (self.e <= degeneracy_tol*width)).astype(float)
             self.p = gs/np.sum(gs)
         else:
             kT = kB*T
-            p = np.exp(-self.e/kT)
+            p = np.where(populated, np.exp(-np.where(populated, self.e, 0.)/kT), 0.)
             self.p = p/np.sum(p) # Boltzmann occupations, eq. "boltzmann"
         self.Sx = self._eigenbasis_spin_operator("Sx")
         self.Sy = self._eigenbasis_spin_operator("Sy")
@@ -168,8 +190,8 @@ class KondoSpectrum():
         edobj = self.chain.get_ED_obj()
         # get_operator restricts to the chain's conserved sector, if any,
         # and refuses an operator that leaves it: Nf=n on a Hubbard chain is
-        # exact at T=0, since S_i conserves the electron number, while an
-        # Sz sector raises here rather than return a zero S+ column
+        # exact at T=0, since S_i conserves the electron number, while for
+        # an Sz sector the chain is a wider copy (kondomethod._ed_space)
         mat = edobj.get_operator(op)
         if self._blocks is not None: return self._block_transform(mat)
         if not np.iscomplexobj(self.vs):

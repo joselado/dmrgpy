@@ -248,6 +248,14 @@ below.
   the Chebyshev polynomials; do NOT bound them by the norms of the two states
   alone (`nonhermitian/kpm.py::check_moments`,
   `test_audit_2026_12_25_burst.py::test_nhkpm_refuses_a_diverging_expansion`).
+- The default `E_max` is `nonhermitian/kpm.py::norm_bound`, the same on every
+  backend (but in a sector of one state, where DMRG takes the sum of the terms),
+  since the curve depends on it through the kernel. A call with no
+  submode, and one of `nonhermitian/dynamics.py::HERMITIAN_ONLY`, takes the
+  resolvent with a warning. Do NOT serve them by the real-time integral, which
+  diverges once a level is more than delta away from E_0 in Im
+  (`test_holes_2026_12_28_spectra.py::test_non_hermitian_kpm_at_its_own_bound`,
+  `::test_correlator_with_loss_under_every_name`).
 - The start |wf><wf| of `Lindblad_Chain.evolve_and_measure` needs the square of
   the bond dimension of wf. What `maxm` cuts of it is `start_error`, read from
   the norm before the normalization, and it warns: neither the trace nor the

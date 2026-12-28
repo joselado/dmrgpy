@@ -91,37 +91,86 @@ def thermal_task_dIdV(chain, eV, site, Jrho_s, T, U=0., T0=1., omega0=20e-3,
     (occupied_states), each with the tangent-space spectrum of its own
     state. The checks of the spectra (the space, the poles the Krylov space
     has not converged) warn once, for the state where they weigh most."""
-    from . import conductance
     from .stepfunctions import cached_fbuilder
-    from .taskkondo import TaskKondoSpectrum
-    from ..taskdmrg import in_doubt
     p_cut = P_CUT if p_cut is None else p_cut
     kT = kB*T
     Fb = (cached_fbuilder(T, omega0=omega0, Gamma0=Gamma0, kB=kB)
           if order == 3 else None)
-    emax = float(np.max(np.abs(eV))) if len(eV) else None
     with states_in_turn(chain):
         e, states, _ = occupied_states(chain, kT, p_cut, tol=1e-3*kT)
         p = np.exp(-e/kT)
-        p = p/np.sum(p)
-        total, worst, doubt = np.zeros(len(eV)), (0., None), (0., None)
-        for w, x in zip(p, states):
-            chain.set_gs(x)
-            ks = TaskKondoSpectrum(chain, site, nkry=nkry, kB=kB, T=T,
-                                   order=order, emax=emax, excited=True)
-            total = total + w*conductance.folded_dIdV(
-                ks, eV, Jrho_s, U=U, T0=T0, omega0=omega0, Gamma0=Gamma0,
-                order=order, Fb=Fb)
-            if emax is not None:
-                step = w*ks.convergence(emax)["step"]
-                if step > worst[0]:
-                    worst = (step, ks)
-            c = ks.space_check
-            if c is not None and in_doubt(c) and w > doubt[0]:
-                doubt = (w, ks)
+        out = _sum_of_states(chain, p/np.sum(p), states, eV, site, Jrho_s, T,
+                             dict(U=U, T0=T0, omega0=omega0, Gamma0=Gamma0,
+                                  order=order, Fb=Fb), kB, nkry, stacklevel+1)
+    return out, len(states)
+
+
+def _sum_of_states(chain, p, states, eV, site, Jrho_s, T, kw, kB, nkry,
+                   stacklevel, **spectrum):
+    """The sum over the states, with the weights p, of dI/dV from the
+    tangent-space spectrum of each one, set in turn as the state of the
+    chain. The checks warn once, for the state where they weigh most."""
+    from . import conductance
+    from .taskkondo import TaskKondoSpectrum, UNCONVERGED_STEP
+    from ..taskdmrg import in_doubt
+    emax = float(np.max(np.abs(eV))) if len(eV) else None
+    total, worst, doubt = np.zeros(len(eV)), (0., None), (0., None)
+    for w, x in zip(p, states):
+        chain.set_gs(x)
+        ks = TaskKondoSpectrum(chain, site, nkry=nkry, kB=kB, T=T,
+                               order=kw["order"], emax=emax, excited=True,
+                               **spectrum)
+        total = total + w*conductance.folded_dIdV(ks, eV, Jrho_s, **kw)
+        if emax is not None:
+            ks.warn_unresolved(eV, stacklevel=stacklevel+1) # at T=0 only
+            step = w*ks.convergence(emax)["step"]
+            if step > worst[0]:
+                worst = (step, ks)
+        c = ks.space_check
+        if c is not None and in_doubt(c) and w > doubt[0]:
+            doubt = (w, ks)
     if doubt[1] is not None:
         doubt[1].warn_space(stacklevel=stacklevel+1)
-    from .taskkondo import UNCONVERGED_STEP
     if worst[0] > UNCONVERGED_STEP:
         worst[1].warn_unconverged(emax, stacklevel=stacklevel+1)
-    return total, len(states)
+    return total
+
+
+def sector_task_dIdV(chain, eV, site, Jrho_s, T, U=0., T0=1., omega0=20e-3,
+                     Gamma0=5e-6, order=3, kB=8.617333262e-5, nkry=100,
+                     p_cut=None, n_gs=1, stacklevel=4):
+    """thermal_task_dIdV, also at T=0, of a chain in a sector that the spin of
+    the site leaves: the initial states are those of the sector, its n_gs lowest ones at T=0 and
+    the occupied ones at T>0, each solved in the sector and set on a copy of
+    the chain without it, whose tangent space holds the final and the
+    intermediate states of every sector"""
+    from .stepfunctions import cached_fbuilder
+    from ..sectorpair import without_sector
+    spectrum = {}
+    if T > 0.:
+        kT = kB*T
+        e, states, _ = occupied_states(chain, kT, P_CUT if p_cut is None else p_cut,
+                                       tol=1e-3*kT)
+        p = np.exp(-e/kT)
+    else:
+        spectrum.update(broadening=Gamma0, n_gs=n_gs)
+        if n_gs == 1: states = [chain.get_gs()]
+        else:
+            e, states = chain.get_excited_states(n=n_gs, purify=True)
+            spectrum["member_split"] = float(np.ptp(np.real(np.asarray(e))))
+            if spectrum["member_split"] > Gamma0:
+                warnings.warn("get_kondo_spectrum(n_gs=%d): the averaged states of "
+                              "the sector are %.3g apart, more than Gamma0, and "
+                              "each one has the same weight"
+                              % (n_gs, spectrum["member_split"]), RuntimeWarning,
+                              stacklevel=stacklevel)
+        p = np.ones(len(states))
+    wide = without_sector(chain, "DMRG", wf0=states[0])
+    states = [wide.import_mps(x) for x in states]
+    Fb = (cached_fbuilder(T, omega0=omega0, Gamma0=Gamma0, kB=kB)
+          if order == 3 and T > 0. else None)
+    out = _sum_of_states(wide, p/np.sum(p), states, eV, site, Jrho_s, T,
+                         dict(U=U, T0=T0, omega0=omega0, Gamma0=Gamma0,
+                              order=order, Fb=Fb), kB, nkry, stacklevel+1,
+                         **spectrum)
+    return out, len(states)

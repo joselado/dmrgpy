@@ -19,6 +19,8 @@ T>0, takes the lowest states of every sector that the pair reaches
 (lowest_states).
 """
 
+import weakref
+
 import numpy as np
 
 from .multioperatortk import charge as chargetk
@@ -46,6 +48,43 @@ def changes_charge(self, name):
         q = chargetk.multioperator_charge(self, op, names)
         return q is not None and not any(q)
     return not all(keeps(op) for op in name)
+
+
+def charges_left(self, ops):
+    """The charges of the conserved sector, with their values, that every
+    operator of ops keeps, or None when they keep all of them (or when the
+    chain has no sector)"""
+    sector = getattr(self, "conserved_sector", None) or {}
+    kept = {}
+    for name, value in sector.items():
+        qs = [chargetk.multioperator_charge(self, op, (name,)) for op in ops]
+        if all(q is not None and not any(q) for q in qs):
+            kept[name] = value
+    return None if len(kept) == len(sector) else kept
+
+
+_wide = weakref.WeakKeyDictionary()  # the copy of wide_ed, one per chain
+
+
+def wide_ed(self, kept):
+    """A copy of the chain in the wider sector kept, for ED, reused while the
+    Hamiltonian and the sector of the chain stay. The basis states of the
+    sector are those of inside(self, copy)."""
+    old, sector = _wide.get(self), dict(self.conserved_sector)
+    if old is None or old[0] is not self.hamiltonian or old[1] != (sector, kept):
+        out = self.clone()
+        out.set_conserved_sector(**kept)
+        old = _wide[self] = (self.hamiltonian, (sector, dict(kept)), out)
+    return old[2]
+
+
+def inside(self, wide):
+    """The basis states of the ED space of wide that lie in the sector of the
+    chain, as a mask"""
+    cols, sub = wide.get_ED_obj()._sector_cols, self.get_ED_obj()._sector_cols
+    if cols is None:
+        cols = np.arange(wide.get_ED_obj().get_hamiltonian().shape[0])
+    return np.isin(cols, sub)
 
 
 def hermitian_beyond(self, H=None):

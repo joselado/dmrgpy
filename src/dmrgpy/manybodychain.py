@@ -1770,7 +1770,8 @@ class Many_Body_Chain():
                                       j=0 if j is None else j)
           kwargs["name"] = name
       T = kwargs.get("T",0.)
-      if name is not None and (T>0. or getattr(self,"conserved_sector",None)):
+      if name is not None and (T>0. or kwargs.get("submode")=="SECTOR"
+                               or getattr(self,"conserved_sector",None)):
           # the charge of an operator is read off its terms, and an MPO of
           # toMPO() has them in its recipe
           from .multioperatortk.staticoperator import symbolic
@@ -1781,6 +1782,8 @@ class Many_Body_Chain():
       if T==0.: kwargs.pop("T",None)
       elif kwargs.pop("wf0",None) is not None: raise ValueError(
           "get_dynamical_correlator: give a state wf0 or a temperature T")
+      from .nonhermitian.dynamics import resolvent_route
+      kwargs = resolvent_route(self,mode,kwargs) # of a non-Hermitian H
       if kwargs.pop("manifold",False):
           if T>0.: raise ValueError("get_dynamical_correlator: manifold=True "
                   "is the average at T=0; leave it out with T>0")
@@ -1790,8 +1793,10 @@ class Many_Body_Chain():
               "ground level and dex= over the states below it; give one")
           return groundlevel.dynamical_correlator(self,mode=mode,**kwargs)
       if kwargs.get("dex") is None: kwargs.pop("dex",None)
-      # submode="ED" of ED reads dex= itself, off the full spectrum
-      if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED"):
+      # submode="ED" of ED reads dex= itself, off the full spectrum, for a
+      # Hermitian H
+      if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED" and (
+              "dex" not in kwargs or self.is_hermitian(self.hamiltonian))):
           dex = kwargs.pop("dex",None)
           # a state given by hand is the one measured, as submode="ED" does
           given = kwargs.get("wf0") is not None or (
@@ -1831,6 +1836,11 @@ class Many_Body_Chain():
       if mode=="DMRG":
           return dynamics.get_dynamical_correlator(self,**kwargs)
       elif mode=="ED":
+          if submode=="SECTOR" and T==0.:
+              from . import sectordc # on a copy whose sectors ED solves
+              kwargs.pop("submode")
+              return sectordc.dynamical_correlator(
+                      sectordc.on_mode(self,{"mode":mode}),**kwargs)
           if kwargs.get("submode")=="maxent" and T==0. \
                   and self.is_hermitian(self.hamiltonian):
               from . import distribution # the moments of the ED state
@@ -1849,9 +1859,11 @@ class Many_Body_Chain():
       sectors (see sectordc.py). Frequencies are measured from the
       chemical potential by default. On v3, "python" and julia_live, and on
       ED (mode="ED") with every state of the two sectors.
-      With T>0, with submode=, or when H conserves no charge, it is the sum
-      of two correlators of get_dynamical_correlator (thermalmps.py), whose
-      w=0 is the chemical potential in H. The lines are Lorentzians of width
+      With T>0, with submode=, when H conserves no charge or is not
+      Hermitian, it is the sum of two correlators of get_dynamical_correlator
+      (thermalmps.py), whose w=0 is the chemical potential in H, so shift= is
+      refused there. A non-Hermitian H takes the resolvent (submode="CVM"),
+      with Lorentzian lines. For a Hermitian one the lines are Lorentzians of width
       delta, on DMRG by the KPM with kernel="hodc", hodc_order=1, to one
       to three per cent, and cuts the tails outside of its window, which
       shows on short chains; submode="KPM" gives its Jackson kernel."""
@@ -1866,9 +1878,9 @@ class Many_Body_Chain():
       """Dynamical spin structure factor S_ij(w), resolved into its Sz
       channels: S^{+-} and S^{-+} from the Sz+/-2 sectors, S^{zz} from the
       ground state's own sector (see sectordc.py), on v3, "python",
-      julia_live and ED (mode="ED"). With T>0, with submode=, or when H
-      conserves no charge, it is a sum of get_dynamical_correlator, with the
-      lines of get_spectral_function."""
+      julia_live and ED (mode="ED"). With T>0, with submode=, when H
+      conserves no charge or is not Hermitian, it is a sum of
+      get_dynamical_correlator, with the lines of get_spectral_function."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spin_spectral_function"):
           return thermalmps.spin_spectral_function(self,*args,**kwargs)
