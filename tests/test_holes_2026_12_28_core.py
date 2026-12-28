@@ -4,8 +4,10 @@ import warnings
 
 import numpy as np
 import pytest
+import scipy.linalg as sla
+import scipy.sparse as sp
 
-from dmrgpy import cppext, fermionchain
+from dmrgpy import cppext, fermionchain, spinchain
 
 V3 = pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="the v3 extension is not compiled"))
@@ -84,3 +86,114 @@ def test_sector_solve_with_the_hamiltonian_as_an_mpo(version):
             warnings.simplefilter("ignore", RuntimeWarning)
             assert c.gs_energy() == pytest.approx(
                 np.linalg.eigvalsh(m)[0], abs=1e-6)
+
+
+def _odd_spins(seed, version, L=7, P=1e4):
+    """Seven spins under P Sz^2 in a random field: Sz = 1/2 and -1/2 pay the
+    same and the field joins them, so the bond states mix values of Sz.
+    Returns the matrix of H, a metric A and its matrix, and the chain"""
+    r = np.random.default_rng(seed)
+    J, h = r.uniform(0.5, 1.5, L - 1), 0.5*r.normal(size=(3, L))
+    a = 0.2*r.normal(size=L)
+    s = [np.array([[0, 1], [1, 0]])/2, np.array([[0, -1j], [1j, 0]])/2,
+         np.diag([0.5, -0.5])]
+    S = [[np.kron(np.kron(np.eye(2**i), x), np.eye(2**(L - 1 - i)))
+          for i in range(L)] for x in s]
+    c = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version=version)
+
+    def ham(X, mul):
+        return (sum(J[i]*mul(X[a][i], X[a][i + 1])
+                    for a in range(3) for i in range(L - 1))
+                + sum(h[a, i]*X[a][i] for a in range(3) for i in range(L))
+                + P*mul(sum(X[2]), sum(X[2])))
+    c.set_hamiltonian(ham([c.Sx, c.Sy, c.Sz], lambda x, y: x*y))
+    return (ham(S, np.matmul), 1 + sum(a[i]*c.Sx[i] for i in range(L)),
+            np.eye(2**L) + sum(a[i]*S[0][i] for i in range(L)), c)
+
+
+@pytest.mark.parametrize("mpo", [False, True])
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_odd_spins_under_a_penalty_in_a_transverse_field(version, mpo):
+    """v3 was 2e-3 to 5e-2 off, and up to 1.2 off for an H of toMPO()"""
+    for seed in range(2):
+        H, _, _, c = _odd_spins(seed, version)
+        if mpo:
+            c.set_hamiltonian(c.toMPO(c.hamiltonian))
+        e = np.linalg.eigvalsh(H)[:3]
+        assert c.gs_energy() == pytest.approx(e[0], abs=1e-6)
+        assert np.sort(c.get_excited(n=3).real) == pytest.approx(e, abs=1e-5)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_other_solvers_of_odd_spins_under_a_penalty(version):
+    """The generalized solve was 1e-2 to 6 off on "python" and up to 0.5 off
+    on v3 with no warning, and CBE up to 0.8 off with one"""
+    for seed in range(2):
+        H, A, a, c = _odd_spins(seed, version, P=1e6)
+        assert c.gs_energy_generalized(A) == pytest.approx(
+            sla.eigh(H, a, eigvals_only=True, subset_by_index=[0, 0])[0],
+            abs=1e-6, rel=0)
+        c = _odd_spins(seed, version)[3]
+        c.dmrg_method = "CBE"
+        assert c.gs_energy() == pytest.approx(
+            np.linalg.eigvalsh(_odd_spins(seed, version)[0])[0],
+            abs=1e-6, rel=0)
+
+
+def test_cutoff_under_a_penalty():
+    """The weight that a split drops costs up to the diagonal of H, 1e7 here:
+    at the default cutoff the energy was 5e-7 off with no warning. The
+    reference is H between the states of Sz = 1/2 and -1/2, with the second
+    order in 1/P"""
+    L, P = 11, 1e7
+    s = [sp.csr_matrix(x) for x in ([[0, 1], [1, 0]], [[0, -1j], [1j, 0]],
+                                    [[1, 0], [0, -1]])]
+    S = [[sp.kron(sp.kron(sp.identity(2**i), x/2), sp.identity(2**(L - 1 - i)),
+                  format="csr") for i in range(L)] for x in s]
+    cost = P*(sum(S[2]).diagonal().real**2 - 0.25)
+    low, high = np.where(cost < 1)[0], np.where(cost > 1)[0]
+    for seed in (2, 3):
+        r = np.random.default_rng(seed)
+        J, h = r.uniform(0.5, 1.5, L - 1), 2.0*r.normal(size=(3, L))
+
+        def ham(X, mul):
+            return (sum(J[i]*mul(X[a][i], X[a][i + 1])
+                        for a in range(3) for i in range(L - 1))
+                    + sum(h[a, i]*X[a][i] for a in range(3) for i in range(L)))
+        H = ham(S, lambda x, y: x@y)[low]
+        B = H[:, high]
+        e = np.linalg.eigvalsh((H[:, low] - B@sp.diags(1/cost[high])
+                                @ B.conj().T).toarray())[0] + P/4
+        c = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version="python")
+        c.set_hamiltonian(ham([c.Sx, c.Sy, c.Sz], lambda x, y: x*y)
+                          + P*sum(c.Sz)*sum(c.Sz))
+        assert c.gs_energy() == pytest.approx(e, abs=2e-7, rel=0)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_penalty_on_a_part_of_the_chain_in_a_sector(version):
+    """A penalty on three of eight spins is not a function of the Sz of the
+    sector, so the bond states of one charge mix what they pay: "python" was
+    0.02 to 0.4 off, with a warning"""
+    L, P = 8, 1e6
+    up = np.array([[0, 1], [0, 0]])
+    Sp, Sz = [[np.kron(np.kron(np.eye(2**i), x), np.eye(2**(L - 1 - i)))
+               for i in range(L)] for x in (up, np.diag([0.5, -0.5]))]
+    sector = np.where(np.abs(np.diag(sum(Sz))) < 0.1)[0]
+    for seed in range(3):
+        r = np.random.default_rng(seed)
+        J = np.triu(r.normal(size=(L, L)) + 1j*r.normal(size=(L, L)), 1)
+        h, part = r.normal(size=L), r.permutation(L)[:3]
+        H = sum(J[i, j]*Sp[i]@Sp[j].T for i in range(L) for j in range(L))
+        T = sum(Sz[i] for i in part)
+        H = H + H.conj().T + sum(h[i]*Sz[i] for i in range(L)) + P*T@T
+        c = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version=version)
+        p = [c.Sx[i] + 1j*c.Sy[i] for i in range(L)]
+        h2 = sum(J[i, j]*p[i]*p[j].get_dagger()
+                 for i in range(L) for j in range(i + 1, L))
+        T = sum(c.Sz[i] for i in part)
+        c.set_hamiltonian(h2 + h2.get_dagger()
+                          + sum(h[i]*c.Sz[i] for i in range(L)) + P*T*T)
+        c.set_conserved_sector(Sz=0)
+        assert c.gs_energy() == pytest.approx(
+            np.linalg.eigvalsh(H[np.ix_(sector, sector)])[0], abs=1e-6, rel=0)

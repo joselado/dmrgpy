@@ -471,13 +471,14 @@ def _local_ground_state_one_site(L, Lbra, R, Rbra, H, psi, i, niter, noise,
 
 def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
                delta, expand, selection, penalty=None, pleft=None,
-               pright=None):
+               pright=None, bases=None):
     """One left-to-right then right-to-left CBE sweep. psi enters with its
     center on site 1 and right_env valid for it; it leaves the same way,
     with right_env rebuilt. Returns the last local eigenvalue. penalty is
     the charge penalty MPO H contains (dmrg_cbe), and pleft/pright are its
     environments, kept and rebuilt exactly where left_env/right_env are.
-    The bond expansion uses the full H."""
+    The bond expansion uses the full H. bases is the dmrg._LargeTermBases of
+    H, or None (always None with a penalty MPO)."""
     n = psi.length()
     energy = None
     for i in range(1, n):
@@ -487,6 +488,8 @@ def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
             expand_bond_right(psi, H, i, L, Lbra, R2, R2bra, maxdim, delta,
                               selection=selection)
         R1, R1bra = _extend_right(R2, R2bra, H, psi, i + 1)
+        if bases is not None:
+            R1, R1bra = bases.turn(psi, i + 1, (R1, R1bra), "right")
         pen = None
         if penalty is not None:
             # built after the expansion, which rewrote psi.A(i+1)
@@ -502,6 +505,8 @@ def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
         psi.set_A(i + 1, (S * V) * psi.A(i + 1))
         psi.center = i + 1
         left_env[i] = _extend_left(L, Lbra, H, psi, i)
+        if bases is not None:
+            left_env[i] = bases.turn(psi, i, left_env[i], "left")
         if penalty is not None:
             pleft[i] = _extend_left(pleft[i - 1][0], pleft[i - 1][1], penalty,
                                     psi, i)
@@ -512,6 +517,8 @@ def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
             expand_bond_left(psi, H, i - 1, L2, L2bra, R, Rbra, maxdim, delta,
                              selection=selection)
         L1, L1bra = _extend_left(L2, L2bra, H, psi, i - 1)
+        if bases is not None:
+            L1, L1bra = bases.turn(psi, i - 1, (L1, L1bra), "left")
         pen = None
         if penalty is not None:
             # built after the expansion, which rewrote psi.A(i-1)
@@ -526,6 +533,8 @@ def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
         psi.set_A(i - 1, psi.A(i - 1) * (U * S))
         psi.center = i - 1
         right_env[i] = _extend_right(R, Rbra, H, psi, i)
+        if bases is not None:
+            right_env[i] = bases.turn(psi, i, right_env[i], "right")
         if penalty is not None:
             pright[i] = _extend_right(pright[i + 1][0], pright[i + 1][1],
                                       penalty, psi, i)
@@ -558,7 +567,8 @@ def dmrg_cbe(psi, H, sweeps, delta=0.1, quiet=True, noisy_start=True,
     _dmrg._NOISE_RNG = np.random.default_rng(0)  # same solve twice, bit for bit
     n = psi.length()
     _gauge_center(psi, 1)
-    right_env = _all_right_environments(H, psi)
+    bases = _dmrg._bases_for(H)
+    right_env = _dmrg._right_environments(H, psi, bases)
     left_env = {0: (None, None)}
     pleft = pright = None
     if penalty is not None:
@@ -569,7 +579,8 @@ def dmrg_cbe(psi, H, sweeps, delta=0.1, quiet=True, noisy_start=True,
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
         energy = _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff,
                             niter, noise if noisy_start and sweep_i == 0 else 0.0,
-                            delta, expand, selection, penalty, pleft, pright)
+                            delta, expand, selection, penalty, pleft, pright,
+                            bases)
         if record is not None:
             record.append(dict(energy=float(energy), emin=float(energy),
                                emax=float(energy), truncerr=float("nan"),

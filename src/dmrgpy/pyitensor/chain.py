@@ -1787,6 +1787,7 @@ class Chain:
         self._wf0_energy = None
         self._promoted_gs = None # nor the state promoted from a sector
 
+    @_stops_on_moving_terms
     def gs_energy_generalized(self, terms_a, lam0=None):
         """Smallest generalized eigenvalue lambda solving
         H|psi>=lambda*A|psi> for this chain's own Hamiltonian H (already

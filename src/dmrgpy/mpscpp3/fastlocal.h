@@ -634,6 +634,82 @@ each_block(ITensor const& A, std::vector<Index> const& legs, F f)
     return true;
     }
 
+// The states of a bond next to the environment E in which the large diagonal
+// terms of H are diagonal, U(a,x). Next to P Sz^2 on an odd number of spins 1/2
+// both Sz = 1/2 and -1/2 pay the same, a transverse field joins them, and the
+// Schmidt states mix values of Sz: P is then in the elements of the local H off
+// its diagonal (_LargeTermBases of pyitensor/dmrg.py). They are the eigenvectors
+// of one combination of the operators E_k, each with the weight of its partner,
+// the other site tensors `rest` and the environment F of the other side.
+inline ITensor
+turned_link(ITensor const& phi, ITensor const& E, ITensor const& rest, ITensor const& F)
+    {
+    Index a = commonIndex(phi,E), k = commonIndex(E,rest);
+    ITensor g = rest, other = dag(prime(rest,k));
+    if (F)
+        {
+        Index q = commonIndex(F,rest);
+        g *= F*dag(prime(F,q));
+        other = prime(other,q);
+        }
+    g *= other;
+    int nk = dim(k);
+    CMatrix G(nk,nk), X;
+    for (int i=0;i<nk;++i) for (int j=0;j<nk;++j) G(i,j) = eltC(g,k=i+1,prime(k)=j+1);
+    Vector w;
+    diagHermitian(G,X,w);
+    // in a sector the combination keeps the charge, and each block of the link
+    // is turned by itself
+    auto parts = [](Index const& i)
+        {
+        std::vector<std::pair<int,int>> p; // the start and the size of each
+        if (!hasQNs(i)) return decltype(p){{0,(int)dim(i)}};
+        for (int b=1,x=0;b<=nblock(i);x+=blocksize(i,b++)) p.push_back({x,(int)blocksize(i,b)});
+        return p;
+        };
+    std::vector<char> neutral(nk,1);
+    if (hasQNs(k))
+        {
+        auto p = parts(k);
+        for (size_t b=0;b<p.size();++b)
+            std::fill_n(neutral.begin()+p[b].first,p[b].second,qn(k,b+1)==QN());
+        }
+    std::vector<double> x(nk);
+    unsigned u = 5; // fixed numbers, between 0.5 and 1.5
+    for (int i=0;i<nk;++i)
+        { u = u*1103515245u+12345u; x[i] = std::sqrt(std::max(w(i),0.0))*(0.5+((u>>16)&1023)/1023.); }
+    ITensor c(dag(k));
+    bool cplx = isComplex(E), any = false;
+    for (int i=0;i<nk;++i) if (neutral[i])
+        {
+        Cplx z = 0;
+        for (int j=0;j<nk;++j) z += x[j]*X(i,j);
+        if (cplx) c.set(k=i+1,z); else c.set(k=i+1,z.real());
+        any = true;
+        }
+    ITensor m;
+    if (any) m = E*c;
+    Index ta = sim(a);
+    ITensor U(a,dag(ta));
+    auto fill = [&](auto M, auto V, int o)
+        {
+        using V_t = std::decay_t<decltype(V(0,0))>;
+        int n = (int)nrows(M);
+        for (int i=0;i<n;++i) for (int j=0;j<n;++j)
+            {
+            Cplx z = i==j ? 1.0 : 0.0;
+            if (m) z = 0.5*(eltC(m,prime(a)=o+i+1,a=o+j+1)+std::conj(eltC(m,prime(a)=o+j+1,a=o+i+1)));
+            if constexpr (std::is_same<V_t,double>::value) M(i,j) = z.real(); else M(i,j) = z;
+            }
+        Vector e;
+        diagHermitian(M,V,e);
+        for (int i=0;i<n;++i) for (int j=0;j<n;++j) U.set(a=o+i+1,ta=o+j+1,V(i,j));
+        };
+    for (auto [o,n] : parts(a))
+        if (cplx) fill(CMatrix(n,n),CMatrix(n,n),o); else fill(Matrix(n,n),Matrix(n,n),o);
+    return U;
+    }
+
 // The diagonal of a local H of one or two sites, and of the penalty of
 // excited states, on every state of the open legs
 class Diagonal
@@ -641,9 +717,32 @@ class Diagonal
     public:
     double low = 0, high = 0; // the ends of that of H
 
-    // false when a tensor is not one that each_block() reads
+    // false when a tensor is not one that each_block() reads. turn takes the
+    // diagonal in the states of turned_link().
     bool
-    set(Pieces const& A, ITensor const& phi)
+    set(Pieces const& A, ITensor const& phi, bool turn = false)
+        {
+        if (!turn || A.W.empty() || A.W.size()>2) return set_plain(A,phi);
+        ITensor W = A.W.size()==2 ? (*A.W[0])*(*A.W[1]) : *A.W[0];
+        ITensor L, R, x = phi;
+        turns.clear();
+        if (A.L) turns.push_back(turned_link(phi,A.L,W,A.R));
+        if (A.R) turns.push_back(turned_link(phi,A.R,W,A.L));
+        if (A.L) L = A.L*turns.front()*dag(prime(turns.front()));
+        if (A.R) R = A.R*turns.back()*dag(prime(turns.back()));
+        for (auto const& U : turns) x *= dag(U);
+        std::vector<ITensor> t;
+        if (A.penalty) for (auto y : *A.penalty)
+            {
+            for (auto const& U : turns) y *= U;
+            t.push_back(y);
+            }
+        return set_plain({L,R,A.W,A.penalty ? &t : nullptr,A.weight},x);
+        }
+
+    private:
+    bool
+    set_plain(Pieces const& A, ITensor const& phi)
         {
         if (A.W.empty() || A.W.size()>2) return false;
         bool cplx = (A.L && isComplex(A.L)) || (A.R && isComplex(A.R));
@@ -657,22 +756,26 @@ class Diagonal
         return true;
         }
 
+    public:
     // r with every element over (diagonal - theta), whose size is at least
     // `least`
     ITensor
     divide(ITensor const& r, double theta, double least)
         {
         auto out = r;
-        out.store() = r.store().p->clone(); // out shares the data of r
+        if (turns.empty()) out.store() = r.store().p->clone(); // out shares the data of r
+        for (auto const& U : turns) out *= dag(U);
         each(out,[&](double x, auto const& z)
             {
             double e = x-theta;
             const_cast<std::decay_t<decltype(z)>&>(z) *= 1.0/(std::abs(e)<least ? least : e);
             });
+        for (auto const& U : turns) out *= U;
         return out;
         }
 
     private:
+    std::vector<ITensor> turns; // of the links, none for the states of phi
     std::vector<Index> legs; // of phi: left link, the sites, right link
     std::vector<size_t> n;   // their dimensions
     std::vector<double> d;
@@ -770,7 +873,8 @@ class Diagonal
 // residual at which it stops, relative to the spread of the diagonal around
 // theta (1e-12 of min(1,spread) without it, and never below the rounding).
 // ScaleCap, the most that spread may count: a large diagonal term of H, such as
-// a charge penalty, is in the spread and in no level.
+// a charge penalty, is in the spread and in no level. Turn, true for an H with
+// such terms, takes the diagonal in the link states of turned_link().
 //
 // A start that has converged gets one random vector, as in davidson(): an
 // eigenstate with the wrong value of a charge that H conserves has no
@@ -784,7 +888,7 @@ ground_state(LocalH const& A, ITensor& phi, Args const& args)
     double cap = args.getReal("ScaleCap",0.0);
     double const eps = std::numeric_limits<double>::epsilon();
     Diagonal D;
-    if (!D.set(A.pieces(),phi)) return itensor::davidson(A,phi,args);
+    if (!D.set(A.pieces(),phi,args.getBool("Turn",false))) return itensor::davidson(A,phi,args);
     phi *= 1.0/norm(phi);
     std::vector<ITensor> V{phi}, AV(1);
     A.product(V[0],AV[0]);

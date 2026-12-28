@@ -185,6 +185,12 @@ below.
   modes of a 12-orbital Hubbard chain at (Nf, Sz) ended 0.2 to 1.5 above
   the ground state, silently
   (`test_interleaved_sz_sector.py::test_twelve_orbitals_agree_with_the_native_chain`).
+- Under far larger diagonal terms the block sweep turns each new bond inside
+  its charges (`_Sweeper(turn=True)`, `_link_basis`), as `_LargeTermBases` does
+  without a sector: a penalty on a part of the chain is not a function of the
+  charge of the sector, and the solve ended 0.02 to 0.4 too high. The dense
+  route of a sector does not turn its bonds
+  (`test_holes_2026_12_28_core.py::test_penalty_on_a_part_of_the_chain_in_a_sector`).
 - The density-matrix apply and sum of `"python"` run on arrays with K and
   K^dag folded into one Q per site; do NOT go back to contracting them one
   at a time, and pass `right_orthogonal=` to the sum only for an input

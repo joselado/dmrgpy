@@ -3661,7 +3661,13 @@ Where the diagonal terms are more than ten times those that move something
 (a charge penalty, a very large U), the tolerance is 1e-9 of ten times the
 moving terms, and not less than 1e-12 of the full scale
 (`groundstate.sweep_tolerance`, 2026-12-25), since such a term says nothing
-about the levels that the sweeps have to resolve.
+about the levels that the sweeps have to resolve. The cutoff of the sweeps
+goes down in the same ratio (`groundstate.sweep_cutoff`), because the weight
+that a split drops costs up to the diagonal of H. On v3 and `"python"` the
+preconditioner of the local solves is then the diagonal in turned bond states
+(`turned_link` in `fastlocal.h`, `_LargeTermBases` in `pyitensor/dmrg.py`).
+An H of `toMPO()` is read through its recipe
+(`groundstate.hamiltonian_terms`).
 The energy and the state are returned anyway. The warning names
 `nsweeps`. It names `maxm` instead when the local energies of the last
 sweep spread over more than ten times dE: then the truncation moves the

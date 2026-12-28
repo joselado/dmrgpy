@@ -1454,10 +1454,27 @@ def sweep_noise(self):
     return self.noise
 
 
+# The least cutoff of the sweeps of a stiff H (sweep_cutoff)
+STIFF_CUTOFF_FLOOR = 1e-17
+
+
+def sweep_cutoff(self):
+    """The cutoff of the sweeps of this chain. The weight that a split drops
+    costs up to the diagonal of H, so under a large diagonal term, such as a
+    charge penalty, the cutoff is less by the share of the terms that move
+    something: 13 spins with a transverse field under P Sz^2 were 2e-7 to 2e-5
+    off at P = 1e6, with no warning."""
+    if (self.itensor_version==2 or not self.cutoff>STIFF_CUTOFF_FLOOR
+            or not is_stiff(self)):
+        return self.cutoff
+    share = MOVING_SHARE*moving_scale(self)/energy_scale(self)
+    return max(self.cutoff*min(share,1.0),STIFF_CUTOFF_FLOOR)
+
+
 def _session_parameters(self):
     """Hand the chain's solver parameters to the session (every entry
     point that may sweep needs them)."""
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+    self._session.set_sweep_params(self.maxm,self.nsweeps,sweep_cutoff(self),
                                    sweep_noise(self))
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
@@ -1632,6 +1649,9 @@ def send_hamiltonian(self):
                 "itensor_version=3 and \"python\" do. "
                 "Pass a MultiOperator instead, or switch backend.")
         self._session.set_hamiltonian_mpo(key[-1])
+        h = hamiltonian_terms(self)
+        if h is not None and hasattr(self._session,"set_hamiltonian_scales"):
+            self._session.set_hamiltonian_scales(h.to_terms())
     else:
         self._session.set_hamiltonian(terms)
     sent = getattr(self,"_session_ham_cache",None)
@@ -1649,9 +1669,6 @@ def _terms_of_state(self):
     return mark[1] if mark is not None and mark[0] is self.wf0 else None
 
 
-        h = hamiltonian_terms(self)
-        if h is not None and hasattr(self._session,"set_hamiltonian_scales"):
-            self._session.set_hamiltonian_scales(h.to_terms())
 def own_operator(self,h):
     """h, or for an MPO built on another chain (toMPO) the same operator on
     this one (StaticOperator.on_chain, which refuses another site list)"""
@@ -2296,12 +2313,24 @@ def gs_energy(self,**kwargs):
 
 # The certificate of a generalized solve (gs_energy_generalized): the
 # lowest eigenvalue mu of H-lambda*A, zero for the smallest lambda, is
-# judged against GENERALIZED_TOL times the coefficient scale of H-lambda*A.
+# judged against GENERALIZED_TOL times the coefficient scale of H-lambda*A
+# (_generalized_tolerance).
 # It is far below the distance between two charge sectors (about 1e-4 of the
 # scale at 100 sites of the Heisenberg chain) and above the truncation error
 # of a solve. At most GENERALIZED_SOLVES solves of H-lambda*A are made.
 GENERALIZED_TOL = 1e-6
 GENERALIZED_SOLVES = 5
+
+
+def _generalized_tolerance(self,A,lam):
+    """GENERALIZED_TOL times the coefficient scale of H-lam*A, of which the
+    diagonal terms count at most MOVING_SHARE times those that move
+    something, as in sweep_tolerance: under a penalty of 1e6 the full scale
+    accepted a lambda that was 6 too high."""
+    scale = energy_scale(self,lam)+abs(lam)*coefficient_scale(A)[0]
+    moving = moving_scale(self)+abs(lam)*_moving_sum(A)
+    if moving>0.0: scale = min(scale,MOVING_SHARE*moving)
+    return GENERALIZED_TOL*scale
 
 
 def _generalized_solve(self,A,lam0=None,start=None):
@@ -2392,12 +2421,10 @@ def _certified_generalized(self,A,lam0=None):
     (julia_live, the noise of v3). mu>0 says that this start stopped above
     the state held, and another one is drawn, twice at most."""
     lam,wf = _generalized_solve(self,A,lam0=lam0)
-    sa = coefficient_scale(A)[0]
     cert = dict(mu=None,tol=None,converged=False,solves=0,restarts=0)
     misses = 0
     while cert["solves"]<GENERALIZED_SOLVES and misses<=2:
-        scale = energy_scale(self,lam)+abs(float(lam))*sa
-        tol = GENERALIZED_TOL*scale
+        tol = _generalized_tolerance(self,A,float(lam))
         mu,phi = _shifted_ground_state(self,A,lam,tol)
         cert["solves"] += 1
         cert["mu"],cert["tol"] = mu,tol

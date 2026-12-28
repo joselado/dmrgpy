@@ -1260,7 +1260,8 @@ def dmrg_generalized(psi, H, A, sweeps, quiet=True, lam0=None, penalty=None):
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
         Heff = mps_sum(H, A * (-lam))
-        _dmrg_one_sweep(psi, Heff, maxdim, cutoff, niter, penalty=penalty)
+        _dmrg_one_sweep(psi, Heff, maxdim, cutoff, niter, penalty=penalty,
+                        bases=_bases_for(Heff))
         a_psi = inner(psi, A, psi).real
         # positive, not only nonzero: A=-1 returned the largest
         # eigenvalue and an indefinite A a number that is no eigenvalue

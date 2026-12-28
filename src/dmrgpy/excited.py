@@ -156,9 +156,9 @@ def get_excited_states_dmrg(self,n=2,noise=0.0,scale=10.0,_nextra=0):
         self.excited_variances = np.abs(np.array(fluctuations))
         return energies,wfs
     wf0 = self.get_gs()
-    from .groundstate import sweep_noise,free_band_edge
+    from .groundstate import sweep_noise,sweep_cutoff,free_band_edge
     free_band_edge(self) # the penalty is set by the width of the spectrum
-    self._session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+    self._session.set_sweep_params(self.maxm,self.nsweeps,sweep_cutoff(self),
                                    sweep_noise(self))
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))

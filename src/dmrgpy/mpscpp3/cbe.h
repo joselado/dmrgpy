@@ -412,7 +412,8 @@ expand_bond(MPS& psi, MPO const& H, int b, int iso_site,
 // norm sqrt(noise)*|phi| (cbe.py's _noisy_start). phi is overwritten.
 inline double
 local_ground_state(ITensor const& L, ITensor const& W, ITensor const& R,
-                   ITensor& phi, int niter, double noise, bool precondition)
+                   ITensor& phi, int niter, double noise, bool precondition,
+                   bool turn)
     {
     if (noise>0)
         {
@@ -421,7 +422,7 @@ local_ground_state(ITensor const& L, ITensor const& W, ITensor const& R,
         if (nr>0) phi += (std::sqrt(noise)*np/nr)*r;
         }
     OneSiteH Heff(L,W,R,phi);
-    auto args = Args("MaxIter",niter,"DebugLevel",-1);
+    auto args = Args("MaxIter",niter,"DebugLevel",-1,"Turn",turn);
     if (precondition && Heff.size()>1) return fastlocal::ground_state(Heff,phi,args);
     return davidson(Heff,phi,args);
     }
@@ -433,6 +434,7 @@ struct SweepParams
     double noise;
     int niter;
     bool precondition; // not in the first sweep of a random start
+    bool turn; // fastlocal::ground_state's Turn
     };
 
 // One left-to-right then right-to-left CBE sweep. psi enters with its
@@ -452,7 +454,7 @@ cbe_sweep(MPS& psi, MPO const& H, std::vector<ITensor>& Lenv,
         expand_bond(psi,H,i,i+1,Renv[i+2],Lenv[i-1],p.maxdim,delta,0.0,0.0,shrewd);
         auto R1 = extend(Renv[i+2],psi(i+1),H(i+1));
         auto phi = psi(i);
-        energy = local_ground_state(Lenv[i-1],H(i),R1,phi,p.niter,p.noise,p.precondition);
+        energy = local_ground_state(Lenv[i-1],H(i),R1,phi,p.niter,p.noise,p.precondition,p.turn);
         ITensor U = (i>1) ? ITensor(leftLinkIndex(psi,i),siteIndex(psi,i))
                           : ITensor(siteIndex(psi,i));
         ITensor S, V;
@@ -466,7 +468,7 @@ cbe_sweep(MPS& psi, MPO const& H, std::vector<ITensor>& Lenv,
         expand_bond(psi,H,i-1,i-1,Lenv[i-2],Renv[i+1],p.maxdim,delta,0.0,0.0,shrewd);
         auto L1 = extend(Lenv[i-2],psi(i-1),H(i-1));
         auto phi = psi(i);
-        energy = local_ground_state(L1,H(i),Renv[i+1],phi,p.niter,p.noise,p.precondition);
+        energy = local_ground_state(L1,H(i),Renv[i+1],phi,p.niter,p.noise,p.precondition,p.turn);
         ITensor U(leftLinkIndex(psi,i)), S, V;
         svd(phi,U,S,V,args);
         psi.ref(i) = V;

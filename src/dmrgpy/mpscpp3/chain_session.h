@@ -1584,6 +1584,11 @@ class Chain
         have_bandwidth_max_ = false;
         }
 
+    // Whether the diagonal terms of H are far larger than those that move
+    // something (groundstate.py's is_stiff), such as a charge penalty
+    bool
+    has_large_terms() const { return hmoving_>0.0 && hdiagonal_>10*hmoving_; }
+
     double
     gs_energy(bool skip_dmrg=false)
         {
@@ -1635,7 +1640,7 @@ class Chain
             for (int sw=1;sw<=sweeps.nsweep();sw++)
                 sp.push_back({sweeps.maxdim(sw),sweeps.cutoff(sw),
                               (fresh && sw==1) ? sweeps.noise(1) : 0.0,
-                              dmrg_niter_,!(fresh && sw==1)});
+                              dmrg_niter_,!(fresh && sw==1),has_large_terms()});
             announce_solver_scale();
             energy = cbe::dmrg_cbe(wf0_,solver_hamiltonian(H_),sp,cbe_delta_,
                                    true,!verbose_)/hscale_up_;
@@ -1647,6 +1652,7 @@ class Chain
             SweepRecorder obs(wf0_,dmrg_args());
             auto args = dmrg_args();
             args.add("PreconditionFrom",fresh ? 2 : 1);
+            args.add("Turn",has_large_terms());
             energy = fastlocal::dmrg(wf0_,solver_hamiltonian(H_),sweeps,obs,args)/hscale_up_;
             for (auto& r : obs.record)
                 for (int k=0;k<3;k++) r[k] /= hscale_up_; // energies, see solver_hamiltonian()
@@ -1836,6 +1842,7 @@ class Chain
             // this solve is used and the unit scale needs no undoing
             auto args = dmrg_args();
             args.add("PreconditionFrom",(fresh && sw==1) ? 0 : 1);
+            args.add("Turn",has_large_terms());
             fastlocal::dmrg(wf0_,solver_hamiltonian(Heff),sweeps1,args);
             double a_psi = innerC(wf0_,A,wf0_).real();
             // positive, not only nonzero: A=-1 returned the largest
@@ -1968,6 +1975,7 @@ class Chain
                 args.add("PreconditionFrom",(has_sector_ && sweeps.nsweep()>1) ? 1 : 2);
                 args.add("Residual",excited_residual_);
                 args.add("ScaleCap",10*hmoving_*hscale_up_); // groundstate.py's MOVING_SHARE
+                args.add("Turn",has_large_terms());
                 fastlocal::dmrg(psi1,Hs,wfs,sweeps,args);
                 psi1.normalize();
                 found = 0.0;
@@ -18052,6 +18060,7 @@ class Chain
     double hscale_up_ = 1.0;
     double hunit_ = 1.0; // the largest coefficient of H, constants left out
     double hmoving_ = 0.0; // the sum of those of the terms that move something
+    double hdiagonal_ = 0.0; // and of the others, constants left out
     bool excited_open_ = false; // see excited_states()
     int excited_slow_sweeps_ = 4; // see excited_start()
     int excited_tries_ = 10; // solves of an excited state trapped in a found one
@@ -18110,7 +18119,6 @@ class Chain
     // dimensions -- what every static observable on this backend tiles.
     // idmrg_cell_[k] is a (idmrg_cell_l_[k], idmrg_cell_d_[k],
     // idmrg_cell_r_[k]) row-major array, with idmrg_cell_r_[k] ==
-    double hdiagonal_ = 0.0; // and of the others, constants left out
     // idmrg_cell_l_[(k+1)%2] by construction (the cell wraps). Cell
     // position k carries sublattice k%idmrg_n_uc_.
     bool have_idmrg_cell_ = false;
