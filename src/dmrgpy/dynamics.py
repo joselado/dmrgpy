@@ -110,9 +110,9 @@ The two backends do not offer the same submodes, so "every submode"
 never means "every (mode,submode) pair": mode="DMRG" takes the names in
 SUBMODES below, while mode="ED" implements KPM, ED, EX, INV, CVM,
 CVM_explicit, CVMimag, TASK, ROOTN, TD, TDZ and maxent and raises
-NotImplementedError for the rest (edtk/dynamics.py). "INV" is ED-only and
-"SECTOR" on ED solves the sectors of a copy of the chain by ED, at T=0 (in
-manybodychain.py, not in edtk/dynamics.py). On ED the names "CVMimag" and "TASK" are the exact
+NotImplementedError for the rest (the tables of resolver.py). "INV" is ED-only
+and "SECTOR" on ED solves the sectors of a copy of the chain by ED, at T=0
+(sectordc.correlator_on). On ED the names "CVMimag" and "TASK" are the exact
 resolvent and "TDZ" is the kernel of "TD", for a Hermitian H. On DMRG
 "TASK" (taskdmrg.py, the tangent-space Krylov poles of arXiv:2510.07279) is
 on itensor_version="python", 3 and "julia_live".
@@ -277,7 +277,7 @@ def get_dynamical_correlator(self,submode="KPM",**kwargs):
     # The broadening of every submode, checked once here and before any
     # solve. delta<=0 has no meaning on any of them: TD divided by it, and
     # EX, ROOTN and TDZ returned a curve for it (2026-12-06 hole hunt,
-    # left open). The ED submodes check it in edtk/dynamics.py.
+    # left open). The ED submodes check it in resolver.py.
     if "delta" in kwargs: cvm.check_delta(kwargs["delta"])
     # the chain's current ground state, on the Python side and on the
     # session alike, and the Hamiltonian on the session: free on a
@@ -309,7 +309,7 @@ def get_dynamical_correlator(self,submode="KPM",**kwargs):
         # the ED path). The same substitution reached mode="ED",
         # submode="ED" -- i.e. the exact Lehmann reference a user would
         # cross-validate against quietly became the approximate
-        # resolvent and agreed with itself. See also edtk/dynamics.py.
+        # resolvent and agreed with itself. See also resolver.py.
         # "maxent" is refused too since the 2026-12-13 hole hunt: its
         # moments come from vev.power_vev, <X^i psi|X^i psi> for
         # <psi|X^2i|psi>, which holds for a Hermitian X only, so they left

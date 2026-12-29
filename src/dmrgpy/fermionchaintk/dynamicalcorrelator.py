@@ -11,8 +11,7 @@ def get_dynamical_correlator_spinless(self,name="densitydensity",
     if mode=="DMRG":
         return self.get_dynamical_correlator_MB(name=name,**kwargs)
     elif mode=="ED":
-        MBF = self.get_ED_obj() # get the object
-        return MBF.get_dynamical_correlator(name=name,**kwargs)
+        return self.get_dynamical_correlator(mode="ED",name=name,**kwargs)
     else: raise ValueError("Unknown mode %s, use \"DMRG\" or \"ED\"" % mode)
 
 

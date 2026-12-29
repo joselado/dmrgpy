@@ -26,7 +26,7 @@ COMMON = ("name","es","delta","T","wf0","manifold","dex","submode","info")
 KPM_KEYWORDS = ("E_max","n","kernel")
 
 
-def resolvent_route(self,mode,kwargs):
+def resolvent_route(self,kwargs):
     """The keywords of a call of get_dynamical_correlator, with
     submode="CVM", the resolvent, in place of a submode that has no
     non-Hermitian version when H is not Hermitian, and in place of the
@@ -34,7 +34,6 @@ def resolvent_route(self,mode,kwargs):
     It warns naming the switch."""
     submode,T = kwargs.get("submode"),kwargs.get("T",0.)
     if submode is None:
-        if mode=="ED" and T>0.: return kwargs # the exact sum
         if "E_max" in kwargs: return kwargs
         reason = ("the default submode='KPM' gives a density per area of the "
                   "complex plane there")

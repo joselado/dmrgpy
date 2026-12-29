@@ -1204,15 +1204,23 @@ class Spinon_Chain(Spinful_Fermionic_Chain):
                                              0 if j is None else j)
             if inside: return self._thermal_chain(kwargs["T"]
                     ).get_dynamical_correlator(mode=mode,name=name,**kwargs)
-            from . import kpmwindow,sectorpair
+            from . import cvm,kpmwindow,sectorpair
             kpmwindow.clear_certificate(self)
             if kwargs.get("submode")=="EX": raise NotImplementedError(
                     "submode=\"EX\" with T>0 on a Spinon_Chain takes an H "
                     "and operators that keep one particle per site; use "
                     "another submode")
-            if self.get_mode(mode=mode)=="ED": return sectorpair.thermal_ed(
-                    self._thermal_chain(kwargs["T"]),name,
-                    full=self._evolution_chain(),**kwargs)
+            if self.get_mode(mode=mode)=="ED":
+                from .edtk.thermaldynamics import check_submode
+                full = self._evolution_chain()
+                check_submode(kwargs.get("submode","ED"))
+                if "delta" in kwargs: cvm.check_delta(kwargs["delta"])
+                f = sectorpair.nh_thermal_ed
+                if sectorpair.hermitian_beyond(full):
+                    f = sectorpair.thermal_ed
+                    kwargs.pop("rtol",None) # of the Krylov solve at T=0
+                return f(self._thermal_chain(kwargs["T"]),name,full=full,
+                         **kwargs)
             # with the states of the thermal chain (difference_chain)
             return super().get_dynamical_correlator(mode=mode,name=name,
                                                     **kwargs)

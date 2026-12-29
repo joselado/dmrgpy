@@ -7586,7 +7586,7 @@ The 2026-09-24 audit found two more at this layer. `evolution_DC`
 re-solved the ground state from a random start on every call, so on a
 degenerate ground state the two halves of the density were built on two different randomly chosen
 members of the manifold; it now measures in the `EDchain`'s cached
-ground state (`wf0=`, forwarded by `edtk/dynamics.py`'s TD branch) with
+ground state (`wf0=`, forwarded by `edtk/dynamics.py::time_of_state`) with
 the energy origin at the cached `e0`, as KPM does (finding 8). And the
 lower-level route `timedependent.dynamical_correlator` dropped `i=`/`j=`
 on its way to `lehmann_density_from_one_sided`, which now takes them
@@ -7642,9 +7642,8 @@ once, before dispatch, by `algebra/kpm.py::validate_kpm_n_scale`, which
 accepts a positive `numbers.Integral` (numpy integers included, `bool`
 excluded) and raises `TypeError` or `ValueError` naming it otherwise. It
 is called in `kpmdmrg.dynamical_correlator_moments` ahead of `get_gs`
-and of both session calls, in `edtk/dynamics.py::get_dynamical_correlator`
-on its Hermitian KPM branch, after the T>0 guard and before the ground
-state (the non-Hermitian KPM reads it on neither mode, its count being
+and of both session calls, in `edtk/dynamics.py::kpm_of_state` before the
+ground state (the non-Hermitian KPM reads it on neither mode, its count being
 `n=`; it sat in the `mode="ED"` push until the 2026-09-24 second-pass
 audit, finding 5, ahead of the branch that decides whether it is read),
 at the top of the
@@ -7828,7 +7827,7 @@ Three consequences worth knowing:
   Hamiltonians itself (`julia_live` is accepted: the sector solves run on
   a clone that shares the caller's dense Julia site set, and the poles
   are assembled with the Julia MPS's own `dot`/`aMb`), and
-  `edtk/dynamics.py` names it too — the last one
+  the table of `resolver.py` names it on ED too — the last one
   because `mode.py` can route a well-formed DMRG call to ED *silently*
   (extension not compiled, or v3 below 3 sites), and a generic "no ED
   implementation" would misdescribe what happened.
@@ -8777,8 +8776,8 @@ and keeps the in-sector route.
 
 ### 4.8b Non-Hermitian KPM (NH-KPM)
 
-For a non-Hermitian Hamiltonian, `dynamics.py`/`edtk/dynamics.py`'s
-`submode="KPM"` gate routes to `nonhermitian/kpm.py` instead of
+For a non-Hermitian Hamiltonian, `submode="KPM"` (the gate of `dynamics.py`
+on DMRG, the table of `resolver.py` on ED) routes to `nonhermitian/kpm.py` instead of
 `kpmdmrg.py`/`algebra/kpm.py`'s Hermitian moment machinery (previously
 every submode fell through unconditionally to the correction-vector
 fallback `nonhermitian/dynamics.dynamical_correlator_non_hermitian`,
@@ -12247,7 +12246,7 @@ as a class, because new code can reintroduce any of them.
   every submode to the explicit CVM resolvent. The check is now
   per-submode: KPM and CVM/CVM\_explicit have genuine non-Hermitian
   implementations, EX/maxent are backend-agnostic and pass through, and
-  everything else raises. `edtk/dynamics.py` mirrors it. The
+  everything else raises. On ED the tables of `resolver.py` say it. The
   `julia_live` branch had already been fixed this way and is what the
   others now follow.
 
@@ -12526,6 +12525,19 @@ with the measured rate, as an xfail that is not strict, since random
 starts stay random. The cells of `julia_live` are compared at ten times
 the tolerance of the probe, since every solve there starts from a random
 MPS.
+
+**The tables that choose a method (`resolver.py`).** On `mode="ED"`,
+`get_dynamical_correlator` finds its method in two tables. A `Kernel` is one
+method: the submodes it answers to, the conditions it needs, the keywords it
+takes, and the function that computes the curve. A `Reduction` turns a call into
+a simpler one, for example a pair that leaves the sector into the same pair on a
+chain without it. `resolve()` applies the reductions in their order, checks the
+keywords and `delta` before any solve, and gives a `Route`, and `Route.run()`
+builds the chains and calls the kernel. A new method on ED is one function and
+one record. DMRG still goes through the `if` statements of `manybodychain.py`,
+`dynamics.py`, `thermalmps.py` and `sectorpair.py`, and the tables describe it
+too, with a test that they agree (`tests/test_resolver.py`). The plan, and what
+was measured, is in `docs/method_resolver_plan.md`.
 
 **The experimental mark.** The validation gate of a new physics method is
 agreement with ED at small size on at least two models, and with a second

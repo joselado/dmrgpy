@@ -143,6 +143,11 @@ def on_mode(self, kwargs):
     return out
 
 
+def correlator_on(self, mode, **kwargs):
+    """dynamical_correlator on the solver mode"""
+    return dynamical_correlator(on_mode(self, {"mode": mode}), **kwargs)
+
+
 def _check_backend(self):
     """Refuse, rather than silently compute something else, on every
     backend/Hamiltonian this method does not apply to.

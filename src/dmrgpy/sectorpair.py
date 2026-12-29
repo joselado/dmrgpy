@@ -233,20 +233,12 @@ def without_sector(self, mode, wf0=None):
     return out
 
 
-def correlator(self, mode, **kwargs):
-    """The correlator at T=0 of a pair that leaves the sector"""
-    if mode == "ED" and kwargs.get("submode") == "ED" \
-            and kwargs.get("wf0") is None:
-        if hermitian_beyond(self) \
-                and self._ed_reader().level_blocks() is not None:
-            kw = {k: v for k, v in kwargs.items()
-                  if k not in ("submode", "wf0")}
-            return _lehmann_ed(self, **kw)
+def correlator(self, **kwargs):
+    """The correlator at T=0 on DMRG of a pair that leaves the sector"""
+    mode = "DMRG"
     if kwargs.get("submode") == "EX":
         from .groundstate import state_supplied
-        if kwargs.get("wf0") is not None or (
-                self._ed_reader().state_given() if mode == "ED"
-                else state_supplied(self)):
+        if kwargs.get("wf0") is not None or state_supplied(self):
             kw = {k: v for k, v in kwargs.items() if k != "submode"}
             return lowest_states(self, mode, **kw)
         # the sum over the nex lowest states that the pair reaches is that
@@ -254,16 +246,9 @@ def correlator(self, mode, **kwargs):
         kw = {k: v for k, v in kwargs.items() if k not in ("submode", "wf0")}
         if not hermitian_beyond(self):
             return _nh_ex(self, mode, **kw)
-        if mode == "ED":
-            from . import sectordc
-            # on a copy whose sectors ED solves
-            return sectordc.dynamical_correlator(
-                sectordc.on_mode(self, {"mode": mode}), **kw)
         return self.get_dynamical_correlator(mode=mode, submode="SECTOR",
                                              **kw)
-    # a state wf0= of the sector goes to the full space with the copy
-    wf0 = kwargs.pop("wf0", None) if mode == "ED" else None
-    return without_sector(self, mode, wf0=wf0
+    return without_sector(self, mode
                           ).get_dynamical_correlator(mode=mode, **kwargs)
 
 
@@ -362,15 +347,14 @@ def _nh_residues_dmrg(self, pairs):
 
 
 def _lehmann_ed(self, name, T=0., dex=1e-5, delta=2e-2,
-                es=np.linspace(-1.0, 10.0, 600)):
+                es=np.linspace(-1.0, 10.0, 600), rtol=None):
     """The exact Lehmann sum of a pair that leaves the sector: the initial
     states are those of the sector, the ground level below dex with equal
     weights or the thermal ensemble at T>0, and the final states those of
-    the full space"""
-    from .cvm import check_delta
+    the full space. rtol is of the Krylov solve of CVM at T=0, and has no
+    effect."""
     from .edtk.dynamics import ground_level, lehmann_density
     from .edtk.eigenblocks import all_pairs
-    check_delta(delta)
     ed = self._ed_reader()
     cols = ed._sector_cols
     if T > 0.:
@@ -389,34 +373,24 @@ def _lehmann_ed(self, name, T=0., dex=1e-5, delta=2e-2,
 
 
 def thermal_ed(self, name, T, submode="ED", full=None, **kwargs):
-    """The correlator at T>0 on ED of a pair that leaves the sector: the
-    initial states and Z are those of the sector, the final states those of
-    the full space, or those of the chain full (thermal_ensemble)"""
-    from .cvm import check_delta
+    """The correlator at T>0 on ED by the kernels of T=0 on the doubled space
+    (thermaldynamics.py), for a pair that can leave the sector: the initial
+    states and Z are those of the chain, and the final states those of the full
+    space, or those of the chain full (thermal_ensemble)"""
     from .edtk import thermaldynamics
-    thermaldynamics.check_submode(submode)
-    if not hermitian_beyond(self if full is None else full):
-        from .edtk import nhthermal
-        if full is None:
-            full = self.clone()
-            full.set_conserved_sector()
-        return nhthermal.correlator(self._ed_reader(), name, T,
-                                    submode=submode, full=full._ed_reader(),
-                                    **kwargs)
-    if "dex" in kwargs: # the levels of T=0
-        raise TypeError("get_dynamical_correlator: dex= is the width of the "
-                        "ground level at T=0 and has no meaning at T>0")
-    if "delta" in kwargs:
-        check_delta(kwargs["delta"])
-    if submode == "EX" and full is None:
-        return lowest_states(self, "ED", name, T=T, **kwargs)
-    if full is not None or submode in ("KPM", "TD", "TDZ", "ROOTN"):
-        # the kernels of T=0
-        kwargs.pop("rtol", None)
-        ens, A, B = thermal_ensemble(self, name, T, full=full)
-        return thermaldynamics.correlator(ens, A, B, submode, self, **kwargs)
-    kwargs.pop("rtol", None) # of the Krylov solve of CVM at T=0
-    return _lehmann_ed(self, name, T=T, **kwargs)
+    ens, A, B = thermal_ensemble(self, name, T, full=full)
+    return thermaldynamics.correlator(ens, A, B, submode, self, **kwargs)
+
+
+def nh_thermal_ed(self, name, T, submode="ED", full=None, **kwargs):
+    """thermal_ed for a non-Hermitian H"""
+    from .edtk import nhthermal
+    if full is None and changes_charge(self, name):
+        full = self.clone()
+        full.set_conserved_sector()
+    return nhthermal.correlator(self._ed_reader(), name, T, submode=submode,
+                                full=None if full is None else
+                                full._ed_reader(), **kwargs)
 
 
 def thermal_moments_ed(self, name, T, delta=1e-1, full=None):

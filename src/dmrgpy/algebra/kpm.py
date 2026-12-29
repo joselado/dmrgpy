@@ -526,8 +526,7 @@ def validate_kpm_n_scale(n_scale):
     where this one gave 16. It is called once where each route reads the
     attribute off the chain, before any ground-state work
     (kpmdmrg.dynamical_correlator_moments ahead of both session calls,
-    edtk/dynamics.py::get_dynamical_correlator on its Hermitian KPM
-    branch, mpsjulialive's KPM), and by polynomials_for_broadening itself,
+    edtk/dynamics.py::check_kpm_settings, mpsjulialive's KPM), and by polynomials_for_broadening itself,
     which leaves the C++ `n_scale>0 ? n_scale : 1` branch unreachable.
     Finding 5 of docs/audit_2026_09_24_hole_hunt.md. The ED call sat one
     frame higher, in Many_Body_Chain.get_dynamical_correlator's mode="ED"

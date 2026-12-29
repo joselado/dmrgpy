@@ -660,9 +660,6 @@ class EDchain():
             self.Identity = sparse.identity(self.full_dimension(),
                     dtype=np.complex128,format="csc")
         return self.Identity
-    def get_dynamical_correlator(self,**kwargs):
-        from . import dynamics
-        return dynamics.get_dynamical_correlator(self,**kwargs)
     def get_distribution(self,**kwargs):
         """Return a certain distribution"""
         from . import distribution

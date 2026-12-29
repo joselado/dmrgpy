@@ -137,7 +137,7 @@ def check_call(self, mode, delta, kwargs):
     return n_scale
 
 
-def dynamical_correlator(self, mode, name, chans, delta=1e-1, es=None,
+def dynamical_correlator(self, mode, name, chans=None, delta=1e-1, es=None,
                          kernel="jackson",
                          hodc_order=6, hodc_eta=None, **kwargs):
     """submode="KPM" in a sector for a pair that needs channels: the sum
@@ -161,7 +161,7 @@ def dynamical_correlator(self, mode, name, chans, delta=1e-1, es=None,
                                    hodc_order, hodc_eta)
         self.kpm_window_certificate = twin.kpm_window_certificate
         return out
-    names, pairs = chans
+    names, pairs = channels(self, name) if chans is None else chans
     es = np.asarray(es, dtype=float)
     e0, state = _reference_state(self, mode, wf0)
     total = np.zeros(len(es), dtype=np.complex128)

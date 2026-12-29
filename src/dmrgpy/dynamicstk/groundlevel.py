@@ -89,7 +89,6 @@ def dynamical_correlator(self, mode="DMRG", dex=None, **kwargs):
     get_dynamical_correlator. With dex over the states with an excitation
     energy below it, the average of mode="ED", submode="ED": equal weights,
     each state measured from its own energy."""
-    from .. import groundstate
     from ..capabilities import REFUSAL
     if kwargs.get("submode") == "SECTOR":
         raise REFUSAL("get_dynamical_correlator: submode=\"SECTOR\" measures "
@@ -102,25 +101,37 @@ def dynamical_correlator(self, mode="DMRG", dex=None, **kwargs):
         raise ValueError("get_dynamical_correlator: manifold=True and dex= "
                          "average over the ground level, so they take no "
                          "state wf0=")
+    chain, total, n = None, 0., 0
+    for chain in chains(self, mode, dex, kwargs.get("delta")):
+        out = chain.get_dynamical_correlator(mode=mode, **kwargs)
+        if not self.is_hermitian(self.hamiltonian):
+            return out # one state
+        total, n = total + out[1], n + 1
+    self.kpm_window_certificate = chain.kpm_window_certificate
+    return out[0], total/n
+
+
+def chains(self, mode="DMRG", dex=None, delta=None):
+    """The chains that hold the states of the average, one after another (a
+    single chain that holds each in turn). The level of a non-Hermitian H is its
+    solved state, with the left partner that a state set by hand does not have."""
+    from .. import groundstate
+    from ..capabilities import REFUSAL
     if dex is None:
         wfs = members(self, mode)
     else:
         from ..edtk.dynamics import check_dex_sensitivity
         ex, wfs = members(self, mode, dex)
-        check_dex_sensitivity(ex, dex, delta=kwargs.get("delta"))
+        check_dex_sensitivity(ex, dex, delta=delta)
         wfs = [w for x, w in zip(ex, wfs) if x < dex or x == 0.]
     if not self.is_hermitian(self.hamiltonian):
         if len(wfs) > 1:
             raise REFUSAL("get_dynamical_correlator: the average over a "
                           "degenerate level needs a Hermitian Hamiltonian, "
                           "whose level has an orthonormal basis")
-        chain = groundstate.ground_state_clone(self)
-        return chain.get_dynamical_correlator(mode=mode, **kwargs)
+        yield groundstate.ground_state_clone(self)
+        return
     chain = self.clone()
-    total = 0.
     for wf in wfs:
         chain.set_gs(wf)
-        es, y = chain.get_dynamical_correlator(mode=mode, **kwargs)
-        total = total + y
-    self.kpm_window_certificate = chain.kpm_window_certificate
-    return es, total/len(wfs)
+        yield chain

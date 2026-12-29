@@ -8512,3 +8512,13 @@ These raised and answer now.
   for a loss that acts only outside of the sector and a pair that changes the charge. It
   read the two edges of the band as a width and a center, and raised. The curve is the one
   of ED to 1e-6 of the peak.
+
+### One table for the methods of the dynamical correlator on ED
+
+- On `mode="ED"` a `delta` that is not positive raises ValueError on every submode. `EX` and
+  the non-Hermitian KPM of a pair that changes the charge of the sector, and `SECTOR`,
+  returned a curve for it.
+- On `mode="ED"` a keyword that the method does not read raises TypeError in a sector too:
+  `rtol` with KPM, `TD`, `TDZ` and `ROOTN` at T > 0, and `hodc_order` or `hodc_eta` with the
+  non-Hermitian KPM, for a pair that changes the charge. They were ignored there, and raised
+  for every other pair.

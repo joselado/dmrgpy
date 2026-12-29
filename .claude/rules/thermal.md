@@ -63,7 +63,8 @@ below.
   state as the zero mode (`thermalmps.thermal_correlator`). Do NOT run it
   under H alone, whose spectrum is not that of E_m - E_n
   (`test_thermal_spectrum.py`). On ED in a sector a pair that changes the
-  charge goes to `sectorpair.thermal_ed`, since the chain without the sector
+  charge goes to `sectorpair._lehmann_ed` or `thermal_ed`, as the table of
+  `resolver.py` says, since the chain without the sector
   would average over every sector
   (`test_thermal_spectrum.py::test_sector_average_on_ed_is_the_lehmann_sum`).
 - `evolve_and_measure(T=T)` evolves the purified state under h on the physical

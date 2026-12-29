@@ -1781,25 +1781,29 @@ class Many_Body_Chain():
       # only thing that *can* resolve it: an EDchain has no Sx/Sz/C
       # attributes of its own.
       _refuse_sites_next_to_a_pair(name,i,j)
+      T = kwargs.get("T",0.)
+      if not T>=0.:
+          raise ValueError("get_dynamical_correlator: T must be >= 0, got "
+                           "T=%r" % (T,))
+      if mode=="ED":
+          from . import resolver
+          return resolver.resolve(resolver.describe(self,mode=mode,name=name,
+                                                i=i,j=j,**kwargs)).run()
       if name is not None:
           name = operatornames.str2MO(self,name,i=0 if i is None else i,
                                       j=0 if j is None else j)
           kwargs["name"] = name
-      T = kwargs.get("T",0.)
       if name is not None and (T>0. or kwargs.get("submode")=="SECTOR"
                                or getattr(self,"conserved_sector",None)):
           # the charge of an operator is read off its terms, and an MPO of
           # toMPO() has them in its recipe
           from .multioperatortk.staticoperator import symbolic
           name = kwargs["name"] = [symbolic(x) for x in name]
-      if not T>=0.:
-          raise ValueError("get_dynamical_correlator: T must be >= 0, got "
-                           "T=%r" % (T,))
       if T==0.: kwargs.pop("T",None)
       elif kwargs.pop("wf0",None) is not None: raise ValueError(
           "get_dynamical_correlator: give a state wf0 or a temperature T")
       from .nonhermitian.dynamics import resolvent_route
-      kwargs = resolvent_route(self,mode,kwargs) # of a non-Hermitian H
+      kwargs = resolvent_route(self,kwargs) # of a non-Hermitian H
       if kwargs.pop("manifold",False):
           if T>0.: raise ValueError("get_dynamical_correlator: manifold=True "
                   "is the average at T=0; leave it out with T>0")
@@ -1809,31 +1813,21 @@ class Many_Body_Chain():
               "ground level and dex= over the states below it; give one")
           return groundlevel.dynamical_correlator(self,mode=mode,**kwargs)
       if kwargs.get("dex") is None: kwargs.pop("dex",None)
-      # submode="ED" of ED reads dex= itself, off the full spectrum, for a
-      # Hermitian H
-      if T==0. and not (mode=="ED" and kwargs.get("submode")=="ED" and (
-              "dex" not in kwargs or self.is_hermitian(self.hamiltonian))):
+      if T==0.:
           dex = kwargs.pop("dex",None)
           # a state given by hand is the one measured, as submode="ED" does
-          given = kwargs.get("wf0") is not None or (
-                  self._ed_reader().state_given() if mode=="ED"
-                  else groundstate.state_supplied(self))
+          given = kwargs.get("wf0") is not None \
+                  or groundstate.state_supplied(self)
           if dex is not None and not given:
               from .dynamicstk import groundlevel
               return groundlevel.dynamical_correlator(self,mode=mode,dex=dex,
                                                       **kwargs)
-      if T==0.: pass
-      elif mode=="DMRG":
+      else:
           from . import thermalmps
           return thermalmps.thermal_correlator(self,**kwargs)
-      else: kwargs.setdefault("submode","ED") # the exact sum
-      if T>0. and name is not None:
-          from . import sectorpair
-          if sectorpair.changes_charge(self,name):
-              return sectorpair.thermal_ed(self,**kwargs)
       # KPM in a conserved sector for a pair that changes the charge
-      # (C/Cdag at fixed Nf, S+/S- or Sx at fixed Sz): one route for DMRG
-      # and ED, kpmsector.py. A pair that keeps the charge goes on below.
+      # (C/Cdag at fixed Nf, S+/S- or Sx at fixed Sz): kpmsector.py. A pair
+      # that keeps the charge goes on below.
       if name is not None and kwargs.get("submode","KPM")=="KPM":
           from . import kpmsector
           chans = kpmsector.channels(self,name)
@@ -1848,27 +1842,8 @@ class Many_Body_Chain():
       if (submode not in sectorpair.OWN_ROUTE
               and sectorpair.changes_charge(self,name)) \
               or sectorpair.dense_resolvent(self,mode,submode,name):
-          return sectorpair.correlator(self,mode,**kwargs)
-      if mode=="DMRG":
-          return dynamics.get_dynamical_correlator(self,**kwargs)
-      elif mode=="ED":
-          if submode=="SECTOR" and T==0.:
-              from . import sectordc # on a copy whose sectors ED solves
-              kwargs.pop("submode")
-              return sectordc.dynamical_correlator(
-                      sectordc.on_mode(self,{"mode":mode}),**kwargs)
-          if kwargs.get("submode")=="maxent" and T==0. \
-                  and self.is_hermitian(self.hamiltonian):
-              from . import distribution # the moments of the ED state
-              kwargs.pop("submode")
-              return distribution.dynamical_correlator_positive_defined(self,
-                      mode="ED",**kwargs)
-          # kpm_n_scale and kpm_energy_truncate are checked on the ED side,
-          # in edtk/dynamics.py::get_dynamical_correlator, on the Hermitian
-          # KPM branch that reads them (the non-Hermitian KPM reads
-          # neither) and before any ground-state work, the counterpart of
-          # kpmdmrg.dynamical_correlator_moments on the DMRG side
-          return self._ed_kpm_reader().get_dynamical_correlator(**kwargs)
+          return sectorpair.correlator(self,**kwargs)
+      return dynamics.get_dynamical_correlator(self,**kwargs)
   def get_spectral_function(self,*args,**kwargs):
       """Single-particle spectral function A_ij(w) of a fermionic chain,
       assembled from the eigenstates of the N+1 and N-1 particle-number

@@ -7,94 +7,27 @@ from contextlib import contextmanager
 from .edchain import EDOperator
 
 
-is_hermitian = algebra.is_hermitian
+# The methods of mode="ED" that measure one state, or the ground level, with one
+# signature: the chain, the pair of operators and the keywords. resolver.py
+# chooses among them, and has checked the keywords and delta.
+
+def _not_the_lowest(ed,wf0):
+    """Whether the state that is measured can be another one than the lowest
+    of H: it was given by hand, or it is the solved one of a chain of spinons,
+    that of P H P"""
+    return wf0 is not None or ed.state_given() \
+            or getattr(ed,"_injected_state",False)
 
 
-def get_dynamical_correlator(self,name=None,submode="KPM",
-        wf0=None,T=0.,**kwargs):
-    """
-    Compute the dynamical correlator
-    """
-    if name is None:
-        raise ValueError("get_dynamical_correlator: name (the two-operator "
-                          "tuple) must be given")
-    # the broadening of every ED submode, also at T>0, before any
-    # diagonalization: delta<=0 returned a curve on KPM, ED, EX, INV, CVM
-    # and ROOTN and divided by zero on TD (2026-12-06 hole hunt, left
-    # open). The DMRG submodes check it in dynamics.py.
-    if "delta" in kwargs:
-        from ..cvm import check_delta
-        check_delta(kwargs["delta"])
-
-    # `name` arrives already normalized to a MultiOperator pair by
-    # Many_Body_Chain.get_dynamical_correlator (an EDchain has no
-    # Sx/Sz/C attributes of its own to resolve a string against)
-    A = EDOperator(name[0],self).SO # create first operator
-    B = EDOperator(name[1],self).SO # create second operator
-    h = self.get_hamiltonian() # Hamiltonian as matrix
-    herm = is_hermitian(h) # decided once, read by every branch below
-
-    # the resolvent of the DMRG solver of that name is the one of CVM here
-    if submode=="CVM_explicit": submode = "CVM"
-    # and those of the methods that an exact state leaves nothing to
-    # truncate in: the continuation and the poles of the tangent space
-    # converge to the Lorentzian sum, the complex contour to real time
-    if T==0. and herm:
-        if submode in ("CVMimag","TASK"): submode = "INV" # of one state
-        elif submode=="TDZ":
-            from .thermaldynamics import tdz_keywords
-            submode,kwargs = "TD",tdz_keywords(kwargs)
-
-    if T>0.: # finite-temperature Lehmann sum -- the exact reference used
-        # to validate the finite-T MPS/METTS dynamical correlator (see
-        # vevtk/mettsdynamicalcorrelator.py), the dynamical analog of
-        # thermal_vev_ex's static Boltzmann sum in vevtk/thermalvev.py.
-        from . import thermaldynamics
-        thermaldynamics.check_submode(submode)
-        if not herm: # the biorthogonal Lehmann sum
-            from . import nhthermal
-            return nhthermal.correlator(self,name,T,submode=submode,**kwargs)
-        if submode=="EX":
-            from .. import dcex
-            return dcex.thermal_correlator(self,name,T,**kwargs)
-        if submode in ("KPM","TD","TDZ","ROOTN"): # the kernels of T=0
-            return thermaldynamics.correlator(
-                    thermaldynamics.Ensemble(self,T),A,B,submode,self,**kwargs)
-        kwargs.pop("rtol",None) # of the Krylov solve of CVM at T=0
-        from . import eigenblocks
-        be = eigenblocks.of_ed(self) # None when H is one block
-        if be is not None: # block by block, no dense view of the vectors
-            return dynamical_correlator_finite_T(h,A,B,T,blocks=be,**kwargs)
-        emu,vs = self.get_diagonalized_hamiltonian()
-        return dynamical_correlator_finite_T(h,A,B,T,emu=emu,vs=vs,**kwargs)
-
-    if submode=="KPM" and herm:
-        # The Hermitian KPM branch below is the one that reads
-        # kpm_n_scale and the rescaling window, so its preconditions are
-        # checked here, on its own predicate and before any ground-state
-        # work; the non-Hermitian KPM reads neither (its count is n=, its
-        # window E_max=) and is not held to them. The kpm_n_scale check
-        # used to sit one frame up, in Many_Body_Chain.
-        # get_dynamical_correlator's mode="ED" push, ahead of this branch,
-        # so ED rejected kpm_n_scale=1.5 on a non-Hermitian chain where
-        # DMRG accepted it (2026-09-24b audit, finding 5).
-        check_kpm_settings(self)
-    # A state set with set_gs(), or passed as wf0=, is measured from its
-    # own energy <v|H|v>, the convention of EX here and of every DMRG
-    # submode; the solved ground state from e0. The KPM window stays on
-    # the lowest eigenvalue either way. After set_gs() of a state off the
-    # ground manifold, KPM, CVM, INV, ROOTN and TD used to measure it from
-    # the solved E_0, EX from its own energy and submode="ED" not at all
-    # (2026-09-24c audit, findings 1 and 2).
-    injected = wf0 is not None or getattr(self,"_injected_state",False)
-    if submode=="ED" and herm and wf0 is None:
-        # the full spectrum has the ground manifold in it, so no ground
-        # state is solved for
-        from .eigenblocks import all_pairs
-        level = self.level_blocks() # None for a state given with set_gs()
-        if level is not None: return dynamical_correlator_ED(h,A,B,
-                blocks=all_pairs(self),level=level,**kwargs)
-    if wf0 is None:  wf0 = self.get_gs_array() # compute ground state
+def _measured(ed,name,wf0=None):
+    """(H, A, B, the state, its energy) of a correlator on the ED object ed, for
+    the pair name and the state wf0= or the one of the chain. A state given with
+    wf0= or set_gs() is measured from its own energy <v|H|v>, the convention of
+    EX and of every DMRG submode; the solved ground state from e0."""
+    A,B = [EDOperator(x,ed).SO for x in name]
+    h = ed.get_hamiltonian()
+    own = _not_the_lowest(ed,wf0)
+    if wf0 is None: v = ed.get_gs_array() # compute ground state
     else:
         # the ray x/||x||, as set_gs() takes it: an explicit wf0=2x used to
         # come back 4 times the spectrum of x, while its origin <x|H|x>/<x|x>
@@ -102,93 +35,138 @@ def get_dynamical_correlator(self,name=None,submode="KPM",
         from ..groundstate import unit_copy
         from .edchain import State
         # state_vector refuses a state of another conserved sector
-        wf0 = unit_copy(State(self.state_vector(wf0,"wf0="),self)).v
-    if not herm: # non Hermitian Hamiltonians
-        # Per-submode, not wholesale -- see the same fix in dynamics.py.
-        # This used to substitute the explicit resolvent for every submode
-        # but "KPM", which was worst for submode="ED": the exact Lehmann
-        # sum that exists precisely to be an independent reference became
-        # the approximate resolvent, silently, and matched it bit for bit.
-        if submode=="KPM": # non-Hermitian KPM
-            if injected: raise RuntimeError("the non-Hermitian KPM "
-                "correlator needs the left eigenvector that pairs with the "
-                "right state, and a state given with set_gs() or wf0= has "
-                "none. Use submode='CVM', whose bra is the conjugate of the "
-                "right state, or the solved ground state")
-            from ..nonhermitian.kpm import dynamical_correlator_nhkpm_ed
-            return dynamical_correlator_nhkpm_ed(self,name=name,**kwargs)
-        elif submode in ("CVM","INV"):
-            # the non-Hermitian implementation of the same resolvent, whose
-            # operators act on ED states, as an MPO of toMPO() does not
-            from ..multioperatortk.staticoperator import symbolic
-            terms = [symbolic(x) for x in name]
-            name = [x if t is None else t for x,t in zip(name,terms)]
-            if injected: # that state, from its own complex energy
-                from .edchain import State
-                from ..nonhermitian.dynamics import \
-                        dynamical_correlator_of_state
-                e_state = np.vdot(wf0,h@wf0)/np.vdot(wf0,wf0)
-                return dynamical_correlator_of_state(self,State(wf0,self),
-                        e_state,name=name,**kwargs)
-            from ..nonhermitian.dynamics import dynamical_correlator_non_hermitian
-            return dynamical_correlator_non_hermitian(self,name=name,**kwargs)
-        elif submode=="ED": # the exact sum over all the levels
-            from .nhthermal import state_correlator
-            return state_correlator(self,wf0,name,**kwargs)
-        elif submode=="EX": # backend-agnostic, non-Hermitian-capable
-            from .. import dcex
-            with _holding(self,wf0): # EX reads the state from self
-                return dcex.dynamical_correlator(self,name=name,**kwargs)
-        else:
-            raise NotImplementedError(
-                "get_dynamical_correlator: submode=%r assumes a Hermitian "
-                "Hamiltonian and has no non-Hermitian implementation "
-                "(ED, KPM, CVM, INV and EX do)"%submode)
-#    print(wf0)
-#    print(np.round(wf0,2))
-    # for Hermitian Hamiltonians, continue
-    e_low = self.lowest_energy() # the window's bottom
-    if injected: e_state = float(np.real(np.conjugate(wf0)@(h@wf0)
-                                         /(np.conjugate(wf0)@wf0)))
-    else: e_state = e_low
-    if submode=="KPM":
-        # the window is built on e_low, the origin moved to e_state
-        es = np.asarray(kwargs.pop("es",np.linspace(-1.,10,400)))
-        (_,y) = dynamical_correlator_kpm(h,e_low,wf0,A,B,chain=self,
-                es=es+(e_state-e_low),**kwargs)
-        return es,y
-    elif submode=="ED": # of the state given, see above for the solved one
-        from .eigenblocks import all_pairs
-        return dynamical_correlator_ED_state(A,B,wf0,e_state,
-                blocks=all_pairs(self),**kwargs)
-    elif submode=="EX":
-        from .. import dcex
-        with _holding(self,wf0): # EX reads the state from self
-            return dcex.dynamical_correlator(self,name=name,**kwargs)
-    elif submode=="INV":
-      return dynamical_correlator_inv(h,wf0,e_state,A,B,mode="full",**kwargs)
-    elif submode=="CVM":
-      return dynamical_correlator_inv(h,wf0,e_state,A,B,mode="cv",**kwargs)
-    elif submode=="ROOTN":
-      return dynamical_correlator_rootn(h,e_state,wf0,A,B,**kwargs)
-    elif submode=="TD":
-      from .. import timedependent
-      # wf0 forwarded, so that both halves of a pair that takes two
-      # evolutions are measured in the same state, and in the one every
-      # other submode here uses (edtk/timedependent.evolution_DC)
-      return timedependent.dynamical_correlator(self,mode="ED",
-              name=name,wf0=wf0,e0=e_state,**kwargs)
-    else:
-        # A bare `raise` here (no active exception to re-raise) used to
-        # crash with a confusing "RuntimeError: No active exception to
-        # reraise" instead of naming the actual problem -- confirmed
-        # directly: reachable via mode.py's own silent DMRG->ED fallback
-        # whenever the requested submode (e.g. "TDZ", a DMRG/TDVP-only
-        # complex-time-evolution method with no ED counterpart at all)
-        # isn't one of the ones implemented above.
-        raise NotImplementedError(
-            "get_dynamical_correlator: submode=%r has no ED implementation"
-            % (submode,))
+        v = unit_copy(State(ed.state_vector(wf0,"wf0="),ed)).v
+    if not own: return h,A,B,v,ed.lowest_energy()
+    return h,A,B,v,np.vdot(v,h@v)/np.vdot(v,v)
+
+
+def kpm_of_state(chain,name,wf0=None,es=np.linspace(-1.,10,400),**kwargs):
+    """submode="KPM" of a Hermitian H. The window stays on the lowest
+    eigenvalue, whatever state is measured."""
+    ed = chain._ed_kpm_reader()
+    check_kpm_settings(ed) # before any ground-state work
+    h,A,B,v,e = _measured(ed,name,wf0)
+    low,es = ed.lowest_energy(),np.asarray(es)
+    return es,dynamical_correlator_kpm(h,low,v,A,B,chain=ed,
+            es=es+(np.real(e)-low),**kwargs)[1]
+
+
+def nhkpm_of_state(chain,name,wf0=None,**kwargs):
+    """submode="KPM" of a non-Hermitian H, with the left and the right ground
+    state"""
+    ed = chain._ed_reader()
+    if _not_the_lowest(ed,wf0):
+        raise RuntimeError("the non-Hermitian KPM "
+            "correlator needs the left eigenvector that pairs with the "
+            "right state, and a state given with set_gs() or wf0= has "
+            "none. Use submode='CVM', whose bra is the conjugate of the "
+            "right state, or the solved ground state")
+    from ..nonhermitian.kpm import dynamical_correlator_nhkpm_ed
+    return dynamical_correlator_nhkpm_ed(ed,name=name,**kwargs)
+
+
+def inverse_of_state(chain,name,wf0=None,**kwargs):
+    """submode="INV": one inversion per frequency"""
+    h,A,B,v,e = _measured(chain._ed_reader(),name,wf0)
+    return dynamical_correlator_inv(h,v,np.real(e),A,B,mode="full",**kwargs)
+
+
+def resolvent_of_state(chain,name,wf0=None,**kwargs):
+    """submode="CVM": every frequency from one Krylov space"""
+    h,A,B,v,e = _measured(chain._ed_reader(),name,wf0)
+    return dynamical_correlator_inv(h,v,np.real(e),A,B,mode="cv",**kwargs)
+
+
+def nh_resolvent_of_state(chain,name,wf0=None,**kwargs):
+    """submode="CVM" and "INV" of a non-Hermitian H, whose state has a complex
+    energy"""
+    from .edchain import State
+    from ..multioperatortk.staticoperator import symbolic
+    from ..nonhermitian.dynamics import dynamical_correlator_of_state
+    ed = chain._ed_reader()
+    _,_,_,v,e = _measured(ed,name,wf0)
+    # the operators act on ED states here, as an MPO of toMPO() does not
+    terms = [symbolic(x) for x in name]
+    name = [x if t is None else t for x,t in zip(name,terms)]
+    return dynamical_correlator_of_state(ed,State(v,ed),e,name=name,**kwargs)
+
+
+def rootn_of_state(chain,name,wf0=None,**kwargs):
+    """submode="ROOTN" """
+    h,A,B,v,e = _measured(chain._ed_reader(),name,wf0)
+    return dynamical_correlator_rootn(h,np.real(e),v,A,B,**kwargs)
+
+
+def time_of_state(chain,name,wf0=None,**kwargs):
+    """submode="TD". wf0 and e0 go along, so that both halves of a pair that
+    takes two evolutions are measured in the same state"""
+    from .. import timedependent
+    ed = chain._ed_reader()
+    _,_,_,v,e = _measured(ed,name,wf0)
+    return timedependent.dynamical_correlator(ed,mode="ED",name=name,wf0=v,
+            e0=np.real(e),**kwargs)
+
+
+def contour_of_state(chain,name,**kwargs):
+    """submode="TDZ": the complex contour converges to real time"""
+    from .thermaldynamics import tdz_keywords
+    return time_of_state(chain,name,**tdz_keywords(kwargs))
+
+
+def sum_of_level(chain,name,**kwargs):
+    """submode="ED" of a Hermitian H: the full spectrum has the ground level in
+    it, so no ground state is solved for"""
+    from .eigenblocks import all_pairs
+    ed = chain._ed_reader()
+    A,B = [EDOperator(x,ed).SO for x in name]
+    return dynamical_correlator_ED(ed.get_hamiltonian(),A,B,
+            blocks=all_pairs(ed),level=ed.level_blocks(),**kwargs)
+
+
+def sum_of_state(chain,name,wf0=None,**kwargs):
+    """submode="ED" of a Hermitian H and a state given by hand"""
+    from .eigenblocks import all_pairs
+    ed = chain._ed_reader()
+    _,A,B,v,e = _measured(ed,name,wf0)
+    return dynamical_correlator_ED_state(A,B,v,np.real(e),blocks=all_pairs(ed),
+                                         **kwargs)
+
+
+def nh_sum_of_state(chain,name,wf0=None,**kwargs):
+    """submode="ED" of a non-Hermitian H"""
+    from .nhthermal import state_correlator
+    ed = chain._ed_reader()
+    return state_correlator(ed,_measured(ed,name,wf0)[3],name,**kwargs)
+
+
+def excited_of_state(chain,name,wf0=None,**kwargs):
+    """submode="EX" """
+    from .. import dcex
+    ed = chain._ed_reader()
+    v = _measured(ed,name,wf0)[3]
+    with _holding(ed,v): # EX reads the state from ed
+        return dcex.dynamical_correlator(ed,name=name,**kwargs)
+
+
+def thermal_sum(chain,name,T,rtol=None,**kwargs):
+    """The exact Lehmann sum at T>0 of a pair that stays in the space of the
+    chain, the reference of the MPS and METTS ones. rtol is of the Krylov solve
+    of CVM at T=0, and has no effect."""
+    from . import eigenblocks
+    ed = chain._ed_reader()
+    A,B = [EDOperator(x,ed).SO for x in name]
+    h,be = ed.get_hamiltonian(),eigenblocks.of_ed(ed)
+    # block by block, with no dense view of the vectors, or None: one block
+    if be is not None:
+        return dynamical_correlator_finite_T(h,A,B,T,blocks=be,**kwargs)
+    emu,vs = ed.get_diagonalized_hamiltonian()
+    return dynamical_correlator_finite_T(h,A,B,T,emu=emu,vs=vs,**kwargs)
+
+
+def thermal_excited(chain,name,T,**kwargs):
+    """submode="EX" at T>0"""
+    from .. import dcex
+    return dcex.thermal_correlator(chain._ed_reader(),name,T,**kwargs)
 
 
 @contextmanager
@@ -338,7 +316,7 @@ def dynamical_correlator_moments(self,name,T=0.,delta=1e-1):
     from ..kpmdmrg import BandEdge
     check_delta(delta)
     h = self.get_hamiltonian()
-    if not is_hermitian(h): raise NotImplementedError(
+    if not algebra.is_hermitian(h): raise NotImplementedError(
         "get_dynamical_correlator_moments needs a Hermitian Hamiltonian: the "
         "moments of the non-Hermitian KPM are different at every frequency")
     check_kpm_settings(self)
