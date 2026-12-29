@@ -298,6 +298,11 @@ def test_thermal_kpm_with_a_loss_outside_of_the_sector(version):
     y = f.get_dynamical_correlator(name=(f.C[0], f.Cdag[1]), E_max=9., n=40,
                                    **kw)[1]
     assert np.max(np.abs(y-ref)) < 1e-3*np.max(np.abs(ref))
+    # the window that the method finds is that of H outside of the sector
+    y, ref = (f.get_dynamical_correlator(name=(f.C[0], f.Cdag[1]), n=100,
+                                         mode=m, **kw)[1]
+              for m in ("DMRG", "ED"))
+    assert np.max(np.abs(y-ref)) < 1e-3*np.max(np.abs(ref))
     e, v = eigh(H[b])
     p = np.exp(-(e-e[0])/T)
     n0, n1 = (v.conj().T@(c[i].T@c[i])[b]@v for i in (0, 1))

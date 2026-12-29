@@ -8505,3 +8505,10 @@ These raised and answer now.
   than `n_gs` averages over, unless the level is one spin multiplet, whose members all give
   the same curve. The numbers do not change. On a spin 1 at the crossing of two levels one
   state gives 1.0 to 2.0 at zero bias, from solve to solve, for the average 1.5.
+
+### The window of the thermal KPM with a loss outside of the sector
+
+- `get_dynamical_correlator(submode="KPM", T=T)` on DMRG finds its window without `E_max`
+  for a loss that acts only outside of the sector and a pair that changes the charge. It
+  read the two edges of the band as a width and a center, and raised. The curve is the one
+  of ED to 1e-6 of the peak.

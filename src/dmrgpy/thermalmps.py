@@ -30,8 +30,7 @@ from . import multioperator
 # {chain: (key, Hamiltonian, doubled chain, state or (L, R))}. Not an attribute
 # of the chain, so that a copy or a pickle of it does not carry the state.
 _kept = weakref.WeakKeyDictionary()
-# {chain: (key, Hamiltonian, (emin, emax))}, or the general_band of a
-# non-Hermitian one
+# {chain: (key, Hamiltonian, {function of _band: its result})}
 _edges = weakref.WeakKeyDictionary()
 
 # Taylor steps between two projections on the sector. The weight that
@@ -160,17 +159,19 @@ def cut_weight(arrays, maxm):
     return worst
 
 
-def _band(self, h, key):
+def _band(self, h, key, of):
+    """of(chain without the sector, h), kept. of is thermal.band_edges, which
+    gives (emin, emax), or mpsalgebra.general_band, which gives (width, center)
+    also for a non-Hermitian h. The caller names it: an h that is Hermitian in
+    the sector can need the second one, since the doubled chain has no sector."""
     kept = _edges.get(self)
-    if kept is not None and kept[0] == key and kept[1] is self.hamiltonian:
-        return kept[2]
-    from .mpsalgebra import general_band
-    from .thermal import band_edges
-    chain = self.clone()
-    chain.set_conserved_sector()
-    edges = (band_edges if self.is_hermitian(h) else general_band)(chain, h)
-    _edges[self] = (key, self.hamiltonian, edges)
-    return edges
+    if kept is None or kept[0] != key or kept[1] is not self.hamiltonian:
+        kept = _edges[self] = (key, self.hamiltonian, {})
+    if of not in kept[2]:
+        chain = self.clone()
+        chain.set_conserved_sector()
+        kept[2][of] = of(chain, h)
+    return kept[2][of]
 
 
 def _thermal_hamiltonian(self):
@@ -219,14 +220,14 @@ def thermal_pair(self, T):
     key, kept = _reusable(self, T)
     if kept is not None:
         return (kept[0], *kept[1])
-    from . import mpsinterop, thermal
+    from . import mpsalgebra, mpsinterop, thermal
     from .manybodydos import _pairs
     doubled = _doubled_chain(self)
     start = mpsinterop.from_arrays(doubled, _pairs(self))
     L = R = start
     lost = 0.0
     if np.isfinite(T):
-        width, center = _band(self, h, key[1])
+        width, center = _band(self, h, key[1], mpsalgebra.general_band)
         project = _projector(self, doubled) if self.conserved_sector else None
 
         def evolved(h, center):
@@ -279,7 +280,7 @@ def purified_state(self, T):
     doubled = _doubled_chain(self)
     wf = mpsinterop.from_arrays(doubled, _pairs(self))
     if np.isfinite(T):
-        edges = _band(self, h, solver)
+        edges = _band(self, h, solver, thermal.band_edges)
         X = doubled_operator(h)
         project = _projector(self, doubled) if self.conserved_sector else None
         if project is None and _takes_implicit(self, X, T, edges):
@@ -501,7 +502,7 @@ def nh_correlator(self, A, B, T, submode, delta=1e-1,
     X = _difference(self, symbolic(self.hamiltonian), caller)
     A, B = doubled_operator(A), doubled_operator(B)
     if submode == "KPM":
-        from .mpsalgebra import push_sweep_params
+        from .mpsalgebra import general_band, push_sweep_params
         from .nonhermitian.kpm import _bounded, nhkpm_curve
         E_max = kwargs.pop("E_max", None)
         n, kernel = kwargs.pop("n", 200), kwargs.pop("kernel", "jackson")
@@ -511,8 +512,8 @@ def nh_correlator(self, A, B, T, submode, delta=1e-1,
     if submode == "KPM":
         # H - H^T has the levels E_m - E_n, and twice the widths of H
         E_max = _bounded(E_max, lambda: (2.*_band(
-            self, symbolic(self.hamiltonian),
-            _reusable(self, T)[0][1])[0], 0.), es + 1j*delta, n, delta)
+            self, symbolic(self.hamiltonian), _reusable(self, T)[0][1],
+            general_band)[0], 0.), es + 1j*delta, n, delta)
         doubled, L, R = thermal_pair(self, T)
         chain, R = _own_settings(self, doubled, R)
         L = chain.import_mps(L)
