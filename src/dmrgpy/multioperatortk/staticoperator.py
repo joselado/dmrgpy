@@ -314,7 +314,11 @@ class StaticOperator():
             v = mpsinterop.native(self.MBO,v)
             push_sweep_params(self.MBO)
             handle = session_of(self.MBO).apply_pure_operator(A,handle_of(v))
-            return state_of(self.MBO,handle).copy()
+            out = state_of(self.MBO,handle).copy()
+            s,c = self.coefficient_scale,self.constant
+            from ..groundstate import dropped_after
+            return dropped_after(self.MBO,v,out,None if s is None else
+                                 s+abs(c or 0.))
         elif getattr(v,"mode",None)=="ED": # an ED state: the exact operator
             return self.multioperator()*v
         elif isinstance(v,StaticOperator): # input is an MPO

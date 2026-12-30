@@ -654,6 +654,31 @@ def _session_record(self):
             else [])
 
 
+def note_dropped(self):
+    """Keep on the ground state of the chain the amplitude that the truncation of
+    its solve took, from the last sweep of the record. A copy or a multiple of the
+    state has it too, and an operator applied to it (dropped_after). A time
+    evolution reads it (timedependent._start_error)"""
+    wf = self.wf0
+    if (self.itensor_version not in (3,"python") or wf is None
+            or getattr(wf,"dropped",None) is not None
+            or state_supplied(self)): return
+    record = _session_record(self)
+    if not record: return
+    last = record[-1]
+    cut = float(last["truncerr"] if isinstance(last,dict) else last[3])
+    if np.isfinite(cut): wf.dropped = float(np.sqrt(max(cut,0.))),0.
+
+
+def dropped_after(self,wf,out,scale):
+    """out, an operator with norm at most scale applied to wf and truncated, with
+    what the truncations took from it, unknown when it is for wf or for scale"""
+    d = getattr(wf,"dropped",None)
+    if d is not None and scale is not None and np.isfinite(scale):
+        out.dropped = d[0]*float(scale),max(d[1],float(np.sqrt(self.cutoff)))
+    return out
+
+
 class seed_solve:
     """Context in which the ground-state solves of a chain are seeds: the
     start of a later solve of the same chain, by a library routine that

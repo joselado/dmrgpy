@@ -19,6 +19,10 @@ class MPS():
         self.name = name # initial name
         self.cpp_handle = cpp_handle # opaque in-process extension handle
         self.mode = "DMRG" # mode of the object
+        # what truncations took from it, when that is known: the amplitude of
+        # the solve, in the units of its norm, and the relative one of the
+        # operators applied after it (groundstate.note_dropped)
+        self.dropped = None
     def set_MBO(self,MBO):
         """Set the MBO"""
         self.path = MBO.path # path to the many body object folder

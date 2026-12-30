@@ -67,6 +67,38 @@ def test_a_given_start_under_a_loss(version, start):
     assert abs(final.dot(final)) == pytest.approx(1., abs=1e-6)
 
 
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("start,cutoff", [("ground state", 1e-4), ("other", 1e-6),
+                                          ("sum", 1e-6), ("other", 1e-8)])
+def test_a_start_from_a_solve_at_a_large_cutoff(version, start, cutoff):
+    """Averages were up to 0.49 off with converged=True for a cutoff of 1e-6 and
+    more. At 1e-8 the start is 1e-6 off, and a right result was warned"""
+    g = .7 if cutoff == 1e-8 else 1.
+    c = bosonchain.Bosonic_Chain(4, itensor_version=version)
+    h = sum(np.exp(.4j)*c.Adag[i]*c.A[i+1] for i in range(3))
+    x = sum(c.A[i] + c.Adag[i] for i in range(4))
+    h = h + h.get_dagger() + .06*x
+    h0 = h + sum(1.3*c.N[i]*c.N[i] - 4.*c.N[i] for i in range(4)) + .3*x
+    h = h - 1j*g*sum((1 + .1*i)*c.N[i] for i in range(4))
+    c.maxm, c.cutoff = 64, cutoff
+    c.set_hamiltonian(h0)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        wf = c.get_gs() # warns at 1e-4
+        c.cutoff = 1e-12
+        if start == "sum": wf = .5*wf + .5*wf
+        if start != "ground state": c.set_hamiltonian(sum(c.N))
+        w.clear()
+        out, info = timedependent.evolve_and_measure(c, operator=c.A[2], h=h,
+                nt=41, dt=.05, wf=wf, info=True)[1:]
+    m0, m, O = [np.asarray(c.toMPO(y, mode="ED").SO.todense())
+                for y in (h0, h, c.A[2])]
+    psi = expm(-2j*m) @ np.linalg.eigh(m0)[1][:, 0]
+    error = abs(out[-1] - np.vdot(psi, O @ psi)/np.vdot(psi, psi))
+    if cutoff == 1e-6: assert w and info["truncation_error"] > error
+    else: assert error < 1e-3 and info["converged"] and not w
+
+
 def test_a_start_with_full_bonds_under_a_weak_loss():
     """The truncation of the start is 1e-3 there and does not grow, so the
     evolution is right for this start and does not warn"""

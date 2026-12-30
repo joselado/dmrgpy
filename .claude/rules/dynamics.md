@@ -161,6 +161,14 @@ below.
   start whose error does not grow: with full bonds it is 1e-3 and the run is right
   for it (`test_audit_2026_12_30_time.py::test_a_given_start_under_a_loss`,
   `::test_a_start_with_full_bonds_under_a_weak_loss`).
+- What the truncation took from a start is the discarded weight of the last sweep of its
+  solve (`groundstate.note_dropped`, kept as `MPS.dropped`), 0.3 to 1 times the error
+  of the state for a `cutoff` up to 1e-4, and taken as at least 1e-6, the convergence of the
+  solve. Do NOT read it off the cutoff of the chain, which
+  is not the one of the solve, and which was 100 times too large where the weights fall fast.
+  Without a solve the smallest Schmidt weight of the open bonds bounds it (`_start_error`),
+  and a warning on a right result is accepted there
+  (`::test_a_start_from_a_solve_at_a_large_cutoff`).
 - The states of `"python"` in a sector are dense, and rounding takes them out of it. A
   loss that vanishes in the sector amplifies that part, so the evolution, TD and TDZ
   project the state at each step (`timedependent._sector_keeper`). `is_hermitian(h)` in
