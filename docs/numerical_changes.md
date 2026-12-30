@@ -8637,3 +8637,10 @@ These raised and answer now.
   Neither method sees every solve that is stuck in a wrong state: with `cutoff=1e-5`, spins coupled in
   far pairs ended 0.25 to 0.94 above the ground state in 5 of 5 CBE solves, and 2 said nothing. With
   the default cutoff three such chains came out right.
+
+### Projected states
+
+- `get_gaussian_state(gutzwiller=True)` raises ValueError on DMRG when no configuration of the
+  state is free of double occupancy, as four electrons on three orbitals, as `mode="ED"` did. The
+  projection left the rounding of the state, which was normalized: a state with 2.0 to
+  2.7 electrons for 4, with no warning. Other states do not change.

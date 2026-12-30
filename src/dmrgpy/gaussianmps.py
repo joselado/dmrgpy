@@ -45,6 +45,12 @@ DISCARDED_WARNING = 1e-6
 # is not an occupation of a pure Gaussian state.
 PURITY_TOLERANCE = 1e-6
 
+# The weight that the Gutzwiller projection has to leave of a state of norm
+# one. A state with no configuration without double occupancy leaves the
+# rounding, 1e-40 to 3e-30 measured, and an open half-filled chain of 32
+# sites leaves 3e-7.
+PROJECTED_WEIGHT_TOL = 1e-27
+
 _EMPTY = np.array([1.0, 0.0], dtype=complex)  # index 0: empty, 1: occupied
 _OCCUPIED = np.array([0.0, 1.0], dtype=complex)
 
@@ -301,6 +307,12 @@ def _to_chain(chain, arrays):
     return wf*(1.0/np.sqrt(wf.dot(wf).real))  # the import can drop 1e-6
 
 
+def _annihilated():
+    return ValueError("get_gaussian_state: the Gutzwiller projection "
+                      "annihilates the state (no configuration without "
+                      "double occupancy)")
+
+
 def _bridge(chain):
     from .mpsalgebratk import hadamard
     if chain.itensor_version == "julia_live":
@@ -348,11 +360,11 @@ def _gaussian_state_dmrg(chain, kind, cm, eigval_cutoff, maxblocksize,
             P = np.diag([1.0, 1.0, 1.0, 0.0]).astype(complex)  # 1-Nup Ndn
             for i in range(_nmodes(chain)//2):
                 st.apply(P, 2*i, maxm, cutoff)
+            if not st.norm()**2 > PROJECTED_WEIGHT_TOL:
+                raise _annihilated()
         st.normalize()
     except ValueError:
-        raise ValueError("get_gaussian_state: the Gutzwiller projection "
-                         "annihilates the state (no configuration without "
-                         "double occupancy)") from None
+        raise _annihilated() from None
     if st.discarded > DISCARDED_WARNING:
         warnings.warn("get_gaussian_state: the gates discarded a weight "
                       "%.3e at maxm=%d; raise maxm for the exact Gaussian "
@@ -432,10 +444,8 @@ def _finish_ed(chain, ed, wf, gutzwiller):
         for i in range(_nmodes(chain)//2):
             wf = ed.applyoperator(1-chain.Nup[i]*chain.Ndn[i], wf)
     nrm = np.sqrt(abs(wf.dot(wf)))
-    if nrm == 0.0 or not np.isfinite(nrm):
-        raise ValueError("get_gaussian_state: the Gutzwiller projection "
-                         "annihilates the state (no configuration without "
-                         "double occupancy)")
+    if not nrm**2 > PROJECTED_WEIGHT_TOL:
+        raise _annihilated()
     return State(wf.v/nrm, ed)
 
 
@@ -483,6 +493,9 @@ def gaussian_state(chain, h=None, nf=None, cm=None, delta=None,
     else:
         kind, cm = "normal", correlation_matrix(chain, h, nf)
     _check_sector(chain, kind, cm)
+    if gutzwiller and kind == "normal" and \
+            np.trace(cm).real > _nmodes(chain)//2+0.5:
+        raise _annihilated()  # more fermions than orbitals
     if mode == "ED":
         return _gaussian_state_ed(chain, kind, cm, gutzwiller)
     if maxm is None:
