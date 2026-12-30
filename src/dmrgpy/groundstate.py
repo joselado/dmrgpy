@@ -2688,9 +2688,10 @@ def gs_energy_generalized(self,A,lam0=None,mode="DMRG"):
     CAVEAT: self.wf0 afterwards is an eigenvector of the *shifted* problem
     H-lambda*A (or its biorthogonal NH counterpart), not a plain eigenstate
     of self.hamiltonian alone, and every method that reads the chain's
-    state -- get_excited_states() (its overlap-penalty anchor), any
-    dynamical/KPM correlator, NH-KPM (nonhermitian/kpm.py) -- measures wg,
-    exactly as after set_gs(wg). That is what happens on every chain: the
+    state -- any dynamical/KPM correlator, NH-KPM (nonhermitian/kpm.py) --
+    measures wg, exactly as after set_gs(wg). get_excited_states() does not: it
+    solves the levels from the ground state of H (excited._levels_of_a_copy).
+    That is what happens on every chain: the
     solve records H as sent, on both the Hermitian and the non-Hermitian
     route, so a correlator reads the generalized state whether or not the
     chain was solved before. submode="SECTOR", which measures the ground

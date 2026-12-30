@@ -57,3 +57,41 @@ def test_chain_that_changed_backend_pickles():
     s.setup_python()
     assert pickle.loads(pickle.dumps(s)).gs_energy() == pytest.approx(
         s.gs_energy(mode="ED"), abs=1e-8)
+
+
+@pytest.mark.parametrize("sector", [None, 0])
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_levels_with_a_state_that_is_no_eigenstate(version, sector):
+    """The state set by hand was taken as the lowest level, and the others
+    were orthogonal to it: -2.5461 for a ground state at -2.5556"""
+    s = _heisenberg(version)
+    if sector is not None: s.set_conserved_sector(Sz=sector)
+    exact = s.get_excited(n=3, mode="ED")
+    x = (s.Sz[2]*s.get_gs()).normalize()
+    s.set_gs(x)
+    ex = np.real(x.aMb(s.hamiltonian, x))
+    with pytest.warns(RuntimeWarning, match="set by hand"):
+        es, ws = s.get_excited_states(n=3)
+    assert es == pytest.approx(exact, abs=1e-7)
+    assert [np.real(w.aMb(s.hamiltonian, w)) for w in ws] == pytest.approx(
+        exact, abs=1e-7)
+    with pytest.warns(RuntimeWarning, match="set by hand"):
+        assert s.get_excited(n=1) == pytest.approx(exact[:1], abs=1e-7)
+    # the chain keeps the state it was given
+    assert s.gs_energy() == pytest.approx(ex, abs=1e-8)
+    assert abs(s.get_gs().dot(x)) == pytest.approx(1., abs=1e-8)
+    assert s.vev(s.Sz[1]) == pytest.approx(x.aMb(s.Sz[1], x), abs=1e-7)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_levels_from_an_eigenstate_set_by_hand(version):
+    """An excited eigenstate stays the first state of the search"""
+    s = _heisenberg(version)
+    exact = s.get_excited(n=3, mode="ED")
+    ws = s.get_excited_states(n=3)[1]
+    s.set_gs(ws[1])
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        es = s.get_excited(n=3)
+    assert not any("on a copy of the chain" in str(m.message) for m in seen)
+    assert np.sort(es) == pytest.approx(exact, abs=1e-6)

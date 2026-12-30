@@ -8533,4 +8533,12 @@ These raised and answer now.
   6 on v3 for 8 fermions at 1e4 (H0 + 1e6 (N-3)^2). The two sizes are what matters, since
   the rounding of the penalty has to be above 1e-6. Other Hamiltonians give the same
   numbers.
+- `get_excited`, `get_excited_states` and what reads them (`get_gap`, `get_gs_degeneracy`)
+  give the levels of H after `set_gs` of a state that is not an eigenstate, with a warning
+  that says so. That state was taken as the lowest level: -2.546, -2.084, -1.950 for -2.556,
+  -2.084, -1.973 on 6 spins, with warnings that asked for a larger `maxm`. With n=1
+  the energy of the state itself was returned, with no warning. The chain keeps the state, and
+  `gs_energy`, `vev` and the correlators read it as before. The state of
+  `gs_energy_generalized` is treated the same way. An eigenstate set by hand is still the
+  first level. v2 is as it was.
 - A chain that goes from v3 to `"python"` pickles before its next solve. It raised TypeError.

@@ -109,6 +109,13 @@ below.
 - `_reset_dmrg_state` (a change of backend) drops every cache that holds the old
   session, the key of the H sent too: a session of v3 does not pickle
   (`test_audit_2026_12_30_core.py::test_chain_that_changed_backend_pickles`).
+- The search of `get_excited` takes the state of the chain as its first level, so a
+  state set by hand that is no eigenstate (variance above `EXCITED_VARIANCE_BOUND`)
+  gives no levels: a copy of the chain is solved then, with one warning, and the
+  chain keeps its state. Do NOT do this for `submode="EX"` (`from_held=True`), whose
+  basis has to hold the state it measures
+  (`test_audit_2026_12_30_core.py::test_levels_with_a_state_that_is_no_eigenstate`,
+  `::test_levels_from_an_eigenstate_set_by_hand`).
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
 - The sparse levels of ED are complete only after the proof round of
