@@ -75,6 +75,7 @@ paths:
   - "tests/test_audit_2026_12_25_excited.py"
   - "tests/test_audit_2026_12_25_review_two.py"
   - "tests/test_audit_2026_12_25_nstatic.py"
+  - "tests/test_audit_2026_12_30_core.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -207,8 +208,12 @@ below.
   go back to the plain matrix of H: the states are orthogonal to about 1e-6, and
   a penalty of 1e6 made that an error of 1e-2 and more with no warning
   (`test_holes_2026_12_28_core.py::test_levels_and_gap_under_a_penalty_of_two_equal_fillings`).
-  Its test of a Hermitian matrix is relative to the elements, whose rounding is
-  above 1e-6 for a large H (`::test_levels_under_a_penalty_in_a_large_unit`).
+  It takes the matrix as Hermitian, which its caller knows of H. Do NOT test the
+  matrix again: its rounding is that of the largest terms of H and its size that
+  of the levels, so under a penalty of 5e9 the general eigensolver ran, whose
+  values come in no order, and a level was skipped with no warning
+  (`::test_levels_under_a_penalty_in_a_large_unit`,
+  `test_audit_2026_12_30_core.py::test_levels_in_a_span_under_a_large_penalty`).
 - The same solve warns naming `maxm` (`TruncatedGroundStateWarning`) when
   the spread of the local energies of its last sweep, times n/5, is above
   `GS_TRUNCATION_TOL` = 3e-6 of the scale of H: converged sweeps can sit in

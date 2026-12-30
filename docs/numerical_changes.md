@@ -8522,3 +8522,14 @@ These raised and answer now.
   `rtol` with KPM, `TD`, `TDZ` and `ROOTN` at T > 0, and `hodc_order` or `hodc_eta` with the
   non-Hermitian KPM, for a pair that changes the charge. They were ignored there, and raised
   for every other pair.
+
+## The night of 2026-12-30
+
+### Ground states and levels
+
+- `get_excited` and `get_excited_states` of a Hermitian H with a large penalty in large
+  units return the lowest levels in order. A level could be skipped with no warning, up to
+  0.8 of the hopping off: in 8 of 12 runs on 8 spins at H = 1e3 (H0 + 5e6 (Sz+1)^2), and in 6 of
+  6 on v3 for 8 fermions at 1e4 (H0 + 1e6 (N-3)^2). The two sizes are what matters, since
+  the rounding of the penalty has to be above 1e-6. Other Hamiltonians give the same
+  numbers.

@@ -1,0 +1,49 @@
+"""The levels of a Hermitian chain and the check of a CBE ground state
+(hunt of the night of 2026-12-30)."""
+import pickle
+import warnings
+
+import numpy as np
+import pytest
+
+from dmrgpy import cppext, fermionchain, groundstate, spinchain
+
+V3 = pytest.param(3, marks=pytest.mark.skipif(
+    not cppext.available(3), reason="the v3 extension is not compiled"))
+
+
+def _heisenberg(version, L=6):
+    s = spinchain.Spin_Chain(["S=1/2"]*L, itensor_version=version)
+    s.set_hamiltonian(sum(a[i]*a[i+1] for a in (s.Sx, s.Sy, s.Sz)
+                          for i in range(L-1)) + 0.3*s.Sz[0] - 0.2*s.Sz[3])
+    return s
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_levels_in_a_span_under_a_large_penalty(version):
+    """The levels of H in the span of its eigenstates, given in any order. The
+    rounding of a penalty of 1e12 made the matrix of H between them look
+    non-Hermitian, and its eigenvalues came in no order"""
+    from dmrgpy.algebra.krylov import rediagonalize
+    L, u, P = 6, 1e4, 1e8
+    r = np.random.RandomState(3)
+    h = np.diag(0.5*r.randn(L))
+    for i in range(L-1):
+        h[i, i+1] = h[i+1, i] = -(1+0.4*r.randn())
+    e = np.linalg.eigvalsh(h)
+    exact = np.sort([e[i]+e[j] for i in range(L) for j in range(i)])[:5]
+    s = fermionchain.Fermionic_Chain(L, itensor_version=version)
+    N = sum(s.N)
+    H0 = sum(h[i, j]*s.Cdag[i]*s.C[j] for i in range(L) for j in range(L)
+             if h[i, j] != 0)
+    s.set_hamiltonian(H0)
+    s.set_conserved_sector(Nf=2)
+    ws = s.get_excited_states(n=5)[1]
+    s.set_conserved_sector()
+    ws = [s.promote_mps(w) if version == 3 else w for w in ws]
+    H = s.toMPO(u*(H0+P*(N-2)*(N-2)))
+    for k in range(6):
+        es, vs = rediagonalize(H, [ws[i] for i in r.permutation(5)])
+        assert np.asarray(es)/u == pytest.approx(exact, abs=1e-5)
+        assert [np.real(v.aMb(H0, v)) for v in vs] == pytest.approx(
+            exact, abs=1e-5)
