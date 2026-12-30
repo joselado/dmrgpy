@@ -70,8 +70,9 @@ hk = -(hop + hop.get_dagger()) + 2.0*(S["Sz"][0]*S["Sz"][1]       # t=1, J_K=2
 ick.set_hamiltonian(hk)
 ```
 
-A site without the operator that we measure counts as zero in a profile, and a
-structure factor is per site that has the operator.
+A site without the quantity that we measure, such as a spin for the number of
+electrons, counts as zero in a profile. A structure factor is per site that has the
+quantity, so `"N"` reads the electrons and `"Sx"` reads both sites.
 
 In a topological superconductor the solver holds one of two states that the
 fermion parity exchanges. For one sign of the hopping these two states

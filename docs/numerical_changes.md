@@ -8563,3 +8563,27 @@ These raised and answer now.
   subtract the thermal average of the operator. They subtracted the average in the ground
   state, which leaves an elastic line at zero bias: 0.33 of the peak on a Hubbard dimer in a
   field at T = 0.3 with CVM, 0.51 with KPM.
+
+### The time step of the spectra of an infinite chain
+
+- `td_dynamical_correlator` and `get_spectral_function` choose `dt` from the energies of the
+  lines when it is not given. It was 0.1 in any units, so lines above about 30 came out at
+  wrong frequencies or were cut to zero, and no warning named `dt`. One electron on an empty chain
+  with levels between 39.2 and 40.8 was the whole peak off, and is 0.003 of it off now. The step stays 0.1
+  for lines up to about 10 and a `delta` up to 2, and these curves do not change. A `delta`
+  above 2 takes a shorter step.
+- A given `dt` that is too long for the lines warns.
+- Frequencies above pi/`dt` give the tail of the lines. They gave zero.
+
+### Infinite chains with electrons and spins in one cell
+
+- `get_structure_factor`, `get_string_correlator`, `get_counting_statistics` and
+  `td_dynamical_correlator` read a quantity on every site that has it, also where the site has
+  it under another name. In a cell with a spinless and a spinful site, `"N"` left out the
+  spinful one, where the number of particles is `"Ntot"`. In a cell with an electron and a
+  spin, `"Sx"` and `"Sy"` left out the electron, which has `"S+"` and `"S-"` only. There was no
+  warning. For an electron and a spin in a singlet S(q=0) of `"Sx"` was 1/4 for 0. S(q) is per
+  site that has the quantity, so its norm changes too in these cells.
+- `"C"` in a cell with spinless and spinful sites raises ValueError in these readers, as in
+  `get_spectral_function`: give `"Cup"` or `"Cdn"`. It left out the spinful sites.
+- On a cell of spinful sites `"N"`, `"Sx"` and `"Sy"` work in these readers. They raised.
