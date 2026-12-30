@@ -394,13 +394,14 @@ def is_stiff(self):
 
 
 def _term_norms(self):
-    """(diagonal, moving): the sums of the norms of the diagonal terms of H and
-    of those that move something, constants left out, each a bound on its part
-    of H. None when a name is not one of the site."""
+    """(diagonal, moving, squares): the sums of the norms of the diagonal terms
+    of H and of those that move something, constants left out, each a bound on
+    its part of H, and the sum of the squares of all of them. None when a name
+    is not one of the site."""
     from .multioperatortk.canonical import moves_nothing
     from .multioperatortk.charge import chain_sites
     sites = chain_sites(self)
-    norms,out = {},[0.0,0.0]
+    norms,out = {},[0.0,0.0,0.0]
     try:
         for t in hamiltonian_terms(self).op:
             w = abs(complex(t[0]))
@@ -412,6 +413,8 @@ def _term_norms(self):
                 w *= norms[key]
             if not moves_nothing(t[1:]): out[1] += w
             elif any(f[0]!="Id" for f in t[1:]): out[0] += w
+            else: continue
+            out[2] += w*w
     except (KeyError,IndexError,ValueError,NotImplementedError): return None
     return out
 
@@ -458,6 +461,8 @@ def sweep_certificate(self,record,e0=None):
                 spread=spread,truncerr=float(last["truncerr"]),
                 maxdim=int(last["maxdim"]),scale=scale,
                 tol=sweep_tolerance(self,scale),
+                cutoff=None if int(last["maxdim"])>=self.maxm
+                    else float(sweep_cutoff(self)), # what truncates
                 dE=None,converged=None,truncation_limits=None,
                 error=None,truncated=None)
     if len(rec)>=2:
@@ -557,6 +562,43 @@ def penalty_certificate(self):
                          or (moves and r>PENALTY_RESIDUAL_TOL*rest)))
 
 
+# A cutoff above LOOSE_CUTOFF is one that the sweeps are checked for by the
+# variance of H (loose_cutoff_certificate), and LOOSE_VARIANCE is the variance, in
+# units of the mean square of the terms of H per site, above which the state is
+# taken for a wrong one. It is at most 0.03 for the right end of a solve, at a
+# cutoff of 1e-4, and 1.7 and more where a coupling is not in the state.
+LOOSE_CUTOFF = 1e-11
+LOOSE_VARIANCE = 0.3
+
+
+def loose_cutoff_certificate(self):
+    """The check of a ground state solved at a loose cutoff, or None at the
+    default one. The first sweeps then drop the weak correlations between far
+    sites, a coupling between them has no channel, and the later sweeps change
+    nothing: 10 spins in pairs far from each other ended 0.3 to 1.1 above the
+    ground state, converged and with a truncation that looks right. In such a
+    state the coupling that is missing fluctuates by its own size. bad says that
+    the variance of H is of that order."""
+    cutoff = sweep_cutoff(self)
+    if (not cutoff>LOOSE_CUTOFF or self.itensor_version not in (3,"python")
+            or large_penalty(self) is not None): return None
+    norms = _term_norms(self)
+    if norms is None or not norms[2]>0.0: return None
+    from .vev import energy_variance
+    var = float(np.real(energy_variance(self,self.hamiltonian,wf=self.wf0)))
+    unit = norms[2]/self.ns
+    return dict(variance=var,cutoff=float(cutoff),unit=float(unit),
+                bad=bool(var>LOOSE_VARIANCE*unit))
+
+
+def _loose_message(p):
+    return ("the DMRG ground state is not certified: its sweeps converged, but "
+            "the variance of H is %.1e in it, much more than the cutoff of %.0e "
+            "leaves in a ground state. The sweeps can have stopped far above "
+            "it, as they do where H couples sites far from each other. Lower "
+            "cutoff, to 1e-12 if you can" % (p["variance"],p["cutoff"]))
+
+
 def _penalty_message(p):
     if p["rounding"]>PENALTY_ENERGY_TOL*p["rest"]:
         why = ("its rounding, about %.1e, is not small against them"
@@ -574,17 +616,28 @@ def _sweep_message(cert):
     if cert.get("maxde") is not None: return _fluctuation_message(cert)
     if (cert.get("penalty") or {}).get("bad"):
         return _penalty_message(cert["penalty"])
+    if (cert.get("loose") or {}).get("bad"):
+        return _loose_message(cert["loose"])
     if cert["converged"]: return _truncation_message(cert)
     head = ("the DMRG ground state did not converge: the energy changed by "
             "%.2e over the last of %d sweeps, above %.0e of the energy scale "
             "of H (%.3g); the energy and state are returned as they are. "
             % (cert["dE"],cert["nsweeps"],cert["tol"],cert["scale"]))
     if cert["truncation_limits"]:
-        return head+("Raise maxm: the local energies of the last sweep spread "
+        return head+("%s: the local energies of the last sweep spread "
                 "over %.2e, more than ten times that change, so the "
                 "truncation at maxdim=%d moves the energy, and more sweeps "
-                "will not." % (cert["spread"],cert["maxdim"]))
+                "will not." % (_cure(cert),cert["spread"],cert["maxdim"]))
+    if (cert.get("cutoff") or 0.0)>LOOSE_CUTOFF:
+        return head+_cure(cert)+", or raise nsweeps."
     return head+"Raise nsweeps."
+
+
+def _cure(cert):
+    """The keyword that lets the state have larger bonds"""
+    if (cert.get("cutoff") or 0.0)>LOOSE_CUTOFF:
+        return "Lower cutoff (now %.0e)" % cert["cutoff"]
+    return "Raise maxm"
 
 
 def _truncation_message(cert):
@@ -593,16 +646,17 @@ def _truncation_message(cert):
     return ("the bond dimension truncates the DMRG ground state: the "
             "estimated error of the energy is %.1e (%.0e of the energy scale "
             "of H, warned above %.0e). The sweeps can have stopped at a local "
-            "minimum, and the error is then larger. Raise maxm: "
+            "minimum, and the error is then larger. %s: "
             "the largest bond has %d states."
             % (cert["error"],cert["error"]/cert["scale"],GS_TRUNCATION_TOL,
-               cert["maxdim"]))
+               _cure(cert),cert["maxdim"]))
 
 
 def _sweep_warning(cert):
     """The category of _sweep_message(cert)."""
     if cert.get("maxde") is None and cert["converged"] and \
-            not (cert.get("penalty") or {}).get("bad"):
+            not (cert.get("penalty") or {}).get("bad") and \
+            not (cert.get("loose") or {}).get("bad"):
         return TruncatedGroundStateWarning
     return RuntimeWarning
 
@@ -696,7 +750,9 @@ def check_gs_convergence(self):
     if cert is not None and not bad and not getattr(self,"_gs_seed",False):
         # what the sweeps cannot tell
         cert["penalty"] = penalty_certificate(self)
-        bad = cert["penalty"] is not None and cert["penalty"]["bad"]
+        cert["loose"] = loose_cutoff_certificate(self)
+        bad = any(cert[k] is not None and cert[k]["bad"]
+                  for k in ("penalty","loose"))
     self._gs_sweeps_unconverged = (self.wf0,cert) if bad else None
     # stacklevel 5: the caller of Many_Body_Chain.gs_energy()
     if bad: warnings.warn(_sweep_message(cert),_sweep_warning(cert),stacklevel=5)

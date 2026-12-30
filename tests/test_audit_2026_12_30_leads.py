@@ -1,9 +1,12 @@
 """The leads left open by the night of 2026-12-30: the tails of the spectral
-function of a superconductor. The references are free fermions."""
+function of a superconductor, and ground states at a loose cutoff. The references are dense matrices
+and free fermions."""
+import warnings
+
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain
+from dmrgpy import cppext, fermionchain, spinchain
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="v3 is not compiled"))]
@@ -35,3 +38,50 @@ def test_spectral_function_of_a_superconductor(v, T):
         kw = dict(T=T) if T else {}
         y = c.get_spectral_function(i=i, j=j, es=es, delta=d, **kw)[1]
         assert np.max(np.abs(y - ref)) < 3e-3*np.max(np.abs(ref))
+
+
+def _heisenberg(v, n, bonds):
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    H = sum(J*(c.Sx[i]*c.Sx[j] + c.Sy[i]*c.Sy[j] + c.Sz[i]*c.Sz[j])
+            for i, j, J in bonds)
+    c.set_hamiltonian(H)
+    return c
+
+
+def _solve(c):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        e = c.gs_energy()
+    return e, [x for x in w if issubclass(x.category, RuntimeWarning)]
+
+
+@pytest.mark.parametrize("method", ["TWO_SITE", "CBE"])
+@pytest.mark.parametrize("v", BACKENDS)
+def test_wrong_ground_state_at_a_loose_cutoff_warns(v, method):
+    """Ten spins in strong pairs around the centre of the chain, (0,9), (1,8)
+    and so on. At cutoff=1e-5 most starts end 0.3 to 1.1 above the ground state
+    of ED, and each of them warns. About half of them were silent"""
+    bonds = [(i, 9 - i, 1. + .1*i) for i in range(5)]
+    bonds += [(i, i + 1, .05) for i in range(9)]
+    wrong = 0
+    for _ in range(6):
+        c = _heisenberg(v, 10, bonds)
+        c.cutoff, c.dmrg_method = 1e-5, method
+        e, w = _solve(c)
+        if e - c.gs_energy(mode="ED") > 0.05:
+            wrong += 1
+            assert w
+    assert wrong
+
+
+@pytest.mark.parametrize("v", BACKENDS)
+def test_right_ground_state_at_a_loose_cutoff_is_silent(v):
+    """A chain and a ring of 12 spins at cutoff=1e-6 end at the ground state,
+    and the check of the variance says nothing"""
+    for ring in (False, True):
+        c = _heisenberg(v, 12, [(i, (i + 1) % 12, 1.)
+                                for i in range(12 if ring else 11)])
+        c.cutoff = 1e-6
+        e, w = _solve(c)
+        assert e == pytest.approx(c.gs_energy(mode="ED"), abs=1e-4)
+        assert not w
