@@ -169,7 +169,7 @@ def test_julia_live_takes_implicit_steps_in_metts(backend):
     assert np.max(np.abs(c1-c2)) < 1e-3
 
 
-@pytest.mark.parametrize("backend", ["python"])
+@pytest.mark.parametrize("backend", ["python", 3])
 def test_state_and_running_shift(backend):
     sc, h, wf, wfed = _neel_chain(backend, cutoff=1e-12)
     e0 = sc.gs_energy()
@@ -178,9 +178,10 @@ def test_state_and_running_shift(backend):
     assert out.aMb(h, out).real == pytest.approx(e0, abs=1e-6)
     out2 = sc.evolve_imaginary_time(wf, 30., shift=e0)
     assert out2.aMb(h, out2).real == pytest.approx(e0, abs=1e-6)
-    # a shift well below E0 stops the projection: at long steps the
-    # trapezoid rule sends every mode to -1, the ground state included
-    out3 = sc.evolve_imaginary_time(wf, 30., shift=e0-0.5)
+    # a shift far below E0 stops the projection: a long step damps the
+    # ground state and leaves the high levels at |R| = 1, and <H> rises
+    with pytest.warns(RuntimeWarning, match="<H> rose"):
+        out3 = sc.evolve_imaginary_time(wf, 30., shift=e0-5.)
     assert out3.aMb(h, out3).real > e0+1e-2
 
 

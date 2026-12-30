@@ -145,8 +145,17 @@ def test_padding_and_expansion_together_are_refused():
                           pad_bonds="full", expand_bonds=1)
 
 
+@pytest.fixture
+def no_rounds(monkeypatch):
+    """a default call that may not enlarge its tangent space by itself, for
+    the size of the error that the option removes"""
+    monkeypatch.setattr(task, "AUTO_WORK", 0.0)
+    monkeypatch.setattr(task, "AUTO_FACTOR", 0.0)
+
+
 @pytest.mark.parametrize("itensor_version", ["python", 3])
-def test_promoted_sector_state_with_expanded_bonds_against_ed(itensor_version):
+def test_promoted_sector_state_with_expanded_bonds_against_ed(itensor_version,
+                                                              no_rounds):
     """The degenerate pair S = 1, Dz = -0.05 on 4 bath sites of
     test_task_bond_padding.py, on the sector state. On d22 it is off ED CVM
     by 1.6e-3 unexpanded, by 2.4e-8 at pad_bonds=16 (a tangent space of

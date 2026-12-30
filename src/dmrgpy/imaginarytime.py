@@ -322,14 +322,35 @@ class _GroundShift():
 
 
 class _FixedShift():
-    """The steps at one shift, or at the running energy of the session."""
-    def __init__(self, value, order):
-        self.value, self.order = value, order
+    """The steps at one shift, or at the running energy of the session. A
+    shift far from E0 damps the ground state more than the high levels in a
+    long step (|R(z)| goes to 1), which shows as a rise of <H>."""
+    def __init__(self, value, order, scale):
+        self.value, self.order, self.scale = value, order, scale
+        self.lowest, self.rise = np.inf, 0.
+
+    def start(self, energy): self.lowest = energy
 
     def begins(self, psi): return psi
 
     def advance(self, psi, dtau, step, energy):
-        return step(psi, step_factors(dtau, self.order), self.value)
+        psi = step(psi, step_factors(dtau, self.order), self.value)
+        e = energy(psi)
+        self.lowest = min(self.lowest, e)
+        self.rise = max(self.rise, e - self.lowest)
+        return psi
+
+    def finish(self, maxm, stacklevel=4):
+        """The check of the whole run: warns when <H> rose"""
+        if not self.scale or self.rise <= RISE_TOL*self.scale: return
+        import warnings
+        warnings.warn("evolve_imaginary_time: <H> rose by %.1e above its "
+                "minimum along the evolution, which the exact evolution never "
+                "does. This is the size of the error in the energy at least. "
+                "The given shift is too far from the ground-state energy for "
+                "these steps: use shift=\"ground\", or raise nsteps or maxm "
+                "(now %d)" % (self.rise, maxm),
+                RuntimeWarning, stacklevel=stacklevel)
 
 
 def _held_amplitude(wf, gs):
@@ -382,12 +403,10 @@ def _check_ground_leak(self, state, gs, stacklevel):
 
 def _stepper(self, shift, value, order, nsteps, held=None):
     """What chooses the factors of every grid step."""
-    if not (isinstance(shift, str) and shift == "ground"):
-        return _FixedShift(value, order)
     from .groundstate import coefficient_scale
     scale = coefficient_scale(_symbolic(self))[0]
-    if not scale:  # H is a constant
-        return _FixedShift(value, order)
+    if not scale or not (isinstance(shift, str) and shift == "ground"):
+        return _FixedShift(value, order, scale)  # scale 0: H is a constant
     return _GroundShift(value, nsteps, order, scale, held)
 
 
@@ -942,12 +961,11 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
     vals = [measure(psi)]
     # the MPO of H, for <H> and for the expansion of a given gse_order
     stepper = _stepper(self, shift, value, order, nsteps, held)
-    follows = isinstance(stepper, _GroundShift)
-    Hop = self.toMPO(self.hamiltonian) if nexpand or follows else None
+    Hop = self.toMPO(self.hamiltonian)
     def energy(handle):
         state = mps.MPS(self, cpp_handle=handle)
         return state.aMb(Hop, state).real
-    if follows: stepper.start(energy(psi))
+    stepper.start(energy(psi))
     watch = _SectorWatch(self, mps.MPS(self, cpp_handle=psi))
     start = None
     if auto:
@@ -996,7 +1014,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
             watch.finish(state, stacklevel=4)
             watch.left_out(stacklevel=4)
             return taus, vals, state
-    if follows: stepper.finish(self.maxm)
+    stepper.finish(self.maxm)
     if nexpand: # v3 counts the expansions its certificate refused
         from .pyitensor.gse import warn_session_rejections
         warn_session_rejections(session, "evolve_imaginary_time")
@@ -1042,9 +1060,8 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
         state = _julia_mps(self, jlmps)
         return [state.aMb(op, state) for op in operators]
     vals = [measure(psi)]
-    follows = isinstance(stepper, _GroundShift)
     def energy(jlmps): return complex(Main.aMb(jlmps, H, jlmps)).real
-    if follows: stepper.start(energy(psi))
+    stepper.start(energy(psi))
     watch = _SectorWatch(self, _julia_mps(self, psi))
     def implicit(jlmps, betas, s):
         betas = jlconvert(Main.Vector[Main.ComplexF64],
@@ -1070,7 +1087,7 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                                   int(self.maxm))
         psi = stepper.advance(psi, dt, implicit, energy)
         if operators: vals.append(measure(psi))
-    if follows: stepper.finish(self.maxm, stacklevel=5)
+    stepper.finish(self.maxm, stacklevel=5)
     if expanded or nexpand: warn_refused_expansions("evolve_imaginary_time")
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     state = _julia_mps(self, psi)

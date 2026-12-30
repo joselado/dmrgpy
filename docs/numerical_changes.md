@@ -8530,3 +8530,7 @@ These raised and answer now.
   the state has, 2 for a product state. On three Hubbard sites from a product state the
   evolution was 1.6e-2 off. It agrees with ED now, as v3 and `"python"` do. An
   expansion that changes the state is refused and warned, as for `"TDVP"`.
+- `evolve_imaginary_time(shift=number)`, and `shift="energy"`, warn when the energy rises along
+  the evolution. A shift far below the ground-state energy gave a wrong state with no
+  message: 2 below it, on 8 Heisenberg spins at tau = 30 and `cutoff=1e-8`, the energy ended 4.6 too high.
+  The numbers do not change. The default `shift="ground"` had this check already.
