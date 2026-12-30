@@ -464,9 +464,10 @@ LEAK_TOL = 1e-10  # the tolerance of sectorbuild.sector_matrix
 def _ed_block(obj, objT, MO):
     """The matrix of MO from the sector of obj to the sector of objT, as
     a sparse (dim T, dim q) array, without the full space: the entries of
-    MO that leave the basis states of obj's sector
-    (sectorbuild._apply_terms), placed on the basis states of objT's. An
-    entry outside both sectors is refused only above LEAK_TOL times the
+    MO from the basis states of obj's sector (sectorbuild._apply_terms),
+    those that stay in it when objT is the same sector (the S^z of a sum of
+    Sx and Sz) and else those that leave it, placed on the basis states of
+    objT's. An entry outside of the target sector is refused only above LEAK_TOL times the
     largest entry of one term, as in sectorbuild.sector_matrix: S+ written
     in Sx and Sy with complex coefficients leaves its S- part at rounding
     and not at zero."""
@@ -480,12 +481,19 @@ def _ed_block(obj, objT, MO):
             "description, so the operator cannot be built between two "
             "sectors" % (name, site))
     cols, colsT = obj._sector_cols, objT._sector_cols
-    (src, cur, val), amax = sectorbuild._apply_terms(terms, cols, False, None)
+    inside = sectorbuild._Sum((len(cols), len(cols)))
+    (src, cur, val), amax = sectorbuild._apply_terms(terms, cols, False,
+                                                     inside)
+    inside = inside.result()
+    same = np.array_equal(cols, colsT)
     p = sectorbuild.positions(colsT, cur)
-    if np.any(np.abs(val[p < 0]) > LEAK_TOL*amax):
+    outside = np.abs(val[p < 0])
+    if not same: outside = np.append(outside, np.abs(inside.data))
+    if np.any(outside > LEAK_TOL*amax):
         raise ValueError(
             "KPM in a sector on ED: the operator reaches basis states "
             "outside the target sector, so it does not carry one charge")
+    if same: return inside
     ok = p >= 0
     M = sparse.coo_matrix((val[ok], (p[ok], src[ok])),
                           shape=(len(colsT), len(cols)))

@@ -549,6 +549,12 @@ below.
   1e-10 of the largest entry of one term (`kpmsector._ed_block`), never with
   zero: the S- part of a sum of Sx and Sy cancels to rounding
   (`test_audit_2026_12_25_spectra.py::test_kpm_of_a_tilted_spin_wave_in_a_sector_on_ed`).
+- `kpmsector._ed_block` takes the entries that stay in the sector when the target
+  is the sector itself, which is the case of the neutral part of Sx + Sz. Do NOT
+  call `sectorbuild._apply_terms` with `inside=None` there, which returns only
+  the entries that leave
+  (`test_audit_2026_12_30_spectra.py::test_moments_of_an_operator_with_a_neutral_part_in_a_sector`,
+  `::test_lowest_levels_of_an_operator_with_a_neutral_part_with_loss`).
 - `sxt_to_skomega` checks the total time as TD and TDZ do
   (`short_series_error`), against the highest peak of the whole map and once
   per call; do NOT warn per momentum

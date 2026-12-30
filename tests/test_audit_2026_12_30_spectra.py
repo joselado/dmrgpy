@@ -2,12 +2,16 @@
 2026-12-30, against free fermions and dense matrices:
 
 - the line of the "hodc" kernel with kpm_extrapolate=True had twice the
-  width of delta.
+  width of delta;
+- in a sector, ED lost the part of an operator that keeps the charge when the
+  operator also has a part that changes it (Sx + Sz).
 """
+import functools
+
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain
+from dmrgpy import cppext, fermionchain, spinchain
 from dmrgpy.kpmdmrg import dynamical_correlator_from_moments
 
 V3 = pytest.mark.skipif(
@@ -58,3 +62,63 @@ def test_extrapolated_moments_keep_the_width_of_the_line(version, mode, T,
     *out, delta = c.get_dynamical_correlator_moments(**kw)
     y = dynamical_correlator_from_moments(*out, ES, delta=delta, **LORENTZ)[1]
     assert np.max(np.abs(y - ref)) < 0.05*np.max(ref)
+
+
+# ---------------------- an operator with a neutral and a charged part, on ED
+
+def _spins(loss=0., n=4):
+    """(chain in the sector Sz=0, H, [Sx, Sy, Sz] as dense matrices, its
+    lowest state in the sector, its energy)"""
+    s = [np.array([[0, 1], [1, 0]])/2, np.array([[0, -1j], [1j, 0]])/2,
+         np.diag([0.5, -0.5])]
+    S = [[functools.reduce(np.kron, [a if k == i else np.eye(2)
+                                     for k in range(n)]) for i in range(n)]
+         for a in s]
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version="python")
+    h, H = 0.3*c.Sz[0] - 1j*loss*c.Sz[1], 0.3*S[2][0] - 1j*loss*S[2][1]
+    for i in range(n - 1):
+        for x, X in zip((c.Sx, c.Sy, c.Sz), S):
+            h = h + (1. + 0.1*i)*x[i]*x[i + 1]
+            H = H + (1. + 0.1*i)*X[i]@X[i + 1]
+    c.set_hamiltonian(h)
+    c.set_conserved_sector(Sz=0)
+    inside = np.flatnonzero(np.abs(np.diag(sum(S[2]))) < 1e-9)
+    e, v = np.linalg.eig(H[np.ix_(inside, inside)])
+    k = np.argmin(e.real)
+    gs = np.zeros(len(H), dtype=complex)
+    gs[inside] = v[:, k]
+    return c, H, S, gs, e[k]
+
+
+def _density(H, A, B, gs, e0, es, delta):
+    """i(G^R - G^A)/2pi of <gs|A (w + e0 - H)^-1 B|gs>"""
+    def g(z):
+        return gs.conj()@A@np.linalg.solve((z + e0)*np.eye(len(H)) - H, B@gs)
+    return np.array([0.5j/np.pi*(g(w + 1j*delta) - g(w - 1j*delta))
+                     for w in es])
+
+
+def test_moments_of_an_operator_with_a_neutral_part_in_a_sector():
+    """The moments of (Sx+Sz, Sx+Sz) are those of dense matrices on the same
+    window. mu_0 = <A B> was the one of Sx alone"""
+    c, H, (X, _, Z), gs, _ = _spins()
+    A, B = X[0] + Z[0], X[1] + Z[1]
+    mus, emin, emax, scale, n, _ = c.get_dynamical_correlator_moments(
+        name=(c.Sx[0] + c.Sz[0], c.Sx[1] + c.Sz[1]), delta=0.3, mode="ED")
+    x = scale*(H - 0.5*(emin + emax)*np.eye(len(H)))
+    v, w, ref = B@gs, x@B@gs, []
+    for _ in range(n):
+        ref.append(gs.conj()@A@v)
+        v, w = w, 2.*x@w - v
+    assert np.max(np.abs(mus - np.array(ref))) < 1e-9
+
+
+def test_lowest_levels_of_an_operator_with_a_neutral_part_with_loss():
+    """submode="EX" of a chain with loss, over every level, is the resolvent"""
+    c, H, (X, _, Z), gs, e0 = _spins(loss=0.2)
+    es = np.linspace(-1., 4., 41)
+    ref = _density(H, X[0] + Z[0], X[1] + Z[1], gs, e0, es, 0.2)
+    y = c.get_dynamical_correlator(
+        name=(c.Sx[0] + c.Sz[0], c.Sx[1] + c.Sz[1]), es=es, delta=0.2,
+        mode="ED", submode="EX", nex=16)[1]
+    assert np.max(np.abs(y - ref)) < 1e-9

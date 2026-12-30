@@ -8533,3 +8533,9 @@ These raised and answer now.
   `get_spin_spectral_function` at T > 0 and with `manifold=True` on DMRG. A call with
   `hodc_eta=`, and the other kernels, give the same numbers as before. The `delta` that
   `get_dynamical_correlator_moments` returns is now the one of the call.
+- `get_dynamical_correlator_moments(mode="ED")` in a conserved sector, for a pair with one
+  part that keeps the charge and one that changes it, such as Sx + Sz at fixed Sz, has both
+  parts. The part that keeps the charge was missing: mu_0 was 0.075 for 0.130 on a chain
+  of spins 1/2 and 1. DMRG had it, and the curve of `get_dynamical_correlator` too.
+- `submode="EX"` of a non-Hermitian chain on `mode="ED"`, for such a pair, was 0.24 to 1.5
+  of the peak off for the same reason. It agrees with the resolvent now.
