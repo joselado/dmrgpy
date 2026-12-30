@@ -8534,3 +8534,10 @@ These raised and answer now.
   the evolution. A shift far below the ground-state energy gave a wrong state with no
   message: 2 below it, on 8 Heisenberg spins at tau = 30 and `cutoff=1e-8`, the energy ended 4.6 too high.
   The numbers do not change. The default `shift="ground"` had this check already.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` with the default
+  `shift="ground"` are right in the middle of the evolution too. For a start with a small
+  overlap with the ground state the steps were too long at the times where the energy falls.
+  <H> was 0.78 off at one time for 8 spins, 1.7 for 40, and by the time-step error alone up
+  to 0.4 per site for 100, with no warning. The end was right. It is below 3e-3 now for the
+  first two, which is the truncation. A start with a large overlap gives the same numbers.
+- They warn when the steps are too long, as with `order=2` at the default `nsteps`.

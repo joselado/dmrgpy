@@ -5799,7 +5799,19 @@ that the state shows, $l=\max(E_0,\langle H\rangle-\tau|d\langle
 H\rangle/d\tau|)$, so a start in another charge sector goes to the lowest
 level of its sector (`imaginarytime._GroundShift`). With
 $d\tau(l-E_0)\le1/4$ the step is the plain one at $E_0$. Above it the shift
-is $l$, in substeps with $d\tau(l-E_0)\le\min(1,4/n_{steps})$. When the
+is $l$, in substeps with $d\tau(l-E_0)\le\min(1,4/n_{steps})$. In both cases
+the substeps also have $d\tau(\langle H\rangle-s)\le(p/4)\min(1,4/n_{steps})$
+at order $p$. The reason for this is that $l$ falls to $E_0$ as soon as $\langle
+H\rangle$ moves, while the state is still far above. A start with an overlap $a$
+with the ground state falls at a time of about $\log(1/a)$ over the gap, where
+the steps of the grid are long, and one step at $E_0$ then has $z$ of 5 to 9,
+where the factor is not $e^{-z}$. The middle of the run was wrong by up to 0.4 per
+site for 20 to 100 free spins, and the end was right. The number of these
+substeps is about $4/p$ times $\log(1/a)$. At the end of the run
+`_GroundShift._step_error` sums the errors of the exponents of all steps, at
+$\langle H\rangle$ against the lowest level, turns them into an error of $\langle
+H\rangle$ with $d\langle H\rangle/d\tau=-2\,{\rm Var}(H)$, and warns above
+one percent of the range that $\langle H\rangle$ goes through. When the
 energy stands still while the ground state would have grown by $e^{14}$
 (`GROUND_GAIN`), the step is $1/p_k(z)$ in `ceil(16/(order*nsteps))`
 substeps, with $p_k$ the Taylor polynomial of $e^z$ of the even order $k$.

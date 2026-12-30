@@ -293,8 +293,7 @@ Left open on 2026-12-23, by part of the code:
   doublet, the up-down spectral function is that of one state of the doublet.
   *Time*: a start given by the caller has a truncation error of its own, which a loss
   amplifies (4.3e-2 on bosons at g = 3); a growth of e^50 is 0.48 off, warned, and a run
-  inside the sector would probably cure it; one point in the middle of an imaginary-time run
-  is 0.78 off, a step error with no warning (`nsteps` cures it).
+  inside the sector would probably cure it.
   *Infinite chains*: VUMPS on one site finds a period of two sites and not of three or four
   (warned, but the text advises two cells); v3 and `"python"` keep different states of the
   gapless Heisenberg chain on one site; the excitations of the Majumdar-Ghosh chain differ

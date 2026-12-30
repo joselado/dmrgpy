@@ -185,6 +185,12 @@ below.
   (`test_audit_2026_12_23_hunt5b.py::test_a_late_turn_does_not_bring_back_the_ground_state`).
   The ED reference drops the levels that the start holds only at rounding
   (`::test_ed_imaginary_time_keeps_an_excited_eigenstate`).
+- A step of `imaginarytime._GroundShift` is split where dtau (<H>-s) is above
+  order/4 (`_steps`), and `_step_error` warns about what is left. Do NOT judge the
+  length of a step by the level l alone, which is at E0 already while <H> falls: a
+  start with a small overlap was up to 0.4 per site off in the middle of the run,
+  with a right end and no warning
+  (`test_audit_2026_12_30_time.py::test_free_spins_at_every_imaginary_time`).
 - The damped steps of `imaginarytime._GroundShift` are 16/order per panel at
   any `nsteps`, on a line of their own (`begins`, `line`). Do NOT let them
   follow `nsteps`: each one can multiply the rounding on the ground state by

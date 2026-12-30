@@ -47,7 +47,13 @@ at E0 for a start that holds the ground state. In terms of z = dtau (E-s),
 a step does one of three things.
 
 - dtau (l-E0) <= 1/4: the rule above with s = E0. This is every step of a
-  start that reaches the ground state in the usual way.
+  start that reaches the ground state in the usual way. A start with a small
+  overlap falls to E0 late, when the steps are long: l is at E0 already while
+  <H> is still far above it, at z = dtau (<H>-E0) of 5 and more, where R(z) is
+  not e^{-z} any more. So a step is split into substeps with
+  dtau (<H>-s) <= order/4 (here and in the next case). In all they are about
+  4/order times the logarithm of that overlap, whatever the length of the
+  chain. finish() estimates the error that is left (_step_error) and warns.
 - Otherwise s = l, in substeps with dtau (l-E0) <= min(1, 4/nsteps). E1
   sits at z = 0 and E0 at -1 <= z < 0, away from the pole at z = -2, so
   both levels get e^{-z}, up to 10% in the exponent at z = -1 and
@@ -172,6 +178,26 @@ SECTOR_TAIL = 1e-3
 # the rise of <H> above its minimum, in units of the range of H, above which
 # a run warns: the exact evolution only lowers <H>
 RISE_TOL = 1e-6
+# the error of <H> from the length of the steps, in units of the range that <H>
+# goes through, above which a run warns (_GroundShift._step_error). For free
+# spins and two levels the estimate is within a factor of about 10 of the error
+# where that is above 1e-3; on the damped line, from a state on three levels, it
+# is up to 100 times larger, seldom smaller, so it warns later there
+STEP_TOL, DAMPED_TOL = 0.01, 0.03
+
+
+def _exponent_error(z, order, damped=False):
+    """log|R(z)| + z of an array z, the error of the exponent of one step on
+    the levels at z = dtau (E-s): R is the factor of step_factors or, with
+    damped, of damped_step. A level that a step sends through zero counts as
+    100"""
+    z = np.asarray(z, dtype=float)
+    if damped: # np.polyval takes the highest power first
+        p = np.polyval([1./factorial(j) for j in range(order, -1, -1)], z)
+        return z - np.log(p)
+    R = np.prod([(1. - b*z)/(1. + b*z) for b in step_factors(1., order)],
+                axis=0).real
+    return np.where(R > 0., z + np.log(np.maximum(R, 1e-300)), 100.)
 
 
 def damped_step(dtau, order, shift, scale):
@@ -207,6 +233,9 @@ class _GroundShift():
         # the largest dtau (l-E0) of one substep. It falls as 1/nsteps, as
         # the steps themselves, so that the error stays of order 2
         self.umax = min(1., 4./self.nsteps)
+        # and the largest dtau (<H>-s), where the error of the exponent is
+        # 2e-5 at order 8, 1e-3 at order 4 and 1e-2 at order 2
+        self.zmax = 0.25*order*self.umax
         self.low = e0       # l, the lowest level the state shows
         self.tau = 0.
         self.gain = 0.      # the growth of the ground state, an exponent
@@ -216,6 +245,9 @@ class _GroundShift():
         self.end = 0.       # the last time of the grid
         self.warned = False
         self.rise = 0.      # the largest rise of <H> above its minimum
+        # (dtau, number, shift, <H> before, <H> after) of the substeps of each
+        # call of advance, before and on the damped line
+        self.made, self.damped = [], []
 
     def start(self, energy):
         """<H> of the start"""
@@ -236,18 +268,23 @@ class _GroundShift():
             u = left*(self.low - self.e0)
             room = max(self.most - self.gain, STOOD_GAIN) + 0.01
             part = left*room/u if room < u else left
-            for betas, s in self._steps(part): psi = step(psi, betas, s)
+            steps, before = self._steps(part), self.energy
+            for betas, s in steps: psi = step(psi, betas, s)
             self._measured(energy(psi), part, low)
+            self.made.append((part/len(steps), len(steps), steps[0][1],
+                              before, self.energy))
             left -= part
             if left <= 1e-9*dtau: return psi
             if not self.empty and self._fell(low): self.low = low
         # the damped line, 16/order steps per panel whatever nsteps is
         h = dtau*self.nsteps*self.order/16.
         while self.end - self.tau >= (1. - 1e-9)*h:
-            self.low = self._damped_shift(h)
+            self.low, before = self._damped_shift(h), self.energy
+            s0 = self.low
             for betas, s in damped_step(h, self.order, self.low, self.scale):
                 psi = step(psi, betas, s)
             self._measured(energy(psi), h, self.low)
+            self.damped.append((h, 1, s0, before, self.energy))
         self.line = psi
         rest = self.end - self.tau
         if rest <= 1e-9*h: return psi
@@ -260,10 +297,11 @@ class _GroundShift():
         """The (betas, shift) of a step while the state may hold the ground
         state"""
         u = dtau*(self.low - self.e0)
-        if u <= 0.25:
-            return [(step_factors(dtau, self.order), self.e0)]
-        m = int(np.ceil(u/self.umax - 1e-9))
-        return [(step_factors(dtau/m, self.order), self.low)]*max(m, 1)
+        s, m = (self.e0, 1.) if u <= 0.25 else (self.low, u/self.umax)
+        # while <H> falls, l is at E0 already and the state still far above
+        m = max(m, dtau*(self.energy - s)/self.zmax)
+        m = max(int(np.ceil(m - 1e-9)), 1)
+        return [(step_factors(dtau/m, self.order), s)]*m
 
     def _damped_shift(self, dtau):
         """The shift of a damped step. p_k(-z) = p_k(z') at about z = z' + 2:
@@ -297,10 +335,46 @@ class _GroundShift():
         if self.empty: self._check()
         self.low = max(self.e0, energy - drop)
 
+    def _step_error(self, made, lowest, damped):
+        """The largest error of <H> from the length of the steps made. The
+        ratio of the weights of a level at <H> and of the lowest one is off by
+        twice the difference of the errors of their exponents, summed over the
+        steps so far. d<H>/dtau is minus twice the variance of H, which turns
+        this into the error of <H>"""
+        levels = np.array([x[3] for x in made])
+        above = levels - lowest
+        slip, off = np.zeros(len(made)), 0.
+        for k, (h, m, s, before, after) in enumerate(made):
+            slip += m*(_exponent_error(h*(levels - s), self.order, damped)
+                       - _exponent_error(h*(lowest - s), self.order, damped))
+            if above[k] <= 1e-6*np.max(above): continue
+            rate = max(0., before - after)/(h*m)
+            off = max(off, min(above[k], abs(slip[k])*rate/above[k]))
+        return off
+
     def finish(self, maxm, stacklevel=4):
-        """The check of the whole run: warns when <H> rose"""
-        if self.rise <= RISE_TOL*self.scale: return
+        """The checks of the whole run: warns when the steps were too long,
+        and when <H> rose"""
         import warnings
+        for made, lowest, damped in ((self.made, self.e0, False),
+                                     (self.damped, self.lowest, True)):
+            if not made: continue
+            off = self._step_error(made, lowest, damped)
+            span = self.made[0][3] - lowest # what <H> goes through in all
+            if off <= max((DAMPED_TOL if damped else STEP_TOL)*span,
+                          RISE_TOL*self.scale): continue
+            cure = ("The start holds no ground state, and these long steps "
+                    "keep it out. A conserved sector whose ground state is "
+                    "the lowest level of the start, where there is one, needs "
+                    "none of them"
+                    if damped else "Raise nsteps (now %d) or order (now %d)"
+                    % (self.nsteps, self.order))
+            warnings.warn("evolve_imaginary_time: the steps are too long for "
+                    "the times where <H> falls, with an error of <H> of about "
+                    "%.1e there. The states at much longer times are not "
+                    "affected. %s" % (off, cure), RuntimeWarning,
+                    stacklevel=stacklevel)
+        if self.rise <= RISE_TOL*self.scale: return
         warnings.warn("evolve_imaginary_time: <H> rose by %.1e above its "
                 "minimum along the evolution, which the exact evolution never "
                 "does. This is the size of the error in the energy at least: "
