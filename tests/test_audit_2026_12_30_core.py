@@ -47,3 +47,13 @@ def test_levels_in_a_span_under_a_large_penalty(version):
         assert np.asarray(es)/u == pytest.approx(exact, abs=1e-5)
         assert [np.real(v.aMb(H0, v)) for v in vs] == pytest.approx(
             exact, abs=1e-5)
+
+
+def test_chain_that_changed_backend_pickles():
+    """The key of the Hamiltonian sent held the session of v3"""
+    if not cppext.available(3): pytest.skip("the v3 extension is not compiled")
+    s = _heisenberg(3)
+    s.gs_energy()
+    s.setup_python()
+    assert pickle.loads(pickle.dumps(s)).gs_energy() == pytest.approx(
+        s.gs_energy(mode="ED"), abs=1e-8)

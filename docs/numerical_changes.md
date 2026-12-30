@@ -8533,3 +8533,4 @@ These raised and answer now.
   6 on v3 for 8 fermions at 1e4 (H0 + 1e6 (N-3)^2). The two sizes are what matters, since
   the rounding of the penalty has to be above 1e-6. Other Hamiltonians give the same
   numbers.
+- A chain that goes from v3 to `"python"` pickles before its next solve. It raised TypeError.

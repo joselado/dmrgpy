@@ -106,6 +106,9 @@ below.
   state of its `mode="ED"` calls only
   (`test_a_state_set_on_an_ed_chain_is_measured`,
   `test_audit_2026_12_25_state.py::test_a_state_of_the_other_solver_is_refused`).
+- `_reset_dmrg_state` (a change of backend) drops every cache that holds the old
+  session, the key of the H sent too: a session of v3 does not pickle
+  (`test_audit_2026_12_30_core.py::test_chain_that_changed_backend_pickles`).
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
 - The sparse levels of ED are complete only after the proof round of
