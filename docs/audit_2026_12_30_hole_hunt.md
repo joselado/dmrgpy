@@ -67,3 +67,51 @@ severity **medium**, silent, CONFIRMED
 **Where**: `infinitechain.py::_sites_with`, read by `get_structure_factor`, `get_string_correlator`, `get_counting_statistics` and `td_dynamical_correlator`
 
 **Measured**: S(q) of "Sx" of an electron and a spin in a singlet was 1/4 at every q, for 0, 0.0758 and 0.5. "N" of a spinless and a spinful site left out the spinful one.
+
+## Time evolution
+
+### 7. A point in the middle of an imaginary-time run is 0.78 off, with no warning
+
+severity **high**, silent, CONFIRMED (left open on 2026-12-28)
+
+**Status**: FIXED (18aa309e), NUMBERS CHANGE. `test_audit_2026_12_30_time.py`. A start without the ground state is warned and not cured.
+
+**Where**: `imaginarytime.py::_GroundShift`
+
+**Measured**: 8 spins with an amplitude of 0.01 on the ground state, tau = 32: 0.78 off at tau = 5, now 1.6e-5. 40 spins: 1.7, now 2.4e-3. The end of the run was right.
+
+**Mechanism**: the shift goes to E0 once the energy moves, and the next long step is taken while dtau (<H>-E0) is still 5 to 9, where the rational factor is not the exponential. Such a step is split now.
+
+### 8. A given `shift` far below E0 gives a wrong state in imaginary time
+
+severity **medium**, silent, CONFIRMED (found by a failure of the full suite)
+
+**Status**: WARNED (ba73609a). `test_imaginary_time_implicit.py::test_state_and_running_shift`.
+
+**Measured**: 8 spins, tau = 30, cutoff 1e-8, 2 below E0: the energy 4.6 too high. The warning came in 8 of 8 wrong runs and in 0 of 24 right ones.
+
+### 9. The truncation error of a start given by the caller grows under a loss
+
+severity **medium**, silent, CONFIRMED (left open on 2026-12-28)
+
+**Status**: FIXED (f848c3fe, c03d9115), NUMBERS CHANGE. `test_audit_2026_12_30_time.py`.
+
+**Measured**: 4 bosons at g = 2 from `get_gs()`: 0.12 off with `converged: True`, now 7.6e-7.
+
+### 10. `"python"` in a sector, with a loss that vanishes in it, leaves the sector
+
+severity **high**, silent, CONFIRMED
+
+**Status**: FIXED (c03d9115), NUMBERS CHANGE. `test_audit_2026_12_30_time.py`.
+
+**Measured**: a loss -3i S^z at S^z = 0: 0.44 off, `submode="TD"` 3 percent off, `"TDZ"` divergent. Now 5e-11. v3 was right.
+
+**Mechanism**: the states are dense there. The rounding outside of the sector grows with the loss, and the test of a Hermitian H looks inside the sector only.
+
+### 11. `TDVP_GSE` on `julia_live` from a product state
+
+severity **medium**, silent but for `info=True`, CONFIRMED (left open on 2026-12-28)
+
+**Status**: FIXED (c5afe58c), NUMBERS CHANGE. `test_audit_2026_12_30_julia.py`.
+
+**Measured**: three Hubbard sites, 1.6e-2 off, now 8e-14.

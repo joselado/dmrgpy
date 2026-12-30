@@ -8536,6 +8536,22 @@ These raised and answer now.
   the evolution. A shift far below the ground-state energy gave a wrong state with no
   message: 2 below it, on 8 Heisenberg spins at tau = 30 and `cutoff=1e-8`, the energy ended 4.6 too high.
   The numbers do not change. The default `shift="ground"` had this check already.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` with the default
+  `shift="ground"` are right in the middle of the evolution too. For a start with a small
+  overlap with the ground state the steps were too long at the times where the energy falls.
+  <H> was 0.78 off at one time for 8 spins, 1.7 for 40, and by the time-step error alone up
+  to 0.4 per site for 100, with no warning. The end was right. It is below 3e-3 now for the
+  first two, which is the truncation. A start with a large overlap gives the same numbers.
+- They warn when the steps are too long, as with `order=2` at the default `nsteps`.
+- `evolve_and_measure(wf=...)` under a non-Hermitian h computes the start again at a smaller
+  cutoff when `wf` is the ground state of the chain, as it did without `wf`. The averages were
+  up to 0.12 off for four bosons with a loss, with `converged=True`. For another state, and in
+  `exponential` and `evolve_WF`, the growth of the error of the start is measured by one more
+  run, goes into `truncation_error`, and warns. The cure is a start computed at a smaller `cutoff`.
+- Real-time evolution, `submode="TD"` and `"TDZ"` on `itensor_version="python"` in a conserved
+  sector are right when H has a loss that vanishes in the sector, as -i Sz at Sz=0. The rounding
+  outside of the sector grew: an average was 0.44 off at t=5 with no warning, `"TD"` was 3 percent off,
+  and `"TDZ"` diverged. v3 was right.
 
 ### Spectra
 

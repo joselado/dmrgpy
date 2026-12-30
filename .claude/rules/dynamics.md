@@ -152,6 +152,21 @@ below.
   do the same (`mpsalgebra.exponentials_with_loss`,
   `test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`,
   `::test_exponential_under_a_loss`, `::test_several_times_under_a_loss`).
+- A start given with `wf=` is truncated too, and no lower cutoff of the run brings
+  back what it dropped. When it is the ground state of the chain, a better one is
+  computed (`timedependent._is_ground_state`). Another one is evolved once more with
+  a small noise (`_noisy`), and the growth of its distance times what the truncation
+  took (`_start_error`) goes into `truncation_error`. Do NOT take the growth of the
+  loss for this, a bound that is 1e3 times too large and more, and do NOT count a
+  start whose error does not grow: with full bonds it is 1e-3 and the run is right
+  for it (`test_audit_2026_12_30_time.py::test_a_given_start_under_a_loss`,
+  `::test_a_start_with_full_bonds_under_a_weak_loss`).
+- The states of `"python"` in a sector are dense, and rounding takes them out of it. A
+  loss that vanishes in the sector amplifies that part, so the evolution, TD and TDZ
+  project the state at each step (`timedependent._sector_keeper`). `is_hermitian(h)` in
+  a sector speaks of the sector only, so do NOT take it for the proof that nothing
+  grows (`::test_a_loss_outside_of_the_sector`,
+  `::test_a_spectrum_with_a_loss_outside_of_the_sector`).
 - That growth is counted inside of the charge sector of the state where h
   conserves a charge and the loss is a sum over the sites
   (`timedependent._largest_in_sector`), so the same loss on every site repeats
