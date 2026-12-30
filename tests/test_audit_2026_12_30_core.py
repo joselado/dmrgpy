@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, groundstate, spinchain
+from dmrgpy import cppext, fermionchain, spinchain
 
 V3 = pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="the v3 extension is not compiled"))
@@ -95,3 +95,27 @@ def test_levels_from_an_eigenstate_set_by_hand(version):
         es = s.get_excited(n=3)
     assert not any("on a copy of the chain" in str(m.message) for m in seen)
     assert np.sort(es) == pytest.approx(exact, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", [V3, "python"])
+def test_cbe_ground_state_that_maxm_truncates_warns(version):
+    """Free fermions: CBE kept no record of its sweeps, so a ground state cut
+    by maxm came with no warning"""
+    L = 16
+    h = sum(t*(np.eye(L, k=d) + np.eye(L, k=-d))
+            for d, t in ((1, -1.), (2, 0.7), (4, 0.5))) + 0.1*np.eye(L)
+    e = np.linalg.eigvalsh(h)
+    exact = e[e < 0].sum()
+    for maxm, cut in ((10, True), (100, False)):
+        s = fermionchain.Fermionic_Chain(L, itensor_version=version)
+        s.set_hamiltonian(sum(h[i, j]*s.Cdag[i]*s.C[j] for i in range(L)
+                              for j in range(L) if h[i, j] != 0))
+        s.dmrg_method, s.maxm = "CBE", maxm
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            error = s.gs_energy() - exact
+        c = s.gs_certificate
+        warned = any("maxm" in str(m.message) for m in seen)
+        assert warned == cut and c["truncated"] == cut
+        if cut: assert error/10 < c["error"] < 10*error
+        else: assert error < 1e-8 and c["converged"]

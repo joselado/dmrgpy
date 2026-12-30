@@ -441,13 +441,26 @@ struct SweepParams
 // center on site 1 and Renv valid for it, and leaves the same way.
 // Lenv[i] is the environment through site i, Renv[i] the one from site
 // i; Lenv[0] and Renv[n+1] are null. Returns the last local eigenvalue.
+// row, when given, gets the entry of this sweep in the record of the solve,
+// {last, lowest and highest local eigenvalue, largest truncation error,
+// maxdim}, the columns of Chain::gs_sweep_record().
 inline double
 cbe_sweep(MPS& psi, MPO const& H, std::vector<ITensor>& Lenv,
           std::vector<ITensor>& Renv, SweepParams const& p, double delta,
-          bool shrewd)
+          bool shrewd, std::vector<double>* row = nullptr)
     {
     int n = length(psi);
     double energy = 0;
+    auto note = [&](double e, double te)
+        {
+        if (!row) return;
+        auto& r = *row;
+        if (r.empty()) r = {e,e,e,te,(double)p.maxdim};
+        r[0] = e;
+        r[1] = std::min(r[1],e);
+        r[2] = std::max(r[2],e);
+        r[3] = std::max(r[3],te);
+        };
     auto args = Args("Cutoff",p.cutoff,"MaxDim",p.maxdim);
     for (int i=1;i<n;i++)
         {
@@ -458,7 +471,8 @@ cbe_sweep(MPS& psi, MPO const& H, std::vector<ITensor>& Lenv,
         ITensor U = (i>1) ? ITensor(leftLinkIndex(psi,i),siteIndex(psi,i))
                           : ITensor(siteIndex(psi,i));
         ITensor S, V;
-        svd(phi,U,S,V,args);
+        auto spec = svd(phi,U,S,V,args);
+        note(energy,spec.truncerr());
         psi.ref(i) = U;
         psi.ref(i+1) = (S*V)*psi(i+1);
         Lenv[i] = extend(Lenv[i-1],psi(i),H(i));
@@ -470,7 +484,8 @@ cbe_sweep(MPS& psi, MPO const& H, std::vector<ITensor>& Lenv,
         auto phi = psi(i);
         energy = local_ground_state(L1,H(i),Renv[i+1],phi,p.niter,p.noise,p.precondition,p.turn);
         ITensor U(leftLinkIndex(psi,i)), S, V;
-        svd(phi,U,S,V,args);
+        auto spec = svd(phi,U,S,V,args);
+        note(energy,spec.truncerr());
         psi.ref(i) = V;
         psi.ref(i-1) = psi(i-1)*(U*S);
         Renv[i] = extend(Renv[i+1],psi(i),H(i));
@@ -497,10 +512,11 @@ left_environments(MPS const& psi, MPO const& H, std::vector<ITensor>& Lenv)
 // Ground-state DMRG with one-site updates and controlled bond expansion,
 // cbe.py's dmrg_cbe(). The noise goes into the first sweep only (it is
 // passed in only for a fresh start). Mutates psi and returns the last
-// local eigenvalue.
+// local eigenvalue. record, when given, gets one row per sweep (cbe_sweep).
 inline double
 dmrg_cbe(MPS& psi, MPO const& H, std::vector<SweepParams> const& sweeps,
-         double delta, bool shrewd, bool quiet)
+         double delta, bool shrewd, bool quiet,
+         std::vector<std::vector<double>>* record = nullptr)
     {
     int n = length(psi);
     psi.position(1);
@@ -510,7 +526,9 @@ dmrg_cbe(MPS& psi, MPO const& H, std::vector<SweepParams> const& sweeps,
     double energy = 0;
     for (size_t sw=0;sw<sweeps.size();sw++)
         {
-        energy = cbe_sweep(psi,H,Lenv,Renv,sweeps[sw],delta,shrewd);
+        std::vector<double> row;
+        energy = cbe_sweep(psi,H,Lenv,Renv,sweeps[sw],delta,shrewd,&row);
+        if (record && !row.empty()) record->push_back(row);
         if (!quiet) printfln("CBE sweep %d: energy = %.14f, maxdim = %d",
                              (int)sw+1,energy,maxLinkDim(psi));
         }

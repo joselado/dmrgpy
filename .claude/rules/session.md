@@ -231,6 +231,11 @@ below.
   minima silent, since the estimate can be 30 times too small there. `"converged"` in the
   certificate speaks of the sweeps only, `"truncated"` of this one
   (`test_gs_convergence_check.py::test_a_state_that_maxm_truncates_warns`).
+- A CBE solve on v3 and `"python"` keeps the record of its one-site solves and is judged
+  the same way, with the spread taken `CBE_SPREAD` = 3 times, since its cuts are
+  smaller. Do NOT write the energy of the sweep into the lowest and highest ones of a
+  record: the check then passes every state
+  (`test_audit_2026_12_30_core.py::test_cbe_ground_state_that_maxm_truncates_warns`).
 - Under a large penalty P (sum_i a_i O_i - m)^2 a solve that the sweep check
   passes is also judged in the units of the other terms
   (`groundstate.penalty_certificate`, `"penalty"` in the certificate): by the

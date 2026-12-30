@@ -268,7 +268,8 @@ def expand_right_isometry(L, Wl, Wr, R, C, B, dtilde, dpre,
 
 def svd(T, left_inds, cutoff=0.0, maxdim=None):
     """svd.svd's split and truncation rule (U, S, V), without its bond
-    padding, through svd.py's _svd_truncated.
+    padding, through svd.py's _svd_truncated, and the normalized weight that
+    the truncation drops.
 
     The expansion projects on the complement of U's columns, 1 - U U^dag,
     which is a projector only when U is an isometry to roundoff. The Gram
@@ -284,14 +285,14 @@ def svd(T, left_inds, cutoff=0.0, maxdim=None):
     ldim = int(np.prod([ix.dim for ix in left_inds])) if left_inds else 1
     rdim = int(np.prod([ix.dim for ix in right_inds])) if right_inds else 1
     mat = T.transpose_to(left_inds + right_inds).reshape(ldim, rdim)
-    U, S, _, Vh, keep, _ = _svd_truncated(mat, cutoff, maxdim, 1)
+    U, S, _, Vh, keep, dropped = _svd_truncated(mat, cutoff, maxdim, 1)
     bu, bv = Index(keep, tags="Link"), Index(keep, tags="Link")
     Ut = ITensor(left_inds + [bu], U[:, :keep].reshape(
         tuple(ix.dim for ix in left_inds) + (keep,)))
     Vt = ITensor([bv] + right_inds, Vh[:keep].reshape(
         (keep,) + tuple(ix.dim for ix in right_inds)))
     St = ITensor((bu, bv), xp.diag(S[:keep].astype(complex)))
-    return Ut, St, Vt, None
+    return Ut, St, Vt, float(dropped)
 
 def _site(psi, i):
     return next(ind for ind in psi.A(i).inds if ind.hastags("Site"))
@@ -471,14 +472,15 @@ def _local_ground_state_one_site(L, Lbra, R, Rbra, H, psi, i, niter, noise,
 
 def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
                delta, expand, selection, penalty=None, pleft=None,
-               pright=None, bases=None):
+               pright=None, bases=None, record=None):
     """One left-to-right then right-to-left CBE sweep. psi enters with its
     center on site 1 and right_env valid for it; it leaves the same way,
     with right_env rebuilt. Returns the last local eigenvalue. penalty is
     the charge penalty MPO H contains (dmrg_cbe), and pleft/pright are its
     environments, kept and rebuilt exactly where left_env/right_env are.
     The bond expansion uses the full H. bases is the dmrg._LargeTermBases of
-    H, or None (always None with a penalty MPO)."""
+    H, or None (always None with a penalty MPO). record, when a list, gets the
+    (energy, truncerr) pair of every local solve, in order."""
     n = psi.length()
     energy = None
     for i in range(1, n):
@@ -499,8 +501,10 @@ def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
         energy, theta = _local_ground_state_one_site(L, Lbra, R1, R1bra, H,
                                                      psi, i, niter, noise, pen)
         ll = _link_at(psi, i, i - 1)
-        U, S, V, _ = svd(theta, ([ll] if ll is not None else []) + [_site(psi, i)],
-                         cutoff=cutoff, maxdim=maxdim)
+        U, S, V, dropped = svd(theta, ([ll] if ll is not None else [])
+                               + [_site(psi, i)], cutoff=cutoff, maxdim=maxdim)
+        if record is not None:
+            record.append((energy, dropped))
         psi.set_A(i, U)
         psi.set_A(i + 1, (S * V) * psi.A(i + 1))
         psi.center = i + 1
@@ -528,7 +532,9 @@ def _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff, niter, noise,
         energy, theta = _local_ground_state_one_site(L1, L1bra, R, Rbra, H,
                                                      psi, i, niter, noise, pen)
         ll = _link_at(psi, i, i - 1)
-        U, S, V, _ = svd(theta, [ll], cutoff=cutoff, maxdim=maxdim)
+        U, S, V, dropped = svd(theta, [ll], cutoff=cutoff, maxdim=maxdim)
+        if record is not None:
+            record.append((energy, dropped))
         psi.set_A(i, V)
         psi.set_A(i - 1, psi.A(i - 1) * (U * S))
         psi.center = i - 1
@@ -558,8 +564,8 @@ def dmrg_cbe(psi, H, sweeps, delta=0.1, quiet=True, noisy_start=True,
     taken out of the Davidson stop scale of the one-site solves, which
     otherwise stop on the scale of the penalty. The bond expansion still
     uses the full H. None, outside a sector, changes nothing. record, when
-    a list, gets one entry per sweep as in dmrg.dmrg(), with only the
-    sweep's energy (emin and emax are that energy, truncerr is nan)."""
+    a list, gets one entry per sweep as in dmrg.dmrg(), read off the one-site
+    solves in their expanded bonds."""
     from .tdvp import _gauge_center
     if selection not in SELECTIONS:
         raise ValueError("dmrg_cbe: unknown selection %r, expected one of %r"
@@ -577,14 +583,13 @@ def dmrg_cbe(psi, H, sweeps, delta=0.1, quiet=True, noisy_start=True,
     energy = None
     for sweep_i in range(sweeps.nsweep):
         maxdim, cutoff, noise, niter = sweeps.at(sweep_i)
+        solves = [] if record is not None else None
         energy = _cbe_sweep(psi, H, left_env, right_env, maxdim, cutoff,
                             niter, noise if noisy_start and sweep_i == 0 else 0.0,
                             delta, expand, selection, penalty, pleft, pright,
-                            bases)
-        if record is not None:
-            record.append(dict(energy=float(energy), emin=float(energy),
-                               emax=float(energy), truncerr=float("nan"),
-                               maxdim=int(maxdim)))
+                            bases, solves)
+        if solves:
+            record.append(_dmrg.sweep_entry(energy, solves, maxdim))
         if not quiet:
             print("CBE sweep {}: energy = {}".format(sweep_i, energy))
     psi.center = 1

@@ -301,6 +301,12 @@ SWEEP_TOL_FLOOR = 1e-12
 # small, so 1e-5 left 2 of 12 starts of a Kondo chain 2e-4 off silent.
 GS_TRUNCATION_TOL = 3e-6
 TRUNCATION_SITES = 5
+# The same estimate of a CBE solve takes the spread this many times. A local
+# solve of CBE has (1+cbe_delta)*maxm states on a bond, and not all of those of
+# two sites, so a cut costs less there and the spread is smaller: 1.0 to 3.9
+# times at cbe_delta=0.1 on chains of spins, bosons, fermions and electrons,
+# for the same error of the energy.
+CBE_SPREAD = 3.0
 
 
 class TruncatedGroundStateWarning(RuntimeWarning):
@@ -460,6 +466,7 @@ def sweep_certificate(self,record,e0=None):
         cert["converged"] = bool(dE<=cert["tol"]*scale)
         cert["truncation_limits"] = bool(spread>10.0*dE)
         cert["error"] = spread*max(1.0,self.ns/TRUNCATION_SITES)
+        if _sector_method(self)=="CBE": cert["error"] *= CBE_SPREAD
         cert["truncated"] = bool(cert["error"]>GS_TRUNCATION_TOL*scale)
     return cert
 
@@ -678,9 +685,9 @@ def check_gs_convergence(self):
     as gs_certificate, and an unconverged one as _gs_sweeps_unconverged,
     keyed to the state object as NH-DMRG's mark is, so that
     warn_unconverged() repeats the warning on every reuse of that state and
-    set_gs() or a new solve clears it. Only two-site DMRG on
-    "python", v3 and julia_live keeps a sweep record and is checked; on the
-    others the certificate is None."""
+    set_gs() or a new solve clears it. "python" and v3 keep a sweep record
+    with both dmrg_method, julia_live with "TWO_SITE" only, and are checked;
+    on the others the certificate is None."""
     cert = sweep_certificate(self,_session_record(self),e0=self.e0)
     self.gs_certificate = cert
     bad = (cert is not None and (cert["converged"] is False
