@@ -8550,3 +8550,6 @@ These raised and answer now.
   same. The estimate of the error takes the spread three times, since a CBE solve has
   fewer states on a bond than one of two sites. `julia_live` keeps no record with CBE and
   still does not check it.
+  Neither method sees every solve that is stuck in a wrong state: with `cutoff=1e-5`, spins coupled in
+  far pairs ended 0.25 to 0.94 above the ground state in 5 of 5 CBE solves, and 2 said nothing. With
+  the default cutoff three such chains came out right.
