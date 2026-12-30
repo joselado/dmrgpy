@@ -338,7 +338,7 @@ def advance_complex_time_step(self,Hop,wf,dz,do_gse=False):
     elif self.tevol_method=="TDVP_GSE":
         psi = wf.jlmps
         if do_gse:
-            psi = Mainjl.gse_expand(Hop.jlmpo,psi,
+            psi = Mainjl.start_expand(Hop.jlmpo,psi,
                     int(self.tdvp_gse_krylov_order),self.tdvp_gse_cutoff,
                     self.maxm)
         psi = Mainjl.tdvp_step_onesite(Hop.jlmpo,psi,dz,self.cutoff,self.maxm)

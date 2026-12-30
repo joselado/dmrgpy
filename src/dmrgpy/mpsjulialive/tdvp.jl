@@ -203,8 +203,7 @@ end
 # counterpart of pyitensor/gse.py's global_subspace_expand: the order-1
 # Krylov vectors of H minus the energy of psi, which span the same space
 # as those of H and keep the new directions above the cutoff when H holds
-# a large constant. Each is applied at maxdim, not at maxlinkdim(psi)+1 as
-# in gse_expand below. An expansion that changed the state is refused and
+# a large constant. Each is applied at maxdim. An expansion that changed the state is refused and
 # counted, and psi comes back as it was. The projection cutoff of 1e-8
 # keeps the rounding of the Krylov vectors out of the new directions.
 function start_expand(H,psi,order,cutoff,maxdim)
@@ -335,44 +334,14 @@ end
 # of mpscpp3/TDVP/basisextension.h's addBasis() + one-site tdvp and of
 # pyitensor/gse.py's from-scratch port of the same scheme.
 #
-# Nothing here is a port: ITensorMPS.jl already ships the algorithm as
-# `expand(psi, H; alg="global_krylov")` (its own docstring cites the same
-# Yang-White paper), and its `tdvp` takes `nsite=1` directly. So this is
-# only the wiring -- the same "one expansion per step for the first
-# gse_sweeps steps, then plain one-site TDVP" structure the other two
-# backends use (see pyitensor/chain.py's quench_tdvp_gse), with the same
-# measurement/renormalization bookkeeping as quench_tdvp/
-# evolve_and_measure_tdvp above.
+# The expansion is start_expand above, one per step for the first gse_sweeps
+# steps, then plain one-site TDVP, the structure of the other two backends
+# (pyitensor/chain.py's quench_tdvp_gse), with the measurement and the norm
+# of quench_tdvp/evolve_and_measure_tdvp above.
 #
-# One genuine difference from the other backends, deliberately not
-# papered over: they hard-cap the *enlarged* bond dimension at maxm
-# (`bond_maxdim=self.maxm` / `"MaxDim",maxm_`), whereas ITensorMPS's
-# `expand` has no such argument -- what bounds it there is the bond
-# dimension of the Krylov vectors themselves, through `apply_kwargs`.
-# Capping those at maxm (below) is the closest equivalent, and is what
-# keeps a long gse_sweeps run from growing the state without bound; a
-# `truncate!` after the fact would be wrong, since the whole point of the
-# expansion is that the newly added directions carry exactly zero weight
-# in the current state and would therefore be the first thing any
-# truncation discarded.
-
-function gse_expand(H, psi, krylov_order, gse_cutoff, maxdim)
-	# Same input sanitization as tdvp_step (see its own comment): psi may
-	# arrive with a stale Link prime from an MPO application, which the
-	# environment bookkeeping inside expand()/apply() can't handle either.
-	psi = noprime(copy(psi), "Link")
-	orthogonalize!(psi, 1)
-	# krylov_order is the dimension of the Krylov space {psi, H psi, ...,
-	# H^(order-1) psi}, as in pyitensor/gse.py and v3's addBasis, so
-	# order-1 vectors are added; expand's krylovdim counts the added
-	# vectors H psi ... H^krylovdim psi. Until 2026-11-15 it was handed the
-	# order itself, one vector more than the other backends at the same
-	# setting.
-	krylov_order <= 1 && return psi
-	return expand(psi, H; alg = "global_krylov", krylovdim = krylov_order - 1,
-		cutoff = gse_cutoff,
-		apply_kwargs = (; maxdim = min(maxlinkdim(psi) + 1, maxdim)))
-end
+# Do NOT go back to ITensorMPS's expand(psi, H; alg="global_krylov") with
+# the Krylov vectors at maxlinkdim(psi)+1: from a product state that is a
+# bond of 2, and the directions it drops never come back (2026-12-30).
 
 
 function tdvp_step_onesite(H, psi, dt, cutoff, maxdim; herm = nothing)
@@ -403,7 +372,7 @@ function evolve_and_measure_tdvp_gse(Hmpo, Aop, wf, nt, dt, cutoff, maxdim,
 		# the C++/pyitensor/ED copies of this loop.
 		push!(correlator, inner(psi', Aop, psi))
 		if it <= gse_sweeps
-			psi = gse_expand(Hmpo, psi, krylov_order, gse_cutoff, maxdim)
+			psi = start_expand(Hmpo, psi, krylov_order, gse_cutoff, maxdim)
 		end
 		psi = tdvp_step_onesite(Hmpo, psi, dt, cutoff, maxdim; herm = herm)
 		psi = psi * (norm0 / norm(psi))
@@ -425,7 +394,7 @@ function quench_tdvp_gse(Hshiftmpo, A1mpo, A2mpo, wf0, nt, dt, cutoff, maxdim,
 		# the C++/pyitensor/ED copies of this loop.
 		push!(correlator, inner(psi2, psi1))
 		if it <= gse_sweeps
-			psi1 = gse_expand(Hshiftmpo, psi1, krylov_order, gse_cutoff, maxdim)
+			psi1 = start_expand(Hshiftmpo, psi1, krylov_order, gse_cutoff, maxdim)
 		end
 		psi1 = tdvp_step_onesite(Hshiftmpo, psi1, dt, cutoff, maxdim; herm = herm)
 		# quench_tdvp_gse *does* renormalize, matching pyitensor's own

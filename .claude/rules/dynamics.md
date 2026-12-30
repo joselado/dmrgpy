@@ -69,6 +69,7 @@ paths:
   - "src/dmrgpy/dynamicstk/groundlevel.py"
   - "tests/test_audit_2026_12_25_review_two.py"
   - "tests/test_audit_2026_12_25_nreaders.py"
+  - "tests/test_audit_2026_12_30_spectra.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -151,6 +152,21 @@ below.
   do the same (`mpsalgebra.exponentials_with_loss`,
   `test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`,
   `::test_exponential_under_a_loss`, `::test_several_times_under_a_loss`).
+- A start given with `wf=` is truncated too, and no lower cutoff of the run brings
+  back what it dropped. When it is the ground state of the chain, a better one is
+  computed (`timedependent._is_ground_state`). Another one is evolved once more with
+  a small noise (`_noisy`), and the growth of its distance times what the truncation
+  took (`_start_error`) goes into `truncation_error`. Do NOT take the growth of the
+  loss for this, a bound that is 1e3 times too large and more, and do NOT count a
+  start whose error does not grow: with full bonds it is 1e-3 and the run is right
+  for it (`test_audit_2026_12_30_time.py::test_a_given_start_under_a_loss`,
+  `::test_a_start_with_full_bonds_under_a_weak_loss`).
+- The states of `"python"` in a sector are dense, and rounding takes them out of it. A
+  loss that vanishes in the sector amplifies that part, so the evolution, TD and TDZ
+  project the state at each step (`timedependent._sector_keeper`). `is_hermitian(h)` in
+  a sector speaks of the sector only, so do NOT take it for the proof that nothing
+  grows (`::test_a_loss_outside_of_the_sector`,
+  `::test_a_spectrum_with_a_loss_outside_of_the_sector`).
 - That growth is counted inside of the charge sector of the state where h
   conserves a charge and the loss is a sum over the sites
   (`timedependent._largest_in_sector`), so the same loss on every site repeats
@@ -401,6 +417,11 @@ below.
   The KPM of a pair that changes the charge in a sector returns its bound
   with the moments and takes the same `kpmdmrg.extrapolate`
   (`test_audit_2026_12_23_hunt5a.py::test_extrapolation_in_a_sector_does_not_read_the_norm`).
+- `kpm_extrapolate` widens delta for the window and the number of moments only
+  (`wide`), and the delta returned with the moments is the one of the call, since
+  the `"hodc"` kernel takes its width from it. Do NOT return the wide one, which
+  gave lines of twice the width, silently
+  (`test_audit_2026_12_30_spectra.py::test_extrapolated_moments_keep_the_width_of_the_line`).
 - The charge of an operator on ED is read off the operators of the chain
   (`multioperatortk/charge.py`), never off its name alone: on an interleaved
   spinful chain one orbital is two sites, and the wrong target sector gave
@@ -543,6 +564,12 @@ below.
   1e-10 of the largest entry of one term (`kpmsector._ed_block`), never with
   zero: the S- part of a sum of Sx and Sy cancels to rounding
   (`test_audit_2026_12_25_spectra.py::test_kpm_of_a_tilted_spin_wave_in_a_sector_on_ed`).
+- `kpmsector._ed_block` takes the entries that stay in the sector when the target
+  is the sector itself, which is the case of the neutral part of Sx + Sz. Do NOT
+  call `sectorbuild._apply_terms` with `inside=None` there, which returns only
+  the entries that leave
+  (`test_audit_2026_12_30_spectra.py::test_moments_of_an_operator_with_a_neutral_part_in_a_sector`,
+  `::test_lowest_levels_of_an_operator_with_a_neutral_part_with_loss`).
 - `sxt_to_skomega` checks the total time as TD and TDZ do
   (`short_series_error`), against the highest peak of the whole map and once
   per call; do NOT warn per momentum

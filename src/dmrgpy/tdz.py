@@ -343,11 +343,15 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
             gse and _takes_start_expansion(self, self.hamiltonian))):
         start = StartExpansion(self, symbolic(self.hamiltonian), dt, "TDZ",
                                hint="; use tevol_method='TDVP_GSE'")
-    reuse = None
+    reuse, keep = None, None
     if self.itensor_version == "python":
         from .pyitensor.mpsalgebra import mpo_is_hermitian
         reuse = {"hermitian": mpo_is_hermitian(Hop.cpp_handle),
                  "env_cache": {"bras": [bras[0].cpp_handle]}}
+        if not reuse["hermitian"]: # Hermitian in the sector only
+            from .timedependent import _sector_keeper
+            keep = _sector_keeper(self, symbolic(self.hamiltonian),
+                                  wf_fwd.cpp_handle)
     for k in range(nt+1):
         if bundle is not None:
             row = bundle.overlaps(wf_fwd.cpp_handle)
@@ -367,6 +371,7 @@ def _complex_time_correlator(self, A, B, alpha0, n_max, dt, nt, omega0):
                 wf_fwd = expand_start(self, Hop, wf_fwd, "TDZ")
             wf_fwd = _advance_complex_time_step(self, Hop, wf_fwd, dz[k],
                     do_gse=(k < self.tdvp_gse_sweeps), reuse=reuse)
+            if keep is not None: keep(wf_fwd.cpp_handle)
 
     cs = _reconstruct_real_axis(alpha0, n_max, Jn, phi)
     last = np.zeros_like(cs)

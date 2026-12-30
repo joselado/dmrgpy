@@ -171,10 +171,13 @@ def kondo(maxm):
 
 @pytest.mark.parametrize("maxm,n", [pytest.param(8, 1, id="maxm8"),
                                     pytest.param(64, 0, id="maxm64")])
-def test_stm_routes_warn_once(maxm, n, no_rounds):
+def test_stm_routes_warn_once(maxm, n, request):
     """get_stm_spectrum sums four TASK correlators and stm_poles four pole
     sets; each call gives one warning. At maxm=8 the 7-site Kondo chain
-    has loose lines in all four; at maxm=64 none."""
+    has loose lines in all four when it may not enlarge the tangent space;
+    the default call at maxm=64 has none (without the rounds one solve in
+    about five leaves a line at the edge of the warning)."""
+    if n: request.getfixturevalue("no_rounds")
     es = np.linspace(-1., 1., 101)
     fc = kondo(maxm)
     with warnings.catch_warnings(record=True) as rec:

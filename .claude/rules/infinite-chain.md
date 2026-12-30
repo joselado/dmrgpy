@@ -25,6 +25,7 @@ paths:
   - "tests/test_audit_2026_12_27_inf.py"
   - "tests/test_holes_2026_12_25_infnh.py"
   - "tests/test_holes_2026_12_28_infinite.py"
+  - "tests/test_audit_2026_12_30_infinite.py"
   - "src/dmrgpy/pyitensor/branches.py"
   - "src/dmrgpy/pyitensor/itebd.py"
 ---
@@ -737,6 +738,18 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   MPS of a topological superconductor has them: `itebd.even_part` in every
   reader of a density matrix
   (`::test_density_matrix_of_a_topological_superconductor`).
+- The default `dt` of the window follows the lines of B|GS>, read from H on a block of
+  sites between the environments of the state (`idmrg_window.energy_reach`), on
+  every route. Do NOT fix it at 0.1, which folded the lines above 30, and do NOT bound
+  it by the coefficients of H, which count a field on another site
+  (`test_audit_2026_12_30_infinite.py::test_narrow_band_at_a_high_energy`, where only
+  the reach asks for a short step, `::test_the_spectrum_does_not_depend_on_the_units`).
+- A reader that goes over the cell with one name reads each site through
+  `sites/quantities.py`, which knows the other names of a quantity ("Ntot" for "N",
+  S+ and S- for "Sx"). Do NOT take a site without that name as zero, and do NOT add
+  the names to the site types, which v3 does not have
+  (`test_audit_2026_12_30_infinite.py::test_number_of_particles_on_spinless_and_spinful_sites`,
+  `::test_spin_of_an_electron_next_to_a_spin`).
 - The warning of the window reads the damped signal at its edges
   (`idmrg_window.cone_errors`), not a velocity: a fixed window with a smaller
   `delta` was 0.29 of the peak off without a warning

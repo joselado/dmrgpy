@@ -121,7 +121,7 @@ ks, omegas, Skw = ict.td_dynamical_correlator("Sx", 0, "Sx", n_window=32,
   `delta*nt*dt` is about 5 or more, and a shorter time gives a warning. A
   smaller `delta` then needs a larger `nt`, and a window that holds the
   excitation for that time. The default `delta` is 0.2, and without `nt` the
-  time is $6/\delta$. A warning
+  time is $6/\delta$. Without `dt` the step follows the energies of the excitations. A warning
   comes when the signal reaches the edge of the window (raise `n_window`) or
   leaves the distances `x_values`.
   `connected=True` (default) subtracts $\langle O_i\rangle\langle O_j\rangle$.

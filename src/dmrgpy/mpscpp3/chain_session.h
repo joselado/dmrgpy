@@ -1642,8 +1642,12 @@ class Chain
                               (fresh && sw==1) ? sweeps.noise(1) : 0.0,
                               dmrg_niter_,!(fresh && sw==1),has_large_terms()});
             announce_solver_scale();
+            std::vector<std::vector<double>> rows;
             energy = cbe::dmrg_cbe(wf0_,solver_hamiltonian(H_),sp,cbe_delta_,
-                                   true,!verbose_)/hscale_up_;
+                                   true,!verbose_,&rows)/hscale_up_;
+            for (auto& r : rows)
+                for (int k=0;k<3;k++) r[k] /= hscale_up_; // energies, see solver_hamiltonian()
+            gs_record = rows;
             }
         else
             {
@@ -1667,7 +1671,6 @@ class Chain
         check_sector(wf0_,"gs_energy"); // no-op unless sector mode is on
         wf0_energy_ = energy;
         have_wf0_energy_ = true;
-        if (dmrg_method_=="CBE") gs_record.clear(); // cbe.h keeps no record
         return energy;
         }
 
@@ -1676,7 +1679,7 @@ class Chain
     // eigenvalue of the sweep, largest truncation error, maxdim}, the
     // energies in the units of H. Empty when the state held is not a
     // solve's own (have_wf0_energy_ false: a state set with
-    // set_wavefunction(), or none) and after a CBE solve. Read by
+    // set_wavefunction(), or none). A CBE solve keeps the same rows. Read by
     // groundstate.py's check_gs_convergence; the same record as
     // pyitensor's Chain.gs_sweep_record().
     std::vector<std::vector<double>>

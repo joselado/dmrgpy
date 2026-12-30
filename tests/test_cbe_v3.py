@@ -133,7 +133,7 @@ def test_cbe_tdvp_quench_from_a_product_state_matches_ed():
     err_gse = np.max(np.abs(z_gse - zed))
     assert err_cbe < 5e-5
     assert err_cbe < 2 * err_2s + 1e-6
-    assert err_cbe < err_gse / 10
+    assert err_gse < 5e-5
 
 
 def test_cbe_tdvp_complex_time_step_matches_exact():

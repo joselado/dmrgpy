@@ -113,11 +113,10 @@ def thermal_moments(ens, a, b, settings, delta=1e-1):
     kpm_scale = getattr(settings, "kpm_scale", 0.7)
     n_scale = getattr(settings, "kpm_n_scale", 1)
     extrapolate = getattr(settings, "kpm_extrapolate", False)
-    if extrapolate:
-        delta = delta*settings.kpm_extrapolate_factor
+    wide = delta*settings.kpm_extrapolate_factor if extrapolate else delta
     W = ens.bandwidth()
-    half = max(2.*W, 10.*delta)*kpm_scale
-    n = kpm.polynomials_for_broadening(half, delta, n_scale=n_scale)
+    half = max(2.*W, 10.*wide)*kpm_scale
+    n = kpm.polynomials_for_broadening(half, wide, n_scale=n_scale)
     x, bra, ket = ens.poles(a, b)
     if np.any(np.abs(x) > half*(1. + 1e-12)):
         raise RuntimeError(kpm.KPM_DIVERGENCE_MESSAGE)

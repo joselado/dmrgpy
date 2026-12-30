@@ -94,9 +94,11 @@ def dynamical_correlator(self, mode="DMRG", dex=None, **kwargs):
         raise REFUSAL("get_dynamical_correlator: submode=\"SECTOR\" measures "
                       "the ground state of one sector and not a state it is "
                       "given; use manifold=True or dex= with another submode")
-    if kwargs.get("return_poles"):
+    if kwargs.get("return_poles") or (
+            kwargs.get("info") and self.is_hermitian(self.hamiltonian)):
         raise ValueError("get_dynamical_correlator: manifold=True and dex= "
-                         "return the average of the curves, not their poles")
+                         "return the average of the curves over a level, with "
+                         "no poles and no info")
     if kwargs.get("wf0") is not None:
         raise ValueError("get_dynamical_correlator: manifold=True and dex= "
                          "average over the ground level, so they take no "

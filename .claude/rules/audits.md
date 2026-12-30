@@ -291,10 +291,11 @@ Left open on 2026-12-23, by part of the code:
   3e-3); SECTOR at T > 0, and the moments of a non-Hermitian H, are refused; `toMPO` of a
   charge-changing operator with `mode="ED"` raises in a sector. With only Nf fixed and a
   doublet, the up-down spectral function is that of one state of the doublet.
-  *Time*: a start given by the caller has a truncation error of its own, which a loss
-  amplifies (4.3e-2 on bosons at g = 3); a growth of e^50 is 0.48 off, warned, and a run
-  inside the sector would probably cure it; one point in the middle of an imaginary-time run
-  is 0.78 off, a step error with no warning (`nsteps` cures it).
+  *Time*: a growth of e^45 to e^50 out of the sector of the start is 0.44 off, warned. With
+  `set_conserved_sector` the run is right (4.9e-11), as the warning says, and to do that
+  automatically is open. In imaginary time a truncation grows too, against a start with an
+  overlap with the ground state below 1e-6: 7e-2 of 8.6 in <H> in the middle of the run on
+  9 spins at the default cutoff, with no warning, and 7e-5 at `cutoff=1e-20`.
   *Infinite chains*: VUMPS on one site finds a period of two sites and not of three or four
   (warned, but the text advises two cells); v3 and `"python"` keep different states of the
   gapless Heisenberg chain on one site; the excitations of the Majumdar-Ghosh chain differ
@@ -303,14 +304,10 @@ Left open on 2026-12-23, by part of the code:
   of its entropy calls it a degenerate order (`_merged_by_parity`), right from `maxm=6`.
   *Impurities*: `mesh_error` below 0.3 D is up to 5 times too large, and on two metals up to
   2.4 times too small; the static susceptibility of the NRG at T > 0 is up to 2e-2 off.
-  *Chains*: `Sx2`, `Sy2` and `Sz2` on an MPS exist for spins 1 and 2 only, with another
-  exception on v3 (RuntimeError) than on `"python"` (ValueError).
   *`julia_live`*: `get_excited` in a sector of several blocks missed a level or raised at
   random (2 and 2 of 19 runs of `test_both_parities_of_electrons`); it searches block by
   block since the same night, and 20 of 20 runs were right. The correlators of Hubbard, native and mixed chains, and those at T > 0,
-  were not compared with ED. `TDVP_GSE` from a product state is 1.8e-2 off on three spinful
-  sites, where v3 is at 4e-12, and only `info=True` shows it (step_error 0.29); a cap in
-  `gse_expand` of `tdvp.jl` is the suspect. An evolution under a loss is not repeated at
+  were not compared with ED. An evolution under a loss is not repeated at
   a lower cutoff there (by reading).
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24

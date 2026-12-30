@@ -43,9 +43,10 @@ ground-state energy $E_0$. With `mode="ED"` and a start from
 `get_gs(mode="ED")`, the evolution is exact on the same grid. The keywords are:
 
 - `nsteps`: the number of equal steps in each panel of the grid, the
-  panels doubling in length (default 4). The error falls as
-  $1/n_{\rm steps}^2$. For a start in another sector than the ground state,
-  `nsteps` does not refine the steps at long times.
+  panels doubling in length (default 4). The default is converged, also at the
+  times where the energy falls, and a warning says when the steps are too long.
+  For a start in another sector than the ground state, `nsteps` does not refine
+  the steps at long times.
 - `shift`: the energy subtracted from $H$. By default it is the
   ground-state energy, or the lowest level of the sector of the start when
   the start has another charge or $S^z$ than the ground state. A number

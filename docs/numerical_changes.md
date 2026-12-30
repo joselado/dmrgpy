@@ -8522,3 +8522,118 @@ These raised and answer now.
   `rtol` with KPM, `TD`, `TDZ` and `ROOTN` at T > 0, and `hodc_order` or `hodc_eta` with the
   non-Hermitian KPM, for a pair that changes the charge. They were ignored there, and raised
   for every other pair.
+
+## The night of 2026-12-30
+
+### Time evolution
+
+- `tevol_method="TDVP_GSE"` on `julia_live`, and `gse_order=` of `evolve_imaginary_time`
+  there, expand the bonds with Krylov vectors at `maxm`. They were cut to one state more than
+  the state has, 2 for a product state. On three Hubbard sites from a product state the
+  evolution was 1.6e-2 off. It agrees with ED now, as v3 and `"python"` do. An
+  expansion that changes the state is refused and warned, as for `"TDVP"`.
+- `evolve_imaginary_time(shift=number)`, and `shift="energy"`, warn when the energy rises along
+  the evolution. A shift far below the ground-state energy gave a wrong state with no
+  message: 2 below it, on 8 Heisenberg spins at tau = 30 and `cutoff=1e-8`, the energy ended 4.6 too high.
+  The numbers do not change. The default `shift="ground"` had this check already.
+- `evolve_imaginary_time` and `evolve_imaginary_time_and_measure` with the default
+  `shift="ground"` are right in the middle of the evolution too. For a start with a small
+  overlap with the ground state the steps were too long at the times where the energy falls.
+  <H> was 0.78 off at one time for 8 spins, 1.7 for 40, and by the time-step error alone up
+  to 0.4 per site for 100, with no warning. The end was right. It is below 3e-3 now for the
+  first two, which is the truncation. A start with a large overlap gives the same numbers.
+- They warn when the steps are too long, as with `order=2` at the default `nsteps`.
+- `evolve_and_measure(wf=...)` under a non-Hermitian h computes the start again at a smaller
+  cutoff when `wf` is the ground state of the chain, as it did without `wf`. The averages were
+  up to 0.12 off for four bosons with a loss, with `converged=True`. For another state, and in
+  `exponential` and `evolve_WF`, the growth of the error of the start is measured by one more
+  run, goes into `truncation_error`, and warns. The cure is a start computed at a smaller `cutoff`.
+- Real-time evolution, `submode="TD"` and `"TDZ"` on `itensor_version="python"` in a conserved
+  sector are right when H has a loss that vanishes in the sector, as -i Sz at Sz=0. The rounding
+  outside of the sector grew: an average was 0.44 off at t=5 with no warning, `"TD"` was 3 percent off,
+  and `"TDZ"` diverged. v3 was right.
+
+### Spectra
+
+- With `kpm_extrapolate=True` the `"hodc"` kernel gives lines of half width `delta`. They
+  had `kpm_extrapolate_factor` times `delta`, 2 by default, with no warning: a peak of
+  0.43 for 0.78 on free fermions. This is the kernel of `get_spectral_function` and
+  `get_spin_spectral_function` at T > 0 and with `manifold=True` on DMRG. A call with
+  `hodc_eta=`, and the other kernels, give the same numbers as before. The `delta` that
+  `get_dynamical_correlator_moments` returns is now the one of the call.
+- `get_dynamical_correlator_moments(mode="ED")` in a conserved sector, for a pair with one
+  part that keeps the charge and one that changes it, such as Sx + Sz at fixed Sz, has both
+  parts. The part that keeps the charge was missing: mu_0 was 0.075 for 0.130 on a chain
+  of spins 1/2 and 1. DMRG had it, and the curve of `get_dynamical_correlator` too.
+- `submode="EX"` of a non-Hermitian chain on `mode="ED"`, for such a pair, was 0.24 to 1.5
+  of the peak off for the same reason. It agrees with the resolvent now.
+- `dex=` with T > 0 raises TypeError on DMRG, as on ED. It was ignored there.
+- `get_spectral_function` and `get_spin_spectral_function` return what `info=True` or
+  `return_poles=True` ask for when they are made of dynamical correlators, one entry for
+  each part. It was computed and dropped. No curve changes.
+- `info=True` with `manifold=True` or `dex=` on DMRG raises ValueError for a Hermitian H, as
+  on ED. It was ignored.
+- A list of pairs with no `es=` takes the grid of the first pair for all. In a sector two
+  pairs can take two methods with different default grids, and the call then failed.
+- `get_spinflip` and `get_orbital_cotunneling` at T > 0 with a `submode` other than `"ED"`
+  subtract the thermal average of the operator. They subtracted the average in the ground
+  state, which leaves an elastic line at zero bias: 0.33 of the peak on a Hubbard dimer in a
+  field at T = 0.3 with CVM, 0.51 with KPM.
+
+### The time step of the spectra of an infinite chain
+
+- `td_dynamical_correlator` and `get_spectral_function` choose `dt` from the energies of the
+  lines when it is not given. It was 0.1 in any units, so lines above about 30 came out at
+  wrong frequencies or were cut to zero, and no warning named `dt`. One electron on an empty chain
+  with levels between 39.2 and 40.8 was the whole peak off, and is 0.003 of it off now. The step stays 0.1
+  for lines up to about 10 and a `delta` up to 2, and these curves do not change. A `delta`
+  above 2 takes a shorter step.
+- A given `dt` that is too long for the lines warns.
+- Frequencies above pi/`dt` give the tail of the lines. They gave zero.
+
+### Infinite chains with electrons and spins in one cell
+
+- `get_structure_factor`, `get_string_correlator`, `get_counting_statistics` and
+  `td_dynamical_correlator` read a quantity on every site that has it, also where the site has
+  it under another name. In a cell with a spinless and a spinful site, `"N"` left out the
+  spinful one, where the number of particles is `"Ntot"`. In a cell with an electron and a
+  spin, `"Sx"` and `"Sy"` left out the electron, which has `"S+"` and `"S-"` only. There was no
+  warning. For an electron and a spin in a singlet S(q=0) of `"Sx"` was 1/4 for 0. S(q) is per
+  site that has the quantity, so its norm changes too in these cells.
+- `"C"` in a cell with spinless and spinful sites raises ValueError in these readers, as in
+  `get_spectral_function`: give `"Cup"` or `"Cdn"`. It left out the spinful sites.
+- On a cell of spinful sites `"N"`, `"Sx"` and `"Sy"` work in these readers. They raised.
+
+### Squares of the spin
+
+- `Sx2`, `Sy2` and `Sz2` work on every spin on v3 and `"python"`, as on ED. They existed for
+  spins 1 and 2, and raised RuntimeError on v3 and ValueError on `"python"` for the others.
+
+### Ground states and levels
+
+- `get_excited` and `get_excited_states` of a Hermitian H with a large penalty in large
+  units return the lowest levels in order. A level could be skipped with no warning, up to
+  0.8 of the hopping off: in 8 of 12 runs on 8 spins at H = 1e3 (H0 + 5e6 (Sz+1)^2), and in 6 of
+  6 on v3 for 8 fermions at 1e4 (H0 + 1e6 (N-3)^2). The two sizes are what matters, since
+  the rounding of the penalty has to be above 1e-6. Other Hamiltonians give the same
+  numbers.
+- `get_excited`, `get_excited_states` and what reads them (`get_gap`, `get_gs_degeneracy`)
+  give the levels of H after `set_gs` of a state that is not an eigenstate, with a warning
+  that says so. That state was taken as the lowest level: -2.546, -2.084, -1.950 for -2.556,
+  -2.084, -1.973 on 6 spins, with warnings that asked for a larger `maxm`. With n=1
+  the energy of the state itself was returned, with no warning. The chain keeps the state, and
+  `gs_energy`, `vev` and the correlators read it as before. The state of
+  `gs_energy_generalized` is treated the same way. An eigenstate set by hand is still the
+  first level. v2 is as it was.
+- A chain that goes from v3 to `"python"` pickles before its next solve. It raised TypeError.
+- `dmrg_method="CBE"` on v3 and `"python"` warns when the sweeps do not converge and when
+  `maxm` cuts the state, as two-site DMRG does. It never did: on v3 there was no check, and
+  on `"python"` the spread of the local energies was not measured. Free fermions of 24 sites
+  at `maxm=16` were 6.5e-5 of the energy scale above the exact energy with no word.
+  `gs_certificate` now has all its entries after a CBE solve. On v3 it was None. The energies are the
+  same. The estimate of the error takes the spread three times, since a CBE solve has
+  fewer states on a bond than one of two sites. `julia_live` keeps no record with CBE and
+  still does not check it.
+  Neither method sees every solve that is stuck in a wrong state: with `cutoff=1e-5`, spins coupled in
+  far pairs ended 0.25 to 0.94 above the ground state in 5 of 5 CBE solves, and 2 said nothing. With
+  the default cutoff three such chains came out right.

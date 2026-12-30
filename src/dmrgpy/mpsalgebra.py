@@ -269,7 +269,8 @@ def exponentials_with_loss(self,h,wf,dt=1.0,nt0=None,band=None):
         def leak(self,first,last): return _charges(chain,[h],first,last)[1]
     loss = Loss()
     def run(before,handle):
-        out,x = [],wf
+        from .mps import MPS
+        out,x = [],wf if handle is None else MPS(self,cpp_handle=handle)
         for dt,least in zip(dts,nt0s):
             x = exponential_general(self,h,x,dt=dt,nt0=least,band=band)
             out.append(x)
@@ -285,7 +286,9 @@ def exponentials_with_loss(self,h,wf,dt=1.0,nt0=None,band=None):
                 "one of the slowest mode of h, and the truncation error grows "
                 "to about %.1e of the state. Use evolve_and_measure%s" % (error,
                 ', or itensor_version="python"' if floor else
-                ", or raise maxm"),RuntimeWarning,
+                ", or raise maxm")+". A start that was computed at a cutoff "
+                "of 1e-12 or more has to be computed at a smaller one",
+                RuntimeWarning,
                 stacklevel=_caller_stacklevel())
     return out
 

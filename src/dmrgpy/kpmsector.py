@@ -237,11 +237,12 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
     target = _target(self, names, dq)
     if chargetk.sector_dimension(self, target) == 0:
         return None
-    if self.kpm_extrapolate:
-        delta = delta*self.kpm_extrapolate_factor
+    # the broadening that sets the window and the number of moments, as in
+    # kpmdmrg.dynamical_correlator_moments
+    wide = delta*self.kpm_extrapolate_factor if self.kpm_extrapolate else delta
     kpm_scale, truncate = self.kpm_scale, self.kpm_energy_truncate
     emin, emax = window or target_window(self, target, mode)
-    if truncate and emax - emin < 10.0*delta:
+    if truncate and emax - emin < 10.0*wide:
         # as kpmdmrg._filtered_moments: no window to take out of the band
         kpmdmrg.warn_no_filter()
         truncate = False
@@ -254,15 +255,15 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
         c = emin - FILTER_LOW*half
         emin, emax = c - half, c + half
         scale = 1.0/half
-    elif emax - emin < 10.0*delta:
+    elif emax - emin < 10.0*wide:
         # a target sector of one level, or a band narrower than the
         # broadening: the window is widened about its centre, which still
         # holds the spectrum, so that the line has the width delta
         c = 0.5*(emin + emax)
-        emin, emax = c - 5.0*delta, c + 5.0*delta
+        emin, emax = c - 5.0*wide, c + 5.0*wide
     if not truncate:
         scale = 1.0/((emax - emin)*kpm_scale)
-    n = polynomials_for_broadening(1.0/scale, delta, n_scale=n_scale)
+    n = polynomials_for_broadening(1.0/scale, wide, n_scale=n_scale)
     if mode == "ED":
         out = _ed_moments(self, target, A, B, state, emin, emax, scale, n)
     else:
@@ -463,9 +464,10 @@ LEAK_TOL = 1e-10  # the tolerance of sectorbuild.sector_matrix
 def _ed_block(obj, objT, MO):
     """The matrix of MO from the sector of obj to the sector of objT, as
     a sparse (dim T, dim q) array, without the full space: the entries of
-    MO that leave the basis states of obj's sector
-    (sectorbuild._apply_terms), placed on the basis states of objT's. An
-    entry outside both sectors is refused only above LEAK_TOL times the
+    MO from the basis states of obj's sector (sectorbuild._apply_terms),
+    those that stay in it when objT is the same sector (the S^z of a sum of
+    Sx and Sz) and else those that leave it, placed on the basis states of
+    objT's. An entry outside of the target sector is refused only above LEAK_TOL times the
     largest entry of one term, as in sectorbuild.sector_matrix: S+ written
     in Sx and Sy with complex coefficients leaves its S- part at rounding
     and not at zero."""
@@ -479,12 +481,19 @@ def _ed_block(obj, objT, MO):
             "description, so the operator cannot be built between two "
             "sectors" % (name, site))
     cols, colsT = obj._sector_cols, objT._sector_cols
-    (src, cur, val), amax = sectorbuild._apply_terms(terms, cols, False, None)
+    inside = sectorbuild._Sum((len(cols), len(cols)))
+    (src, cur, val), amax = sectorbuild._apply_terms(terms, cols, False,
+                                                     inside)
+    inside = inside.result()
+    same = np.array_equal(cols, colsT)
     p = sectorbuild.positions(colsT, cur)
-    if np.any(np.abs(val[p < 0]) > LEAK_TOL*amax):
+    outside = np.abs(val[p < 0])
+    if not same: outside = np.append(outside, np.abs(inside.data))
+    if np.any(outside > LEAK_TOL*amax):
         raise ValueError(
             "KPM in a sector on ED: the operator reaches basis states "
             "outside the target sector, so it does not carry one charge")
+    if same: return inside
     ok = p >= 0
     M = sparse.coo_matrix((val[ok], (p[ok], src[ok])),
                           shape=(len(colsT), len(cols)))

@@ -3747,8 +3747,12 @@ mark does. What decided the check:
 What it does not see: a solve that sits in a wrong symmetry sector with
 zero overlap with the ground state has dE = 0, and so does a solve whose
 error is set by the truncation once its sweeps have converged. A solve
-of one sweep has no dE and is not judged. The CBE route on v3 keeps no
-record, and the excited states, `gs_energy_generalized`, the infinite
+of one sweep has no dE and is not judged. The CBE route keeps the same
+record on v3 and `"python"` since 2026-12-30, and none on `julia_live`. Its
+local solve has (1+cbe_delta) maxm states on a bond, so a cut costs less than
+in a two-site solve and the spread is 1.0 to 3.9 times smaller at
+cbe_delta=0.1, for the same error of the energy. The estimate takes it
+`groundstate.CBE_SPREAD` = 3 times. The excited states, `gs_energy_generalized`, the infinite
 chain, v2 and `julia_live` are not checked here. A solve with `maxde=`
 is judged by its fluctuation instead (`groundstate.check_fluctuation`),
 once, when the doublings of `maxm` end, on v2, v3, `"python"` and
@@ -5799,7 +5803,19 @@ that the state shows, $l=\max(E_0,\langle H\rangle-\tau|d\langle
 H\rangle/d\tau|)$, so a start in another charge sector goes to the lowest
 level of its sector (`imaginarytime._GroundShift`). With
 $d\tau(l-E_0)\le1/4$ the step is the plain one at $E_0$. Above it the shift
-is $l$, in substeps with $d\tau(l-E_0)\le\min(1,4/n_{steps})$. When the
+is $l$, in substeps with $d\tau(l-E_0)\le\min(1,4/n_{steps})$. In both cases
+the substeps also have $d\tau(\langle H\rangle-s)\le(p/4)\min(1,4/n_{steps})$
+at order $p$. The reason for this is that $l$ falls to $E_0$ as soon as $\langle
+H\rangle$ moves, while the state is still far above. A start with an overlap $a$
+with the ground state falls at a time of about $\log(1/a)$ over the gap, where
+the steps of the grid are long, and one step at $E_0$ then has $z$ of 5 to 9,
+where the factor is not $e^{-z}$. The middle of the run was wrong by up to 0.4 per
+site for 20 to 100 free spins, and the end was right. The number of these
+substeps is about $4/p$ times $\log(1/a)$. At the end of the run
+`_GroundShift._step_error` sums the errors of the exponents of all steps, at
+$\langle H\rangle$ against the lowest level, turns them into an error of $\langle
+H\rangle$ with $d\langle H\rangle/d\tau=-2\,{\rm Var}(H)$, and warns above
+one percent of the range that $\langle H\rangle$ goes through. When the
 energy stands still while the ground state would have grown by $e^{14}$
 (`GROUND_GAIN`), the step is $1/p_k(z)$ in `ceil(16/(order*nsteps))`
 substeps, with $p_k$ the Taylor polynomial of $e^z$ of the even order $k$.
@@ -7177,28 +7193,18 @@ backend-comparison script quietly compare the wrong things. `"TEBD"` with a
 coupling beyond first neighbors takes TDVP with a warning, as on v3 and
 `"python"`.
 
-`"TDVP_GSE"` needed no algorithm port at all, unlike v3
-(`mpscpp3/TDVP/basisextension.h`) and pyitensor (`pyitensor/gse.py`, a
-from-scratch reimplementation of the same scheme): ITensorMPS.jl already
-ships the Yang-White global subspace expansion as
-`expand(psi, H; alg="global_krylov")` (its own docstring cites
-arXiv:2005.06104) and its `tdvp` accepts `nsite=1`. So
-`mpsjulialive/tdvp.jl`'s `gse_expand`/`tdvp_step_onesite` and the
-`quench_tdvp_gse`/`evolve_and_measure_tdvp_gse` loops around them are
-only the wiring, in the same "expand for the first `gse_sweeps` steps,
-then one-site step" structure `pyitensor/chain.py` uses, with the same
-measurement/renormalization bookkeeping as the existing plain-TDVP loops
-in that file.
-
-One genuine difference, deliberately not papered over: v3 and pyitensor
-hard-cap the *enlarged* bond dimension at `maxm`
-(`bond_maxdim=self.maxm` / `"MaxDim",maxm_`), whereas ITensorMPS's
-`expand` takes no such argument -- what bounds growth there is the bond
-dimension of the Krylov vectors themselves, via `apply_kwargs`, so that
-is what `gse_expand` caps at `maxm`. A `truncate!` after the fact would
-be actively wrong: the whole point of the expansion is that its newly
-added directions carry exactly zero weight in the current state, so they
-are precisely what any truncation would discard first.
+`"TDVP_GSE"` is one expansion of the bonds before each of the first
+`gse_sweeps` steps and a one-site step after it, the structure of
+`pyitensor/chain.py`. The one-site step is the `tdvp` of ITensorMPS.jl with
+`nsite=1`. The expansion is `mpsjulialive/tdvp.jl`'s `start_expand`, the one of
+the default `"TDVP"` start: it applies H minus the energy of the state at `maxm`,
+caps the enlarged bonds there as v3 and pyitensor do, and refuses a changed state.
+The `expand(psi, H; alg="global_krylov")` of ITensorMPS.jl was used until
+2026-12-30 with its Krylov vectors at the bond dimension of the state plus one.
+From a product state that is 2, and on three Hubbard sites the evolution was
+1.6e-2 off for a v3 at 3e-12. A `truncate!` after the expansion
+would be wrong: the new directions carry zero weight in the state, so a
+truncation discards them first.
 
 Validated against ED on a quench *from a genuine product state* (bond
 dimension 1), which is the configuration that separates "the expansion
@@ -7717,7 +7723,9 @@ With `kpm_extrapolate = True` (default False) the moments are computed
 for the broadening `kpm_extrapolate_factor` times `delta` (default 2.0,
 so half as many moments). The sequence is then extended to the full
 count by an autoregressive fit (statsmodels `AutoReg`, the extra
-`dmrgpy[stats]`). `kpm_extrapolate_mode` (default `"plain"`) sets how
+`dmrgpy[stats]`). The wider broadening sets the window and the number of
+moments only. The `delta` that is returned with the moments, which is the
+width of the `"hodc"` line, is the one of the call. `kpm_extrapolate_mode` (default `"plain"`) sets how
 the moments are rescaled before the fit: `"plain"` takes them as they
 are, `"1/n"` multiplies the moment n by n+1, and `"power"` fits their
 decay to a power law first. Another name raises `ValueError`, and a

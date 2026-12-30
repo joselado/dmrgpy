@@ -37,10 +37,8 @@ end
 # gives applyMPO only MaxDim (TDVP/basisextension.h), so each vector is
 # cut at ITensor's default cutoff of 1e-13 for the DensityMatrix method.
 #
-# Not tdvp.jl's gse_expand, which serves tevol_method="TDVP_GSE": it hands
-# its order to expand(...; alg="global_krylov") as krylovdim, the number
-# of Krylov vectors, one more than v3 and "python" take at the same order,
-# and it caps each vector at maxlinkdim(psi)+1 instead of maxdim.
+# Not tdvp.jl's start_expand, which serves tevol_method="TDVP_GSE": it takes
+# the energy of psi out of G and caps the enlarged bonds at maxdim.
 # projection_cutoff is the 1e-12 of v3's addBasis and of pyitensor/gse.py,
 # below which a bond gets no new direction; ITensorMPS's default is
 # sqrt(eps).

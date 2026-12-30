@@ -75,6 +75,7 @@ paths:
   - "tests/test_audit_2026_12_25_excited.py"
   - "tests/test_audit_2026_12_25_review_two.py"
   - "tests/test_audit_2026_12_25_nstatic.py"
+  - "tests/test_audit_2026_12_30_core.py"
 ---
 
 # Ground state, session, dispatch and static observables
@@ -105,6 +106,16 @@ below.
   state of its `mode="ED"` calls only
   (`test_a_state_set_on_an_ed_chain_is_measured`,
   `test_audit_2026_12_25_state.py::test_a_state_of_the_other_solver_is_refused`).
+- `_reset_dmrg_state` (a change of backend) drops every cache that holds the old
+  session, the key of the H sent too: a session of v3 does not pickle
+  (`test_audit_2026_12_30_core.py::test_chain_that_changed_backend_pickles`).
+- The search of `get_excited` takes the state of the chain as its first level, so a
+  state set by hand that is no eigenstate (variance above `EXCITED_VARIANCE_BOUND`)
+  gives no levels: a copy of the chain is solved then, with one warning, and the
+  chain keeps its state. Do NOT do this for `submode="EX"` (`from_held=True`), whose
+  basis has to hold the state it measures
+  (`test_audit_2026_12_30_core.py::test_levels_with_a_state_that_is_no_eigenstate`,
+  `::test_levels_from_an_eigenstate_set_by_hand`).
 - `restart()` is a cold start on every backend; only `restart=False` or an
   explicit start keeps a warm state (`test_restart_drops_session_state.py`).
 - The sparse levels of ED are complete only after the proof round of
@@ -207,8 +218,12 @@ below.
   go back to the plain matrix of H: the states are orthogonal to about 1e-6, and
   a penalty of 1e6 made that an error of 1e-2 and more with no warning
   (`test_holes_2026_12_28_core.py::test_levels_and_gap_under_a_penalty_of_two_equal_fillings`).
-  Its test of a Hermitian matrix is relative to the elements, whose rounding is
-  above 1e-6 for a large H (`::test_levels_under_a_penalty_in_a_large_unit`).
+  It takes the matrix as Hermitian, which its caller knows of H. Do NOT test the
+  matrix again: its rounding is that of the largest terms of H and its size that
+  of the levels, so under a penalty of 5e9 the general eigensolver ran, whose
+  values come in no order, and a level was skipped with no warning
+  (`::test_levels_under_a_penalty_in_a_large_unit`,
+  `test_audit_2026_12_30_core.py::test_levels_in_a_span_under_a_large_penalty`).
 - The same solve warns naming `maxm` (`TruncatedGroundStateWarning`) when
   the spread of the local energies of its last sweep, times n/5, is above
   `GS_TRUNCATION_TOL` = 3e-6 of the scale of H: converged sweeps can sit in
@@ -216,6 +231,11 @@ below.
   minima silent, since the estimate can be 30 times too small there. `"converged"` in the
   certificate speaks of the sweeps only, `"truncated"` of this one
   (`test_gs_convergence_check.py::test_a_state_that_maxm_truncates_warns`).
+- A CBE solve on v3 and `"python"` keeps the record of its one-site solves and is judged
+  the same way, with the spread taken `CBE_SPREAD` = 3 times, since its cuts are
+  smaller. Do NOT write the energy of the sweep into the lowest and highest ones of a
+  record: the check then passes every state
+  (`test_audit_2026_12_30_core.py::test_cbe_ground_state_that_maxm_truncates_warns`).
 - Under a large penalty P (sum_i a_i O_i - m)^2 a solve that the sweep check
   passes is also judged in the units of the other terms
   (`groundstate.penalty_certificate`, `"penalty"` in the certificate): by the

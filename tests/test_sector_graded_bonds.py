@@ -97,13 +97,14 @@ def test_the_nrg_head_is_graded_and_hands_over(jf, monkeypatch):
     at 0.5 on the parent commit (N off by 1.7e-6). The pass that grades
     the state removes its weight outside the sector and nothing else."""
     seen = {}
-    grade = pychain.Chain._grade
+    settle = pychain.Chain._settle_in_sector
 
-    def spy(self, wf, where):
-        seen["raw"] = wf.copy()  # the tensors of the sweeps, kept
-        grade(self, wf, where)
-        seen["loss"] = self._grading().last_loss
-    monkeypatch.setattr(pychain.Chain, "_grade", spy)
+    def spy(self, wf, where, record=None):
+        raw = wf.copy()  # the tensors of the sweeps, kept
+        settle(self, wf, where, record)
+        # by session: the solve makes clones of the chain too
+        seen[id(self)] = raw, self._grading().last_loss
+    monkeypatch.setattr(pychain.Chain, "_settle_in_sector", spy)
     fc = nrg_head(jf)
     c = copy.deepcopy(fc)
     c.set_conserved_sector(Nf=8, Sz=0)
@@ -112,9 +113,9 @@ def test_the_nrg_head_is_graded_and_hands_over(jf, monkeypatch):
     assert s._grading().is_graded(s.wf0)
     assert bond_leak(s, s.wf0) < LEAK_TOL
     assert s._sector_deviation(s.wf0) < 1e-12
-    raw = seen["raw"]
+    raw, loss = seen[id(s)]
     raw.normalize()
-    assert seen["loss"] < 1e-8
+    assert loss < 1e-8
     assert abs(inner(raw, s.wf0))**2/inner(s.wf0, s.wf0).real > 1.0 - 1e-8
     assert inner(raw, s.H, raw).real == pytest.approx(e, abs=1e-8)
     # the same state through the hand-over

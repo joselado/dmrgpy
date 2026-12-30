@@ -81,11 +81,19 @@ def test_pad_bonds_is_validated(bad):
         taskdmrg.get_poles(fc, name=("Sz", "Sz"), pad_bonds=bad)
 
 
+@pytest.fixture
+def no_rounds(monkeypatch):
+    """a default call that may not enlarge its tangent space by itself, for
+    the size of the error that the option removes"""
+    monkeypatch.setattr(task, "AUTO_WORK", 0.0)
+    monkeypatch.setattr(task, "AUTO_FACTOR", 0.0)
+
+
 @pytest.mark.parametrize("S,Dz,n,itensor_version,before,tol",
                          [("1", -0.05, 4, "python", 8e-4, 3e-7),
                           ("3/2", -0.04, 3, 3, 4e-2, 1e-10)])
 def test_promoted_sector_state_with_padded_bonds_against_ed(
-        S, Dz, n, itensor_version, before, tol):
+        S, Dz, n, itensor_version, before, tol, no_rounds):
     """The degenerate pairs of test_ysr_parity.py at the chain's cutoff
     1e-12. Run on d22: without padding the tangent space is 562 (S=1) and
     205 (S=3/2) and the spectrum is off ED by 8.7e-4 and 4.8e-2; with
