@@ -107,6 +107,11 @@ fermions with N = 4 and a part of 1e-3 in N = 3 ended in the ground state, at
 N = 2. The run compares the sectors of its end with those of its start and
 warns (_SectorWatch).
 
+A truncation drops an amplitude of about cutoff^(1/2), and its part on the lower
+levels grows with them. For a start with a small overlap a this is an error of
+about cutoff^(1/2)/a at the times where <H> falls, so the steps take a smaller
+cutoff until the ground state has grown (_held_cutoff).
+
 The extra substeps are about GROUND_GAIN max(1, nsteps/4) in number, and 8
 per panel for the damped line, so the cost keeps growing as log(tau).
 
@@ -166,6 +171,14 @@ STOOD_GAIN = 5.
 # start: the ground state of a solve is off by 1e-6 to 1e-5 in amplitude, which
 # is all of an overlap that a charge or another symmetry forbids
 HELD_NOISE = 1e-4
+# The amplitude of the ground state in the state below which the steps take a
+# smaller cutoff, by the square of the ratio (_held_cutoff), and the least one.
+# With 2e-8 and the cutoff of 1e-12, <H> of 9 spins was off by 7e-2 of a range of
+# 8.6 at the times where it falls, and by 1e-4 so. It costs nothing there and 2 to 3
+# times the run on 40 spins. Below 1e-20 the bonds fill with rounding, and <H> of 16
+# spins does not get better.
+HELD_AMPLITUDE = 1e-3
+HELD_CUTOFF = 1e-20
 # the weight of the ground state in the end of a run whose start has none, by
 # that measure, above which it warns
 GROUND_LEAK = 1e-2
@@ -459,6 +472,16 @@ def _held_amplitude(wf, gs):
     if not np.isfinite(out): return None
     if any(abs(amplitude(rng) - out) > 0.5 for _ in range(4)): return None
     return out
+
+
+def _held_cutoff(cutoff, held, gain):
+    """The cutoff of a step from a state that holds the ground state with the
+    amplitude e^(held+gain): held of the start, None where it is not known, and
+    gain the growth since then. A split drops an amplitude of cutoff^(1/2), and
+    what it changes on the lower levels grows as they do."""
+    if held is None: return cutoff
+    a = float(np.exp(min(held + gain, 0.)))/HELD_AMPLITUDE
+    return min(cutoff, max(cutoff*min(1., a*a), HELD_CUTOFF))
 
 
 def _check_ground_leak(self, state, gs, stacklevel):
@@ -1019,7 +1042,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
         return _evolve_julia(self, wf, steps, taus, stepper, from_energy,
                              operators, nsweeps, tol, krylov, maxiter,
                              gse_order=int(gse_order), nexpand=nexpand,
-                             auto=auto)
+                             auto=auto, held=held)
     from .groundstate import send_hamiltonian
     session = self._session
     session.set_sweep_params(self.maxm, self.nsweeps, self.cutoff, self.noise)
@@ -1052,9 +1075,15 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
             state, Kop = mps.MPS(self, cpp_handle=psi), _symbolic(self)
             Kop = self.toMPO(Kop - float(state.aMb(Kop, state).real))
     def implicit(handle, betas, s):
-        return session.implicit_step(handle, betas, float(s), from_energy,
-                                     int(nsweeps), float(tol), int(krylov),
-                                     int(maxiter))
+        cutoff = _held_cutoff(self.cutoff, held, getattr(stepper, "gain", 0.))
+        session.set_sweep_params(self.maxm, self.nsweeps, cutoff, self.noise)
+        try:
+            return session.implicit_step(handle, betas, float(s), from_energy,
+                                         int(nsweeps), float(tol),
+                                         int(krylov), int(maxiter))
+        finally:
+            session.set_sweep_params(self.maxm, self.nsweeps, self.cutoff,
+                                     self.noise)
     for k, dt in enumerate(steps):
         psi = stepper.begins(psi)
         if start is not None:
@@ -1102,7 +1131,7 @@ def evolve(self, wf, tau, operators=None, nsteps=4, tau0=None, order=8,
 
 def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                   nsweeps, tol, krylov, maxiter, gse_order=0, nexpand=0,
-                  auto=False):
+                  auto=False, held=None):
     """evolve() on julia_live, which has no session: each step is
     mpsjulialive/implicit.jl's implicit_step, the port of
     pyitensor/implicit.py, on the MPO of the chain's Hamiltonian (built
@@ -1142,8 +1171,10 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                           [complex(b) for b in betas])
         return Main.implicit_step(jlmps, H, betas, float(s),
                                   bool(from_energy), int(self.maxm),
-                                  float(self.cutoff), int(nsweeps),
-                                  float(tol), int(krylov), int(maxiter))
+                                  float(_held_cutoff(self.cutoff, held,
+                                      getattr(stepper, "gain", 0.))),
+                                  int(nsweeps), float(tol), int(krylov),
+                                  int(maxiter))
     for k, dt in enumerate(steps):
         psi = stepper.begins(psi)
         if auto and k >= td.START_GSE_STEPS:

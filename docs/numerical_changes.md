@@ -8543,6 +8543,11 @@ These raised and answer now.
   to 0.4 per site for 100, with no warning. The end was right. It is below 3e-3 now for the
   first two, which is the truncation. A start with a large overlap gives the same numbers.
 - They warn when the steps are too long, as with `order=2` at the default `nsteps`.
+- They use a smaller cutoff, down to 1e-20, while the state holds the ground state with an
+  amplitude below 1e-3. The truncation was 7e-2 of a range of 8.6 in <H> at the times where the energy
+  falls, for 9 spins with an overlap of 2e-8, and 0.11 for 16 spins. It is 1e-4 now. Such a run
+  on 40 spins takes 2 to 3 times longer.
+  The end of the evolution was right, and a start with a larger overlap gives the same numbers.
 - `evolve_and_measure(wf=...)` under a non-Hermitian h computes the start again at a smaller
   cutoff when `wf` is the ground state of the chain, as it did without `wf`. The averages were
   up to 0.12 off for four bosons with a loss, with `converged=True`. For another state, and in

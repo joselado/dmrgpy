@@ -1,12 +1,13 @@
 """The leads left open by the night of 2026-12-30: the tails of the spectral
-function of a superconductor, and ground states at a loose cutoff. The references are dense matrices
+function of a superconductor, ground states at a loose cutoff, and imaginary
+time from a start far from the ground state. The references are dense matrices
 and free fermions."""
 import warnings
 
 import numpy as np
 import pytest
 
-from dmrgpy import cppext, fermionchain, spinchain
+from dmrgpy import cppext, fermionchain, mpsinterop, spinchain
 
 BACKENDS = ["python", pytest.param(3, marks=pytest.mark.skipif(
     not cppext.available(3), reason="v3 is not compiled"))]
@@ -85,3 +86,25 @@ def test_right_ground_state_at_a_loose_cutoff_is_silent(v):
         e, w = _solve(c)
         assert e == pytest.approx(c.gs_energy(mode="ED"), abs=1e-4)
         assert not w
+
+
+@pytest.mark.parametrize("v", BACKENDS)
+def test_imaginary_time_from_a_start_far_from_the_ground_state(v):
+    """<H>(tau) of 9 spins from a product state whose overlap with the ground
+    state is 2e-8, against dense matrices. The truncation was 7e-2 of it at the
+    times where <H> falls"""
+    n, x = 9, np.array([.15, 1.])
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=v)
+    H = sum(.25*c.Sz[i]*c.Sz[i+1] + .15*c.Sx[i]*c.Sx[i+1]
+            for i in range(n - 1))
+    c.set_hamiltonian(H - sum(c.Sz) - .2*sum(c.Sx))
+    wf = mpsinterop.from_arrays(c, [x.reshape(1, 2, 1) + 0j]*n)
+    e, u = np.linalg.eigh(np.asarray(
+        c.toMPO(c.hamiltonian, mode="ED").SO.todense()))
+    psi = np.ones(1)
+    for _ in range(n): psi = np.kron(psi, x[::-1])
+    p = np.abs(u.conj().T @ psi)**2
+    assert np.sqrt(p[0]/p.sum()) < 1e-7
+    taus, y = c.evolve_imaginary_time_and_measure(c.hamiltonian, wf, 12.)[:2]
+    q = np.exp(-2*np.outer(taus, e - e[0]))*p
+    assert np.max(np.abs(np.real(np.ravel(y)) - q @ e/q.sum(1))) < 3e-3
