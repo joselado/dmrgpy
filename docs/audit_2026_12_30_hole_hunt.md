@@ -152,6 +152,32 @@ severity **low**, loud, CONFIRMED
 
 **Status**: FIXED (faad8b14). `test_audit_2026_12_30_core.py`.
 
+## A fourth lens, over the areas that the others left out
+
+### 16. A Gutzwiller projection that leaves nothing returns a state made of rounding on DMRG
+
+severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (6c4bef17). `test_audit_2026_12_30_hunt_d.py`.
+
+**Where**: `gaussianmps.py::_gaussian_state_dmrg`
+
+**Measured**: more electrons than orbitals, 32 of 32 calls on v3 and `"python"`, where ED raises. The test was for a norm of exactly zero, and 1e-40 to 3e-30 is left. The new bound is 1e-27. A half-filled open chain of 32 sites keeps 3e-7, so by extrapolation roughly 130 sites could come near the bound.
+
+### 17. `Lindblad_Chain.get_spectrum` in a conserved sector can give a gap of zero
+
+severity **medium**, warned with a wrong reason, CONFIRMED
+
+**Status**: FIXED (6e4de467), NUMBERS CHANGE. `test_audit_2026_12_30_hunt_d.py`. Not run on `julia_live`.
+
+**Where**: `lindblad.py`, `cliksession.py`, `pyitensor/chain.py`
+
+**Measured**: gap 0.00000 for an exact 0.32873, in 1 of about 20 random chains on `"python"` and in none of 13 on v3.
+
+**Mechanism**: every other sector has a steady state too, so weight that leaks into one does not decay. Each step is projected on the sector now.
+
+Open from it: `get_fermionic_parity()` of a state that is not normalized is not divided by <wf|wf>.
+
 ## The review of the merged fixes
 
 An independent reader compared the merged branch with the commit before the night, on random
