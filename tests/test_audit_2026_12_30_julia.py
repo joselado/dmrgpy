@@ -28,4 +28,5 @@ def test_gse_from_a_product_state_of_electrons(version):
         f.tevol_method = "TDVP_GSE"
         out.append(timedependent.evolve_and_measure(
             f, operator=up[0] - dn[0], wf=wf, dt=0.05, nt=20, mode=mode)[1])
-    assert np.max(np.abs(out[0] - out[1])) < 1e-6
+    # the default cutoff of 1e-12 is an amplitude of 1e-6
+    assert np.max(np.abs(out[0] - out[1])) < 1e-5

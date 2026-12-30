@@ -53,6 +53,11 @@ def _filter_small(op):
     return [o for o in op if abs(o[0])>tol]
 
 
+# The site types of the MPS backends have these on spins 1 and 2 only, and ED on
+# every spin. As a product they are the same operator on each of them.
+_SQUARES = {"Sx2":("Sx","Sx"),"Sy2":("Sy","Sy"),"Sz2":("Sz","Sz")}
+
+
 class MultiOperator():
     """
     Object to deal with multioperators
@@ -257,7 +262,8 @@ class MultiOperator():
         if use_jordan_wigner and jordan_wigner_transform:
             m = jordan_wigner(self,native_strings=native_strings)
         else: m = self
-        return [(complex(term[0]),[(name,i+1) for (name,i) in term[1:]])
+        return [(complex(term[0]),[(name,i+1) for (own,i) in term[1:]
+                                   for name in _SQUARES.get(own,(own,))])
                 for term in _filter_small(m.op)]
     def get_dict(self):
         """Return the dictionary to be used in tasks.in"""

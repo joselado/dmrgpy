@@ -8587,3 +8587,8 @@ These raised and answer now.
 - `"C"` in a cell with spinless and spinful sites raises ValueError in these readers, as in
   `get_spectral_function`: give `"Cup"` or `"Cdn"`. It left out the spinful sites.
 - On a cell of spinful sites `"N"`, `"Sx"` and `"Sy"` work in these readers. They raised.
+
+### Squares of the spin
+
+- `Sx2`, `Sy2` and `Sz2` work on every spin on v3 and `"python"`, as on ED. They existed for
+  spins 1 and 2, and raised RuntimeError on v3 and ValueError on `"python"` for the others.

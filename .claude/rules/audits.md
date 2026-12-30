@@ -303,8 +303,6 @@ Left open on 2026-12-23, by part of the code:
   of its entropy calls it a degenerate order (`_merged_by_parity`), right from `maxm=6`.
   *Impurities*: `mesh_error` below 0.3 D is up to 5 times too large, and on two metals up to
   2.4 times too small; the static susceptibility of the NRG at T > 0 is up to 2e-2 off.
-  *Chains*: `Sx2`, `Sy2` and `Sz2` on an MPS exist for spins 1 and 2 only, with another
-  exception on v3 (RuntimeError) than on `"python"` (ValueError).
   *`julia_live`*: `get_excited` in a sector of several blocks missed a level or raised at
   random (2 and 2 of 19 runs of `test_both_parities_of_electrons`); it searches block by
   block since the same night, and 20 of 20 runs were right. The correlators of Hubbard, native and mixed chains, and those at T > 0,
