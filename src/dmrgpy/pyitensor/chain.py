@@ -2679,7 +2679,9 @@ class Chain:
         ks = _clik_krylov_spectrum(G, self.sites, nk=nk, dt=dt, alpha=alpha,
                 maxdim=self.maxm, cutoff=self.cutoff, gram_tol=gram_tol,
                 seed=seed, starts=starts, exact_residuals=exact_residuals,
-                deflate=deflate, substeps=substeps, onto=project,
+                deflate=deflate, substeps=substeps,
+                # with sector_charge, only in a sector that G keeps
+                onto=project if sector or sector_charge is None else None,
                 sketch=self._takes_sketch(projected=False))
         ks.sector_deflation = sector   # deflated against 1_q, verified
         return ks

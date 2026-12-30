@@ -391,7 +391,6 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
         raise ValueError("krylov_spectrum: dt must be positive, got %r" % (dt,))
     if ops is None:
         ops = Session(chain, hermitian)
-    ops.project = project
     G = ops.mpo(Gop)
     ops.centered = _Centered(ops, G, Gop)
     deflate = None
@@ -405,6 +404,8 @@ def krylov_spectrum(chain, Gop, hermitian, nk=20, dt=0.5, alpha=None,
             if is_left_zero_mode(ops, G, d):
                 deflate = d
                 sector = True
+    # with sector_charge, only in a sector that G keeps
+    ops.project = project if sector or sector_charge is None else None
     if starts is None:
         m0 = max(1, min(int(ops.maxm), int(start_maxdim)))
         psi_p, psi_u = ops.random_starts(m0, int(seed))
