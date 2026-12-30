@@ -8539,3 +8539,11 @@ These raised and answer now.
   of spins 1/2 and 1. DMRG had it, and the curve of `get_dynamical_correlator` too.
 - `submode="EX"` of a non-Hermitian chain on `mode="ED"`, for such a pair, was 0.24 to 1.5
   of the peak off for the same reason. It agrees with the resolvent now.
+- `dex=` with T > 0 raises TypeError on DMRG, as on ED. It was ignored there.
+- `get_spectral_function` and `get_spin_spectral_function` return what `info=True` or
+  `return_poles=True` ask for when they are made of dynamical correlators, one entry for
+  each part. It was computed and dropped. No curve changes.
+- `info=True` with `manifold=True` or `dex=` on DMRG raises ValueError for a Hermitian H, as
+  on ED. It was ignored.
+- A list of pairs with no `es=` takes the grid of the first pair for all. In a sector two
+  pairs can take two methods with different default grids, and the call then failed.

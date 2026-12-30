@@ -4,7 +4,8 @@
 - the line of the "hodc" kernel with kpm_extrapolate=True had twice the
   width of delta;
 - in a sector, ED lost the part of an operator that keeps the charge when the
-  operator also has a part that changes it (Sx + Sz).
+  operator also has a part that changes it (Sx + Sz);
+- dex= at T>0 is refused by both solvers.
 """
 import functools
 
@@ -122,3 +123,31 @@ def test_lowest_levels_of_an_operator_with_a_neutral_part_with_loss():
         name=(c.Sx[0] + c.Sz[0], c.Sx[1] + c.Sz[1]), es=es, delta=0.2,
         mode="ED", submode="EX", nex=16)[1]
     assert np.max(np.abs(y - ref)) < 1e-9
+
+
+# --------------------------------------------------------- the small holes
+
+@pytest.mark.parametrize("mode", ["DMRG", "ED"])
+def test_dex_is_refused_at_finite_temperature(mode):
+    """A thermal state weights its levels by itself; dex= was ignored on DMRG"""
+    c = _spins()[0]
+    with pytest.raises(TypeError):
+        c.get_dynamical_correlator(name=(c.Sz[0], c.Sz[0]), T=0.5, dex=0.1,
+                                   mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["DMRG", "ED"])
+def test_pairs_of_two_routes_share_one_grid(mode):
+    """In a sector Sz stays in it and S- leaves it, by another method with
+    another default grid"""
+    c, H, (X, Y, Z), gs, e0 = _spins()
+    es, y = c.get_dynamical_correlator(name=[
+        (c.Sz[0], c.Sz[0]), (c.Sx[0] + 1j*c.Sy[0], c.Sx[0] - 1j*c.Sy[0])],
+        delta=0.3, mode=mode, submode="KPM", **LORENTZ)
+    # the levels reached are between 0 and 3, and the expansion has no tail
+    # outside of its own window
+    es, y = es[(es > 0.) & (es < 3.)], y[(es > 0.) & (es < 3.)]
+    P = X[0] + 1j*Y[0]
+    for k, (A, B) in enumerate([(Z[0], Z[0]), (P, P.conj().T)]):
+        ref = _density(H, A, B, gs, e0, es, 0.3)
+        assert np.max(np.abs(y[:, k] - ref)) < 0.05*np.max(np.abs(ref))
