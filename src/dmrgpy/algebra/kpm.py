@@ -628,7 +628,8 @@ def profile_of_moments(mus,scale=10.,x=None,npol=None,kernel="jackson",
         hodc_order=6,hodc_eta=None,cut=0.95):
   """(x, y), the density <vj|delta(E-m)|vi> from the moments of
   get_moments_vivj(m/scale,vi,vj), on a grid spanning [-cut,cut]*scale
-  or at the energies x if given, where it is zero outside of that interval.
+  or at the energies x if given, where it is zero outside of that interval but
+  for kernel="hodc", which holds at every energy.
   npol sets the grid, by default the number
   of moments. kernel, hodc_order and hodc_eta are those of generate_profile,
   with hodc_eta in the rescaled units of m/scale."""
@@ -652,6 +653,7 @@ def profile_of_moments(mus,scale=10.,x=None,npol=None,kernel="jackson",
   x = np.asarray(x,dtype=float)
   xr = x/scale
   valid = np.abs(xr)<=cut
+  if kernel=="hodc": valid[...] = True # the tails of its lines go on outside
   yout = np.zeros(x.shape,dtype=np.complex128)
   if np.any(valid):
     ysr,ysi = generate_profile_pair(mus.real,mus.imag,xr[valid],**opts)

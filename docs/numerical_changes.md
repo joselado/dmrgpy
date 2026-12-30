@@ -8561,6 +8561,12 @@ These raised and answer now.
   `get_spin_spectral_function` at T > 0 and with `manifold=True` on DMRG. A call with
   `hodc_eta=`, and the other kernels, give the same numbers as before. The `delta` that
   `get_dynamical_correlator_moments` returns is now the one of the call.
+- With `kernel="hodc"` a KPM spectrum keeps the tails of its lines outside of the band.
+  They were cut to zero there, on DMRG and ED. `get_spectral_function` of a chain with
+  pairing, and at T > 0, uses this kernel: on 4 sites at `delta=0.3` it was 3 to 13 percent of
+  the peak off, and is 1 to 2.5 percent off now. The rest is the number of moments:
+  `kpm_n_scale=2` gives 1e-3 or less. `get_distribution(xs=..., kernel="hodc")` keeps the
+  tails too. The other kernels give the same numbers.
 - `get_dynamical_correlator_moments(mode="ED")` in a conserved sector, for a pair with one
   part that keeps the charge and one that changes it, such as Sx + Sz at fixed Sz, has both
   parts. The part that keeps the charge was missing: mu_0 was 0.075 for 0.130 on a chain
