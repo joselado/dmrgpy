@@ -186,6 +186,8 @@ def _taylor_steps(self,h,wf,tau,nst,eref):
     # and 1-x/r = 1+a*(h-e), a = z/r
     factors = [self.toMPO((1.-a*eref)+a*h)
                     for a in [complex(z/r) for r in taylor_exp_roots(8)]]
+    wf = wf.copy()
+    wf.dropped = None # its bound would grow with every factor
     with sketch_stream(self): # one generator for all the steps
         for i in range(nst):
             for f in factors: wf = f*wf
@@ -226,7 +228,7 @@ def exponentials_with_loss(self,h,wf,dt=1.0,nt0=None,band=None):
     of the Hermitian part of dt h, against a state of small norm. The run is
     then repeated at a lower cutoff (timedependent._evolve_with_loss), with a
     warning when the error stays."""
-    from .timedependent import (_evolve_with_loss, _charges,
+    from .timedependent import (_evolve_with_loss, _charges, _dropped,
                                 _largest_in_sector, AMPLIFIED_TOL)
     from .groundstate import coefficient_scale
     from .multioperatortk.staticoperator import symbolic
@@ -278,7 +280,8 @@ def exponentials_with_loss(self,h,wf,dt=1.0,nt0=None,band=None):
         return out,x.cpp_handle
     if self.itensor_version not in (3,"python"): return run(None,None)[0]
     floor = APPLY_FLOOR if self.itensor_version==3 else 0.
-    out,_last,error = _evolve_with_loss(self,loss,run,wf.cpp_handle,None,floor)
+    out,_last,error = _evolve_with_loss(self,loss,run,wf.cpp_handle,None,floor,
+                                        _dropped(wf))
     if error>AMPLIFIED_TOL:
         import warnings
         from .taskdmrg import _caller_stacklevel
@@ -537,7 +540,10 @@ def scale_mps(self,wf,x,mode=None):
     session = getattr(self,"_session",None)
     if session is not None and hasattr(session,"scale_mps"):
         handle = session.scale_mps(wf.cpp_handle,complex(x))
-        return mps.MPS(self,cpp_handle=handle).copy()
+        out = mps.MPS(self,cpp_handle=handle).copy()
+        d = getattr(wf,"dropped",None)
+        if d is not None: out.dropped = d[0]*abs(complex(x)),d[1]
+        return out
     from .multioperator import identity
     return applyoperator(self,x*identity(),wf)
 
@@ -618,7 +624,12 @@ def applyoperator_dmrg(self,A,wf):
     self._session.set_verbose(self.verbose)
     self._session.set_mpomaxm(max(self.maxm,self.mpomaxm))
     handle = self._session.apply_operator(A.to_terms(),wf.cpp_handle)
-    return mps.MPS(self,cpp_handle=handle).copy()
+    out = mps.MPS(self,cpp_handle=handle).copy()
+    if getattr(wf,"dropped",None) is None: return out
+    from .groundstate import dropped_after,coefficient_scale
+    const = coefficient_scale(A)[1]
+    return dropped_after(self,wf,out,None if const is None else
+                         _terms_bound(self,A)+abs(const))
 
 
 def check_compress_method(method):

@@ -1520,28 +1520,51 @@ def _finer_ground_state(self):
 
 # the smallest Schmidt weight above which a start is not taken for a truncated
 # state, and the noise of the probe on each site, in units of the amplitude that
-# the truncation of the start took. With 10 the probe is 2 to 4 times the error
-# on four bosons with a loss, where the start matters, and with 5 it can be below.
+# the truncation of the start took. With 10 the certificate can be a little below
+# the error of the averages of four bosons with a loss.
 # It is at most PROBE_LARGEST, to stay in the linear response of the state. The
 # error of the start is that of the state given, so it counts only when the loss
 # makes it larger, by more than AMPLIFIES
-CUT_WEIGHT,PROBE_NOISE,PROBE_LARGEST,AMPLIFIES = 1e-6,10.,1e-4,2.
+CUT_WEIGHT,PROBE_NOISE,PROBE_LARGEST,AMPLIFIES = 1e-3,10.,1e-4,2.
 
 
-def _start_error(self,wf,maxm):
-    """The amplitude that a truncation took from the state wf, as its Schmidt
-    weights tell it, 0 where nothing was cut: a bond that holds every state of
-    its smaller side, or a few states of large weight, as in a product state"""
+def _dropped(wf):
+    """The relative amplitude that truncations took from the state wf, None when
+    it is not known (groundstate.note_dropped)"""
+    d = getattr(wf,"dropped",None)
+    n = 0. if d is None else np.sqrt(abs(wf.dot(wf)))
+    out = max(d[0]/n,d[1]) if n>0. else 1.
+    return out if out<1. else None # a bound that says nothing
+
+
+def _start_error(self,wf,maxm,dropped=None):
+    """The amplitude that a truncation took from the state wf. dropped is that of
+    the solve that gave the state (groundstate.note_dropped). It was 0.3 to 1 times
+    the error of the state on chains of 4 to 20 sites, down to 1e-6, where the
+    convergence of the solve itself is the error. So 1e-6 is the least it gives.
+
+    Without it the Schmidt weights give a bound. A cutoff drops no more than the
+    smallest weight kept, on any bond that does not hold every state of its smaller
+    side, so the lowest of these weights bounds it. It can be 100 times too large,
+    where the weights fall by orders of magnitude from one to the next. A bond
+    dimension drops about the smallest weight on the bonds that are full. Two bonds
+    at the largest width of the state count as full too, since it can come from a
+    smaller maxm. A smallest weight above CUT_WEIGHT is taken for a state with few
+    Schmidt values, as a product state, so a state that was truncated at a cutoff
+    above that is not noticed."""
     arrays = self._session.mps_site_arrays(wf)
     dims = np.array([float(np.shape(a)[1]) for a in arrays])
-    out = 0.
-    for i,w in enumerate(_schmidt_weights(arrays)):
-        if len(w) >= min(np.prod(dims[:i+1]),np.prod(dims[i+1:])): continue
-        least = float(np.min(w))
-        if len(w) >= maxm: out = max(out,np.sqrt(least))
-        elif least < CUT_WEIGHT:
-            out = max(out,np.sqrt(min(least,self.cutoff)))
-    return out
+    cut = [(len(w),float(np.min(w)))
+           for i,w in enumerate(_schmidt_weights(arrays))
+           if len(w) < min(np.prod(dims[:i+1]),np.prod(dims[i+1:]))]
+    widths = [k for k,_ in cut]
+    full = [x for k,x in cut if k>=maxm or dropped is None and x<CUT_WEIGHT
+            and k==max(widths) and widths.count(k)>1]
+    out = np.sqrt(max(full,default=0.))
+    least = min([x for _,x in cut],default=1.)
+    if least>=CUT_WEIGHT: least = 0.
+    if dropped is not None: return max(out,dropped,np.sqrt(min(least,1e-12)))
+    return max(out,np.sqrt(least))
 
 
 def _noisy(self,wf,size):
@@ -1557,7 +1580,7 @@ def _noisy(self,wf,size):
     return mpsinterop.from_arrays(self,out,project=True).cpp_handle
 
 
-def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
+def _evolve_with_loss(self,loss,run,wf,ground,floor=0.,dropped=None):
     """run(before,wf) -> (values, final wf) under a non-Hermitian h, before(wf)
     being called before each step, and the certificate of what the truncations
     grow to, zero where that is small. The run is repeated at a lower cutoff
@@ -1570,14 +1593,16 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
     already is compared with a larger one, and the first run is returned. What
     the truncation dropped from the start grows too: when that is made of the
     ground state of the chain, ground() gives a better one for the second
-    run. No better start is known for another one, whose Schmidt weights tell
-    what was dropped (_start_error). A run from the start with a small noise then
-    shows how much that grows, where the growth, a bound, allows it."""
+    run. No better start is known for another one, of which _start_error tells
+    what was dropped, dropped when its solve is known. A run from the start with a
+    small noise then shows how much that grows, where the growth, a bound, allows
+    it."""
     session = self._session
     values,last = run(loss.read,wf)
     error = np.sqrt(max(self.cutoff,floor))
     growth = np.exp(min(loss.growth(),300.))
-    lost = 0. if ground else _start_error(self,wf,self.maxm)
+    lost = 0. if ground else _start_error(self,wf,self.maxm,dropped)
+    if ground and dropped: error = max(error,dropped)
     if max(error,lost)*growth > AMPLIFIED_TOL: # a sharper bound, in the
         inside = loss.growth(wf,last)          # sector of the state
         if inside is not None: growth = np.exp(min(inside,300.))
@@ -1613,7 +1638,7 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
         loss.start()
         if ground:
             better = ground()
-            if better is None: lost = _start_error(self,wf,maxm)
+            if better is None: lost = _start_error(self,wf,maxm,dropped)
             else: wf = better
             session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
                                      self.noise)
@@ -1758,6 +1783,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     check_tevol_method(self) # reject a typo instead of running MPO-Taylor
     if wf is not None: # a state of another backend, session or storage
         from . import mpsinterop
+        dropped = _dropped(wf) # by the solve that gave it
         wf = mpsinterop.native(self,wf) # on this chain, its norm kept
     many = isinstance(operator,(list,tuple))
     if many and len(operator)==0:
@@ -1794,6 +1820,7 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if wf is None:
         wf = self.get_gs()
         if start is not None: wf = start*wf
+        dropped = _dropped(wf)
     send_hamiltonian(self) # quench*/evolve_and_measure* start from the
     # session's own get_gs(), which aborts the process if set_hamiltonian
     # was never called -- reachable from a freshly built chain, see
@@ -1835,12 +1862,16 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
         def finer():
             gs = _finer_ground_state(self)
             if given is not None:
-                if not _same_state(gs,given,1e-4): return None
+                # a rotation in a degenerate level is far above what the
+                # truncation of the solve can change
+                if not _same_state(gs,given,max(1e-4,100.*(dropped or 0.)**2)):
+                    return None
                 gs = gs*(gs.dot(given)/gs.dot(gs)) # its norm and phase
             elif start is not None: gs = start*gs
             return gs.cpp_handle
         correlator,_wf,grown = _evolve_with_loss(self,loss,with_norm,
-                                wf.cpp_handle,finer if ground else None)
+                                wf.cpp_handle,finer if ground else None,
+                                dropped=dropped)
     if not many and (driven or loss is not None):
         correlator = [x[0] for x in correlator]
     # <psi(t)|O|psi(t)> as measured, not conjugated: see the docstring for

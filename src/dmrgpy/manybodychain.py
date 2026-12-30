@@ -2273,9 +2273,12 @@ class Many_Body_Chain():
         # best=True asks for n new solves, which no stored state answers
         if not best and groundstate.stored_answer_holds(self,kwargs):
             groundstate.warn_unconverged(self)
+            groundstate.note_dropped(self)
             return self.wf0
         if best: groundstate.best_gs(self,n=n,**kwargs) # best ground state
-        else: self.gs_energy(**kwargs) # perform a ground state calculation
+        else:
+            self.gs_energy(**kwargs) # perform a ground state calculation
+            groundstate.note_dropped(self)
         return self.wf0 # return wavefunction
       elif mode=="ED":
           # the keywords, read as gs_energy() reads them on ED; they used
