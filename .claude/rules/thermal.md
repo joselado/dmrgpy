@@ -28,6 +28,7 @@ paths:
   - "tests/test_audit_2026_12_25_review_two.py"
   - "tests/test_audit_2026_12_25_nreaders.py"
   - "tests/test_audit_2026_12_30_spectra.py"
+  - "tests/test_audit_2026_12_30_leads.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -182,6 +183,12 @@ below.
   its minimum by 1e-6 of the range of H: the exact evolution only lowers it,
   and on a truncated state the long steps gave 1.7e-3 of error with no sign
   (`test_imaginary_time_implicit.py::test_a_rise_of_the_energy_warns`).
+- The cutoff of a step of `evolve_imaginary_time` falls as the square of the
+  amplitude that the state holds of the ground state, below 1e-3 and down to 1e-20
+  (`imaginarytime._held_cutoff`), and comes back as the ground state grows. Do
+  NOT warn from the overlap of the start: it falls with the length of the chain,
+  and most of these runs are right
+  (`test_audit_2026_12_30_leads.py::test_imaginary_time_from_a_start_far_from_the_ground_state`).
 - `evolve_imaginary_time` with shift="ground" follows the lowest level that
   the start shows, not E0 alone; do NOT take long trapezoid steps at E0 for
   a start outside the ground sector

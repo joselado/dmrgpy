@@ -134,7 +134,7 @@ severity **high**, silent, CONFIRMED
 
 severity **medium**, silent, CONFIRMED
 
-**Status**: FIXED (7e63d9f6), warnings only. `test_audit_2026_12_30_core.py`. Open on `julia_live`, and for a solve that is stuck at a loose cutoff (`cutoff=1e-5`, far pairs of spins).
+**Status**: FIXED (7e63d9f6), warnings only. `test_audit_2026_12_30_core.py`. Open on `julia_live`. A solve stuck at a loose cutoff is finding 19.
 
 **Measured**: on hard models two-site DMRG warned in 24 of 25 solves and CBE in 0 of 25. Now every one of 31 solves with an error above 3e-6 of the scale is warned, and none of 63 below 1e-6 for its truncation.
 
@@ -177,6 +177,36 @@ severity **medium**, warned with a wrong reason, CONFIRMED
 **Mechanism**: every other sector has a steady state too, so weight that leaks into one does not decay. Each step is projected on the sector now.
 
 Open from it: `get_fermionic_parity()` of a state that is not normalized is not divided by <wf|wf>.
+
+## The leads of the night
+
+### 18. The tails of a Lorentzian line are cut at the edge of the KPM window
+
+severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (a6ccff77), NUMBERS CHANGE. `test_audit_2026_12_30_leads.py`.
+
+**Measured**: A(w) of superconducting chains against BdG, 1.3 to 13 percent of the peak before and 0.7 to 2.5 after, on v3, `"python"` and ED. What is left is the number of moments (`kpm_n_scale=2` gives 6e-4).
+
+**Mechanism**: the hodc kernel was set to zero outside of the window, and its formula holds at every frequency.
+
+### 19. A ground-state solve with a loose cutoff stops in a wrong state
+
+severity **medium**, silent in about a third of the wrong runs, CONFIRMED
+
+**Status**: FIXED (c6694d51), warnings only. `test_audit_2026_12_30_leads.py`. Not on `julia_live`.
+
+**Measured**: spins coupled in far pairs with `cutoff=1e-5` end 0.3 to 1.1 too high. The variance of H separates them, at most 0.04 at a right end and 1.7 or more at a wrong one, with the limit at 0.3. No false alarm in 45 solves of usual models. The default cutoff is not affected.
+
+### 20. Imaginary time from a small overlap is taken over by the truncation
+
+severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (fb98d8cb), NUMBERS CHANGE. `test_audit_2026_12_30_leads.py`. Not run on `julia_live`.
+
+**Measured**: 7.3e-2 before and 1.3e-4 after on 9 spins, 1.1e-1 and 9.6e-5 on 16, for up to 1.7 times the time there and 2 to 3 times on 40 spins.
+
+Open: on 40 spins there is no exact reference, and a run at `cutoff=1e-26` and `maxm=80` is 2.9 of a range of 38 away from the default one, with no warning. `kpm_extrapolate_factor=4` at T = 0.4 is 12.8 percent off with no warning, on ED too.
 
 ## The review of the merged fixes
 

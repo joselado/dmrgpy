@@ -8543,6 +8543,11 @@ These raised and answer now.
   to 0.4 per site for 100, with no warning. The end was right. It is below 3e-3 now for the
   first two, which is the truncation. A start with a large overlap gives the same numbers.
 - They warn when the steps are too long, as with `order=2` at the default `nsteps`.
+- They use a smaller cutoff, down to 1e-20, while the state holds the ground state with an
+  amplitude below 1e-3. The truncation was 7e-2 of a range of 8.6 in <H> at the times where the energy
+  falls, for 9 spins with an overlap of 2e-8, and 0.11 for 16 spins. It is 1e-4 now. Such a run
+  on 40 spins takes 2 to 3 times longer.
+  The end of the evolution was right, and a start with a larger overlap gives the same numbers.
 - `evolve_and_measure(wf=...)` under a non-Hermitian h computes the start again at a smaller
   cutoff when `wf` is the ground state of the chain, as it did without `wf`. The averages were
   up to 0.12 off for four bosons with a loss, with `converged=True`, and 0.49 for a start solved at
@@ -8567,6 +8572,12 @@ These raised and answer now.
   `get_spin_spectral_function` at T > 0 and with `manifold=True` on DMRG. A call with
   `hodc_eta=`, and the other kernels, give the same numbers as before. The `delta` that
   `get_dynamical_correlator_moments` returns is now the one of the call.
+- With `kernel="hodc"` a KPM spectrum keeps the tails of its lines outside of the band.
+  They were cut to zero there, on DMRG and ED. `get_spectral_function` of a chain with
+  pairing, and at T > 0, uses this kernel: on 4 sites at `delta=0.3` it was 3 to 13 percent of
+  the peak off, and is 1 to 2.5 percent off now. The rest is the number of moments:
+  `kpm_n_scale=2` gives 1e-3 or less. `get_distribution(xs=..., kernel="hodc")` keeps the
+  tails too. The other kernels give the same numbers.
 - `get_dynamical_correlator_moments(mode="ED")` in a conserved sector, for a pair with one
   part that keeps the charge and one that changes it, such as Sx + Sz at fixed Sz, has both
   parts. The part that keeps the charge was missing: mu_0 was 0.075 for 0.130 on a chain
@@ -8640,9 +8651,12 @@ These raised and answer now.
   same. The estimate of the error takes the spread three times, since a CBE solve has
   fewer states on a bond than one of two sites. `julia_live` keeps no record with CBE and
   still does not check it.
-  Neither method sees every solve that is stuck in a wrong state: with `cutoff=1e-5`, spins coupled in
-  far pairs ended 0.25 to 0.94 above the ground state in 5 of 5 CBE solves, and 2 said nothing. With
-  the default cutoff three such chains came out right.
+- A ground state solved with a `cutoff` above 1e-11, on v3 and `"python"`, warns when the
+  variance of H says that the sweeps stopped in a wrong state. Spins coupled in far pairs
+  ended 0.3 to 1.1 above the ground state with `cutoff=1e-5`, converged, and about a third of these
+  runs said nothing. The energies are the same, and the default cutoff has no such check.
+  The warnings of the sweeps name `cutoff`, and not `maxm`, when the bonds are
+  below `maxm` at such a cutoff.
 
 ### Projected states
 

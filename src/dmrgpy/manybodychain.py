@@ -1866,8 +1866,8 @@ class Many_Body_Chain():
       manifold=True. A non-Hermitian H takes the resolvent (submode="CVM"),
       with Lorentzian lines. For a Hermitian one the lines are Lorentzians of width
       delta, on DMRG by the KPM with kernel="hodc", hodc_order=1, to one
-      to three per cent, and cuts the tails outside of its window, which
-      shows on short chains; submode="KPM" gives its Jackson kernel."""
+      to three per cent of the peak, and to 1e-3 of it with kpm_n_scale=2;
+      submode="KPM" gives its Jackson kernel."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spectral_function"):
           return thermalmps.spectral_function(self,*args,**kwargs)

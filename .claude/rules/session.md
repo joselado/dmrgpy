@@ -68,6 +68,7 @@ paths:
   - "tests/test_audit_2026_12_23_carry20.py"
   - "tests/test_audit_2026_12_23_keys21.py"
   - "tests/test_audit_2026_12_24_hunt.py"
+  - "tests/test_audit_2026_12_30_leads.py"
   - "tests/test_audit_2026_12_25_state.py"
   - "tests/test_audit_2026_12_25_spectra.py"
   - "tests/test_audit_2026_12_25_review_core.py"
@@ -236,6 +237,14 @@ below.
   smaller. Do NOT write the energy of the sweep into the lowest and highest ones of a
   record: the check then passes every state
   (`test_audit_2026_12_30_core.py::test_cbe_ground_state_that_maxm_truncates_warns`).
+- A solve at a loose cutoff, above `LOOSE_CUTOFF` = 1e-11, that these checks pass is also
+  judged by the variance of H (`groundstate.loose_cutoff_certificate`, `"loose"` in the
+  certificate), in units of the mean square of the terms per site: at most 0.04 at
+  the right end of a solve and 1.7 and more at a wrong one, where a coupling between far
+  sites has no channel. Do NOT run it at the default cutoff, where the variance costs
+  as much as the solve and the wrong ends found all warn already
+  (`test_audit_2026_12_30_leads.py::test_wrong_ground_state_at_a_loose_cutoff_warns`,
+  `::test_right_ground_state_at_a_loose_cutoff_is_silent`).
 - Under a large penalty P (sum_i a_i O_i - m)^2 a solve that the sweep check
   passes is also judged in the units of the other terms
   (`groundstate.penalty_certificate`, `"penalty"` in the certificate): by the

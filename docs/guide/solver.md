@@ -27,6 +27,8 @@ keeping at most `sc.maxm` Schmidt states on every bond. The settings are:
   converges in a few sweeps, a critical or frustrated one needs more.
 - `sc.cutoff` (default $10^{-12}$): Schmidt weights below this are
   discarded, so a weakly entangled bond uses fewer than `maxm` states.
+  Keep the default where far sites are coupled: with a larger value the
+  sweeps can stop well above the ground state.
 - `sc.noise` (default $10^{-7}$): a small density-matrix perturbation
   during the first half of the sweeps, which helps the state leave a
   local minimum, for example a product state that is an exact

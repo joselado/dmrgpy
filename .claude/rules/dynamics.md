@@ -70,6 +70,7 @@ paths:
   - "tests/test_audit_2026_12_25_review_two.py"
   - "tests/test_audit_2026_12_25_nreaders.py"
   - "tests/test_audit_2026_12_30_spectra.py"
+  - "tests/test_audit_2026_12_30_leads.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -418,6 +419,12 @@ below.
   `cvm._cvm_sweep_params`, where `julia_live` solved again and the
   correction vector came back with the wrong sign
   (`test_audit_2026_12_23_julia.py::test_cvm_at_its_own_bond_dimension_has_the_right_sign`).
+- `kernel="hodc"` is evaluated at every frequency asked for, outside of the
+  window too, where its formula still holds. Do NOT cut it at the window as the
+  other kernels: the lines are Lorentzians, and A(w) of 4 sites with pairing came
+  out up to 13 percent off. What is left is exp(-n eta), 2.5 percent at the
+  calibrated n, and `kpm_n_scale=2` takes it to 1e-3
+  (`test_audit_2026_12_30_leads.py::test_spectral_function_of_a_superconductor`).
 - KPM extrapolation works on moments in units of ||vi|| ||vj|| and leaves
   the computed ones untouched; do NOT clip them at 1, which lost 81% of a
   weight of 6.15

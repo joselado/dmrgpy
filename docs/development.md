@@ -3721,7 +3721,11 @@ by the penalty change nothing (`groundstate.penalty_certificate`,
 `gs_certificate["penalty"]`). It warns when two Lanczos steps lower the energy
 by more than `PENALTY_ENERGY_TOL` of the sum of the other terms. For a penalty
 that is not diagonal it also warns when the norm of the vector is above
-`PENALTY_RESIDUAL_TOL` of that sum. The certificate
+`PENALTY_RESIDUAL_TOL` of that sum. A solve at a cutoff above `LOOSE_CUTOFF` pays
+for the variance itself (`groundstate.loose_cutoff_certificate`,
+`gs_certificate["loose"]`), since the first sweeps can then drop the state of a
+coupling between far sites for good. The variance is then that of the
+missing coupling, and the scale is the mean square of the terms of H per site. The certificate
 is kept as `chain.gs_certificate`, and a stored state of an unconverged
 solve warns again on every reuse (`warn_unconverged`), as the NH-DMRG
 mark does. What decided the check:

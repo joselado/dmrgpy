@@ -106,9 +106,9 @@ with the tests `test_holes_2026_12_28_*.py`.
 `docs/audit_2026_12_27_hole_hunt.md` is the hunt of the morning after it, 42 areas
 read in 50 minutes, with 34 findings. All are repaired but finding 6, which is open
 on v3. The tests are `test_audit_2026_12_27_{lead,time,inf,nrg,esr,py}.py`.
-`docs/audit_2026_12_30_hole_hunt.md` is the hunt of the night of 2026-12-30, 15 findings
-of three lenses and of the first full suite since 2026-12-18, all repaired but parts
-of 7, 8 and 13. The tests are `test_audit_2026_12_30_{spectra,infinite,core,time,lead,julia}.py`.
+`docs/audit_2026_12_30_hole_hunt.md` is the hunt of the night of 2026-12-30, 20 findings
+of four lenses, of the leads and of the first full suite since 2026-12-18, all repaired but parts
+of 7, 8, 13 and 20. The tests are `test_audit_2026_12_30_{spectra,infinite,core,time,lead,leads,hunt_d,speed,julia}.py`.
 
 ## Out of scope by construction
 
@@ -296,9 +296,9 @@ Left open on 2026-12-23, by part of the code:
   doublet, the up-down spectral function is that of one state of the doublet.
   *Time*: a growth of e^45 to e^50 out of the sector of the start is 0.44 off, warned. With
   `set_conserved_sector` the run is right (4.9e-11), as the warning says, and to do that
-  automatically is open. In imaginary time a truncation grows too, against a start with an
-  overlap with the ground state below 1e-6: 7e-2 of 8.6 in <H> in the middle of the run on
-  9 spins at the default cutoff, with no warning, and 7e-5 at `cutoff=1e-20`.
+  automatically is open. In imaginary time from a start with
+  an overlap below 1e-6 the cutoff falls by itself since the same night. On 40 spins two
+  settings differ by 2.9 of a range of 38 in <H> with no warning, and which one is right is not known.
   *Infinite chains*: VUMPS on one site finds a period of two sites and not of three or four
   (warned, but the text advises two cells); v3 and `"python"` keep different states of the
   gapless Heisenberg chain on one site; the excitations of the Majumdar-Ghosh chain differ

@@ -466,18 +466,22 @@ def dynamical_correlator_from_moments(mus,emin,emax,scale,n,es,
     emin itself, the lower band edge, which is the same number whenever that
     state is the solved ground state."""
     if origin is None: origin = getattr(emin,"origin",emin)
-    xs = 0.99*np.linspace(-1.0,1.0,int(n*10),endpoint=False) # energies
     if kernel=="hodc":
         # hodc_eta is quoted in physical energy units, like delta and es;
-        # generate_profile wants it in the rescaled units of xs, i.e.
-        # before the "xs/scale" below. Left unset it defaults to the
+        # generate_profile wants it in the rescaled units of the window.
+        # Left unset it defaults to the
         # requested resolution delta, which is also what keeps n*eta in
         # the flat minimum of HODC's error-vs-eta curve -- see
         # algebra/kpm.py's HODC_DEFAULT_P_ETA.
         if hodc_eta is not None: hodc_eta = hodc_eta*scale
         elif delta is not None: hodc_eta = delta*scale
-    ys = generate_profile(mus,xs,use_fortran=False,kernel=kernel,
-            hodc_order=hodc_order,hodc_eta=hodc_eta) # generate the DOS
+        # at every energy asked for, also outside of the window: this kernel
+        # is analytic there, and the tails of a Lorentzian reach out of it
+        x = (np.asarray(es,dtype=float) - (emin+emax)/2. + origin)*scale
+        return (es,scale*generate_profile(mus,x,kernel=kernel,
+                hodc_order=hodc_order,hodc_eta=hodc_eta))
+    xs = 0.99*np.linspace(-1.0,1.0,int(n*10),endpoint=False) # energies
+    ys = generate_profile(mus,xs,use_fortran=False,kernel=kernel) # the DOS
     xs = xs/scale # scale back the energies
     xs = xs + (emin+emax)/2. -origin # shift the energies
     ys = ys*scale # renormalize the y values
@@ -604,6 +608,9 @@ def general_kpm(self,kernel="jackson",xs=None,hodc_order=6,hodc_eta=None,**kwarg
     # as it is in get_dynamical_correlator; generate_profile wants it in
     # the rescaled units of xs2, before the "xs2 *= scale" below.
     if kernel=="hodc" and hodc_eta is not None: hodc_eta = hodc_eta/scale
+    if kernel=="hodc" and xs is not None: # out of the window too
+        return xs,generate_profile(mus,np.asarray(xs,dtype=float)/scale-shift,
+                kernel=kernel,hodc_order=hodc_order,hodc_eta=hodc_eta)/scale
     ys2 = generate_profile(mus,xs2,use_fortran=False,kernel=kernel,
             hodc_order=hodc_order,hodc_eta=hodc_eta) # generate the DOS
     xs2 += shift # add the shift
@@ -663,6 +670,9 @@ def kpm_wfa_wfb(self,kernel="jackson",xs=None,hodc_order=6,hodc_eta=None,**kwarg
     # as it is in get_dynamical_correlator; generate_profile wants it in
     # the rescaled units of xs2, before the "xs2 *= scale" below.
     if kernel=="hodc" and hodc_eta is not None: hodc_eta = hodc_eta/scale
+    if kernel=="hodc" and xs is not None: # out of the window too
+        return xs,generate_profile(mus,np.asarray(xs,dtype=float)/scale-shift,
+                kernel=kernel,hodc_order=hodc_order,hodc_eta=hodc_eta)/scale
     ys2 = generate_profile(mus,xs2,use_fortran=False,kernel=kernel,
             hodc_order=hodc_order,hodc_eta=hodc_eta) # generate the DOS
     xs2 += shift # add the shift
