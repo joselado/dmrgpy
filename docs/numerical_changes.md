@@ -8529,8 +8529,8 @@ These raised and answer now.
 
 - `td_dynamical_correlator` and `get_spectral_function` choose `dt` from the energies of the
   lines when it is not given. It was 0.1 in any units, so lines above about 30 came out at
-  wrong frequencies or were cut to zero, without a warning. One electron on an empty chain
-  with levels between 27 and 38 was 0.82 of the peak off, and is 0.011 off now. The step stays 0.1
+  wrong frequencies or were cut to zero, and no warning named `dt`. One electron on an empty chain
+  with levels between 39.2 and 40.8 was the whole peak off, and is 0.003 of it off now. The step stays 0.1
   for lines up to about 10 and a `delta` up to 2, and these curves do not change. A `delta`
   above 2 takes a shorter step.
 - A given `dt` that is too long for the lines warns.

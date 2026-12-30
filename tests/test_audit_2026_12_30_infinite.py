@@ -47,6 +47,23 @@ def test_the_spectrum_does_not_depend_on_the_units(version, method):
                                    dt=0.1)
 
 
+@pytest.mark.parametrize("version,method", [("python", "vumps")] + [
+    pytest.param(3, "idmrg", marks=V3)])
+def test_narrow_band_at_a_high_energy(version, method):
+    """A narrow band above pi/0.1: neither the width of the line nor that of
+    the band asks for a short step here, only the energy of the electron."""
+    ic = infinitechain.Infinite_Many_Body_Chain([0], itensor_version=version)
+    ic.maxm, ic.gs_method, g = 2, method, ic.get_operator
+    ic.set_hamiltonian(40.0 * g("N", 0) - 0.4 * (
+        g("Cdag", 0) * g("C", 0, 1) + g("Cdag", 0, 1) * g("C", 0)))
+    ks, es, delta = np.array([0.4, 2.0]), np.linspace(36, 44, 33), 1.5
+    S = ic.td_dynamical_correlator("C", 0, "Cdag", 16, delta=delta, ks=ks,
+                                   es=es, maxdim=8)[2]
+    E = 40.0 - 0.8 * np.cos(ks)
+    exact = delta / np.pi / ((es[None] - E[:, None])**2 + delta**2)
+    assert np.abs(S.real - exact).max() < 0.02 * exact.max()
+
+
 # -- one quantity under two names in a cell ---------------------------------
 
 def _molecule(version, T):
