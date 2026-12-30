@@ -1301,7 +1301,8 @@ def _check_evolution(self,h,start,final,nt,dt,caller,scan=None,grown=0.):
                 "loss in h takes the norm of the state away, and which a "
                 "larger maxm (now %s), a smaller cutoff (now %.0e) or a "
                 "shorter time reduces, or set_conserved_sector when h "
-                "conserves a charge"%(grown,self.maxm,self.cutoff))
+                "conserves a charge. A start given by the caller has to be "
+                "computed at the smaller cutoff too"%(grown,self.maxm,self.cutoff))
     if parts:
         import warnings
         from .taskdmrg import _caller_stacklevel
@@ -1469,6 +1470,15 @@ def _largest_in_sector(self,G,charges):
     return best.get(tuple(int(charges[name]) for name in names))
 
 
+def _is_ground_state(self,wf):
+    """Whether wf is the ground state that the chain keeps, as get_gs() gives"""
+    from . import mpsinterop
+    if self.wf0 is None or mpsinterop.kind(self.wf0) is None: return False
+    gs = mpsinterop.native(self,self.wf0)
+    n = abs(gs.dot(gs))*abs(wf.dot(wf))
+    return bool(n>0. and abs(gs.dot(wf))**2 > (1.-1e-10)*n)
+
+
 def _finer_ground_state(self):
     """The ground state of the chain by sweeps from the one it has, at the
     present maxm and cutoff, with the chain left as it is"""
@@ -1476,6 +1486,42 @@ def _finer_ground_state(self):
     out = self.clone()
     out.set_initial_wf_guess(mpsinterop.native(out,self.wf0))
     return mpsinterop.native(self,out.get_gs())
+
+
+# the smallest Schmidt weight above which a start is not taken for a truncated
+# state, and the noise of the probe on each site, in units of the amplitude that
+# the truncation of the start took. With 10 the probe is 2 to 4 times the error
+# on four bosons with a loss, where the start matters, and with 5 it can be below
+CUT_WEIGHT,PROBE_NOISE = 1e-6,10.
+
+
+def _start_error(self,wf):
+    """The amplitude that a truncation took from the state wf, as its Schmidt
+    weights tell it, 0 where nothing was cut: a bond that holds every state of
+    its smaller side, or a few states of large weight, as in a product state"""
+    arrays = self._session.mps_site_arrays(wf)
+    dims = np.array([float(np.shape(a)[1]) for a in arrays])
+    out = 0.
+    for i,w in enumerate(_schmidt_weights(arrays)):
+        if len(w) >= min(np.prod(dims[:i+1]),np.prod(dims[i+1:])): continue
+        least = float(np.min(w))
+        if len(w) >= self.maxm: out = max(out,np.sqrt(least))
+        elif least < CUT_WEIGHT:
+            out = max(out,np.sqrt(min(least,self.cutoff)))
+    return out
+
+
+def _noisy(self,wf,size):
+    """wf with a random change of the relative size on every site, inside of its
+    bonds and on the nonzero entries, which keeps the charge of the state"""
+    from . import mpsinterop
+    from .mps import MPS
+    rng,out = np.random.default_rng(0),[]
+    for a in mpsinterop.export_arrays(MPS(self,cpp_handle=wf)):
+        x = rng.normal(size=a.shape)+1j*rng.normal(size=a.shape)
+        x = x*(np.abs(a)>1e-13*np.max(np.abs(a)))
+        out.append(a+(size*np.linalg.norm(a)/np.linalg.norm(x))*x)
+    return mpsinterop.from_arrays(self,out,project=True).cpp_handle
 
 
 def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
@@ -1491,18 +1537,32 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
     already is compared with a larger one, and the first run is returned. What
     the truncation dropped from the start grows too: when that is made of the
     ground state of the chain, ground() gives a better one for the second
-    run. No cutoff below floor makes a run better."""
+    run. No better start is known for another one, whose Schmidt weights tell
+    what was dropped (_start_error). A run from the start with a noise of that
+    size then shows how much it grows, where the growth, a bound, allows it."""
     session = self._session
     values,last = run(loss.read,wf)
     error = np.sqrt(max(self.cutoff,floor))
-    grown = error*np.exp(min(loss.growth(),300.))
-    if grown > AMPLIFIED_TOL: # a sharper bound, in the sector of the state
-        inside = loss.growth(wf,last)
-        if inside is not None: grown = error*np.exp(min(inside,300.))
-    if not grown > AMPLIFIED_TOL: return values,last,0.
-    growth = grown/error
-    if self.cutoff<=floor: return values,last,min(1.,grown) # nothing to gain
+    growth = np.exp(min(loss.growth(),300.))
+    lost = 0. if ground else _start_error(self,wf)
+    if max(error,lost)*growth > AMPLIFIED_TOL: # a sharper bound, in the
+        inside = loss.growth(wf,last)          # sector of the state
+        if inside is not None: growth = np.exp(min(inside,300.))
     maxm,cutoff = self.maxm,self.cutoff
+    def sure(values,last,moved):
+        """The result with the error of the start, at the maxm and the cutoff
+        of the run that gave it"""
+        if lost*growth > AMPLIFIED_TOL:
+            session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
+                                     self.noise)
+            other = run(lambda handle: None,
+                        _noisy(self,wf,PROBE_NOISE*lost))[1]
+            moved = max(moved,_distance(session,last,other))
+        return values,last,moved
+    grown = error*growth
+    if not grown > AMPLIFIED_TOL: return sure(values,last,0.)
+    if self.cutoff<=floor: # nothing to gain
+        return sure(values,last,min(1.,grown))
     def bond(*states):
         return max([np.shape(a)[2] for psi in states
                     for a in session.mps_site_arrays(psi)[:-1]],default=1)
@@ -1531,7 +1591,9 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
             moved = (min(1.,np.sqrt(small)*growth) if moved > 0.3
                      else max(moved*np.sqrt(small/large),
                               min(moved,np.sqrt(AMPLIFIED_CUTOFF)*growth)))
-        return values,last,max(moved,loss.leak(wf,last))
+        moved = max(moved,loss.leak(wf,last))
+        if not (lower or full): self.maxm,self.cutoff = maxm,cutoff
+        return sure(values,last,moved)
     finally:
         self.maxm,self.cutoff = maxm,cutoff
         session.set_sweep_params(maxm,self.nsweeps,cutoff,self.noise)
@@ -1684,7 +1746,9 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     # self.wf0 was None on a chain never solved (or just after
     # set_hamiltonian), and the session then failed with AttributeError
     from .groundstate import send_hamiltonian,state_supplied
-    ground = wf is None and not state_supplied(self)
+    ground = not state_supplied(self) and (wf is None
+            or loss is not None and _is_ground_state(self,wf))
+    given = wf
     if wf is None:
         wf = self.get_gs()
         if start is not None: wf = start*wf
@@ -1725,7 +1789,10 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
             return run(reader,psi)
         def finer():
             gs = _finer_ground_state(self)
-            return (gs if start is None else start*gs).cpp_handle
+            if given is not None: # its norm and phase
+                gs = gs*(gs.dot(given)/gs.dot(gs))
+            elif start is not None: gs = start*gs
+            return gs.cpp_handle
         correlator,_wf,grown = _evolve_with_loss(self,loss,with_norm,
                                 wf.cpp_handle,finer if ground else None)
     if not many and (driven or loss is not None):

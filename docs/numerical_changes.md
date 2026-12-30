@@ -8541,3 +8541,8 @@ These raised and answer now.
   to 0.4 per site for 100, with no warning. The end was right. It is below 3e-3 now for the
   first two, which is the truncation. A start with a large overlap gives the same numbers.
 - They warn when the steps are too long, as with `order=2` at the default `nsteps`.
+- `evolve_and_measure(wf=...)` under a non-Hermitian h computes the start again at a smaller
+  cutoff when `wf` is the ground state of the chain, as it did without `wf`. The averages were
+  up to 0.12 off for four bosons with a loss, with `converged=True`. For another state, and in
+  `exponential` and `evolve_WF`, the error from the truncation of the start is measured by one more
+  run, goes into `truncation_error`, and warns. The cure is a start computed at a smaller `cutoff`.

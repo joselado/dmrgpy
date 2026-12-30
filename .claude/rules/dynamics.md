@@ -151,6 +151,13 @@ below.
   do the same (`mpsalgebra.exponentials_with_loss`,
   `test_holes_2026_12_28_time.py::test_a_loss_that_takes_the_state_away`,
   `::test_exponential_under_a_loss`, `::test_several_times_under_a_loss`).
+- A start given with `wf=` is truncated too, and no lower cutoff of the run brings
+  back what it dropped. When it is the ground state of the chain, a better one is
+  computed (`timedependent._is_ground_state`). Another one is evolved once more with
+  a noise of the size of what its truncation took (`_start_error`, `_noisy`), and the
+  distance goes into `truncation_error`. Do NOT take the growth for this, a bound
+  that is 1e3 times too large and more
+  (`test_audit_2026_12_30_time.py::test_a_given_start_under_a_loss`).
 - That growth is counted inside of the charge sector of the state where h
   conserves a charge and the loss is a sum over the sites
   (`timedependent._largest_in_sector`), so the same loss on every site repeats
