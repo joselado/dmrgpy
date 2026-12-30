@@ -8544,5 +8544,9 @@ These raised and answer now.
 - `evolve_and_measure(wf=...)` under a non-Hermitian h computes the start again at a smaller
   cutoff when `wf` is the ground state of the chain, as it did without `wf`. The averages were
   up to 0.12 off for four bosons with a loss, with `converged=True`. For another state, and in
-  `exponential` and `evolve_WF`, the error from the truncation of the start is measured by one more
+  `exponential` and `evolve_WF`, the growth of the error of the start is measured by one more
   run, goes into `truncation_error`, and warns. The cure is a start computed at a smaller `cutoff`.
+- Real-time evolution, `submode="TD"` and `"TDZ"` on `itensor_version="python"` in a conserved
+  sector are right when H has a loss that vanishes in the sector, as -i Sz at Sz=0. The rounding
+  outside of the sector grew: an average was 0.44 off at t=5 with no warning, `"TD"` was 3 percent off,
+  and `"TDZ"` diverged. v3 was right.

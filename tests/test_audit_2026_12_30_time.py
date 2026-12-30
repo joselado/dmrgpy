@@ -61,8 +61,60 @@ def test_a_given_start_under_a_loss(version, start):
     psi = expm(-1j*dt*(nt-1)*m) @ np.linalg.eigh(m0)[1][:, 0]
     error = abs(out[-1] - np.vdot(psi, O @ psi)/np.vdot(psi, psi))
     if start == "other":
-        assert error > 1e-2 and not info["converged"]
-        assert any("start given" in str(y.message) for y in w)
+        assert error < 1e-3 or w and info["truncation_error"] > .5*error
     else:
         assert error < 1e-4 and info["converged"]
     assert abs(final.dot(final)) == pytest.approx(1., abs=1e-6)
+
+
+def test_a_start_with_full_bonds_under_a_weak_loss():
+    """The truncation of the start is 1e-3 there and does not grow, so the
+    evolution is right for this start and does not warn"""
+    n = 20
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=3)
+    h = sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz) for i in range(n-1))
+    lossy = h + .3*sum(c.Sx) - .3j*sum(c.Sz[i] + .5 for i in range(0, n, 2))
+    out = []
+    for c.maxm in (16, 64):
+        c.set_hamiltonian(h)
+        wf = c.get_gs()
+        c.set_hamiltonian(sum(c.Sz))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            out.append(timedependent.evolve_and_measure(c, h=lossy, nt=11, dt=.1,
+                    operator=c.Sz[10]*c.Sz[11], wf=wf)[1][-1])
+            c.exponential(-1j*lossy, wf)
+    assert abs(out[0] - out[1]) < 1e-5
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_loss_outside_of_the_sector(version):
+    """-3i Sz vanishes in the sector Sz=0. The rounding outside of it grew by e^45
+    on "python", and the average was 0.44 off with no warning"""
+    n = 6
+    c = spinchain.Spin_Chain(["S=1/2"]*n, itensor_version=version)
+    start = sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz) for i in range(n-1))
+    h = start + sum(.5*(-1)**i*c.Sz[i] for i in range(n))
+    O = c.Sz[2]*c.Sz[3]
+    m0, m, mO = [np.asarray(c.toMPO(y, mode="ED").SO.todense())
+                 for y in (start, h, O)]
+    psi = expm(-5j*m) @ np.linalg.eigh(m0)[1][:, 0]
+    c.set_conserved_sector(Sz=0)
+    c.set_hamiltonian(start)
+    out = timedependent.evolve_and_measure(c, operator=O, h=h - 3j*sum(c.Sz),
+                                           nt=51, dt=.1)[1]
+    assert abs(out[-1] - np.vdot(psi, mO @ psi)) < 1e-6
+
+
+@pytest.mark.parametrize("submode", ["TD", "TDZ"])
+def test_a_spectrum_with_a_loss_outside_of_the_sector(submode):
+    """The spectrum in Sz=0 does not see -1.5i Sz. "TDZ" diverged on "python" """
+    es, out = np.linspace(-1., 5., 61), []
+    for v, g in ((3, 0.), ("python", 1.5)):
+        c = spinchain.Spin_Chain(["S=1/2"]*6, itensor_version=v)
+        c.set_conserved_sector(Sz=0)
+        c.set_hamiltonian(sum(a[i]*a[i+1] for a in (c.Sx, c.Sy, c.Sz)
+                              for i in range(5)) - 1j*g*sum(c.Sz))
+        out.append(c.get_dynamical_correlator(name=(c.Sz[2], c.Sz[2]), es=es,
+                                              delta=.2, submode=submode)[1])
+    assert np.max(np.abs(out[0] - out[1])) < 1e-6*np.max(np.abs(out[0]))

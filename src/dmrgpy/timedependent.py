@@ -1411,6 +1411,25 @@ def _multiple(A,B):
     return r.real if all(abs(A[k]-r*B[k])<=small for k in B) else None
 
 
+def _sector_keeper(self,h,wf):
+    """keep(handle), which projects a state on the conserved sector of the state
+    wf, in place, for the steps under h. The tensors of itensor_version="python"
+    are dense in a sector, and the rounding outside of it grows under a loss
+    (e^45 on 6 spins). The identity where the sector is held exactly, and where
+    h or wf has several charges"""
+    from .multioperatortk.charge import conserved_qn_names
+    session = self._session
+    same = lambda handle: handle
+    if self.itensor_version!="python" or not session.sector: return same
+    if not driven_hamiltonian(h): # an h(t) is refused before when it leaves it
+        names = conserved_qn_names(self,h)
+        if any(name not in names for name,_ in session.sector): return same
+    sector = session._sector_of(wf)
+    if sector is None: return same
+    grading = session._grading_for(sector)
+    return lambda handle: grading.project(handle)
+
+
 def _charges(self,hs,first,last):
     """({name: value}, leak): the charges that every h of hs conserves and that
     have one and the same value in both states, and the amplitude of the last
@@ -1426,7 +1445,14 @@ def _charges(self,hs,first,last):
     for h in hs: names = conserved_qn_names(self,h,names)
     first,last = [MPS(self,cpp_handle=x) for x in (first,last)]
     if in_sector_storage(first): # both stay in the sector of the chain
-        return {k:v for k,v in self.conserved_sector.items() if k in names},0.
+        if self.itensor_version=="python": # or are projected on it
+            session = self._session
+            sector = session._sector_of(first.cpp_handle)
+            if sector is None: return {},0.
+            grading = session._grading_for(sector)
+            grading.project(last.cpp_handle.copy())
+            leak = float(np.sqrt(grading.last_loss))
+        return {k:v for k,v in self.conserved_sector.items() if k in names},leak
     for name in names or ():
         weights = _sector_weights(self,first,name)
         q = max(weights,key=weights.get)
@@ -1474,9 +1500,13 @@ def _is_ground_state(self,wf):
     """Whether wf is the ground state that the chain keeps, as get_gs() gives"""
     from . import mpsinterop
     if self.wf0 is None or mpsinterop.kind(self.wf0) is None: return False
-    gs = mpsinterop.native(self,self.wf0)
-    n = abs(gs.dot(gs))*abs(wf.dot(wf))
-    return bool(n>0. and abs(gs.dot(wf))**2 > (1.-1e-10)*n)
+    return _same_state(mpsinterop.native(self,self.wf0),wf,1e-10)
+
+
+def _same_state(a,b,tol):
+    """Whether the states are one but for a number, to a weight of tol"""
+    n = abs(a.dot(a))*abs(b.dot(b))
+    return bool(n>0. and abs(a.dot(b))**2 > (1.-tol)*n)
 
 
 def _finer_ground_state(self):
@@ -1491,11 +1521,14 @@ def _finer_ground_state(self):
 # the smallest Schmidt weight above which a start is not taken for a truncated
 # state, and the noise of the probe on each site, in units of the amplitude that
 # the truncation of the start took. With 10 the probe is 2 to 4 times the error
-# on four bosons with a loss, where the start matters, and with 5 it can be below
-CUT_WEIGHT,PROBE_NOISE = 1e-6,10.
+# on four bosons with a loss, where the start matters, and with 5 it can be below.
+# It is at most PROBE_LARGEST, to stay in the linear response of the state. The
+# error of the start is that of the state given, so it counts only when the loss
+# makes it larger, by more than AMPLIFIES
+CUT_WEIGHT,PROBE_NOISE,PROBE_LARGEST,AMPLIFIES = 1e-6,10.,1e-4,2.
 
 
-def _start_error(self,wf):
+def _start_error(self,wf,maxm):
     """The amplitude that a truncation took from the state wf, as its Schmidt
     weights tell it, 0 where nothing was cut: a bond that holds every state of
     its smaller side, or a few states of large weight, as in a product state"""
@@ -1505,7 +1538,7 @@ def _start_error(self,wf):
     for i,w in enumerate(_schmidt_weights(arrays)):
         if len(w) >= min(np.prod(dims[:i+1]),np.prod(dims[i+1:])): continue
         least = float(np.min(w))
-        if len(w) >= self.maxm: out = max(out,np.sqrt(least))
+        if len(w) >= maxm: out = max(out,np.sqrt(least))
         elif least < CUT_WEIGHT:
             out = max(out,np.sqrt(min(least,self.cutoff)))
     return out
@@ -1538,31 +1571,33 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
     the truncation dropped from the start grows too: when that is made of the
     ground state of the chain, ground() gives a better one for the second
     run. No better start is known for another one, whose Schmidt weights tell
-    what was dropped (_start_error). A run from the start with a noise of that
-    size then shows how much it grows, where the growth, a bound, allows it."""
+    what was dropped (_start_error). A run from the start with a small noise then
+    shows how much that grows, where the growth, a bound, allows it."""
     session = self._session
     values,last = run(loss.read,wf)
     error = np.sqrt(max(self.cutoff,floor))
     growth = np.exp(min(loss.growth(),300.))
-    lost = 0. if ground else _start_error(self,wf)
+    lost = 0. if ground else _start_error(self,wf,self.maxm)
     if max(error,lost)*growth > AMPLIFIED_TOL: # a sharper bound, in the
         inside = loss.growth(wf,last)          # sector of the state
         if inside is not None: growth = np.exp(min(inside,300.))
     maxm,cutoff = self.maxm,self.cutoff
-    def sure(values,last,moved):
-        """The result with the error of the start, at the maxm and the cutoff
+    def sure(values,last,moved,wf):
+        """The result with the error of the start wf, at the maxm and the cutoff
         of the run that gave it"""
-        if lost*growth > AMPLIFIED_TOL:
+        if lost*growth > AMPLIFIED_TOL and growth > AMPLIFIES:
             session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
                                      self.noise)
-            other = run(lambda handle: None,
-                        _noisy(self,wf,PROBE_NOISE*lost))[1]
-            moved = max(moved,_distance(session,last,other))
+            size = min(PROBE_NOISE*lost,PROBE_LARGEST)
+            near = _noisy(self,wf,size)
+            end = _distance(session,last,run(lambda handle: None,near)[1])
+            if end > AMPLIFIES*_distance(session,wf,near):
+                moved = max(moved,min(1.,end*PROBE_NOISE*lost/size))
         return values,last,moved
     grown = error*growth
-    if not grown > AMPLIFIED_TOL: return sure(values,last,0.)
+    if not grown > AMPLIFIED_TOL: return sure(values,last,0.,wf)
     if self.cutoff<=floor: # nothing to gain
-        return sure(values,last,min(1.,grown))
+        return sure(values,last,min(1.,grown),wf)
     def bond(*states):
         return max([np.shape(a)[2] for psi in states
                     for a in session.mps_site_arrays(psi)[:-1]],default=1)
@@ -1577,7 +1612,9 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
         session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,self.noise)
         loss.start()
         if ground:
-            wf = ground()
+            better = ground()
+            if better is None: lost = _start_error(self,wf,maxm)
+            else: wf = better
             session.set_sweep_params(self.maxm,self.nsweeps,self.cutoff,
                                      self.noise)
         other,final = run(loss.read,wf)
@@ -1593,7 +1630,7 @@ def _evolve_with_loss(self,loss,run,wf,ground,floor=0.):
                               min(moved,np.sqrt(AMPLIFIED_CUTOFF)*growth)))
         moved = max(moved,loss.leak(wf,last))
         if not (lower or full): self.maxm,self.cutoff = maxm,cutoff
-        return sure(values,last,moved)
+        return sure(values,last,moved,wf)
     finally:
         self.maxm,self.cutoff = maxm,cutoff
         session.set_sweep_params(maxm,self.nsweeps,cutoff,self.noise)
@@ -1732,9 +1769,14 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if h is None: h = self.hamiltonian # Hamiltonian
     driven = driven_hamiltonian(h)
     if not driven: h = symbolic(h)
-    # an h(t) is looked at in every step
+    # an h(t) is looked at in every step. In a sector is_hermitian(h) is a
+    # statement on that sector, and the dense states of "python" leave it by
+    # rounding, which a loss outside of it amplifies (_sector_keeper)
     loss = _NormLoss(self,h,dt) if (self.itensor_version in (3,"python")
-            and (driven or not self.is_hermitian(h))) else None
+            and (driven or not self.is_hermitian(h)
+                 or self.itensor_version=="python" and self._session.sector
+                 and not (hasattr(h,"is_hermitian") and h.is_hermitian()))
+            ) else None
     if many or loss is not None:
         # the session loops measure the identity, and read() the operators
         names = list(operator) if many else [operator]
@@ -1782,15 +1824,19 @@ def evolve_and_measure_dmrg(self,operator=None,nt=1000,h=None,
     if loss is None:
         correlator,_wf = run(read if many or driven else None,wf.cpp_handle)
     else:
+        keep = _sector_keeper(self,h,wf.cpp_handle)
         def with_norm(before,psi):
             def reader(handle):
+                handle = keep(handle)
                 before(handle)
                 return read(handle)
-            return run(reader,psi)
+            values,final = run(reader,psi)
+            return values,keep(final)
         def finer():
             gs = _finer_ground_state(self)
-            if given is not None: # its norm and phase
-                gs = gs*(gs.dot(given)/gs.dot(gs))
+            if given is not None:
+                if not _same_state(gs,given,1e-4): return None
+                gs = gs*(gs.dot(given)/gs.dot(gs)) # its norm and phase
             elif start is not None: gs = start*gs
             return gs.cpp_handle
         correlator,_wf,grown = _evolve_with_loss(self,loss,with_norm,
@@ -2048,6 +2094,7 @@ class _SplitState(object):
         self.k = 0
         self.thin = False # whether its steps are one-site ones now
         self.mark,self.seen = None,None # the step whose state is kept, and it
+        self.keep = None # _sector_keeper, where the steps can leave the sector
         self.bras = bras
         self.envs = {"bras":bras}
 
@@ -2170,6 +2217,9 @@ def _split_stepper(self,Hop,dt,h):
                 st.envs = {"bras":st.bras}
                 if python: kw_step["env_cache"] = st.envs
             psi = s.tdvp_step(Hop,psi,d,1,**kw_step)
+        if python and not herm: # Hermitian in the sector only, or not at all
+            if st.keep is None: st.keep = _sector_keeper(self,h,st.psi)
+            psi = st.keep(psi)
         n = _mps_norm(s,psi)
         if n > 0.0: psi = s.scale_mps(psi,st.norm0/n)
         st.psi = psi

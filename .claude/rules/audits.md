@@ -291,8 +291,9 @@ Left open on 2026-12-23, by part of the code:
   3e-3); SECTOR at T > 0, and the moments of a non-Hermitian H, are refused; `toMPO` of a
   charge-changing operator with `mode="ED"` raises in a sector. With only Nf fixed and a
   doublet, the up-down spectral function is that of one state of the doublet.
-  *Time*: a growth of e^50 is 0.48 off, warned, and a run inside the sector would
-  probably cure it. In imaginary time a truncation grows too, against a start with an
+  *Time*: a growth of e^45 to e^50 out of the sector of the start is 0.44 off, warned. With
+  `set_conserved_sector` the run is right (4.9e-11), as the warning says, and to do that
+  automatically is open. In imaginary time a truncation grows too, against a start with an
   overlap with the ground state below 1e-6: 7e-2 of 8.6 in <H> in the middle of the run on
   9 spins at the default cutoff, with no warning, and 7e-5 at `cutoff=1e-20`.
   *Infinite chains*: VUMPS on one site finds a period of two sites and not of three or four
