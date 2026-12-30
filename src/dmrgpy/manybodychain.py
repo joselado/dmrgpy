@@ -1862,7 +1862,8 @@ class Many_Body_Chain():
       there. With info=True (or return_poles=True) for a submode that takes
       it the call also returns {"particle": info, "hole": info}, the ones of
       the correlators of (c_i, c_j^dag) at w and of (c_j^dag, c_i) at -w,
-      whose lists run over -es[::-1]. A non-Hermitian H takes the resolvent (submode="CVM"),
+      whose lists run over -es[::-1], and not next to
+      manifold=True. A non-Hermitian H takes the resolvent (submode="CVM"),
       with Lorentzian lines. For a Hermitian one the lines are Lorentzians of width
       delta, on DMRG by the KPM with kernel="hodc", hodc_order=1, to one
       to three per cent, and cuts the tails outside of its window, which

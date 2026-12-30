@@ -151,3 +151,16 @@ severity **medium**, silent for one level, CONFIRMED
 severity **low**, loud, CONFIRMED
 
 **Status**: FIXED (faad8b14). `test_audit_2026_12_30_core.py`.
+
+## The review of the merged fixes
+
+An independent reader compared the merged branch with the commit before the night, on random
+models. The fixes hold but for three points:
+
+- `Sx2`, `Sy2` and `Sz2` raised in `td_dynamical_correlator` at T > 0 in a cell with a spin
+  1/2, where the site is a purified one. FIXED (e19486d8), `test_audit_2026_12_30_infinite.py`.
+- A start computed at `cutoff` 1e-6 or larger was taken as exact, so a loss gave averages up
+  to 0.49 off with no warning (finding 9).
+- With a cutoff of 1e-10 to 1e-8 the estimate of finding 9 was 100 to 500 times too large.
+
+Open from it: a mixed infinite cell with a spin 3/2 refuses the squares of the spin (loud).
