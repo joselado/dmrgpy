@@ -480,7 +480,8 @@ def test_dmrg_krylov_partners_without_copies_match_ed(monkeypatch):
     singlets and quintets the lines relax into: without partners the curve
     was 4.3e-5 of the peak off ED, with every partner 1.1e-6 (10 of the 18
     partners are copies, which leave the common eigenproblem
-    ill-conditioned), and without the copies 5.8e-7 to 8.9e-7 in six runs. The final
+    ill-conditioned), and without the copies 5.8e-7 to 8.9e-7 in six runs.
+    The final
     states live in the tangent spaces of the solved states, whose bonds
     follow the cutoff: at 1e-14 their energy error is 1.0e-6 on two levels
     9.7e-7 apart, which the degeneracy check refuses"""
