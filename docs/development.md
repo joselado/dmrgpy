@@ -7177,28 +7177,18 @@ backend-comparison script quietly compare the wrong things. `"TEBD"` with a
 coupling beyond first neighbors takes TDVP with a warning, as on v3 and
 `"python"`.
 
-`"TDVP_GSE"` needed no algorithm port at all, unlike v3
-(`mpscpp3/TDVP/basisextension.h`) and pyitensor (`pyitensor/gse.py`, a
-from-scratch reimplementation of the same scheme): ITensorMPS.jl already
-ships the Yang-White global subspace expansion as
-`expand(psi, H; alg="global_krylov")` (its own docstring cites
-arXiv:2005.06104) and its `tdvp` accepts `nsite=1`. So
-`mpsjulialive/tdvp.jl`'s `gse_expand`/`tdvp_step_onesite` and the
-`quench_tdvp_gse`/`evolve_and_measure_tdvp_gse` loops around them are
-only the wiring, in the same "expand for the first `gse_sweeps` steps,
-then one-site step" structure `pyitensor/chain.py` uses, with the same
-measurement/renormalization bookkeeping as the existing plain-TDVP loops
-in that file.
-
-One genuine difference, deliberately not papered over: v3 and pyitensor
-hard-cap the *enlarged* bond dimension at `maxm`
-(`bond_maxdim=self.maxm` / `"MaxDim",maxm_`), whereas ITensorMPS's
-`expand` takes no such argument -- what bounds growth there is the bond
-dimension of the Krylov vectors themselves, via `apply_kwargs`, so that
-is what `gse_expand` caps at `maxm`. A `truncate!` after the fact would
-be actively wrong: the whole point of the expansion is that its newly
-added directions carry exactly zero weight in the current state, so they
-are precisely what any truncation would discard first.
+`"TDVP_GSE"` is one expansion of the bonds before each of the first
+`gse_sweeps` steps and a one-site step after it, the structure of
+`pyitensor/chain.py`. The one-site step is the `tdvp` of ITensorMPS.jl with
+`nsite=1`. The expansion is `mpsjulialive/tdvp.jl`'s `start_expand`, the one of
+the default `"TDVP"` start: it applies H minus the energy of the state at `maxm`,
+caps the enlarged bonds there as v3 and pyitensor do, and refuses a changed state.
+The `expand(psi, H; alg="global_krylov")` of ITensorMPS.jl was used until
+2026-12-30 with its Krylov vectors at the bond dimension of the state plus one.
+From a product state that is 2, and on three Hubbard sites the evolution was
+1.6e-2 off for a v3 at 3e-12. A `truncate!` after the expansion
+would be wrong: the new directions carry zero weight in the state, so a
+truncation discards them first.
 
 Validated against ED on a quench *from a genuine product state* (bond
 dimension 1), which is the configuration that separates "the expansion

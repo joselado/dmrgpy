@@ -8522,3 +8522,11 @@ These raised and answer now.
   `rtol` with KPM, `TD`, `TDZ` and `ROOTN` at T > 0, and `hodc_order` or `hodc_eta` with the
   non-Hermitian KPM, for a pair that changes the charge. They were ignored there, and raised
   for every other pair.
+
+## The night of 2026-12-30
+
+- `tevol_method="TDVP_GSE"` on `julia_live`, and `gse_order=` of `evolve_imaginary_time`
+  there, expand the bonds with Krylov vectors at `maxm`. They were cut to one state more than
+  the state has, 2 for a product state. On three Hubbard sites from a product state the
+  evolution was 1.6e-2 off. It agrees with ED now, as v3 and `"python"` do. An
+  expansion that changes the state is refused and warned, as for `"TDVP"`.

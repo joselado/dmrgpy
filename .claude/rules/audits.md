@@ -308,9 +308,7 @@ Left open on 2026-12-23, by part of the code:
   *`julia_live`*: `get_excited` in a sector of several blocks missed a level or raised at
   random (2 and 2 of 19 runs of `test_both_parities_of_electrons`); it searches block by
   block since the same night, and 20 of 20 runs were right. The correlators of Hubbard, native and mixed chains, and those at T > 0,
-  were not compared with ED. `TDVP_GSE` from a product state is 1.8e-2 off on three spinful
-  sites, where v3 is at 4e-12, and only `info=True` shows it (step_error 0.29); a cap in
-  `gse_expand` of `tdvp.jl` is the suspect. An evolution under a loss is not repeated at
+  were not compared with ED. An evolution under a loss is not repeated at
   a lower cutoff there (by reading).
 - **Truncated ground states.** Where `maxm` cuts, the sweeps have several
   minima, and more noise or sweeps do not help. It is warned since 2026-12-24

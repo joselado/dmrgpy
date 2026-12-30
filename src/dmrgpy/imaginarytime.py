@@ -1015,15 +1015,13 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
     mpsjulialive/implicit.jl's implicit_step, the port of
     pyitensor/implicit.py, on the MPO of the chain's Hamiltonian (built
     once) at the chain's maxm and cutoff. The first nexpand steps are
-    preceded by the expansion of gse_order, gse_expand of
-    mpsjulialive (the one TDVP_GSE takes there). auto=True is the rule of
-    gse_order=None in evolve(), by tdvp.jl's start_expand, which takes <H>
-    out itself."""
+    preceded by the expansion of gse_order, tdvp.jl's start_expand, which
+    takes <H> out itself. auto=True is the rule of gse_order=None in
+    evolve(), by the same function."""
     from .mpsjulialive.juliasession import Main, jlconvert
     if auto:
         from . import timedependent as td
-        from .mpsjulialive.timedependent import (start_below_full,
-                                                 warn_refused_expansions)
+        from .mpsjulialive.timedependent import start_below_full
         from .vevtk.mettsvev import GSE_ORDER
         auto = start_below_full(self, wf)
         rule = td.StartExpansion(self, _symbolic(self), None,
@@ -1032,6 +1030,7 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
             wf.jlmps, int(min(td.START_OPEN_STATES, self.maxm))))
     expanded = False
     if nexpand: from .pyitensor.metts import GSE_CUTOFF
+    from .mpsjulialive.timedependent import warn_refused_expansions
     from .mpsjulialive.mpo import get_MPO
     from .mpsalgebra import _julia_mps
     H = get_MPO(self.hamiltonian, self)
@@ -1067,12 +1066,12 @@ def _evolve_julia(self, wf, steps, taus, stepper, from_energy, operators,
                                     int(self.maxm))
             expanded = True
         if k < nexpand:
-            psi = Main.gse_expand(H, psi, int(gse_order), float(GSE_CUTOFF),
+            psi = Main.start_expand(H, psi, int(gse_order), float(GSE_CUTOFF),
                                   int(self.maxm))
         psi = stepper.advance(psi, dt, implicit, energy)
         if operators: vals.append(measure(psi))
     if follows: stepper.finish(self.maxm, stacklevel=5)
-    if expanded: warn_refused_expansions("evolve_imaginary_time")
+    if expanded or nexpand: warn_refused_expansions("evolve_imaginary_time")
     vals = np.array(vals) if operators else np.zeros((len(taus), 0))
     state = _julia_mps(self, psi)
     watch.finish(state, stacklevel=5)
