@@ -1020,17 +1020,19 @@ SUM_FLOOR = 1e-8
 SUM_SITES = 100000
 
 
-def structure_factor(state, name, qs):
+def structure_factor(state, name, qs, sites=None):
     """(S(q), converged) of the operator `name` of the sites, for the q of
     `qs` in radians per site, on a state with blocks of one site:
 
         S(q) = 1/L sum_{ij} e^{i q (j-i)} (<A_i^dagger A_j> - <A_i>^* <A_j>)
 
-    over the L sites that have the operator, with the Jordan-Wigner string between two fermionic operators. The site i
-    runs over the whole period of the state, which can be longer than the
-    cell. The sum over the distance runs until the correlator has decayed."""
+    over the L sites that have the operator, with the Jordan-Wigner string between
+    two fermionic operators. The site i runs over the whole period of the state,
+    which can be longer than the cell. The sum over the distance runs until the
+    correlator has decayed. `sites` are the sites of the cell from which the
+    operator is read, those of the state by default."""
     blocks, n = state.blocks, state.blocks.n
-    kinds = [blocks.sites_uc.site_type(p % blocks.n_uc + 1) for p in range(n)]
+    kinds = [(sites or blocks.sites_uc).site_type(p % blocks.n_uc + 1) for p in range(n)]
     A, held = [], []
     for t in kinds:                          # zero on a site without it
         try:

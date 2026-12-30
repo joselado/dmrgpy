@@ -77,6 +77,7 @@ The readers and the excitations follow along on both backends:
   even though the per-site reader could answer it.
 """
 
+import copy
 import math
 import warnings
 
@@ -1940,9 +1941,11 @@ class Infinite_Many_Body_Chain:
 
             S(q) = 1/L sum_ij e^{iq(j-i)} (<A_i^+ A_j> - <A_i^+><A_j>),
 
-        with i, j over the L sites that have this operator (the electrons of a
-        Kondo lattice for "Cup"), in the ground state or, with T > 0, in the thermal state, for the
-        wave vectors `qs` in radians per site (a number gives a number).
+        with i, j over the L sites that have this quantity (the electrons of a
+        Kondo lattice for "Cup" or "N", all of its sites for "Sx"), in the ground
+        state or, with T > 0, in the thermal state, for the wave vectors `qs` in
+        radians per site (a number gives a number). A site can have the quantity
+        under another name (`pyitensor.sites.quantities`).
         S(q) is real and >= 0. The Bragg peaks of a state with an order are
         in <A_i^+><A_j> and are not part of it. The sites i run over the whole
         period of the state, also when this is longer than the cell, and a
@@ -1958,7 +1961,8 @@ class Infinite_Many_Body_Chain:
         q = np.atleast_1d(np.asarray(qs, dtype=float))
         out, done = np.zeros(len(q)), True
         for weight, state in self._branch_states("get_structure_factor", T):
-            S, converged = itebd.structure_factor(state, name, q)
+            S, converged = itebd.structure_factor(state, name, q,
+                                                  self._read_sites())
             out, done = out + weight * S, done and converged
         if not done:
             warnings.warn(
@@ -2075,12 +2079,11 @@ class Infinite_Many_Body_Chain:
         p_j = (p_i + r) % self.n_uc
         self._require_site_operator(caller, opname_i, p_i)
         self._require_site_operator(caller, opname_j, p_j)
-        kinds = [self._pyitensor_sites().site_type(p + 1)
-                 for p in range(self.n_uc)]
-        U, held = [None] * self.n_uc, self._sites_with(caller, string)
+        kinds = [self._read_sites().site_type(p + 1) for p in range(self.n_uc)]
+        self._sites_with(caller, string)     # one at least
+        U = [None] * self.n_uc
         for p in {(p_i + k) % self.n_uc for k in range(1, r)}:
-            O = (np.asarray(kinds[p].matrix(string), dtype=complex) if p in held
-                 else 0.0 * kinds[p].matrix("Id")) # a site without it
+            O = np.asarray(kinds[p].matrix_or_zero(string), dtype=complex)
             if not np.allclose(O, O.conj().T):
                 raise ValueError("{}: the operator {!r} of the string is not "
                                  "Hermitian".format(caller, string))
@@ -2101,9 +2104,9 @@ class Infinite_Many_Body_Chain:
         over the n sites i, i+1, ... (i counts from the start of a unit
         cell): P[k] is the probability to measure the value m[k] of
         sum_j name_j, in the ground state or, with T > 0, in the thermal
-        state. "N" gives the number of particles in a block, "Sz" its
-        magnetization. The mean of m over n is the density, and its variance
-        over n goes to S(q=0) for a long block. The operator has to be
+        state. "N" gives the number of particles in a block, over the spinless
+        and the spinful sites, "Sz" its magnetization. The mean of m over n is
+        the density, and its variance over n goes to S(q=0) for a long block. The operator has to be
         Hermitian and local, without a Jordan-Wigner string. Superpositions
         and long periods are read as in `get_rdm`. Both `gs_method`, on
         "python" and v3."""
@@ -2111,7 +2114,7 @@ class Infinite_Many_Body_Chain:
         if n < 1 or int(n) != n:
             raise ValueError("get_counting_statistics: n must be a positive "
                              "integer")
-        i, sites, projectors = int(i) % self.n_uc, self._pyitensor_sites(), []
+        i, sites, projectors = int(i) % self.n_uc, self._read_sites(), []
         held = self._sites_with("get_counting_statistics", name)
         for p in range(self.n_uc):
             if p not in held:                # it adds nothing to the sum
@@ -2137,30 +2140,40 @@ class Infinite_Many_Body_Chain:
         return np.array(m), self._first_cell("get_counting_statistics", T, read)
 
     def _sites_with(self, caller, name):
-        """The sites p of the cell that have the operator `name` (or the
-        operator name[p]), since the sites of a cell can be of different kinds.
-        ValueError when there is none."""
+        """The sites p of the cell that have the quantity `name` (or name[p]),
+        under this name or another one, since the sites of a cell can be of
+        different kinds. ValueError when there is none."""
         names = [name] * self.n_uc if isinstance(name, str) else name
-        found, sites = [], self._pyitensor_sites()
-        for p, x in enumerate(names):
-            try:
-                sites.site_type(p + 1).matrix(x)
-            except (KeyError, ValueError):
-                continue
-            found.append(p)
+        found = [p for p, x in enumerate(names)
+                 if self._operator_parts(caller, x, p)]
         if not found:
             raise ValueError("Infinite_Many_Body_Chain.{}: no site of the unit "
                              "cell has the operator {!r}".format(caller, names[0]))
         return found
 
+    def _read_sites(self):
+        """The sites of the unit cell for a reader that goes over all of them
+        with one name: a site gives the operator also when it has it under
+        another name."""
+        from .pyitensor.sites.quantities import Quantities
+        return Quantities(self._pyitensor_sites())
+
+    def _operator_parts(self, caller, name, p):
+        """`quantities.parts` of the operator `name` on site p of the cell."""
+        from .pyitensor.sites.quantities import parts
+        try:
+            return parts(self._pyitensor_sites().site_type(p + 1), name)
+        except ValueError as e:
+            raise ValueError("Infinite_Many_Body_Chain.{}: the operator {!r} on "
+                             "site {} of the unit cell: {}".format(
+                                 caller, name, p, e)) from None
+
     def _require_site_operator(self, caller, name, p):
         """Raise ValueError when site p of the cell has no operator `name`."""
-        try:
-            self._pyitensor_sites().site_type(p + 1).matrix(name)
-        except (KeyError, ValueError):
+        if not self._operator_parts(caller, name, p):
             raise ValueError(
                 "Infinite_Many_Body_Chain.{}: site {} of the unit cell has no "
-                "operator {!r}".format(caller, p, name)) from None
+                "operator {!r}".format(caller, p, name))
 
     def _bond_weights(self, caller, p):
         """The Schmidt weights (squared Schmidt values, sum 1, decreasing)
@@ -3735,7 +3748,7 @@ class Infinite_Many_Body_Chain:
                 warnings.simplefilter("ignore")
                 states = [idmrg_window.from_ground(
                     state, self._h_intra.op, self._h_inter.op,
-                    self._pyitensor_sites(), self.n_uc) for _weight, state in
+                    self._read_sites(), self.n_uc) for _weight, state in
                     self._branch_states("td_dynamical_correlator", 0.)]
         reach = max(idmrg_window.energy_reach(state, opname, p)
                     for state in states)
@@ -3744,12 +3757,11 @@ class Infinite_Many_Body_Chain:
     def _background_of_states(self, opname_i, opname_j):
         """background(site, x): the mean over the ordered states of the stored
         state of <opname_i>(site + x) <opname_j>(site)."""
-        blocks = self._site_blocks()
-        kinds = [blocks.sites_uc.site_type(k % self.n_uc + 1)
-                 for k in range(blocks.n)]
+        blocks, sites = self._site_blocks(), self._read_sites()
+        kinds = [sites.site_type(k % self.n_uc + 1) for k in range(blocks.n)]
         states = [
-            (weight, [[state.expectation(k, [np.asarray(
-                t.matrix(name), dtype=complex)]) for k, t in enumerate(kinds)]
+            (weight, [[state.expectation(k, [np.asarray(t.matrix_or_zero(
+                name), dtype=complex)]) for k, t in enumerate(kinds)]
                 for name in (opname_i, opname_j)])
             for weight, state in self._ordered_states(
                 "td_dynamical_correlator", blocks)]
@@ -4112,6 +4124,9 @@ class Infinite_Many_Body_Chain:
         self._require_ground_state("td_dynamical_correlator")
         held = self._sites_with("td_dynamical_correlator", opname_i)
         self._require_site_operator("td_dynamical_correlator", opname_j, p_i)
+        parts_i = [self._operator_parts("td_dynamical_correlator", opname_i, p)
+                   for p in range(self.n_uc)]
+        parts_j = self._operator_parts("td_dynamical_correlator", opname_j, p_i)
         delta = kwargs.setdefault("delta", 0.2)
         if T < 0:
             raise ValueError("td_dynamical_correlator: T must be >= 0")
@@ -4147,10 +4162,16 @@ class Infinite_Many_Body_Chain:
             self._warn_superposition("td_dynamical_correlator")
             if self._cell_is_dimerized():
                 self._warn_dimerized_cell("td_dynamical_correlator")
-            self._warn_sublattice_order("td_dynamical_correlator", opname_i,
-                                        opname_j)
+            self._warn_sublattice_order("td_dynamical_correlator", *(
+                name for _c, name in parts_i[held[0]] + parts_j))
             if self._engine == "python":
                 result = self._result
+        if result is not None and any(
+                part != [(1.0, name)] for part, name in
+                [(parts_i[p], opname_i) for p in held] + [(parts_j, opname_j)]):
+            from .pyitensor.sites.quantities import Quantities
+            result = copy.copy(result)
+            result.sites_uc = Quantities(result.sites_uc)
         dt = self._window_time_step(result, opname_j, p_i, dt, delta)
         if nt is None:
             nt = int(np.ceil(6.0 / delta / dt)) if delta > 0 else 200
@@ -4184,10 +4205,18 @@ class Infinite_Many_Body_Chain:
                     n_asked, n_window), RuntimeWarning, stacklevel=2)
         from .pyitensor.idmrg_window import checked_skomega, window_edges
         edges = window_edges(center, n_window * self.n_uc, self.n_uc, held)
-        ts, xs, S = self._session3.td_dynamical_correlator_window(
-            n_window, opname_i, opname_j, dt, nt,
-            sorted(set(xs_in).union(edges)), maxdim, cutoff,
-            niter, connected and background is None, p_i)
+        xs = sorted(set(xs_in).union(edges))
+        S = np.zeros((nt, len(xs)), dtype=complex)
+        # one run per name that the sites give to the two operators
+        for name_i in dict.fromkeys(name for part in parts_i for _c, name in part):
+            weights = np.array([sum(c for c, name in parts_i[(p_i + x) % self.n_uc]
+                                    if name == name_i) for x in xs])
+            at = np.flatnonzero(weights)
+            for c, name_j in parts_j if len(at) else ():
+                ts, _xs, part = self._session3.td_dynamical_correlator_window(
+                    n_window, name_i, name_j, dt, nt, [xs[k] for k in at],
+                    maxdim, cutoff, niter, connected and background is None, p_i)
+                S[:, at] += c * weights[at] * np.asarray(part)
         if background is not None:
             S = np.asarray(S) - np.array([background(center - 1, x)
                                           for x in xs])[None, :]

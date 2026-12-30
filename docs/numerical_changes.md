@@ -8535,3 +8535,16 @@ These raised and answer now.
   above 2 takes a shorter step.
 - A given `dt` that is too long for the lines warns.
 - Frequencies above pi/`dt` give the tail of the lines. They gave zero.
+
+### Infinite chains with electrons and spins in one cell
+
+- `get_structure_factor`, `get_string_correlator`, `get_counting_statistics` and
+  `td_dynamical_correlator` read a quantity on every site that has it, also where the site has
+  it under another name. In a cell with a spinless and a spinful site, `"N"` left out the
+  spinful one, where the number of particles is `"Ntot"`. In a cell with an electron and a
+  spin, `"Sx"` and `"Sy"` left out the electron, which has `"S+"` and `"S-"` only. There was no
+  warning. For an electron and a spin in a singlet S(q=0) of `"Sx"` was 1/4 for 0. S(q) is per
+  site that has the quantity, so its norm changes too in these cells.
+- `"C"` in a cell with spinless and spinful sites raises ValueError in these readers, as in
+  `get_spectral_function`: give `"Cup"` or `"Cdn"`. It left out the spinful sites.
+- On a cell of spinful sites `"N"`, `"Sx"` and `"Sy"` work in these readers. They raised.

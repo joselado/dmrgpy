@@ -743,6 +743,12 @@ at small units was fixed for VUMPS in that pass. `_grow_initial_state` on
   every route. Do NOT fix it at 0.1, which folded the lines above 30, and do NOT bound
   it by the coefficients of H, which count a field on another site
   (`test_audit_2026_12_30_infinite.py::test_the_spectrum_does_not_depend_on_the_units`).
+- A reader that goes over the cell with one name reads each site through
+  `sites/quantities.py`, which knows the other names of a quantity ("Ntot" for "N",
+  S+ and S- for "Sx"). Do NOT take a site without that name as zero, and do NOT add
+  the names to the site types, which v3 does not have
+  (`test_audit_2026_12_30_infinite.py::test_number_of_particles_on_spinless_and_spinful_sites`,
+  `::test_spin_of_an_electron_next_to_a_spin`).
 - The warning of the window reads the damped signal at its edges
   (`idmrg_window.cone_errors`), not a velocity: a fixed window with a smaller
   `delta` was 0.29 of the peak off without a warning
