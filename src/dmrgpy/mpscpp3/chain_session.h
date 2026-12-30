@@ -3662,7 +3662,7 @@ class Chain
     // two-site tensor theta solves the Galerkin-projected system
     //   (1 - beta shift) theta + beta H_eff theta
     //       = (1 + beta shift) P[psi] - beta P[H psi],
-    // with H_eff from the <x|H|x> environments (LM/RM), P[psi] from the
+    // with H_eff from the <x|H|x> environments (PH), P[psi] from the
     // overlap environments <x|psi> (Lo/Ro, as ddmrg_correction_vector's)
     // and P[H psi] from the mixed environments <x|H|psi> (LX/RX), so
     // neither an MPO for 1 + beta(H - shift) nor the right-hand side as an
@@ -3688,14 +3688,9 @@ class Chain
         int n = length(x);
         x.position(1,{"Cutoff",-1.0,"MaxDim",std::max(maxm_,maxLinkDim(x))});
         auto sargs = Args("Cutoff",cutoff_,"MaxDim",maxm_);
-        std::vector<ITensor> LM(n+2), RM(n+2), LX(n+2), RX(n+2), Lo(n+2), Ro(n+2);
-        auto envM = [&](std::vector<ITensor>& E, int i, int prev)
-            {
-            ITensor T = E[prev] ? E[prev]*x.A(i) : x.A(i);
-            T *= H.A(i);
-            T *= dag(prime(x.A(i)));
-            E[i] = T;
-            };
+        std::vector<ITensor> LX(n+2), RX(n+2), Lo(n+2), Ro(n+2);
+        // H_eff and its environments <x|H|x>, with the products of DMRG and TDVP
+        fastlocal::FastLocalMPO PH(H);
         auto envX = [&](std::vector<ITensor>& E, int i, int prev)
             {
             ITensor T = E[prev] ? E[prev]*psi.A(i) : psi.A(i);
@@ -3715,14 +3710,11 @@ class Chain
         auto local = [&](int i, bool right)
             {
             ITensor theta = x.A(i)*x.A(i+1);
-            auto mv = [&,i](ITensor const& v)
+            PH.position(i,x);
+            auto mv = [&](ITensor const& v)
                 {
-                ITensor w = v;
-                if (LM[i-1]) w *= LM[i-1];
-                w *= H.A(i);
-                w *= H.A(i+1);
-                if (RM[i+2]) w *= RM[i+2];
-                w.noPrime();
+                ITensor w;
+                PH.product(v,w);
                 return a0*v + beta*w;
                 };
             ITensor hpsi = psi.A(i)*psi.A(i+1);
@@ -3756,16 +3748,16 @@ class Chain
             };
         for (int sw=0;sw<nsweeps;++sw)
             {
-            for (int i=n;i>=3;--i) { envM(RM,i,i+1); envX(RX,i,i+1); envO(Ro,i,i+1); }
+            for (int i=n;i>=3;--i) { envX(RX,i,i+1); envO(Ro,i,i+1); }
             for (int i=1;i<n;++i)
                 {
                 local(i,true);
-                if (i<n-1) { envM(LM,i,i-1); envX(LX,i,i-1); envO(Lo,i,i-1); }
+                if (i<n-1) { envX(LX,i,i-1); envO(Lo,i,i-1); }
                 }
             for (int i=n-1;i>=1;--i)
                 {
                 local(i,false);
-                if (i>1) { envM(RM,i+1,i+2); envX(RX,i+1,i+2); envO(Ro,i+1,i+2); }
+                if (i>1) { envX(RX,i+1,i+2); envO(Ro,i+1,i+2); }
                 }
             }
         x.leftLim(0);
@@ -4957,14 +4949,9 @@ class Chain
         {
         int n = length(x);
         auto sargs = Args("Cutoff",cutoff_,"MaxDim",maxdim);
-        std::vector<ITensor> LM(n+2), RM(n+2), Lo(n+2), Ro(n+2);
-        auto envM = [&](std::vector<ITensor>& E, int i, int prev)
-            {
-            ITensor T = E[prev] ? E[prev]*x.A(i) : x.A(i);
-            T *= H.A(i);
-            T *= dag(prime(x.A(i)));
-            E[i] = T;
-            };
+        std::vector<ITensor> Lo(n+2), Ro(n+2);
+        // H_eff and its environments, with the products of DMRG and TDVP
+        fastlocal::FastLocalMPO PH(H);
         auto envO = [&](std::vector<ITensor>& E, int i, int prev)
             {
             ITensor bra = dag(x.A(i));
@@ -4977,14 +4964,11 @@ class Chain
         auto local = [&](int i, bool right)
             {
             ITensor theta = x.A(i)*x.A(i+1);
-            auto mvh = [&,i](ITensor const& v)
+            PH.position(i,x);
+            auto mvh = [&](ITensor const& v)
                 {
-                ITensor w = v;
-                if (LM[i-1]) w *= LM[i-1];
-                w *= H.A(i);
-                w *= H.A(i+1);
-                if (RM[i+2]) w *= RM[i+2];
-                w.noPrime();
+                ITensor w;
+                PH.product(v,w);
                 return w;
                 };
             ITensor rhs = psi.A(i)*psi.A(i+1);
@@ -5036,16 +5020,16 @@ class Chain
                 st.discarded += std::max(0.0,1.0-(ns*ns)/(nt*nt));
                 }
             };
-        for (int i=n;i>=3;--i) { envM(RM,i,i+1); envO(Ro,i,i+1); }
+        for (int i=n;i>=3;--i) envO(Ro,i,i+1);
         for (int i=1;i<n;++i)
             {
             local(i,true);
-            if (i<n-1) { envM(LM,i,i-1); envO(Lo,i,i-1); }
+            if (i<n-1) envO(Lo,i,i-1);
             }
         for (int i=n-1;i>=1;--i)
             {
             local(i,false);
-            if (i>1) { envM(RM,i+1,i+2); envO(Ro,i+1,i+2); }
+            if (i>1) envO(Ro,i+1,i+2);
             }
         x.leftLim(0);
         x.rightLim(2);
