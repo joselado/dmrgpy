@@ -7,6 +7,8 @@ an infinite chain go over all the sites of the cell with one name, so they read
 each site through `Quantities`. The solvers and the terms of H keep the names
 that each site has."""
 
+import numpy as np
+
 # other names of one operator
 _SAME = {"N": ("Ntot",), "n": ("N", "Ntot"), "Ntot": ("N",)}
 # on a site with S+ and S-, as (coefficient, name)
@@ -29,6 +31,12 @@ def _has(st, name):
     return True
 
 
+def _is_half(st):
+    """Whether the site is a spin 1/2, also a purified one (dimension 4)."""
+    M = np.asarray(st.matrix("Sz"))
+    return np.allclose(M @ M, np.eye(len(M))/4)
+
+
 def parts(st, name):
     """[(coefficient, own name)]: the operator `name` as a sum of operators that
     the site type `st` has, and [] when the site has no such quantity (a spin
@@ -49,7 +57,7 @@ def parts(st, name):
         return []
     if name in _LADDER:
         return _LADDER[name]
-    if name in _SQUARES and len(st.matrix("Sz")) == 2: # a spin 1/2
+    if name in _SQUARES and _is_half(st):
         return [(0.25, "Id")]
     if name in _SQUARES and spinful:         # S^2 is 3/4 of one electron
         return [(1.0 / 3, "S2")]

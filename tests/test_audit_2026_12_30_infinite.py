@@ -137,3 +137,35 @@ def test_spin_of_an_electron_next_to_a_spin(version, method):
                                        ks=[0.0, np.pi], maxdim=8)[2].real
         assert S[0] == pytest.approx(np.zeros(3), abs=1e-4)
         assert S[1] == pytest.approx(line / 2, abs=2e-3)
+
+
+@pytest.mark.parametrize("version,method", [("python", "vumps")] + [
+    pytest.param(3, "idmrg", marks=V3)])
+def test_square_of_the_spin_in_a_thermal_state(version, method):
+    """Sz^2 of a spin 1 next to a spin 1/2, at T = 1: on the spin 1/2 it is a
+    constant, so the connected correlator is that of the spin 1 alone."""
+    ic = infinitechain.Infinite_Many_Body_Chain([2, 3], itensor_version=version)
+    ic.maxm, ic.gs_method, g = 6, method, ic.get_operator
+    ic.set_hamiltonian(sum(g(a, 0) * g(a, 1) for a in ("Sx", "Sy", "Sz"))
+                       + 0.4 * g("Sz2", 1) + 0.3 * g("Sx", 1))
+    s = [np.array([[0, .5], [.5, 0]]), np.array([[0, -.5j], [.5j, 0]]),
+         np.diag([.5, -.5])]
+    r = np.sqrt(0.5)
+    t = [r * np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]]),
+         r * np.array([[0, -1j, 0], [1j, 0, -1j], [0, 1j, 0]]),
+         np.diag([1., 0., -1.])]
+    up = [np.kron(np.eye(2), x) for x in t]
+    H = (sum(np.kron(a, b) for a, b in zip(s, t)) + 0.4 * up[2] @ up[2]
+         + 0.3 * up[0])
+    e, v = np.linalg.eigh(H)
+    p = np.exp(-(e - e[0]))
+    p /= p.sum()
+    A = v.conj().T @ up[2] @ up[2] @ v
+    W = abs(A - np.eye(6) * (p @ np.diag(A)))**2 * p[:, None]
+    es, delta = np.array([0.0, 1.0, 2.0]), 1.0
+    ref = np.array([np.sum(W * delta / np.pi / (
+        (w - e[None, :] + e[:, None])**2 + delta**2)) for w in es])
+    S = ic.td_dynamical_correlator("Sz2", 1, "Sz2", 4, delta=delta, T=1.0,
+                                   ks=[0.0], es=es, maxdim=8,
+                                   connected=True)[2][0].real
+    assert S == pytest.approx(ref, abs=2e-3)
