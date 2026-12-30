@@ -8643,3 +8643,19 @@ These raised and answer now.
   Neither method sees every solve that is stuck in a wrong state: with `cutoff=1e-5`, spins coupled in
   far pairs ended 0.25 to 0.94 above the ground state in 5 of 5 CBE solves, and 2 said nothing. With
   the default cutoff three such chains came out right.
+
+### Projected states
+
+- `get_gaussian_state(gutzwiller=True)` raises ValueError on DMRG when no configuration of the
+  state is free of double occupancy, as four electrons on three orbitals, as `mode="ED"` did. The
+  projection left the rounding of the state, which was normalized: a state with 2.0 to
+  2.7 electrons for 4, with no warning. Other states do not change.
+
+### Open systems
+
+- `Lindblad_Chain.get_spectrum` on DMRG in a conserved sector gives the levels of that sector alone.
+  Every other sector has a steady state too, and weight that leaked to one in the evolution could grow
+  to a second level next to zero. The gap was then wrong: 0 for 0.33 and 0.02 for 1.57 on
+  three spins, in 1 of 21 and 1 of 19 random chains on `"python"`, and the warning said that the
+  steady state is not unique, or that the gap is not converged. An average in the steady state was
+  6e-4 off in the first of them, and is 7e-8 off now.

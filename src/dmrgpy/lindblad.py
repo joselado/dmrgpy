@@ -1400,7 +1400,9 @@ class Lindblad_Chain():
                                   sector_charge=(
                                       self._sector_identity(sector)
                                       if sector else None),
-                                  substeps=substeps)
+                                  substeps=substeps,
+                                  project=(self._onto_sector(sector)
+                                           if sector else None))
         lam, res, C = ks.eigenvalues, _res(ks), ks.coefficients
         kept = np.arange(len(lam))
         if sector and ks.sector_deflation:
@@ -1578,15 +1580,21 @@ class Lindblad_Chain():
         return project(MPS(self.doubled,
                            cpp_handle=self._identity())).cpp_handle
 
+    def _onto_sector(self, sector):
+        """The projection of a handle on the sector, ket and bra. Every other
+        sector has a steady state too, so a rounding error that reaches one
+        does not decay, and the steps can make it grow."""
+        from .mps import MPS
+        ket, bra = self._sector_projectors(sector)
+        return lambda x: bra(ket(MPS(self.doubled, cpp_handle=x))).cpp_handle
+
     def _outside_sector(self, ks, sector):
         """The weight of every Ritz vector of ks outside the sector, on the
         ket or on the bra side, from the overlaps of the stored snapshots
         with their projections. It is one for a mode of another sector, and
         the leak of the snapshots for a mode of the sector."""
-        from .mps import MPS
-        ket, bra = self._sector_projectors(sector)
-        inside = [bra(ket(MPS(self.doubled, cpp_handle=x))).cpp_handle
-                  for x in ks.states]
+        onto = self._onto_sector(sector)
+        inside = [onto(x) for x in ks.states]
         inner = self._algebra()[0]
         P = np.array([[inner(a, b) for b in inside] for a in ks.states])
         C = ks.coefficients
