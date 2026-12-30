@@ -794,8 +794,10 @@ def evolution_DC(self, name, T, nt=None, dt=None, mode="DMRG", **kwargs):
 
 
 def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
-    """[S_AB(s w)] on the frequencies es for the (A, B, s) of parts, s = 1 or
-    -1: the thermal correlators that a spectral function is made of. The
+    """([S_AB(s w)], [info]) on the frequencies es for the (A, B, s) of
+    parts, s = 1 or -1: the thermal correlators that a spectral function is
+    made of, and what each returned after its curve (info=True,
+    return_poles=True), None for one that returned nothing. The
     lines are Lorentzians of width delta as in the sum over sectors of T=0:
     on DMRG by the KPM with the kernel of that shape"""
     from .sectorpair import hermitian_beyond
@@ -815,7 +817,7 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
             kwargs["submode"] = "CVM"
         elif "kernel" not in kwargs:
             kwargs.update(kernel="hodc", hodc_order=1)
-    es, out = np.asarray(es, dtype=float), []
+    es, out, infos = np.asarray(es, dtype=float), [], []
     if (kwargs.get("submode") == "KPM" and any(s < 0 for _, _, s in parts)
             and not hermitian()):
         # a density at the point w+i*delta of the complex plane, where the
@@ -829,10 +831,18 @@ def spectral_sum(self, parts, T, es, delta, mode, **kwargs):
         if s < 0:
             x = -es[::-1]
             if np.ndim(d): d = np.asarray(d)[::-1]
-        y = np.asarray(self.get_dynamical_correlator(
-            name=(A, B), T=T, es=x, delta=d, mode=mode, **kwargs)[1])
+        _, y, *info = self.get_dynamical_correlator(
+            name=(A, B), T=T, es=x, delta=d, mode=mode, **kwargs)
+        y = np.asarray(y)
         out.append(y if s > 0 else y[::-1])
-    return out
+        infos.append(info[0] if info else None)
+    return out, infos
+
+
+def _with_info(es, y, labels, infos):
+    """(es, y), and the dict of the infos of the parts when they have one"""
+    if all(x is None for x in infos): return np.array(es), y
+    return np.array(es), y, dict(zip(labels, infos))
 
 
 def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
@@ -841,7 +851,9 @@ def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
     """(es, A_ij(w)) at temperature T, the thermal averages of c_i with
     c_j^dag at w and of c_j^dag with c_i at -w. The frequencies are those of
     H, whose chemical potential is at w=0. The order of the arguments is
-    that of sectordc.spectral_function; nex is for submode="EX"."""
+    that of sectordc.spectral_function; nex is for submode="EX". With
+    info=True the third output is {"particle": info, "hole": info}, the hole
+    part on the frequencies -es[::-1]."""
     from .sectordc import _fermion_operators
     if nex is not None and kwargs.get("submode") == "EX":
         kwargs["nex"] = nex
@@ -851,9 +863,10 @@ def spectral_function(self, i=0, j=None, spin=None, nex=None, delta=2e-2,
                          "potential at w=0; leave shift out")
     j = i if j is None else j
     C, Cdag = _fermion_operators(self, spin)
-    a, b = spectral_sum(self, [(C[i], Cdag[j], 1), (Cdag[j], C[i], -1)], T,
-                        es, delta, mode, **kwargs)
-    return np.array(es), a + b
+    (a, b), infos = spectral_sum(
+        self, [(C[i], Cdag[j], 1), (Cdag[j], C[i], -1)], T, es, delta, mode,
+        **kwargs)
+    return _with_info(es, a + b, ("particle", "hole"), infos)
 
 
 def spin_spectral_function(self, i=0, j=None, nex=None, delta=2e-2,
@@ -867,10 +880,10 @@ def spin_spectral_function(self, i=0, j=None, nex=None, delta=2e-2,
         kwargs["nex"] = nex
     j = i if j is None else j
     Sp, Sm, Sz = (operatornames.name2MO(k, self) for k in ("Sp", "Sm", "Sz"))
-    zz, pm, mp = spectral_sum(self, [(Sz[i], Sz[j], 1), (Sm[i], Sp[j], 1),
-                                     (Sp[i], Sm[j], 1)], T, es, delta, mode,
-                              **kwargs)
-    return np.array(es), zz + 0.5*(pm + mp)
+    (zz, pm, mp), infos = spectral_sum(
+        self, [(Sz[i], Sz[j], 1), (Sm[i], Sp[j], 1), (Sp[i], Sm[j], 1)], T,
+        es, delta, mode, **kwargs)
+    return _with_info(es, zz + 0.5*(pm + mp), ("zz", "pm", "mp"), infos)
 
 
 def thermal_moments(self, name, T, **kwargs):

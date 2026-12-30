@@ -48,27 +48,28 @@ def check_energies(es):
 def elastic_average(fc,A,mode,submode,kwargs):
     """The average of A over the initial states of the correlator, the
     number an IETS operator is shifted by so that the elastic line is
-    removed. The exact Lehmann sum (mode="ED", submode="ED") starts from
-    every state of the ground manifold below dex with equal weight, or
-    from the Boltzmann ensemble at T>0, so the shift is the average of
-    <n|A|n> with those same weights. Then the shifted correlator is the
-    connected one, C_AA^dag(w) - |<A>|^2 delta(w), exactly. The vev of
-    one ground state left |<A>_member|^2 - |<A>_manifold|^2 on the zero
-    energy line instead, which depends on the member eigh returned (3.9%
-    of the peak on the d5 sextet). A state set with set_gs() or passed
-    as wf0=, and every other submode, start from one state, which is
-    what fc.vev reads. manifold=True averages every submode over the
-    ground level, and the shift with it."""
+    removed. At T>0 every submode starts from the Boltzmann ensemble, so
+    it is the thermal average. At T=0 the exact Lehmann sum (mode="ED",
+    submode="ED") starts from every state of the ground manifold below dex
+    with equal weight, so the shift is the average of <n|A|n> with those
+    same weights. Then the shifted correlator is the connected one,
+    C_AA^dag(w) - |<A>|^2 delta(w), exactly. The vev of one ground state
+    left |<A>_member|^2 - |<A>_manifold|^2 on the zero energy line
+    instead, which depends on the member eigh returned (3.9% of the peak
+    on the d5 sextet). A state set with set_gs() or passed as wf0=, and
+    every other submode, start from one state, which is what fc.vev reads.
+    manifold=True averages every submode over the ground level, and the
+    shift with it."""
     T = kwargs.get("T",0.)
-    if kwargs.get("manifold") and not T>0.:
+    # the thermal sum whatever the state: it reads neither wf0= nor a
+    # set_gs() state, and those start from their own state at T=0 only
+    if T>0.: return fc.vev(A,mode=mode,T=T)
+    if kwargs.get("manifold"):
         from ..dynamicstk.groundlevel import members
         return complex(np.mean([fc.vev(A,mode=mode,wf=wf)
                                 for wf in members(fc,mode)]))
     if mode=="ED" and submode=="ED":
         edobj = fc._ed_reader()
-        # T>0 is the thermal sum whatever the state (it reads neither wf0=
-        # nor a set_gs() state); at T=0 those start from their own state
-        if T>0.: return fc.vev(A,mode=mode,T=T)
         level = edobj.level_blocks() if kwargs.get("wf0") is None else None
         if level is not None:
             from scipy.sparse import csr_matrix

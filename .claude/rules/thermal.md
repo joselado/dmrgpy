@@ -27,6 +27,7 @@ paths:
   - "tests/test_holes_2026_12_25_dyn.py"
   - "tests/test_audit_2026_12_25_review_two.py"
   - "tests/test_audit_2026_12_25_nreaders.py"
+  - "tests/test_audit_2026_12_30_spectra.py"
 ---
 
 # Finite temperature: purification and METTS
@@ -67,6 +68,12 @@ below.
   `resolver.py` says, since the chain without the sector
   would average over every sector
   (`test_thermal_spectrum.py::test_sector_average_on_ed_is_the_lehmann_sum`).
+- `dex=` at T > 0 is a TypeError on DMRG and ED, before any solve: the Boltzmann
+  factors weight the levels
+  (`test_audit_2026_12_30_spectra.py::test_dex_is_refused_at_finite_temperature`).
+- A caller that adds up correlators keeps the third output of each
+  (`thermalmps.spectral_sum`), since `info=True` and `return_poles=True` were
+  dropped by a `[1]`.
 - `evolve_and_measure(T=T)` evolves the purified state under h on the physical
   sites. The doubled chain carries no sector, so an h or an O that leaves the
   sector of the chain is refused before (`test_thermal_quench.py`).

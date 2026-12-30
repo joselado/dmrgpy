@@ -8525,6 +8525,8 @@ These raised and answer now.
 
 ## The night of 2026-12-30
 
+### Time evolution
+
 - `tevol_method="TDVP_GSE"` on `julia_live`, and `gse_order=` of `evolve_imaginary_time`
   there, expand the bonds with Krylov vectors at `maxm`. They were cut to one state more than
   the state has, 2 for a product state. On three Hubbard sites from a product state the
@@ -8534,3 +8536,30 @@ These raised and answer now.
   the evolution. A shift far below the ground-state energy gave a wrong state with no
   message: 2 below it, on 8 Heisenberg spins at tau = 30 and `cutoff=1e-8`, the energy ended 4.6 too high.
   The numbers do not change. The default `shift="ground"` had this check already.
+
+### Spectra
+
+- With `kpm_extrapolate=True` the `"hodc"` kernel gives lines of half width `delta`. They
+  had `kpm_extrapolate_factor` times `delta`, 2 by default, with no warning: a peak of
+  0.43 for 0.78 on free fermions. This is the kernel of `get_spectral_function` and
+  `get_spin_spectral_function` at T > 0 and with `manifold=True` on DMRG. A call with
+  `hodc_eta=`, and the other kernels, give the same numbers as before. The `delta` that
+  `get_dynamical_correlator_moments` returns is now the one of the call.
+- `get_dynamical_correlator_moments(mode="ED")` in a conserved sector, for a pair with one
+  part that keeps the charge and one that changes it, such as Sx + Sz at fixed Sz, has both
+  parts. The part that keeps the charge was missing: mu_0 was 0.075 for 0.130 on a chain
+  of spins 1/2 and 1. DMRG had it, and the curve of `get_dynamical_correlator` too.
+- `submode="EX"` of a non-Hermitian chain on `mode="ED"`, for such a pair, was 0.24 to 1.5
+  of the peak off for the same reason. It agrees with the resolvent now.
+- `dex=` with T > 0 raises TypeError on DMRG, as on ED. It was ignored there.
+- `get_spectral_function` and `get_spin_spectral_function` return what `info=True` or
+  `return_poles=True` ask for when they are made of dynamical correlators, one entry for
+  each part. It was computed and dropped. No curve changes.
+- `info=True` with `manifold=True` or `dex=` on DMRG raises ValueError for a Hermitian H, as
+  on ED. It was ignored.
+- A list of pairs with no `es=` takes the grid of the first pair for all. In a sector two
+  pairs can take two methods with different default grids, and the call then failed.
+- `get_spinflip` and `get_orbital_cotunneling` at T > 0 with a `submode` other than `"ED"`
+  subtract the thermal average of the operator. They subtracted the average in the ground
+  state, which leaves an elastic line at zero bias: 0.33 of the peak on a Hubbard dimer in a
+  field at T = 0.3 with CVM, 0.51 with KPM.

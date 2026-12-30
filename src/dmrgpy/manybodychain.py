@@ -1762,7 +1762,7 @@ class Many_Body_Chain():
 
       dex: the average runs over all the states with an excitation energy
       below dex, with equal weights, each measured from its own energy, on
-      the same submodes. The default is the state of the chain, and 1e-5 on
+      the same submodes, at T=0. The default is the state of the chain, and 1e-5 on
       mode="ED", submode="ED". It has no effect on a state given by hand."""
       if kwargs.get("es") is not None and np.ndim(kwargs["es"])==0:
           kwargs["es"] = np.array([kwargs["es"]]) # one frequency
@@ -1802,6 +1802,9 @@ class Many_Body_Chain():
       if T==0.: kwargs.pop("T",None)
       elif kwargs.pop("wf0",None) is not None: raise ValueError(
           "get_dynamical_correlator: give a state wf0 or a temperature T")
+      elif kwargs.pop("dex",None) is not None: raise TypeError( # as on ED
+          "get_dynamical_correlator: dex= is of the average over a level at "
+          "T=0; with T>0 the Boltzmann factors weight the levels")
       from .nonhermitian.dynamics import resolvent_route
       kwargs = resolvent_route(self,kwargs) # of a non-Hermitian H
       if kwargs.pop("manifold",False):
@@ -1850,10 +1853,14 @@ class Many_Body_Chain():
       sectors (see sectordc.py). Frequencies are measured from the
       chemical potential by default. On v3, "python" and julia_live, and on
       ED (mode="ED") with every state of the two sectors.
-      With T>0, with submode=, when H conserves no charge or is not
-      Hermitian, it is the sum of two correlators of get_dynamical_correlator
-      (thermalmps.py), whose w=0 is the chemical potential in H, so shift= is
-      refused there. A non-Hermitian H takes the resolvent (submode="CVM"),
+      With T>0, with submode=, with manifold=True, when H conserves no
+      charge or is not Hermitian, it is the sum of two correlators of
+      get_dynamical_correlator (thermalmps.py), whose w=0 is the chemical
+      potential in H and not the middle of the gap, so shift= is refused
+      there. With info=True (or return_poles=True) for a submode that takes
+      it the call also returns {"particle": info, "hole": info}, the ones of
+      the correlators of (c_i, c_j^dag) at w and of (c_j^dag, c_i) at -w,
+      whose lists run over -es[::-1]. A non-Hermitian H takes the resolvent (submode="CVM"),
       with Lorentzian lines. For a Hermitian one the lines are Lorentzians of width
       delta, on DMRG by the KPM with kernel="hodc", hodc_order=1, to one
       to three per cent, and cuts the tails outside of its window, which
@@ -1869,9 +1876,12 @@ class Many_Body_Chain():
       """Dynamical spin structure factor S_ij(w), resolved into its Sz
       channels: S^{+-} and S^{-+} from the Sz+/-2 sectors, S^{zz} from the
       ground state's own sector (see sectordc.py), on v3, "python",
-      julia_live and ED (mode="ED"). With T>0, with submode=, when H
-      conserves no charge or is not Hermitian, it is a sum of
-      get_dynamical_correlator, with the lines of get_spectral_function."""
+      julia_live and ED (mode="ED"). With T>0, with submode=, with
+      manifold=True, when H conserves no charge or is not Hermitian, it is a
+      sum of get_dynamical_correlator, with the lines of
+      get_spectral_function. info=True (or return_poles=True) then also
+      returns {"zz": info, "pm": info, "mp": info}, those of the pairs
+      (Sz_i, Sz_j), (S-_i, S+_j) and (S+_i, S-_j)."""
       from . import sectordc, thermalmps
       if thermalmps.spectral_route(self,kwargs,"get_spin_spectral_function"):
           return thermalmps.spin_spectral_function(self,*args,**kwargs)

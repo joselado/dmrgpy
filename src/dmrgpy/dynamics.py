@@ -249,7 +249,12 @@ def several_correlators(self,name,es=None,delta=None,**kwargs):
     if is_list_of_pairs(name):
         out = _td_of_pairs(self,name,**kwargs)
         if out is not None: return out
-        out = [self.get_dynamical_correlator(name=x,**kwargs) for x in name]
+        out = []
+        for x in name:
+            out.append(self.get_dynamical_correlator(name=x,**kwargs))
+            # one grid for all: in a sector two pairs can take two methods,
+            # each with a default of its own
+            kwargs["es"] = out[0][0]
         return out[0][0],np.array([x[1] for x in out]).T
     es,delta = np.asarray(es),np.asarray(kwargs.pop("delta"),dtype=float)
     if es.ndim!=1 or es.shape!=delta.shape: raise ValueError(

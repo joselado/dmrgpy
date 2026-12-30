@@ -194,7 +194,10 @@ A Hamiltonian that conserves no charge, for instance with a pairing term,
 has no sectors. `get_spectral_function` then sums the two correlators of
 `get_dynamical_correlator`, and $\omega=0$ is the chemical potential that is
 in $H$. `submode="KPM"` or another one asks for the same route on any chain,
-also with `T=` for a finite temperature.
+also with `T=` for a finite temperature. The average over a degenerate ground
+level, `manifold=True`, takes this route too. The gap of an insulator
+is then centered at $\mu$ and not at $\omega=0$, unless we subtract $\mu N$
+from $H$.
 
 For a broad continuum, we build the two halves with
 `get_dynamical_correlator`. The second operator acts first on the ground

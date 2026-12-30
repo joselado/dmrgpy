@@ -596,6 +596,10 @@ def resolve(call):
     if call.T > 0. and "wf0" in call.keywords:
         raise ValueError("get_dynamical_correlator: give a state wf0 or a "
                          "temperature T")
+    if call.T > 0. and "dex" in call.keywords:
+        raise TypeError("get_dynamical_correlator: dex= is of the average "
+                        "over a level at T=0; with T>0 the Boltzmann factors "
+                        "weight the levels")
     steps, warnings, builds = [], [], []
     while True:
         r = next((r for r in REDUCTIONS if r.when(call)), None)
