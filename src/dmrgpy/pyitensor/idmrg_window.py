@@ -1408,6 +1408,17 @@ def local_gap(state, window=0, niter=300):
                                     + [bra_r], niter)
 
 
+def from_ground(state, h_intra_op, h_inter_op, sites_uc, n_uc):
+    """The MixedGaugeState of a ground state given as an `itebd.State` on
+    blocks of one site."""
+    onsite, bonds = _idmrg_mod._classify_terms(h_intra_op, h_inter_op,
+                                               sites_uc, n_uc)
+    return MixedGaugeState(
+        [s[:, None, None] * B.reshape(B.shape[0], -1, B.shape[-1])
+         for B, s in zip(state.B, state.s)], state.s[0], sites_uc, n_uc,
+        onsite, bonds)
+
+
 class _PurifiedSites:
     """The sites of a purified chain: each site with its copy, and the named
     operators on the physical one."""
@@ -1668,6 +1679,101 @@ def _inside_correlators(window_B, result, opname_A, xs, center):
 # The vacuum branch of `dynamical_correlator_td` stops after two steps when
 # they show that its amplitude is known to this relative error at the end.
 VACUUM_TOL = 1e-6
+
+
+# The time step of a window run when the caller gives none is the largest
+# timedependent.DEFAULT_DT/2^m that keeps dt*R <= REACH_PHASE, with R the
+# `energy_reach` of the operator, and dt*delta <= WINDOW_DELTA_PHASE. The
+# trapezoid sum over the damped signal is (dt*delta)^2/12 of the peak off, which
+# is the only error that delta makes here: there is no linear prediction, so
+# the bound is wider than timedependent.DELTA_PHASE.
+WINDOW_DELTA_PHASE = 0.2
+# The entries of the block of sites on which `energy_reach` applies H.
+REACH_ENTRIES = 2**14
+
+
+def energy_reach(result, opname, p_i=0):
+    """The energy scale R of the lines that the operator `opname` makes on site
+    p_i of the cell, `timedependent.excitation_reach` for an infinite chain:
+
+        R = (|(H-E0)^k B|psi>| / |B|psi>|)^(1/k),  k = REACH_ORDER,
+
+    with B less its average, whose line at zero needs no resolution. H acts on a
+    block of sites around p_i between the environments of the state, so a
+    constant, a field on another site or the length of the window do not
+    enter. Sites beyond the block count through the states of its two
+    boundaries. 0 when B|psi> vanishes."""
+    from ..timedependent import REACH_ORDER
+    n_uc = result.n_uc
+    window = build_window(result, max(3, -(-(2 * REACH_ORDER + 1) // n_uc)))
+    ket, H = window.mps, window.mpo
+    shift = window_total_energy(window)
+    center = _default_center(window.n_window, n_uc, p_i)
+    if is_fermionic(opname):
+        apply_local_operator(window, result, center, opname)
+    else:
+        M = np.asarray(result.sites_uc.site_type(p_i + 1).matrix(opname))
+        mean = _idmrg_mod.onsite_expectation(
+            result, opname, (center - 1) % _window_cell(result)[1])
+        _apply_site_matrix(window, center, M - mean * np.eye(len(M)))
+        _center_on_site_one(window)
+
+    def legs(a, b):
+        return ([ket.A(a).inds[0]] + [ket.A(i).inds[1] for i in range(a, b + 1)]
+                + [ket.A(b).inds[-1]])
+    a = b = center
+    while True:                               # a block of two sites at least
+        wider = [(x, y) for x, y in ((a, b + 1), (a - 1, b))
+                 if x >= 1 and y <= ket.length() and (a == b or np.prod(
+                     [float(i.dim) for i in legs(x, y)]) <= REACH_ENTRIES)]
+        if not wider:
+            break
+        a, b = min(wider, key=lambda ab: abs(ab[0] + ab[1] - 2 * center))
+    R, Rbra = _all_right_environments_window(window)[b + 1]
+    L, Lbra = window.env_HL, window.env_HL_bra
+    for i in range(1, a):                     # orthonormal on the left of a
+        T, P = ket.A(i), ket.A(i + 1)
+        Q, C, bond = qr_split(T, list(T.inds[:2]))
+        ket.set_A(i + 1, ITensor((bond,) + tuple(P.inds[1:]), np.tensordot(
+            C.array, P.array, axes=([1], [0]))))
+        L, Lbra = _idmrg_mod._extend_HL(L, Lbra, H.A(i), Q, T.inds[0], bond)
+    order, theta = legs(a, b), ket.A(a)
+    for i in range(a + 1, b + 1):
+        theta = theta * ket.A(i)
+    v = np.asarray(theta.transpose_to(order)).reshape(-1)
+    norm = np.linalg.norm(v)
+    if not norm > 1e-10:
+        return 0.0
+    matvec = kernels.make_matvec(
+        [L] + [H.A(i) for i in range(a, b + 1)] + [R], order,
+        tuple(i.dim for i in order),
+        [Lbra] + [i.prime(1) for i in order[1:-1]] + [Rbra])
+    for _ in range(REACH_ORDER):
+        v = np.asarray(matvec(v)) - shift * v
+    out = (np.linalg.norm(v) / norm)**(1.0 / REACH_ORDER)
+    return float(out) if np.isfinite(out) else 0.0
+
+
+def time_step(reach, dt, delta):
+    """The time step of a window run for lines up to about `reach`: the default
+    one for dt=None, or `dt` as given, with a warning when it folds the lines"""
+    import warnings
+
+    from .. import timedependent as td
+    if dt is None:
+        dt = td.DEFAULT_DT
+        while (dt * reach > td.REACH_PHASE * (1 + td.REACH_SLACK)
+               or dt * abs(delta) > WINDOW_DELTA_PHASE * (1 + td.REACH_SLACK)):
+            dt = dt / 2
+    elif abs(dt) * reach > td.REACH_WARN:
+        from ..taskdmrg import _caller_stacklevel
+        warnings.warn(
+            "td_dynamical_correlator: dt={:.3g} is too long for lines at "
+            "energies of about {:.3g}, and those above pi/dt={:.3g} are folded "
+            "to wrong frequencies. Use dt={:.2g} or smaller, or leave dt out"
+            .format(dt, reach, np.pi / abs(dt), td.REACH_PHASE / reach),
+            RuntimeWarning, stacklevel=_caller_stacklevel())
+    return dt
 
 
 def dynamical_correlator_td(result, n_window, opname_A, opname_B, dt, nt,
@@ -1943,15 +2049,21 @@ def cone_errors(ts, xs, S, dt, x_values, edges, delta):
     return outside, reflected
 
 
-def checked_skomega(ts, xs, S, dt, x_values, edges, delta=0.2, **kwargs):
+def checked_skomega(ts, xs, S, dt, x_values, edges, delta=0.2, factor=1,
+                    **kwargs):
     """`timedependent.sxt_to_skomega` of the sorted distances `x_values` of S,
     which also holds the sites `edges` at the two ends of the window, with a
-    warning when the light cone of the perturbation leaves one or the other."""
+    warning when the light cone of the perturbation leaves one or the other.
+    `factor` is raised where the frequencies `es` need it: the time step follows
+    the lines, and the sum over the times gives zero beyond pi/dt."""
     import warnings
 
     from ..taskdmrg import _caller_stacklevel
-    from ..timedependent import sxt_to_skomega
+    from ..timedependent import covering_factor, sxt_to_skomega
     S, xs = np.asarray(S), np.asarray(xs)
+    es = kwargs.get("es")
+    asked = kwargs.get("window", [-1, 10]) if es is None else es
+    kwargs["factor"] = covering_factor(len(ts), dt, asked, factor)
     keep = np.isin(xs, list(x_values))
     ks, es, Skw = sxt_to_skomega(ts, xs[keep], S[:, keep], dt, delta=delta,
                                  **kwargs)

@@ -8522,3 +8522,16 @@ These raised and answer now.
   `rtol` with KPM, `TD`, `TDZ` and `ROOTN` at T > 0, and `hodc_order` or `hodc_eta` with the
   non-Hermitian KPM, for a pair that changes the charge. They were ignored there, and raised
   for every other pair.
+
+## The night of 2026-12-30
+
+### The time step of the spectra of an infinite chain
+
+- `td_dynamical_correlator` and `get_spectral_function` choose `dt` from the energies of the
+  lines when it is not given. It was 0.1 in any units, so lines above about 30 came out at
+  wrong frequencies or were cut to zero, without a warning. One electron on an empty chain
+  with levels between 27 and 38 was 0.82 of the peak off, and is 0.011 off now. The step stays 0.1
+  for lines up to about 10 and a `delta` up to 2, and these curves do not change. A `delta`
+  above 2 takes a shorter step.
+- A given `dt` that is too long for the lines warns.
+- Frequencies above pi/`dt` give the tail of the lines. They gave zero.

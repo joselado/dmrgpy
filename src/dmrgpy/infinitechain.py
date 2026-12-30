@@ -1836,7 +1836,7 @@ class Infinite_Many_Body_Chain:
                      + state.log_norm / state.blocks.n_sites)
 
     def get_spectral_function(self, ks=None, es=None, n_window=None,
-                              name="C", delta=0.2, dt=0.1, nt=None, T=0.,
+                              name="C", delta=0.2, dt=None, nt=None, T=0.,
                               **kwargs):
         """The one-particle spectral function of a fermionic chain in the
         thermodynamic limit,
@@ -1857,7 +1857,8 @@ class Infinite_Many_Body_Chain:
         both spins on spinful sites, "Cup" or "Cdn" takes one.
         n_window, dt, nt and the other keywords are those of
         `td_dynamical_correlator`, which runs twice for each site of the
-        cell. The time nt*dt is 6/delta by default. The window has to hold
+        cell. The time nt*dt is 6/delta by default, with a dt that resolves the
+        lines. The window has to hold
         the light cone of that time, so by default it has 2 t r nt dt sites
         on each side, with t the largest coupling between two sites and r
         its reach. The cost grows as 1/delta^2. A smaller window or a larger
@@ -1876,10 +1877,10 @@ class Infinite_Many_Body_Chain:
         held = self._sites_with("get_spectral_function", names[0])
         ks = np.linspace(-np.pi, np.pi, 101) if ks is None else np.asarray(ks)
         es = np.linspace(-4, 4, 401) if es is None else np.asarray(es)
-        if nt is None:
-            nt = int(np.ceil(6.0 / delta / dt))
-        if n_window is None:
-            n_window = self._light_cone_window(nt * dt)
+        if n_window is None: # a default dt is at most 0.1
+            step = 0.1 if dt is None else dt
+            n_window = self._light_cone_window(step * (
+                int(np.ceil(6.0 / delta / step)) if nt is None else nt))
         far = max(1, (n_window // 2 - 1) * self.n_uc)
         kwargs.setdefault("x_values", range(-far, far + 1))
         A = np.zeros((len(ks), len(es)))
@@ -3721,6 +3722,25 @@ class Infinite_Many_Body_Chain:
         return idmrg.local_excitation_gap_windowed(
             superblock, self.n_uc, window=window, niter=niter)
 
+    def _window_time_step(self, result, opname, p, dt, delta):
+        """The time step of `td_dynamical_correlator` for the lines that `opname`
+        makes on site p, from dt as given or None (`idmrg_window.time_step`).
+        `result` is the state that the window is built from, or None on the
+        compiled route, where the ordered states of the stored one are read."""
+        from .pyitensor import idmrg_window
+        if result is not None:
+            states = [result]
+        else:
+            with warnings.catch_warnings(): # each one was given already
+                warnings.simplefilter("ignore")
+                states = [idmrg_window.from_ground(
+                    state, self._h_intra.op, self._h_inter.op,
+                    self._pyitensor_sites(), self.n_uc) for _weight, state in
+                    self._branch_states("td_dynamical_correlator", 0.)]
+        reach = max(idmrg_window.energy_reach(state, opname, p)
+                    for state in states)
+        return idmrg_window.time_step(reach, dt, delta)
+
     def _background_of_states(self, opname_i, opname_j):
         """background(site, x): the mean over the ordered states of the stored
         state of <opname_i>(site + x) <opname_j>(site)."""
@@ -3966,7 +3986,7 @@ class Infinite_Many_Body_Chain:
         return kpmdmrg.get_dynamical_correlator(wc, name=(op_i, op_j), **kwargs)
 
     def td_dynamical_correlator(self, opname_i, p_i, opname_j, n_window,
-                                 dt=0.1, nt=None, x_values=None,
+                                 dt=None, nt=None, x_values=None,
                                  maxdim=60, cutoff=1e-10, niter=50,
                                  connected=True, T=0., **kwargs):
         """Real-time dynamical correlator `S(k,omega)` of the infinite
@@ -4058,10 +4078,13 @@ class Infinite_Many_Body_Chain:
         open-boundary artifacts, so a much smaller margin should suffice
         in practice. A signal that comes back from an edge is warned, and so
         is one that leaves `x_values` (`idmrg_window.cone_errors`). `dt`/`nt`:
-        TDVP time step and step count. The default `nt` gives the total time
-        6/`delta` (200 steps at `delta`=0), and a time shorter than about 3/`delta` is
-        warned. The window has to hold the light cone of this time, so the
-        cost grows as 1/`delta`^2; `maxdim`/`cutoff`/`niter`: TDVP
+        TDVP time step and step count. The default `dt` is the largest 0.1/2^m
+        that resolves the lines that `opname_j` makes
+        (`idmrg_window.energy_reach`), so it is 0.1 for lines up to 10 and a
+        `delta` up to 2, and a given `dt` that folds the lines is warned. The
+        default `nt` gives the total time 6/`delta` (200 steps at `delta`=0), and
+        a time shorter than about 3/`delta` is warned. The window has to hold the
+        light cone of this time, so the cost grows as 1/`delta`^2; `maxdim`/`cutoff`/`niter`: TDVP
         truncation/Krylov-dimension controls (see
         `pyitensor.idmrg_window.window_tdvp_step`). `x_values`: distances
         (physical sites, relative to `opname_j`'s own site) to reconstruct
@@ -4089,10 +4112,7 @@ class Infinite_Many_Body_Chain:
         self._require_ground_state("td_dynamical_correlator")
         held = self._sites_with("td_dynamical_correlator", opname_i)
         self._require_site_operator("td_dynamical_correlator", opname_j, p_i)
-        kwargs.setdefault("delta", 0.2)
-        if nt is None:
-            delta = kwargs["delta"]
-            nt = int(np.ceil(6.0 / delta / dt)) if delta > 0 else 200
+        delta = kwargs.setdefault("delta", 0.2)
         if T < 0:
             raise ValueError("td_dynamical_correlator: T must be >= 0")
         twin = (self._ordered_twin("td_dynamical_correlator")
@@ -4131,6 +4151,9 @@ class Infinite_Many_Body_Chain:
                                         opname_j)
             if self._engine == "python":
                 result = self._result
+        dt = self._window_time_step(result, opname_j, p_i, dt, delta)
+        if nt is None:
+            nt = int(np.ceil(6.0 / delta / dt)) if delta > 0 else 200
         background = None
         if (T == 0 and connected and not is_fermionic(opname_i)
                 and not is_fermionic(opname_j) and self._is_superposed()):

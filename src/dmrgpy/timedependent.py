@@ -2909,6 +2909,18 @@ def _damped_sum_at(cs,dtnew,es):
     return gr.reshape(es_arr.shape)
 
 
+def covering_factor(nt,dt,es,factor=1,largest=32):
+    """The smallest oversampling, at least `factor` and at most `largest`,
+    with which `_damped_sum_at` of nt samples reaches every frequency of es."""
+    top = np.max(np.abs(np.asarray(es,dtype=float)),initial=0.0)
+    def edge(f):
+        n = (nt-1)*f+1 if f!=1 else nt
+        return ((n-1)//2)*2.*np.pi*f/(n*abs(dt))
+    if nt>1:
+        while edge(factor)<top and factor<largest: factor += 1
+    return factor
+
+
 def _fourier_transform_correlator(ts,cs,dt,es=None,window=[-1,10],
         delta=5e-2,factor=1,damping="exp",predict=False,lp_order=20,
         lp_extend_factor=10,lp_fit_start_fraction=0.5,
