@@ -48,7 +48,10 @@ def get_cached_excited_states(self,n=20,scale=10.0,**kwargs):
     cache = getattr(self,"_dcex_excited_cache",None)
     if cache is not None and cache[0]==key:
         return cache[1]
-    result = self.get_excited_states(n=n,purify=False,scale=scale,**kwargs)
+    # the basis has to hold the state measured, one set by hand too
+    held = {} if isinstance(self,EDchain) else dict(from_held=True)
+    result = self.get_excited_states(n=n,purify=False,scale=scale,**held,
+                                     **kwargs)
     self._dcex_excited_cache = (key,result,{})
     return result
 

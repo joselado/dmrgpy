@@ -554,6 +554,8 @@ class Many_Body_Chain():
       self.wf0 = None
       self.e0 = None
       self._gs_solver_key = None
+      self._session_ham_cache = None # it holds the old session, see
+      # groundstate.send_hamiltonian(), and one of v3 does not pickle
       self._gs_injected = None
       self._gs_promoted = None # see groundstate.promoted_sector()
       self._gs_terms = None # see groundstate._terms_of_state()

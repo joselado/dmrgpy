@@ -115,3 +115,39 @@ severity **medium**, silent but for `info=True`, CONFIRMED (left open on 2026-12
 **Status**: FIXED (c5afe58c), NUMBERS CHANGE. `test_audit_2026_12_30_julia.py`.
 
 **Measured**: three Hubbard sites, 1.6e-2 off, now 8e-14.
+
+## Ground states and levels
+
+### 12. `get_excited` under a large penalty in large units skips a level
+
+severity **high**, silent, CONFIRMED
+
+**Status**: FIXED (05f5c311), NUMBERS CHANGE. `test_audit_2026_12_30_core.py`.
+
+**Where**: `algebra/krylov.py::rediagonalize`
+
+**Measured**: 8 spins in units of 1e3 with a penalty of 5e6: the fourth level wrong in 8 of 12 runs. 8 free fermions in units of 1e4: 0.79 off in 6 of 6 runs on v3. After: 0 of 12, below 6e-8.
+
+**Mechanism**: the rounding of the penalty made the small matrix look non-Hermitian, and the general solver returns the levels in no order. H is known to be Hermitian there, so the Hermitian solver is always taken.
+
+### 13. `dmrg_method="CBE"` never says that the bond dimension is too small
+
+severity **medium**, silent, CONFIRMED
+
+**Status**: FIXED (7e63d9f6), warnings only. `test_audit_2026_12_30_core.py`. Open on `julia_live`, and for a solve that is stuck at a loose cutoff (`cutoff=1e-5`, far pairs of spins).
+
+**Measured**: on hard models two-site DMRG warned in 24 of 25 solves and CBE in 0 of 25. Now every one of 31 solves with an error above 3e-6 of the scale is warned, and none of 63 below 1e-6 for its truncation.
+
+### 14. After `set_gs()` of a state that is not an eigenstate, `get_excited` gives numbers that are not levels
+
+severity **medium**, silent for one level, CONFIRMED
+
+**Status**: FIXED (3efd43d9), NUMBERS CHANGE. `test_audit_2026_12_30_core.py`.
+
+**Measured**: `get_excited(n=1)` gave -1.4112 for -2.5556. Now a copy of the chain is solved, with a warning, and the chain keeps its state.
+
+### 15. A chain moved from v3 to `"python"` does not pickle before its next solve
+
+severity **low**, loud, CONFIRMED
+
+**Status**: FIXED (faad8b14). `test_audit_2026_12_30_core.py`.

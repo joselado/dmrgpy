@@ -114,34 +114,34 @@ OVERLAP_FLOOR = 1e-3
 
 
 def rediagonalize(H,wfs):
-    """Given certain eigenfunctions, rediagonalize a Hamiltonian, returning
-    both the refined eigenvalues and eigenvectors (as MPS linear
-    combinations of the input wfs). Returning the eigenvalues here too
-    lets callers avoid building the same O(n^2) representation matrix a
-    second time just to get them (see excited.py's purify=True path).
+    """Given certain eigenfunctions, rediagonalize a Hermitian Hamiltonian,
+    returning both the refined eigenvalues, in ascending order, and the
+    eigenvectors (as MPS linear combinations of the input wfs). Returning the
+    eigenvalues here too lets callers avoid building the same O(n^2)
+    representation matrix a second time just to get them (see excited.py's
+    purify=True path).
     The wfs are orthogonal up to the truncation of their sums, about 1e-6,
-    and that times an energy of 1e6 is larger than the levels, so for a
-    Hermitian H the overlaps are taken in, relative to the first energy. Of
-    states that repeat each other one is returned."""
+    and that times an energy of 1e6 is larger than the levels, so the overlaps
+    are taken in, relative to the first energy. Of states that repeat each
+    other one is returned.
+    The caller knows that H is Hermitian, so the matrix is not tested for it.
+    Its elements carry the rounding of the largest terms of H, a penalty of
+    5e9 for one, and its own size is that of the levels, so no bound read off
+    the matrix tells the two apart; the eigenvalues of a general matrix come
+    in no order, and a level was then skipped without a word."""
     n = len(wfs) # number of wavefunctions
     mh = np.zeros((n,n),dtype=np.complex128) # empty Hamiltonian
+    s = np.zeros((n,n),dtype=np.complex128) # overlaps
     for i in range(n):
       for j in range(n):
           mh[i,j] = wfs[j].aMb(H,wfs[i]) # compute representation
-    # up to the rounding of its elements, above the absolute bound of
-    # is_hermitian_matrix for a large H (1e4 times a penalty of 1e6)
-    rounding = 1e-10*np.max(np.abs(mh))
-    if is_hermitian_matrix(mh) or \
-            np.max(np.abs(mh-np.conjugate(mh.T)))<rounding:
-        s = np.array([[wfs[j].dot(wfs[i]) for j in range(n)]
-                      for i in range(n)],dtype=np.complex128)
-        w,u = lg.eigh((s + np.conjugate(s).T)/2.)
-        u = u[:,w>OVERLAP_FLOOR]/np.sqrt(w[w>OVERLAP_FLOOR])
-        e0 = mh[0,0].real/s[0,0].real
-        d = np.conjugate(u).T@(mh - e0*s)@u
-        es,vs = lg.eigh((d + np.conjugate(d).T)/2.)
-        es,vs = es + e0,u@vs
-    else: es,vs = diagonalize(mh) # diagonalize
+          s[i,j] = wfs[j].dot(wfs[i])
+    w,u = lg.eigh((s + np.conjugate(s).T)/2.)
+    u = u[:,w>OVERLAP_FLOOR]/np.sqrt(w[w>OVERLAP_FLOOR])
+    e0 = mh[0,0].real/s[0,0].real
+    d = np.conjugate(u).T@(mh - e0*s)@u
+    es,vs = lg.eigh((d + np.conjugate(d).T)/2.)
+    es,vs = es + e0,u@vs
     wfout = [] # empty list
     for j in range(len(es)):
         v0 = vs.T[j] # get the wavefunction

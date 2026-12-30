@@ -8608,3 +8608,32 @@ These raised and answer now.
 
 - `Sx2`, `Sy2` and `Sz2` work on every spin on v3 and `"python"`, as on ED. They existed for
   spins 1 and 2, and raised RuntimeError on v3 and ValueError on `"python"` for the others.
+
+### Ground states and levels
+
+- `get_excited` and `get_excited_states` of a Hermitian H with a large penalty in large
+  units return the lowest levels in order. A level could be skipped with no warning, up to
+  0.8 of the hopping off: in 8 of 12 runs on 8 spins at H = 1e3 (H0 + 5e6 (Sz+1)^2), and in 6 of
+  6 on v3 for 8 fermions at 1e4 (H0 + 1e6 (N-3)^2). The two sizes are what matters, since
+  the rounding of the penalty has to be above 1e-6. Other Hamiltonians give the same
+  numbers.
+- `get_excited`, `get_excited_states` and what reads them (`get_gap`, `get_gs_degeneracy`)
+  give the levels of H after `set_gs` of a state that is not an eigenstate, with a warning
+  that says so. That state was taken as the lowest level: -2.546, -2.084, -1.950 for -2.556,
+  -2.084, -1.973 on 6 spins, with warnings that asked for a larger `maxm`. With n=1
+  the energy of the state itself was returned, with no warning. The chain keeps the state, and
+  `gs_energy`, `vev` and the correlators read it as before. The state of
+  `gs_energy_generalized` is treated the same way. An eigenstate set by hand is still the
+  first level. v2 is as it was.
+- A chain that goes from v3 to `"python"` pickles before its next solve. It raised TypeError.
+- `dmrg_method="CBE"` on v3 and `"python"` warns when the sweeps do not converge and when
+  `maxm` cuts the state, as two-site DMRG does. It never did: on v3 there was no check, and
+  on `"python"` the spread of the local energies was not measured. Free fermions of 24 sites
+  at `maxm=16` were 6.5e-5 of the energy scale above the exact energy with no word.
+  `gs_certificate` now has all its entries after a CBE solve. On v3 it was None. The energies are the
+  same. The estimate of the error takes the spread three times, since a CBE solve has
+  fewer states on a bond than one of two sites. `julia_live` keeps no record with CBE and
+  still does not check it.
+  Neither method sees every solve that is stuck in a wrong state: with `cutoff=1e-5`, spins coupled in
+  far pairs ended 0.25 to 0.94 above the ground state in 5 of 5 CBE solves, and 2 said nothing. With
+  the default cutoff three such chains came out right.

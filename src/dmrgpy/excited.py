@@ -389,11 +389,54 @@ def remove_none(ws):
 
 
 
-def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
+def _set_state_is_no_level(self):
+    """Whether the state of the chain was set by hand and is not an eigenstate
+    of H: its energy variance is above EXCITED_VARIANCE_BOUND of the squared
+    energy scale, the bound at which a state of the search warns. v2 has no
+    way to move a state between two chains and is left out."""
+    from . import groundstate,vev
+    if self.itensor_version==2 or not groundstate.state_supplied(self):
+        return False
+    wf = self.get_gs() # takes the state, or sweeps from one given as a start
+    if not groundstate.state_supplied(self): return False
+    var = abs(vev.energy_variance(self,self.hamiltonian,wf=wf))
+    return bool(var>EXCITED_VARIANCE_BOUND*_scale(self,[self.gs_energy()])**2)
+
+
+def _levels_of_a_copy(self,**kwargs):
+    """get_excited_states() of a copy of the chain, which solves its own ground
+    state, for a chain whose state was set by hand and is no eigenstate. The
+    search takes the state of the chain as its lowest level and looks for the
+    others orthogonal to it, so no level was then one of H: <x|H|x> in the
+    place of the ground state, and the next ones up to 0.02 off on 6 spins.
+    The states go to this chain, which keeps its own."""
+    from .groundstate import ground_state_clone
+    warnings.warn("excited_states: the state of the chain was set by hand "
+            "(set_gs(), set_initial_wf() or gs_energy_generalized()) and is "
+            "not an eigenstate of H, so the levels are solved from the "
+            "ground state of H, on a copy of the chain. gs_energy(), vev() "
+            "and the correlators still use the state set by hand",
+            RuntimeWarning,stacklevel=4)
+    chain = ground_state_clone(self)
+    es,ws = get_excited_states(chain,**kwargs)
+    self.excited_variances = getattr(chain,"excited_variances",None)
+    ws = [self.import_mps(w) for w in ws]
+    for w in ws: w.set_MBO(self)
+    return es,_grade_sector_states(self,ws)
+
+
+def get_excited_states(self,n=2,purify=True,method="penalty",from_held=False,
+        **kwargs):
     """Excited states. method="penalty" (the default) is the overlap-penalty
     search, one DMRG per state; method="state_averaged" is state-averaged
     DMRG on itensor_version="python" (get_excited_states_sa), which takes
-    nguard= and no other keyword."""
+    nguard= and no other keyword.
+
+    The search starts from the state of the chain. One set by hand that is an
+    eigenstate, a member of a degenerate level for one, is the first level.
+    One that is not gives no levels, and a copy of the chain is solved instead
+    (_levels_of_a_copy). from_held=True is for submode="EX" (dcex.py), whose
+    basis has to hold the state it measures."""
     if method not in EXCITED_METHODS:
         raise ValueError("get_excited_states: unknown method %r, expected "
                          "one of %s"%(method,EXCITED_METHODS))
@@ -440,6 +483,8 @@ def get_excited_states(self,n=2,purify=True,method="penalty",**kwargs):
             return (np.array([e0]),[self.wf0.copy()])
 #        print("Non-Hermitian Hamiltonian, using Arnoldi method")
         return excited_states_non_hermitian(self,n=n,**kwargs)
+    if not from_held and _set_state_is_no_level(self):
+        return _levels_of_a_copy(self,n=n,purify=purify,**kwargs)
     if n==1: # workaround for just the ground state
         # the keywords of the overlap-penalty search (PENALTY_ONLY_KEYWORDS,
         # which get_excited_states_dmrg takes at n>=2 and the ED reader at

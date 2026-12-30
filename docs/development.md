@@ -3747,8 +3747,12 @@ mark does. What decided the check:
 What it does not see: a solve that sits in a wrong symmetry sector with
 zero overlap with the ground state has dE = 0, and so does a solve whose
 error is set by the truncation once its sweeps have converged. A solve
-of one sweep has no dE and is not judged. The CBE route on v3 keeps no
-record, and the excited states, `gs_energy_generalized`, the infinite
+of one sweep has no dE and is not judged. The CBE route keeps the same
+record on v3 and `"python"` since 2026-12-30, and none on `julia_live`. Its
+local solve has (1+cbe_delta) maxm states on a bond, so a cut costs less than
+in a two-site solve and the spread is 1.0 to 3.9 times smaller at
+cbe_delta=0.1, for the same error of the energy. The estimate takes it
+`groundstate.CBE_SPREAD` = 3 times. The excited states, `gs_energy_generalized`, the infinite
 chain, v2 and `julia_live` are not checked here. A solve with `maxde=`
 is judged by its fluctuation instead (`groundstate.check_fluctuation`),
 once, when the doublings of `maxm` end, on v2, v3, `"python"` and
