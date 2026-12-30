@@ -106,6 +106,9 @@ with the tests `test_holes_2026_12_28_*.py`.
 `docs/audit_2026_12_27_hole_hunt.md` is the hunt of the morning after it, 42 areas
 read in 50 minutes, with 34 findings. All are repaired but finding 6, which is open
 on v3. The tests are `test_audit_2026_12_27_{lead,time,inf,nrg,esr,py}.py`.
+`docs/audit_2026_12_30_hole_hunt.md` is the hunt of the night of 2026-12-30, 15 findings
+of three lenses and of the first full suite since 2026-12-18, all repaired but parts
+of 7, 8 and 13. The tests are `test_audit_2026_12_30_{spectra,infinite,core,time,lead,julia}.py`.
 
 ## Out of scope by construction
 
