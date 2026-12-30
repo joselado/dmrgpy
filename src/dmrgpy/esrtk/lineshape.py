@@ -366,7 +366,7 @@ class Lines():
                 "the level. This is a zero field or a level crossing; ESR "
                 "needs the levels split (method=\"floquet\" on a small system "
                 "handles close levels, and on DMRG converge the states "
-                "further)" % (ll[i], uu[i], e[uu[i]], abs(e[uu[i]] - e[ll[i]]),
+                "further, with a smaller cutoff first)" % (ll[i], uu[i], e[uu[i]], abs(e[uu[i]] - e[ll[i]]),
                               self.degp[close][i]))
 
     def K(self, rows, cols):

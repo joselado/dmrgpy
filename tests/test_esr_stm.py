@@ -480,7 +480,10 @@ def test_dmrg_krylov_partners_without_copies_match_ed(monkeypatch):
     singlets and quintets the lines relax into: without partners the curve
     was 4.3e-5 of the peak off ED, with every partner 1.1e-6 (10 of the 18
     partners are copies, which leave the common eigenproblem
-    ill-conditioned), and without the copies 4.8e-7 in three runs"""
+    ill-conditioned), and without the copies 4.8e-7 in three runs. The final
+    states live in the tangent spaces of the solved states, whose bonds
+    follow the cutoff: at 1e-14 their energy error is 1.0e-6 on two levels
+    9.7e-7 apart, which the degeneracy check refuses"""
     kw = dict(KW)
     _, a = chain(10, tip=False).get_esr_spectrum(F, **kw)
     seen = []
@@ -490,8 +493,10 @@ def test_dmrg_krylov_partners_without_copies_match_ed(monkeypatch):
         seen.append((len(args[3]), len(out)))
         return out
     monkeypatch.setattr(spectrum, "_drop_copies", spy)
-    _, b = chain(10, 3, tip=False).get_esr_spectrum(
-        F, mode="DMRG", submode="KRYLOV", nstates=8, **kw)
+    sc = chain(10, 3, tip=False)
+    sc.cutoff = 1e-16
+    _, b = sc.get_esr_spectrum(F, mode="DMRG", submode="KRYLOV", nstates=8,
+                               **kw)
     assert seen and seen[0][1] < seen[0][0]
     assert np.max(np.abs(a - b)) < 7e-7*np.max(np.abs(a))
 

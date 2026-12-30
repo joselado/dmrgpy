@@ -49,8 +49,9 @@ def test_identity_under_strong_decay_is_accepted():
 
 
 def test_complex_branch_taken_over_by_one_mode_warns():
-    """seeded 3-site Bose-Hubbard at the default dt=2: an eigenmode outside
-    the sector with Re(lambda z) = 3.98 fills the later snapshots"""
+    """seeded 3-site Bose-Hubbard at the default dt=2 and alpha=pi/8: an
+    eigenmode outside the sector with Re(lambda z) = 3.98 fills the later
+    snapshots (the default angle is smaller and keeps it out)"""
     L, N = 3, 2
     bc = bosonchain.Bosonic_Chain(L, maxnb=[N+1]*L, itensor_version="python")
     h = sum(-(bc.Adag[j+1]*bc.A[j] + bc.Adag[j]*bc.A[j+1]) for j in range(L-1))
@@ -60,7 +61,7 @@ def test_complex_branch_taken_over_by_one_mode_warns():
                              for j in range(L-1)])
     start = ([1]*N + [0]*(L-N), [0]*(L-N) + [1]*N)
     with pytest.warns(RuntimeWarning, match="takes over"):
-        lam = lc.get_spectrum(start=start)[0]
+        lam = lc.get_spectrum(start=start, alpha=np.pi/8)[0]
     lamE = lc.get_spectrum(mode="ED")[0]
     # the steady state and the slowest levels are still right
     assert np.min(np.abs(lam - lamE[0])) < 1e-6
