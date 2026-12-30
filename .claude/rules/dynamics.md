@@ -69,6 +69,7 @@ paths:
   - "src/dmrgpy/dynamicstk/groundlevel.py"
   - "tests/test_audit_2026_12_25_review_two.py"
   - "tests/test_audit_2026_12_25_nreaders.py"
+  - "tests/test_audit_2026_12_30_spectra.py"
 ---
 
 # Dynamical correlators and real-time evolution
@@ -401,6 +402,11 @@ below.
   The KPM of a pair that changes the charge in a sector returns its bound
   with the moments and takes the same `kpmdmrg.extrapolate`
   (`test_audit_2026_12_23_hunt5a.py::test_extrapolation_in_a_sector_does_not_read_the_norm`).
+- `kpm_extrapolate` widens delta for the window and the number of moments only
+  (`wide`), and the delta returned with the moments is the one of the call, since
+  the `"hodc"` kernel takes its width from it. Do NOT return the wide one, which
+  gave lines of twice the width, silently
+  (`test_audit_2026_12_30_spectra.py::test_extrapolated_moments_keep_the_width_of_the_line`).
 - The charge of an operator on ED is read off the operators of the chain
   (`multioperatortk/charge.py`), never off its name alone: on an interleaved
   spinful chain one orbital is two sites, and the wrong target sector gave

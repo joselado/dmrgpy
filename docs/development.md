@@ -7717,7 +7717,9 @@ With `kpm_extrapolate = True` (default False) the moments are computed
 for the broadening `kpm_extrapolate_factor` times `delta` (default 2.0,
 so half as many moments). The sequence is then extended to the full
 count by an autoregressive fit (statsmodels `AutoReg`, the extra
-`dmrgpy[stats]`). `kpm_extrapolate_mode` (default `"plain"`) sets how
+`dmrgpy[stats]`). The wider broadening sets the window and the number of
+moments only. The `delta` that is returned with the moments, which is the
+width of the `"hodc"` line, is the one of the call. `kpm_extrapolate_mode` (default `"plain"`) sets how
 the moments are rescaled before the fit: `"plain"` takes them as they
 are, `"1/n"` multiplies the moment n by n+1, and `"power"` fits their
 decay to a power law first. Another name raises `ValueError`, and a

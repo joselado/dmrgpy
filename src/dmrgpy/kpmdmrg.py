@@ -359,8 +359,10 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     Returns (mus,emin,emax,scale,n,delta), where scale/emin/emax define
     the rescaling of the spectrum onto [-1,1], n is the calibrated moment
     count (algebra/kpm.py::polynomials_for_broadening, the same count the
-    mode="ED" route uses) and delta is the effective resolution actually
-    requested. len(mus) == n exactly, unless kpm_extrapolate resamples
+    mode="ED" route uses) and delta is the one of the call, the width of the
+    line that the "hodc" kernel makes. With kpm_extrapolate n is the count of
+    a broadening kpm_extrapolate_factor times wider, and the continued
+    moments resolve delta again. len(mus) == n exactly, unless kpm_extrapolate resamples
     the moments afterwards, in which case len(mus) is that resampling's
     own count and n is still the calibrated one. The backends' moment
     loops return two more than n (one more on the accelerated path at odd
@@ -374,7 +376,8 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     # and in dynamics.get_dynamical_correlator for the public route
     n_scale = check_kpm_arguments(self,delta=delta,**kwargs)
     self.kpm_window_certificate = None # set by the filtered route's check
-    if self.kpm_extrapolate: delta = delta*self.kpm_extrapolate_factor
+    # the broadening that sets the window and the number of moments
+    wide = delta*self.kpm_extrapolate_factor if self.kpm_extrapolate else delta
     # the chain's current state on both sides and the Hamiltonian on the
     # session, not a bare get_gs(): that is what makes a direct caller see
     # a state set with set_gs() and a Hamiltonian changed under it
@@ -392,9 +395,7 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     if self.itensor_version=="julia_live" and self.kpm_energy_truncate:
         from .mpsjulialive.twin import python_twin
         twin = python_twin(self,"kpm_energy_truncate=True")
-        out = dynamical_correlator_moments(twin,name=name,
-                delta=delta/self.kpm_extrapolate_factor
-                if self.kpm_extrapolate else delta)
+        out = dynamical_correlator_moments(twin,name=name,delta=delta)
         self.kpm_window_certificate = twin.kpm_window_certificate
         return out
     mi = name[1] # first operator
@@ -403,7 +404,7 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
         # kpm.jl's native recursions
         from .mpsjulialive import dynamics as dynamicsjl
         moments,emin,emax,scale,n = dynamicsjl.kpm_moments(self,mi,mj,
-                delta,n_scale)
+                wide,n_scale)
         mus = np.array(moments)[:n] # the calibrated count, see below
         if self.kpm_extrapolate:
             mus = extrapolate(self,mus,_pair_bound(self,mi,mj))
@@ -415,14 +416,14 @@ def dynamical_correlator_moments(self,name=None,delta=1e-1,i=0,j=0,**kwargs):
     bound = None # ||vi|| ||vj||, when the checks below compute it
     truncate = self.kpm_energy_truncate
     if truncate:
-        out = _filtered_moments(self,mi,mj,delta,n_scale)
+        out = _filtered_moments(self,mi,mj,wide,n_scale)
         truncate = out is not None # None for a band narrower than 10 delta
     if not truncate:
         # a kpm_scale below 1/2 is meant for the filter: without it the band
         # reaches out of [-1,1], where the moments diverge
         ks = self.kpm_scale
         if self.kpm_energy_truncate and ks<0.5: ks = KPM_UNFILTERED_SCALE
-        out = _session_moments(self,mi,mj,delta,n_scale,False,ks)
+        out = _session_moments(self,mi,mj,wide,n_scale,False,ks)
     moments,emin,emax,scale,n = out
     if truncate:
         # the first-moment, filter and doubling checks of the filtered route

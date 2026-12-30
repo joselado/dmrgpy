@@ -237,11 +237,12 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
     target = _target(self, names, dq)
     if chargetk.sector_dimension(self, target) == 0:
         return None
-    if self.kpm_extrapolate:
-        delta = delta*self.kpm_extrapolate_factor
+    # the broadening that sets the window and the number of moments, as in
+    # kpmdmrg.dynamical_correlator_moments
+    wide = delta*self.kpm_extrapolate_factor if self.kpm_extrapolate else delta
     kpm_scale, truncate = self.kpm_scale, self.kpm_energy_truncate
     emin, emax = window or target_window(self, target, mode)
-    if truncate and emax - emin < 10.0*delta:
+    if truncate and emax - emin < 10.0*wide:
         # as kpmdmrg._filtered_moments: no window to take out of the band
         kpmdmrg.warn_no_filter()
         truncate = False
@@ -254,15 +255,15 @@ def charged_moments(self, mode, names, A, B, dq, e0, state, delta,
         c = emin - FILTER_LOW*half
         emin, emax = c - half, c + half
         scale = 1.0/half
-    elif emax - emin < 10.0*delta:
+    elif emax - emin < 10.0*wide:
         # a target sector of one level, or a band narrower than the
         # broadening: the window is widened about its centre, which still
         # holds the spectrum, so that the line has the width delta
         c = 0.5*(emin + emax)
-        emin, emax = c - 5.0*delta, c + 5.0*delta
+        emin, emax = c - 5.0*wide, c + 5.0*wide
     if not truncate:
         scale = 1.0/((emax - emin)*kpm_scale)
-    n = polynomials_for_broadening(1.0/scale, delta, n_scale=n_scale)
+    n = polynomials_for_broadening(1.0/scale, wide, n_scale=n_scale)
     if mode == "ED":
         out = _ed_moments(self, target, A, B, state, emin, emax, scale, n)
     else:

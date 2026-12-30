@@ -8522,3 +8522,14 @@ These raised and answer now.
   `rtol` with KPM, `TD`, `TDZ` and `ROOTN` at T > 0, and `hodc_order` or `hodc_eta` with the
   non-Hermitian KPM, for a pair that changes the charge. They were ignored there, and raised
   for every other pair.
+
+## The night of 2026-12-30
+
+### Spectra
+
+- With `kpm_extrapolate=True` the `"hodc"` kernel gives lines of half width `delta`. They
+  had `kpm_extrapolate_factor` times `delta`, 2 by default, with no warning: a peak of
+  0.43 for 0.78 on free fermions. This is the kernel of `get_spectral_function` and
+  `get_spin_spectral_function` at T > 0 and with `manifold=True` on DMRG. A call with
+  `hodc_eta=`, and the other kernels, give the same numbers as before. The `delta` that
+  `get_dynamical_correlator_moments` returns is now the one of the call.

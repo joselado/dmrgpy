@@ -224,8 +224,8 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
 
     kernel, hodc_order and hodc_eta are the reconstruction of the DMRG
     route (kpmdmrg.dynamical_correlator_from_moments), with the same
-    width: hodc_eta in energy units, or else the delta the moments were
-    computed for, rescaled onto the Chebyshev interval. They were not
+    width: hodc_eta in energy units, or else delta, rescaled onto the
+    Chebyshev interval. They were not
     accepted here, so kernel="hodc" raised a TypeError on mode="ED"."""
     mus,width,half,npol,delta = kpm_moments(h,e0,wf0,A,B,chain,delta)
     if kernel=="hodc": # in the rescaled units of m/half, as on DMRG
@@ -238,7 +238,7 @@ def dynamical_correlator_kpm(h,e0,wf0,A,B,chain=None,
 def kpm_moments(h,e0,wf0,A,B,chain,delta):
     """(mus, width, half, n, delta) of dynamical_correlator_kpm: the
     moments <A^dag wf0|T_k|B wf0> of the band, of that width, centred and
-    divided by half, their number n and the delta they are computed for"""
+    divided by half, their number n and the delta of the call"""
     A = np.conjugate(A.T)
     vi = B@wf0 # first wavefunction
     vj = A@wf0 # second wavefunction
@@ -255,12 +255,12 @@ def kpm_moments(h,e0,wf0,A,B,chain,delta):
     # the moments of a broadening kpm_extrapolate_factor times wider,
     # continued to that factor times more by kpm.extrapolate_moments
     extrapolate = getattr(chain,"kpm_extrapolate",False)
-    if extrapolate: delta = delta*chain.kpm_extrapolate_factor
+    wide = delta*chain.kpm_extrapolate_factor if extrapolate else delta
     # physical half-width of the rescaled interval. A band narrower than
     # 10*delta is scaled as one of that width about its own centre: the line
     # keeps the width delta, and one energy level is no division by zero
-    half = max(width,10.*delta)*kpm_scale
-    npol = kpm.polynomials_for_broadening(half,delta,n_scale=n_scale)
+    half = max(width,10.*wide)*kpm_scale
+    npol = kpm.polynomials_for_broadening(half,wide,n_scale=n_scale)
     mc = m - idm*(width/2.) # centre the band, as the DMRG route does
     mus = kpm.get_moments_vivj(mc/half,vi,vj,n=npol)
     if extrapolate: mus = extrapolate_moments(chain,mus,
