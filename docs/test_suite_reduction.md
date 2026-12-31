@@ -129,7 +129,7 @@ workstation, those of `test_nrgdevice.py`), so about 115
 minutes of one core. On the same nodes the suite was 25 to 27 minutes on 2026-12-13 and 56
 minutes on 2026-12-20, one process each. The 50 moved tests all passed
 in the same job and took 12.0 minutes in one process. So the suite is above the 30 minutes
-there, and the moves alone do not change this. The two processes together used 4.9 GB. The two processes ended within two seconds of each other. On
+there, and the author set the limit to one hour on these nodes. The two processes together used 4.9 GB. The two processes ended within two seconds of each other. On
 the author's workstation a heavy test takes about half the time (median of 332 tests of 2 s
 and more), but the whole suite with two processes was not timed there.
 
@@ -194,8 +194,10 @@ These were found by the readers and are not fixed here.
 
 ## The rule from now on
 
-A new test checks physics only, the default suite stays under 30 minutes with two processes
-at once, and a new test may replace an old one that it covers (the author's pick of
-2026-12-13, as in pyqula; the two processes are the pick of 2026-12-31). A heavy check gets a small default case, and its full size goes into
+A new test checks physics only, the default suite stays under one hour with two processes
+at once on a Triton Cascade Lake node, and a new test may replace an old one that it covers
+(the author's pick of 2026-12-13, as in pyqula, with 30 minutes on one core; the hour and the
+two processes are the picks of 2026-12-31). At 58 minutes there is almost no margin, so a new
+test of more than a few seconds replaces an old one or goes to the full suite. A heavy check gets a small default case, and its full size goes into
 `tests/full_suite.txt`. A hunt still writes `test_audit_<date>_<cluster>.py`, with physics
 tests only and one case per refusal.

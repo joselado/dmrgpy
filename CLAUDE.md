@@ -140,8 +140,8 @@ that pins it (a test removed on 2026-12-13 comes back with `git show`, see
 the default suite, 6189 tests without `julia_live`, and
 `DMRGPY_FULL_SUITE=1 pytest tests` is the full suite, 6712 tests without
 `julia_live`, the sweep before a release. With two processes the default
-suite took 58 minutes on a Triton Cascade Lake node on 2026-12-31, so it is
-above its limit there (it was 25 minutes on one core on 2026-12-13). The difference is
+suite took 58 minutes on a Triton Cascade Lake node on 2026-12-31 (it was 25
+minutes on one core on 2026-12-13). The difference is
 `tests/full_suite.txt`, read by `tests/conftest.py`: the v2 and
 `julia_live` cases beyond one per capability row, the heavy v3 and
 `"python"` tests whose property a smaller default test already checks,
@@ -152,10 +152,11 @@ pyqula's rule, locked here on 2026-12-13: a new test checks physics only
 (agreement with ED or a second backend, an exact limit, a sum rule, a
 symmetry, a paper; for a refusal, one case per mechanism, and never
 error wording, aliases or return shapes), the default suite stays under
-30 minutes of waiting time with two processes at once
+one hour with two processes at once on a Triton Cascade Lake node
 (`python run_tests.py -j 2 -k "not julia_live"`, the author's pick of
-2026-12-31; it was one core before), and a new test may replace an old one
-that it covers. A heavy check gets a small default case and its full size goes
+2026-12-31; it was 30 minutes on one core before), and a new test may replace
+an old one that it covers. It is at 58 minutes, so a new test of more than a
+few seconds has to replace one or go to the full suite. A heavy check gets a small default case and its full size goes
 into `tests/full_suite.txt`.
 
 **`itensor_version="julia_live"` tests only need to run when a change
