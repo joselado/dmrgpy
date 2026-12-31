@@ -408,7 +408,8 @@ below.
   (`timedependent._link_dims`), and the expansion drops the others first on
   `"python"`. Do NOT read the bare dimension there: states of zero weight filled
   the bonds of an electron on an empty chain, and it stood still
-  (`test_holes_2026_12_26_evol.py::test_states_of_zero_weight_do_not_open_a_bond`).
+  (`test_holes_2026_12_26_evol.py::test_states_of_zero_weight_do_not_open_a_bond`,
+  on v3 in the full suite only).
 - `tevol_method="MPO"` under a Hermitian H warns when <psi|psi> moves by
   more than `TAYLOR_DRIFT` = 1e-3 over the run. The correlator restores the
   norm at each step, so it probes one more step and multiplies by nt. Do

@@ -228,7 +228,8 @@ below.
   search alone, and do NOT polish the n lowest states only when it is rough: a
   level of the lowest n was then among the others, or between them, and it was
   skipped
-  (`test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`,
+  (`test_nh_excited_states_repair.py::test_states_at_a_bond_dimension_that_truncates_the_krylov_space`
+  on v3, its `"python"` case in the full suite only,
   `::test_no_level_is_skipped_at_a_small_bond_dimension`).
 - The recursive generalized Arnoldi search deflates in the inner product
   of M, with <s|M|s> = 1; do NOT normalize <s|s> = 1 there, which returned
@@ -261,7 +262,8 @@ below.
   expansion before every TDVP step. With one before each dt alone the averages
   were 2e-3 off at a trace right to 3e-7, so the trace does not certify the
   step
-  (`test_holes_2026_12_25_infnh.py::test_free_fermions_with_loss_from_a_density_wave`).
+  (`test_holes_2026_12_25_infnh.py::test_free_fermions_with_loss_from_a_density_wave`,
+  on `"python"` in the full suite only).
 - `E_max` of the non-Hermitian KPM bounds the norm of z-H and not the largest
   |E|. The moments may grow as the order squared, since they are derivatives of
   the Chebyshev polynomials; do NOT bound them by the norms of the two states

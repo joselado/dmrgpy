@@ -108,6 +108,39 @@ not in the api tests, which were many but cheap.
   finding by reading, and each passes at its new size, but none was run against the code
   from before its fix.
 
+## The second step (2026-12-31)
+
+The suite had grown from 2660 to 6239 tests without `julia_live`, since every hunt adds its
+regressions, and it was above the 30 minutes. The author moved 50 tests to
+`tests/full_suite.txt` and chose to count the 30 minutes as waiting time with two processes
+at once. The two processes are `python run_tests.py -j 2 -k "not julia_live"`: each one takes
+the next test file that the other has not taken, so a file runs in one process only.
+
+| why the test moved | tests | what stays in the default suite |
+|---|---|---|
+| another case of the same function stays | 29 | the same check on another model, temperature or setting |
+| another test covers the property | 10 | that test |
+| one backend of two stays | 8 | the same check on the other backend |
+| the larger size of a gate test | 3 | the check against ED at a small size |
+
+What the default suite does not check any more:
+
+- Three gate tests of `src/dmrgpy/capabilities.py` run in the full suite only, each one a
+  comparison of two solvers at a larger size: `test_many_body_dos.py` and
+  `test_audit_2026_12_06_leads2.py` on v3 against `"python"`, and `test_nrg_pairing_stm.py` on
+  the NRG route against DMRG. The fourth of this kind, in `test_nh_filter.py`, moved too.
+- The surrogate dimer with an exchange between its two spins, and the same dimer on v3
+  (`test_ysr_parity.py`).
+- One backend of two for a charge gap next to pairing, the free fermions with loss of
+  `lindblad.py`, the non-Hermitian states at a truncated bond dimension, the sketched anneal
+  at 20 sites, a state of another session, the bonds of zero weight, and the warning of a
+  Lanczos that has not converged.
+- The session operations of the sketch between NumPy and JAX in one test, and the
+  non-Hermitian KPM on a device.
+
+Each rule line whose case moved says so. The choice was made mostly from the docstrings and
+the parameters of the tests, and no moved test was compared with its cover on a broken code.
+
 ## Gaps found on the way
 
 These were found by the readers and are not fixed here.
@@ -146,8 +179,8 @@ These were found by the readers and are not fixed here.
 
 ## The rule from now on
 
-A new test checks physics only, the default suite stays under 30 minutes on one core, and a
-new test may replace an old one that it covers (the author's pick of 2026-12-13, as in
-pyqula). A heavy check gets a small default case, and its full size goes into
+A new test checks physics only, the default suite stays under 30 minutes with two processes
+at once, and a new test may replace an old one that it covers (the author's pick of
+2026-12-13, as in pyqula; the two processes are the pick of 2026-12-31). A heavy check gets a small default case, and its full size goes into
 `tests/full_suite.txt`. A hunt still writes `test_audit_<date>_<cluster>.py`, with physics
 tests only and one case per refusal.

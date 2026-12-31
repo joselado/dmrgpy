@@ -102,7 +102,9 @@ below.
   `basis_ops=` a fermion, boson or clock chain takes the collapse on blocks of
   `mettssector.py` with one charge for every state (`own_collapse`), whose random
   bases mix the parities; do NOT draw them inside a parity
-  (`test_holes_2026_12_28_time.py::test_metts_of_fermions_and_bosons`).
+  (`test_holes_2026_12_28_time.py::test_metts_of_fermions_and_bosons`, its boson
+  cases in the full suite only; `::test_metts_of_bosons_with_many_levels` runs by
+  default).
 - The METTS guard finds every Z_m that H keeps of a charge it breaks, on
   any local dimension, by the gcd of the label changes read on pieces of
   H summed over supports (`mettsvev._shift_gcd`); do NOT go back to a

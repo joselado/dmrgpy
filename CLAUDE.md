@@ -115,7 +115,8 @@ Three of its rules matter outside those files:
 ## Running / verifying changes
 
 `tests/` is a real pytest suite. Run it with `python run_tests.py` from the repo root (a thin wrapper: `pytest tests`
-from the repo root, then `clean.py`) or plain `pytest tests`.
+from the repo root, then `clean.py`) or plain `pytest tests`. With `-j 2`
+two processes share the test files, and no file runs in both.
 `tests/conftest.py` inserts this checkout's own `src/` at the front of
 `sys.path`, so pytest always exercises the current working tree's code,
 never a stale `site-packages`/symlinked checkout (see the worktree pitfall
@@ -149,8 +150,10 @@ pyqula's rule, locked here on 2026-12-13: a new test checks physics only
 (agreement with ED or a second backend, an exact limit, a sum rule, a
 symmetry, a paper; for a refusal, one case per mechanism, and never
 error wording, aliases or return shapes), the default suite stays under
-30 minutes on one core, and a new test may replace an old one that it
-covers. A heavy check gets a small default case and its full size goes
+30 minutes of waiting time with two processes at once
+(`python run_tests.py -j 2 -k "not julia_live"`, the author's pick of
+2026-12-31; it was one core before), and a new test may replace an old one
+that it covers. A heavy check gets a small default case and its full size goes
 into `tests/full_suite.txt`.
 
 **`itensor_version="julia_live"` tests only need to run when a change

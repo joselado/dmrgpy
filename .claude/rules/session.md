@@ -326,7 +326,8 @@ below.
 - The penalty route of `get_charge_gap` refuses a mixture of the sectors N-1 and
   N+1, which has <A> = N (`gap._is_mixture`). Do NOT test the variance of A
   alone: H of a superconductor does not conserve N, and its state has one
-  (`test_audit_2026_12_23_keys21.py::test_charge_gap_next_to_pairing`).
+  (`test_audit_2026_12_23_keys21.py::test_charge_gap_next_to_pairing`, on
+  `"python"` in the full suite only).
 - An excited state that ends in a state already found is solved again from a new
   start (`chain.TRAPPED_WEIGHT`, the same in `chain_session.h`): where H
   conserves a charge that the sector does not fix, the penalty lifts that state
@@ -543,7 +544,8 @@ below.
   does not end at one empty N, since an attraction gives N and N+2 with N+1
   above them, and in a sector that fixes Sz alone N is found by solves at each
   (N,Sz), not by rounding <N> (`gap._ground_particle_number`,
-  `test_audit_2026_12_25_excited.py::test_charge_gap_of_a_level_with_two_pair_numbers`).
+  `test_audit_2026_12_25_excited.py::test_charge_gap_of_a_level_with_two_pair_numbers`,
+  the penalty route on `"python"` in the full suite only).
 - A routine that reads the ground state of a copy takes
   `groundstate.ground_state_clone` and not `clone()`, which keeps a state of
   `set_gs()` on ED

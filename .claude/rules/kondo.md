@@ -215,7 +215,8 @@ below.
   parity in turn with J12; with a hopping, the single solve competes with
   every parity once a block parity is definite to `PARITY_GATE`; do NOT
   pin a split under J12, and do NOT gate on |t_b|
-  (`test_ysr_parity.py::test_dimer_on_the_free_spin_side`).
+  (`test_ysr_parity.py::test_dimer_on_the_free_spin_side`, the case with
+  J12 and the case on v3 in the full suite only).
 - A cold sector solve of a surrogate chain whose blocks no term joins
   warns above `COLD_SPLIT_TOL` of the exact sector energy, the block
   energies by ED plus the constant of H; its cure is open, since the
@@ -936,7 +937,8 @@ Hamiltonian and the session. `edkondo` takes its spin matrices from
 populations are those of the sector and every other state is of the wider space
 (`kondomethod._ed_space`): do NOT take p as a function of the energy, and do NOT
 give the members of a multiplet outside the sector a weight
-(`test_holes_2026_12_28_spectra.py::test_kondo_spectra_of_the_sectors_add_up`).
+(`test_holes_2026_12_28_spectra.py::test_kondo_spectra_of_the_sectors_add_up`, the
+leading-log route on the Heisenberg chain in the full suite only).
 TASK agrees with ED to 1e-11 on both classes at saturation; at maxm=12 on 6
 sites the interleaved class missed by 3.5e-2 and the native by 8e-3 (at
 equal maxm, which is not the same truncation on twice the bonds, so the

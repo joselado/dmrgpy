@@ -52,7 +52,8 @@ below.
   directions of an expansion (`_graded_copy`); do NOT replace this by
   `Grading.project` after each factor, which sorts the basis by weight (so those directions go) and
   would let the truncation leak of a dense split into the same sweep
-  (`test_holes_2026_12_24.py::test_imaginary_time_in_a_sector`).
+  (`test_holes_2026_12_24.py::test_imaginary_time_in_a_sector`, the Hubbard chain
+  by default, spins and bosons on this backend in the full suite only).
 - `"python"` DMRG mixes noise into its Lanczos starts (`_noisy_start`), on
   the first sweep of a fresh start only; do NOT remove it and do NOT widen
   it (`test_audit_2026_10_23_leads.py`). Each excited state is a fresh start

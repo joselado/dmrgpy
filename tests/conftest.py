@@ -1,6 +1,8 @@
 import os
 import sys
 
+import pytest
+
 # Make "import dmrgpy" work when running pytest from a source checkout,
 # without requiring the package to be installed / PYTHONPATH-configured.
 _SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
@@ -43,3 +45,28 @@ def pytest_collection_modifyitems(config, items):
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep
+
+
+# Several processes that share one suite (run_tests.py -j N). Each process
+# collects every test and, on the first test of a file, tries to create the
+# marker of that file in a common folder. The one that creates it runs the
+# whole file, and the others pass over it.
+_CLAIMED = {}
+
+
+def _is_mine(folder, path):
+    if path not in _CLAIMED:
+        marker = os.path.join(folder, path.replace("/", "__"))
+        try:
+            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            _CLAIMED[path] = True
+        except FileExistsError:
+            _CLAIMED[path] = False
+    return _CLAIMED[path]
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_protocol(item, nextitem):
+    folder = os.environ.get("DMRGPY_SUITE_CLAIMS", "")
+    if folder and not _is_mine(folder, item.nodeid.split("::")[0]):
+        return True  # another process runs this file
