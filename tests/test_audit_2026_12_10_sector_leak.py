@@ -34,21 +34,24 @@ def _heisenberg(n, seed):
 
 
 def test_a_truncated_solve_ends_exactly_in_its_sector(monkeypatch):
-    """80 sites at maxm 4 and one sweep, several draws: the deviation
-    before the projection is far above rounding for at least one draw (6e-8
-    since the real starts of 2026-12-23, above 1e-6 with the starts before),
-    and every returned state is graded, in the
-    sector to rounding, with the energy <H> of that state. The leak is
-    that of the dense route; the block route (qndmrg) has none."""
+    """80 sites at maxm 4 and one sweep: the state is graded, in the sector
+    to rounding, with the energy <H> of that state. Whether a draw leaks by
+    itself depends on the rounding of the processor (1 of 8 draws on one
+    machine, none on another), so a part of weight 1e-6 with 2Sz = 2 is added
+    to the solved state before the projection. The leak is that of the dense
+    route; the block route (qndmrg) has none."""
     monkeypatch.setattr(qndmrg, "ENABLED", False)
     before = []
     settle = pchain.Chain._settle_in_sector
 
-    def spy(self, wf, where, record=None):
+    def leaky(self, wf, where, record=None):
+        out = sectortk.sector_product_mps(self.sites, [1, 2]*39 + [1, 1])
+        scale = np.sqrt(1e-6*inner(wf, wf).real)
+        vars(wf).update(vars(mps_sum(wf, out*scale, cutoff=0.0)))
         before.append(self._sector_deviation(wf))
         return settle(self, wf, where, record)
-    monkeypatch.setattr(pchain.Chain, "_settle_in_sector", spy)
-    for seed in range(8):
+    monkeypatch.setattr(pchain.Chain, "_settle_in_sector", leaky)
+    for seed in range(3):
         sc = _heisenberg(80, seed)
         sc.maxm, sc.nsweeps = 4, 1
         with warnings.catch_warnings():
@@ -56,12 +59,12 @@ def test_a_truncated_solve_ends_exactly_in_its_sector(monkeypatch):
             e = sc.gs_energy()
         s = sc._session
         wf = s.wf0
+        assert before[-1] > 1e-6
         assert s._grading().is_graded(wf)
         assert s._sector_deviation(wf) <= 1e-12
         psi = wf.copy()
         psi.normalize()
         assert e == pytest.approx(inner(psi, s.H, psi).real, abs=1e-10)
-    assert max(before) > 1e-9
 
 
 def _solved_state():

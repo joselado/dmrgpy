@@ -137,9 +137,11 @@ that pins it (a test removed on 2026-12-13 comes back with `git show`, see
 
 **Two suites: the default and the full** (the author's picks of
 2026-12-13, record in `docs/test_suite_reduction.md`). `pytest tests` is
-the default suite, 2660 tests and about 25 minutes on one core without
-`julia_live`; `DMRGPY_FULL_SUITE=1 pytest tests` is the full suite, 3314
-tests, the sweep before a release. The difference is
+the default suite, 6189 tests without `julia_live`, and
+`DMRGPY_FULL_SUITE=1 pytest tests` is the full suite, 6712 tests without
+`julia_live`, the sweep before a release. With two processes the default
+suite took 58 minutes on a Triton Cascade Lake node on 2026-12-31, so it is
+above its limit there (it was 25 minutes on one core on 2026-12-13). The difference is
 `tests/full_suite.txt`, read by `tests/conftest.py`: the v2 and
 `julia_live` cases beyond one per capability row, the heavy v3 and
 `"python"` tests whose property a smaller default test already checks,
@@ -179,8 +181,8 @@ that does touch Julia code, or before a release.
 **Subagents do not run the full suite; only the main session does** (the
 author's rule of 2026-12-02: "sub-agents do not run full tests. The full
 test can only be run in the main session"). The default suite is about
-25 minutes on one core and the full suite about 80 minutes (both
-without `julia_live`), and an agent is one Python process. An agent runs its
+two hours on one core of Triton (without `julia_live`), and an agent is one
+Python process. An agent runs its
 new tests and the tests of the files it touched, and reports; every
 agent brief says so, and no brief asks for a run over the whole suite,
 also not as a measurement. The main session runs the whole suite only

@@ -1090,7 +1090,7 @@ of an 8-site spin chain on a metal ended 3e-7 to 2e-6 above ED with it,
 2e-6 to 2e-5 without). A sector solve (`penalty` given) skips the gauge:
 its start, `sector.sector_mps`, has the same center on the last site, and
 the gauge there moves the leak that `test_audit_2026_12_10_sector_leak.py`
-reads. It also keeps the Davidson solve on the first sweep, except where H
+read (since 2026-12-31 that test adds a leak of known weight). It also keeps the Davidson solve on the first sweep, except where H
 conserves a charge the sector does not fix (`fresh_lanczos=`, the section
 on the full maxm).
 

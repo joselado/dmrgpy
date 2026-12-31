@@ -123,6 +123,21 @@ the next test file that the other has not taken, so a file runs in one process o
 | one backend of two stays | 8 | the same check on the other backend |
 | the larger size of a gate test | 3 | the check against ED at a small size |
 
+Measured on Triton on 2026-12-31 (job of commit cf081c7c, one Cascade Lake node, v2 and v3
+compiled, without `julia_live`): 6193 tests in 58.0 minutes with two processes (four more than on the
+workstation, those of `test_nrgdevice.py`), so about 115
+minutes of one core. On the same nodes the suite was 25 to 27 minutes on 2026-12-13 and 56
+minutes on 2026-12-20, one process each. The 50 moved tests all passed
+in the same job and took 12.0 minutes in one process. So the suite is above the 30 minutes
+there, and the moves alone do not change this. The two processes together used 4.9 GB. The two processes ended within two seconds of each other. On
+the author's workstation a heavy test takes about half the time (median of 332 tests of 2 s
+and more), but the whole suite with two processes was not timed there.
+
+One test failed in that run,
+`test_audit_2026_12_10_sector_leak.py::test_a_truncated_solve_ends_exactly_in_its_sector`. It
+asked that one draw of eight leaks out of its sector by itself, which depends on the rounding
+of the processor. It now adds a leak of known weight and passes on both computers.
+
 What the default suite does not check any more:
 
 - Three gate tests of `src/dmrgpy/capabilities.py` run in the full suite only, each one a
